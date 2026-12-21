@@ -57,7 +57,11 @@ class SelectionView: NSView {
     var changeStartState: AnnotationDocument?          // 当前手势/操作开始前的状态（松开时提交）
 
     /// 每种标注工具自己的属性（颜色 + 线宽语义随工具）+ 字体家族 + 上次用的工具（纯状态，有单测）
-    var styleStore = ToolStyleStore()
+    /// 初始化时从 UserDefaults 载入上次的样式（缺失/损坏则默认），见 `ToolStyleStore(persistingTo:)`。
+    var styleStore: ToolStyleStore
+    /// 样式写盘去抖：拖滑块 / 拖色盘时连续改属性，停下 0.3s 后才写一次（见 SelectionView+Styling）
+    var styleSaveWorkItem: DispatchWorkItem?
+    var styleSavePending = false
 
     // 取色器（内置 HSV 色盘；开/关状态在 session 里）
     var pickerHue: CGFloat = 0
@@ -78,11 +82,20 @@ class SelectionView: NSView {
     init(frame frameRect: NSRect, screenshot: CGImage) {
         screenshotImage = NSImage(cgImage: screenshot, size: frameRect.size)
         screenshotCG = screenshot
+        styleStore = ToolStyleStore(persistingTo: .standard)
         super.init(frame: frameRect)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        // 视图销毁时还有未落盘的样式改动（去抖任务没来得及跑）：先取消任务再立即保存
+        styleSaveWorkItem?.cancel()
+        if styleSavePending {
+            styleStore.save()
+        }
     }
 
     override var acceptsFirstResponder: Bool { true }

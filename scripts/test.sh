@@ -44,6 +44,7 @@ swiftc -O \
   Tests/DocumentModelTests.swift \
   Tests/ToolbarLayoutTests.swift \
   Tests/OutputTests.swift \
+  Tests/StylePersistenceTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 

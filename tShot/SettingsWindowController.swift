@@ -96,19 +96,23 @@ final class HotKeyRecorderView: NSView {
     }
 }
 
-/// 「tShot 设置」窗口：目前只有全局截图快捷键（录制 + 恢复默认）。
+/// 「tShot 设置」窗口：全局截图快捷键（录制 + 恢复默认）+ 工具样式（恢复默认工具样式）。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let recorder: HotKeyRecorderView
     private let onConfigChange: (HotKeyConfig) -> Void
+    private let onResetToolStyles: () -> Void
+    private var styleResetButton: NSButton?
 
     init(currentConfig: @escaping () -> HotKeyConfig,
          onRecordingStateChange: @escaping (Bool) -> Void,
-         onConfigChange: @escaping (HotKeyConfig) -> Void) {
+         onConfigChange: @escaping (HotKeyConfig) -> Void,
+         onResetToolStyles: @escaping () -> Void) {
         self.recorder = HotKeyRecorderView(config: currentConfig())
         self.onConfigChange = onConfigChange
+        self.onResetToolStyles = onResetToolStyles
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 168),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 250),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -134,25 +138,44 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func buildContent() {
         guard let content = window?.contentView else { return }
 
+        // 上：全局截图快捷键
         let titleLabel = NSTextField(labelWithString: "全局截图快捷键")
-        titleLabel.frame = NSRect(x: 24, y: 120, width: 200, height: 20)
+        titleLabel.frame = NSRect(x: 24, y: 204, width: 200, height: 20)
         titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         content.addSubview(titleLabel)
 
-        recorder.frame = NSRect(x: 24, y: 82, width: 190, height: 30)
+        recorder.frame = NSRect(x: 24, y: 166, width: 190, height: 30)
         content.addSubview(recorder)
 
         let resetButton = NSButton(title: "恢复默认", target: self, action: #selector(resetToDefault))
         resetButton.bezelStyle = .rounded
-        resetButton.frame = NSRect(x: 226, y: 84, width: 110, height: 28)
+        resetButton.frame = NSRect(x: 226, y: 167, width: 110, height: 28)
         content.addSubview(resetButton)
 
         let hintLabel = NSTextField(labelWithString: "点击上面的框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。\n菜单栏「截图」右侧显示的快捷键就是当前生效的快捷键。")
-        hintLabel.frame = NSRect(x: 24, y: 26, width: 332, height: 38)
+        hintLabel.frame = NSRect(x: 24, y: 124, width: 332, height: 38)
         hintLabel.font = NSFont.systemFont(ofSize: 11)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.maximumNumberOfLines = 2
         content.addSubview(hintLabel)
+
+        // 下：工具样式（各工具的颜色/线宽/字体存在 UserDefaults，下次启动仍生效）
+        let styleTitleLabel = NSTextField(labelWithString: "工具样式")
+        styleTitleLabel.frame = NSRect(x: 24, y: 86, width: 200, height: 20)
+        styleTitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        content.addSubview(styleTitleLabel)
+
+        let styleHintLabel = NSTextField(labelWithString: "工具的颜色 / 大小会记住，下次启动仍生效。")
+        styleHintLabel.frame = NSRect(x: 24, y: 62, width: 332, height: 18)
+        styleHintLabel.font = NSFont.systemFont(ofSize: 11)
+        styleHintLabel.textColor = .secondaryLabelColor
+        content.addSubview(styleHintLabel)
+
+        let styleResetButton = NSButton(title: "恢复默认工具样式", target: self, action: #selector(resetToolStyles))
+        styleResetButton.bezelStyle = .rounded
+        styleResetButton.frame = NSRect(x: 24, y: 24, width: 150, height: 28)
+        content.addSubview(styleResetButton)
+        self.styleResetButton = styleResetButton
     }
 
     @objc private func resetToDefault() {
@@ -160,6 +183,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let config = HotKeyConfig.defaultValue
         recorder.config = config
         onConfigChange(config)
+    }
+
+    /// 恢复默认工具样式：清掉持久化并重置当前遮罩（经 AppDelegate 接线）；按钮短暂变「已恢复默认」
+    @objc private func resetToolStyles() {
+        onResetToolStyles()
+        guard let button = styleResetButton else { return }
+        button.title = "已恢复默认"
+        button.isEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak button] in
+            button?.title = "恢复默认工具样式"
+            button?.isEnabled = true
+        }
     }
 
     func windowWillClose(_ notification: Notification) {

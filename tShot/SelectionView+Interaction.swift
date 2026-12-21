@@ -69,6 +69,7 @@ extension SelectionView {
         //    —— 工具激活期间"拖动 = 画"，想移动/点选旧标注先再点一次工具按钮取消它
         if let tool = session.activeTool, !selection.isNull, selection.contains(point) {
             styleStore.noteUsed(tool)
+            scheduleStyleSave()
             mode = .drawingAnnotation
             anchor = point
             let shape: Annotation.Shape
@@ -218,6 +219,7 @@ extension SelectionView {
         } else {
             endEdit()                           // 没实际变化会自动忽略
         }
+        flushStyleSave()                        // 松手：去抖中的样式改动立即落盘
         needsDisplay = true
     }
 
