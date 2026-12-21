@@ -30,7 +30,8 @@ final class ScreenRecorder {
         let writer = makeWriter()
         let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)
         do {
-            try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: options.normalizedFrameRate)
+            try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: options.normalizedFrameRate,
+                             includesAudio: options.capturesSystemAudio)
         } catch let error as RecordingError {
             throw error
         } catch {
@@ -38,9 +39,13 @@ final class ScreenRecorder {
         }
 
         do {
-            try await stream.start(region: region, options: options) { [weak self] sampleBuffer in
-                self?.handleFrame(sampleBuffer)
-            }
+            try await stream.start(region: region, options: options,
+                                   onFrame: { [weak self] sampleBuffer in
+                                       self?.handleFrame(sampleBuffer)
+                                   },
+                                   onAudio: { [weak self] sampleBuffer in
+                                       self?.handleAudio(sampleBuffer)
+                                   })
         } catch {
             writer.cancel()
             if let error = error as? RecordingError { throw error }
@@ -79,6 +84,13 @@ final class ScreenRecorder {
         guard isRecording, let activeWriter = writer else { return }
         frameQueue.async {
             activeWriter.append(sampleBuffer)
+        }
+    }
+
+    private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
+        guard isRecording, let activeWriter = writer else { return }
+        frameQueue.async {
+            activeWriter.appendAudio(sampleBuffer)
         }
     }
 }

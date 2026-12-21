@@ -56,8 +56,8 @@ struct RecordingOptions: Equatable, Sendable {
     var frameRate: Int = 15
     /// 是否把鼠标光标录进去
     var showsCursor: Bool = true
-    /// 是否采集系统声音（第一版只留字段，音频写入后续再做）
-    var capturesAudio: Bool = false
+    /// 是否采集系统声音（录制 App 播放出来的声音；走 ScreenCaptureKit 音频流，不需要麦克风权限）
+    var capturesSystemAudio: Bool = false
     /// 清晰度（默认原画：不压分辨率）
     var quality: RecordingQuality = .ultra
     /// 倒计时秒数（0 = 立刻开始；>0 时控制条先倒数再开录）
@@ -87,6 +87,8 @@ struct RecordingResult: Equatable, Sendable {
     var frameCount: Int
     /// 输出视频像素尺寸
     var pixelSize: RecordingPixelSize
+    /// 写入的音频帧数（0 = 无音轨）
+    var audioFrameCount: Int = 0
 }
 
 /// 录屏能力层错误（面向用户的中文描述）

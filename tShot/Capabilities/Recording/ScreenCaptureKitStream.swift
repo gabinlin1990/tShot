@@ -8,13 +8,16 @@ import ScreenCaptureKit
 final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private var onFrame: ((CMSampleBuffer) -> Void)?
+    private var onAudio: ((CMSampleBuffer) -> Void)?
     private let sampleQueue = DispatchQueue(label: "tShot.recording.frames")
 
     func start(region: RecordingRegion,
                options: RecordingOptions,
-               onFrame: @escaping (CMSampleBuffer) -> Void) async throws {
+               onFrame: @escaping (CMSampleBuffer) -> Void,
+               onAudio: @escaping (CMSampleBuffer) -> Void) async throws {
         await stop()
         self.onFrame = onFrame
+        self.onAudio = onAudio
 
         // 1. 找这块屏对应的 SCDisplay（按 CGDirectDisplayID 匹配）
         let content: SCShareableContent
@@ -43,12 +46,19 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
         config.height = pixelSize.height
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate))
         config.showsCursor = options.showsCursor
-        config.capturesAudio = options.capturesAudio
+        config.capturesAudio = options.capturesSystemAudio
+        if options.capturesSystemAudio {
+            config.sampleRate = 48_000
+            config.channelCount = 2
+        }
         config.queueDepth = 5
 
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+            if options.capturesSystemAudio {
+                try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: sampleQueue)
+            }
             try await stream.startCapture()
         } catch {
             throw RecordingError.streamFailed(L10n.t("启动录屏失败：\(error.localizedDescription)", "Failed to start screen capture: \(error.localizedDescription)"))
@@ -60,6 +70,7 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
         guard let stream else { return }
         self.stream = nil
         onFrame = nil
+        onAudio = nil
         do {
             try await stream.stopCapture()
         } catch {
@@ -70,7 +81,12 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
     // MARK: - SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sampleBuffer.isValid else { return }
+        guard sampleBuffer.isValid else { return }
+        if type == .audio {
+            onAudio?(sampleBuffer)
+            return
+        }
+        guard type == .screen else { return }
         // SCStream 会反复给状态帧（idle / blank 等），只接受完整画面帧
         guard let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let attachments = attachmentsArray.first,

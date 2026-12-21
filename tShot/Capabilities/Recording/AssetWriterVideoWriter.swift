@@ -1,8 +1,9 @@
+import AudioToolbox
 import AVFoundation
 import CoreMedia
 import Foundation
 
-/// VideoFrameWriting 的 AVFoundation 实现：H.264 + .mp4，流式写入（不攒帧在内存）。
+/// VideoFrameWriting 的 AVFoundation 实现：H.264 视频 + （可选）AAC 音频 → .mp4，流式写入（不攒帧在内存）。
 /// macOS 26+ 用新的 inputReceiver 接口（appendImmediately / start() / receiver.finish()）；
 /// macOS 14–25 走旧的 AVAssetWriterInput（在 LegacyAssetWriterEngine 里，按 26 弃用隔离，不产生警告）。
 final class AssetWriterVideoWriter: VideoFrameWriting {
@@ -18,13 +19,18 @@ final class AssetWriterVideoWriter: VideoFrameWriting {
 
     var isReadyForMoreMediaData: Bool { engine.isReadyForMoreMediaData }
     var frameCount: Int { engine.frameCount }
+    var audioFrameCount: Int { engine.audioFrameCount }
 
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int) throws {
-        try engine.start(writingTo: url, pixelSize: pixelSize, frameRate: frameRate)
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws {
+        try engine.start(writingTo: url, pixelSize: pixelSize, frameRate: frameRate, includesAudio: includesAudio)
     }
 
     func append(_ sampleBuffer: CMSampleBuffer) {
         engine.append(sampleBuffer)
+    }
+
+    func appendAudio(_ sampleBuffer: CMSampleBuffer) {
+        engine.appendAudio(sampleBuffer)
     }
 
     func finish() async throws -> RecordingResult {
@@ -48,6 +54,16 @@ private enum AssetWriterSupport {
         ]
     }
 
+    /// 音频输出参数：AAC-LC 48kHz 立体声 128kbps（mp4 通用、体积小）
+    static func audioSettings() -> [String: Any] {
+        [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 48_000,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 128_000
+        ]
+    }
+
     /// AVAssetWriter 要求目标文件不存在：存在就先删掉
     static func prepareOutputURL(_ url: URL) throws {
         if FileManager.default.fileExists(atPath: url.path) {
@@ -63,6 +79,7 @@ private enum AssetWriterSupport {
                            pixelSize: RecordingPixelSize,
                            frameRate: Int,
                            frameCount: Int,
+                           audioFrameCount: Int,
                            firstPTS: CMTime,
                            lastPTS: CMTime) -> RecordingResult {
         let duration = RecordingGeometry.duration(
@@ -71,7 +88,8 @@ private enum AssetWriterSupport {
             frameCount: frameCount,
             frameInterval: 1.0 / Double(frameRate)
         )
-        return RecordingResult(url: url, duration: duration, frameCount: frameCount, pixelSize: pixelSize)
+        return RecordingResult(url: url, duration: duration, frameCount: frameCount, pixelSize: pixelSize,
+                               audioFrameCount: audioFrameCount)
     }
 }
 
@@ -81,6 +99,7 @@ private enum AssetWriterSupport {
 private final class ModernAssetWriterEngine: VideoFrameWriting {
     private var writer: AVAssetWriter?
     private var receiver: AVAssetWriterInput.SampleBufferReceiver?
+    private var audioReceiver: AVAssetWriterInput.SampleBufferReceiver?
     private var outputURL: URL?
     private var pixelSize = RecordingPixelSize(width: 0, height: 0)
     private var frameRate = RecordingGeometry.defaultFrameRate
@@ -90,11 +109,12 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
     private var failureMessage: String?
 
     private(set) var frameCount = 0
+    private(set) var audioFrameCount = 0
 
     /// 新接口没有 fetch 式的 ready 属性：appendImmediately 自己返回是否收下
     var isReadyForMoreMediaData: Bool { true }
 
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int) throws {
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws {
         cancel()
         self.pixelSize = pixelSize
         self.frameRate = RecordingGeometry.normalizedFrameRate(frameRate)
@@ -102,14 +122,25 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
 
         do {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-            let input = AVAssetWriterInput(
+            let videoInput = AVAssetWriterInput(
                 mediaType: .video,
                 outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize)
             )
-            let receiver = writer.inputReceiver(for: input)
+            let videoReceiver = writer.inputReceiver(for: videoInput)
+
+            var audioReceiver: AVAssetWriterInput.SampleBufferReceiver?
+            if includesAudio {
+                let audioInput = AVAssetWriterInput(
+                    mediaType: .audio,
+                    outputSettings: AssetWriterSupport.audioSettings()
+                )
+                audioReceiver = writer.inputReceiver(for: audioInput)
+            }
+
             try writer.start()
             self.writer = writer
-            self.receiver = receiver
+            self.receiver = videoReceiver
+            self.audioReceiver = audioReceiver
             self.outputURL = url
         } catch let error as RecordingError {
             throw error
@@ -118,23 +149,42 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         }
     }
 
+    /// 第一帧（视频或音频）到达时才开会话：以它 PTS 为 0 基准，避免开头一大段空白
+    private func ensureSession(writer: AVAssetWriter, pts: CMTime) {
+        guard !sessionStarted else { return }
+        sessionStarted = true
+        writer.startSession(atSourceTime: pts)
+    }
+
     func append(_ sampleBuffer: CMSampleBuffer) {
         guard let writer, let receiver, writer.status == .writing else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid else { return }
 
-        // 第一帧到达时才开会话：以首帧 PTS 为 0 基准，避免开头一大段空白
-        if !sessionStarted {
-            sessionStarted = true
-            firstPTS = pts
-            writer.startSession(atSourceTime: pts)
-        }
+        ensureSession(writer: writer, pts: pts)
         do {
             let ready = CMReadySampleBuffer(unsafeBuffer: sampleBuffer)
             // 返回 false = 写入器背压没收下，这一帧丢掉（实时录制宁可掉帧也不堵抓屏队列）
             if try receiver.appendImmediately(ready) {
+                if frameCount == 0 { firstPTS = pts }
                 lastPTS = pts
                 frameCount += 1
+            }
+        } catch {
+            failureMessage = error.localizedDescription
+        }
+    }
+
+    func appendAudio(_ sampleBuffer: CMSampleBuffer) {
+        guard let writer, let audioReceiver, writer.status == .writing else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isValid else { return }
+
+        ensureSession(writer: writer, pts: pts)
+        do {
+            let ready = CMReadySampleBuffer(unsafeBuffer: sampleBuffer)
+            if try audioReceiver.appendImmediately(ready) {
+                audioFrameCount += 1
             }
         } catch {
             failureMessage = error.localizedDescription
@@ -145,8 +195,10 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         guard let writer, let receiver, let url = outputURL else {
             throw RecordingError.writerFailed(L10n.t("写入器未启动", "Writer not started"))
         }
+        let audio = audioReceiver
         self.writer = nil
         self.receiver = nil
+        self.audioReceiver = nil
         self.outputURL = nil
 
         if let failureMessage {
@@ -161,13 +213,15 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         }
 
         receiver.finish()
+        audio?.finish()
         await writer.finishWriting()
         if writer.status != .completed {
             try? FileManager.default.removeItem(at: url)
             throw RecordingError.writerFailed(writer.error?.localizedDescription ?? L10n.t("视频收尾失败", "Failed to finish video"))
         }
         return AssetWriterSupport.makeResult(url: url, pixelSize: pixelSize, frameRate: frameRate,
-                                             frameCount: frameCount, firstPTS: firstPTS, lastPTS: lastPTS)
+                                             frameCount: frameCount, audioFrameCount: audioFrameCount,
+                                             firstPTS: firstPTS, lastPTS: lastPTS)
     }
 
     func cancel() {
@@ -179,12 +233,14 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         }
         writer = nil
         receiver = nil
+        audioReceiver = nil
         outputURL = nil
         firstPTS = .invalid
         lastPTS = .invalid
         sessionStarted = false
         failureMessage = nil
         frameCount = 0
+        audioFrameCount = 0
     }
 }
 
@@ -196,20 +252,23 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
 private final class LegacyAssetWriterEngine: VideoFrameWriting {
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
+    private var audioInput: AVAssetWriterInput?
     private var outputURL: URL?
     private var pixelSize = RecordingPixelSize(width: 0, height: 0)
     private var frameRate = RecordingGeometry.defaultFrameRate
     private var firstPTS: CMTime = .invalid
     private var lastPTS: CMTime = .invalid
+    private var sessionStarted = false
     private var failureMessage: String?
 
     private(set) var frameCount = 0
+    private(set) var audioFrameCount = 0
 
     var isReadyForMoreMediaData: Bool {
         input?.isReadyForMoreMediaData ?? false
     }
 
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int) throws {
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws {
         cancel()
         self.pixelSize = pixelSize
         self.frameRate = RecordingGeometry.normalizedFrameRate(frameRate)
@@ -217,20 +276,36 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
 
         do {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-            let input = AVAssetWriterInput(
+            let videoInput = AVAssetWriterInput(
                 mediaType: .video,
                 outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize)
             )
-            input.expectsMediaDataInRealTime = true
-            guard writer.canAdd(input) else {
+            videoInput.expectsMediaDataInRealTime = true
+            guard writer.canAdd(videoInput) else {
                 throw RecordingError.writerFailed(L10n.t("编码器不接受视频输入", "Encoder rejected video input"))
             }
-            writer.add(input)
+            writer.add(videoInput)
+
+            var audioInput: AVAssetWriterInput?
+            if includesAudio {
+                let candidate = AVAssetWriterInput(
+                    mediaType: .audio,
+                    outputSettings: AssetWriterSupport.audioSettings()
+                )
+                candidate.expectsMediaDataInRealTime = true
+                guard writer.canAdd(candidate) else {
+                    throw RecordingError.writerFailed(L10n.t("编码器不接受音频输入", "Encoder rejected audio input"))
+                }
+                writer.add(candidate)
+                audioInput = candidate
+            }
+
             guard writer.startWriting() else {
                 throw RecordingError.writerFailed(writer.error?.localizedDescription ?? L10n.t("AVAssetWriter 启动失败", "AVAssetWriter failed to start"))
             }
             self.writer = writer
-            self.input = input
+            self.input = videoInput
+            self.audioInput = audioInput
             self.outputURL = url
         } catch let error as RecordingError {
             throw error
@@ -239,18 +314,22 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         }
     }
 
+    private func ensureSession(writer: AVAssetWriter, pts: CMTime) {
+        guard !sessionStarted else { return }
+        sessionStarted = true
+        writer.startSession(atSourceTime: pts)
+    }
+
     func append(_ sampleBuffer: CMSampleBuffer) {
         guard let writer, let input, writer.status == .writing else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid else { return }
 
-        if !firstPTS.isValid {
-            firstPTS = pts
-            writer.startSession(atSourceTime: pts)
-        }
+        ensureSession(writer: writer, pts: pts)
         guard input.isReadyForMoreMediaData else { return }
 
         if input.append(sampleBuffer) {
+            if frameCount == 0 { firstPTS = pts }
             lastPTS = pts
             frameCount += 1
         } else {
@@ -258,12 +337,29 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         }
     }
 
+    func appendAudio(_ sampleBuffer: CMSampleBuffer) {
+        guard let writer, let audioInput, writer.status == .writing else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isValid else { return }
+
+        ensureSession(writer: writer, pts: pts)
+        guard audioInput.isReadyForMoreMediaData else { return }
+
+        if audioInput.append(sampleBuffer) {
+            audioFrameCount += 1
+        } else {
+            failureMessage = writer.error?.localizedDescription ?? L10n.t("写入音频失败", "Failed to write audio")
+        }
+    }
+
     func finish() async throws -> RecordingResult {
         guard let writer, let input, let url = outputURL else {
             throw RecordingError.writerFailed(L10n.t("写入器未启动", "Writer not started"))
         }
+        let audio = audioInput
         self.writer = nil
         self.input = nil
+        self.audioInput = nil
         self.outputURL = nil
 
         if let failureMessage {
@@ -278,6 +374,7 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         }
 
         input.markAsFinished()
+        audio?.markAsFinished()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             writer.finishWriting { continuation.resume() }
         }
@@ -286,7 +383,8 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
             throw RecordingError.writerFailed(writer.error?.localizedDescription ?? L10n.t("视频收尾失败", "Failed to finish video"))
         }
         return AssetWriterSupport.makeResult(url: url, pixelSize: pixelSize, frameRate: frameRate,
-                                             frameCount: frameCount, firstPTS: firstPTS, lastPTS: lastPTS)
+                                             frameCount: frameCount, audioFrameCount: audioFrameCount,
+                                             firstPTS: firstPTS, lastPTS: lastPTS)
     }
 
     func cancel() {
@@ -298,10 +396,13 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         }
         writer = nil
         input = nil
+        audioInput = nil
         outputURL = nil
         firstPTS = .invalid
         lastPTS = .invalid
+        sessionStarted = false
         failureMessage = nil
         frameCount = 0
+        audioFrameCount = 0
     }
 }

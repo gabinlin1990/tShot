@@ -31,52 +31,70 @@ private final class MockStream: ScreenStreaming {
     var lastRegion: RecordingRegion?
     var lastOptions: RecordingOptions?
     var onFrame: ((CMSampleBuffer) -> Void)?
+    var onAudio: ((CMSampleBuffer) -> Void)?
 
     func start(region: RecordingRegion,
                options: RecordingOptions,
-               onFrame: @escaping (CMSampleBuffer) -> Void) async throws {
+               onFrame: @escaping (CMSampleBuffer) -> Void,
+               onAudio: @escaping (CMSampleBuffer) -> Void) async throws {
         startCount += 1
         if let startError { throw startError }
         lastRegion = region
         lastOptions = options
         self.onFrame = onFrame
+        self.onAudio = onAudio
     }
 
     func stop() async {
         stopCount += 1
         onFrame = nil
+        onAudio = nil
     }
 
-    /// 模拟抓屏来了一帧
+    /// 模拟抓屏来了一帧视频
     func emit(_ sampleBuffer: CMSampleBuffer) {
         onFrame?(sampleBuffer)
+    }
+
+    /// 模拟系统声音来了一帧音频
+    func emitAudio(_ sampleBuffer: CMSampleBuffer) {
+        onAudio?(sampleBuffer)
     }
 }
 
 private final class MockWriter: VideoFrameWriting {
     var isReadyForMoreMediaData = true
     private(set) var frameCount = 0
+    private(set) var audioFrameCount = 0
 
     var startError: Error?
     var finishError: Error?
     var startedURL: URL?
     var startedPixelSize: RecordingPixelSize?
     var startedFrameRate: Int?
+    var startedIncludesAudio: Bool?
     var appendCount = 0
+    var appendAudioCount = 0
     var finished = false
     var cancelled = false
     var finishResult: RecordingResult?
 
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int) throws {
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws {
         if let startError { throw startError }
         startedURL = url
         startedPixelSize = pixelSize
         startedFrameRate = frameRate
+        startedIncludesAudio = includesAudio
     }
 
     func append(_ sampleBuffer: CMSampleBuffer) {
         appendCount += 1
         frameCount += 1
+    }
+
+    func appendAudio(_ sampleBuffer: CMSampleBuffer) {
+        appendAudioCount += 1
+        audioFrameCount += 1
     }
 
     func finish() async throws -> RecordingResult {
@@ -86,7 +104,8 @@ private final class MockWriter: VideoFrameWriting {
         return RecordingResult(url: startedURL ?? URL(fileURLWithPath: "/tmp/mock.mp4"),
                                duration: 1,
                                frameCount: appendCount,
-                               pixelSize: startedPixelSize ?? RecordingPixelSize(width: 2, height: 2))
+                               pixelSize: startedPixelSize ?? RecordingPixelSize(width: 2, height: 2),
+                               audioFrameCount: appendAudioCount)
     }
 
     func cancel() {
@@ -193,6 +212,10 @@ func runRecordingTests() -> Int {
     // MARK: 清晰度（按高度上限等比缩，不放大）+ 倒计时默认值
     rExpectEqual(RecordingOptions.default.quality, .ultra, "默认清晰度 原画")
     rExpectEqual(RecordingOptions.default.countdownSeconds, 0, "默认不倒计时")
+    rExpectEqual(RecordingOptions.default.capturesSystemAudio, false, "默认不录系统声音")
+    rExpectEqual(RecordingResult(url: URL(fileURLWithPath: "/tmp/a.mp4"), duration: 1, frameCount: 1,
+                                 pixelSize: RecordingPixelSize(width: 2, height: 2)).audioFrameCount, 0,
+                 "RecordingResult 默认 audioFrameCount = 0")
     let tall = RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 100, height: 2000),
                                screenFrame: screen, scale: 1)
     rExpectEqual(RecordingGeometry.pixelSize(for: tall), RecordingPixelSize(width: 100, height: 2000), "原画不缩")
@@ -378,10 +401,39 @@ func runRecordingTests() -> Int {
     let optWriter = MockWriter()
     let optRecorder = ScreenRecorder(stream: optStream, makeWriter: { optWriter })
     _ = rRun { try await optRecorder.start(region: region, outputURL: outputURL,
-                                            options: RecordingOptions(frameRate: 240, showsCursor: false, capturesAudio: false)) }
+                                            options: RecordingOptions(frameRate: 240, showsCursor: false, capturesSystemAudio: false)) }
     rExpectEqual(optWriter.startedFrameRate, 60, "帧率 240 归一化成 60 传给写入器")
     rExpectEqual(optStream.lastOptions?.frameRate, 240, "流收到原始 options（由实现自己归一化）")
     rExpectEqual(optStream.lastOptions?.showsCursor, false, "showsCursor 传给流")
+
+    // 6.5) 系统声音：options 打开音频 → 写入器收到 includesAudio=true，音频帧经队列写入并计入结果
+    let audioStream = MockStream()
+    let audioWriter = MockWriter()
+    let audioRecorder = ScreenRecorder(stream: audioStream, makeWriter: { audioWriter })
+    var audioOptions = RecordingOptions.default
+    audioOptions.capturesSystemAudio = true
+    _ = rRun { try await audioRecorder.start(region: region, outputURL: outputURL, options: audioOptions) }
+    rExpectEqual(audioWriter.startedIncludesAudio, true, "开声音时写入器收到 includesAudio=true")
+    rExpectEqual(audioStream.lastOptions?.capturesSystemAudio, true, "流收到 capturesSystemAudio=true")
+    if let videoBuffer = rMockSampleBuffer(ptsSeconds: 0) { audioStream.emit(videoBuffer) }
+    if let a1 = rMockSampleBuffer(ptsSeconds: 0.0) { audioStream.emitAudio(a1) }
+    if let a2 = rMockSampleBuffer(ptsSeconds: 0.02) { audioStream.emitAudio(a2) }
+    let audioStop = rRun { try await audioRecorder.stop() }
+    switch audioStop {
+    case .success(let result):
+        rExpectEqual(result.audioFrameCount, 2, "结果包含 2 帧音频")
+        rExpectEqual(result.frameCount, 1, "结果仍包含 1 帧视频")
+    case .failure(let error):
+        rExpect(false, "带音频录制 stop 不应失败：\(error)")
+    }
+    rExpectEqual(audioWriter.appendAudioCount, 2, "2 帧音频都送进写入器")
+
+    // 默认（不开声音）时 includesAudio=false
+    let silentStream = MockStream()
+    let silentWriter = MockWriter()
+    let silentRecorder = ScreenRecorder(stream: silentStream, makeWriter: { silentWriter })
+    _ = rRun { try await silentRecorder.start(region: region, outputURL: outputURL) }
+    rExpectEqual(silentWriter.startedIncludesAudio, false, "默认 includesAudio=false")
 
     // 7) finish 失败（例如空录制）向上抛
     let eStream = MockStream()

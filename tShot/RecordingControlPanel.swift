@@ -14,7 +14,7 @@ final class RecordingControlPanel {
     }
 
     /// 就绪态尺寸（含帧率 / 光标两个选项控件）；录制态尺寸
-    static let readySize = CGSize(width: 444, height: 36)
+    static let readySize = CGSize(width: 508, height: 36)
     static let recordingSize = CGSize(width: 176, height: 36)
 
     var onStart: (() -> Void)?
@@ -150,12 +150,13 @@ final class RecordingControlPanel {
         override var acceptsFirstResponder: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-        // 就绪态：宽 444 → [开始录制 122][帧率 62][清晰度 64][倒计时 64][光标 54][✕ 32]，间距 6，左右边距 8
+        // 就绪态：宽 508 → [开始录制 122][帧率 62][清晰度 64][倒计时 64][声音 58][光标 54][✕ 32]，间距 6，左右边距 8
         private var startRect: CGRect { CGRect(x: 8, y: 6, width: 122, height: 24) }
         private var frameRateRect: CGRect { CGRect(x: 136, y: 6, width: 62, height: 24) }
         private var qualityRect: CGRect { CGRect(x: 204, y: 6, width: 64, height: 24) }
         private var countdownRect: CGRect { CGRect(x: 274, y: 6, width: 64, height: 24) }
-        private var cursorRect: CGRect { CGRect(x: 344, y: 6, width: 54, height: 24) }
+        private var soundRect: CGRect { CGRect(x: 344, y: 6, width: 58, height: 24) }
+        private var cursorRect: CGRect { CGRect(x: 408, y: 6, width: 54, height: 24) }
         private var cancelRect: CGRect { CGRect(x: bounds.width - 8 - 32, y: 6, width: 32, height: 24) }
         // 录制态：宽 176 → [计时][停止 60]
         private var stopRect: CGRect { CGRect(x: 108, y: 6, width: 60, height: 24) }
@@ -224,6 +225,15 @@ final class RecordingControlPanel {
             drawText(countdownTitle, in: countdownRect,
                      color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
 
+            // [✓ 声音 / 声音]（系统声音开关：关掉时暗一点，不带勾）
+            let soundPill = NSBezierPath(roundedRect: soundRect, xRadius: 6, yRadius: 6)
+            NSColor(calibratedWhite: 1, alpha: options.capturesSystemAudio ? 0.18 : 0.06).setFill()
+            soundPill.fill()
+            drawText(options.capturesSystemAudio ? L10n.t("✓ 声音", "✓ Sound") : L10n.t("声音", "Sound"),
+                     in: soundRect,
+                     color: options.capturesSystemAudio ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
+                     size: 11, weight: .medium)
+
             // [✓ 光标]（关掉时暗一点，不带勾）
             let cursorPill = NSBezierPath(roundedRect: cursorRect, xRadius: 6, yRadius: 6)
             NSColor(calibratedWhite: 1, alpha: options.showsCursor ? 0.18 : 0.06).setFill()
@@ -290,6 +300,10 @@ final class RecordingControlPanel {
                     showQualityMenu(from: qualityRect)
                 } else if countdownRect.contains(point) {
                     showCountdownMenu(from: countdownRect)
+                } else if soundRect.contains(point) {
+                    options.capturesSystemAudio.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
                 } else if cursorRect.contains(point) {
                     options.showsCursor.toggle()
                     onOptionsChange?(options)

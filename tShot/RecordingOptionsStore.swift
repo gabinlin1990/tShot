@@ -7,6 +7,7 @@ enum RecordingOptionsStore {
     private static let showsCursorKey = "tShot.recording.showsCursor"
     private static let qualityKey = "tShot.recording.quality"
     private static let countdownKey = "tShot.recording.countdownSeconds"
+    private static let audioKey = "tShot.recording.capturesSystemAudio"
 
     /// 设置窗口「帧率」下拉里可选的档位（UI 演示默认 15 fps 足够、体积小）
     static let selectableFrameRates = [10, 15, 24, 30, 60]
@@ -28,6 +29,9 @@ enum RecordingOptionsStore {
         if defaults.object(forKey: countdownKey) != nil {
             options.countdownSeconds = max(0, defaults.integer(forKey: countdownKey))
         }
+        if defaults.object(forKey: audioKey) != nil {
+            options.capturesSystemAudio = defaults.bool(forKey: audioKey)
+        }
         return options
     }
 
@@ -37,5 +41,6 @@ enum RecordingOptionsStore {
         defaults.set(options.showsCursor, forKey: showsCursorKey)
         defaults.set(options.quality.rawValue, forKey: qualityKey)
         defaults.set(options.countdownSeconds, forKey: countdownKey)
+        defaults.set(options.capturesSystemAudio, forKey: audioKey)
     }
 }
