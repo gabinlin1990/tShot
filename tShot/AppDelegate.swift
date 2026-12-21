@@ -1,5 +1,8 @@
 import Cocoa
 import UniformTypeIdentifiers
+import os
+
+private let appLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "App")
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
@@ -146,7 +149,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                                            screenRect: screenRect, viewRect: viewRect,
                                                            annotations: annotations)
                     try ScreenshotOutput.copyToPasteboard(image)
-                    print("已复制到剪贴板: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
+                    appLogger.info("已复制到剪贴板: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
                 } catch {
                     self.showError(error)
                 }
@@ -212,7 +215,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 try ScreenshotOutput.writePNG(image, to: url)
                 closeMaskWindows()
-                print("已保存到: \(url.path)（\(image.width)×\(image.height)）")
+                appLogger.info("已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
             } catch {
                 closeMaskWindows()
                 showError(error)

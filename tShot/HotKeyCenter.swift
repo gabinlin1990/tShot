@@ -1,5 +1,8 @@
 import Carbon.HIToolbox
 import Cocoa
+import os
+
+private let hotKeyLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "HotKey")
 
 /// 全局热键：用 Carbon 的 RegisterEventHotKey 系统级注册。
 /// 优点：不需要「辅助功能」权限，任何 App 在前台都能收到。
@@ -28,7 +31,7 @@ final class HotKeyCenter {
         unregisterHotKey()
 
         guard config.isValid else {
-            print("全局热键配置无效：\(config.displayString)")
+            hotKeyLogger.error("全局热键配置无效：\(self.config.displayString, privacy: .public)")
             return
         }
         let status = RegisterEventHotKey(
@@ -41,7 +44,7 @@ final class HotKeyCenter {
         )
         if status != noErr {
             hotKeyRef = nil
-            print("全局热键注册失败（可能被别的 App 占用）：\(config.displayString) status=\(status)")
+            hotKeyLogger.error("全局热键注册失败（可能被别的 App 占用）：\(self.config.displayString, privacy: .public) status=\(status)")
         }
     }
 
@@ -98,7 +101,7 @@ final class HotKeyCenter {
         )
         handlerInstalled = (status == noErr)
         if status != noErr {
-            print("全局热键事件处理器安装失败：\(status)")
+            hotKeyLogger.error("全局热键事件处理器安装失败：\(status)")
         }
     }
 

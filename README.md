@@ -137,11 +137,15 @@ scripts/test.sh               # 一键跑单测（swiftc 编译 + 运行）
 bash scripts/test.sh
 ```
 
-- 用 `swiftc` 把 `SelectionGeometry.swift`、`CaptureGeometry.swift`、`AnnotationGeometry.swift`、`AnnotationSession.swift` 和 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。
-- 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、标注框/点 → 裁剪图像素（含 Y 翻转与 2x 线宽）、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 396 项断言。
+- 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，23 项）：默认显示 ⌥⌘A、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
-- **`AnnotationSession` 状态机**（`Tests/AnnotationSessionTests.swift`，51 项）：属性区显隐规则与粘性展开（点工具后常驻、resetAll 才清）、点工具同键取消/换键清选中并收色盘、画完自动选中且工具保持选中（不退出）、选中/取消选中/越界下标忽略、色盘开关与「＋」只收起不重开、`resetAll`。
+- **`AnnotationSession` 状态机**（`Tests/AnnotationSessionTests.swift`，51 项）：属性区显隐规则与粘性展开（点工具后常驻、resetAll 才清）、点工具同键取消/换键清选中并收色盘、画完自动选中且工具保持选中（不退出）、按稳定 id 选中/取消选中（重复点幂等）、色盘开关与「＋」只收起不重开、`resetAll`。
+- **数据模型**（`Tests/DocumentModelTests.swift`，55 项）：Annotation 稳定 id（拷贝不变、改属性不变、新建不同）与 `==` 忽略 id、AnnotationDocument 按 id 查找同名标注与删除后下标变化、HistoryStack 撤销/重做后 `contains(id:)`、ToolStyleStore 默认值/各工具互不共用/滑块范围夹取/adopt/styleKind 优先级。
+- **统一渲染**（`Tests/AnnotationPainterTests.swift`，8 项）：预览与导出逐像素一致（方框/箭头/画笔/文本/马赛克）、2x 导出 CTM 位置与线宽、马赛克按块取样。
+- **工具栏布局**（`Tests/ToolbarLayoutTests.swift`，63 项）：尺寸/两行布局、选区贴底翻到上方、贴右夹回视图、各工具专属按钮（颜色/字体/类型/滑块）、点击命中、滑块加宽命中区、色盘布局。
+- **截图输出**（`Tests/OutputTests.swift`，8 项）：默认文件名（固定时区）、PNG 魔数、原子写文件、写入失败抛 writeFailed、剪贴板 PNG+TIFF。
 - **`AnnotationTools`**（`Tests/AnnotationToolsTests.swift`，22 项）：画笔逐段命中（横/竖/单点/空点集/超距）、画笔整体平移与越界夹取、文本按宽自动换行高度（窄框更高 / 短文本单行 / 空文本 0）、新形态 `Annotation` Equatable（文本字体不同、画笔点不同、马赛克大小不同）。
 - **OCR 能力层**（`Tests/OCRTests.swift`，30 项）：归一化框 → 选区视图坐标（左下同原点只缩放平移）、归一化框 → 像素矩形（翻 Y）、阅读顺序（两行两列 / 同行左右 / 换行上下 / 空与单行）、结果拼文本、默认选项、`OCRService` 注入 mock 引擎（成功 / 引擎不可用 / 识别失败透传）、错误描述。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。

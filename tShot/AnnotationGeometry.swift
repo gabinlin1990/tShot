@@ -6,40 +6,10 @@ enum AnnotationHandle: Equatable {
     case arrowTail, arrowTip
 }
 
-/// 标注坐标换算 / 箭头几何 / 命中判定 / 取色的纯函数（不依赖 AppKit），便于单测。
+/// 标注几何 / 命中判定 / 取色的纯函数（不依赖 AppKit），便于单测。
+/// 注意：标注的坐标换算不再在这里做——统一渲染后一切按「视图坐标」画，由 `AnnotationRenderer`
+/// 通过 CTM 映射到输出像素（见 AnnotationPainter）。
 enum AnnotationGeometry {
-    // MARK: - 换算
-
-    /// 标注矩形（选区所在视图坐标，左下原点）→ 裁剪图上的像素矩形（左上原点）
-    static func pixelRect(for rect: CGRect, selection: CGRect, imageSize: CGSize) -> CGRect {
-        guard selection.width > 0, selection.height > 0 else { return .null }
-        let factorX = imageSize.width / selection.width
-        let factorY = imageSize.height / selection.height
-        return CGRect(
-            x: (rect.minX - selection.minX) * factorX,
-            y: (selection.maxY - rect.maxY) * factorY,
-            width: rect.width * factorX,
-            height: rect.height * factorY
-        )
-    }
-
-    /// 点（视图坐标，左下原点）→ 裁剪图像素点（左上原点）
-    static func pixelPoint(for point: CGPoint, selection: CGRect, imageSize: CGSize) -> CGPoint {
-        guard selection.width > 0, selection.height > 0 else { return point }
-        let factorX = imageSize.width / selection.width
-        let factorY = imageSize.height / selection.height
-        return CGPoint(
-            x: (point.x - selection.minX) * factorX,
-            y: (selection.maxY - point.y) * factorY
-        )
-    }
-
-    /// 线宽（点）→ 像素线宽
-    static func pixelLineWidth(_ width: CGFloat, selection: CGRect, imageSize: CGSize) -> CGFloat {
-        guard selection.width > 0 else { return width }
-        return width * (imageSize.width / selection.width)
-    }
-
     // MARK: - 箭头头部
 
     /// 箭头头部两条短边的端点（tail → tip 方向）。返回与输入同一坐标系下的 left / right。

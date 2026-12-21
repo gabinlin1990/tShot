@@ -27,9 +27,6 @@ class SelectionView: NSView {
         NSColor(srgbRed: 0.04, green: 0.52, blue: 1.00, alpha: 1),   // 蓝
         NSColor(srgbRed: 1.00, green: 1.00, blue: 1.00, alpha: 1)    // 白
     ]
-    /// 粗细（线宽）范围，点
-    static let minLineWidth: CGFloat = 1
-    static let maxLineWidth: CGFloat = 20
 
     private let screenshotImage: NSImage
     private let screenshotCG: CGImage
@@ -649,7 +646,6 @@ class SelectionView: NSView {
             endEdit()                           // 没实际变化会自动忽略
         }
         needsDisplay = true
-        print("选区（点）: \(selection)")
     }
 
     override func rightMouseDown(with event: NSEvent) {

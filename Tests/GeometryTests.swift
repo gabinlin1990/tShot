@@ -132,37 +132,8 @@ func runGeometryTests() -> Int {
                                      imageSize: CGSize(width: 1920, height: 1080)) == nil, "完全在屏幕外 → nil")
 
     // ============================================================
-    // MARK: - AnnotationGeometry（方框标注 → 裁剪图像素）
+    // MARK: - AnnotationGeometry（箭头头部 / 手柄 / 命中 / 取色）
     // ============================================================
-
-    let annotationSelection = CGRect(x: 400, y: 300, width: 250, height: 200)   // 视图坐标
-    let annotationImage = CGSize(width: 500, height: 400)                        // 2x 像素
-
-    // 标注框 (450,350,50,40) → x=(450-400)*2=100，top=(500-390)*2=220，宽 100 高 80
-    expectEqual(AnnotationGeometry.pixelRect(for: CGRect(x: 450, y: 350, width: 50, height: 40),
-                                             selection: annotationSelection,
-                                             imageSize: annotationImage),
-                CGRect(x: 100, y: 220, width: 100, height: 80), "2x：标注 → 像素（翻转 Y）")
-
-    expectEqual(AnnotationGeometry.pixelRect(for: CGRect(x: 400, y: 300, width: 250, height: 200),
-                                             selection: annotationSelection,
-                                             imageSize: annotationImage),
-                CGRect(x: 0, y: 0, width: 500, height: 400), "铺满选区的标注 → 贴满整图")
-
-    expect(AnnotationGeometry.pixelRect(for: CGRect(x: 0, y: 0, width: 10, height: 10),
-                                        selection: .null,
-                                        imageSize: annotationImage).isNull, "选区为空 → null")
-
-    expectEqual(AnnotationGeometry.pixelLineWidth(4, selection: annotationSelection, imageSize: annotationImage),
-                8, "2x：线宽 4 点 → 8 像素")
-    expectEqual(AnnotationGeometry.pixelLineWidth(4, selection: .null, imageSize: annotationImage),
-                4, "选区为空 → 原样返回")
-
-    // 点换算：视图坐标（左下原点）→ 像素点（左上原点）
-    expectEqual(AnnotationGeometry.pixelPoint(for: CGPoint(x: 450, y: 350),
-                                              selection: annotationSelection,
-                                              imageSize: annotationImage),
-                CGPoint(x: 100, y: 300), "点 → 像素（翻转 Y）")
 
     // 箭头头部几何：tail (0,0) → tip (100,0)，线宽 4 → 头长 14、±25°
     if let head = AnnotationGeometry.arrowHeadPoints(from: CGPoint(x: 0, y: 0),
