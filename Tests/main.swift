@@ -1,5 +1,5 @@
 import Foundation
 
 // 测试入口：swiftc 要求顶层语句只在 main.swift 里
-let failedCount = runGeometryTests() + runAnnotationSessionTests() + runHistoryTests() + runHotKeyConfigTests() + runAnnotationToolsTests() + runOCRTests() + runStitchTests() + runLongCaptureSessionTests() + runLongCapturePreviewLayoutTests() + runOCRCropTests() + runAnnotationPainterTests() + runDocumentModelTests() + runToolbarLayoutTests() + runScreenshotOutputTests() + runStylePersistenceTests() + runSelectionInteractionTests() + runL10nTooltipTests() + runRecordingTests() + runShelfStoreTests()
+let failedCount = runGeometryTests() + runAnnotationSessionTests() + runHistoryTests() + runHotKeyConfigTests() + runAnnotationToolsTests() + runOCRTests() + runStitchTests() + runLongCaptureSessionTests() + runLongCapturePreviewLayoutTests() + runOCRCropTests() + runAnnotationPainterTests() + runDocumentModelTests() + runToolbarLayoutTests() + runScreenshotOutputTests() + runStylePersistenceTests() + runSelectionInteractionTests() + runL10nTooltipTests() + runRecordingTests() + runRecordingAudioTests() + runShelfStoreTests()
 exit(failedCount == 0 ? 0 : 1)
