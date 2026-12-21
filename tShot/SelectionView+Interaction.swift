@@ -160,6 +160,13 @@ extension SelectionView {
         case .none:
             return
         }
+        // 拖动标注 / 拖动选区时：张开抓手 → 闭手
+        switch mode {
+        case .moving, .movingAnnotation:
+            NSCursor.closedHand.set()
+        default:
+            break
+        }
         needsDisplay = true
     }
 
@@ -215,6 +222,8 @@ extension SelectionView {
         if isRecordingPicker, SelectionGeometry.isValid(selection) {
             onRecordingSelectionChanged?(selection)
         }
+        // 松手后按当前落点恢复光标（闭合抓手 → 张开 / 箭头）
+        updateHoverCursor(at: point)
     }
 
     override func rightMouseDown(with event: NSEvent) {

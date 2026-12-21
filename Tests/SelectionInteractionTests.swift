@@ -198,6 +198,33 @@ func runSelectionInteractionTests() -> Int {
     iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 110, y: 225), annotation: mosaicAnn), "马赛克边框带命中")
     iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 130, y: 225), annotation: mosaicAnn), "马赛克内部不算边")
 
+    // MARK: 7) 悬停光标：边缘/线身/没工具时的框内 → 抓手；其余箭头
+
+    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 140, y: 160), selection: selection,
+                                                  annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .grab, "方框工具激活 + 悬停在旧方框边框带 → 抓手")
+    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 170, y: 160), selection: selection,
+                                                  annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .arrow, "方框工具激活 + 悬停在方框内部 → 箭头（这里按下是画新的）")
+    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 170, y: 160), selection: selection,
+                                                  annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
+                 .grab, "没工具 + 悬停在方框内部 → 抓手（可选中拖动）")
+    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 150, y: 140), selection: selection,
+                                                  annotations: [arrowAnn], selectedAnnotationIndex: nil, activeTool: .arrow),
+                 .grab, "箭头工具激活 + 悬停在箭头线身 → 抓手")
+    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 140, y: 180), selection: selection,
+                                                  annotations: [rectAnn], selectedAnnotationIndex: 0, activeTool: .rectangle),
+                 .grab, "悬停在选中标注的手柄上 → 抓手")
+    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 250, y: 220), selection: selection,
+                                                  annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .arrow, "选区内空白 → 箭头")
+    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 50, y: 60), selection: selection,
+                                                  annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
+                 .arrow, "选区外 → 箭头")
+    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 135, y: 110), selection: selection,
+                                                  annotations: [brushAnn], selectedAnnotationIndex: nil, activeTool: .brush),
+                 .grab, "画笔工具激活 + 悬停在画笔线身 → 抓手")
+
     if interFailures == 0 {
         print("✅ SelectionInteraction \(interChecks) 项断言全部通过")
     } else {

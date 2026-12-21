@@ -81,6 +81,37 @@ enum SelectionInteraction {
         }
     }
 
+    /// 悬停光标语义（纯判定）：可抓 → 张开抓手；其余 → 箭头
+    enum HoverCursor: Equatable {
+        case arrow
+        case grab
+    }
+
+    /// 鼠标悬停在该点时：选中标注的手柄 / 标注边缘（方框/文本/马赛克边框带、箭头/画笔线身）/
+    /// 没工具时的标注主体 → 可抓（抓手）；其余空白 → 箭头。
+    static func hoverCursor(at point: CGPoint,
+                            selection: CGRect,
+                            annotations: [Annotation],
+                            selectedAnnotationIndex: Int?,
+                            activeTool: AnnotationTool?) -> HoverCursor {
+        // 选中标注的手柄
+        if let index = selectedAnnotationIndex, annotations.indices.contains(index),
+           handle(at: point, for: annotations[index]) != nil {
+            return .grab
+        }
+        // 边缘命中（与 press 的 ③ 一致）
+        for index in annotations.indices.reversed() where edgeHit(at: point, annotation: annotations[index]) {
+            return .grab
+        }
+        // 没选工具时：框内主体也能抓（与 press 的 ④ 一致）
+        if activeTool == nil {
+            for index in annotations.indices.reversed() where bodyHit(at: point, annotation: annotations[index]) {
+                return .grab
+            }
+        }
+        return .arrow
+    }
+
     /// 边缘命中（iShot 式）：
     /// - 方框 / 文本 / 马赛克：框的**边框带**算命中（内部不算 → 工具激活时可在框内继续叠加画新的）
     /// - 箭头 / 画笔：本身就是线条，整条都算"边"

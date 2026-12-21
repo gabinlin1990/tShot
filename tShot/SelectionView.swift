@@ -106,6 +106,40 @@ class SelectionView: NSView {
         }
     }
 
+    // 悬停光标（边缘/手柄 → 张开抓手）
+    var hoverTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateHoverCursor(at: clamped(convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
+    }
+
+    /// 悬停判定：手柄 / 标注边缘（方框/文本/马赛克边框带、箭头/画笔线身）/ 没工具时的框内 → 张开抓手；其余箭头。
+    /// 正在拖动或正在编辑文字时不抢光标（拖动中由 mouseDragged 设闭手，文本编辑保持 I 型光标）。
+    func updateHoverCursor(at point: CGPoint) {
+        guard textEditor == nil, case .none = mode else { return }
+        let cursor = SelectionInteraction.hoverCursor(at: point, selection: selection, annotations: annotations,
+                                                      selectedAnnotationIndex: selectedAnnotationIndex,
+                                                      activeTool: session.activeTool)
+        switch cursor {
+        case .grab: NSCursor.openHand.set()
+        case .arrow: NSCursor.arrow.set()
+        }
+    }
+
     override var acceptsFirstResponder: Bool { true }
 
     /// App 还没激活时，第一下点击也直接交给这个视图当拖动起点（不用先点一下"进入"遮罩）
