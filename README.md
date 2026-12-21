@@ -73,12 +73,16 @@ macOS 的 TCC 要求用户手动授权，只需一次：
 ```
 tShot/
 ├── main.swift                # NSApplication 入口（.accessory：无 Dock 图标）
-├── AppDelegate.swift         # 状态栏菜单、热键接线、截图流程调度
+├── AppDelegate.swift         # 状态栏菜单、热键接线、设置窗口（只做接线）
+├── CaptureFlowController.swift # 截图流程编排：权限检查 → 逐屏冻结 → 铺遮罩 → 剪贴板 / 保存面板 / 取消恢复
 ├── HotKeyConfig.swift        # 热键配置：键码表、显示串（⌥⌘A）、菜单 keyEquivalent 换算、录制解析、UserDefaults 持久化
 ├── HotKeyCenter.swift        # Carbon RegisterEventHotKey 全局热键（不需要辅助功能权限）；支持换键/临时停用
 ├── SettingsWindowController.swift # 设置窗口 + 快捷键录制框（本地事件监听、Esc 取消、恢复默认）
 ├── MaskWindow.swift          # 无边框、不透明、level = .screenSaver 的遮罩窗口
-├── SelectionView.swift       # 选区视图：冻结画面 + 压暗 + 选区/标注手柄 + 尺寸；鼠标键盘交互与编辑编排（历史提交走 beginEdit/endEdit/performEdit）
+├── SelectionView.swift       # 选区视图本体：状态属性 + 冻结画面/压暗/手柄/尺寸绘制 + 坐标夹取
+├── SelectionView+Styling.swift     # 工具栏/色盘联动、属性同步、撤销重做（beginEdit/endEdit/performEdit）
+├── SelectionView+Interaction.swift # 鼠标/键盘事件：选区与标注的交互分发
+├── SelectionView+Annotations.swift # 标注草稿/编辑、字体菜单、文本原位编辑（TextEditorView）
 ├── SelectionToolbarLayout.swift  # 工具栏/色盘纯布局：按钮矩形、贴选区上下翻转、夹回视图、点击命中、滑块加宽命中区（可单测）
 ├── SelectionToolbarPainter.swift # 工具栏/色盘绘制（纯 UI 装饰，不进导出图）：图标、色盘圆盘缓存、滑块
 ├── ScreenshotOutput.swift    # 截图输出：PNG 编码、默认文件名、原子写文件、剪贴板（PNG+TIFF）（可单测）
