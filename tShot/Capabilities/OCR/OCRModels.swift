@@ -66,11 +66,11 @@ enum OCRError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .engineUnavailable(let engine):
-            return "当前系统上文字识别引擎（\(engine)）不可用。"
+            return L10n.t("当前系统上文字识别引擎（\(engine)）不可用。", "Text recognition engine (\(engine)) is unavailable on this system.")
         case .invalidImage:
-            return "没有可识别的图像。"
+            return L10n.t("没有可识别的图像。", "No image to recognize.")
         case .recognitionFailed(let message):
-            return "文字识别失败：\(message)"
+            return L10n.t("文字识别失败：\(message)", "Text recognition failed: \(message)")
         }
     }
 }

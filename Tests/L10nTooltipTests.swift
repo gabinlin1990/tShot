@@ -73,6 +73,17 @@ func runL10nTooltipTests() -> Int {
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
 
+    // MARK: 3.5) 错误文案 / 长截图状态也随语言
+
+    L10n.language = .english
+    lExpectEqual(OCRError.invalidImage.errorDescription, "No image to recognize.", "英文：OCR 无图错误")
+    lExpectEqual(RecordingError.emptyRecording.errorDescription, "No frames were recorded", "英文：录屏空结果错误")
+    lExpectEqual(ScreenshotOutput.OutputError.encodeFailed.errorDescription, "Could not encode the screenshot to PNG.", "英文：PNG 编码失败")
+    L10n.language = .simplifiedChinese
+    lExpectEqual(OCRError.invalidImage.errorDescription, "没有可识别的图像。", "中文：OCR 无图错误")
+    lExpectEqual(RecordingError.emptyRecording.errorDescription, "没有录到任何画面", "中文：录屏空结果错误")
+    lExpectEqual(ScreenshotOutput.OutputError.encodeFailed.errorDescription, "无法把截图编码成 PNG。", "中文：PNG 编码失败")
+
     // MARK: 4) 语言选项名（用各自语言自述）
 
     lExpectEqual(AppLanguage.simplifiedChinese.displayName, "简体中文", "中文选项名固定")

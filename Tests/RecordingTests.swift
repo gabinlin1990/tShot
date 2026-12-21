@@ -218,13 +218,13 @@ func runRecordingTests() -> Int {
     rExpect(RecordingGeometry.defaultOutputFileName().hasSuffix(".mp4"), "默认文件名以 .mp4 结尾")
 
     // MARK: 错误文案
-    rExpect(RecordingError.alreadyRecording.errorDescription?.contains("已经在录制") == true, "alreadyRecording 中文描述")
-    rExpect(RecordingError.notRecording.errorDescription?.contains("没有在录制") == true, "notRecording 中文描述")
-    rExpect(RecordingError.invalidRegion.errorDescription?.contains("不合法") == true, "invalidRegion 中文描述")
+    rExpect(RecordingError.alreadyRecording.errorDescription?.contains(L10n.t("已经在录制", "Already recording")) == true, "alreadyRecording 描述")
+    rExpect(RecordingError.notRecording.errorDescription?.contains(L10n.t("没有在录制", "Not recording")) == true, "notRecording 描述")
+    rExpect(RecordingError.invalidRegion.errorDescription?.contains(L10n.t("不合法", "Invalid recording region")) == true, "invalidRegion 描述")
     rExpect(RecordingError.displayUnavailable(7).errorDescription?.contains("7") == true, "displayUnavailable 带 displayID")
     rExpect(RecordingError.streamFailed("abc").errorDescription?.contains("abc") == true, "streamFailed 带原因")
     rExpect(RecordingError.writerFailed("xyz").errorDescription?.contains("xyz") == true, "writerFailed 带原因")
-    rExpect(RecordingError.emptyRecording.errorDescription?.contains("没有录到") == true, "emptyRecording 中文描述")
+    rExpect(RecordingError.emptyRecording.errorDescription?.contains(L10n.t("没有录到", "No frames were recorded")) == true, "emptyRecording 描述")
 
     // MARK: ScreenRecorder 生命周期（mock）
     // 1) 正常录制：start 参数传递 → 来帧 → stop 收尾（先停流，再等队列，再 finish）

@@ -10,9 +10,9 @@ enum ScreenshotOutput {
         var errorDescription: String? {
             switch self {
             case .encodeFailed:
-                return "无法把截图编码成 PNG。"
+                return L10n.t("无法把截图编码成 PNG。", "Could not encode the screenshot to PNG.")
             case .writeFailed(let message):
-                return "保存文件失败：\(message)"
+                return L10n.t("保存文件失败：\(message)", "Failed to save file: \(message)")
             }
         }
     }

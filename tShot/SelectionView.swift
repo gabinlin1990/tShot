@@ -222,9 +222,10 @@ class SelectionView: NSView {
 
         // 6. 选区尺寸（像素）
         let scale = window?.backingScaleFactor ?? 2
+        let sizeText = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
         let text = isRecordingPicker
-            ? "\(Int(selection.width * scale)) × \(Int(selection.height * scale))  ·  回车开始录制 · ESC 取消"
-            : "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
+            ? L10n.t("\(sizeText)  ·  回车开始录制 · ESC 取消", "\(sizeText)  ·  Return to record · Esc to cancel")
+            : sizeText
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white

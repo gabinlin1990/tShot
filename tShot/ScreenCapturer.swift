@@ -10,13 +10,13 @@ enum CaptureError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .displayNotFound:
-            return "没有找到对应的显示器。"
+            return L10n.t("没有找到对应的显示器。", "No matching display found.")
         case .captureFailed(let message):
-            return "截屏失败：\(message)"
+            return L10n.t("截屏失败：\(message)", "Capture failed: \(message)")
         case .cropFailed:
-            return "裁剪选区失败。"
+            return L10n.t("裁剪选区失败。", "Failed to crop the selection.")
         case .encodeFailed:
-            return "无法把截图编码成图片数据。"
+            return L10n.t("无法把截图编码成图片数据。", "Could not encode the screenshot.")
         }
     }
 }

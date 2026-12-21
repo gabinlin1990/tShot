@@ -161,13 +161,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         recordingStartedAt = startedAt
         statusItem.length = NSStatusItem.variableLength
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "录制中")
+            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: L10n.t("录制中", "Recording"))
             button.image?.isTemplate = true
             button.contentTintColor = .systemRed
             button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         }
         if let menu = statusItem.menu {
-            let stopItem = NSMenuItem(title: "■ 停止录制", action: #selector(menuStopRecording), keyEquivalent: "")
+            let stopItem = NSMenuItem(title: L10n.t("■ 停止录制", "■ Stop Recording"), action: #selector(menuStopRecording), keyEquivalent: "")
             stopItem.target = self
             let separator = NSMenuItem.separator()
             menu.insertItem(separator, at: 0)
@@ -187,7 +187,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard let startedAt = recordingStartedAt else { return }
         let elapsed = RecordingGeometry.formatElapsed(Date().timeIntervalSince(startedAt))
         statusItem.button?.title = " " + elapsed
-        recordingStatusStopItem?.title = "■ 停止录制（\(elapsed)）"
+        recordingStatusStopItem?.title = L10n.t("■ 停止录制（\(elapsed)）", "■ Stop Recording (\(elapsed))")
     }
 
     private func leaveRecordingStatus() {

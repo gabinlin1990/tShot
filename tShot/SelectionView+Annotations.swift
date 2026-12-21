@@ -45,7 +45,7 @@ extension SelectionView {
     func showMosaicTypeMenu(from rect: CGRect) {
         session.didPickPreset()
         let menu = NSMenu()
-        let item = NSMenuItem(title: "马赛克", action: #selector(selectMosaicTypeFromMenu(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: L10n.t("马赛克", "Mosaic"), action: #selector(selectMosaicTypeFromMenu(_:)), keyEquivalent: "")
         item.target = self
         item.state = .on
         menu.addItem(item)

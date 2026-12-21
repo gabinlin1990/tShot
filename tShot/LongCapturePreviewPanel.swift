@@ -35,7 +35,7 @@ final class LongCapturePreviewView: NSView {
         var canFinish: Bool
     }
 
-    var state = State(canvas: nil, direction: nil, statusText: "等待画面…",
+    var state = State(canvas: nil, direction: nil, statusText: L10n.t("等待画面…", "Waiting for frames…"),
                       warningText: nil, canFinish: false) {
         didSet { needsDisplay = true }
     }
@@ -63,18 +63,18 @@ final class LongCapturePreviewView: NSView {
         background.stroke()
 
         // 标题
-        drawText("长截图", in: rects.title,
+        drawText(L10n.t("长截图", "Long Screenshot"), in: rects.title,
                  font: .systemFont(ofSize: 13, weight: .semibold),
                  color: .white)
 
         // 滚动方向
         let directionText: String
         switch state.direction {
-        case .down: directionText = "滚动方向：↓ 向下"
-        case .up: directionText = "滚动方向：↑ 向上"
-        case .right: directionText = "滚动方向：→ 向右"
-        case .left: directionText = "滚动方向：← 向左"
-        case nil: directionText = "滚动方向：检测中…"
+        case .down: directionText = L10n.t("滚动方向：↓ 向下", "Direction: ↓ Down")
+        case .up: directionText = L10n.t("滚动方向：↑ 向上", "Direction: ↑ Up")
+        case .right: directionText = L10n.t("滚动方向：→ 向右", "Direction: → Right")
+        case .left: directionText = L10n.t("滚动方向：← 向左", "Direction: ← Left")
+        case nil: directionText = L10n.t("滚动方向：检测中…", "Direction: detecting…")
         }
         drawText(directionText, in: rects.direction,
                  font: .systemFont(ofSize: 11, weight: .regular),
@@ -93,7 +93,7 @@ final class LongCapturePreviewView: NSView {
             NSImage(cgImage: canvas, size: size).draw(in: drawRect)
             NSGraphicsContext.restoreGraphicsState()
         } else {
-            drawCenteredText("滚动页面开始拼接", in: rects.preview,
+            drawCenteredText(L10n.t("滚动页面开始拼接", "Scroll the page to start stitching"), in: rects.preview,
                              color: NSColor(calibratedWhite: 1, alpha: 0.45), size: 11)
         }
 
@@ -112,9 +112,9 @@ final class LongCapturePreviewView: NSView {
         }
 
         // 按钮
-        drawButton(rects.finishButton, title: "完成", primary: true, enabled: state.canFinish)
-        drawButton(rects.saveButton, title: "保存…", primary: false, enabled: state.canFinish)
-        drawButton(rects.cancelButton, title: "取消", primary: false, enabled: true)
+        drawButton(rects.finishButton, title: L10n.t("完成", "Done"), primary: true, enabled: state.canFinish)
+        drawButton(rects.saveButton, title: L10n.t("保存…", "Save…"), primary: false, enabled: state.canFinish)
+        drawButton(rects.cancelButton, title: L10n.t("取消", "Cancel"), primary: false, enabled: true)
     }
 
     // MARK: - 点击

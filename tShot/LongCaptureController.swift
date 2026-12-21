@@ -120,7 +120,7 @@ final class LongCaptureController {
             handle(result)
         } catch {
             guard !isPaused, !isFinished else { return }
-            captureErrorText = "抓帧失败：\(error.localizedDescription)"
+            captureErrorText = L10n.t("抓帧失败：\(error.localizedDescription)", "Frame capture failed: \(error.localizedDescription)")
             refreshPreview()
         }
     }
@@ -146,18 +146,18 @@ final class LongCaptureController {
 
         let status: String
         if let canvas {
-            status = "已拼接 \(canvas.width) × \(canvas.height) px"
+            status = L10n.t("已拼接 \(canvas.width) × \(canvas.height) px", "Stitched \(canvas.width) × \(canvas.height) px")
         } else {
-            status = "等待画面…"
+            status = L10n.t("等待画面…", "Waiting for frames…")
         }
 
         let warning: String?
         if let captureErrorText {
             warning = captureErrorText
         } else if session.isAtLimit {
-            warning = "已达最大长度上限，可以完成或保存了"
+            warning = L10n.t("已达最大长度上限，可以完成或保存了", "Reached the maximum length — you can finish or save now")
         } else if session.consecutiveFailures >= 2 {
-            warning = "这一下没拼上：滚慢一点试试"
+            warning = L10n.t("这一下没拼上：滚慢一点试试", "This step didn't stitch — try scrolling a bit slower")
         } else {
             warning = nil
         }
@@ -197,8 +197,8 @@ final class LongCaptureController {
         }
 
         let panel = NSSavePanel()
-        panel.title = "保存长截图"
-        panel.prompt = "保存"
+        panel.title = L10n.t("保存长截图", "Save Long Screenshot")
+        panel.prompt = L10n.t("保存", "Save")
         panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName()
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
@@ -249,7 +249,7 @@ final class LongCaptureController {
             NSApp.activate(ignoringOtherApps: true)
         }
         let alert = NSAlert()
-        alert.messageText = "长截图失败"
+        alert.messageText = L10n.t("长截图失败", "Long screenshot failed")
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         alert.runModal()
     }
@@ -287,7 +287,7 @@ private final class LongCaptureBorderView: NSView {
         border.stroke()
 
         // 提示文字：选区上方，放不下放下面；带深色小底板，什么背景上都看得清
-        let text = "滚动页面自动拼接 · 左侧实时预览"
+        let text = L10n.t("滚动页面自动拼接 · 左侧实时预览", "Scroll the page to auto-stitch · live preview on the left")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white

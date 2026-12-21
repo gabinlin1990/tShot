@@ -245,8 +245,8 @@ final class RecordingFlowController {
             NSApp.activate(ignoringOtherApps: true)
         }
         let panel = NSSavePanel()
-        panel.title = "保存录屏"
-        panel.prompt = "保存"
+        panel.title = L10n.t("保存录屏", "Save Recording")
+        panel.prompt = L10n.t("保存", "Save")
         panel.nameFieldStringValue = RecordingGeometry.defaultOutputFileName()
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.canCreateDirectories = true
@@ -273,14 +273,18 @@ final class RecordingFlowController {
 
     private func showPermissionAlert() {
         let alert = NSAlert()
-        alert.messageText = "需要“屏幕录制”权限"
-        alert.informativeText = """
+        alert.messageText = L10n.t("需要“屏幕录制”权限", "Screen Recording permission needed")
+        alert.informativeText = L10n.t("""
             tShot 需要屏幕录制权限才能录制屏幕画面。
 
             请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，然后重新打开 tShot。
-            """
-        alert.addButton(withTitle: "打开系统设置")
-        alert.addButton(withTitle: "稍后")
+            """, """
+            tShot needs Screen Recording permission to record the screen.
+
+            Please enable tShot in System Settings → Privacy & Security → Screen Recording, then reopen tShot.
+            """)
+        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
+        alert.addButton(withTitle: L10n.t("稍后", "Later"))
         if alert.runModal() == .alertFirstButtonReturn {
             ScreenPermission.openSettings()
         }
@@ -288,7 +292,7 @@ final class RecordingFlowController {
 
     private func showError(_ error: Error) {
         let alert = NSAlert()
-        alert.messageText = "录屏失败"
+        alert.messageText = L10n.t("录屏失败", "Recording failed")
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         alert.runModal()
     }

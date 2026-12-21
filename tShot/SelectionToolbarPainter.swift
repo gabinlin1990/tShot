@@ -144,7 +144,7 @@ enum SelectionToolbarPainter {
             let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
             NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
             bg.fill()
-            drawCenteredText("马赛克", in: rect, color: .white, size: 11)
+            drawCenteredText(L10n.t("马赛克", "Mosaic"), in: rect, color: .white, size: 11)
         }
 
         // 大小滑块（线宽 1–20 / 字号 8–72 / 格子大小 4–40，可拖）

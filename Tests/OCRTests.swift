@@ -271,7 +271,7 @@ func runOCRTests() -> Int {
     // 中文名（设置窗口长名 / 菜单短名）非空且两档不同
     oExpect(!OCROptionsStore.title(for: .accurate).isEmpty && !OCROptionsStore.title(for: .fast).isEmpty, "长名非空")
     oExpect(OCROptionsStore.title(for: .accurate) != OCROptionsStore.title(for: .fast), "两档长名不同")
-    oExpect(OCROptionsStore.shortTitle(for: .accurate) == "精确" && OCROptionsStore.shortTitle(for: .fast) == "快速", "短名：精确 / 快速")
+    oExpect(OCROptionsStore.shortTitle(for: .accurate) == L10n.t("精确", "Accurate") && OCROptionsStore.shortTitle(for: .fast) == L10n.t("快速", "Fast"), "短名：精确 / 快速（当前语言）")
 
     defaults.removePersistentDomain(forName: suiteName)
 

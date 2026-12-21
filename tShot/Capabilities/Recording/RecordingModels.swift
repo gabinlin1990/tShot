@@ -72,19 +72,19 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .alreadyRecording:
-            return "已经在录制中了"
+            return L10n.t("已经在录制中了", "Already recording")
         case .notRecording:
-            return "当前没有在录制"
+            return L10n.t("当前没有在录制", "Not recording")
         case .invalidRegion:
-            return "录制区域不合法"
+            return L10n.t("录制区域不合法", "Invalid recording region")
         case .displayUnavailable(let displayID):
-            return "找不到要录制的屏幕（displayID: \(displayID)）"
+            return L10n.t("找不到要录制的屏幕（displayID: \(displayID)）", "No display to record (displayID: \(displayID))")
         case .streamFailed(let message):
-            return "抓屏失败：\(message)"
+            return L10n.t("抓屏失败：\(message)", "Screen capture failed: \(message)")
         case .writerFailed(let message):
-            return "视频写入失败：\(message)"
+            return L10n.t("视频写入失败：\(message)", "Video writing failed: \(message)")
         case .emptyRecording:
-            return "没有录到任何画面"
+            return L10n.t("没有录到任何画面", "No frames were recorded")
         }
     }
 }

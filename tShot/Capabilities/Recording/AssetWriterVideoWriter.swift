@@ -54,7 +54,7 @@ private enum AssetWriterSupport {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
-                throw RecordingError.writerFailed("无法覆盖目标文件：\(error.localizedDescription)")
+                throw RecordingError.writerFailed(L10n.t("无法覆盖目标文件：\(error.localizedDescription)", "Could not overwrite the target file: \(error.localizedDescription)"))
             }
         }
     }
@@ -143,7 +143,7 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
 
     func finish() async throws -> RecordingResult {
         guard let writer, let receiver, let url = outputURL else {
-            throw RecordingError.writerFailed("写入器未启动")
+            throw RecordingError.writerFailed(L10n.t("写入器未启动", "Writer not started"))
         }
         self.writer = nil
         self.receiver = nil
@@ -164,7 +164,7 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         await writer.finishWriting()
         if writer.status != .completed {
             try? FileManager.default.removeItem(at: url)
-            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "视频收尾失败")
+            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? L10n.t("视频收尾失败", "Failed to finish video"))
         }
         return AssetWriterSupport.makeResult(url: url, pixelSize: pixelSize, frameRate: frameRate,
                                              frameCount: frameCount, firstPTS: firstPTS, lastPTS: lastPTS)
@@ -223,11 +223,11 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
             )
             input.expectsMediaDataInRealTime = true
             guard writer.canAdd(input) else {
-                throw RecordingError.writerFailed("编码器不接受视频输入")
+                throw RecordingError.writerFailed(L10n.t("编码器不接受视频输入", "Encoder rejected video input"))
             }
             writer.add(input)
             guard writer.startWriting() else {
-                throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "AVAssetWriter 启动失败")
+                throw RecordingError.writerFailed(writer.error?.localizedDescription ?? L10n.t("AVAssetWriter 启动失败", "AVAssetWriter failed to start"))
             }
             self.writer = writer
             self.input = input
@@ -254,13 +254,13 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
             lastPTS = pts
             frameCount += 1
         } else {
-            failureMessage = writer.error?.localizedDescription ?? "写入帧失败"
+            failureMessage = writer.error?.localizedDescription ?? L10n.t("写入帧失败", "Failed to write frame")
         }
     }
 
     func finish() async throws -> RecordingResult {
         guard let writer, let input, let url = outputURL else {
-            throw RecordingError.writerFailed("写入器未启动")
+            throw RecordingError.writerFailed(L10n.t("写入器未启动", "Writer not started"))
         }
         self.writer = nil
         self.input = nil
@@ -283,7 +283,7 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         }
         if writer.status != .completed {
             try? FileManager.default.removeItem(at: url)
-            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? "视频收尾失败")
+            throw RecordingError.writerFailed(writer.error?.localizedDescription ?? L10n.t("视频收尾失败", "Failed to finish video"))
         }
         return AssetWriterSupport.makeResult(url: url, pixelSize: pixelSize, frameRate: frameRate,
                                              frameCount: frameCount, firstPTS: firstPTS, lastPTS: lastPTS)

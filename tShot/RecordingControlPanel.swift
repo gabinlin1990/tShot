@@ -165,7 +165,7 @@ final class RecordingControlPanel {
             let dot = NSBezierPath(ovalIn: CGRect(x: startRect.minX + 9, y: startRect.midY - 4, width: 8, height: 8))
             NSColor.white.setFill()
             dot.fill()
-            drawText("开始录制",
+            drawText(L10n.t("开始录制", "Start Recording"),
                      in: CGRect(x: startRect.minX + 24, y: startRect.minY, width: startRect.width - 28, height: startRect.height),
                      color: .white, size: 12, weight: .medium, align: .left)
 
@@ -180,7 +180,7 @@ final class RecordingControlPanel {
             let cursorPill = NSBezierPath(roundedRect: cursorRect, xRadius: 6, yRadius: 6)
             NSColor(calibratedWhite: 1, alpha: options.showsCursor ? 0.18 : 0.06).setFill()
             cursorPill.fill()
-            drawText(options.showsCursor ? "✓ 光标" : "光标", in: cursorRect,
+            drawText(options.showsCursor ? L10n.t("✓ 光标", "✓ Cursor") : L10n.t("光标", "Cursor"), in: cursorRect,
                      color: options.showsCursor ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
                      size: 11, weight: .medium)
 
@@ -207,7 +207,7 @@ final class RecordingControlPanel {
             let square = NSBezierPath(rect: CGRect(x: stopRect.minX + 9, y: stopRect.midY - 4.5, width: 9, height: 9))
             NSColor.white.setFill()
             square.fill()
-            drawText("停止",
+            drawText(L10n.t("停止", "Stop"),
                      in: CGRect(x: stopRect.minX + 24, y: stopRect.minY, width: stopRect.width - 26, height: stopRect.height),
                      color: .white, size: 12, weight: .medium, align: .left)
         }

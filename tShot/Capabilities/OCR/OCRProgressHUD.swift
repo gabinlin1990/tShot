@@ -74,7 +74,7 @@ private final class OCRProgressView: NSView {
         background.lineWidth = 1
         background.stroke()
 
-        let text = "正在识别文字…"
+        let text = L10n.t("正在识别文字…", "Recognizing text…")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white
