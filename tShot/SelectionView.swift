@@ -15,21 +15,22 @@ class SelectionView: NSView {
         case resizingAnnotation(AnnotationHandle) // 拖标注的手柄：改坐标（方框角 / 箭头两端）
         case pickerWheel                // 色盘滚轮里拖
         case pickerValue                // 色盘明度条里拖
+        case widthSlider                // 拖粗细滑块
     }
 
     private enum ToolbarItem {
         case tool(AnnotationTool)       // 「方框」「箭头」开关
         case color(Int)                 // 预设颜色圆点
         case customColor                // 打开/关闭色盘
-        case thickness(Int)             // 细 / 中 / 粗
     }
 
     private struct ToolbarLayout {
         let frame: CGRect
-        let toolRects: [CGRect]         // 顺序与 annotationTools 一致
-        let colorRects: [CGRect]        // 未点工具/未选中标注时为空（不显示属性区）
+        let toolRects: [CGRect]         // 第一行：顺序与 annotationTools 一致
+        let colorRects: [CGRect]        // 第二行（属性区）：未点工具/未选中标注时为空
         let customColorRect: CGRect?
-        let widthRects: [CGRect]
+        let sliderTrackRect: CGRect?    // 粗细滑块轨道
+        let sliderValueRect: CGRect?    // 滑块右侧数值文字
     }
 
     private struct PickerLayout {
@@ -51,17 +52,22 @@ class SelectionView: NSView {
         NSColor(srgbRed: 0.04, green: 0.52, blue: 1.00, alpha: 1),   // 蓝
         NSColor(srgbRed: 1.00, green: 1.00, blue: 1.00, alpha: 1)    // 白
     ]
-    private let annotationWidths: [CGFloat] = [2, 4, 8]          // 细 / 中 / 粗（点）
-    private let annotationWidthNames = ["细", "中", "粗"]
-
-    private let toolbarHeight: CGFloat = 34
     private let toolbarPadding: CGFloat = 8
+    private let toolbarPaddingV: CGFloat = 6
+    private let toolbarRowHeight: CGFloat = 24
+    private let toolbarRowGap: CGFloat = 4
     private let toolWidth: CGFloat = 44
     private let toolSpacing: CGFloat = 4
     private let colorDotSize: CGFloat = 22
     private let colorDotSpacing: CGFloat = 2
-    private let thicknessWidth: CGFloat = 26
+    private let sliderTrackWidth: CGFloat = 110
+    private let sliderTrackHeight: CGFloat = 4
+    private let sliderValueWidth: CGFloat = 34
     private let pickerFullSize = CGSize(width: 144, height: 120)
+
+    /// 粗细（线宽）范围，点
+    static let minLineWidth: CGFloat = 1
+    static let maxLineWidth: CGFloat = 20
 
     private let screenshotImage: NSImage
 
@@ -79,9 +85,13 @@ class SelectionView: NSView {
     private var annotationDragBase: Annotation?    // 移动/调整标注时：按下前的状态
     private var annotationDragStart: CGPoint = .zero
 
-    // 当前颜色/粗细：既是新标注的默认值，也是选中标注的属性
-    private var annotationColor: NSColor = NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1)
-    private var annotationWidthIndex = 1           // 默认「中」
+    /// 一种标注工具自己的属性（方框和箭头各自独立，不共用）
+    private struct ToolStyle {
+        var color: NSColor
+        var lineWidth: CGFloat
+    }
+    private var rectangleStyle = ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1), lineWidth: 4)
+    private var arrowStyle = ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1), lineWidth: 4)
 
     // 取色器（内置 HSV 色盘；开/关状态在 session 里）
     private var pickerHue: CGFloat = 0
@@ -254,17 +264,17 @@ class SelectionView: NSView {
         guard SelectionGeometry.isValid(selection) else { return nil }
 
         let showAttrs = session.showsAttributes
+
         let toolsWidth = CGFloat(annotationTools.count) * toolWidth
             + CGFloat(annotationTools.count - 1) * toolSpacing
         let colorsWidth = CGFloat(annotationColors.count) * (colorDotSize + colorDotSpacing) - colorDotSpacing
-        let widthsWidth = CGFloat(annotationWidths.count) * thicknessWidth
-
-        var contentWidth = toolsWidth
-        if showAttrs {
-            contentWidth += 10 + colorsWidth + 6 + colorDotSize + 10 + widthsWidth
-        }
+        let attrsWidth = colorsWidth + 6 + colorDotSize + 10 + sliderTrackWidth + 6 + sliderValueWidth
+        let contentWidth = showAttrs ? max(toolsWidth, attrsWidth) : toolsWidth
         let totalWidth = toolbarPadding + contentWidth + toolbarPadding
-        let height = toolbarHeight
+
+        let rowHeight = toolbarRowHeight
+        let contentHeight = showAttrs ? (rowHeight + toolbarRowGap + rowHeight) : rowHeight
+        let height = toolbarPaddingV + contentHeight + toolbarPaddingV
 
         // 默认贴选区下方；放不下放上方；再不行夹在屏幕里
         var y = selection.minY - 8 - height
@@ -278,38 +288,39 @@ class SelectionView: NSView {
         x = min(max(x, 8), bounds.width - totalWidth - 8)
 
         let frame = CGRect(x: x, y: y, width: totalWidth, height: height)
-        let midY = frame.midY
 
-        // 工具按钮
+        // 第一行（上）：工具按钮「方框 / 箭头」
+        let topMidY = frame.maxY - toolbarPaddingV - rowHeight / 2
         var toolRects: [CGRect] = []
         var cursorX = frame.minX + toolbarPadding
         for _ in annotationTools {
-            toolRects.append(CGRect(x: cursorX, y: midY - 11, width: toolWidth, height: 22))
+            toolRects.append(CGRect(x: cursorX, y: topMidY - rowHeight / 2, width: toolWidth, height: rowHeight))
             cursorX += toolWidth + toolSpacing
         }
-        cursorX -= toolSpacing
 
-        // 属性区（只有点了工具或选中标注时才出现）
+        // 第二行（下）：属性区 —— 颜色圆点 / 色盘按钮 / 粗细滑块（只在点工具或选中标注时出现）
         var colorRects: [CGRect] = []
         var customColorRect: CGRect?
-        var widthRects: [CGRect] = []
+        var sliderTrackRect: CGRect?
+        var sliderValueRect: CGRect?
         if showAttrs {
-            cursorX += 10
+            let bottomMidY = frame.minY + toolbarPaddingV + rowHeight / 2
+            var cx = frame.minX + toolbarPadding
             for _ in annotationColors {
-                colorRects.append(CGRect(x: cursorX, y: midY - colorDotSize / 2, width: colorDotSize, height: colorDotSize))
-                cursorX += colorDotSize + colorDotSpacing
+                colorRects.append(CGRect(x: cx, y: bottomMidY - colorDotSize / 2, width: colorDotSize, height: colorDotSize))
+                cx += colorDotSize + colorDotSpacing
             }
-            cursorX -= colorDotSpacing
+            cx -= colorDotSpacing
 
-            cursorX += 6
-            customColorRect = CGRect(x: cursorX, y: midY - colorDotSize / 2, width: colorDotSize, height: colorDotSize)
-            cursorX += colorDotSize
+            cx += 6
+            customColorRect = CGRect(x: cx, y: bottomMidY - colorDotSize / 2, width: colorDotSize, height: colorDotSize)
+            cx += colorDotSize
 
-            cursorX += 10
-            for _ in annotationWidths {
-                widthRects.append(CGRect(x: cursorX, y: midY - 11, width: thicknessWidth, height: 22))
-                cursorX += thicknessWidth
-            }
+            cx += 10
+            sliderTrackRect = CGRect(x: cx, y: bottomMidY - sliderTrackHeight / 2,
+                                     width: sliderTrackWidth, height: sliderTrackHeight)
+            cx += sliderTrackWidth + 6
+            sliderValueRect = CGRect(x: cx, y: bottomMidY - 10, width: sliderValueWidth, height: 20)
         }
 
         return ToolbarLayout(
@@ -317,7 +328,8 @@ class SelectionView: NSView {
             toolRects: toolRects,
             colorRects: colorRects,
             customColorRect: customColorRect,
-            widthRects: widthRects
+            sliderTrackRect: sliderTrackRect,
+            sliderValueRect: sliderValueRect
         )
     }
 
@@ -330,9 +342,6 @@ class SelectionView: NSView {
         }
         if let rect = layout.customColorRect, rect.contains(point) {
             return .customColor
-        }
-        for (index, rect) in layout.widthRects.enumerated() where rect.contains(point) {
-            return .thickness(index)
         }
         return nil
     }
@@ -359,12 +368,15 @@ class SelectionView: NSView {
             drawCenteredText(annotationToolNames[index], in: rect, color: isActive ? .black : .white)
         }
 
+        // 当前正在用的属性（选中标注的类型 / 当前工具，各用各的）
+        guard let style = currentStyle() else { return }
+
         // 预设颜色圆点
         for (index, rect) in layout.colorRects.enumerated() {
             let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
             annotationColors[index].setFill()
             dot.fill()
-            if annotationColors[index].isEqual(annotationColor) {
+            if annotationColors[index].isEqual(style.color) {
                 let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
                 ring.lineWidth = 1.5
                 NSColor.white.setStroke()
@@ -375,7 +387,7 @@ class SelectionView: NSView {
         // 自定义颜色（色盘）按钮：显示当前颜色
         if let rect = layout.customColorRect {
             let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
-            annotationColor.setFill()
+            style.color.setFill()
             dot.fill()
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
             ring.lineWidth = session.isPickerOpen ? 2.5 : 1.2
@@ -385,25 +397,39 @@ class SelectionView: NSView {
             drawCenteredText("+", in: rect, color: NSColor(calibratedWhite: 0, alpha: 0.65))
         }
 
-        // 粗细（细 / 中 / 粗）
-        for (index, rect) in layout.widthRects.enumerated() {
-            let inner = rect.insetBy(dx: 1, dy: 2)
-            if index == annotationWidthIndex {
-                let selected = NSBezierPath(roundedRect: inner, xRadius: 4, yRadius: 4)
-                NSColor.white.setFill()
-                selected.fill()
+        // 粗细滑块（1–20 连续，可拖）
+        if let track = layout.sliderTrackRect {
+            let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
+            NSColor(calibratedWhite: 1, alpha: 0.25).setFill()
+            trackPath.fill()
+
+            let t = (style.lineWidth - Self.minLineWidth) / (Self.maxLineWidth - Self.minLineWidth)
+            let clampedT = min(max(t, 0), 1)
+            let knobX = track.minX + track.width * clampedT
+
+            if clampedT > 0 {
+                let fillRect = CGRect(x: track.minX, y: track.minY, width: knobX - track.minX, height: track.height)
+                style.color.setFill()
+                NSBezierPath(roundedRect: fillRect, xRadius: 2, yRadius: 2).fill()
             }
-            drawCenteredText(
-                annotationWidthNames[index],
-                in: inner,
-                color: index == annotationWidthIndex ? .black : .white
-            )
+
+            let knob = NSBezierPath(ovalIn: CGRect(x: knobX - 7, y: track.midY - 7, width: 14, height: 14))
+            NSColor.white.setFill()
+            knob.fill()
+            NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
+            knob.lineWidth = 1
+            knob.stroke()
+
+            if let rect = layout.sliderValueRect {
+                drawCenteredText(Self.formatLineWidth(style.lineWidth), in: rect,
+                                 color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 11)
+            }
         }
     }
 
-    private func drawCenteredText(_ text: String, in rect: CGRect, color: NSColor) {
+    private func drawCenteredText(_ text: String, in rect: CGRect, color: NSColor, size: CGFloat = 12) {
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .font: NSFont.systemFont(ofSize: size, weight: .medium),
             .foregroundColor: color
         ]
         let attributed = NSAttributedString(string: text, attributes: attributes)
@@ -532,8 +558,8 @@ class SelectionView: NSView {
     }
 
     private func openPicker() {
-        // 从当前颜色反推 HSV 作为起始位置
-        if let rgb = annotationColor.usingColorSpace(.sRGB) {
+        // 从当前颜色（选中标注 / 当前工具自己的颜色）反推 HSV 作为起始位置
+        if let rgb = (currentStyle()?.color ?? annotationColors[0]).usingColorSpace(.sRGB) {
             var h: CGFloat = 0
             var s: CGFloat = 0
             var v: CGFloat = 0
@@ -570,19 +596,60 @@ class SelectionView: NSView {
 
     // MARK: - 属性 / 选中
 
+    // MARK: - 属性（颜色 / 线宽；方框和箭头各记各的）
+
+    /// 当前属性归属哪种工具：优先选中标注的类型，其次当前激活的工具
+    private func styleKind() -> AnnotationTool? {
+        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+            switch annotations[index].shape {
+            case .rectangle: return .rectangle
+            case .arrow: return .arrow
+            }
+        }
+        return session.activeTool
+    }
+
+    private func style(for tool: AnnotationTool) -> ToolStyle {
+        tool == .rectangle ? rectangleStyle : arrowStyle
+    }
+
+    private func setStyle(_ style: ToolStyle, for tool: AnnotationTool) {
+        if tool == .rectangle {
+            rectangleStyle = style
+        } else {
+            arrowStyle = style
+        }
+    }
+
+    /// 工具栏属性区当前展示的样式
+    private func currentStyle() -> ToolStyle? {
+        guard let kind = styleKind() else { return nil }
+        return style(for: kind)
+    }
+
+    /// 改颜色：选中标注时改它（并记为该类型的当前属性），否则改当前工具的默认
     private func applyColor(_ color: NSColor) {
-        annotationColor = color
         if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             annotations[index].color = color
+        }
+        if let kind = styleKind() {
+            var style = style(for: kind)
+            style.color = color
+            setStyle(style, for: kind)
         }
         needsDisplay = true
     }
 
-    private func applyThickness(_ index: Int) {
-        guard annotationWidths.indices.contains(index) else { return }
-        annotationWidthIndex = index
-        if let annotationIndex = session.selectedAnnotationIndex, annotations.indices.contains(annotationIndex) {
-            annotations[annotationIndex].lineWidth = annotationWidths[index]
+    /// 改线宽：同上（范围夹在 minLineWidth...maxLineWidth）
+    private func applyLineWidth(_ width: CGFloat) {
+        let clamped = min(max(width, Self.minLineWidth), Self.maxLineWidth)
+        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+            annotations[index].lineWidth = clamped
+        }
+        if let kind = styleKind() {
+            var style = style(for: kind)
+            style.lineWidth = clamped
+            setStyle(style, for: kind)
         }
         needsDisplay = true
     }
@@ -590,18 +657,40 @@ class SelectionView: NSView {
     private func selectAnnotation(_ index: Int) {
         guard annotations.indices.contains(index) else { return }
         session.selectAnnotation(at: index, count: annotations.count)
-        syncAttributesFromSelected()
+        syncStyleFromSelectedAnnotation()
         needsDisplay = true
     }
 
-    /// 让当前颜色/粗细跟随选中的标注（工具栏属性区显示的就是它）
-    private func syncAttributesFromSelected() {
+    /// 让该类型自己的属性跟随选中的标注（切回另一种类型时还是它自己的属性）
+    private func syncStyleFromSelectedAnnotation() {
         guard let index = session.selectedAnnotationIndex, annotations.indices.contains(index) else { return }
         let annotation = annotations[index]
-        annotationColor = annotation.color
-        if let widthIndex = annotationWidths.firstIndex(of: annotation.lineWidth) {
-            annotationWidthIndex = widthIndex
+        let kind: AnnotationTool
+        switch annotation.shape {
+        case .rectangle: kind = .rectangle
+        case .arrow: kind = .arrow
         }
+        setStyle(ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth), for: kind)
+    }
+
+    private func sliderHitRect(_ track: CGRect) -> CGRect {
+        track.insetBy(dx: -6, dy: -12)
+    }
+
+    private func setLineWidth(from point: CGPoint, track: CGRect) {
+        guard track.width > 0 else { return }
+        let t = min(max((point.x - track.minX) / track.width, 0), 1)
+        let raw = Self.minLineWidth + t * (Self.maxLineWidth - Self.minLineWidth)
+        // 按 0.5 取整，免得数值出现一长串小数
+        applyLineWidth((raw * 2).rounded() / 2)
+    }
+
+    private static func formatLineWidth(_ width: CGFloat) -> String {
+        let rounded = (width * 2).rounded() / 2
+        if rounded == rounded.rounded() {
+            return "\(Int(rounded))"
+        }
+        return String(format: "%.1f", rounded)
     }
 
     private func handleToolbarClick(_ item: ToolbarItem) {
@@ -618,9 +707,6 @@ class SelectionView: NSView {
             } else {
                 openPicker()
             }
-        case .thickness(let index):
-            applyThickness(index)
-            session.didPickPreset()
         }
         needsDisplay = true
     }
@@ -655,10 +741,18 @@ class SelectionView: NSView {
             // 其余情况继续按正常流程处理这次点击
         }
 
-        // ① 工具栏按钮
-        if let layout = toolbarLayout(), let item = toolbarItem(at: point, layout: layout) {
-            handleToolbarClick(item)
-            return
+        // ① 工具栏按钮 / 粗细滑块
+        if let layout = toolbarLayout() {
+            if let item = toolbarItem(at: point, layout: layout) {
+                handleToolbarClick(item)
+                return
+            }
+            if let track = layout.sliderTrackRect, sliderHitRect(track).contains(point) {
+                session.didPickPreset()          // 拖滑块也收起色盘
+                mode = .widthSlider
+                setLineWidth(from: point, track: track)
+                return
+            }
         }
 
         // ② 标注工具：在选区内按下 → 画新标注
@@ -668,10 +762,11 @@ class SelectionView: NSView {
             let shape: Annotation.Shape = (tool == .rectangle)
                 ? .rectangle(CGRect(origin: point, size: .zero))
                 : .arrow(from: point, to: point)
+            let style = style(for: tool)
             draftAnnotation = Annotation(
                 shape: shape,
-                color: annotationColor,
-                lineWidth: annotationWidths[annotationWidthIndex]
+                color: style.color,
+                lineWidth: style.lineWidth
             )
             return
         }
@@ -748,6 +843,8 @@ class SelectionView: NSView {
             if let picker = pickerLayout() { pickColorFromWheel(point, layout: picker) }
         case .pickerValue:
             if let picker = pickerLayout() { pickValue(point, layout: picker) }
+        case .widthSlider:
+            if let track = toolbarLayout()?.sliderTrackRect { setLineWidth(from: point, track: track) }
         case .none:
             return
         }
@@ -775,7 +872,7 @@ class SelectionView: NSView {
                let base = annotationDragBase, !isAnnotationUsable(annotations[index]) {
                 annotations[index] = base
             }
-        case .pickerWheel, .pickerValue:
+        case .pickerWheel, .pickerValue, .widthSlider:
             break
         case .none:
             break
@@ -816,7 +913,7 @@ class SelectionView: NSView {
         guard let draft = draftAnnotation, isAnnotationUsable(draft) else { return }
         annotations.append(draft)
         session.didAddAnnotation(at: annotations.count - 1)
-        syncAttributesFromSelected()
+        syncStyleFromSelectedAnnotation()
     }
 
     private func isAnnotationUsable(_ annotation: Annotation) -> Bool {
