@@ -142,9 +142,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let ocrLevelPopup = NSPopUpButton()
     private let languagePopup = NSPopUpButton()
     private let shelfMaxPopup = NSPopUpButton()
+    private let statusBarCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
 
     /// 窗口尺寸（内容坐标）：宽 420；高度按五张分区卡片（语言 / 快捷键 / OCR / 截图暂存 / 工具样式）累加
-    static let windowSize = CGSize(width: 420, height: 740)
+    static let windowSize = CGSize(width: 420, height: 856)
     private static let sideMargin: CGFloat = 20
     private static let cardGap: CGFloat = 14
     private static let topMargin: CGFloat = 18
@@ -247,6 +248,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         languagePopup.target = self
         languagePopup.action = #selector(languageChanged)
         languageCard.addSubview(languagePopup)
+
+        // ============ 0.5) 状态栏 ============
+        let statusBarCard = placeCard(title: L10n.t("状态栏", "Menu Bar"), height: 102)
+        statusBarCheckbox.title = L10n.t("在状态栏显示 tShot 图标", "Show tShot icon in the menu bar")
+        statusBarCheckbox.frame = NSRect(x: 14, y: 42, width: cardWidth - 28, height: 24)
+        statusBarCheckbox.state = StatusBarVisibility.showsIcon ? .on : .off
+        statusBarCheckbox.target = self
+        statusBarCheckbox.action = #selector(statusBarVisibilityChanged)
+        statusBarCard.addSubview(statusBarCheckbox)
+
+        let statusBarHint = NSTextField(labelWithString: L10n.t("默认隐藏（用快捷键即可，双击 App 图标也能打开本设置）；录制时的红色停止按钮是独立状态项，不受这里影响。", "Hidden by default (shortcuts still work; double-click the app icon to open Settings). The red stop button while recording is a separate item and is not affected."))
+        statusBarHint.frame = NSRect(x: 14, y: 8, width: cardWidth - 28, height: 30)
+        statusBarHint.font = NSFont.systemFont(ofSize: 11)
+        statusBarHint.textColor = .secondaryLabelColor
+        statusBarHint.maximumNumberOfLines = 2
+        statusBarHint.lineBreakMode = .byWordWrapping
+        statusBarCard.addSubview(statusBarHint)
 
         // ============ 1) 快捷键（截图 / 录屏 / 贴图） ============
         let hotkeyCard = placeCard(title: L10n.t("快捷键", "Shortcuts"), height: 212)
@@ -362,6 +380,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     // MARK: - 动作
+
+    @objc private func statusBarVisibilityChanged() {
+        StatusBarVisibility.showsIcon = (statusBarCheckbox.state == .on)
+    }
 
     @objc private func ocrLevelChanged() {
         let index = ocrLevelPopup.indexOfSelectedItem

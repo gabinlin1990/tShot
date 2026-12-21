@@ -32,6 +32,7 @@ swiftc -O \
   tShot/SelectionInteraction.swift \
   tShot/HistoryStack.swift \
   tShot/HotKeyConfig.swift \
+  tShot/StatusBarVisibility.swift \
   tShot/TextBoxRenderer.swift \
   tShot/Capabilities/OCR/OCRModels.swift \
   tShot/Capabilities/OCR/OCRGeometry.swift \
@@ -70,6 +71,7 @@ swiftc -O \
   Tests/L10nTooltipTests.swift \
   Tests/RecordingTests.swift \
   Tests/ShelfStoreTests.swift \
+  Tests/StatusBarVisibilityTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 
