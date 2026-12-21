@@ -1,30 +1,19 @@
-//
-//  AppDelegate.swift
-//  tShot
-//
-//  Created by 林嘉斌 on 2026/12/21.
-//
-
 import Cocoa
 
-@main
 class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem!
 
-    
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
+        if let button = statusItem.button {
+            button.image = NSImage(systemSymbolName: "camera", accessibilityDescription: "tShot")
+            button.image?.isTemplate = true
+            button.toolTip = "tShot"
+        }
 
-    func applicationDidFinishLaunching(_ aNotification: Notification) {
-        // Insert code here to initialize your application
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: "退出 tShot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        statusItem.menu = menu
     }
-
-    func applicationWillTerminate(_ aNotification: Notification) {
-        // Insert code here to tear down your application
-    }
-
-    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
-        return true
-    }
-
-
 }
-
