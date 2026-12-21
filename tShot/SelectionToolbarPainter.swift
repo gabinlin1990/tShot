@@ -63,6 +63,12 @@ enum SelectionToolbarPainter {
             drawSymbol(symbolName, in: rect, color: enabled ? .white : NSColor(calibratedWhite: 1, alpha: 0.28))
         }
 
+        // 右侧最左：长截图按钮（图标 scroll）
+        let longCaptureBackground = NSBezierPath(roundedRect: layout.longCaptureRect, xRadius: 5, yRadius: 5)
+        NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+        longCaptureBackground.fill()
+        drawSymbol("scroll", in: layout.longCaptureRect, color: .white)
+
         // 右侧：下载图标（保存，紧挨 ✓ 左边）/ ✓ 确认（最右，点完等同回车）
         let saveBackground = NSBezierPath(roundedRect: layout.saveRect, xRadius: 5, yRadius: 5)
         NSColor(calibratedWhite: 1, alpha: 0.15).setFill()

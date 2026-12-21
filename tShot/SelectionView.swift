@@ -76,6 +76,8 @@ class SelectionView: NSView {
     var onConfirm: ((CGRect, [Annotation]) -> Void)?
     /// 点「保存」：把选区（视图坐标）和标注交出去（AppDelegate 存 PNG）
     var onSave: ((CGRect, [Annotation]) -> Void)?
+    /// 点工具栏「长截图」：把选区（视图坐标）交出去，进入长截图模式（滚动监测 + 实时拼接）
+    var onLongCapture: ((CGRect) -> Void)?
     /// ESC / 右键取消
     var onCancel: (() -> Void)?
 

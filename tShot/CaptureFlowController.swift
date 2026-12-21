@@ -12,11 +12,16 @@ final class CaptureFlowController {
     private var maskWindows: [MaskWindow] = []
     private var isPreparing = false
     private var isSaving = false
+    /// 正在进行的「长截图」模式（nil = 不在长截图里）
+    private var longCapture: LongCaptureController?
+    /// 打开遮罩之前的前台 App：进入长截图、遮罩退场后要把焦点还给它
+    private var previousApp: NSRunningApplication?
 
     /// 开始一次截图（热键 / 菜单都走这里）；已有遮罩在屏上、或正在准备/保存时忽略
     func start() {
         maskWindows.removeAll { !$0.isVisible }
-        guard maskWindows.isEmpty, !isPreparing, !isSaving else { return }
+        guard maskWindows.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        previousApp = NSWorkspace.shared.frontmostApplication
 
         guard ScreenPermission.isGranted else {
             if !NSApp.isActive {
@@ -77,6 +82,13 @@ final class CaptureFlowController {
                     self.showError(error)
                 }
             }
+            view.onLongCapture = { [weak self, weak view] viewRect in
+                guard let self, let view else { return }
+                // 视图坐标 → 窗口坐标 → 屏幕（全局）坐标；交给长截图模式
+                let windowRect = view.convert(viewRect, to: nil)
+                let screenRect = window.convertToScreen(windowRect)
+                self.beginLongCapture(screen: item.screen, screenRect: screenRect)
+            }
             view.onSave = { [weak self, weak window, weak view] viewRect, annotations in
                 guard let self, let window, let view else { return }
                 let windowRect = view.convert(viewRect, to: nil)
@@ -99,6 +111,23 @@ final class CaptureFlowController {
             }
             maskWindows.append(window)
         }
+    }
+
+    /// 从遮罩切到长截图模式：遮罩退场 → 还焦点给原 App → 选区滚动监测 + 左侧预览 + 实时拼接
+    private func beginLongCapture(screen: NSScreen, screenRect: CGRect) {
+        guard longCapture == nil else { return }
+        closeMaskWindows()
+
+        let controller = LongCaptureController(
+            screen: screen,
+            selectionScreenRect: screenRect,
+            previousApp: previousApp
+        )
+        controller.onFinish = { [weak self] in
+            self?.longCapture = nil
+        }
+        longCapture = controller
+        controller.start()
     }
 
     private func closeMaskWindows() {

@@ -450,4 +450,10 @@ extension SelectionView {
         window?.makeFirstResponder(self)
     }
 
+    /// 点「长截图」：把选区交出去（控制器负责关遮罩、切到滚动监测 + 实时拼接模式）
+    func longCapture() {
+        guard SelectionGeometry.isValid(selection) else { return }
+        onLongCapture?(selection)
+    }
+
 }

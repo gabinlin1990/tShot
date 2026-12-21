@@ -9,6 +9,7 @@ enum SelectionToolbarItem: Equatable {
     case customColor                // 打开/关闭色盘
     case undo                       // 撤销
     case redo                       // 重做
+    case longCapture                // 长截图（进入滚动监测 + 实时拼接预览）
     case save                       // 保存 PNG 到本地
     case confirm                    // ✓ 确认（同回车）
 }
@@ -29,6 +30,7 @@ enum SelectionToolbarMetrics {
     static let saveButtonWidth: CGFloat = 30
     static let confirmButtonWidth: CGFloat = 30
     static let historyButtonWidth: CGFloat = 30
+    static let longCaptureButtonWidth: CGFloat = 30
     static let rightButtonsGap: CGFloat = 4
     static let rightBlockLeftGap: CGFloat = 16
     static let fontButtonWidth: CGFloat = 88
@@ -49,6 +51,7 @@ struct SelectionToolbarLayout {
     let typeButtonRect: CGRect?     // 马赛克工具：类型按钮
     let sliderTrackRect: CGRect?    // 粗细/字号/格子大小 滑块轨道
     let sliderValueRect: CGRect?    // 滑块右侧数值文字
+    let longCaptureRect: CGRect     // 第一行右侧：长截图
     let undoRect: CGRect            // 第一行右侧：撤销
     let redoRect: CGRect            // 第一行右侧：重做
     let saveRect: CGRect            // 第一行右侧：保存
@@ -74,6 +77,8 @@ struct SelectionToolbarLayout {
             + SelectionToolbarMetrics.saveButtonWidth
             + SelectionToolbarMetrics.rightButtonsGap
             + SelectionToolbarMetrics.confirmButtonWidth
+            + SelectionToolbarMetrics.rightButtonsGap
+            + SelectionToolbarMetrics.longCaptureButtonWidth
         let toolsRowWidth = toolsWidth + SelectionToolbarMetrics.rightBlockLeftGap + rightWidth
 
         let colorsWidth = showsColors
@@ -128,6 +133,9 @@ struct SelectionToolbarLayout {
         let undoRect = CGRect(x: redoRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.historyButtonWidth,
                               y: topMidY - rowHeight / 2,
                               width: SelectionToolbarMetrics.historyButtonWidth, height: rowHeight)
+        let longCaptureRect = CGRect(x: undoRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.longCaptureButtonWidth,
+                                     y: topMidY - rowHeight / 2,
+                                     width: SelectionToolbarMetrics.longCaptureButtonWidth, height: rowHeight)
 
         // 第二行（下）：属性区 —— 颜色圆点 / 色盘按钮 / 字体按钮（文本）/ 类型按钮（马赛克）/ 大小滑块
         var colorRects: [CGRect] = []
@@ -183,6 +191,7 @@ struct SelectionToolbarLayout {
             typeButtonRect: typeButtonRect,
             sliderTrackRect: sliderTrackRect,
             sliderValueRect: sliderValueRect,
+            longCaptureRect: longCaptureRect,
             undoRect: undoRect,
             redoRect: redoRect,
             saveRect: saveRect,
@@ -196,6 +205,7 @@ struct SelectionToolbarLayout {
         if saveRect.contains(point) { return .save }
         if undoRect.contains(point) { return .undo }
         if redoRect.contains(point) { return .redo }
+        if longCaptureRect.contains(point) { return .longCapture }
         for (index, rect) in toolRects.enumerated() where rect.contains(point) {
             guard tools.indices.contains(index) else { continue }
             return .tool(tools[index])

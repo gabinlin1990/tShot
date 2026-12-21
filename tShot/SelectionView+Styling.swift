@@ -246,6 +246,8 @@ extension SelectionView {
             undo()
         case .redo:
             redo()
+        case .longCapture:
+            longCapture()
         case .save:
             save()
         case .confirm:

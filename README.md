@@ -18,6 +18,7 @@
 - **工具样式会记住**：每个工具的颜色 / 大小（线宽/字号/格子大小）、文本字体、上次用的工具都存 UserDefaults，重启后仍生效；设置窗口「恢复默认工具样式」一键回默认
 - **选区文字识别（OCR）**：框好选区按 **`t`** → 用本地 Vision 识别选区内文字 → 弹出结果浮窗（只读、可选中，**「复制」**一键进剪贴板，**「关闭」/ Esc** 关窗，关窗后键盘还给遮罩）；没识别到文字 / 识别失败会用系统提示说明原因，选区无效时只会响一声
 - **撤销 / 重做（PS 式历史）**：每一步一快照，**只包含文档内容（选区 + 标注）**——新建标注、移动/拉伸选区或标注、改颜色/线宽、方向键微调都可撤销/重做；**工具栏/交互状态（当前工具、选中标注、颜色线宽、色盘开关）独立于历史，撤销/重做不回滚它们**；工具栏 **↶ / ↷** 按钮或 **⌘Z / ⇧⌘Z**（不可用时按钮变暗；撤销后做新操作会清空重做栈；重新框选清空历史）
+- **长截图**：拖出选区后点工具栏的 **长截图按钮（scroll 图标，在撤销左边）** 进入长截图模式：遮罩退场、焦点还给原 App，你在选区内自己滚动；工具**定时抓选区画面 → 自动识别滚动方向（上/下/左/右）→ 帧间配准算出真实位移 → 累进拼接**，左侧悬浮面板实时显示拼接预览、已拼尺寸、方向与警告；点**完成**写剪贴板（同 ✓）、**保存…** 走 NSSavePanel 存 PNG（同 ⤓）、**取消**退出。出图走长图能力层（`Capabilities/LongCapture`）
 - 多屏支持（每块屏各一个遮罩窗口）
 - 像素精确：按「图像像素 ÷ 屏幕点」实际比例换算，兼容 1x / 2x 屏和缩放模式
 
@@ -64,6 +65,7 @@ macOS 的 TCC 要求用户手动授权，只需一次：
 | 点选区内空白（未选工具） | 取消选中标注（有标注时大选区仍锁定） |
 | **回车** / 点工具栏 **✓**（最右） | 把选区截图（含方框/箭头标注）写入剪贴板 → 到微信/备忘录/预览里 ⌘V 直接粘贴，并关闭遮罩 |
 | 点工具栏 **↶ / ↷** 或 **⌘Z / ⇧⌘Z** | 撤销 / 重做上一步（每步快照只含选区+标注；工具栏状态不动；新框选会重置历史） |
+| 点工具栏 **scroll 图标**（↶ 左边） | 进入**长截图模式**：遮罩退场、焦点还给原 App；在选区内正常滚动页面，会自动识别方向并拼接，左侧悬浮面板实时预览；面板上 **完成**=复制到剪贴板、**保存…**=选位置存 PNG、**取消**=退出 |
 | 点工具栏 **⤓ 保存图标**（紧挨 ✓ 左边） | 弹出系统保存窗口（NSSavePanel）：选位置/文件名（默认桌面 + `tShot yyyy-MM-dd HH.mm.ss.png`）→ 保存后关遮罩；**取消** 则恢复遮罩继续编辑 |
 | **方向键**（Shift = 10 点/步） | 平移当前焦点：选中了标注 → 移动该标注；否则 → 移动选区（方框/箭头都支持，夹在边界内） |
 | **ESC** / 右键 | 取消并退出遮罩 |
@@ -102,6 +104,9 @@ tShot/
 ├── AnnotationPainter.swift   # 标注的唯一绘制实现（视图坐标，随 CTM 缩放）；屏幕预览与导出共用同一份，保证所见即所得
 ├── AnnotationRenderer.swift  # 导出：把「视图坐标」经 CTM 映射到输出像素，交给 AnnotationPainter 烧录进裁剪后的截图
 ├── TextBoxRenderer.swift     # 文本框渲染：按框宽自动换行（CoreText），由 AnnotationPainter 统一调用
+├── LongCaptureController.swift   # 长截图模式编排：选区边框/压暗悬浮窗（穿透鼠标）+ 抓帧循环 + 会话驱动 + 完成/保存/取消 + 焦点还给原 App
+├── LongCapturePreviewPanel.swift # 长截图左侧悬浮预览面板：自绘方向/预览/状态/警告 + 完成·保存·取消按钮（非激活面板）
+├── LongCapturePreviewLayout.swift # 预览面板纯布局：放左侧/右侧兜底/夹回屏幕、预览图贴顶或贴底绘制矩形、面板内部区域（可单测）
 ├── ScreenPermission.swift    # 屏幕录制权限检查 / 申请 / 打开系统设置
 ├── NSScreen+Display.swift    # NSScreen → CGDirectDisplayID
 ├── Capabilities/Recording/   # 录屏能力层（已备好，尚未接 UI）
@@ -122,11 +127,12 @@ tShot/
     ├── OCRCrop.swift         # 选区裁剪纯几何：视图坐标（左下原点、点）→ 图像像素（左上原点、整像素、夹取）（可单测）
     ├── OCRResultPanelController.swift # 识别结果浮窗：只读可选中 NSTextView + 「复制」/「关闭」/Esc；层级高于遮罩（可单测不了，走 typecheck）
     └── OCRSelectionService.swift # 胶水层：裁剪 → OCRService.live 识别 → 结果浮窗 / 错误文案；运行中忽略重复触发；关窗后把 key window 还给遮罩
-└── Capabilities/LongCapture/ # 长图拼接能力层（纯算法，尚未接滚动驱动/界面）
+└── Capabilities/LongCapture/ # 长图能力层（纯 Swift/CoreGraphics，可单测；界面侧由 LongCaptureController 驱动）
     ├── LongCaptureModels.swift   # ScrollDirection / StitchConfig / StitchAlignment / StitchFailure / StitchOutcome
     ├── PixelBuffer.swift         # RGBA8 像素缓冲 + CGImage 互转（第 0 行是顶部）
     ├── ScrollStitch.swift        # 核心：重叠配准算真实位移 + 把新帧拼进长图（四方向，纯函数，可单测）
-    └── LongImageStitcher.swift   # 有状态封装：按顺序喂帧，第一帧建画布，自动配准拼接
+    ├── LongImageStitcher.swift   # 有状态封装：按顺序喂帧，第一帧建画布，自动配准拼接
+    └── LongCaptureSession.swift  # 长截图会话状态机：自动探测并锁定方向、累进拼接、失败计数、长度上限（可单测）
 Tests/
 ├── GeometryTests.swift       # 几何纯函数断言
 └── main.swift                # 测试入口
@@ -162,7 +168,7 @@ scripts/test.sh               # 一键跑单测（swiftc 编译 + 运行）
 bash scripts/test.sh
 ```
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 753 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 842 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，23 项）：默认显示 ⌥⌘A、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
@@ -178,6 +184,9 @@ bash scripts/test.sh
 - **交互 reducer**（`Tests/SelectionInteractionTests.swift`，31 项）：按下判定优先级（选中标注手柄 > 点中已有标注主体（不论工具是否激活，后画在上）> 激活工具 + 选区内空白画新的 > 有标注锁定选区 > 选区手柄/内部 > 重新框选）、四种形态主体命中与手柄命中、工具激活时点选切换不同箭头、越界选中下标忽略。
 - **OCR 选区裁剪**（`Tests/OCRCropTests.swift`，28 项）：1x / 2x / 非零原点选区 → 图像像素矩形、Y 翻转（视图底边 = 图像最下面几行）、越界夹取、完全在图外 / 宽高不足 1 像素 / 零尺寸 / 空选区 / 视图或图像尺寸为 0 → nil、小数像素取整（1.5x）、`crop` 尺寸与位置（右下角涂绿验证没把 Y 搞反）。
 - **长图拼接**（`Tests/StitchTests.swift`，46 项）：合成内容 + 确定性噪声 → 帧间配准算真实位移（发给滚动多少无关）、向下单步/多步累加、向上从顶部拼、水平向右/向左拼、画面没动（unchanged）、滚过头 lowConfidence、帧太小 insufficientOverlap、不相关画面 lowConfidence、尺寸不一致 sizeMismatch、噪声容忍、最大长度上限 limitReached、`PixelBuffer` ⇄ `CGImage` 往返与顶行方向。1440x900 帧拼一次 ≈ 32ms，2880x1800 ≈ 92ms。
+- **长截图会话**（`Tests/LongCaptureSessionTests.swift`，35 项）：首帧建画布、同帧忽略、自动识别并锁定方向（向下/向上/向右）、锁定后继续拼、拼不上的失败计数与成功后清零、锁定方向后失败、非法帧 sizeMismatch、最大长度 limitReached。
+- **长截图预览布局**（`Tests/LongCapturePreviewLayoutTests.swift`，57 项）：面板优先放选区左侧、左边放不下放右侧、两侧都不行夹回屏幕、垂直夹紧、第二块屏坐标、预览图等比缩放/贴顶/贴底/非法输入、面板内部区域不重叠与按钮顺序（完成→保存→取消）。
+- **工具栏布局** 新增长截图按钮断言（在撤销左边、点击命中 → `.longCapture`）。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
 
 改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。
@@ -187,4 +196,5 @@ bash scripts/test.sh
 - 标注没有删除/多选、序号工具；改选区大小/位置或重新框选时旧标注会清空
 - OCR（按 `t`）目前只有「识别 → 浮窗复制」这一段：不在遮罩上画识别框（`OCRGeometry.viewRect` 已备好但还没用），识别结果也不进撤销/重做历史；识别中再按 `t` 会被忽略
 - 未支持：跨屏选区、自动保存文件、窗口吸附高亮、缩略预览浮窗、光标形状提示、开机自启
+- 长截图：需要用户在选区内自己滚动（不做模拟滚动）；抓帧有间隔（约 90ms 一次 + 抓帧耗时），**滚太快可能有一帧拼不上**，预览面板会提示「滚慢一点」——此时未拼上的部分不会入图（回滚重滚可继续，或取消重来）；吸顶栏/悬浮按钮等固定元素、纯色页面会影响配准；长截图模式下没有全局键盘快捷键（焦点还给原 App 了），请用预览面板上的「完成 / 保存… / 取消」按钮；长截图不支持标注，出图是纯长图
 - 调试构建（ad-hoc 签名）重新编译后 TCC 可能要求重新授权

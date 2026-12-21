@@ -46,8 +46,8 @@ func runToolbarLayoutTests() -> Int {
     lExpectEqual(layout.toolRects.count, 5, "5 个工具按钮")
     lExpectClose(layout.frame.maxY, selection.minY - 8, "默认贴在选区下方 8 点")
     lExpectClose(layout.frame.minX, selection.minX, "默认左对齐选区")
-    // toolsWidth=5*44+4*4=236; rightWidth=30*2+4*2+30+4+30=132; content=236+16+132=384; +padding*2=400
-    lExpectClose(layout.frame.width, 400, "属性区收起时宽 400")
+    // toolsWidth=5*44+4*4=236; rightWidth=30*5+4*4=166（长截图+撤销+重做+保存+确认）; content=236+16+166=418; +padding*2=434
+    lExpectClose(layout.frame.width, 434, "属性区收起时宽 434")
     lExpectClose(layout.frame.height, 36, "单行高 6+24+6=36")
     lExpect(layout.colorRects.isEmpty && layout.customColorRect == nil, "属性区收起 → 没有颜色区")
     lExpect(layout.fontButtonRect == nil && layout.typeButtonRect == nil, "属性区收起 → 没有字体/类型按钮")
@@ -55,11 +55,12 @@ func runToolbarLayoutTests() -> Int {
     // 工具按钮同一行、等距
     lExpectEqual(layout.toolRects[0].midY, layout.toolRects[4].midY, "工具按钮同一行")
     lExpectClose(layout.toolRects[1].minX - layout.toolRects[0].maxX, 4, "工具按钮间距 4")
-    // 右侧按钮次序：… [undo][redo] … [save][confirm]
+    // 右侧按钮次序：… [longCapture][undo][redo] … [save][confirm]
     lExpectClose(layout.confirmRect.maxX, layout.frame.maxX - 8, "✓ 贴右内边距")
     lExpectClose(layout.saveRect.maxX, layout.confirmRect.minX - 4, "保存紧挨 ✓ 左边（间隔 4）")
     lExpectClose(layout.redoRect.maxX, layout.saveRect.minX - 4, "重做在保存左边")
     lExpectClose(layout.undoRect.maxX, layout.redoRect.minX - 4, "撤销在重做左边")
+    lExpectClose(layout.longCaptureRect.maxX, layout.undoRect.minX - 4, "长截图按钮在撤销左边（间隔 4）")
     lExpect(layout.undoRect.minX > layout.toolRects[4].maxX, "工具区与右侧按钮不重叠")
 
     // MARK: 3) 贴边：下方放不下 → 翻到选区上方；右侧放不下 → 夹回视图内
@@ -93,8 +94,8 @@ func runToolbarLayoutTests() -> Int {
     lExpect(t.toolRects[0].midY > t.colorRects[0].midY, "工具行在上、属性行在下")
     lExpect(t.fontButtonRect!.midX > t.customColorRect!.midX, "字体按钮在色盘按钮右边")
     lExpect(t.sliderTrackRect!.midX > t.fontButtonRect!.midX, "滑块在字体按钮右边")
-    // attrsWidth=146+94+10+110+6+34=400 → width=8+400+8=416
-    lExpectClose(t.frame.width, 416, "文本属性区宽 416")
+    // attrsWidth=146+94+10+110+6+34=400 < toolsRowWidth=418 → width=8+418+8=434
+    lExpectClose(t.frame.width, 434, "文本属性区宽 434（toolsRowWidth 更大）")
 
     let mosaicLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                    styleKind: .mosaic, toolCount: 5, colorCount: 5)
@@ -103,7 +104,7 @@ func runToolbarLayoutTests() -> Int {
     lExpect(m.fontButtonRect == nil, "马赛克不显示字体按钮")
     lExpect(m.typeButtonRect != nil, "马赛克显示类型按钮")
     lExpect(m.sliderTrackRect != nil, "马赛克有格子大小滑块")
-    lExpectClose(m.frame.width, 400, "马赛克属性区宽 400（toolsRowWidth 更大）")
+    lExpectClose(m.frame.width, 434, "马赛克属性区宽 434（toolsRowWidth 更大）")
 
     let rectLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                   styleKind: .rectangle, toolCount: 5, colorCount: 5)
@@ -117,6 +118,7 @@ func runToolbarLayoutTests() -> Int {
     lExpectEqual(layout.item(at: CGPoint(x: layout.confirmRect.midX, y: layout.confirmRect.midY), tools: tools), .confirm, "点 ✓ → confirm")
     lExpectEqual(layout.item(at: CGPoint(x: layout.saveRect.midX, y: layout.saveRect.midY), tools: tools), .save, "点保存 → save")
     lExpectEqual(layout.item(at: CGPoint(x: layout.undoRect.midX, y: layout.undoRect.midY), tools: tools), .undo, "点撤销 → undo")
+    lExpectEqual(layout.item(at: CGPoint(x: layout.longCaptureRect.midX, y: layout.longCaptureRect.midY), tools: tools), .longCapture, "点长截图 → longCapture")
     lExpectEqual(layout.item(at: CGPoint(x: layout.redoRect.midX, y: layout.redoRect.midY), tools: tools), .redo, "点重做 → redo")
     lExpectEqual(layout.item(at: CGPoint(x: layout.toolRects[2].midX, y: layout.toolRects[2].midY), tools: tools), .tool(.brush),
                  "点第 3 个工具 → brush")

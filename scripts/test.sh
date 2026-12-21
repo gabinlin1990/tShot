@@ -43,6 +43,8 @@ swiftc -O \
   tShot/Capabilities/LongCapture/PixelBuffer.swift \
   tShot/Capabilities/LongCapture/ScrollStitch.swift \
   tShot/Capabilities/LongCapture/LongImageStitcher.swift \
+  tShot/Capabilities/LongCapture/LongCaptureSession.swift \
+  tShot/LongCapturePreviewLayout.swift \
   Tests/GeometryTests.swift \
   Tests/AnnotationSessionTests.swift \
   Tests/HistoryTests.swift \
@@ -51,6 +53,8 @@ swiftc -O \
   Tests/OCRTests.swift \
   Tests/OCRCropTests.swift \
   Tests/StitchTests.swift \
+  Tests/LongCaptureSessionTests.swift \
+  Tests/LongCapturePreviewLayoutTests.swift \
   Tests/AnnotationPainterTests.swift \
   Tests/DocumentModelTests.swift \
   Tests/ToolbarLayoutTests.swift \

@@ -1,0 +1,84 @@
+import CoreGraphics
+
+/// 长截图左侧预览面板的布局（纯几何，不依赖 AppKit，可单测）。
+/// 坐标约定：屏幕/选区用全局屏幕坐标（点，y 向上）；视图内用视图坐标（左下原点）。
+enum LongCapturePreviewLayout {
+    static let panelSize = CGSize(width: 240, height: 392)
+    /// 面板与屏幕边缘的最小距离
+    static let edge: CGFloat = 10
+    /// 面板与选区之间的间隔
+    static let gap: CGFloat = 12
+
+    /// 预览面板位置：优先放选区左侧；左边放不下放右侧；再不行夹在屏幕内；垂直方向居中对齐选区
+    static func panelFrame(selectionScreen: CGRect, screen: CGRect) -> CGRect {
+        let size = panelSize
+        var x = selectionScreen.minX - gap - size.width
+        if x < screen.minX + edge {
+            x = selectionScreen.maxX + gap
+        }
+        let maxX = max(screen.minX + edge, screen.maxX - size.width - edge)
+        x = min(max(x, screen.minX + edge), maxX)
+
+        let desiredY = selectionScreen.midY - size.height / 2
+        let maxY = max(screen.minY + edge, screen.maxY - size.height - edge)
+        let y = min(max(desiredY, screen.minY + edge), maxY)
+
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    /// 预览图在视口里的绘制矩形（视图坐标，左下原点）：
+    /// 宽度铺满视口、等比缩放；图比视口矮时贴顶，比视口高时贴底（露出最新拼上的部分）。
+    static func previewDrawRect(canvasSize: CGSize, viewport: CGRect) -> CGRect {
+        guard canvasSize.width > 0, canvasSize.height > 0,
+              viewport.width > 0, viewport.height > 0 else { return .zero }
+        let scale = viewport.width / canvasSize.width
+        let height = canvasSize.height * scale
+        let y = height <= viewport.height ? viewport.maxY - height : viewport.minY
+        return CGRect(x: viewport.minX, y: y, width: viewport.width, height: height)
+    }
+
+    /// 面板内部各区域（相对面板 bounds，左下原点；bounds 一般是 240 × 392）
+    struct Rects: Equatable {
+        let title: CGRect
+        let direction: CGRect
+        let preview: CGRect
+        let status: CGRect
+        let warning: CGRect
+        let finishButton: CGRect
+        let saveButton: CGRect
+        let cancelButton: CGRect
+    }
+
+    static func rects(in bounds: CGRect) -> Rects {
+        let pad: CGFloat = 12
+        let buttonHeight: CGFloat = 28
+        let buttonGap: CGFloat = 6
+
+        let cancelButton = CGRect(x: bounds.maxX - pad - 52, y: pad, width: 52, height: buttonHeight)
+        let saveButton = CGRect(x: cancelButton.minX - buttonGap - 64, y: pad, width: 64, height: buttonHeight)
+        let finishButton = CGRect(x: pad, y: pad, width: saveButton.minX - buttonGap - pad, height: buttonHeight)
+
+        let status = CGRect(x: pad, y: pad + buttonHeight + 8, width: bounds.width - pad * 2, height: 18)
+        let warning = CGRect(x: pad, y: status.maxY + 2, width: bounds.width - pad * 2, height: 16)
+
+        let title = CGRect(x: pad, y: bounds.maxY - pad - 22, width: bounds.width - pad * 2, height: 22)
+        let direction = CGRect(x: pad, y: title.minY - 2 - 16, width: bounds.width - pad * 2, height: 16)
+
+        let previewTop = direction.minY - 8
+        let previewBottom = warning.maxY + 8
+        let preview = CGRect(x: pad, y: previewBottom,
+                             width: bounds.width - pad * 2,
+                             height: max(0, previewTop - previewBottom))
+
+        return Rects(
+            title: title,
+            direction: direction,
+            preview: preview,
+            status: status,
+            warning: warning,
+            finishButton: finishButton,
+            saveButton: saveButton,
+            cancelButton: cancelButton
+        )
+    }
+}
