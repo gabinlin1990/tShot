@@ -1,0 +1,81 @@
+import Cocoa
+import Carbon.HIToolbox
+
+// HotKeyConfig 单测（显示串 / 菜单键换算 / 校验 / 从按键事件录制）
+private var hotKeyFailures = 0
+private var hotKeyChecks = 0
+
+private func hkExpect(_ condition: Bool, _ message: String, line: Int = #line) {
+    hotKeyChecks += 1
+    if !condition {
+        hotKeyFailures += 1
+        print("  ✗ HotKeyConfigTests.swift:\(line)  \(message)")
+    }
+}
+
+private func hkExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+    hkExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+func runHotKeyConfigTests() -> Int {
+    hotKeyFailures = 0
+    hotKeyChecks = 0
+
+    // 默认 ⌥⌘A
+    let def = HotKeyConfig.defaultValue
+    hkExpectEqual(def.displayString, "⌥⌘A", "默认显示 ⌥⌘A")
+    hkExpect(def.isValid, "默认配置有效")
+    hkExpectEqual(def.menuKeyEquivalent, "a", "默认菜单 keyEquivalent = a")
+    hkExpectEqual(def.menuModifierFlags, [.option, .command], "默认菜单修饰键 = ⌥⌘")
+
+    // 其它组合（修饰键显示顺序 ⌃⌥⇧⌘）
+    let f5 = HotKeyConfig(keyCode: UInt32(kVK_F5), modifiers: UInt32(controlKey | shiftKey))
+    hkExpectEqual(f5.displayString, "⌃⇧F5", "⌃⇧F5 显示")
+    hkExpect(f5.isValid, "⌃⇧F5 有效")
+    hkExpectEqual(f5.menuKeyEquivalent, String(Character(UnicodeScalar(NSF5FunctionKey)!)), "F5 菜单等价键")
+    hkExpectEqual(f5.menuModifierFlags, [.control, .shift], "F5 菜单修饰键 = ⌃⇧")
+
+    let cmdShiftS = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey))
+    hkExpectEqual(cmdShiftS.displayString, "⇧⌘S", "⇧⌘S 显示")
+
+    let ctrlOptX = HotKeyConfig(keyCode: UInt32(kVK_ANSI_X), modifiers: UInt32(controlKey | optionKey))
+    hkExpectEqual(ctrlOptX.displayString, "⌃⌥X", "⌃⌥X 显示")
+
+    let optLeft = HotKeyConfig(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(optionKey))
+    hkExpectEqual(optLeft.displayString, "⌥←", "方向键显示 ⌥←")
+    hkExpectEqual(optLeft.menuKeyEquivalent, String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!)), "方向键菜单等价键")
+
+    // 校验：必须带 ⌘/⌥/⌃ 之一，且键码受支持
+    hkExpect(!HotKeyConfig(keyCode: UInt32(kVK_ANSI_A), modifiers: 0).isValid, "无修饰 → 无效")
+    hkExpect(!HotKeyConfig(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(shiftKey)).isValid, "仅 Shift → 无效")
+    hkExpect(!HotKeyConfig(keyCode: 200, modifiers: UInt32(cmdKey)).isValid, "未知键码 → 无效")
+    hkExpect(HotKeyConfig(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey)).isValid, "⌃Space 有效")
+    hkExpect(HotKeyConfig(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(optionKey | cmdKey)).isValid, "⌥⌘1 有效")
+
+    // 从按键事件录制
+    func makeKeyEvent(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                         windowNumber: 0, context: nil, characters: "x", charactersIgnoringModifiers: "x",
+                         isARepeat: false, keyCode: keyCode)!
+    }
+
+    if let recorded = HotKeyConfig.from(event: makeKeyEvent(keyCode: UInt16(kVK_ANSI_X), flags: [.command, .option, .shift])) {
+        hkExpectEqual(recorded, HotKeyConfig(keyCode: UInt32(kVK_ANSI_X), modifiers: UInt32(cmdKey | optionKey | shiftKey)),
+                      "录到 ⌥⇧⌘X")
+        hkExpectEqual(recorded.displayString, "⌥⇧⌘X", "录到后的显示串")
+    } else {
+        hkExpect(false, "⌥⇧⌘X 应能录制")
+    }
+    hkExpect(HotKeyConfig.from(event: makeKeyEvent(keyCode: UInt16(kVK_ANSI_X), flags: [])) == nil, "无修饰录制被拒")
+    hkExpect(HotKeyConfig.from(event: makeKeyEvent(keyCode: UInt16(kVK_ANSI_X), flags: [.shift])) == nil, "仅 Shift 录制被拒")
+    hkExpect(HotKeyConfig.from(event: makeKeyEvent(keyCode: 200, flags: [.command])) == nil, "未知键录制被拒")
+    hkExpectEqual(HotKeyConfig.from(event: makeKeyEvent(keyCode: UInt16(kVK_F1), flags: [.command])),
+                  HotKeyConfig(keyCode: UInt32(kVK_F1), modifiers: UInt32(cmdKey)), "⌘F1 录制")
+
+    if hotKeyFailures == 0 {
+        print("✅ HotKeyConfig \(hotKeyChecks) 项断言全部通过")
+    } else {
+        print("❌ HotKeyConfig \(hotKeyFailures)/\(hotKeyChecks) 项断言失败")
+    }
+    return hotKeyFailures
+}

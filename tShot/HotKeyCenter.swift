@@ -3,39 +3,73 @@ import Cocoa
 
 /// 全局热键：用 Carbon 的 RegisterEventHotKey 系统级注册。
 /// 优点：不需要「辅助功能」权限，任何 App 在前台都能收到。
+/// 支持运行时换键（update）、临时停用（suspend，录制新快捷键时用）。
 final class HotKeyCenter {
-    // 想换组合改这两行：keyCode 是按键（kVK_ANSI_A 等），modifiers 是修饰键
-    // 默认 ⌥⌘A
-    private let keyCode: UInt32 = UInt32(kVK_ANSI_A)
-    private let modifiers: UInt32 = UInt32(optionKey | cmdKey)
-
-    private let hotKeyID = EventHotKeyID(signature: OSType(0x74536874), id: 1)   // 'tSht'
+    private(set) var config: HotKeyConfig
 
     /// 热键按下时被调用（主线程）
     var onPressed: (() -> Void)?
 
+    private let hotKeyID = EventHotKeyID(signature: OSType(0x74536874), id: 1)   // 'tSht'
+
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
+    private var handlerInstalled = false
 
+    init(config: HotKeyConfig) {
+        self.config = config
+    }
+
+    /// 按当前 config 注册全局热键（会先反注册旧的）；事件处理器只装一次
     func register() {
+        if !handlerInstalled {
+            installHandler()
+        }
+        unregisterHotKey()
+
+        guard config.isValid else {
+            print("全局热键配置无效：\(config.displayString)")
+            return
+        }
         let status = RegisterEventHotKey(
-            keyCode,
-            modifiers,
+            config.keyCode,
+            config.modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
             &hotKeyRef
         )
         if status != noErr {
-            print("全局热键注册失败（可能是组合键被别的 App 占用）：\(status)")
+            hotKeyRef = nil
+            print("全局热键注册失败（可能被别的 App 占用）：\(config.displayString) status=\(status)")
         }
+    }
 
+    /// 换一组配置并重新注册
+    func update(_ newConfig: HotKeyConfig) {
+        config = newConfig
+        register()
+    }
+
+    /// 临时停用（录制新快捷键时，避免按到旧热键触发截图）
+    func suspend() {
+        unregisterHotKey()
+    }
+
+    private func unregisterHotKey() {
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+    }
+
+    private func installHandler() {
         var spec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
         )
         let selfPointer = Unmanaged.passUnretained(self).toOpaque()
-        InstallEventHandler(
+        let status = InstallEventHandler(
             GetApplicationEventTarget(),
             { (_, event, userData) -> OSStatus in
                 guard let event, let userData else { return OSStatus(eventNotHandledErr) }
@@ -62,12 +96,14 @@ final class HotKeyCenter {
             selfPointer,
             &handlerRef
         )
+        handlerInstalled = (status == noErr)
+        if status != noErr {
+            print("全局热键事件处理器安装失败：\(status)")
+        }
     }
 
     deinit {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-        }
+        unregisterHotKey()
         if let handlerRef {
             RemoveEventHandler(handlerRef)
         }

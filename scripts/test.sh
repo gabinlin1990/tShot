@@ -15,9 +15,11 @@ swiftc -O \
   tShot/AnnotationGeometry.swift \
   tShot/AnnotationSession.swift \
   tShot/HistoryStack.swift \
+  tShot/HotKeyConfig.swift \
   Tests/GeometryTests.swift \
   Tests/AnnotationSessionTests.swift \
   Tests/HistoryTests.swift \
+  Tests/HotKeyConfigTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 
