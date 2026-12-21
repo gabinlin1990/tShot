@@ -56,6 +56,11 @@ struct AnnotationSession: Equatable {
         selectedAnnotationIndex = nil
     }
 
+    /// 直接恢复“选中的标注下标”（撤销/重做恢复快照时用）
+    mutating func setSelectedAnnotation(_ index: Int?) {
+        selectedAnnotationIndex = index
+    }
+
     /// 清空全部状态（重新框选 / 选区被改动时调用）
     mutating func resetAll() {
         activeTool = nil

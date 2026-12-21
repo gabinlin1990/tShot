@@ -22,6 +22,8 @@ class SelectionView: NSView {
         case tool(AnnotationTool)       // 「方框」「箭头」开关
         case color(Int)                 // 预设颜色圆点
         case customColor                // 打开/关闭色盘
+        case undo                       // 撤销
+        case redo                       // 重做
         case save                       // 保存 PNG 到本地
         case confirm                    // ✓ 确认（同回车）
     }
@@ -33,6 +35,8 @@ class SelectionView: NSView {
         let customColorRect: CGRect?
         let sliderTrackRect: CGRect?    // 粗细滑块轨道
         let sliderValueRect: CGRect?    // 滑块右侧数值文字
+        let undoRect: CGRect            // 第一行右侧：撤销
+        let redoRect: CGRect            // 第一行右侧：重做
         let saveRect: CGRect            // 第一行右侧：保存
         let confirmRect: CGRect         // 第一行最右：✓ 确认
     }
@@ -68,6 +72,7 @@ class SelectionView: NSView {
     private let sliderValueWidth: CGFloat = 34
     private let saveButtonWidth: CGFloat = 30
     private let confirmButtonWidth: CGFloat = 30
+    private let historyButtonWidth: CGFloat = 30
     private let rightButtonsGap: CGFloat = 4
     private let rightBlockLeftGap: CGFloat = 16
     private let pickerFullSize = CGSize(width: 144, height: 120)
@@ -91,6 +96,15 @@ class SelectionView: NSView {
     private var session = AnnotationSession()      // 工具 / 选中标注 / 色盘开关（纯状态机，有单测）
     private var annotationDragBase: Annotation?    // 移动/调整标注时：按下前的状态
     private var annotationDragStart: CGPoint = .zero
+
+    /// 一步历史的快照：选区 + 标注 + 选中项
+    private struct HistoryState: Equatable {
+        var selection: CGRect
+        var annotations: [Annotation]
+        var selectedAnnotationIndex: Int?
+    }
+    private var history = HistoryStack<HistoryState>()   // 撤销/重做（PS 式，每步一快照）
+    private var changeStartState: HistoryState?          // 当前手势/操作开始前的状态（松开时提交）
 
     /// 一种标注工具自己的属性（方框和箭头各自独立，不共用）
     private struct ToolStyle {
@@ -276,7 +290,8 @@ class SelectionView: NSView {
 
         let toolsWidth = CGFloat(annotationTools.count) * toolWidth
             + CGFloat(annotationTools.count - 1) * toolSpacing
-        let rightWidth = saveButtonWidth + rightButtonsGap + confirmButtonWidth
+        let rightWidth = historyButtonWidth * 2 + rightButtonsGap * 2
+            + saveButtonWidth + rightButtonsGap + confirmButtonWidth
         let toolsRowWidth = toolsWidth + rightBlockLeftGap + rightWidth
         let colorsWidth = CGFloat(annotationColors.count) * (colorDotSize + colorDotSpacing) - colorDotSpacing
         let attrsWidth = colorsWidth + 6 + colorDotSize + 10 + sliderTrackWidth + 6 + sliderValueWidth
@@ -314,6 +329,10 @@ class SelectionView: NSView {
                                  y: topMidY - rowHeight / 2, width: confirmButtonWidth, height: rowHeight)
         let saveRect = CGRect(x: confirmRect.minX - rightButtonsGap - saveButtonWidth,
                               y: topMidY - rowHeight / 2, width: saveButtonWidth, height: rowHeight)
+        let redoRect = CGRect(x: saveRect.minX - rightButtonsGap - historyButtonWidth,
+                              y: topMidY - rowHeight / 2, width: historyButtonWidth, height: rowHeight)
+        let undoRect = CGRect(x: redoRect.minX - rightButtonsGap - historyButtonWidth,
+                              y: topMidY - rowHeight / 2, width: historyButtonWidth, height: rowHeight)
 
         // 第二行（下）：属性区 —— 颜色圆点 / 色盘按钮 / 粗细滑块（只在点工具或选中标注时出现）
         var colorRects: [CGRect] = []
@@ -347,6 +366,8 @@ class SelectionView: NSView {
             customColorRect: customColorRect,
             sliderTrackRect: sliderTrackRect,
             sliderValueRect: sliderValueRect,
+            undoRect: undoRect,
+            redoRect: redoRect,
             saveRect: saveRect,
             confirmRect: confirmRect
         )
@@ -355,6 +376,8 @@ class SelectionView: NSView {
     private func toolbarItem(at point: CGPoint, layout: ToolbarLayout) -> ToolbarItem? {
         if layout.confirmRect.contains(point) { return .confirm }
         if layout.saveRect.contains(point) { return .save }
+        if layout.undoRect.contains(point) { return .undo }
+        if layout.redoRect.contains(point) { return .redo }
         for (index, rect) in layout.toolRects.enumerated() where rect.contains(point) {
             return .tool(annotationTools[index])
         }
@@ -389,7 +412,19 @@ class SelectionView: NSView {
             drawToolIcon(annotationTools[index], in: rect, color: isActive ? .black : .white)
         }
 
-        // 右侧：下载图标（保存，从右数第二）/ ✓ 确认（最右，点完等同回车）
+        // 右侧最左两个：↶ 撤销 / ↷ 重做（不可用时变暗）
+        let historyButtons: [(CGRect, String, Bool)] = [
+            (layout.undoRect, "arrow.uturn.backward", history.canUndo),
+            (layout.redoRect, "arrow.uturn.forward", history.canRedo)
+        ]
+        for (rect, symbolName, enabled) in historyButtons {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            NSColor(calibratedWhite: 1, alpha: enabled ? 0.15 : 0.06).setFill()
+            bg.fill()
+            drawSymbol(symbolName, in: rect, color: enabled ? .white : NSColor(calibratedWhite: 1, alpha: 0.28))
+        }
+
+        // 右侧：下载图标（保存，紧挨 ✓ 左边）/ ✓ 确认（最右，点完等同回车）
         let saveBackground = NSBezierPath(roundedRect: layout.saveRect, xRadius: 5, yRadius: 5)
         NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
         saveBackground.fill()
@@ -515,6 +550,18 @@ class SelectionView: NSView {
         path.line(to: CGPoint(x: cx + 7, y: cy - 3.5))
         color.setStroke()
         path.stroke()
+    }
+
+    /// 用 SF Symbols 画符号图标并染色（撤销 / 重做）
+    private func drawSymbol(_ name: String, in rect: CGRect, color: NSColor) {
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) else { return }
+        let size = image.size
+        let drawRect = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                              width: size.width, height: size.height)
+        image.draw(in: drawRect)
     }
 
     private func drawCenteredText(_ text: String, in rect: CGRect, color: NSColor, size: CGFloat = 12) {
@@ -763,6 +810,42 @@ class SelectionView: NSView {
         setStyle(ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth), for: kind)
     }
 
+    // MARK: - 撤销 / 重做（PS 式历史）
+
+    private func currentHistoryState() -> HistoryState {
+        HistoryState(selection: selection, annotations: annotations,
+                     selectedAnnotationIndex: session.selectedAnnotationIndex)
+    }
+
+    /// 提交一次变更：before 为操作前状态；与当前相同则被历史栈忽略
+    private func commitChange(from before: HistoryState) {
+        history.commit(before: before, after: currentHistoryState())
+        needsDisplay = true
+    }
+
+    private func applyHistoryState(_ state: HistoryState) {
+        selection = state.selection
+        annotations = state.annotations
+        var index = state.selectedAnnotationIndex
+        if let i = index, !annotations.indices.contains(i) { index = nil }
+        session.setSelectedAnnotation(index)
+        if index != nil { syncStyleFromSelectedAnnotation() }
+        draftAnnotation = nil
+        annotationDragBase = nil
+        mode = .none
+        needsDisplay = true
+    }
+
+    private func undo() {
+        guard let previous = history.undo(current: currentHistoryState()) else { return }
+        applyHistoryState(previous)
+    }
+
+    private func redo() {
+        guard let next = history.redo(current: currentHistoryState()) else { return }
+        applyHistoryState(next)
+    }
+
     private func sliderHitRect(_ track: CGRect) -> CGRect {
         track.insetBy(dx: -6, dy: -12)
     }
@@ -789,14 +872,20 @@ class SelectionView: NSView {
             session.clickTool(tool)
         case .color(let index):
             guard annotationColors.indices.contains(index) else { return }
+            let before = currentHistoryState()
             applyColor(annotationColors[index])
             session.didPickPreset()
+            commitChange(from: before)
         case .customColor:
             if session.isPickerOpen {
                 session.setPickerOpen(false)
             } else {
                 openPicker()
             }
+        case .undo:
+            undo()
+        case .redo:
+            redo()
         case .save:
             save()
         case .confirm:
@@ -816,11 +905,13 @@ class SelectionView: NSView {
             let dist = hypot(point.x - center.x, point.y - center.y)
             if dist <= picker.wheelRadius + 2 {
                 mode = .pickerWheel
+                changeStartState = currentHistoryState()
                 pickColorFromWheel(point, layout: picker)
                 return
             }
             if picker.valueRect.insetBy(dx: -4, dy: 0).contains(point) {
                 mode = .pickerValue
+                changeStartState = currentHistoryState()
                 pickValue(point, layout: picker)
                 return
             }
@@ -844,6 +935,7 @@ class SelectionView: NSView {
             if let track = layout.sliderTrackRect, sliderHitRect(track).contains(point) {
                 session.didPickPreset()          // 拖滑块也收起色盘
                 mode = .widthSlider
+                changeStartState = currentHistoryState()
                 setLineWidth(from: point, track: track)
                 return
             }
@@ -869,6 +961,7 @@ class SelectionView: NSView {
         if session.activeTool == nil {
             if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
                 if let handle = annotationHandle(at: point, for: annotations[index]) {
+                    changeStartState = currentHistoryState()
                     mode = .resizingAnnotation(handle)
                     annotationDragBase = annotations[index]
                     return
@@ -877,6 +970,7 @@ class SelectionView: NSView {
             for index in annotations.indices.reversed() {
                 if annotationBodyHit(at: point, annotation: annotations[index]) {
                     selectAnnotation(index)
+                    changeStartState = currentHistoryState()
                     mode = .movingAnnotation
                     annotationDragBase = annotations[index]
                     annotationDragStart = point
@@ -892,12 +986,14 @@ class SelectionView: NSView {
         if !selection.isNull {
             switch SelectionGeometry.hitTest(point, in: selection) {
             case .handle(let handle):
+                changeStartState = currentHistoryState()
                 mode = .resizing(handle)
                 resizeBaseRect = selection
                 annotations.removeAll()
                 draftAnnotation = nil
                 return
             case .inside:
+                changeStartState = currentHistoryState()
                 mode = .moving
                 moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
                 annotations.removeAll()
@@ -971,6 +1067,7 @@ class SelectionView: NSView {
         case .none:
             break
         }
+        let finishedMode = mode
         mode = .none
 
         // 太小的（只是点了一下）不算选区，清掉
@@ -978,6 +1075,17 @@ class SelectionView: NSView {
             selection = .null
             annotations.removeAll()
             session.resetAll()
+            history.reset()
+            changeStartState = nil
+        }
+
+        if case .creating = finishedMode {
+            // 重新拉了选区：作为新历史的起点（旧历史清空）
+            history.reset()
+            changeStartState = nil
+        } else if let before = changeStartState {
+            commitChange(from: before)          // 没实际变化会自动忽略
+            changeStartState = nil
         }
         needsDisplay = true
         print("选区（点）: \(selection)")
@@ -1005,9 +1113,11 @@ class SelectionView: NSView {
     private func finishDraft() {
         defer { draftAnnotation = nil }
         guard let draft = draftAnnotation, isAnnotationUsable(draft) else { return }
+        let before = currentHistoryState()
         annotations.append(draft)
         session.didAddAnnotation(at: annotations.count - 1)
         syncStyleFromSelectedAnnotation()
+        commitChange(from: before)
     }
 
     private func isAnnotationUsable(_ annotation: Annotation) -> Bool {
@@ -1078,6 +1188,15 @@ class SelectionView: NSView {
     // MARK: - 键盘
 
     override func keyDown(with event: NSEvent) {
+        // ⌘Z 撤销 / ⇧⌘Z 重做
+        if event.modifierFlags.contains(.command), event.keyCode == 6 {
+            if event.modifierFlags.contains(.shift) {
+                redo()
+            } else {
+                undo()
+            }
+            return
+        }
         // 方向键：平移当前焦点（选中标注优先；否则移动选区）；按住 Shift 一次 10 点
         if let delta = AnnotationGeometry.nudgeDelta(keyCode: event.keyCode) {
             let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
@@ -1096,6 +1215,7 @@ class SelectionView: NSView {
 
     /// 方向键平移：选中标注 → 移动标注；否则 → 移动选区（分别夹在选区 / 屏幕内）
     private func nudgeFocused(dx: CGFloat, dy: CGFloat) {
+        let before = currentHistoryState()
         if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             switch annotations[index].shape {
             case .rectangle(let rect):
@@ -1109,6 +1229,7 @@ class SelectionView: NSView {
                                                           within: selection)
                 annotations[index].shape = .arrow(from: moved.tail, to: moved.tip)
             }
+            commitChange(from: before)
             needsDisplay = true
             return
         }
@@ -1116,6 +1237,7 @@ class SelectionView: NSView {
         selection = SelectionGeometry.moved(rect: selection,
                                             to: CGPoint(x: selection.minX + dx, y: selection.minY + dy),
                                             grabOffset: .zero, bounds: bounds)
+        commitChange(from: before)
         needsDisplay = true
     }
 

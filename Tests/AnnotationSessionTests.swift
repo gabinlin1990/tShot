@@ -123,6 +123,13 @@ func runAnnotationSessionTests() -> Int {
     s.setPickerOpen(false)
     sExpectEqual(s.isPickerOpen, false, "setPickerOpen(false)")
 
+    // setSelectedAnnotation：撤销/重做恢复快照时直接设选中
+    s.setSelectedAnnotation(3)
+    sExpectEqual(s.selectedAnnotationIndex, 3, "setSelectedAnnotation(3)")
+    sExpectEqual(s.showsAttributes, true, "恢复选中后属性区显示")
+    s.setSelectedAnnotation(nil)
+    sExpect(s.selectedAnnotationIndex == nil, "setSelectedAnnotation(nil) 清空选中")
+
     // resetAll：清空一切，属性区隐藏
     s.togglePicker()
     s.resetAll()
