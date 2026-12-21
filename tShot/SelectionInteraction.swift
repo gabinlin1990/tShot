@@ -1,0 +1,88 @@
+import CoreGraphics
+
+/// 鼠标按下（工具栏、色盘、文本编辑这些上层 UI 判定之后）该进入的交互状态。
+/// 从 `SelectionView.mouseDown` 的 ②–⑦ 判定顺序原样抽出，纯函数、不依赖 AppKit、可单测。
+enum SelectionPress: Equatable {
+    case resizeSelectedAnnotation(handle: AnnotationHandle)   // 抓住选中标注的手柄
+    case drawNew(tool: AnnotationTool)                         // 激活工具 + 点在选区内 → 画新标注
+    case moveAnnotation(index: Int)                            // 没工具 + 点中已有标注主体
+    case lockedSelection                                       // 已有标注 → 大选区锁定（只取消选中）
+    case resizingSelection(handle: SelectionGeometry.Handle)  // 选区手柄（八向拉伸）
+    case movingSelection                                       // 选区内部（整体移动）
+    case creatingSelection                                     // 空白处 / 选区外 → 重新框选
+}
+
+/// 选区/标注交互的纯决策逻辑（与视图状态解耦，可单测）。
+enum SelectionInteraction {
+    /// 按下点 → 交互结果。判定顺序即优先级：
+    /// ② 选中标注的手柄 > ③ 激活工具画新的 > ③.5 没工具时点中标注主体（后画的在上）
+    /// > ⑤ 有标注则锁定大选区 > ⑥ 选区手柄 / 内部 > ⑦ 重新拉选区
+    static func press(at point: CGPoint,
+                      selection: CGRect,
+                      annotations: [Annotation],
+                      selectedAnnotationIndex: Int?,
+                      activeTool: AnnotationTool?) -> SelectionPress {
+        // ② 选中标注的手柄：不论工具是否激活，抓住手柄就能拉伸/改大小（画的优先级让给手柄）
+        if let index = selectedAnnotationIndex, annotations.indices.contains(index),
+           let handle = handle(at: point, for: annotations[index]) {
+            return .resizeSelectedAnnotation(handle: handle)
+        }
+
+        // ③ 选着工具时：在选区内按下 → 按当前工具效果画新标注
+        //    （可以压着旧标注画，比如在马赛克上写文本）
+        if let tool = activeTool, !selection.isNull, selection.contains(point) {
+            return .drawNew(tool: tool)
+        }
+
+        // ③.5 没选工具：点中已有标注主体 → 选中并拖动它（倒序：后画的在上层）
+        if activeTool == nil {
+            for index in annotations.indices.reversed() where bodyHit(at: point, annotation: annotations[index]) {
+                return .moveAnnotation(index: index)
+            }
+        }
+
+        // ⑤ 已经开始标注（有标注存在）→ 大选区锁定：不允许移动 / 拉伸 / 重新框选
+        if !annotations.isEmpty {
+            return .lockedSelection
+        }
+
+        // ⑥ 还没开始标注：选区可以移动 / 拉伸 / 重新框
+        if !selection.isNull {
+            switch SelectionGeometry.hitTest(point, in: selection) {
+            case .handle(let handle):
+                return .resizingSelection(handle: handle)
+            case .inside:
+                return .movingSelection
+            case .outside:
+                break
+            }
+        }
+
+        // ⑦ 空白处（或选区外）按下 → 重新拉一个选区
+        return .creatingSelection
+    }
+
+    /// 标注手柄命中：方框/文本/马赛克 → 四角；箭头 → 两端；画笔没有手柄
+    static func handle(at point: CGPoint, for annotation: Annotation) -> AnnotationHandle? {
+        switch annotation.shape {
+        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
+            return AnnotationGeometry.rectHandle(at: point, in: rect)
+        case .arrow(let tail, let tip):
+            return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
+        case .brush:
+            return nil
+        }
+    }
+
+    /// 标注主体命中
+    static func bodyHit(at point: CGPoint, annotation: Annotation) -> Bool {
+        switch annotation.shape {
+        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
+            return AnnotationGeometry.hitTestRect(at: point, in: rect)
+        case .arrow(let tail, let tip):
+            return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
+        case .brush(let points):
+            return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
+        }
+    }
+}

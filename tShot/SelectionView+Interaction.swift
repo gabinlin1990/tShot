@@ -55,19 +55,17 @@ extension SelectionView {
             }
         }
 
-        // ② 选中标注的手柄：不论工具是否激活，抓住手柄就能拉伸/改大小（画的优先级让给手柄）
-        if let index = selectedAnnotationIndex {
-            if let handle = annotationHandle(at: point, for: annotations[index]) {
-                beginEdit()
-                mode = .resizingAnnotation(handle)
-                annotationDragBase = annotations[index]
-                return
-            }
-        }
+        // ②–⑦ 交互判定（纯函数 SelectionInteraction）→ 进入对应模式
+        switch SelectionInteraction.press(at: point, selection: selection, annotations: annotations,
+                                          selectedAnnotationIndex: selectedAnnotationIndex,
+                                          activeTool: session.activeTool) {
+        case .resizeSelectedAnnotation(let handle):
+            guard let index = selectedAnnotationIndex else { return }
+            beginEdit()
+            mode = .resizingAnnotation(handle)
+            annotationDragBase = annotations[index]
 
-        // ③ 选着工具时：在选区内按下 → 按当前工具效果画新标注（可以压着旧标注画，比如在马赛克上写文本）
-        //    —— 工具激活期间"拖动 = 画"，想移动/点选旧标注先再点一次工具按钮取消它
-        if let tool = session.activeTool, !selection.isNull, selection.contains(point) {
+        case .drawNew(let tool):
             styleStore.noteUsed(tool)
             scheduleStyleSave()
             mode = .drawingAnnotation
@@ -89,62 +87,45 @@ extension SelectionView {
                 color: style.color,
                 lineWidth: style.lineWidth
             )
-            return
-        }
 
-        // ③.5 没选工具：点中已有标注主体 → 选中并拖动它
-        if session.activeTool == nil {
-            for index in annotations.indices.reversed() {
-                if annotationBodyHit(at: point, annotation: annotations[index]) {
-                    selectAnnotation(index)
-                    beginEdit()
-                    mode = .movingAnnotation
-                    annotationDragBase = annotations[index]
-                    annotationDragStart = point
-                    return
-                }
-            }
-        }
+        case .moveAnnotation(let index):
+            selectAnnotation(index)
+            beginEdit()
+            mode = .movingAnnotation
+            annotationDragBase = annotations[index]
+            annotationDragStart = point
 
-        // ④ 点到空白：取消选中标注
-        session.deselectAnnotation()
-
-        // ⑤ 已经开始标注（有标注存在）→ 大选区锁定：不允许移动 / 拉伸 / 重新框选
-        if !annotations.isEmpty {
+        case .lockedSelection:
+            // 已有标注 → 大选区锁定：只取消选中，不允许移动 / 拉伸 / 重新框选
+            session.deselectAnnotation()
             needsDisplay = true
-            return
-        }
 
-        // ⑥ 还没开始标注：选区可以移动 / 拉伸 / 重新框
-        if !selection.isNull {
-            switch SelectionGeometry.hitTest(point, in: selection) {
-            case .handle(let handle):
-                beginEdit()
-                mode = .resizing(handle)
-                resizeBaseRect = selection
-                annotations.removeAll()
-                draftAnnotation = nil
-                return
-            case .inside:
-                beginEdit()
-                mode = .moving
-                moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
-                annotations.removeAll()
-                draftAnnotation = nil
-                return
-            case .outside:
-                break
-            }
-        }
+        case .movingSelection:
+            session.deselectAnnotation()
+            beginEdit()
+            mode = .moving
+            moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
+            annotations.removeAll()
+            draftAnnotation = nil
 
-        // ⑦ 空白处（或选区外）按下 → 重新拉一个选区
-        mode = .creating
-        anchor = point
-        selection = CGRect(origin: point, size: .zero)
-        annotations.removeAll()
-        draftAnnotation = nil
-        session.resetAll()
-        needsDisplay = true
+        case .resizingSelection(let handle):
+            session.deselectAnnotation()
+            beginEdit()
+            mode = .resizing(handle)
+            resizeBaseRect = selection
+            annotations.removeAll()
+            draftAnnotation = nil
+
+        case .creatingSelection:
+            session.deselectAnnotation()
+            mode = .creating
+            anchor = point
+            selection = CGRect(origin: point, size: .zero)
+            annotations.removeAll()
+            draftAnnotation = nil
+            session.resetAll()
+            needsDisplay = true
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -293,28 +274,6 @@ extension SelectionView {
             return rect.width >= 8 && rect.height >= 8 && !text.isEmpty
         case .mosaic(let rect):
             return rect.width >= 3 && rect.height >= 3
-        }
-    }
-
-    func annotationHandle(at point: CGPoint, for annotation: Annotation) -> AnnotationHandle? {
-        switch annotation.shape {
-        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
-            return AnnotationGeometry.rectHandle(at: point, in: rect)
-        case .arrow(let tail, let tip):
-            return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
-        case .brush:
-            return nil
-        }
-    }
-
-    func annotationBodyHit(at point: CGPoint, annotation: Annotation) -> Bool {
-        switch annotation.shape {
-        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
-            return AnnotationGeometry.hitTestRect(at: point, in: rect)
-        case .arrow(let tail, let tip):
-            return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
-        case .brush(let points):
-            return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
         }
     }
 

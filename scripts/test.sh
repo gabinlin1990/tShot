@@ -24,6 +24,7 @@ swiftc -O \
   tShot/AnnotationPainter.swift \
   tShot/AnnotationRenderer.swift \
   tShot/AnnotationSession.swift \
+  tShot/SelectionInteraction.swift \
   tShot/HistoryStack.swift \
   tShot/HotKeyConfig.swift \
   tShot/TextBoxRenderer.swift \
@@ -45,6 +46,7 @@ swiftc -O \
   Tests/ToolbarLayoutTests.swift \
   Tests/OutputTests.swift \
   Tests/StylePersistenceTests.swift \
+  Tests/SelectionInteractionTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 
