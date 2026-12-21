@@ -34,7 +34,7 @@ func runAnnotationSessionTests() -> Int {
     // 同一个再点一次 → 取消；没选中标注 → 属性区隐藏
     s.clickTool(.rectangle)
     sExpect(s.activeTool == nil, "再点方框 → 取消")
-    sExpectEqual(s.showsAttributes, false, "取消工具且无选中 → 属性区隐藏")
+    sExpectEqual(s.showsAttributes, true, "点过工具后属性区保持展开（粘性；取消工具不收）")
 
     // 切到箭头工具
     s.clickTool(.arrow)
@@ -50,7 +50,7 @@ func runAnnotationSessionTests() -> Int {
     // 点空白：取消选中 → 属性区隐藏
     s.deselectAnnotation()
     sExpect(s.selectedAnnotationIndex == nil, "点空白取消选中")
-    sExpectEqual(s.showsAttributes, false, "无工具无选中 → 属性区隐藏")
+    sExpectEqual(s.showsAttributes, true, "点空白取消选中后属性区仍展开（已点过工具）")
 
     // 重新选中已有标注
     s.selectAnnotation(at: 1, count: 2)
@@ -134,6 +134,22 @@ func runAnnotationSessionTests() -> Int {
     s.togglePicker()
     s.resetAll()
     sExpect(s.activeTool == nil && s.selectedAnnotationIndex == nil && !s.isPickerOpen, "resetAll 全清")
+    sExpectEqual(s.showsAttributes, false, "resetAll 后属性区隐藏")
+
+    // 粘性展开：点过工具后，撤销/重做/取消选中/取消工具都不会把属性区收起；只有 resetAll 重置
+    s.clickTool(.rectangle)
+    sExpectEqual(s.attributesRevealed, true, "点工具 → 进入粘性展开")
+    s.deselectAnnotation()
+    sExpectEqual(s.showsAttributes, true, "无工具无选中仍展开")
+    s.clickTool(.arrow)
+    s.clickTool(.arrow)
+    sExpect(s.activeTool == nil, "取消箭头工具")
+    sExpectEqual(s.showsAttributes, true, "取消工具后属性区仍展开（粘性）")
+    s.didAddAnnotation(at: 0)
+    s.deselectAnnotation()
+    sExpectEqual(s.showsAttributes, true, "画完再取消选中仍展开")
+    s.resetAll()
+    sExpectEqual(s.attributesRevealed, false, "resetAll 清掉粘性展开")
     sExpectEqual(s.showsAttributes, false, "resetAll 后属性区隐藏")
 
     if sessionFailures == 0 {

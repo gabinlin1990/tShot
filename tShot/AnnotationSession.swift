@@ -16,16 +16,20 @@ struct AnnotationSession: Equatable {
     private(set) var activeTool: AnnotationTool?
     private(set) var selectedAnnotationIndex: Int?
     private(set) var isPickerOpen = false
+    /// 点过工具按钮后属性区就保持展开 —— 这是工具栏自己的状态：
+    /// 撤销/重做/取消工具/取消选中都不会把它收起，只有重新框选 resetAll 才清。
+    private(set) var attributesRevealed = false
 
-    /// 属性区是否显示
+    /// 属性区是否显示：工具激活 / 有选中标注 / 已点过工具（粘性）
     var showsAttributes: Bool {
-        activeTool != nil || selectedAnnotationIndex != nil
+        activeTool != nil || selectedAnnotationIndex != nil || attributesRevealed
     }
 
     // MARK: - 工具
 
     /// 点工具栏「方框 / 箭头」：同一个再点一次取消；切工具会清掉已选标注并收色盘
     mutating func clickTool(_ tool: AnnotationTool) {
+        attributesRevealed = true
         if activeTool == tool {
             activeTool = nil
         } else {
@@ -66,6 +70,7 @@ struct AnnotationSession: Equatable {
         activeTool = nil
         selectedAnnotationIndex = nil
         isPickerOpen = false
+        attributesRevealed = false
     }
 
     // MARK: - 色盘

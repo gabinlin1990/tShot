@@ -114,6 +114,8 @@ class SelectionView: NSView {
     }
     private var rectangleStyle = ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1), lineWidth: 4)
     private var arrowStyle = ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1), lineWidth: 4)
+    /// 上次使用的工具（属性区粘性展开但无工具无选中时，显示/编辑它那套属性）
+    private var lastStyleTool: AnnotationTool = .rectangle
 
     // 取色器（内置 HSV 色盘；开/关状态在 session 里）
     private var pickerHue: CGFloat = 0
@@ -445,7 +447,7 @@ class SelectionView: NSView {
         check.stroke()
 
         // 当前正在用的属性（选中标注的类型 / 当前工具，各用各的）
-        guard let style = currentStyle() else { return }
+        let style = currentStyle()
 
         // 预设颜色圆点
         for (index, rect) in layout.colorRects.enumerated() {
@@ -697,7 +699,7 @@ class SelectionView: NSView {
 
     private func openPicker() {
         // 从当前颜色（选中标注 / 当前工具自己的颜色）反推 HSV 作为起始位置
-        if let rgb = (currentStyle()?.color ?? annotationColors[0]).usingColorSpace(.sRGB) {
+        if let rgb = currentStyle().color.usingColorSpace(.sRGB) {
             var h: CGFloat = 0
             var s: CGFloat = 0
             var v: CGFloat = 0
@@ -736,15 +738,17 @@ class SelectionView: NSView {
 
     // MARK: - 属性（颜色 / 线宽；方框和箭头各记各的）
 
-    /// 当前属性归属哪种工具：优先选中标注的类型，其次当前激活的工具
-    private func styleKind() -> AnnotationTool? {
+    /// 当前属性归属哪种工具：优先选中标注的类型，其次当前激活的工具，都没有就回退到“上次用的工具”
+    /// （属性区已经展开但既无工具也无选中时，仍然显示并编辑上次那套属性）
+    private func styleKind() -> AnnotationTool {
         if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             switch annotations[index].shape {
             case .rectangle: return .rectangle
             case .arrow: return .arrow
             }
         }
-        return session.activeTool
+        if let active = session.activeTool { return active }
+        return lastStyleTool
     }
 
     private func style(for tool: AnnotationTool) -> ToolStyle {
@@ -760,9 +764,8 @@ class SelectionView: NSView {
     }
 
     /// 工具栏属性区当前展示的样式
-    private func currentStyle() -> ToolStyle? {
-        guard let kind = styleKind() else { return nil }
-        return style(for: kind)
+    private func currentStyle() -> ToolStyle {
+        style(for: styleKind())
     }
 
     /// 改颜色：选中标注时改它（并记为该类型的当前属性），否则改当前工具的默认
@@ -770,11 +773,10 @@ class SelectionView: NSView {
         if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             annotations[index].color = color
         }
-        if let kind = styleKind() {
-            var style = style(for: kind)
-            style.color = color
-            setStyle(style, for: kind)
-        }
+        let kind = styleKind()
+        var style = style(for: kind)
+        style.color = color
+        setStyle(style, for: kind)
         needsDisplay = true
     }
 
@@ -784,11 +786,10 @@ class SelectionView: NSView {
         if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             annotations[index].lineWidth = clamped
         }
-        if let kind = styleKind() {
-            var style = style(for: kind)
-            style.lineWidth = clamped
-            setStyle(style, for: kind)
-        }
+        let kind = styleKind()
+        var style = style(for: kind)
+        style.lineWidth = clamped
+        setStyle(style, for: kind)
         needsDisplay = true
     }
 
@@ -808,6 +809,7 @@ class SelectionView: NSView {
         case .rectangle: kind = .rectangle
         case .arrow: kind = .arrow
         }
+        lastStyleTool = kind
         setStyle(ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth), for: kind)
     }
 
@@ -870,6 +872,7 @@ class SelectionView: NSView {
     private func handleToolbarClick(_ item: ToolbarItem) {
         switch item {
         case .tool(let tool):
+            lastStyleTool = tool
             session.clickTool(tool)
         case .color(let index):
             guard annotationColors.indices.contains(index) else { return }
@@ -944,6 +947,7 @@ class SelectionView: NSView {
 
         // ② 标注工具：在选区内按下 → 画新标注
         if let tool = session.activeTool, !selection.isNull, selection.contains(point) {
+            lastStyleTool = tool
             mode = .drawingAnnotation
             anchor = point
             let shape: Annotation.Shape = (tool == .rectangle)
