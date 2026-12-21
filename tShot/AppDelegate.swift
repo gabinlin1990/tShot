@@ -33,8 +33,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         maskWindows.removeAll { !$0.isVisible }
         guard maskWindows.isEmpty else { return }
 
-        // 把 App 顶到最前，遮罩窗口一出现就拿到键盘焦点（热键从别的 App 唤起时尤其需要）
-        NSApp.activate()
+        // 把 App 真正顶到前台，遮罩窗口才能成为 key window 接到 ESC / 回车。
+        // 注意：macOS 14 新的 NSApp.activate() 在热键唤起这种后台时机不生效（实测 isActive 仍 false），
+        // 只有 activate(ignoringOtherApps:) 能把 App 激活（有 deprecation 警告，但实测有效）
+        NSApp.activate(ignoringOtherApps: true)
 
         guard ScreenPermission.isGranted else {
             ScreenPermission.request()
