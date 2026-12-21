@@ -153,7 +153,7 @@ func runSelectionInteractionTests() -> Int {
                  .moveAnnotation(index: 0), "选中画笔没有手柄 → 仍走主体移动")
     iExpect(SelectionInteraction.handle(at: CGPoint(x: 110, y: 110), for: brushAnn) == nil, "画笔无手柄")
     iExpect(SelectionInteraction.handle(at: CGPoint(x: 140, y: 140), for: rectAnn) == .rectBottomLeft, "方框左下角手柄")
-    iExpect(SelectionInteraction.handle(at: CGPoint(x: 260, y: 224), for: textAnn) == .rectTopRight, "文本框四角也可抓手柄")
+    iExpect(SelectionInteraction.handle(at: CGPoint(x: 260, y: 224), for: textAnn) == nil, "文本自动尺寸，没有手柄")
     iExpect(SelectionInteraction.handle(at: CGPoint(x: 150, y: 240), for: mosaicAnn) == .rectTopRight, "马赛克四角手柄")
     iExpect(SelectionInteraction.handle(at: CGPoint(x: 170, y: 160), for: rectAnn) == nil, "主体中间不是手柄")
 

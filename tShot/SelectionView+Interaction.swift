@@ -76,6 +76,16 @@ extension SelectionView {
         case .drawNew(let tool):
             styleStore.noteUsed(tool)
             scheduleStyleSave()
+            if tool == .text {
+                // 文本工具（iShot 式）：点一下直接出现输入区（不用拖框），随字数向右/向下扩，不自动换行
+                let origin = clampedToSelection(point)
+                let textStyle = style(for: .text)
+                let placeholder = TextBoxRenderer.boundingRect(
+                    originTopLeft: origin, text: "", family: styleStore.textFontFamily, size: textStyle.lineWidth
+                )
+                beginTextEditing(in: clampedTextRect(placeholder))
+                return
+            }
             mode = .drawingAnnotation
             anchor = point
             let shape: Annotation.Shape
@@ -87,7 +97,7 @@ extension SelectionView {
             case .brush:
                 shape = .brush(points: [point])
             case .text, .mosaic:
-                shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框，松手时转文本编辑/马赛克
+                shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框（马赛克）
             }
             let style = style(for: tool)
             draftAnnotation = Annotation(
@@ -263,14 +273,6 @@ extension SelectionView {
         guard let draft = draftAnnotation else { return }
         draftAnnotation = nil
 
-        // 文本工具：拖出的框 → 原地进入文字编辑（写完才落成标注）
-        if session.activeTool == .text, case .rectangle(let rect) = draft.shape {
-            if rect.width >= 20, rect.height >= 14 {
-                beginTextEditing(in: rect)
-            }
-            return
-        }
-
         // 马赛克工具：拖动时是矩形预览，落成马赛克区域
         var finalDraft = draft
         if session.activeTool == .mosaic, case .rectangle(let rect) = draft.shape {
@@ -346,9 +348,6 @@ extension SelectionView {
         switch (base.shape, handle) {
         case (.rectangle(let rect), _):
             annotations[index].shape = .rectangle(AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
-        case (.text(let rect, let text, let family), _):
-            annotations[index].shape = .text(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p),
-                                             text: text, fontFamily: family)
         case (.mosaic(let rect), _):
             annotations[index].shape = .mosaic(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
         case (.arrow(_, let tip), .arrowTail):

@@ -13,7 +13,21 @@ struct ToolStyleStore: Equatable {
     static let defaultColor = NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1)
     static let minLineWidth: CGFloat = 1
     static let maxLineWidth: CGFloat = 20
-    static let defaultFontFamily: String = NSFont.systemFont(ofSize: 24).familyName ?? "Helvetica Neue"
+    /// 默认文本字体家族：按系统语言挑对应的中文字体（中文→苹方，日文→Hiragino Sans，韩文→Apple SD Gothic Neo，其它→系统字体）
+    static let defaultFontFamily: String = systemDefaultFontFamily()
+
+    /// 按首选语言列表挑默认字体（单测可注入；中文简繁分开）
+    static func systemDefaultFontFamily(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        let lang = (preferredLanguages.first ?? "en").lowercased()
+        if lang.hasPrefix("zh") {
+            let isTraditional = lang.contains("hant") || lang.contains("tw") || lang.contains("hk") || lang.contains("mo")
+            return isTraditional ? "PingFang TC" : "PingFang SC"
+        }
+        if lang.hasPrefix("ja") { return "Hiragino Sans" }
+        if lang.hasPrefix("ko") { return "Apple SD Gothic Neo" }
+        if let system = NSFont.systemFont(ofSize: 24).familyName, !system.hasPrefix(".") { return system }
+        return "Helvetica Neue"
+    }
 
     static let defaultStyles: [AnnotationTool: ToolStyle] = [
         .rectangle: ToolStyle(color: defaultColor, lineWidth: 4),

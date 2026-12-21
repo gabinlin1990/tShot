@@ -69,14 +69,14 @@ enum SelectionInteraction {
         return .creatingSelection
     }
 
-    /// 标注手柄命中：方框/文本/马赛克 → 四角；箭头 → 两端；画笔没有手柄
+    /// 标注手柄命中：方框/马赛克 → 四角；箭头 → 两端；画笔没有手柄；文本自动尺寸（随字数长）也没有手柄
     static func handle(at point: CGPoint, for annotation: Annotation) -> AnnotationHandle? {
         switch annotation.shape {
-        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
+        case .rectangle(let rect), .mosaic(let rect):
             return AnnotationGeometry.rectHandle(at: point, in: rect)
         case .arrow(let tail, let tip):
             return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
-        case .brush:
+        case .brush, .text:
             return nil
         }
     }

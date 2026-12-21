@@ -130,7 +130,7 @@ enum SelectionToolbarPainter {
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
             paragraph.lineBreakMode = .byTruncatingTail
-            let title = NSAttributedString(string: state.textFontFamily, attributes: [
+            let title = NSAttributedString(string: TextBoxRenderer.localizedFamilyName(state.textFontFamily), attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: .medium),
                 .foregroundColor: NSColor.white,
                 .paragraphStyle: paragraph

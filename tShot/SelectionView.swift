@@ -73,6 +73,11 @@ class SelectionView: NSView {
     var textEditorRect: CGRect = .null
     /// 正在重新编辑的已有文本标注 id（双击进入）；nil = 正在新建文本框。编辑期间该标注不重复绘制
     var editingTextAnnotationID: Annotation.ID?
+    /// 文本编辑框的固定左上角锚点（视图坐标）与编辑所用的字体/字号/颜色（随字数向右下扩时锚点不动）
+    var textEditorTopLeft: CGPoint = .zero
+    var textEditorFontFamily: String = ""
+    var textEditorFontSize: CGFloat = 24
+    var textEditorColor: NSColor = .white
 
     /// 回车确认：把选区（视图坐标）和标注交出去
     var onConfirm: ((CGRect, [Annotation]) -> Void)?
@@ -240,7 +245,7 @@ class SelectionView: NSView {
     /// 选中标注的编辑手柄：方框四角小方块 / 箭头两端的圆点（拖尖端 = 像钟针一样转指向）
     func drawAnnotationHandles(for annotation: Annotation) {
         switch annotation.shape {
-        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
+        case .rectangle(let rect), .mosaic(let rect):
             let side: CGFloat = 7
             NSColor.white.setFill()
             NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
@@ -270,8 +275,8 @@ class SelectionView: NSView {
                 circle.stroke()
             }
 
-        case .brush:
-            break   // 画笔没有手柄，拖主体整体移动
+        case .brush, .text:
+            break   // 画笔没有手柄；文本自动尺寸（随字数长），也没有手柄
         }
     }
 

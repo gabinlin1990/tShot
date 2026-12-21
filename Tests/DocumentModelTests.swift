@@ -141,6 +141,16 @@ func runDocumentModelTests() -> Int {
     dExpectEqual(ToolStyleStore.kind(of: textAnn.shape), .text, "text → .text")
     dExpectEqual(ToolStyleStore.kind(of: .mosaic(rect: rect)), .mosaic, "mosaic → .mosaic")
 
+    // MARK: 6) 默认文本字体：按系统语言挑（中文简/繁分开）
+    dExpectEqual(ToolStyleStore.systemDefaultFontFamily(preferredLanguages: ["zh-Hans-CN"]), "PingFang SC", "简体中文 → 苹方-简")
+    dExpectEqual(ToolStyleStore.systemDefaultFontFamily(preferredLanguages: ["zh-Hant-TW"]), "PingFang TC", "繁体中文（台湾）→ 苹方-繁")
+    dExpectEqual(ToolStyleStore.systemDefaultFontFamily(preferredLanguages: ["zh-HK"]), "PingFang TC", "繁体中文（香港）→ 苹方-繁")
+    dExpectEqual(ToolStyleStore.systemDefaultFontFamily(preferredLanguages: ["ja-JP"]), "Hiragino Sans", "日文 → Hiragino Sans")
+    dExpectEqual(ToolStyleStore.systemDefaultFontFamily(preferredLanguages: ["ko-KR"]), "Apple SD Gothic Neo", "韩文 → Apple SD Gothic Neo")
+    let enFamily = ToolStyleStore.systemDefaultFontFamily(preferredLanguages: ["en-US"])
+    dExpect(!enFamily.isEmpty && !enFamily.hasPrefix("."), "英文环境 → 可用的系统字体家族（\(enFamily)）")
+    dExpectEqual(ToolStyleStore.defaultFontFamily, ToolStyleStore.systemDefaultFontFamily(), "defaultFontFamily 跟随本机系统语言")
+
     // sliderRange 边界
     dExpectEqual(ToolStyleStore.sliderRange(for: .rectangle).upperBound, 20, "方框范围上限 20")
     dExpectEqual(ToolStyleStore.sliderRange(for: .text).lowerBound, 8, "文本范围下限 8")
