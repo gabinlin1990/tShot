@@ -15,8 +15,8 @@ enum SelectionPress: Equatable {
 /// 选区/标注交互的纯决策逻辑（与视图状态解耦，可单测）。
 enum SelectionInteraction {
     /// 按下点 → 交互结果。判定顺序即优先级：
-    /// ② 选中标注的手柄 > ③ 激活工具画新的 > ③.5 没工具时点中标注主体（后画的在上）
-    /// > ⑤ 有标注则锁定大选区 > ⑥ 选区手柄 / 内部 > ⑦ 重新拉选区
+    /// ② 选中标注的手柄 > ③ 点中已有标注主体（不论工具是否激活；后画的在上）
+    /// > ④ 激活工具 + 选区内空白 → 画新的 > ⑤ 有标注则锁定大选区 > ⑥ 选区手柄 / 内部 > ⑦ 重新拉选区
     static func press(at point: CGPoint,
                       selection: CGRect,
                       annotations: [Annotation],
@@ -28,17 +28,16 @@ enum SelectionInteraction {
             return .resizeSelectedAnnotation(handle: handle)
         }
 
-        // ③ 选着工具时：在选区内按下 → 按当前工具效果画新标注
-        //    （可以压着旧标注画，比如在马赛克上写文本）
-        if let tool = activeTool, !selection.isNull, selection.contains(point) {
-            return .drawNew(tool: tool)
+        // ③ 点中已有标注主体 → 选中并拖动它（倒序：后画的在上层）。
+        //    不论工具是否激活都先判：选中工具时也能点别的旧标注（切换选中箭头/方框/文字…）；
+        //    工具不退出，想画新的就点选区内空白。
+        for index in annotations.indices.reversed() where bodyHit(at: point, annotation: annotations[index]) {
+            return .moveAnnotation(index: index)
         }
 
-        // ③.5 没选工具：点中已有标注主体 → 选中并拖动它（倒序：后画的在上层）
-        if activeTool == nil {
-            for index in annotations.indices.reversed() where bodyHit(at: point, annotation: annotations[index]) {
-                return .moveAnnotation(index: index)
-            }
+        // ④ 选着工具 + 点在选区内空白 → 按当前工具效果画新标注
+        if let tool = activeTool, !selection.isNull, selection.contains(point) {
+            return .drawNew(tool: tool)
         }
 
         // ⑤ 已经开始标注（有标注存在）→ 大选区锁定：不允许移动 / 拉伸 / 重新框选

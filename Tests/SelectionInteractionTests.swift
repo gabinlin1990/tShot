@@ -76,17 +76,37 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [mosaicAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 0), "点中马赛克 → 移动马赛克")
 
-    // MARK: 3) 工具激活：选区内按下 → 画新的（优先于点中旧标注）
+    // MARK: 3) 工具激活：点旧标注主体 → 仍先选中/拖动它；点选区内空白 → 才画新的
 
     iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
-                 .drawNew(tool: .rectangle), "工具激活 + 点在旧标注上 → 画新标注（工具优先）")
+                 .moveAnnotation(index: 0), "方框工具激活 + 点在旧方框上 → 选中/拖动旧标注（不抢画新标注）")
     iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .brush),
-                 .drawNew(tool: .brush), "画笔工具 → drawNew(.brush)")
+                 .moveAnnotation(index: 0), "画笔工具激活 + 点在旧标注上 → 也是选中/拖动旧标注")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .drawNew(tool: .rectangle), "工具激活 + 点在选区内空白 → 画新标注（方框）")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: .brush),
+                 .drawNew(tool: .brush), "画笔工具 + 空白处 → drawNew(.brush)")
     iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 50, y: 60), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .arrow),
                  .lockedSelection, "工具有但点在选区外、且有标注 → 锁定选区")
+
+    // 用户场景：箭头工具一直激活，可以直接点选切换不同的箭头
+    let arrowA = Annotation(shape: .arrow(from: CGPoint(x: 110, y: 110), to: CGPoint(x: 150, y: 120)), color: red, lineWidth: 4)
+    let arrowB = Annotation(shape: .arrow(from: CGPoint(x: 220, y: 200), to: CGPoint(x: 280, y: 230)), color: red, lineWidth: 4)
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 215), selection: selection,
+                                            annotations: [arrowA, arrowB], selectedAnnotationIndex: 0, activeTool: .arrow),
+                 .moveAnnotation(index: 1), "箭头工具激活 + 已选中箭头 A，点箭头 B 主体 → 切到 B（index 1）")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 215), selection: selection,
+                                            annotations: [arrowA, arrowB], selectedAnnotationIndex: 0, activeTool: nil),
+                 .moveAnnotation(index: 1), "没工具时点箭头 B → 同样切到 B")
+    // 但选中箭头 A 的手柄仍然最优先（即使工具激活）
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 150, y: 120), selection: selection,
+                                            annotations: [arrowA, arrowB], selectedAnnotationIndex: 0, activeTool: .arrow),
+                 .resizeSelectedAnnotation(handle: .arrowTip), "箭头工具激活 + 拖箭头 A 尖端 → 仍是改指向（手柄优先）")
 
     // MARK: 4) 选中标注的手柄：最高优先级（压过工具激活）
 
