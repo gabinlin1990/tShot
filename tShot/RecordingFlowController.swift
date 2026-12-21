@@ -1,3 +1,4 @@
+import AVFoundation
 import Cocoa
 import UniformTypeIdentifiers
 import os
@@ -5,8 +6,9 @@ import os
 private let recordingFlowLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Recording")
 
 /// 选区录屏流程编排：
-/// 入口（录制快捷键 / 菜单）→ 权限检查 → 冻结整屏 + 遮罩选区（SelectionView 录制选区模式，复用截图那套选区交互）
-/// → 选区旁控制条（● 开始录制 / 回车）→ ScreenRecorder.live() 录选区 → ■ 停止 → 保存面板写 mp4。
+/// 入口（录制快捷键 / 菜单）→ 屏幕录制权限检查 → 冻结整屏 + 遮罩选区（SelectionView 录制选区模式，复用截图那套选区交互）
+/// → 选区旁控制条（● 开始录制 / 回车）→ 麦克风权限（仅开了麦克风开关时检查，拒绝则剔除麦克风继续）
+/// → ScreenRecorder.live() 录选区 → ■ 停止 → 保存面板写 mp4。
 final class RecordingFlowController {
     private var maskWindows: [MaskWindow] = []
     private var isPreparing = false
@@ -17,14 +19,17 @@ final class RecordingFlowController {
     private var recordingURL: URL?
     private var countdownTask: Task<Void, Never>?
     private var isFinishing = false
+    /// 正在等麦克风权限结果（.notDetermined 的异步 requestAccess）：期间忽略重复点「开始录制」
+    private var isResolvingMicrophone = false
 
     /// 录制开始 / 结束（停止、出错、取消）时回调：AppDelegate 用来把停止按钮放到状态栏
     var onRecordingDidStart: ((Date) -> Void)?
     var onRecordingDidEnd: (() -> Void)?
 
-    /// 是否正在选区 / 录制 / 收尾（供截图入口互斥）
+    /// 是否正在选区 / 录制 / 收尾 / 等麦克风权限（供截图入口互斥）
     var isBusy: Bool {
-        maskWindows.contains { $0.isVisible } || isPreparing || recorder != nil || panel != nil || framePanel != nil
+        maskWindows.contains { $0.isVisible } || isPreparing || isResolvingMicrophone
+            || recorder != nil || panel != nil || framePanel != nil
     }
 
     /// 开始一次选区录屏（录制快捷键 / 菜单都走这里）；已有流程在进行时忽略
@@ -136,9 +141,10 @@ final class RecordingFlowController {
         return control
     }
 
-    /// 开始录制当前选区：关掉遮罩 → 有倒计时先倒数（红框常驻、控制条逐秒显示），否则直接开录
+    /// 开始录制当前选区：关掉遮罩 → 麦克风权限决策（仅开了麦克风开关时）
+    /// → 有倒计时先倒数（红框常驻、控制条逐秒显示），否则直接开录
     private func startRecording() {
-        guard let region = pendingRegion, recorder == nil, !isFinishing else { return }
+        guard pendingRegion != nil, recorder == nil, !isFinishing, !isResolvingMicrophone else { return }
         closeMaskWindows()
 
         let url = FileManager.default.temporaryDirectory
@@ -146,15 +152,59 @@ final class RecordingFlowController {
         let options = RecordingOptionsStore.load()
         recordingURL = url
 
-        if options.countdownSeconds > 0 {
-            // 倒计时阶段：录屏区红框常驻不闪 + 控制条「N 秒后开始录制 / ✕」
-            let frame = framePanel ?? RecordingFramePanel()
-            frame.showSteady(around: region.selection)
-            framePanel = frame
-            controlPanel().showCountdown(seconds: options.countdownSeconds)
-            beginCountdown(remaining: options.countdownSeconds, region: region, url: url, options: options)
-        } else {
-            beginCapture(region: region, url: url, options: options)
+        resolveMicrophoneOption(from: options) { [weak self] resolved in
+            guard let self, let region = self.pendingRegion, self.recorder == nil, !self.isFinishing else { return }
+            self.recordingURL = url
+            if resolved.countdownSeconds > 0 {
+                // 倒计时阶段：录屏区红框常驻不闪 + 控制条「N 秒后开始录制 / ✕」
+                let frame = self.framePanel ?? RecordingFramePanel()
+                frame.showSteady(around: region.selection)
+                self.framePanel = frame
+                self.controlPanel().showCountdown(seconds: resolved.countdownSeconds)
+                self.beginCountdown(remaining: resolved.countdownSeconds, region: region, url: url, options: resolved)
+            } else {
+                self.beginCapture(region: region, url: url, options: resolved)
+            }
+        }
+    }
+
+    /// 麦克风权限决策（只有 options.capturesMicrophone 开时才查）：
+    /// 已授权 → 照常带麦克风；未询问 → 异步 requestAccess 等结果；
+    /// 拒绝 / 受限 → 弹提示引导去系统设置，并且本次录制剔除麦克风继续（不中止录制）。
+    private func resolveMicrophoneOption(from options: RecordingOptions, completion: @escaping (RecordingOptions) -> Void) {
+        let action = MicrophoneCapturePolicy.action(capturesMicrophone: options.capturesMicrophone,
+                                                    authorization: MicrophoneAuthorizationStatus.current())
+        switch action {
+        case .capture:
+            completion(options)
+        case .skip:
+            var resolved = options
+            resolved.capturesMicrophone = false
+            completion(resolved)
+        case .skipWithAlert:
+            var resolved = options
+            resolved.capturesMicrophone = false
+            recordingFlowLogger.info("麦克风权限被拒绝 / 受限，本次录制剔除麦克风继续")
+            showMicrophonePermissionAlert()
+            completion(resolved)
+        case .requestAccess:
+            isResolvingMicrophone = true
+            recordingFlowLogger.info("请求麦克风权限（异步等结果再决定是否带麦克风）")
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isResolvingMicrophone = false
+                    var resolved = options
+                    if granted {
+                        recordingFlowLogger.info("麦克风权限已授权")
+                    } else {
+                        resolved.capturesMicrophone = false
+                        recordingFlowLogger.info("麦克风权限未授权，本次录制剔除麦克风继续")
+                        self.showMicrophonePermissionAlert()
+                    }
+                    completion(resolved)
+                }
+            }
         }
     }
 
@@ -193,7 +243,7 @@ final class RecordingFlowController {
         panel?.close()
         panel = nil
         onRecordingDidStart?(beganAt)
-        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) quality=\(options.quality.rawValue, privacy: .public) countdown=\(options.countdownSeconds) cursor=\(options.showsCursor)")
+        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) quality=\(options.quality.rawValue, privacy: .public) countdown=\(options.countdownSeconds) cursor=\(options.showsCursor) systemAudio=\(options.capturesSystemAudio) microphone=\(options.capturesMicrophone)")
 
         Task { @MainActor in
             do {
@@ -230,7 +280,10 @@ final class RecordingFlowController {
             }
             do {
                 let result = try await screenRecorder.stop()
-                recordingFlowLogger.info("录屏完成：\(result.frameCount) 帧，\(result.duration, format: .fixed(precision: 2))s")
+                recordingFlowLogger.info("录屏完成：\(result.frameCount) 帧、\(result.audioFrameCount) 帧音频，\(result.duration, format: .fixed(precision: 2))s")
+                if let failure = screenRecorder.microphoneStartFailureDescription {
+                    recordingFlowLogger.info("本次录制不带麦克风：\(failure, privacy: .public)")
+                }
                 self.promptSave(result)
             } catch {
                 if let url = self.recordingURL {
@@ -330,6 +383,35 @@ final class RecordingFlowController {
         alert.addButton(withTitle: L10n.t("稍后", "Later"))
         if alert.runModal() == .alertFirstButtonReturn {
             ScreenPermission.openSettings()
+        }
+    }
+
+    /// 麦克风权限被拒绝 / 受限：提示去系统设置；本次录制已经剔除麦克风继续录
+    private func showMicrophonePermissionAlert() {
+        // 控制条是 screenSaver+1 层级，会盖住普通弹窗：先收起（倒计时 / 开录时会重新建）
+        panel?.close()
+        panel = nil
+        let alert = NSAlert()
+        alert.messageText = L10n.t("没有麦克风权限", "Microphone permission needed")
+        alert.informativeText = L10n.t("""
+            tShot 没有访问麦克风的权限，本次录制不会采集旁白声音（画面和系统声音照常录制）。
+
+            如需录制麦克风，请在 系统设置 → 隐私与安全性 → 麦克风 中勾选 tShot。
+            """, """
+            tShot can't access the microphone, so this recording continues without voice narration (screen and system audio are still recorded).
+
+            To record the microphone, enable tShot in System Settings → Privacy & Security → Microphone.
+            """)
+        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
+        alert.addButton(withTitle: L10n.t("继续录制", "Continue"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            openMicrophoneSettings()
+        }
+    }
+
+    private func openMicrophoneSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+            NSWorkspace.shared.open(url)
         }
     }
 

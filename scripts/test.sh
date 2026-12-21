@@ -42,10 +42,14 @@ swiftc -O \
   tShot/Capabilities/OCR/OCRService.swift \
   tShot/Capabilities/OCR/OCRCrop.swift \
   tShot/Capabilities/OCR/OCROptionsStore.swift \
+  tShot/RecordingOptionsStore.swift \
   tShot/Capabilities/Recording/RecordingModels.swift \
   tShot/Capabilities/Recording/RecordingGeometry.swift \
   tShot/Capabilities/Recording/VideoFrameWriting.swift \
   tShot/Capabilities/Recording/ScreenStreaming.swift \
+  tShot/Capabilities/Recording/MicrophonePolicy.swift \
+  tShot/Capabilities/Recording/MicrophoneCapture.swift \
+  tShot/Capabilities/Recording/RecordingAudioMixer.swift \
   tShot/Capabilities/Recording/ScreenRecorder.swift \
   tShot/Capabilities/LongCapture/LongCaptureModels.swift \
   tShot/Capabilities/LongCapture/PixelBuffer.swift \
@@ -71,6 +75,7 @@ swiftc -O \
   Tests/SelectionInteractionTests.swift \
   Tests/L10nTooltipTests.swift \
   Tests/RecordingTests.swift \
+  Tests/RecordingAudioTests.swift \
   Tests/ShelfStoreTests.swift \
   Tests/StatusBarVisibilityTests.swift \
   Tests/StatusBarIconTests.swift \

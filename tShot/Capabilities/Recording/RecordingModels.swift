@@ -58,6 +58,9 @@ struct RecordingOptions: Equatable, Sendable {
     var showsCursor: Bool = true
     /// 是否采集系统声音（录制 App 播放出来的声音；走 ScreenCaptureKit 音频流，不需要麦克风权限）
     var capturesSystemAudio: Bool = false
+    /// 是否采集麦克风（录旁白；默认关，需要麦克风权限）
+    /// 与系统声音可同时开：同一条 AAC 音轨里把两路混音（见 RecordingAudioMixer）
+    var capturesMicrophone: Bool = false
     /// 清晰度（默认原画：不压分辨率）
     var quality: RecordingQuality = .ultra
     /// 倒计时秒数（0 = 立刻开始；>0 时控制条先倒数再开录）
@@ -107,6 +110,10 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
     case writerFailed(String)
     /// 一帧都没录到就 stop（半成品文件会被删掉）
     case emptyRecording
+    /// 找不到可用的麦克风输入设备
+    case microphoneUnavailable
+    /// 麦克风采集启动 / 运行失败
+    case microphoneFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -124,6 +131,10 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
             return L10n.t("视频写入失败：\(message)", "Video writing failed: \(message)")
         case .emptyRecording:
             return L10n.t("没有录到任何画面", "No frames were recorded")
+        case .microphoneUnavailable:
+            return L10n.t("找不到可用的麦克风", "No microphone available")
+        case .microphoneFailed(let message):
+            return L10n.t("麦克风采集失败：\(message)", "Microphone capture failed: \(message)")
         }
     }
 }

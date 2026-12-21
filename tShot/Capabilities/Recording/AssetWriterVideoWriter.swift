@@ -105,6 +105,7 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
     private var frameRate = RecordingGeometry.defaultFrameRate
     private var firstPTS: CMTime = .invalid
     private var lastPTS: CMTime = .invalid
+    private var sessionStartPTS: CMTime = .invalid
     private var sessionStarted = false
     private var failureMessage: String?
 
@@ -149,10 +150,12 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         }
     }
 
-    /// 第一帧（视频或音频）到达时才开会话：以它 PTS 为 0 基准，避免开头一大段空白
+    /// 第一帧视频到达时才开会话：以它 PTS 为 0 基准，避免开头一大段空白。
+    /// 音频不参与开会话（早于首帧视频的音频会被丢弃，见 appendAudio）。
     private func ensureSession(writer: AVAssetWriter, pts: CMTime) {
         guard !sessionStarted else { return }
         sessionStarted = true
+        sessionStartPTS = pts
         writer.startSession(atSourceTime: pts)
     }
 
@@ -179,8 +182,8 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         guard let writer, let audioReceiver, writer.status == .writing else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid else { return }
-
-        ensureSession(writer: writer, pts: pts)
+        // 早于首帧视频（会话还没开始）的音频丢弃：不让音频抢先用更早的 PTS 开会话，也避免 append 到会话起点之前
+        guard sessionStarted, CMTimeCompare(pts, sessionStartPTS) >= 0 else { return }
         do {
             let ready = CMReadySampleBuffer(unsafeBuffer: sampleBuffer)
             if try audioReceiver.appendImmediately(ready) {
@@ -237,6 +240,7 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         outputURL = nil
         firstPTS = .invalid
         lastPTS = .invalid
+        sessionStartPTS = .invalid
         sessionStarted = false
         failureMessage = nil
         frameCount = 0
@@ -258,6 +262,7 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
     private var frameRate = RecordingGeometry.defaultFrameRate
     private var firstPTS: CMTime = .invalid
     private var lastPTS: CMTime = .invalid
+    private var sessionStartPTS: CMTime = .invalid
     private var sessionStarted = false
     private var failureMessage: String?
 
@@ -314,9 +319,11 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         }
     }
 
+    /// 第一帧视频到达时才开会话；音频不参与（早于首帧视频的音频丢弃）
     private func ensureSession(writer: AVAssetWriter, pts: CMTime) {
         guard !sessionStarted else { return }
         sessionStarted = true
+        sessionStartPTS = pts
         writer.startSession(atSourceTime: pts)
     }
 
@@ -341,8 +348,8 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         guard let writer, let audioInput, writer.status == .writing else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid else { return }
-
-        ensureSession(writer: writer, pts: pts)
+        // 早于首帧视频（会话还没开始 / 起点之前）的音频丢弃
+        guard sessionStarted, CMTimeCompare(pts, sessionStartPTS) >= 0 else { return }
         guard audioInput.isReadyForMoreMediaData else { return }
 
         if audioInput.append(sampleBuffer) {
@@ -400,6 +407,7 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         outputURL = nil
         firstPTS = .invalid
         lastPTS = .invalid
+        sessionStartPTS = .invalid
         sessionStarted = false
         failureMessage = nil
         frameCount = 0

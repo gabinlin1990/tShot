@@ -2,9 +2,9 @@ import Cocoa
 
 /// 录制控制条（无边框悬浮小面板）。
 /// 两个状态：
-/// - ready：选区选好后出现 ——「● 开始录制」+ 帧率（点开下拉选）+ 光标开关 +「✕」（也可以直接按回车开始）
+/// - ready：选区选好后出现 ——「● 开始录制」+ 帧率 / 清晰度 / 倒计时（点开下拉选）+ 声音 / 麦克风 / 光标开关 +「✕」（也可以直接按回车开始）
 /// - recording：录制中 —— 红点 + 计时 mm:ss +「■ 停止」
-/// 帧率 / 光标每次触发录屏时在这里现选，选完记进 UserDefaults；真正开录时由流程读出来用。
+/// 各选项每次触发录屏时在这里现选，选完记进 UserDefaults；真正开录时由流程读出来用。
 /// 它是自家 App 的窗口，录制时会被 ScreenCaptureKitStream 按 bundle 自动排除，不会录进去。
 final class RecordingControlPanel {
     enum Mode {
@@ -13,8 +13,8 @@ final class RecordingControlPanel {
         case recording
     }
 
-    /// 就绪态尺寸（含帧率 / 光标两个选项控件）；录制态尺寸
-    static let readySize = CGSize(width: 508, height: 36)
+    /// 就绪态尺寸（含帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标选项控件）；录制态尺寸
+    static let readySize = CGSize(width: 572, height: 36)
     static let recordingSize = CGSize(width: 176, height: 36)
 
     var onStart: (() -> Void)?
@@ -52,7 +52,7 @@ final class RecordingControlPanel {
     }
 
     /// 就绪态：贴在选区下方 8pt（放不下放上方），水平对齐选区并夹在屏幕可见范围内；
-    /// `options` 是这次触发时要展示的帧率 / 光标设置（改了会回调 `onOptionsChange`）
+    /// `options` 是这次触发时要展示的帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标设置（改了会回调 `onOptionsChange`）
     func showReady(near screenRect: CGRect, in screen: NSScreen, options: RecordingOptions,
                    onOptionsChange: @escaping (RecordingOptions) -> Void) {
         stopTimer()
@@ -139,7 +139,7 @@ final class RecordingControlPanel {
     private final class ControlView: NSView {
         var mode: Mode = .ready
         var elapsedText: String = ""
-        /// 当前选中的帧率 / 光标（就绪态展示并可点选）
+        /// 当前选中的帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标（就绪态展示并可点选）
         var options = RecordingOptions()
         var onOptionsChange: ((RecordingOptions) -> Void)?
         var onStart: (() -> Void)?
@@ -150,13 +150,14 @@ final class RecordingControlPanel {
         override var acceptsFirstResponder: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-        // 就绪态：宽 508 → [开始录制 122][帧率 62][清晰度 64][倒计时 64][声音 58][光标 54][✕ 32]，间距 6，左右边距 8
+        // 就绪态：宽 572 → [开始录制 122][帧率 62][清晰度 64][倒计时 64][声音 58][麦克风 58][光标 54][✕ 32]，间距 6，左右边距 8
         private var startRect: CGRect { CGRect(x: 8, y: 6, width: 122, height: 24) }
         private var frameRateRect: CGRect { CGRect(x: 136, y: 6, width: 62, height: 24) }
         private var qualityRect: CGRect { CGRect(x: 204, y: 6, width: 64, height: 24) }
         private var countdownRect: CGRect { CGRect(x: 274, y: 6, width: 64, height: 24) }
         private var soundRect: CGRect { CGRect(x: 344, y: 6, width: 58, height: 24) }
-        private var cursorRect: CGRect { CGRect(x: 408, y: 6, width: 54, height: 24) }
+        private var microphoneRect: CGRect { CGRect(x: 408, y: 6, width: 58, height: 24) }
+        private var cursorRect: CGRect { CGRect(x: 472, y: 6, width: 54, height: 24) }
         private var cancelRect: CGRect { CGRect(x: bounds.width - 8 - 32, y: 6, width: 32, height: 24) }
         // 录制态：宽 176 → [计时][停止 60]
         private var stopRect: CGRect { CGRect(x: 108, y: 6, width: 60, height: 24) }
@@ -234,6 +235,15 @@ final class RecordingControlPanel {
                      color: options.capturesSystemAudio ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
                      size: 11, weight: .medium)
 
+            // [✓ 麦克风 / 麦克风]（麦克风旁白开关：关掉时暗一点，不带勾）
+            let microphonePill = NSBezierPath(roundedRect: microphoneRect, xRadius: 6, yRadius: 6)
+            NSColor(calibratedWhite: 1, alpha: options.capturesMicrophone ? 0.18 : 0.06).setFill()
+            microphonePill.fill()
+            drawText(options.capturesMicrophone ? L10n.t("✓ 麦克风", "✓ Mic") : L10n.t("麦克风", "Mic"),
+                     in: microphoneRect,
+                     color: options.capturesMicrophone ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
+                     size: 11, weight: .medium)
+
             // [✓ 光标]（关掉时暗一点，不带勾）
             let cursorPill = NSBezierPath(roundedRect: cursorRect, xRadius: 6, yRadius: 6)
             NSColor(calibratedWhite: 1, alpha: options.showsCursor ? 0.18 : 0.06).setFill()
@@ -302,6 +312,10 @@ final class RecordingControlPanel {
                     showCountdownMenu(from: countdownRect)
                 } else if soundRect.contains(point) {
                     options.capturesSystemAudio.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
+                } else if microphoneRect.contains(point) {
+                    options.capturesMicrophone.toggle()
                     onOptionsChange?(options)
                     needsDisplay = true
                 } else if cursorRect.contains(point) {
