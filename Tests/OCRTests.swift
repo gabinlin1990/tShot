@@ -229,6 +229,53 @@ func runOCRTests() -> Int {
             && fullHUD.minY >= 8 - 0.0001 && fullHUD.maxY <= 900 - 8 + 0.0001, "占满屏时仍夹在屏幕边距 8 内")
 
     // ============================================================
+    // MARK: - OCR 选项存储（OCROptionsStore：精度档位持久化）
+    // ============================================================
+
+    let suiteName = "tShot.tests.ocrOptions"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
+
+    oExpectEqual(OCROptionsStore.selectableLevels, [.accurate, .fast], "可选精度档位：精确、快速")
+    oExpectEqual(OCROptionsStore.load(defaults: defaults), .accurate, "没保存过 → 默认精确档")
+
+    // 默认整套选项：精度用默认，其余字段沿用 OCROptions.default
+    let defaultOptions = OCROptionsStore.options(defaults: defaults)
+    oExpectEqual(defaultOptions.level, .accurate, "默认 options 精度 = 精确")
+    oExpectEqual(defaultOptions.languages, ["zh-Hans", "en-US"], "默认 options 语言不变")
+    oExpect(defaultOptions.usesLanguageCorrection, "默认 options 保留语言校正")
+
+    // 保存快速档 → 读回快速档，其它字段不动
+    OCROptionsStore.save(.fast, defaults: defaults)
+    oExpectEqual(OCROptionsStore.load(defaults: defaults), .fast, "保存快速 → 读回快速")
+    let fastOptions = OCROptionsStore.options(defaults: defaults)
+    oExpectEqual(fastOptions.level, .fast, "options 精度跟保存的走")
+    oExpectEqual(fastOptions.languages, ["zh-Hans", "en-US"], "改精度不影响其它选项")
+    oExpect(fastOptions.usesLanguageCorrection, "改精度不影响语言校正")
+
+    // 切回精确档
+    OCROptionsStore.save(.accurate, defaults: defaults)
+    oExpectEqual(OCROptionsStore.load(defaults: defaults), .accurate, "切回精确 → 读回精确")
+
+    // 存储里是莫名其妙的字符串 → 回退默认精确档（不崩）
+    defaults.set("turbo", forKey: "tShot.ocr.level")
+    oExpectEqual(OCROptionsStore.load(defaults: defaults), .accurate, "未知值 → 回退默认精确档")
+
+    // 字符串键互转
+    oExpectEqual(OCROptionsStore.string(from: .accurate), "accurate", "精确 → accurate")
+    oExpectEqual(OCROptionsStore.string(from: .fast), "fast", "快速 → fast")
+    oExpectEqual(OCROptionsStore.level(from: "accurate"), .accurate, "accurate → 精确")
+    oExpectEqual(OCROptionsStore.level(from: "fast"), .fast, "fast → 快速")
+    oExpect(OCROptionsStore.level(from: "turbo") == nil, "未知字符串 → nil")
+
+    // 中文名（设置窗口长名 / 菜单短名）非空且两档不同
+    oExpect(!OCROptionsStore.title(for: .accurate).isEmpty && !OCROptionsStore.title(for: .fast).isEmpty, "长名非空")
+    oExpect(OCROptionsStore.title(for: .accurate) != OCROptionsStore.title(for: .fast), "两档长名不同")
+    oExpect(OCROptionsStore.shortTitle(for: .accurate) == "精确" && OCROptionsStore.shortTitle(for: .fast) == "快速", "短名：精确 / 快速")
+
+    defaults.removePersistentDomain(forName: suiteName)
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

@@ -30,16 +30,17 @@ final class OCRSelectionService {
         }
 
         isRunning = true
+        let options = OCROptionsStore.options()
         OCRProgressHUD.shared.show(selectionScreen: screenRect)
         Task { @MainActor in
             defer { self.isRunning = false }
             do {
-                let text = try await OCRService.live.recognizeText(in: cropped).text
+                let text = try await OCRService.live.recognizeText(in: cropped, options: options).text
                 OCRProgressHUD.shared.hide()
                 if text.isEmpty {
                     onError("没有识别到文字")
                 } else {
-                    self.present(text: text)
+                    self.present(text: text, level: options.level)
                 }
             } catch {
                 OCRProgressHUD.shared.hide()
@@ -50,10 +51,10 @@ final class OCRSelectionService {
 
     // MARK: - 浮窗
 
-    private func present(text: String) {
+    private func present(text: String, level: OCRRecognitionLevel) {
         // 记住遮罩窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 t 才能继续用）
         let maskWindow = NSApp.keyWindow
-        let controller = OCRResultPanelController(text: text, screen: maskWindow?.screen ?? NSScreen.main)
+        let controller = OCRResultPanelController(text: text, screen: maskWindow?.screen ?? NSScreen.main, level: level)
         controller.onClose = { [weak self, weak maskWindow] in
             Self.restoreKeyWindow(maskWindow)
             self?.panelController = nil

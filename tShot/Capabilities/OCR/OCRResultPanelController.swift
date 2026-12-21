@@ -8,6 +8,8 @@ final class OCRResultPanelController: NSWindowController {
     var onClose: (() -> Void)?
 
     private let text: String
+    /// 这次识别用的精度档位（快速档会在标题里标出来）
+    private let level: OCRRecognitionLevel?
     private let textView = NSTextView()
     private let copyButton = NSButton(title: "复制", target: nil, action: nil)
     private let closeButton = NSButton(title: "关闭", target: nil, action: nil)
@@ -16,8 +18,9 @@ final class OCRResultPanelController: NSWindowController {
     /// 浮窗默认尺寸（点）；屏幕装不下会自动缩小
     static let preferredSize = CGSize(width: 420, height: 320)
 
-    init(text: String, screen: NSScreen?) {
+    init(text: String, screen: NSScreen?, level: OCRRecognitionLevel? = nil) {
         self.text = text
+        self.level = level
         let panel = OCRResultPanel(
             contentRect: OCRResultPanelController.panelFrame(on: screen),
             styleMask: [.titled, .closable, .resizable],
@@ -47,7 +50,7 @@ final class OCRResultPanelController: NSWindowController {
     // MARK: - 搭建
 
     private func setUp(panel: OCRResultPanel) {
-        panel.title = "识别结果"
+        panel.title = level == .fast ? "识别结果（快速档）" : "识别结果"
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = false
         panel.becomesKeyOnlyIfNeeded = false

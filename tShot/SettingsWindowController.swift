@@ -106,6 +106,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var styleResetButton: NSButton?
     private let frameRatePopup = NSPopUpButton()
     private let cursorCheckbox = NSButton(checkboxWithTitle: "显示光标", target: nil, action: nil)
+    private let ocrLevelPopup = NSPopUpButton()
 
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
          currentRecordingConfig: @escaping () -> HotKeyConfig,
@@ -120,7 +121,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.onResetToolStyles = onResetToolStyles
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 484),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -150,6 +151,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private func buildContent() {
         guard let content = window?.contentView else { return }
+
+        // 最上：文字识别（OCR）精度 —— 存 UserDefaults，按 t / 点 OCR 按钮时生效
+        let ocrTitle = NSTextField(labelWithString: "文字识别（OCR）精度")
+        ocrTitle.frame = NSRect(x: 24, y: 450, width: 260, height: 20)
+        ocrTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        content.addSubview(ocrTitle)
+
+        ocrLevelPopup.frame = NSRect(x: 24, y: 410, width: 190, height: 26)
+        ocrLevelPopup.removeAllItems()
+        for level in OCROptionsStore.selectableLevels {
+            ocrLevelPopup.addItem(withTitle: OCROptionsStore.title(for: level))
+        }
+        let currentLevel = OCROptionsStore.load()
+        if let index = OCROptionsStore.selectableLevels.firstIndex(of: currentLevel) {
+            ocrLevelPopup.selectItem(at: index)
+        }
+        ocrLevelPopup.target = self
+        ocrLevelPopup.action = #selector(ocrLevelChanged)
+        content.addSubview(ocrLevelPopup)
+
+        let ocrHint = NSTextField(labelWithString: "也可在截图工具栏右键 OCR 按钮切换")
+        ocrHint.frame = NSRect(x: 226, y: 414, width: 140, height: 18)
+        ocrHint.font = NSFont.systemFont(ofSize: 10)
+        ocrHint.textColor = .secondaryLabelColor
+        content.addSubview(ocrHint)
 
         // 上：截图快捷键
         let captureTitle = NSTextField(labelWithString: "截图快捷键")
@@ -235,6 +261,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         styleResetButton.frame = NSRect(x: 24, y: 40, width: 150, height: 28)
         content.addSubview(styleResetButton)
         self.styleResetButton = styleResetButton
+    }
+
+    @objc private func ocrLevelChanged() {
+        let index = ocrLevelPopup.indexOfSelectedItem
+        guard OCROptionsStore.selectableLevels.indices.contains(index) else { return }
+        OCROptionsStore.save(OCROptionsStore.selectableLevels[index])
     }
 
     @objc private func frameRateChanged() {

@@ -35,6 +35,7 @@ swiftc -O \
   tShot/Capabilities/OCR/VisionOCRRecognizer.swift \
   tShot/Capabilities/OCR/OCRService.swift \
   tShot/Capabilities/OCR/OCRCrop.swift \
+  tShot/Capabilities/OCR/OCROptionsStore.swift \
   tShot/Capabilities/Recording/RecordingModels.swift \
   tShot/Capabilities/Recording/RecordingGeometry.swift \
   tShot/Capabilities/Recording/VideoFrameWriting.swift \
