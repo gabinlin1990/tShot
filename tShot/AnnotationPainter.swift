@@ -1,0 +1,149 @@
+import Cocoa
+
+/// 标注的**唯一绘制实现**：屏幕预览（SelectionView）和最终导出（AnnotationRenderer）都调这里，
+/// 保证所见即所得——以前两边各画各的，新加画笔/文本/马赛克之后容易走样。
+///
+/// 约定：
+/// - 所有几何都用「视图坐标」：单位点、y 向上、左下原点（和 `Annotation` 里存的一致）。
+/// - 调用方负责把 context 的 CTM 设好：预览时就是视图坐标本身；导出时由 `AnnotationRenderer`
+///   把视图坐标映射到输出像素。线宽、字号、箭头头部、马赛克格子都随 CTM 一起缩放，
+///   所以这里不需要第二套「点 → 像素」换算。
+/// - 马赛克要读源图取样，源图和「视图坐标 → 源图像素（左上原点）」的映射由 `MosaicSource` 提供：
+///   预览传整屏冻结图，导出传裁剪后的图。
+enum AnnotationPainter {
+    /// 马赛克取样源
+    struct MosaicSource {
+        /// 源图（像素）
+        let image: CGImage
+        /// 视图坐标（左下原点，点）→ 源图像素（左上原点）
+        let viewToImage: CGAffineTransform
+    }
+
+    // MARK: - 对外入口
+
+    /// 逐个画一组标注（context 的 CTM 必须是「视图坐标」）
+    static func draw(_ annotations: [Annotation], mosaic: MosaicSource?, in context: CGContext) {
+        for annotation in annotations {
+            draw(annotation, mosaic: mosaic, in: context)
+        }
+    }
+
+    /// 画一条标注（context 的 CTM 必须是「视图坐标」）
+    static func draw(_ annotation: Annotation, mosaic: MosaicSource?, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+
+        let lineWidth = annotation.lineWidth
+        switch annotation.shape {
+        case .rectangle(let rect):
+            drawRectangle(rect, color: annotation.color, lineWidth: lineWidth, in: context)
+
+        case .arrow(let tail, let tip):
+            drawArrow(from: tail, to: tip, color: annotation.color, lineWidth: lineWidth, in: context)
+
+        case .brush(let points):
+            drawBrush(points, color: annotation.color, lineWidth: lineWidth, in: context)
+
+        case .text(let rect, let text, let family):
+            // lineWidth 对文本 = 字号
+            TextBoxRenderer.draw(text: text, family: family, size: lineWidth,
+                                 color: annotation.color, in: rect, context: context)
+
+        case .mosaic(let rect):
+            // lineWidth 对马赛克 = 格子大小（点）
+            drawMosaic(rect, blockSize: lineWidth, mosaic: mosaic, in: context)
+        }
+    }
+
+    // MARK: - 方框
+
+    private static func drawRectangle(_ rect: CGRect, color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+        guard rect.width > 0, rect.height > 0 else { return }
+        // 线宽收在矩形内侧（和屏幕上画的一致）
+        let half = lineWidth / 2
+        let inner = (rect.width > lineWidth && rect.height > lineWidth)
+            ? rect.insetBy(dx: half, dy: half)
+            : rect
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(lineWidth)
+        context.stroke(inner)
+    }
+
+    // MARK: - 箭头
+
+    private static func drawArrow(from tail: CGPoint, to tip: CGPoint,
+                                  color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+        guard tail != tip else { return }
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(lineWidth)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.beginPath()
+        // 箭身
+        context.move(to: tail)
+        context.addLine(to: tip)
+        // 箭头（两条短边）
+        if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip, lineWidth: lineWidth) {
+            context.move(to: head.left)
+            context.addLine(to: tip)
+            context.addLine(to: head.right)
+        }
+        context.strokePath()
+    }
+
+    // MARK: - 画笔
+
+    private static func drawBrush(_ points: [CGPoint], color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+        guard let first = points.first, points.count >= 2 else { return }
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(lineWidth)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.beginPath()
+        context.move(to: first)
+        for point in points.dropFirst() {
+            context.addLine(to: point)
+        }
+        context.strokePath()
+    }
+
+    // MARK: - 马赛克
+
+    /// 像素化：从源图裁出对应区域 → 缩小取样（取平均色块）→ 最近邻放大铺回标注矩形
+    private static func drawMosaic(_ rect: CGRect, blockSize: CGFloat, mosaic: MosaicSource?,
+                                   in context: CGContext) {
+        guard let mosaic, rect.width >= 1, rect.height >= 1 else { return }
+        let image = mosaic.image
+        let imageBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+
+        // 视图坐标 → 源图像素区（左上原点）
+        let pixelRect = rect.applying(mosaic.viewToImage).standardized.integral
+        let clipped = pixelRect.intersection(imageBounds)
+        guard !clipped.isNull, clipped.width >= 1, clipped.height >= 1,
+              let source = image.cropping(to: clipped) else { return }
+
+        // 源图每 1 点对应多少像素（viewToImage 只有缩放 + 平移，没有旋转）
+        let scale = abs(mosaic.viewToImage.a)
+        let blockPx = max(2, blockSize * scale)
+        let smallWidth = max(1, Int((clipped.width / blockPx).rounded(.up)))
+        let smallHeight = max(1, Int((clipped.height / blockPx).rounded(.up)))
+        guard let smallContext = CGContext(
+            data: nil,
+            width: smallWidth,
+            height: smallHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+
+        smallContext.interpolationQuality = .medium
+        smallContext.draw(source, in: CGRect(x: 0, y: 0, width: smallWidth, height: smallHeight))
+        guard let smallImage = smallContext.makeImage() else { return }
+
+        context.saveGState()
+        context.interpolationQuality = .none   // 最近邻放大 → 方块马赛克
+        context.draw(smallImage, in: rect)
+        context.restoreGState()
+    }
+}

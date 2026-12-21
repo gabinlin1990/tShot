@@ -86,8 +86,9 @@ tShot/
 ├── AnnotationSession.swift   # 标注交互状态机：工具/选中/色盘开关、属性区显隐规则（纯 Swift，可单测）
 ├── HistoryStack.swift        # 通用撤销/重做历史栈（纯 Swift，可单测）
 ├── AnnotationGeometry.swift  # 标注坐标/点换算、箭头头部、手柄命中与变形、画笔逐段命中与平移夹取、HSV→RGB（纯函数，可单测）
-├── AnnotationRenderer.swift  # 把标注（方框/箭头/画笔/文本/马赛克）合成（烧录）进裁剪后的截图
-├── TextBoxRenderer.swift     # 文本框渲染：按框宽自动换行（CoreText），屏幕预览与最终合成图共用
+├── AnnotationPainter.swift   # 标注的唯一绘制实现（视图坐标，随 CTM 缩放）；屏幕预览与导出共用同一份，保证所见即所得
+├── AnnotationRenderer.swift  # 导出：把「视图坐标」经 CTM 映射到输出像素，交给 AnnotationPainter 烧录进裁剪后的截图
+├── TextBoxRenderer.swift     # 文本框渲染：按框宽自动换行（CoreText），由 AnnotationPainter 统一调用
 ├── ScreenPermission.swift    # 屏幕录制权限检查 / 申请 / 打开系统设置
 ├── NSScreen+Display.swift    # NSScreen → CGDirectDisplayID
 └── Capabilities/OCR/         # OCR 能力层（已备好，尚未接 UI）

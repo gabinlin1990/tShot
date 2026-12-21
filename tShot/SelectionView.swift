@@ -185,12 +185,13 @@ class SelectionView: NSView {
         // 还没拖出选区就只画暗色
         guard !selection.isNull, !selection.isEmpty else { return }
 
-        // 3. 标注（已落的 + 正在拖的）+ 选中标注的手柄
-        for annotation in annotations {
-            strokeAnnotation(annotation)
-        }
-        if let draft = draftAnnotation {
-            strokeAnnotation(draft)
+        // 3. 标注（已落的 + 正在拖的）走统一画笔（和导出同一份实现）+ 选中标注的手柄
+        if let context = NSGraphicsContext.current?.cgContext {
+            let mosaic = previewMosaicSource()
+            AnnotationPainter.draw(annotations, mosaic: mosaic, in: context)
+            if let draft = draftAnnotation {
+                AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
+            }
         }
         if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             drawAnnotationHandles(for: annotations[index])
@@ -224,102 +225,16 @@ class SelectionView: NSView {
         }
     }
 
-    private func strokeAnnotation(_ annotation: Annotation) {
-        let width = annotation.lineWidth
-        switch annotation.shape {
-        case .rectangle(let rect):
-            guard rect.width > 0, rect.height > 0 else { return }
-            let half = width / 2
-            let inner = (rect.width > width && rect.height > width)
-                ? rect.insetBy(dx: half, dy: half)
-                : rect
-            let path = NSBezierPath(rect: inner)
-            path.lineWidth = width
-            annotation.color.setStroke()
-            path.stroke()
-
-        case .arrow(let tail, let tip):
-            guard tail != tip else { return }
-            let path = NSBezierPath()
-            path.lineWidth = width
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            // 箭身
-            path.move(to: tail)
-            path.line(to: tip)
-            // 箭头（两条短边）
-            if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip, lineWidth: width) {
-                path.move(to: head.left)
-                path.line(to: tip)
-                path.line(to: head.right)
-            }
-            annotation.color.setStroke()
-            path.stroke()
-
-        case .brush(let points):
-            guard points.count >= 2 else { return }
-            let path = NSBezierPath()
-            path.lineWidth = width
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            path.move(to: points[0])
-            for point in points.dropFirst() {
-                path.line(to: point)
-            }
-            annotation.color.setStroke()
-            path.stroke()
-
-        case .text(let rect, let text, let family):
-            guard let context = NSGraphicsContext.current?.cgContext else { return }
-            // lineWidth 对文本 = 字号
-            TextBoxRenderer.draw(text: text, family: family, size: width, color: annotation.color, in: rect, context: context)
-
-        case .mosaic(let rect):
-            // lineWidth 对马赛克 = 格子大小
-            drawMosaicPreview(in: rect, blockSize: width)
-        }
-    }
-
-    /// 屏幕预览马赛克：从冻结截图取对应区域 → 缩小取样 → 最近邻放大
-    private func drawMosaicPreview(in rect: CGRect, blockSize: CGFloat) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let viewSize = bounds.size
-        guard viewSize.width > 0, viewSize.height > 0,
-              rect.width >= 1, rect.height >= 1 else { return }
-        let sx = CGFloat(screenshotCG.width) / viewSize.width
-        let sy = CGFloat(screenshotCG.height) / viewSize.height
-        // 视图（左下原点）→ 截图（左上原点）像素区
-        let pixelRect = CGRect(
-            x: rect.minX * sx,
-            y: (viewSize.height - rect.maxY) * sy,
-            width: rect.width * sx,
-            height: rect.height * sy
-        ).integral
-        let imageBounds = CGRect(x: 0, y: 0, width: screenshotCG.width, height: screenshotCG.height)
-        let clipped = pixelRect.intersection(imageBounds)
-        guard !clipped.isNull, clipped.width >= 1, clipped.height >= 1,
-              let source = screenshotCG.cropping(to: clipped) else { return }
-
-        let blockPx = max(2, blockSize * sx)
-        let smallWidth = max(1, Int((clipped.width / blockPx).rounded(.up)))
-        let smallHeight = max(1, Int((clipped.height / blockPx).rounded(.up)))
-        guard let smallContext = CGContext(
-            data: nil,
-            width: smallWidth,
-            height: smallHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return }
-        smallContext.interpolationQuality = .medium
-        smallContext.draw(source, in: CGRect(x: 0, y: 0, width: smallWidth, height: smallHeight))
-        guard let small = smallContext.makeImage() else { return }
-
-        context.saveGState()
-        context.interpolationQuality = .none
-        context.draw(small, in: rect)
-        context.restoreGState()
+    /// 预览的马赛克源：整屏冻结截图 + 「视图坐标 → 源图像素（左上原点）」映射
+    private func previewMosaicSource() -> AnnotationPainter.MosaicSource? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let sx = CGFloat(screenshotCG.width) / bounds.width
+        let sy = CGFloat(screenshotCG.height) / bounds.height
+        return AnnotationPainter.MosaicSource(
+            image: screenshotCG,
+            viewToImage: CGAffineTransform(a: sx, b: 0, c: 0, d: -sy,
+                                           tx: 0, ty: bounds.height * sy)
+        )
     }
 
     /// 选中标注的编辑手柄：方框四角小方块 / 箭头两端的圆点（拖尖端 = 像钟针一样转指向）

@@ -8,12 +8,17 @@ cd "$(dirname "$0")/.."
 OUT_DIR=".build-tests"
 mkdir -p "$OUT_DIR"
 
+echo "==> 类型检查 App 全部源码（防止“单测全绿但 App 编不过”）"
+swiftc -typecheck -target "$(uname -m)-apple-macos14.0" tShot/*.swift tShot/Capabilities/OCR/*.swift
+
 echo "==> 编译测试 (swiftc)"
 swiftc -O \
   tShot/SelectionGeometry.swift \
   tShot/CaptureGeometry.swift \
   tShot/Annotation.swift \
   tShot/AnnotationGeometry.swift \
+  tShot/AnnotationPainter.swift \
+  tShot/AnnotationRenderer.swift \
   tShot/AnnotationSession.swift \
   tShot/HistoryStack.swift \
   tShot/HotKeyConfig.swift \
@@ -29,6 +34,7 @@ swiftc -O \
   Tests/HotKeyConfigTests.swift \
   Tests/AnnotationToolsTests.swift \
   Tests/OCRTests.swift \
+  Tests/AnnotationPainterTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 
