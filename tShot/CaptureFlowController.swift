@@ -167,8 +167,8 @@ final class CaptureFlowController {
         }
 
         let panel = NSSavePanel()
-        panel.title = "保存截图"
-        panel.prompt = "保存"
+        panel.title = L10n.t("保存截图", "Save Screenshot")
+        panel.prompt = L10n.t("保存", "Save")
         panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName()
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
@@ -211,14 +211,18 @@ final class CaptureFlowController {
 
     private func showPermissionAlert() {
         let alert = NSAlert()
-        alert.messageText = "需要“屏幕录制”权限"
-        alert.informativeText = """
+        alert.messageText = L10n.t("需要“屏幕录制”权限", "Screen Recording permission needed")
+        alert.informativeText = L10n.t("""
             tShot 需要屏幕录制权限才能截取屏幕画面。
 
             请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，然后重新打开 tShot。
-            """
-        alert.addButton(withTitle: "打开系统设置")
-        alert.addButton(withTitle: "稍后")
+            """, """
+            tShot needs Screen Recording permission to capture the screen.
+
+            Please enable tShot in System Settings → Privacy & Security → Screen Recording, then reopen tShot.
+            """)
+        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
+        alert.addButton(withTitle: L10n.t("稍后", "Later"))
         if alert.runModal() == .alertFirstButtonReturn {
             ScreenPermission.openSettings()
         }
@@ -226,7 +230,7 @@ final class CaptureFlowController {
 
     private func showError(_ error: Error) {
         let alert = NSAlert()
-        alert.messageText = "截屏失败"
+        alert.messageText = L10n.t("截屏失败", "Capture failed")
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         alert.runModal()
     }

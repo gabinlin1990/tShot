@@ -25,7 +25,7 @@ final class OCRSelectionService {
                    onError: @escaping (String) -> Void) {
         guard !isRunning else { return }
         guard let cropped = OCRCrop.crop(from: fullImage, viewSize: viewSize, selection: selection) else {
-            onError("选区里没有可识别的画面（选区太小或超出屏幕）。")
+            onError(L10n.t("选区里没有可识别的画面（选区太小或超出屏幕）。", "The selection has nothing recognizable (too small or off-screen)."))
             return
         }
 
@@ -38,7 +38,7 @@ final class OCRSelectionService {
                 let text = try await OCRService.live.recognizeText(in: cropped, options: options).text
                 OCRProgressHUD.shared.hide()
                 if text.isEmpty {
-                    onError("没有识别到文字")
+                    onError(L10n.t("没有识别到文字", "No text recognized"))
                 } else {
                     self.present(text: text, level: options.level)
                 }

@@ -38,7 +38,7 @@ final class HotKeyRecorderView: NSView {
         box.lineWidth = isRecording ? 2 : 1
         box.stroke()
 
-        let text = isRecording ? "按下新快捷键…" : config.displayString
+        let text = isRecording ? L10n.t("按下新快捷键…", "Press new shortcut…") : config.displayString
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
             .foregroundColor: isRecording ? NSColor.controlAccentColor : NSColor.labelColor
@@ -138,9 +138,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let onResetToolStyles: () -> Void
     private var styleResetButton: NSButton?
     private let ocrLevelPopup = NSPopUpButton()
+    private let languagePopup = NSPopUpButton()
 
-    /// 窗口尺寸（内容坐标）：宽 420；高度按四张分区卡片累加
-    static let windowSize = CGSize(width: 420, height: 502)
+    /// 窗口尺寸（内容坐标）：宽 420；高度按四张分区卡片（语言 / 快捷键 / OCR / 工具样式）累加
+    static let windowSize = CGSize(width: 420, height: 582)
     private static let sideMargin: CGFloat = 20
     private static let cardGap: CGFloat = 14
     private static let topMargin: CGFloat = 18
@@ -164,7 +165,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "tShot 设置"
+        window.title = L10n.t("tShot 设置", "tShot Settings")
         window.isReleasedWhenClosed = false
         window.center()
 
@@ -189,8 +190,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - 搭建分区
 
+    /// 切换语言后重建界面（窗口标题 + 所有文案立刻换成新语言）
+    func rebuildForLanguage() {
+        window?.title = L10n.t("tShot 设置", "tShot Settings")
+        captureRecorder.cancelRecording()
+        recordingRecorder.cancelRecording()
+        buildContent()
+    }
+
     private func buildContent() {
         guard let content = window?.contentView else { return }
+        // 重建前清掉旧控件（语言切换时复用）
+        content.subviews.forEach { $0.removeFromSuperview() }
+        styleResetButton = nil
         let contentWidth = content.bounds.width
         let cardWidth = contentWidth - Self.sideMargin * 2
         var cursorTop = content.bounds.maxY - Self.topMargin
@@ -206,26 +218,45 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             return card
         }
 
+        // ============ 0) 语言 ============
+        let languageCard = placeCard(title: L10n.t("语言", "Language"), height: 66)
+        let languageLabel = NSTextField(labelWithString: L10n.t("界面语言", "Interface language"))
+        languageLabel.frame = NSRect(x: 14, y: 16, width: 110, height: 18)
+        languageLabel.font = NSFont.systemFont(ofSize: 12)
+        languageCard.addSubview(languageLabel)
+
+        languagePopup.frame = NSRect(x: 130, y: 12, width: 200, height: 26)
+        languagePopup.removeAllItems()
+        for lang in AppLanguage.allCases {
+            languagePopup.addItem(withTitle: lang.displayName)
+        }
+        if let index = AppLanguage.allCases.firstIndex(of: L10n.language) {
+            languagePopup.selectItem(at: index)
+        }
+        languagePopup.target = self
+        languagePopup.action = #selector(languageChanged)
+        languageCard.addSubview(languagePopup)
+
         // ============ 1) 快捷键 ============
-        let hotkeyCard = placeCard(title: "快捷键", height: 168)
+        let hotkeyCard = placeCard(title: L10n.t("快捷键", "Shortcuts"), height: 168)
         let captureRowY: CGFloat = 98
         let recordingRowY: CGFloat = 58
 
         captureRecorder.frame = NSRect(x: 14, y: captureRowY, width: 190, height: 30)
         hotkeyCard.addSubview(captureRecorder)
-        let captureReset = NSButton(title: "恢复默认", target: self, action: #selector(resetCaptureToDefault))
+        let captureReset = NSButton(title: L10n.t("恢复默认", "Restore Defaults"), target: self, action: #selector(resetCaptureToDefault))
         captureReset.bezelStyle = .rounded
         captureReset.frame = NSRect(x: 220, y: captureRowY + 1, width: 110, height: 28)
         hotkeyCard.addSubview(captureReset)
 
         recordingRecorder.frame = NSRect(x: 14, y: recordingRowY, width: 190, height: 30)
         hotkeyCard.addSubview(recordingRecorder)
-        let recordingReset = NSButton(title: "恢复默认", target: self, action: #selector(resetRecordingToDefault))
+        let recordingReset = NSButton(title: L10n.t("恢复默认", "Restore Defaults"), target: self, action: #selector(resetRecordingToDefault))
         recordingReset.bezelStyle = .rounded
         recordingReset.frame = NSRect(x: 220, y: recordingRowY + 1, width: 110, height: 28)
         hotkeyCard.addSubview(recordingReset)
 
-        let hintLabel = NSTextField(labelWithString: "上：截图快捷键；下：录屏快捷键。点击框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。")
+        let hintLabel = NSTextField(labelWithString: L10n.t("上：截图快捷键；下：录屏快捷键。点击框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。", "Top: capture shortcut; bottom: recording shortcut. Click a box then press the new combination (must include ⌘ / ⌥ / ⌃). Esc cancels recording."))
         hintLabel.frame = NSRect(x: 14, y: 12, width: cardWidth - 28, height: 32)
         hintLabel.font = NSFont.systemFont(ofSize: 11)
         hintLabel.textColor = .secondaryLabelColor
@@ -234,14 +265,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hotkeyCard.addSubview(hintLabel)
 
         // ============ 2) 文字识别（OCR） ============
-        let ocrCard = placeCard(title: "文字识别（OCR）", height: 80)
+        let ocrCard = placeCard(title: L10n.t("文字识别（OCR）", "Text Recognition (OCR)"), height: 80)
 
-        let ocrLevelLabel = NSTextField(labelWithString: "识别精度")
-        ocrLevelLabel.frame = NSRect(x: 14, y: 16, width: 60, height: 18)
+        let ocrLevelLabel = NSTextField(labelWithString: L10n.t("识别精度", "Recognition accuracy"))
+        ocrLevelLabel.frame = NSRect(x: 14, y: 16, width: 110, height: 18)
         ocrLevelLabel.font = NSFont.systemFont(ofSize: 12)
         ocrCard.addSubview(ocrLevelLabel)
 
-        ocrLevelPopup.frame = NSRect(x: 82, y: 12, width: 190, height: 26)
+        ocrLevelPopup.frame = NSRect(x: 130, y: 12, width: 210, height: 26)
         ocrLevelPopup.removeAllItems()
         for level in OCROptionsStore.selectableLevels {
             ocrLevelPopup.addItem(withTitle: OCROptionsStore.title(for: level))
@@ -255,31 +286,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         ocrCard.addSubview(ocrLevelPopup)
 
         // ============ 3) 工具样式：颜色 / 大小 两个小区 ============
-        let styleCard = placeCard(title: "工具样式", height: 190)
+        let styleCard = placeCard(title: L10n.t("工具样式", "Tool Styles"), height: 190)
 
-        let colorLabel = NSTextField(labelWithString: "颜色")
+        let colorLabel = NSTextField(labelWithString: L10n.t("颜色", "Color"))
         colorLabel.frame = NSRect(x: 14, y: 132, width: 60, height: 18)
         colorLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         styleCard.addSubview(colorLabel)
 
-        let colorHint = NSTextField(labelWithString: "每个工具的颜色在截图工具栏点选，自动记住（下次启动仍生效）。")
+        let colorHint = NSTextField(labelWithString: L10n.t("每个工具的颜色在截图工具栏点选，自动记住（下次启动仍生效）。", "Pick each tool's color in the capture toolbar; it is remembered across launches."))
         colorHint.frame = NSRect(x: 14, y: 112, width: cardWidth - 28, height: 16)
         colorHint.font = NSFont.systemFont(ofSize: 11)
         colorHint.textColor = .secondaryLabelColor
         styleCard.addSubview(colorHint)
 
-        let sizeLabel = NSTextField(labelWithString: "大小")
+        let sizeLabel = NSTextField(labelWithString: L10n.t("大小", "Size"))
         sizeLabel.frame = NSRect(x: 14, y: 82, width: 60, height: 18)
         sizeLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         styleCard.addSubview(sizeLabel)
 
-        let sizeHint = NSTextField(labelWithString: "线宽 / 字号 / 马赛克格子大小同样自动记住，在工具属性区拖滑块调整。")
+        let sizeHint = NSTextField(labelWithString: L10n.t("线宽 / 字号 / 马赛克格子大小同样自动记住，在工具属性区拖滑块调整。", "Line width / font size / mosaic block size are remembered too; adjust with the slider in the tool options."))
         sizeHint.frame = NSRect(x: 14, y: 62, width: cardWidth - 28, height: 16)
         sizeHint.font = NSFont.systemFont(ofSize: 11)
         sizeHint.textColor = .secondaryLabelColor
         styleCard.addSubview(sizeHint)
 
-        let styleResetButton = NSButton(title: "恢复默认工具样式", target: self, action: #selector(resetToolStyles))
+        let styleResetButton = NSButton(title: L10n.t("恢复默认工具样式", "Reset tool styles"), target: self, action: #selector(resetToolStyles))
         styleResetButton.bezelStyle = .rounded
         styleResetButton.frame = NSRect(x: 14, y: 16, width: 150, height: 28)
         styleCard.addSubview(styleResetButton)
@@ -312,12 +343,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func resetToolStyles() {
         onResetToolStyles()
         guard let button = styleResetButton else { return }
-        button.title = "已恢复默认"
+        button.title = L10n.t("已恢复默认", "Restored")
         button.isEnabled = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak button] in
-            button?.title = "恢复默认工具样式"
+            button?.title = L10n.t("恢复默认工具样式", "Reset tool styles")
             button?.isEnabled = true
         }
+    }
+
+    /// 切换语言：写入设置（发通知刷菜单）→ 重建设置窗口文案
+    @objc private func languageChanged() {
+        let index = languagePopup.indexOfSelectedItem
+        guard AppLanguage.allCases.indices.contains(index) else { return }
+        L10n.language = AppLanguage.allCases[index]
+        rebuildForLanguage()
     }
 
     func windowWillClose(_ notification: Notification) {

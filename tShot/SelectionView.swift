@@ -125,11 +125,34 @@ class SelectionView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        updateHoverCursor(at: clamped(convert(event.locationInWindow, from: nil)))
+        let point = clamped(convert(event.locationInWindow, from: nil))
+        updateHoverCursor(at: point)
+        updateHoverTooltip(at: point)
     }
 
     override func mouseExited(with event: NSEvent) {
         NSCursor.arrow.set()
+        toolTip = nil
+    }
+
+    /// 悬停工具栏按钮 / 滑块：设置系统 tooltip（中文或英文，随语言设置）；其余清空
+    func updateHoverTooltip(at point: CGPoint) {
+        guard textEditor == nil, case .none = mode else {
+            if toolTip != nil { toolTip = nil }
+            return
+        }
+        guard let layout = toolbarLayout(), layout.frame.contains(point) else {
+            if toolTip != nil { toolTip = nil }
+            return
+        }
+        var tip: String?
+        if let item = layout.item(at: point, tools: annotationTools) {
+            tip = SelectionToolbarTooltip.tip(for: item)
+        } else if let track = layout.sliderTrackRect, layout.sliderHitRect()?.contains(point) == true {
+            tip = SelectionToolbarTooltip.sliderTip(kind: styleKind(), value: currentStyle().lineWidth)
+            _ = track
+        }
+        if toolTip != tip { toolTip = tip }
     }
 
     /// 悬停判定：手柄 / 标注边缘（方框/文本/马赛克边框带、箭头/画笔线身）/ 没工具时的框内 → 张开抓手；其余箭头。

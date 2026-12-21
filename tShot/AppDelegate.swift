@@ -10,6 +10,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let recordingFlow = RecordingFlowController()
     private var captureItem: NSMenuItem!
     private var recordingItem: NSMenuItem!
+    private var settingsItem: NSMenuItem!
+    private var quitItem: NSMenuItem!
     private var settingsController: SettingsWindowController?
     // 录制中：状态栏红点 + 计时 + 顶部「■ 停止录制」菜单项
     private var recordingStatusStopItem: NSMenuItem?
@@ -27,23 +29,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
-        let captureItem = NSMenuItem(title: "截图", action: #selector(menuCapture), keyEquivalent: "")
+        captureItem = NSMenuItem(title: "", action: #selector(menuCapture), keyEquivalent: "")
         captureItem.target = self
         menu.addItem(captureItem)
-        self.captureItem = captureItem
 
-        let recordingItem = NSMenuItem(title: "录制屏幕…", action: #selector(menuRecording), keyEquivalent: "")
+        recordingItem = NSMenuItem(title: "", action: #selector(menuRecording), keyEquivalent: "")
         recordingItem.target = self
         menu.addItem(recordingItem)
-        self.recordingItem = recordingItem
 
-        let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem = NSMenuItem(title: "", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "退出 tShot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        quitItem = NSMenuItem(title: "", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quitItem)
+        localizeMenu()
         statusItem.menu = menu
+
+        // 语言切换（设置窗口里改）：菜单标题跟着刷新
+        NotificationCenter.default.addObserver(self, selector: #selector(languageDidChange),
+                                               name: L10n.didChangeNotification, object: nil)
 
         // 全局热键：别的 App 在前台时也能唤起截图（默认 ⌥⌘A，可在设置里改）
         hotKeyCenter.onPressed = { [weak self] in
@@ -66,6 +72,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         recordingFlow.onRecordingDidEnd = { [weak self] in
             self?.leaveRecordingStatus()
         }
+    }
+
+    // MARK: - 菜单文案（中/英）
+
+    @objc private func languageDidChange() {
+        localizeMenu()
+    }
+
+    private func localizeMenu() {
+        captureItem.title = L10n.t("截图", "Capture")
+        recordingItem.title = L10n.t("录制屏幕…", "Record Screen…")
+        settingsItem.title = L10n.t("设置…", "Settings…")
+        quitItem.title = L10n.t("退出 tShot", "Quit tShot")
     }
 
     // MARK: - 设置 / 快捷键

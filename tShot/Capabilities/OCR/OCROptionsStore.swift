@@ -11,16 +11,16 @@ enum OCROptionsStore {
     /// 长名（设置窗口下拉用）
     static func title(for level: OCRRecognitionLevel) -> String {
         switch level {
-        case .accurate: return "精确（稍慢，推荐）"
-        case .fast: return "快速（低精度）"
+        case .accurate: return L10n.t("精确（稍慢，推荐）", "Accurate (slower, recommended)")
+        case .fast: return L10n.t("快速（低精度）", "Fast (less accurate)")
         }
     }
 
     /// 短名（OCR 按钮菜单用）
     static func shortTitle(for level: OCRRecognitionLevel) -> String {
         switch level {
-        case .accurate: return "精确"
-        case .fast: return "快速"
+        case .accurate: return L10n.t("精确", "Accurate")
+        case .fast: return L10n.t("快速", "Fast")
         }
     }
 

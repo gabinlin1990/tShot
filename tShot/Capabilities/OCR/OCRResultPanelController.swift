@@ -11,8 +11,8 @@ final class OCRResultPanelController: NSWindowController {
     /// 这次识别用的精度档位（快速档会在标题里标出来）
     private let level: OCRRecognitionLevel?
     private let textView = NSTextView()
-    private let copyButton = NSButton(title: "复制", target: nil, action: nil)
-    private let closeButton = NSButton(title: "关闭", target: nil, action: nil)
+    private let copyButton = NSButton(title: "", target: nil, action: nil)
+    private let closeButton = NSButton(title: "", target: nil, action: nil)
     private var copyResetWork: DispatchWorkItem?
 
     /// 浮窗默认尺寸（点）；屏幕装不下会自动缩小
@@ -50,7 +50,9 @@ final class OCRResultPanelController: NSWindowController {
     // MARK: - 搭建
 
     private func setUp(panel: OCRResultPanel) {
-        panel.title = level == .fast ? "识别结果（快速档）" : "识别结果"
+        panel.title = level == .fast ? L10n.t("识别结果（快速档）", "Recognized Text (Fast)") : L10n.t("识别结果", "Recognized Text")
+        copyButton.title = L10n.t("复制", "Copy")
+        closeButton.title = L10n.t("关闭", "Close")
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = false
         panel.becomesKeyOnlyIfNeeded = false
@@ -159,9 +161,9 @@ final class OCRResultPanelController: NSWindowController {
         pasteboard.setString(text, forType: .string)
 
         copyResetWork?.cancel()
-        copyButton.title = "已复制"
+        copyButton.title = L10n.t("已复制", "Copied")
         let work = DispatchWorkItem { [weak self] in
-            self?.copyButton.title = "复制"
+            self?.copyButton.title = L10n.t("复制", "Copy")
         }
         copyResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
@@ -180,7 +182,7 @@ final class OCRResultPanelController: NSWindowController {
     @objc private func panelWillClose(_ notification: Notification) {
         copyResetWork?.cancel()
         copyResetWork = nil
-        copyButton.title = "复制"
+        copyButton.title = L10n.t("复制", "Copy")
         guard let handler = onClose else { return }
         onClose = nil
         DispatchQueue.main.async {

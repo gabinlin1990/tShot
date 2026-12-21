@@ -6,6 +6,7 @@ extension SelectionView {
 
     override func mouseDown(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
+        toolTip = nil                             // 按下后收起悬停说明
 
         // 文本框正在编辑：点到外面 = 收下文字结束编辑，这一下先不干别的
         if textEditor != nil {
@@ -467,7 +468,7 @@ extension SelectionView {
     /// OCR 失败 / 没识别到文字：弹提示（遮罩是 screenSaver 层级，提示窗要再高一档才看得见）
     private func showOCRFailure(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "文字识别失败"
+        alert.messageText = L10n.t("文字识别失败", "Text recognition failed")
         alert.informativeText = message
         alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         alert.runModal()
