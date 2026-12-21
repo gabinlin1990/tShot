@@ -11,6 +11,7 @@ final class RecordingFlowController {
     private var maskWindows: [MaskWindow] = []
     private var isPreparing = false
     private var panel: RecordingControlPanel?
+    private var framePanel: RecordingFramePanel?
     private var recorder: ScreenRecorder?
     private var pendingRegion: RecordingRegion?
     private var recordingURL: URL?
@@ -18,7 +19,7 @@ final class RecordingFlowController {
 
     /// 是否正在选区 / 录制 / 收尾（供截图入口互斥）
     var isBusy: Bool {
-        maskWindows.contains { $0.isVisible } || isPreparing || recorder != nil || panel != nil
+        maskWindows.contains { $0.isVisible } || isPreparing || recorder != nil || panel != nil || framePanel != nil
     }
 
     /// 开始一次选区录屏（录制快捷键 / 菜单都走这里）；已有流程在进行时忽略
@@ -105,22 +106,26 @@ final class RecordingFlowController {
         guard RecordingGeometry.isValid(region: region) else { return }
         pendingRegion = region
 
-        let control = panel ?? RecordingControlPanel()
-        if panel == nil {
-            control.onStart = { [weak self] in self?.startRecording() }
-            control.onStop = { [weak self] in self?.stopRecording() }
-            control.onCancel = { [weak self] in
-                if self?.recorder != nil {
-                    self?.stopRecording()
-                } else {
-                    self?.cancelAll()
-                }
-            }
-            panel = control
-        }
+        let control = controlPanel()
         if recorder == nil {
             control.showReady(near: screenRect, in: screen)
         }
+    }
+
+    private func controlPanel() -> RecordingControlPanel {
+        if let panel { return panel }
+        let control = RecordingControlPanel()
+        control.onStart = { [weak self] in self?.startRecording() }
+        control.onStop = { [weak self] in self?.stopRecording() }
+        control.onCancel = { [weak self] in
+            if self?.recorder != nil {
+                self?.stopRecording()
+            } else {
+                self?.cancelAll()
+            }
+        }
+        panel = control
+        return control
     }
 
     /// 开始录制当前选区：关掉遮罩、控制条切到录制态（计时 + 停止）、ScreenRecorder 开录到临时文件
@@ -130,22 +135,29 @@ final class RecordingFlowController {
 
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("tShot-recording-\(UUID().uuidString).mp4")
+        let options = RecordingOptionsStore.load()
         let screenRecorder = ScreenRecorder.live()
         recorder = screenRecorder
         recordingURL = url
 
-        panel?.showRecording(startedAt: Date())
-        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(RecordingOptions.default.normalizedFrameRate)")
+        // 录制全程悬浮录屏区边框（点击穿透，不录进视频）+ 控制条切到录制态
+        let frame = framePanel ?? RecordingFramePanel()
+        frame.show(around: region.selection)
+        framePanel = frame
+        controlPanel().showRecording(startedAt: Date())
+        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) cursor=\(options.showsCursor)")
 
         Task { @MainActor in
             do {
-                try await screenRecorder.start(region: region, outputURL: url, options: .default)
+                try await screenRecorder.start(region: region, outputURL: url, options: options)
             } catch {
                 self.recorder = nil
                 self.recordingURL = nil
                 try? FileManager.default.removeItem(at: url)
                 self.panel?.close()
                 self.panel = nil
+                self.framePanel?.close()
+                self.framePanel = nil
                 self.showError(error)
             }
         }
@@ -157,6 +169,8 @@ final class RecordingFlowController {
         isFinishing = true
         panel?.close()
         panel = nil
+        framePanel?.close()
+        framePanel = nil
 
         Task { @MainActor in
             defer {
@@ -182,6 +196,8 @@ final class RecordingFlowController {
         closeMaskWindows()
         panel?.close()
         panel = nil
+        framePanel?.close()
+        framePanel = nil
         pendingRegion = nil
         if let screenRecorder = recorder {
             recorder = nil

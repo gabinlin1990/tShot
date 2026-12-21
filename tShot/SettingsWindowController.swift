@@ -104,6 +104,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let onRecordingConfigChange: (HotKeyConfig) -> Void
     private let onResetToolStyles: () -> Void
     private var styleResetButton: NSButton?
+    private let frameRatePopup = NSPopUpButton()
+    private let cursorCheckbox = NSButton(checkboxWithTitle: "显示光标", target: nil, action: nil)
 
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
          currentRecordingConfig: @escaping () -> HotKeyConfig,
@@ -118,7 +120,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.onResetToolStyles = onResetToolStyles
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 332),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 420),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -151,56 +153,102 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         // 上：截图快捷键
         let captureTitle = NSTextField(labelWithString: "截图快捷键")
-        captureTitle.frame = NSRect(x: 24, y: 288, width: 200, height: 20)
+        captureTitle.frame = NSRect(x: 24, y: 378, width: 200, height: 20)
         captureTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         content.addSubview(captureTitle)
 
-        captureRecorder.frame = NSRect(x: 24, y: 250, width: 190, height: 30)
+        captureRecorder.frame = NSRect(x: 24, y: 340, width: 190, height: 30)
         content.addSubview(captureRecorder)
 
         let captureReset = NSButton(title: "恢复默认", target: self, action: #selector(resetCaptureToDefault))
         captureReset.bezelStyle = .rounded
-        captureReset.frame = NSRect(x: 226, y: 251, width: 110, height: 28)
+        captureReset.frame = NSRect(x: 226, y: 341, width: 110, height: 28)
         content.addSubview(captureReset)
 
         // 录屏快捷键
         let recordingTitle = NSTextField(labelWithString: "录屏快捷键（选区录屏）")
-        recordingTitle.frame = NSRect(x: 24, y: 216, width: 260, height: 20)
+        recordingTitle.frame = NSRect(x: 24, y: 306, width: 260, height: 20)
         recordingTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         content.addSubview(recordingTitle)
 
-        recordingRecorder.frame = NSRect(x: 24, y: 178, width: 190, height: 30)
+        recordingRecorder.frame = NSRect(x: 24, y: 268, width: 190, height: 30)
         content.addSubview(recordingRecorder)
 
         let recordingReset = NSButton(title: "恢复默认", target: self, action: #selector(resetRecordingToDefault))
         recordingReset.bezelStyle = .rounded
-        recordingReset.frame = NSRect(x: 226, y: 179, width: 110, height: 28)
+        recordingReset.frame = NSRect(x: 226, y: 269, width: 110, height: 28)
         content.addSubview(recordingReset)
 
         let hintLabel = NSTextField(labelWithString: "点击上面的框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。\n菜单栏「截图 / 录制屏幕」右侧显示的快捷键就是当前生效的快捷键。")
-        hintLabel.frame = NSRect(x: 24, y: 134, width: 332, height: 36)
+        hintLabel.frame = NSRect(x: 24, y: 226, width: 332, height: 36)
         hintLabel.font = NSFont.systemFont(ofSize: 11)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.maximumNumberOfLines = 2
         content.addSubview(hintLabel)
 
+        // 中：录屏选项（帧率 / 显示光标）——存 UserDefaults，下次录屏生效
+        let optionsTitle = NSTextField(labelWithString: "录屏选项")
+        optionsTitle.frame = NSRect(x: 24, y: 186, width: 200, height: 20)
+        optionsTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        content.addSubview(optionsTitle)
+
+        let options = RecordingOptionsStore.load()
+
+        let frameRateLabel = NSTextField(labelWithString: "帧率")
+        frameRateLabel.frame = NSRect(x: 24, y: 145, width: 44, height: 18)
+        frameRateLabel.font = NSFont.systemFont(ofSize: 12)
+        content.addSubview(frameRateLabel)
+
+        frameRatePopup.frame = NSRect(x: 72, y: 140, width: 104, height: 26)
+        frameRatePopup.removeAllItems()
+        for rate in RecordingOptionsStore.selectableFrameRates {
+            frameRatePopup.addItem(withTitle: "\(rate) fps")
+        }
+        let currentRate = RecordingGeometry.normalizedFrameRate(options.frameRate)
+        if let index = RecordingOptionsStore.selectableFrameRates.firstIndex(of: currentRate) {
+            frameRatePopup.selectItem(at: index)
+        }
+        frameRatePopup.target = self
+        frameRatePopup.action = #selector(frameRateChanged)
+        content.addSubview(frameRatePopup)
+
+        cursorCheckbox.frame = NSRect(x: 212, y: 141, width: 140, height: 24)
+        cursorCheckbox.state = options.showsCursor ? .on : .off
+        cursorCheckbox.target = self
+        cursorCheckbox.action = #selector(cursorChanged)
+        content.addSubview(cursorCheckbox)
+
         // 下：工具样式（各工具的颜色/线宽/字体存在 UserDefaults，下次启动仍生效）
         let styleTitleLabel = NSTextField(labelWithString: "工具样式")
-        styleTitleLabel.frame = NSRect(x: 24, y: 96, width: 200, height: 20)
+        styleTitleLabel.frame = NSRect(x: 24, y: 104, width: 200, height: 20)
         styleTitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         content.addSubview(styleTitleLabel)
 
         let styleHintLabel = NSTextField(labelWithString: "工具的颜色 / 大小会记住，下次启动仍生效。")
-        styleHintLabel.frame = NSRect(x: 24, y: 72, width: 332, height: 18)
+        styleHintLabel.frame = NSRect(x: 24, y: 80, width: 332, height: 18)
         styleHintLabel.font = NSFont.systemFont(ofSize: 11)
         styleHintLabel.textColor = .secondaryLabelColor
         content.addSubview(styleHintLabel)
 
         let styleResetButton = NSButton(title: "恢复默认工具样式", target: self, action: #selector(resetToolStyles))
         styleResetButton.bezelStyle = .rounded
-        styleResetButton.frame = NSRect(x: 24, y: 32, width: 150, height: 28)
+        styleResetButton.frame = NSRect(x: 24, y: 40, width: 150, height: 28)
         content.addSubview(styleResetButton)
         self.styleResetButton = styleResetButton
+    }
+
+    @objc private func frameRateChanged() {
+        var options = RecordingOptionsStore.load()
+        let index = frameRatePopup.indexOfSelectedItem
+        guard RecordingOptionsStore.selectableFrameRates.indices.contains(index) else { return }
+        options.frameRate = RecordingOptionsStore.selectableFrameRates[index]
+        RecordingOptionsStore.save(options)
+    }
+
+    @objc private func cursorChanged() {
+        var options = RecordingOptionsStore.load()
+        options.showsCursor = (cursorCheckbox.state == .on)
+        RecordingOptionsStore.save(options)
     }
 
     @objc private func resetCaptureToDefault() {
