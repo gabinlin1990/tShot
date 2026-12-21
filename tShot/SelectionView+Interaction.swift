@@ -237,12 +237,6 @@ extension SelectionView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        // 右键 OCR 按钮：弹精度菜单（精确 / 快速），不取消截图
-        let point = clamped(convert(event.locationInWindow, from: nil))
-        if let layout = toolbarLayout(), layout.ocrRect.contains(point) {
-            showOCRLevelMenu(from: layout.ocrRect)
-            return
-        }
         onCancel?()
     }
 

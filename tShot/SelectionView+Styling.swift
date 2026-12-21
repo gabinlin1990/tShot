@@ -257,30 +257,4 @@ extension SelectionView {
         }
         needsDisplay = true
     }
-
-
-    // MARK: - OCR 精度菜单（右键 OCR 按钮）
-
-    /// 在 OCR 按钮处弹精度菜单：精确 / 快速（当前档位打勾）；选完存 UserDefaults，下次仍生效
-    func showOCRLevelMenu(from rect: CGRect) {
-        let current = OCROptionsStore.load()
-        let menu = NSMenu()
-        for level in OCROptionsStore.selectableLevels {
-            let item = NSMenuItem(title: OCROptionsStore.shortTitle(for: level),
-                                  action: #selector(selectOCRLevelFromMenu(_:)),
-                                  keyEquivalent: "")
-            item.target = self
-            item.representedObject = OCROptionsStore.string(from: level)
-            item.state = level == current ? .on : .off
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.minY - 4), in: self)
-    }
-
-    @objc private func selectOCRLevelFromMenu(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let level = OCROptionsStore.level(from: raw) else { return }
-        OCROptionsStore.save(level)
-    }
-
 }

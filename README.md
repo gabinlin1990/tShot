@@ -17,7 +17,7 @@
 - **回车** / 工具栏 **✓** 确认 → 选区截图直接进入剪贴板（PNG + TIFF）；工具栏 **⤓ 下载图标** 弹出系统保存窗口（NSSavePanel）把最终图（含标注）存到自选位置（默认文件名 `tShot yyyy-MM-dd HH.mm.ss.png`、桌面）；**ESC / 右键**取消
 - **方向键**平移当前焦点：选中标注时移动标注（方框/箭头都行），否则移动选区；按住 **Shift** 一次 10 点
 - **工具样式会记住**：每个工具的颜色 / 大小（线宽/字号/格子大小）、文本字体、上次用的工具都存 UserDefaults，重启后仍生效；设置窗口「恢复默认工具样式」一键回默认
-- **选区文字识别（OCR）**：框好选区后点工具栏右侧的 **文字识别按钮**（`text.viewfinder` 图标，在长截图按钮左边），或按 **`t`** 键 → 选区上方立刻出现「正在识别文字…」转圈提示 → 用本地 Vision 识别选区内文字 → 收提示、弹出结果浮窗（只读、可选中，**「复制」**一键进剪贴板，**「关闭」/ Esc** 关窗，关窗后键盘还给遮罩）；没识别到文字 / 识别失败会用系统提示说明原因，选区无效时只会响一声；**识别精度可配置**（精确 / 快速）——设置窗口「文字识别（OCR）精度」下拉，或在截图工具栏**右键 OCR 按钮**弹菜单切换，存 UserDefaults 下次仍生效（快速档结果窗标题会标「快速档」）
+- **选区文字识别（OCR）**：框好选区后点工具栏右侧的 **文字识别按钮**（`text.viewfinder` 图标，在长截图按钮左边），或按 **`t`** 键 → 选区上方立刻出现「正在识别文字…」转圈提示 → 用本地 Vision 识别选区内文字 → 收提示、弹出结果浮窗（只读、可选中，**「复制」**一键进剪贴板，**「关闭」/ Esc** 关窗，关窗后键盘还给遮罩）；没识别到文字 / 识别失败会用系统提示说明原因，选区无效时只会响一声；**识别精度可配置**（精确 / 快速）：在设置窗口「文字识别（OCR）」分区里切，存 UserDefaults 下次仍生效（快速档结果窗标题会标「快速档」）
 - **撤销 / 重做（PS 式历史）**：每一步一快照，**只包含文档内容（选区 + 标注）**——新建标注、移动/拉伸选区或标注、改颜色/线宽、方向键微调都可撤销/重做；**工具栏/交互状态（当前工具、选中标注、颜色线宽、色盘开关）独立于历史，撤销/重做不回滚它们**；工具栏 **↶ / ↷** 按钮或 **⌘Z / ⇧⌘Z**（不可用时按钮变暗；撤销后做新操作会清空重做栈；重新框选清空历史）
 - **长截图**：拖出选区后点工具栏的 **长截图按钮（scroll 图标，在撤销左边）** 进入长截图模式：遮罩退场、焦点还给原 App，你在选区内自己滚动；工具**定时抓选区画面 → 自动识别滚动方向（上/下/左/右）→ 帧间配准算出真实位移 → 累进拼接**，左侧悬浮面板实时显示拼接预览、已拼尺寸、方向与警告；点**完成**写剪贴板（同 ✓）、**保存…** 走 NSSavePanel 存 PNG（同 ⤓）、**取消**退出。出图走长图能力层（`Capabilities/LongCapture`）
 - 多屏支持（每块屏各一个遮罩窗口）
@@ -89,7 +89,7 @@ tShot/
 ├── CaptureFlowController.swift # 截图流程编排：权限检查 → 逐屏冻结 → 铺遮罩 → 剪贴板 / 保存面板 / 取消恢复
 ├── HotKeyConfig.swift        # 热键配置：键码表、显示串（⌥⌘A）、菜单 keyEquivalent 换算、录制解析、UserDefaults 持久化
 ├── HotKeyCenter.swift        # Carbon RegisterEventHotKey 全局热键（不需要辅助功能权限）；支持换键/临时停用
-├── SettingsWindowController.swift # 设置窗口：截图/录屏两个快捷键录制框（本地事件监听、Esc 取消、恢复默认）+ 恢复默认工具样式
+├── SettingsWindowController.swift # 设置窗口（分区卡片：快捷键 / 录屏 / 文字识别 OCR / 工具样式[颜色·大小]）+ 快捷键录制框
 ├── RecordingFlowController.swift # 选区录屏流程：入口 → 权限 → 冻结屏+遮罩选区（SelectionView 录制选区模式）→ 控制条 → ScreenRecorder.live() → 保存面板
 ├── RecordingControlPanel.swift   # 录制控制条（无边框悬浮面板）：就绪「● 开始录制 / ✕」/ 录制中「红点+计时 mm:ss+■ 停止」
 ├── RecordingFramePanel.swift     # 录制中选区的悬浮红框（点击穿透、screenSaver+1 层级、不录进视频）
@@ -139,7 +139,7 @@ tShot/
     ├── OCRResultPanelController.swift # 识别结果浮窗：只读可选中 NSTextView + 「复制」/「关闭」/Esc；层级高于遮罩（可单测不了，走 typecheck）
     ├── OCRSelectionService.swift # 胶水层：裁剪 → 显示进度提示 → OCRService.live 识别 → 收提示 + 结果浮窗 / 错误文案；运行中忽略重复触发；关窗后把 key window 还给遮罩
     ├── OCRProgressHUD.swift  # 「正在识别文字…」转圈小浮窗：贴选区上方（放不下翻下方），高于遮罩、不抢键盘、不拦鼠标
-    └── OCROptionsStore.swift # 精度档位持久化（精确/快速）：设置窗口下拉与 OCR 按钮右键菜单读写，缺失/未知值回退精确（可单测）
+    └── OCROptionsStore.swift # 精度档位持久化（精确/快速）：设置窗口「文字识别（OCR）」分区读写，缺失/未知值回退精确（可单测）
 └── Capabilities/LongCapture/ # 长图能力层（纯 Swift/CoreGraphics，可单测；界面侧由 LongCaptureController 驱动）
     ├── LongCaptureModels.swift   # ScrollDirection / StitchConfig / StitchAlignment / StitchFailure / StitchOutcome
     ├── PixelBuffer.swift         # RGBA8 像素缓冲 + CGImage 互转（第 0 行是顶部）

@@ -96,7 +96,39 @@ final class HotKeyRecorderView: NSView {
     }
 }
 
-/// 「tShot 设置」窗口：截图快捷键 + 录屏快捷键（各自录制 + 恢复默认）+ 工具样式。
+/// 设置窗口里的分区卡片：圆角底 + 顶部小标题；子控件用卡片内坐标（左下原点）摆放。
+final class SettingsSectionView: NSView {
+    let title: String
+
+    init(frame: NSRect, title: String) {
+        self.title = title
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 卡片标题占的顶部高度（子控件从 `bounds.maxY - headerHeight` 往下摆）
+    static let headerHeight: CGFloat = 34
+
+    override func draw(_ dirtyRect: NSRect) {
+        let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        NSColor.controlBackgroundColor.setFill()
+        box.fill()
+        NSColor.separatorColor.setStroke()
+        box.lineWidth = 1
+        box.stroke()
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            .foregroundColor: NSColor.secondaryLabelColor
+        ]
+        (title as NSString).draw(at: CGPoint(x: 14, y: bounds.maxY - 14 - 15), withAttributes: attributes)
+    }
+}
+
+/// 「tShot 设置」窗口：按功能分区（快捷键 / 录屏 / 文字识别 / 工具样式），每区一张卡片。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let captureRecorder: HotKeyRecorderView
     private let recordingRecorder: HotKeyRecorderView
@@ -107,6 +139,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let frameRatePopup = NSPopUpButton()
     private let cursorCheckbox = NSButton(checkboxWithTitle: "显示光标", target: nil, action: nil)
     private let ocrLevelPopup = NSPopUpButton()
+
+    /// 窗口尺寸（内容坐标）：宽 420；高度按四张分区卡片累加
+    static let windowSize = CGSize(width: 420, height: 596)
+    private static let sideMargin: CGFloat = 20
+    private static let cardGap: CGFloat = 14
+    private static let topMargin: CGFloat = 18
+    private static let bottomMargin: CGFloat = 18
 
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
          currentRecordingConfig: @escaping () -> HotKeyConfig,
@@ -121,7 +160,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.onResetToolStyles = onResetToolStyles
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 484),
+            contentRect: NSRect(origin: .zero, size: Self.windowSize),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -149,16 +188,89 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // MARK: - 搭建分区
+
     private func buildContent() {
         guard let content = window?.contentView else { return }
+        let contentWidth = content.bounds.width
+        let cardWidth = contentWidth - Self.sideMargin * 2
+        var cursorTop = content.bounds.maxY - Self.topMargin
 
-        // 最上：文字识别（OCR）精度 —— 存 UserDefaults，按 t / 点 OCR 按钮时生效
-        let ocrTitle = NSTextField(labelWithString: "文字识别（OCR）精度")
-        ocrTitle.frame = NSRect(x: 24, y: 450, width: 260, height: 20)
-        ocrTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        content.addSubview(ocrTitle)
+        /// 在当前位置放一张分区卡片，返回卡片并把游标下移
+        func placeCard(title: String, height: CGFloat) -> SettingsSectionView {
+            let card = SettingsSectionView(
+                frame: NSRect(x: Self.sideMargin, y: cursorTop - height, width: cardWidth, height: height),
+                title: title
+            )
+            content.addSubview(card)
+            cursorTop -= height + Self.cardGap
+            return card
+        }
 
-        ocrLevelPopup.frame = NSRect(x: 24, y: 410, width: 190, height: 26)
+        // ============ 1) 快捷键 ============
+        let hotkeyCard = placeCard(title: "快捷键", height: 168)
+        let captureRowY: CGFloat = 98
+        let recordingRowY: CGFloat = 58
+
+        captureRecorder.frame = NSRect(x: 14, y: captureRowY, width: 190, height: 30)
+        hotkeyCard.addSubview(captureRecorder)
+        let captureReset = NSButton(title: "恢复默认", target: self, action: #selector(resetCaptureToDefault))
+        captureReset.bezelStyle = .rounded
+        captureReset.frame = NSRect(x: 220, y: captureRowY + 1, width: 110, height: 28)
+        hotkeyCard.addSubview(captureReset)
+
+        recordingRecorder.frame = NSRect(x: 14, y: recordingRowY, width: 190, height: 30)
+        hotkeyCard.addSubview(recordingRecorder)
+        let recordingReset = NSButton(title: "恢复默认", target: self, action: #selector(resetRecordingToDefault))
+        recordingReset.bezelStyle = .rounded
+        recordingReset.frame = NSRect(x: 220, y: recordingRowY + 1, width: 110, height: 28)
+        hotkeyCard.addSubview(recordingReset)
+
+        let hintLabel = NSTextField(labelWithString: "上：截图快捷键；下：录屏快捷键。点击框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。")
+        hintLabel.frame = NSRect(x: 14, y: 12, width: cardWidth - 28, height: 32)
+        hintLabel.font = NSFont.systemFont(ofSize: 11)
+        hintLabel.textColor = .secondaryLabelColor
+        hintLabel.maximumNumberOfLines = 2
+        hintLabel.lineBreakMode = .byWordWrapping
+        hotkeyCard.addSubview(hintLabel)
+
+        // ============ 2) 录屏 ============
+        let recordingCard = placeCard(title: "录屏", height: 80)
+        let recordingOptions = RecordingOptionsStore.load()
+
+        let frameRateLabel = NSTextField(labelWithString: "帧率")
+        frameRateLabel.frame = NSRect(x: 14, y: 16, width: 44, height: 18)
+        frameRateLabel.font = NSFont.systemFont(ofSize: 12)
+        recordingCard.addSubview(frameRateLabel)
+
+        frameRatePopup.frame = NSRect(x: 66, y: 12, width: 104, height: 26)
+        frameRatePopup.removeAllItems()
+        for rate in RecordingOptionsStore.selectableFrameRates {
+            frameRatePopup.addItem(withTitle: "\(rate) fps")
+        }
+        let currentRate = RecordingGeometry.normalizedFrameRate(recordingOptions.frameRate)
+        if let index = RecordingOptionsStore.selectableFrameRates.firstIndex(of: currentRate) {
+            frameRatePopup.selectItem(at: index)
+        }
+        frameRatePopup.target = self
+        frameRatePopup.action = #selector(frameRateChanged)
+        recordingCard.addSubview(frameRatePopup)
+
+        cursorCheckbox.frame = NSRect(x: 200, y: 13, width: 140, height: 24)
+        cursorCheckbox.state = recordingOptions.showsCursor ? .on : .off
+        cursorCheckbox.target = self
+        cursorCheckbox.action = #selector(cursorChanged)
+        recordingCard.addSubview(cursorCheckbox)
+
+        // ============ 3) 文字识别（OCR） ============
+        let ocrCard = placeCard(title: "文字识别（OCR）", height: 80)
+
+        let ocrLevelLabel = NSTextField(labelWithString: "识别精度")
+        ocrLevelLabel.frame = NSRect(x: 14, y: 16, width: 60, height: 18)
+        ocrLevelLabel.font = NSFont.systemFont(ofSize: 12)
+        ocrCard.addSubview(ocrLevelLabel)
+
+        ocrLevelPopup.frame = NSRect(x: 82, y: 12, width: 190, height: 26)
         ocrLevelPopup.removeAllItems()
         for level in OCROptionsStore.selectableLevels {
             ocrLevelPopup.addItem(withTitle: OCROptionsStore.title(for: level))
@@ -169,99 +281,41 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         ocrLevelPopup.target = self
         ocrLevelPopup.action = #selector(ocrLevelChanged)
-        content.addSubview(ocrLevelPopup)
+        ocrCard.addSubview(ocrLevelPopup)
 
-        let ocrHint = NSTextField(labelWithString: "也可在截图工具栏右键 OCR 按钮切换")
-        ocrHint.frame = NSRect(x: 226, y: 414, width: 140, height: 18)
-        ocrHint.font = NSFont.systemFont(ofSize: 10)
-        ocrHint.textColor = .secondaryLabelColor
-        content.addSubview(ocrHint)
+        // ============ 4) 工具样式：颜色 / 大小 两个小区 ============
+        let styleCard = placeCard(title: "工具样式", height: 190)
 
-        // 上：截图快捷键
-        let captureTitle = NSTextField(labelWithString: "截图快捷键")
-        captureTitle.frame = NSRect(x: 24, y: 378, width: 200, height: 20)
-        captureTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        content.addSubview(captureTitle)
+        let colorLabel = NSTextField(labelWithString: "颜色")
+        colorLabel.frame = NSRect(x: 14, y: 132, width: 60, height: 18)
+        colorLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        styleCard.addSubview(colorLabel)
 
-        captureRecorder.frame = NSRect(x: 24, y: 340, width: 190, height: 30)
-        content.addSubview(captureRecorder)
+        let colorHint = NSTextField(labelWithString: "每个工具的颜色在截图工具栏点选，自动记住（下次启动仍生效）。")
+        colorHint.frame = NSRect(x: 14, y: 112, width: cardWidth - 28, height: 16)
+        colorHint.font = NSFont.systemFont(ofSize: 11)
+        colorHint.textColor = .secondaryLabelColor
+        styleCard.addSubview(colorHint)
 
-        let captureReset = NSButton(title: "恢复默认", target: self, action: #selector(resetCaptureToDefault))
-        captureReset.bezelStyle = .rounded
-        captureReset.frame = NSRect(x: 226, y: 341, width: 110, height: 28)
-        content.addSubview(captureReset)
+        let sizeLabel = NSTextField(labelWithString: "大小")
+        sizeLabel.frame = NSRect(x: 14, y: 82, width: 60, height: 18)
+        sizeLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        styleCard.addSubview(sizeLabel)
 
-        // 录屏快捷键
-        let recordingTitle = NSTextField(labelWithString: "录屏快捷键（选区录屏）")
-        recordingTitle.frame = NSRect(x: 24, y: 306, width: 260, height: 20)
-        recordingTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        content.addSubview(recordingTitle)
-
-        recordingRecorder.frame = NSRect(x: 24, y: 268, width: 190, height: 30)
-        content.addSubview(recordingRecorder)
-
-        let recordingReset = NSButton(title: "恢复默认", target: self, action: #selector(resetRecordingToDefault))
-        recordingReset.bezelStyle = .rounded
-        recordingReset.frame = NSRect(x: 226, y: 269, width: 110, height: 28)
-        content.addSubview(recordingReset)
-
-        let hintLabel = NSTextField(labelWithString: "点击上面的框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。\n菜单栏「截图 / 录制屏幕」右侧显示的快捷键就是当前生效的快捷键。")
-        hintLabel.frame = NSRect(x: 24, y: 226, width: 332, height: 36)
-        hintLabel.font = NSFont.systemFont(ofSize: 11)
-        hintLabel.textColor = .secondaryLabelColor
-        hintLabel.maximumNumberOfLines = 2
-        content.addSubview(hintLabel)
-
-        // 中：录屏选项（帧率 / 显示光标）——存 UserDefaults，下次录屏生效
-        let optionsTitle = NSTextField(labelWithString: "录屏选项")
-        optionsTitle.frame = NSRect(x: 24, y: 186, width: 200, height: 20)
-        optionsTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        content.addSubview(optionsTitle)
-
-        let options = RecordingOptionsStore.load()
-
-        let frameRateLabel = NSTextField(labelWithString: "帧率")
-        frameRateLabel.frame = NSRect(x: 24, y: 145, width: 44, height: 18)
-        frameRateLabel.font = NSFont.systemFont(ofSize: 12)
-        content.addSubview(frameRateLabel)
-
-        frameRatePopup.frame = NSRect(x: 72, y: 140, width: 104, height: 26)
-        frameRatePopup.removeAllItems()
-        for rate in RecordingOptionsStore.selectableFrameRates {
-            frameRatePopup.addItem(withTitle: "\(rate) fps")
-        }
-        let currentRate = RecordingGeometry.normalizedFrameRate(options.frameRate)
-        if let index = RecordingOptionsStore.selectableFrameRates.firstIndex(of: currentRate) {
-            frameRatePopup.selectItem(at: index)
-        }
-        frameRatePopup.target = self
-        frameRatePopup.action = #selector(frameRateChanged)
-        content.addSubview(frameRatePopup)
-
-        cursorCheckbox.frame = NSRect(x: 212, y: 141, width: 140, height: 24)
-        cursorCheckbox.state = options.showsCursor ? .on : .off
-        cursorCheckbox.target = self
-        cursorCheckbox.action = #selector(cursorChanged)
-        content.addSubview(cursorCheckbox)
-
-        // 下：工具样式（各工具的颜色/线宽/字体存在 UserDefaults，下次启动仍生效）
-        let styleTitleLabel = NSTextField(labelWithString: "工具样式")
-        styleTitleLabel.frame = NSRect(x: 24, y: 104, width: 200, height: 20)
-        styleTitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        content.addSubview(styleTitleLabel)
-
-        let styleHintLabel = NSTextField(labelWithString: "工具的颜色 / 大小会记住，下次启动仍生效。")
-        styleHintLabel.frame = NSRect(x: 24, y: 80, width: 332, height: 18)
-        styleHintLabel.font = NSFont.systemFont(ofSize: 11)
-        styleHintLabel.textColor = .secondaryLabelColor
-        content.addSubview(styleHintLabel)
+        let sizeHint = NSTextField(labelWithString: "线宽 / 字号 / 马赛克格子大小同样自动记住，在工具属性区拖滑块调整。")
+        sizeHint.frame = NSRect(x: 14, y: 62, width: cardWidth - 28, height: 16)
+        sizeHint.font = NSFont.systemFont(ofSize: 11)
+        sizeHint.textColor = .secondaryLabelColor
+        styleCard.addSubview(sizeHint)
 
         let styleResetButton = NSButton(title: "恢复默认工具样式", target: self, action: #selector(resetToolStyles))
         styleResetButton.bezelStyle = .rounded
-        styleResetButton.frame = NSRect(x: 24, y: 40, width: 150, height: 28)
-        content.addSubview(styleResetButton)
+        styleResetButton.frame = NSRect(x: 14, y: 16, width: 150, height: 28)
+        styleCard.addSubview(styleResetButton)
         self.styleResetButton = styleResetButton
     }
+
+    // MARK: - 动作
 
     @objc private func ocrLevelChanged() {
         let index = ocrLevelPopup.indexOfSelectedItem
