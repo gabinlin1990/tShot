@@ -4,6 +4,8 @@ import ScreenCaptureKit
 enum CaptureError: LocalizedError {
     case displayNotFound
     case captureFailed(String)
+    case cropFailed
+    case encodeFailed
 
     var errorDescription: String? {
         switch self {
@@ -11,13 +13,32 @@ enum CaptureError: LocalizedError {
             return "没有找到对应的显示器。"
         case .captureFailed(let message):
             return "截屏失败：\(message)"
+        case .cropFailed:
+            return "裁剪选区失败。"
+        case .encodeFailed:
+            return "无法把截图编码成图片数据。"
         }
     }
 }
 
 enum ScreenCapturer {
-    /// 抓取整块屏幕（本课先不裁剪；第 8 课再按选区裁）
-    static func captureScreen(_ screen: NSScreen) async throws -> CGImage {
+    /// 按选区截图：先抓整块屏，再按 globalRect 裁出选区（返回像素尺寸的图）
+    static func capture(screen: NSScreen, globalRect: CGRect) async throws -> CGImage {
+        let full = try await captureScreen(screen)
+
+        let crop = try pixelRect(
+            for: globalRect,
+            screen: screen,
+            imageSize: CGSize(width: full.width, height: full.height)
+        )
+        guard let cropped = full.cropping(to: crop) else {
+            throw CaptureError.cropFailed
+        }
+        return cropped
+    }
+
+    /// 抓取整块屏幕
+    private static func captureScreen(_ screen: NSScreen) async throws -> CGImage {
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -50,5 +71,32 @@ enum ScreenCapturer {
         } catch {
             throw CaptureError.captureFailed(error.localizedDescription)
         }
+    }
+
+    /// Cocoa 屏幕坐标（左下原点）→ 整屏图片里的像素矩形（左上原点，CGImage.cropping 用）
+    private static func pixelRect(for globalRect: CGRect, screen: NSScreen, imageSize: CGSize) throws -> CGRect {
+        let frame = screen.frame
+        guard frame.width > 0, frame.height > 0 else { throw CaptureError.cropFailed }
+
+        // 屏幕内坐标：x 从屏左边算，y 从屏顶边算
+        let localX = globalRect.minX - frame.minX
+        let localTop = frame.maxY - globalRect.maxY
+
+        // 用"图像像素 ÷ 屏幕点"的实际比例（兼容 1x / 2x / 缩放模式）
+        let factorX = imageSize.width / frame.width
+        let factorY = imageSize.height / frame.height
+
+        let proposed = CGRect(
+            x: localX * factorX,
+            y: localTop * factorY,
+            width: globalRect.width * factorX,
+            height: globalRect.height * factorY
+        ).integral
+
+        let clamped = proposed.intersection(CGRect(origin: .zero, size: imageSize))
+        guard !clamped.isNull, clamped.width >= 1, clamped.height >= 1 else {
+            throw CaptureError.cropFailed
+        }
+        return clamped
     }
 }

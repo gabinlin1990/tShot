@@ -56,7 +56,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 let screenRect = window.convertToScreen(windowRect)
                 self.closeMaskWindows()
                 print("选区（屏幕坐标）: \(screenRect)")
-                self.captureAndDebugSave(screen: screen)
+                self.captureSelection(screen: screen, screenRect: screenRect)
             }
 
             if index == 0 {
@@ -76,31 +76,36 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         maskWindows.removeAll()
     }
 
-    // MARK: - 截屏（本课先抓整屏存桌面看效果，第 8 课再裁剪）
+    // MARK: - 截屏 → 剪贴板
 
-    private func captureAndDebugSave(screen: NSScreen) {
+    private func captureSelection(screen: NSScreen, screenRect: CGRect) {
         Task { @MainActor in
             do {
                 // 遮罩刚关，等窗口服务器把画面更新掉再抓
                 try await Task.sleep(nanoseconds: 90_000_000)
-                let image = try await ScreenCapturer.captureScreen(screen)
-                saveDebugPNG(image)
+                let image = try await ScreenCapturer.capture(screen: screen, globalRect: screenRect)
+                try copyToPasteboard(image)
+                print("已复制到剪贴板: \(image.width)×\(image.height)")
             } catch {
                 showError(error)
             }
         }
     }
 
-    private func saveDebugPNG(_ image: CGImage) {
+    /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）
+    private func copyToPasteboard(_ image: CGImage) throws {
         let rep = NSBitmapImageRep(cgImage: image)
-        guard let data = rep.representation(using: .png, properties: [:]) else { return }
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Desktop/tShot-debug.png")
-        do {
-            try data.write(to: url)
-            print("已保存整屏截图: \(url.path)  (\(image.width)×\(image.height))")
-        } catch {
-            print("写文件失败: \(error)")
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            throw CaptureError.encodeFailed
+        }
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setData(png, forType: .png)
+
+        let nsImage = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
+        if let tiff = nsImage.tiffRepresentation {
+            pasteboard.setData(tiff, forType: .tiff)
         }
     }
 
