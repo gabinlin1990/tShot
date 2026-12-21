@@ -62,6 +62,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 onConfigChange: { [weak self] config in
                     self?.applyHotKey(config)
+                },
+                onResetToolStyles: { [weak self] in
+                    self?.resetToolStyles()
                 }
             )
             settingsController = controller
@@ -76,6 +79,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeyCenter.update(config)
         config.save()
         updateCaptureMenuShortcut()
+    }
+
+    /// 恢复默认工具样式：清掉持久化，并让当前还开着的截图遮罩立即用回默认样式
+    private func resetToolStyles() {
+        ToolStyleStore.clearPersistence()
+        captureFlow.resetToolStyles()
     }
 
     // MARK: - 截图入口

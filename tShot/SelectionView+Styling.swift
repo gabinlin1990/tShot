@@ -83,6 +83,7 @@ extension SelectionView {
             annotations[index].color = color
         }
         styleStore.setColor(color, for: styleKind())
+        scheduleStyleSave()
         needsDisplay = true
     }
 
@@ -93,6 +94,7 @@ extension SelectionView {
         if let index = selectedAnnotationIndex {
             annotations[index].lineWidth = clamped
         }
+        scheduleStyleSave()
         needsDisplay = true
     }
 
@@ -107,6 +109,47 @@ extension SelectionView {
     func syncStyleFromSelectedAnnotation() {
         guard let index = selectedAnnotationIndex else { return }
         styleStore.adopt(annotations[index])
+        scheduleStyleSave()
+    }
+
+    // MARK: - 样式持久化（UserDefaults，去抖写盘）
+
+    /// 属性改动后调它：拖粗细滑块 / 拖色盘会连续触发 applyLineWidth / applyColor，
+    /// 每帧写一次 UserDefaults（JSON 编码 + 写盘）过于频繁，所以统一去抖 0.3s：
+    /// 连续拖动期间只在停下后写一次；mouseUp 时立即 flush，保证松手就落盘。
+    func scheduleStyleSave() {
+        styleSavePending = true
+        styleSaveWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.styleSaveWorkItem = nil
+            self?.saveStyleNow()
+        }
+        styleSaveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    /// 立刻落盘（mouseUp / 视图销毁前调用；没有待保存改动时什么也不做）
+    func flushStyleSave() {
+        styleSaveWorkItem?.cancel()
+        styleSaveWorkItem = nil
+        guard styleSavePending else { return }
+        saveStyleNow()
+    }
+
+    private func saveStyleNow() {
+        styleSavePending = false
+        styleStore.save()
+    }
+
+    /// 恢复默认工具样式（设置窗口「恢复默认工具样式」按钮 → AppDelegate → 这里）：
+    /// 取消待执行的去抖任务，当前视图立即用回默认样式，并清掉 UserDefaults 里的快照。
+    func resetStyleToDefault() {
+        styleSaveWorkItem?.cancel()
+        styleSaveWorkItem = nil
+        styleSavePending = false
+        styleStore = ToolStyleStore()
+        ToolStyleStore.clearPersistence()
+        needsDisplay = true
     }
 
     // MARK: - 撤销 / 重做（PS 式历史）
@@ -177,6 +220,7 @@ extension SelectionView {
         switch item {
         case .tool(let tool):
             styleStore.noteUsed(tool)
+            scheduleStyleSave()
             session.clickTool(tool)
         case .color(let index):
             guard annotationColors.indices.contains(index) else { return }

@@ -1,0 +1,220 @@
+import Cocoa
+
+// 样式持久化单测：默认载入、保存/载入往返（各工具独立）、损坏数据 / 不识别版本回退默认、清除后回默认
+private var spFailures = 0
+private var spChecks = 0
+
+private func spExpect(_ condition: Bool, _ message: String, line: Int = #line) {
+    spChecks += 1
+    if !condition {
+        spFailures += 1
+        print("  ✗ StylePersistenceTests.swift:\(line)  \(message)")
+    }
+}
+
+private func spExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+    spExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+private func spExpectClose(_ actual: CGFloat, _ expected: CGFloat, _ message: String, line: Int = #line) {
+    spExpect(abs(actual - expected) < 0.0001, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+/// 颜色按 sRGB 分量比较（不依赖 NSColor 的颜色空间表示差异）
+private func spColorsMatch(_ lhs: NSColor, _ rhs: NSColor) -> Bool {
+    guard let a = lhs.usingColorSpace(.sRGB), let b = rhs.usingColorSpace(.sRGB) else { return false }
+    return abs(a.redComponent - b.redComponent) < 0.0001
+        && abs(a.greenComponent - b.greenComponent) < 0.0001
+        && abs(a.blueComponent - b.blueComponent) < 0.0001
+        && abs(a.alphaComponent - b.alphaComponent) < 0.0001
+}
+
+private let spAllTools: [AnnotationTool] = [.rectangle, .arrow, .brush, .text, .mosaic]
+
+private func spExpectStoreMatchesDefault(_ store: ToolStyleStore, _ message: String, line: Int = #line) {
+    let def = ToolStyleStore()
+    for tool in spAllTools {
+        spExpect(spColorsMatch(store.style(for: tool).color, def.style(for: tool).color),
+                 "\(message)：\(tool) 颜色应为默认", line: line)
+        spExpectClose(store.style(for: tool).lineWidth, def.style(for: tool).lineWidth,
+                      "\(message)：\(tool) 线宽应为默认", line: line)
+    }
+    spExpectEqual(store.textFontFamily, def.textFontFamily, "\(message)：字体家族应为默认", line: line)
+    spExpectEqual(store.lastTool, def.lastTool, "\(message)：lastTool 应为默认", line: line)
+}
+
+func runStylePersistenceTests() -> Int {
+    spFailures = 0
+    spChecks = 0
+
+    let suiteName = "tShot.tests.\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suiteName) else {
+        spExpect(false, "无法创建测试用 UserDefaults suite")
+        print("❌ StylePersistence \(spFailures)/\(spChecks) 项断言失败")
+        return spFailures
+    }
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    ToolStyleStore.clearPersistence(defaults: defaults)
+
+    // MARK: 1) 默认载入 = 默认值（缺失数据不崩）
+
+    spExpectEqual(ToolStyleStore.defaultPersistenceKey, "tShot.toolStyleStore.v1", "默认持久化键为 tShot.toolStyleStore.v1")
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults), "无数据按默认 key 载入")
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: ToolStyleStore.defaultPersistenceKey),
+                                "无数据显式 key 载入")
+
+    // MARK: 2) 改颜色/线宽/字体/lastTool → save → 新实例载入完全一致，其它工具不受影响
+
+    let blue = NSColor(srgbRed: 0.04, green: 0.52, blue: 1.00, alpha: 1)
+    let green = NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1)
+    let purple = NSColor(srgbRed: 0.60, green: 0.20, blue: 0.90, alpha: 0.75)   // 带透明度，验证 alpha 也存
+
+    var store = ToolStyleStore()
+    store.setColor(blue, for: .rectangle)
+    store.setLineWidth(9, for: .rectangle)
+    store.setColor(green, for: .text)
+    store.setLineWidth(30, for: .text)
+    let brushAnn = Annotation(
+        shape: .brush(points: [.zero, CGPoint(x: 5, y: 5)]),
+        color: purple,
+        lineWidth: 7
+    )
+    store.adopt(brushAnn)                     // adopt 改画笔 + lastTool = 画笔
+    store.setTextFontFamily("Menlo")
+    store.noteUsed(.mosaic)                   // 最后 lastTool = 马赛克
+
+    spExpect(store.save(to: defaults, key: ToolStyleStore.defaultPersistenceKey), "save(to:key:) 返回 true")
+    spExpect(store.save(to: defaults), "save(to:) 默认 key 返回 true")
+
+    // 快照结构检查：版本号 + 稳定字符串键 + sRGB 分量字段
+    let rawData = defaults.data(forKey: ToolStyleStore.defaultPersistenceKey)
+    spExpect(rawData != nil, "UserDefaults 里应存有快照 Data")
+    let json = rawData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+    spExpect(json != nil, "快照应是可解析的 JSON")
+    spExpectEqual(json?["version"] as? Int, 1, "快照 version = 1")
+    spExpectEqual(json?["textFontFamily"] as? String, "Menlo", "快照记录 textFontFamily")
+    spExpectEqual(json?["lastTool"] as? String, "mosaic", "快照 lastTool 用稳定字符串键")
+    let stylesJSON = json?["styles"] as? [String: Any]
+    spExpect(stylesJSON != nil, "快照含 styles 字典")
+    for key in ["rectangle", "arrow", "brush", "text", "mosaic"] {
+        spExpect(stylesJSON?[key] != nil, "styles 用稳定字符串键 \(key)")
+    }
+    let rectRecord = stylesJSON?["rectangle"] as? [String: Any]
+    spExpect(rectRecord?["r"] != nil && rectRecord?["g"] != nil && rectRecord?["b"] != nil
+             && rectRecord?["a"] != nil, "每种工具存 r/g/b/a 四个 sRGB 分量")
+    spExpect(rectRecord?["lineWidth"] != nil, "每种工具存 lineWidth")
+
+    let reloaded = ToolStyleStore(persistingTo: defaults)
+    spExpect(spColorsMatch(reloaded.style(for: .rectangle).color, blue), "方框颜色往返一致")
+    spExpectClose(reloaded.style(for: .rectangle).lineWidth, 9, "方框线宽往返一致")
+    spExpect(spColorsMatch(reloaded.style(for: .text).color, green), "文本颜色往返一致")
+    spExpectClose(reloaded.style(for: .text).lineWidth, 30, "文本字号往返一致")
+    spExpect(spColorsMatch(reloaded.style(for: .brush).color, purple), "画笔颜色往返一致（含透明度）")
+    spExpectClose(reloaded.style(for: .brush).lineWidth, 7, "画笔线宽往返一致")
+    let reloadedBrushAlpha = reloaded.style(for: .brush).color.usingColorSpace(.sRGB)?.alphaComponent ?? -1
+    spExpectClose(reloadedBrushAlpha, 0.75, "画笔 alpha 往返一致")
+    spExpectEqual(reloaded.textFontFamily, "Menlo", "字体家族往返一致")
+    spExpectEqual(reloaded.lastTool, .mosaic, "lastTool 往返一致")
+
+    // 没改过的工具保持默认（各工具互不影响）
+    let def = ToolStyleStore()
+    spExpect(spColorsMatch(reloaded.style(for: .arrow).color, def.style(for: .arrow).color), "未改的箭头颜色保持默认")
+    spExpectClose(reloaded.style(for: .arrow).lineWidth, def.style(for: .arrow).lineWidth, "未改的箭头线宽保持默认")
+    spExpect(spColorsMatch(reloaded.style(for: .mosaic).color, def.style(for: .mosaic).color), "未改的马赛克颜色保持默认")
+    spExpectClose(reloaded.style(for: .mosaic).lineWidth, def.style(for: .mosaic).lineWidth, "未改的马赛克格子保持默认")
+    spExpectEqual(reloaded.styles.count, def.styles.count, "五种工具样式都在")
+
+    // 不同 key 互不干扰
+    let otherKey = "tShot.toolStyleStore.other"
+    var arrowStore = ToolStyleStore()
+    arrowStore.setColor(blue, for: .arrow)
+    spExpect(arrowStore.save(to: defaults, key: otherKey), "按指定 key 保存成功")
+    let otherLoaded = ToolStyleStore(persistingTo: defaults, key: otherKey)
+    spExpect(spColorsMatch(otherLoaded.style(for: .arrow).color, blue), "指定 key 载入箭头颜色")
+    spExpect(spColorsMatch(otherLoaded.style(for: .rectangle).color, def.style(for: .rectangle).color),
+             "另一个 key 不串入方框颜色")
+    spExpect(spColorsMatch(ToolStyleStore(persistingTo: defaults).style(for: .rectangle).color, blue),
+             "写另一个 key 不影响默认 key 的数据")
+    defaults.removeObject(forKey: otherKey)
+
+    // MARK: 3) 损坏数据 → 回退默认不崩
+
+    let corruptKey = "tShot.toolStyleStore.corrupt"
+    defaults.set(Data("不是 JSON".utf8), forKey: corruptKey)
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey), "非 JSON 文本回退默认")
+    defaults.set(Data([0x00, 0xFF, 0x7F, 0x13]), forKey: corruptKey)
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey), "随机字节回退默认")
+    defaults.set(Data(), forKey: corruptKey)
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey), "空 Data 回退默认")
+    defaults.set(Data("{\"version\":1}".utf8), forKey: corruptKey)
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey), "缺字段 JSON 回退默认")
+    defaults.set(Data("{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":\"bad\"}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}".utf8),
+                 forKey: corruptKey)
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey), "字段类型不对回退默认")
+    defaults.removeObject(forKey: corruptKey)
+
+    // MARK: 4) 不识别版本 → 回退默认
+
+    let versionKey = "tShot.toolStyleStore.version"
+    spExpect(store.save(to: defaults, key: versionKey), "准备合法快照成功")
+    if let data = defaults.data(forKey: versionKey),
+       let object = try? JSONSerialization.jsonObject(with: data),
+       var dict = object as? [String: Any] {
+        dict["version"] = 2
+        if let modified = try? JSONSerialization.data(withJSONObject: dict) {
+            defaults.set(modified, forKey: versionKey)
+        } else {
+            spExpect(false, "篡改 version 后仍应能编码 JSON")
+        }
+        spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: versionKey), "未知版本 2 回退默认")
+        dict["version"] = 0
+        if let modified = try? JSONSerialization.data(withJSONObject: dict) {
+            defaults.set(modified, forKey: versionKey)
+        }
+        spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: versionKey), "未知版本 0 回退默认")
+    } else {
+        spExpect(false, "应能从 UserDefaults 读出合法快照 JSON")
+    }
+    // 重存 version = 1 后照常载入
+    spExpect(store.save(to: defaults, key: versionKey), "重存 version=1 成功")
+    spExpect(spColorsMatch(ToolStyleStore(persistingTo: defaults, key: versionKey).style(for: .rectangle).color, blue),
+             "version=1 快照正常载入")
+    defaults.removeObject(forKey: versionKey)
+
+    // MARK: 5) clearPersistence 后回默认
+
+    let clearKey = "tShot.toolStyleStore.clear"
+    spExpect(store.save(to: defaults, key: clearKey), "清除前保存成功")
+    spExpect(defaults.data(forKey: clearKey) != nil, "清除前 UserDefaults 有数据")
+    ToolStyleStore.clearPersistence(defaults: defaults, key: clearKey)
+    spExpect(defaults.data(forKey: clearKey) == nil, "clearPersistence 移除指定 key")
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: clearKey), "清除后载入回默认")
+
+    spExpect(store.save(to: defaults), "默认 key 保存成功")
+    ToolStyleStore.clearPersistence(defaults: defaults)
+    spExpect(defaults.data(forKey: ToolStyleStore.defaultPersistenceKey) == nil, "默认 key 的 clearPersistence 移除数据")
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults), "默认 key 清除后载入回默认")
+
+    // MARK: 6) 容错：缺失工具用默认补齐、越界线宽按工具范围夹回
+
+    let partialKey = "tShot.toolStyleStore.partial"
+    let partialJSON = "{\"version\":1,\"styles\":{\"rectangle\":{\"r\":0.04,\"g\":0.52,\"b\":1,\"a\":1,\"lineWidth\":999},\"text\":{\"r\":0,\"g\":0,\"b\":1,\"a\":1,\"lineWidth\":1}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"text\"}"
+    defaults.set(Data(partialJSON.utf8), forKey: partialKey)
+    let partial = ToolStyleStore(persistingTo: defaults, key: partialKey)
+    spExpectClose(partial.style(for: .rectangle).lineWidth, 20, "载入时越界方框线宽夹到 20")
+    spExpectClose(partial.style(for: .text).lineWidth, 8, "载入时越界文本字号夹到 8")
+    spExpect(spColorsMatch(partial.style(for: .rectangle).color, blue), "部分快照里改过的方框颜色载入")
+    spExpect(spColorsMatch(partial.style(for: .arrow).color, def.style(for: .arrow).color),
+             "快照缺失的工具用默认样式补齐")
+    spExpectClose(partial.style(for: .mosaic).lineWidth, def.style(for: .mosaic).lineWidth,
+                  "缺失的马赛克保持默认格子大小")
+    spExpectEqual(partial.lastTool, .text, "部分快照的 lastTool 载入")
+    defaults.removeObject(forKey: partialKey)
+
+    if spFailures == 0 {
+        print("✅ StylePersistence \(spChecks) 项断言全部通过")
+    } else {
+        print("❌ StylePersistence \(spFailures)/\(spChecks) 项断言失败")
+    }
+    return spFailures
+}

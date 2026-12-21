@@ -36,6 +36,14 @@ struct ToolStyleStore: Equatable {
         self.lastTool = lastTool
     }
 
+    /// 纯默认值（不读持久化）。显式无参 init 让 `ToolStyleStore()` 永远落到这里，
+    /// 不会被带全部默认参数的 `init(persistingTo:key:)` 抢占。
+    init() {
+        self.init(styles: ToolStyleStore.defaultStyles,
+                  textFontFamily: ToolStyleStore.defaultFontFamily,
+                  lastTool: .rectangle)
+    }
+
     // MARK: - 纯规则
 
     /// 该工具滑块的取值范围：方框/箭头/画笔 1–20（线宽），文本 8–72（字号），马赛克 4–40（格子大小）
@@ -110,5 +118,147 @@ struct ToolStyleStore: Equatable {
         style.lineWidth = clamped
         styles[tool] = style
         return clamped
+    }
+}
+
+// MARK: - 持久化（UserDefaults + 版本化 Codable 快照）
+
+extension AnnotationTool {
+    /// 持久化用的稳定字符串键：写进 JSON 快照，跨版本/跨启动都不变。
+    /// 不用 hashValue（不稳定）也不用反射（改字段名就悄悄换键）。
+    var persistenceKey: String {
+        switch self {
+        case .rectangle: return "rectangle"
+        case .arrow: return "arrow"
+        case .brush: return "brush"
+        case .text: return "text"
+        case .mosaic: return "mosaic"
+        }
+    }
+
+    init?(persistenceKey: String) {
+        switch persistenceKey {
+        case "rectangle": self = .rectangle
+        case "arrow": self = .arrow
+        case "brush": self = .brush
+        case "text": self = .text
+        case "mosaic": self = .mosaic
+        default: return nil
+        }
+    }
+}
+
+extension ToolStyleStore {
+    /// 默认 UserDefaults 键（带版本号，后续格式变更可换新键）
+    static let defaultPersistenceKey = "tShot.toolStyleStore.v1"
+    /// 当前快照格式版本
+    static let currentSnapshotVersion = 1
+
+    /// 单种工具的样式记录：颜色存 sRGB 分量（r,g,b,a），线宽原样存。
+    private struct StyleRecord: Codable {
+        var r: Double
+        var g: Double
+        var b: Double
+        var a: Double
+        var lineWidth: Double
+    }
+
+    /// 整份持久化快照（version = 1）
+    private struct Snapshot: Codable {
+        var version: Int
+        var styles: [String: StyleRecord]
+        var textFontFamily: String
+        var lastTool: String
+    }
+
+    /// 从 UserDefaults 载入；数据缺失 / 损坏 / 版本不识别一律回退默认值（不崩）。
+    init(persistingTo defaults: UserDefaults = .standard,
+         key: String = ToolStyleStore.defaultPersistenceKey) {
+        if let loaded = Self.load(from: defaults, key: key) {
+            self = loaded
+        } else {
+            self = ToolStyleStore(styles: ToolStyleStore.defaultStyles,
+                                  textFontFamily: ToolStyleStore.defaultFontFamily,
+                                  lastTool: .rectangle)
+        }
+    }
+
+    /// 编码当前样式为版本化 JSON Data（纯值：颜色是 NSColor.usingColorSpace(.sRGB) 的 r,g,b,a）。
+    /// 某个颜色无法转 sRGB（例如图案色）时跳过该工具，该工具载入时回退默认。
+    func snapshotData() -> Data? {
+        var records: [String: StyleRecord] = [:]
+        for (tool, style) in styles {
+            guard let record = Self.record(for: style) else { continue }
+            records[tool.persistenceKey] = record
+        }
+        let snapshot = Snapshot(
+            version: Self.currentSnapshotVersion,
+            styles: records,
+            textFontFamily: textFontFamily,
+            lastTool: lastTool.persistenceKey
+        )
+        return try? JSONEncoder().encode(snapshot)
+    }
+
+    /// 写入 UserDefaults；失败静默（持久化不该影响编辑）。返回是否写入成功。
+    @discardableResult
+    func save(to defaults: UserDefaults = .standard,
+              key: String = ToolStyleStore.defaultPersistenceKey) -> Bool {
+        guard let data = snapshotData() else { return false }
+        defaults.set(data, forKey: key)
+        return true
+    }
+
+    /// 清除持久化快照（恢复默认工具样式时调用；下次启动读到缺失 → 默认值）。
+    static func clearPersistence(defaults: UserDefaults = .standard,
+                                 key: String = ToolStyleStore.defaultPersistenceKey) {
+        defaults.removeObject(forKey: key)
+    }
+
+    // MARK: 私有编解码
+
+    private static func record(for style: ToolStyle) -> StyleRecord? {
+        guard let srgb = style.color.usingColorSpace(.sRGB) else { return nil }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        srgb.getRed(&r, green: &g, blue: &b, alpha: &a)
+        guard r.isFinite, g.isFinite, b.isFinite, a.isFinite, style.lineWidth.isFinite else { return nil }
+        return StyleRecord(r: Double(r), g: Double(g), b: Double(b), a: Double(a),
+                           lineWidth: Double(style.lineWidth))
+    }
+
+    private static func load(from defaults: UserDefaults, key: String) -> ToolStyleStore? {
+        guard let data = defaults.data(forKey: key),
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
+              snapshot.version == currentSnapshotVersion else {
+            return nil
+        }
+
+        // 先铺默认值：快照里缺某个工具 / 有不认识的键时，缺的回退默认、多出来的忽略
+        var styles = ToolStyleStore.defaultStyles
+        for (rawKey, record) in snapshot.styles {
+            guard let tool = AnnotationTool(persistenceKey: rawKey) else { continue }
+            guard record.r.isFinite, record.g.isFinite, record.b.isFinite,
+                  record.a.isFinite, record.lineWidth.isFinite else {
+                return nil    // 数值损坏：整份快照不信，回退默认
+            }
+            let range = sliderRange(for: tool)
+            let lineWidth = min(max(CGFloat(record.lineWidth), range.lowerBound), range.upperBound)
+            let color = NSColor(
+                srgbRed: CGFloat(min(max(record.r, 0), 1)),
+                green: CGFloat(min(max(record.g, 0), 1)),
+                blue: CGFloat(min(max(record.b, 0), 1)),
+                alpha: CGFloat(min(max(record.a, 0), 1))
+            )
+            styles[tool] = ToolStyle(color: color, lineWidth: lineWidth)
+        }
+
+        guard let lastTool = AnnotationTool(persistenceKey: snapshot.lastTool) else { return nil }
+        let family = snapshot.textFontFamily.isEmpty
+            ? ToolStyleStore.defaultFontFamily
+            : snapshot.textFontFamily
+        return ToolStyleStore(styles: styles, textFontFamily: family, lastTool: lastTool)
     }
 }

@@ -33,6 +33,7 @@ extension SelectionView {
             }
             styleStore.setTextFontFamily(family)
         }
+        scheduleStyleSave()
         needsDisplay = true
     }
 

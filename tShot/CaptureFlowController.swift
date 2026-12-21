@@ -108,6 +108,13 @@ final class CaptureFlowController {
         maskWindows.removeAll()
     }
 
+    /// 让当前还开着的截图遮罩立即恢复默认工具样式（设置窗口点「恢复默认工具样式」时调用）
+    func resetToolStyles() {
+        for window in maskWindows {
+            (window.contentView as? SelectionView)?.resetStyleToDefault()
+        }
+    }
+
     /// 冻结整屏图 → 裁选区 → 把标注合成进去，得到最终截图
     private func composeFinalImage(screen: NSScreen, fullImage: CGImage, screenRect: CGRect,
                                    viewRect: CGRect, annotations: [Annotation]) throws -> CGImage {
