@@ -138,3 +138,14 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
         }
     }
 }
+
+/// 停止录屏确认框的文案与按钮顺序（纯数据，可单测）：
+/// 第一个按钮是安全项「继续录制」（默认按钮 + Esc），第二个才是「停止并保存」。
+enum RecordingStopConfirmation {
+    static var title: String { L10n.t("结束录制？", "Stop recording?") }
+    static var message: String { L10n.t("当前这段录制会停止并弹出保存面板（存为 mp4）。", "The current recording will stop and you'll be asked where to save the MP4.") }
+    static var keepTitle: String { L10n.t("继续录制", "Keep Recording") }
+    static var stopTitle: String { L10n.t("停止并保存", "Stop & Save") }
+    /// 「停止并保存」按钮的下标（0 = 继续录制）
+    static let stopButtonIndex = 1
+}

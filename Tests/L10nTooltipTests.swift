@@ -84,6 +84,20 @@ func runL10nTooltipTests() -> Int {
     lExpectEqual(RecordingError.emptyRecording.errorDescription, "没有录到任何画面", "中文：录屏空结果错误")
     lExpectEqual(ScreenshotOutput.OutputError.encodeFailed.errorDescription, "无法把截图编码成 PNG。", "中文：PNG 编码失败")
 
+    // MARK: 3.6) 停止录屏确认框（默认安全项「继续录制」在前，停止按钮下标 1）
+
+    L10n.language = .english
+    lExpectEqual(RecordingStopConfirmation.title, "Stop recording?", "英文：确认框标题")
+    lExpectContains(RecordingStopConfirmation.message, "MP4", "英文：确认框说明提到 mp4")
+    lExpectEqual(RecordingStopConfirmation.keepTitle, "Keep Recording", "英文：继续录制")
+    lExpectEqual(RecordingStopConfirmation.stopTitle, "Stop & Save", "英文：停止并保存")
+    lExpectEqual(RecordingStopConfirmation.stopButtonIndex, 1, "停止按钮是第二个（下标 1，默认 0 是继续）")
+    L10n.language = .simplifiedChinese
+    lExpectEqual(RecordingStopConfirmation.title, "结束录制？", "中文：确认框标题")
+    lExpectContains(RecordingStopConfirmation.message, "保存面板", "中文：确认框说明提到保存面板")
+    lExpectEqual(RecordingStopConfirmation.keepTitle, "继续录制", "中文：继续录制")
+    lExpectEqual(RecordingStopConfirmation.stopTitle, "停止并保存", "中文：停止并保存")
+
     // MARK: 4) 语言选项名（用各自语言自述）
 
     lExpectEqual(AppLanguage.simplifiedChinese.displayName, "简体中文", "中文选项名固定")

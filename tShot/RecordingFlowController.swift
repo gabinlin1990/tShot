@@ -129,7 +129,7 @@ final class RecordingFlowController {
         if let panel { return panel }
         let control = RecordingControlPanel()
         control.onStart = { [weak self] in self?.startRecording() }
-        control.onStop = { [weak self] in self?.stopRecording() }
+        control.onStop = { [weak self] in self?.requestStopWithConfirmation() }
         control.onCancel = { [weak self] in
             if self?.recorder != nil {
                 self?.stopRecording()
@@ -323,8 +323,31 @@ final class RecordingFlowController {
         }
     }
 
-    /// 状态栏菜单「停止录制」：录制中调用，等价于点停止
+    /// 状态栏红色停止按钮 / 菜单「停止录制」：先弹确认（防误点），确认后才收尾
     func stopFromMenuBar() {
+        requestStopWithConfirmation()
+    }
+
+    /// 停止前确认框：安全默认是「继续录制」（回车 / Esc 都是继续），只有点「停止并保存」才真的停。
+    /// 录制中红框面板在 screenSaver+1 层级 → 确认框抬到 +2 保证盖得住。
+    private func requestStopWithConfirmation() {
+        guard recorder != nil, !isFinishing else { return }
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = RecordingStopConfirmation.title
+        alert.informativeText = RecordingStopConfirmation.message
+        alert.addButton(withTitle: RecordingStopConfirmation.keepTitle)
+        alert.addButton(withTitle: RecordingStopConfirmation.stopTitle)
+        if alert.buttons.count > RecordingStopConfirmation.stopButtonIndex {
+            alert.buttons[RecordingStopConfirmation.stopButtonIndex].hasDestructiveAction = true
+        }
+        alert.buttons[0].keyEquivalent = "\u{1b}"      // Esc = 继续录制（安全项）
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+        let response = alert.runModal()
+        guard response == .alertSecondButtonReturn else { return }   // 继续录制：什么都不做
         stopRecording()
     }
 
