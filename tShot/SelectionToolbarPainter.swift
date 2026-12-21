@@ -63,7 +63,13 @@ enum SelectionToolbarPainter {
             drawSymbol(symbolName, in: rect, color: enabled ? .white : NSColor(calibratedWhite: 1, alpha: 0.28))
         }
 
-        // 右侧最左：长截图按钮（图标 scroll）
+        // 右侧：OCR 文字识别按钮（图标 text.viewfinder）
+        let ocrBackground = NSBezierPath(roundedRect: layout.ocrRect, xRadius: 5, yRadius: 5)
+        NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+        ocrBackground.fill()
+        drawSymbol("text.viewfinder", in: layout.ocrRect, color: .white)
+
+        // 右侧：长截图按钮（图标 scroll）
         let longCaptureBackground = NSBezierPath(roundedRect: layout.longCaptureRect, xRadius: 5, yRadius: 5)
         NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
         longCaptureBackground.fill()
