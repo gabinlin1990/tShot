@@ -11,6 +11,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var captureItem: NSMenuItem!
     private var recordingItem: NSMenuItem!
     private var settingsController: SettingsWindowController?
+    // 录制中：状态栏红点 + 计时 + 顶部「■ 停止录制」菜单项
+    private var recordingStatusStopItem: NSMenuItem?
+    private var recordingStatusSeparator: NSMenuItem?
+    private var recordingStatusTimer: Timer?
+    private var recordingStartedAt: Date?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -53,6 +58,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         recordingHotKeyCenter.register()
         updateRecordingMenuShortcut()
+
+        // 录制开始 / 结束：状态栏切到「录制中」（红点 + 计时 + 停止菜单），页面上只留每 5 秒闪一下的红框
+        recordingFlow.onRecordingDidStart = { [weak self] startedAt in
+            self?.enterRecordingStatus(startedAt: startedAt)
+        }
+        recordingFlow.onRecordingDidEnd = { [weak self] in
+            self?.leaveRecordingStatus()
+        }
     }
 
     // MARK: - 设置 / 快捷键
@@ -121,6 +134,68 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func resetToolStyles() {
         ToolStyleStore.clearPersistence()
         captureFlow.resetToolStyles()
+    }
+
+    // MARK: - 录制中的状态栏（停止按钮 + 计时）
+
+    private func enterRecordingStatus(startedAt: Date) {
+        recordingStartedAt = startedAt
+        statusItem.length = NSStatusItem.variableLength
+        if let button = statusItem.button {
+            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "录制中")
+            button.image?.isTemplate = true
+            button.contentTintColor = .systemRed
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        }
+        if let menu = statusItem.menu {
+            let stopItem = NSMenuItem(title: "■ 停止录制", action: #selector(menuStopRecording), keyEquivalent: "")
+            stopItem.target = self
+            let separator = NSMenuItem.separator()
+            menu.insertItem(separator, at: 0)
+            menu.insertItem(stopItem, at: 0)
+            recordingStatusStopItem = stopItem
+            recordingStatusSeparator = separator
+        }
+        recordingStatusTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.updateRecordingStatusTitle()
+        }
+        recordingStatusTimer = timer
+        updateRecordingStatusTitle()
+    }
+
+    private func updateRecordingStatusTitle() {
+        guard let startedAt = recordingStartedAt else { return }
+        let elapsed = RecordingGeometry.formatElapsed(Date().timeIntervalSince(startedAt))
+        statusItem.button?.title = " " + elapsed
+        recordingStatusStopItem?.title = "■ 停止录制（\(elapsed)）"
+    }
+
+    private func leaveRecordingStatus() {
+        recordingStatusTimer?.invalidate()
+        recordingStatusTimer = nil
+        recordingStartedAt = nil
+        if let menu = statusItem.menu {
+            if let stop = recordingStatusStopItem, let index = menu.items.firstIndex(of: stop) {
+                menu.removeItem(at: index)
+            }
+            if let separator = recordingStatusSeparator, let index = menu.items.firstIndex(of: separator) {
+                menu.removeItem(at: index)
+            }
+        }
+        recordingStatusStopItem = nil
+        recordingStatusSeparator = nil
+        statusItem.length = NSStatusItem.squareLength
+        if let button = statusItem.button {
+            button.title = ""
+            button.contentTintColor = nil
+            button.image = NSImage(systemSymbolName: "camera", accessibilityDescription: "tShot")
+            button.image?.isTemplate = true
+        }
+    }
+
+    @objc private func menuStopRecording() {
+        recordingFlow.stopFromMenuBar()
     }
 
     // MARK: - 截图入口

@@ -17,6 +17,10 @@ final class RecordingFlowController {
     private var recordingURL: URL?
     private var isFinishing = false
 
+    /// 录制开始 / 结束（停止、出错、取消）时回调：AppDelegate 用来把停止按钮放到状态栏
+    var onRecordingDidStart: ((Date) -> Void)?
+    var onRecordingDidEnd: (() -> Void)?
+
     /// 是否正在选区 / 录制 / 收尾（供截图入口互斥）
     var isBusy: Bool {
         maskWindows.contains { $0.isVisible } || isPreparing || recorder != nil || panel != nil || framePanel != nil
@@ -143,11 +147,14 @@ final class RecordingFlowController {
         recorder = screenRecorder
         recordingURL = url
 
-        // 录制全程悬浮录屏区边框（点击穿透，不录进视频）+ 控制条切到录制态
+        // 页面上不留控制条：停止按钮交给状态栏；只留录屏区边框每 5 秒闪一下（点击穿透、不录进视频）
+        let beganAt = Date()
         let frame = framePanel ?? RecordingFramePanel()
-        frame.show(around: region.selection)
+        frame.startFlashing(around: region.selection)
         framePanel = frame
-        controlPanel().showRecording(startedAt: Date())
+        panel?.close()
+        panel = nil
+        onRecordingDidStart?(beganAt)
         recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) cursor=\(options.showsCursor)")
 
         Task { @MainActor in
@@ -161,6 +168,7 @@ final class RecordingFlowController {
                 self.panel = nil
                 self.framePanel?.close()
                 self.framePanel = nil
+                self.onRecordingDidEnd?()
                 self.showError(error)
             }
         }
@@ -174,6 +182,7 @@ final class RecordingFlowController {
         panel = nil
         framePanel?.close()
         framePanel = nil
+        onRecordingDidEnd?()
 
         Task { @MainActor in
             defer {
@@ -205,6 +214,7 @@ final class RecordingFlowController {
         if let screenRecorder = recorder {
             recorder = nil
             isFinishing = true
+            onRecordingDidEnd?()
             let url = recordingURL
             recordingURL = nil
             Task { @MainActor in
@@ -215,6 +225,11 @@ final class RecordingFlowController {
                 self.isFinishing = false
             }
         }
+    }
+
+    /// 状态栏菜单「停止录制」：录制中调用，等价于点停止
+    func stopFromMenuBar() {
+        stopRecording()
     }
 
     private func closeMaskWindows() {

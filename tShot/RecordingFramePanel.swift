@@ -1,11 +1,18 @@
 import Cocoa
 
-/// 录制中的选区边框：整个录制过程中悬浮在录屏区四周，让用户一直看得见正在录的范围。
+/// 录制中的选区边框：**不常驻**——开始录制时闪一下，之后每 5 秒闪一下（约 0.8 秒后自动隐去），
+/// 让用户知道正在录哪块区域，其余时间页面上什么都不留。
 /// - 点击穿透（ignoresMouseEvents），不挡下面的 App 操作
 /// - 自家 App 的窗口，ScreenCaptureKitStream 按 bundle 排除，不会录进视频里
 final class RecordingFramePanel {
+    /// 闪烁间隔（秒）与每次停留时长（秒）
+    static let flashInterval: TimeInterval = 5
+    static let flashDuration: TimeInterval = 0.8
+
     private let panel: NSPanel
     private let frameView: FrameView
+    private var flashTimer: Timer?
+    private var hideTimer: Timer?
 
     init() {
         frameView = FrameView(frame: .zero)
@@ -26,21 +33,40 @@ final class RecordingFramePanel {
         panel.isReleasedWhenClosed = false
     }
 
-    /// 贴着录屏区（全局屏幕坐标，Cocoa 左下原点）：边框线骑在选区边界上，向外多留 2pt
-    func show(around screenRect: CGRect) {
+    /// 开始闪烁：立刻闪一下，之后每 `flashInterval` 秒再闪一下（每次约 `flashDuration` 秒后隐去）
+    /// `screenRect` 是录屏区（全局屏幕坐标，Cocoa 左下原点）
+    func startFlashing(around screenRect: CGRect) {
+        stopTimers()
         let frame = screenRect.insetBy(dx: -2, dy: -2)
         guard frame.width >= 4, frame.height >= 4 else { return }
         panel.setFrame(frame, display: true)
         frameView.needsDisplay = true
-        panel.orderFrontRegardless()
+        showFlash()
+
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.flashInterval, repeats: true) { [weak self] _ in
+            self?.showFlash()
+        }
+        flashTimer = timer
     }
 
-    /// 选区挪了/缩放了：跟着更新边框位置（录制中一般不变，供以后复用）
-    func update(around screenRect: CGRect) {
-        show(around: screenRect)
+    /// 显示一次边框，`flashDuration` 后自动收掉
+    private func showFlash() {
+        panel.orderFrontRegardless()
+        hideTimer?.invalidate()
+        hideTimer = Timer.scheduledTimer(withTimeInterval: Self.flashDuration, repeats: false) { [weak self] _ in
+            self?.panel.orderOut(nil)
+        }
+    }
+
+    private func stopTimers() {
+        flashTimer?.invalidate()
+        flashTimer = nil
+        hideTimer?.invalidate()
+        hideTimer = nil
     }
 
     func close() {
+        stopTimers()
         panel.orderOut(nil)
         panel.close()
     }
