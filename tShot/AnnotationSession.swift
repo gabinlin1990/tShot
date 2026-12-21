@@ -4,6 +4,9 @@ import Foundation
 enum AnnotationTool: Equatable {
     case rectangle      // 方框
     case arrow          // 箭头
+    case brush          // 画笔
+    case text           // 文本框
+    case mosaic         // 马赛克（模糊）
 }
 
 /// 标注交互状态机（纯 Swift，不依赖 AppKit，单测覆盖）。

@@ -12,14 +12,23 @@ echo "==> 编译测试 (swiftc)"
 swiftc -O \
   tShot/SelectionGeometry.swift \
   tShot/CaptureGeometry.swift \
+  tShot/Annotation.swift \
   tShot/AnnotationGeometry.swift \
   tShot/AnnotationSession.swift \
   tShot/HistoryStack.swift \
   tShot/HotKeyConfig.swift \
+  tShot/TextBoxRenderer.swift \
+  tShot/Capabilities/OCR/OCRModels.swift \
+  tShot/Capabilities/OCR/OCRGeometry.swift \
+  tShot/Capabilities/OCR/OCRRecognizing.swift \
+  tShot/Capabilities/OCR/VisionOCRRecognizer.swift \
+  tShot/Capabilities/OCR/OCRService.swift \
   Tests/GeometryTests.swift \
   Tests/AnnotationSessionTests.swift \
   Tests/HistoryTests.swift \
   Tests/HotKeyConfigTests.swift \
+  Tests/AnnotationToolsTests.swift \
+  Tests/OCRTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 

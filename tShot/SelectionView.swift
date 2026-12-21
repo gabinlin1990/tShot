@@ -1,5 +1,7 @@
 import Cocoa
 
+private let tShotDefaultAnnotationColor = NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1)
+
 /// 铺满单块屏幕的选区视图。
 /// 它画的是一张"冻结的屏幕截图"（不是透明挖洞）：整屏都是我们自己的不透明内容，
 /// 所以鼠标/键盘事件永远只落在本视图上，碰不到下面的任何真实窗口。
@@ -19,7 +21,9 @@ class SelectionView: NSView {
     }
 
     private enum ToolbarItem {
-        case tool(AnnotationTool)       // 「方框」「箭头」开关
+        case tool(AnnotationTool)       // 方框/箭头/画笔/文本/马赛克 开关
+        case font                       // 文本字体（弹系统字体菜单）
+        case mosaicType                 // 模糊类型（弹菜单，目前只有马赛克）
         case color(Int)                 // 预设颜色圆点
         case customColor                // 打开/关闭色盘
         case undo                       // 撤销
@@ -33,7 +37,9 @@ class SelectionView: NSView {
         let toolRects: [CGRect]         // 第一行：顺序与 annotationTools 一致
         let colorRects: [CGRect]        // 第二行（属性区）：未点工具/未选中标注时为空
         let customColorRect: CGRect?
-        let sliderTrackRect: CGRect?    // 粗细滑块轨道
+        let fontButtonRect: CGRect?     // 文本工具：字体按钮
+        let typeButtonRect: CGRect?     // 马赛克工具：类型按钮
+        let sliderTrackRect: CGRect?    // 粗细/字号/格子大小 滑块轨道
         let sliderValueRect: CGRect?    // 滑块右侧数值文字
         let undoRect: CGRect            // 第一行右侧：撤销
         let redoRect: CGRect            // 第一行右侧：重做
@@ -51,7 +57,7 @@ class SelectionView: NSView {
     }
 
     // 标注工具的可选项
-    private let annotationTools: [AnnotationTool] = [.rectangle, .arrow]
+    private let annotationTools: [AnnotationTool] = [.rectangle, .arrow, .brush, .text, .mosaic]
     private let annotationColors: [NSColor] = [
         NSColor(srgbRed: 1.00, green: 0.23, blue: 0.19, alpha: 1),   // 红
         NSColor(srgbRed: 1.00, green: 0.80, blue: 0.00, alpha: 1),   // 黄
@@ -82,6 +88,7 @@ class SelectionView: NSView {
     static let maxLineWidth: CGFloat = 20
 
     private let screenshotImage: NSImage
+    private let screenshotCG: CGImage
 
     private var mode: DragMode = .none
 
@@ -107,13 +114,23 @@ class SelectionView: NSView {
     private var history = HistoryStack<HistoryState>()   // 撤销/重做（PS 式，每步一快照）
     private var changeStartState: HistoryState?          // 当前手势/操作开始前的状态（松开时提交）
 
-    /// 一种标注工具自己的属性（方框和箭头各自独立，不共用）
+    /// 一种标注工具自己的属性（各工具独立，不共用）。
+    /// lineWidth 的含义随工具：方框/箭头/画笔 = 线宽；文本 = 字号；马赛克 = 格子大小。
     private struct ToolStyle {
         var color: NSColor
         var lineWidth: CGFloat
     }
-    private var rectangleStyle = ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1), lineWidth: 4)
-    private var arrowStyle = ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1), lineWidth: 4)
+    private var toolStyles: [AnnotationTool: ToolStyle] = [
+        .rectangle: ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 4),
+        .arrow: ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 4),
+        .brush: ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 6),
+        .text: ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 24),
+        .mosaic: ToolStyle(color: .white, lineWidth: 12)
+    ]
+    /// 文本工具的字体家族（系统字体菜单里选；选中文本标注时跟随它的字体）
+    private var textFontFamily: String = NSFont.systemFont(ofSize: 24).familyName ?? "Helvetica Neue"
+    private let fontButtonWidth: CGFloat = 88
+    private let mosaicTypeButtonWidth: CGFloat = 64
     /// 上次使用的工具（属性区粘性展开但无工具无选中时，显示/编辑它那套属性）
     private var lastStyleTool: AnnotationTool = .rectangle
 
@@ -122,6 +139,10 @@ class SelectionView: NSView {
     private var pickerSaturation: CGFloat = 0.85
     private var pickerValue: CGFloat = 1
     private var wheelImage: NSImage?
+
+    // 文本框原位编辑（NSTextView 覆盖在选区上，支持中文输入法）
+    private var textEditor: NSTextView?
+    private var textEditorRect: CGRect = .null
 
     /// 回车确认：把选区（视图坐标）和标注交出去
     var onConfirm: ((CGRect, [Annotation]) -> Void)?
@@ -132,6 +153,7 @@ class SelectionView: NSView {
 
     init(frame frameRect: NSRect, screenshot: CGImage) {
         screenshotImage = NSImage(cgImage: screenshot, size: frameRect.size)
+        screenshotCG = screenshot
         super.init(frame: frameRect)
     }
 
@@ -233,13 +255,77 @@ class SelectionView: NSView {
             }
             annotation.color.setStroke()
             path.stroke()
+
+        case .brush(let points):
+            guard points.count >= 2 else { return }
+            let path = NSBezierPath()
+            path.lineWidth = width
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.move(to: points[0])
+            for point in points.dropFirst() {
+                path.line(to: point)
+            }
+            annotation.color.setStroke()
+            path.stroke()
+
+        case .text(let rect, let text, let family):
+            guard let context = NSGraphicsContext.current?.cgContext else { return }
+            // lineWidth 对文本 = 字号
+            TextBoxRenderer.draw(text: text, family: family, size: width, color: annotation.color, in: rect, context: context)
+
+        case .mosaic(let rect):
+            // lineWidth 对马赛克 = 格子大小
+            drawMosaicPreview(in: rect, blockSize: width)
         }
+    }
+
+    /// 屏幕预览马赛克：从冻结截图取对应区域 → 缩小取样 → 最近邻放大
+    private func drawMosaicPreview(in rect: CGRect, blockSize: CGFloat) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let viewSize = bounds.size
+        guard viewSize.width > 0, viewSize.height > 0,
+              rect.width >= 1, rect.height >= 1 else { return }
+        let sx = CGFloat(screenshotCG.width) / viewSize.width
+        let sy = CGFloat(screenshotCG.height) / viewSize.height
+        // 视图（左下原点）→ 截图（左上原点）像素区
+        let pixelRect = CGRect(
+            x: rect.minX * sx,
+            y: (viewSize.height - rect.maxY) * sy,
+            width: rect.width * sx,
+            height: rect.height * sy
+        ).integral
+        let imageBounds = CGRect(x: 0, y: 0, width: screenshotCG.width, height: screenshotCG.height)
+        let clipped = pixelRect.intersection(imageBounds)
+        guard !clipped.isNull, clipped.width >= 1, clipped.height >= 1,
+              let source = screenshotCG.cropping(to: clipped) else { return }
+
+        let blockPx = max(2, blockSize * sx)
+        let smallWidth = max(1, Int((clipped.width / blockPx).rounded(.up)))
+        let smallHeight = max(1, Int((clipped.height / blockPx).rounded(.up)))
+        guard let smallContext = CGContext(
+            data: nil,
+            width: smallWidth,
+            height: smallHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        smallContext.interpolationQuality = .medium
+        smallContext.draw(source, in: CGRect(x: 0, y: 0, width: smallWidth, height: smallHeight))
+        guard let small = smallContext.makeImage() else { return }
+
+        context.saveGState()
+        context.interpolationQuality = .none
+        context.draw(small, in: rect)
+        context.restoreGState()
     }
 
     /// 选中标注的编辑手柄：方框四角小方块 / 箭头两端的圆点（拖尖端 = 像钟针一样转指向）
     private func drawAnnotationHandles(for annotation: Annotation) {
         switch annotation.shape {
-        case .rectangle(let rect):
+        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
             let side: CGFloat = 7
             NSColor.white.setFill()
             NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
@@ -268,6 +354,9 @@ class SelectionView: NSView {
                 circle.lineWidth = 1.5
                 circle.stroke()
             }
+
+        case .brush:
+            break   // 画笔没有手柄，拖主体整体移动
         }
     }
 
@@ -286,18 +375,37 @@ class SelectionView: NSView {
 
     // MARK: - 工具栏布局 / 绘制
 
+    /// 各工具滑块的范围：方框/箭头/画笔 = 线宽，文本 = 字号，马赛克 = 格子大小
+    private func sliderRange(for kind: AnnotationTool) -> ClosedRange<CGFloat> {
+        switch kind {
+        case .text: return 8...72
+        case .mosaic: return 4...40
+        default: return Self.minLineWidth...Self.maxLineWidth
+        }
+    }
+
     private func toolbarLayout() -> ToolbarLayout? {
         guard SelectionGeometry.isValid(selection) else { return nil }
 
         let showAttrs = session.showsAttributes
+        let kind = styleKind()
+        let showsColors = kind != .mosaic
+        let showsFont = kind == .text
+        let showsType = kind == .mosaic
 
         let toolsWidth = CGFloat(annotationTools.count) * toolWidth
             + CGFloat(annotationTools.count - 1) * toolSpacing
         let rightWidth = historyButtonWidth * 2 + rightButtonsGap * 2
             + saveButtonWidth + rightButtonsGap + confirmButtonWidth
         let toolsRowWidth = toolsWidth + rightBlockLeftGap + rightWidth
-        let colorsWidth = CGFloat(annotationColors.count) * (colorDotSize + colorDotSpacing) - colorDotSpacing
-        let attrsWidth = colorsWidth + 6 + colorDotSize + 10 + sliderTrackWidth + 6 + sliderValueWidth
+
+        let colorsWidth = showsColors
+            ? CGFloat(annotationColors.count) * (colorDotSize + colorDotSpacing) - colorDotSpacing + 6 + colorDotSize
+            : 0
+        let fontBlockWidth = showsFont ? 6 + fontButtonWidth : 0
+        let typeBlockWidth = showsType ? mosaicTypeButtonWidth : 0
+        let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth
+            + 10 + sliderTrackWidth + 6 + sliderValueWidth
         let contentWidth = showAttrs ? max(attrsWidth, toolsRowWidth) : toolsRowWidth
         let totalWidth = toolbarPadding + contentWidth + toolbarPadding
 
@@ -318,7 +426,7 @@ class SelectionView: NSView {
 
         let frame = CGRect(x: x, y: y, width: totalWidth, height: height)
 
-        // 第一行（上）：工具按钮「方框 / 箭头」
+        // 第一行（上）：工具按钮（方框 / 箭头 / 画笔 / 文本 / 马赛克）
         let topMidY = frame.maxY - toolbarPaddingV - rowHeight / 2
         var toolRects: [CGRect] = []
         var cursorX = frame.minX + toolbarPadding
@@ -337,24 +445,36 @@ class SelectionView: NSView {
         let undoRect = CGRect(x: redoRect.minX - rightButtonsGap - historyButtonWidth,
                               y: topMidY - rowHeight / 2, width: historyButtonWidth, height: rowHeight)
 
-        // 第二行（下）：属性区 —— 颜色圆点 / 色盘按钮 / 粗细滑块（只在点工具或选中标注时出现）
+        // 第二行（下）：属性区 —— 颜色圆点 / 字体按钮（文本）/ 类型按钮（马赛克）/ 大小滑块
         var colorRects: [CGRect] = []
         var customColorRect: CGRect?
+        var fontButtonRect: CGRect?
+        var typeButtonRect: CGRect?
         var sliderTrackRect: CGRect?
         var sliderValueRect: CGRect?
         if showAttrs {
             let bottomMidY = frame.minY + toolbarPaddingV + rowHeight / 2
             var cx = frame.minX + toolbarPadding
-            for _ in annotationColors {
-                colorRects.append(CGRect(x: cx, y: bottomMidY - colorDotSize / 2, width: colorDotSize, height: colorDotSize))
-                cx += colorDotSize + colorDotSpacing
+            if showsColors {
+                for _ in annotationColors {
+                    colorRects.append(CGRect(x: cx, y: bottomMidY - colorDotSize / 2, width: colorDotSize, height: colorDotSize))
+                    cx += colorDotSize + colorDotSpacing
+                }
+                cx -= colorDotSpacing
+
+                cx += 6
+                customColorRect = CGRect(x: cx, y: bottomMidY - colorDotSize / 2, width: colorDotSize, height: colorDotSize)
+                cx += colorDotSize
             }
-            cx -= colorDotSpacing
-
-            cx += 6
-            customColorRect = CGRect(x: cx, y: bottomMidY - colorDotSize / 2, width: colorDotSize, height: colorDotSize)
-            cx += colorDotSize
-
+            if showsFont {
+                cx += 6
+                fontButtonRect = CGRect(x: cx, y: bottomMidY - 11, width: fontButtonWidth, height: 22)
+                cx += fontButtonWidth
+            }
+            if showsType {
+                typeButtonRect = CGRect(x: cx, y: bottomMidY - 11, width: mosaicTypeButtonWidth, height: 22)
+                cx += mosaicTypeButtonWidth
+            }
             cx += 10
             sliderTrackRect = CGRect(x: cx, y: bottomMidY - sliderTrackHeight / 2,
                                      width: sliderTrackWidth, height: sliderTrackHeight)
@@ -367,6 +487,8 @@ class SelectionView: NSView {
             toolRects: toolRects,
             colorRects: colorRects,
             customColorRect: customColorRect,
+            fontButtonRect: fontButtonRect,
+            typeButtonRect: typeButtonRect,
             sliderTrackRect: sliderTrackRect,
             sliderValueRect: sliderValueRect,
             undoRect: undoRect,
@@ -389,6 +511,12 @@ class SelectionView: NSView {
         }
         if let rect = layout.customColorRect, rect.contains(point) {
             return .customColor
+        }
+        if let rect = layout.fontButtonRect, rect.contains(point) {
+            return .font
+        }
+        if let rect = layout.typeButtonRect, rect.contains(point) {
+            return .mosaicType
         }
         return nil
     }
@@ -475,13 +603,39 @@ class SelectionView: NSView {
             drawCenteredText("+", in: rect, color: NSColor(calibratedWhite: 0, alpha: 0.65))
         }
 
-        // 粗细滑块（1–20 连续，可拖）
+        // 字体按钮（文本工具）：显示当前字体家族，点了弹系统字体菜单
+        if let rect = layout.fontButtonRect {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+            bg.fill()
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byTruncatingTail
+            let title = NSAttributedString(string: textFontFamily, attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: NSColor.white,
+                .paragraphStyle: paragraph
+            ])
+            title.draw(with: rect.insetBy(dx: 4, dy: max(0, (rect.height - title.size().height) / 2)),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+
+        // 类型按钮（马赛克工具）：目前只有「马赛克」，点了弹类型菜单
+        if let rect = layout.typeButtonRect {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+            bg.fill()
+            drawCenteredText("马赛克", in: rect, color: .white, size: 11)
+        }
+
+        // 大小滑块（线宽 1–20 / 字号 8–72 / 格子大小 4–40，可拖）
         if let track = layout.sliderTrackRect {
             let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
             NSColor(calibratedWhite: 1, alpha: 0.25).setFill()
             trackPath.fill()
 
-            let t = (style.lineWidth - Self.minLineWidth) / (Self.maxLineWidth - Self.minLineWidth)
+            let range = sliderRange(for: styleKind())
+            let t = (style.lineWidth - range.lowerBound) / (range.upperBound - range.lowerBound)
             let clampedT = min(max(t, 0), 1)
             let knobX = track.minX + track.width * clampedT
 
@@ -527,6 +681,33 @@ class SelectionView: NSView {
                 path.line(to: tip)
                 path.line(to: head.right)
             }
+        case .brush:
+            // 一笔波浪
+            path.move(to: CGPoint(x: center.x - 8, y: center.y - 3))
+            path.curve(to: CGPoint(x: center.x + 1, y: center.y + 1),
+                       controlPoint1: CGPoint(x: center.x - 4, y: center.y + 7),
+                       controlPoint2: CGPoint(x: center.x - 2, y: center.y - 6))
+            path.curve(to: CGPoint(x: center.x + 8, y: center.y + 3),
+                       controlPoint1: CGPoint(x: center.x + 4, y: center.y + 6),
+                       controlPoint2: CGPoint(x: center.x + 5, y: center.y + 4))
+        case .text:
+            // 字母 T
+            path.move(to: CGPoint(x: center.x - 6, y: center.y + 5.5))
+            path.line(to: CGPoint(x: center.x + 6, y: center.y + 5.5))
+            path.move(to: CGPoint(x: center.x, y: center.y + 5.5))
+            path.line(to: CGPoint(x: center.x, y: center.y - 6))
+        case .mosaic:
+            // 棋盘格小方块
+            let cells: [(CGFloat, CGFloat)] = [(0, 0), (2, 0), (1, 1), (0, 2), (2, 2)]
+            let cellSide: CGFloat = 4
+            let originX = center.x - 7
+            let originY = center.y - 7
+            for (ix, iy) in cells {
+                path.appendRect(CGRect(x: originX + ix * 5, y: originY + iy * 5, width: cellSide, height: cellSide))
+            }
+            color.setFill()
+            path.fill()
+            return
         }
         color.setStroke()
         path.stroke()
@@ -745,6 +926,9 @@ class SelectionView: NSView {
             switch annotations[index].shape {
             case .rectangle: return .rectangle
             case .arrow: return .arrow
+            case .brush: return .brush
+            case .text: return .text
+            case .mosaic: return .mosaic
             }
         }
         if let active = session.activeTool { return active }
@@ -752,15 +936,11 @@ class SelectionView: NSView {
     }
 
     private func style(for tool: AnnotationTool) -> ToolStyle {
-        tool == .rectangle ? rectangleStyle : arrowStyle
+        toolStyles[tool] ?? ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 4)
     }
 
     private func setStyle(_ style: ToolStyle, for tool: AnnotationTool) {
-        if tool == .rectangle {
-            rectangleStyle = style
-        } else {
-            arrowStyle = style
-        }
+        toolStyles[tool] = style
     }
 
     /// 工具栏属性区当前展示的样式
@@ -782,11 +962,12 @@ class SelectionView: NSView {
 
     /// 改线宽：同上（范围夹在 minLineWidth...maxLineWidth）
     private func applyLineWidth(_ width: CGFloat) {
-        let clamped = min(max(width, Self.minLineWidth), Self.maxLineWidth)
+        let kind = styleKind()
+        let range = sliderRange(for: kind)
+        let clamped = min(max(width, range.lowerBound), range.upperBound)
         if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             annotations[index].lineWidth = clamped
         }
-        let kind = styleKind()
         var style = style(for: kind)
         style.lineWidth = clamped
         setStyle(style, for: kind)
@@ -808,6 +989,11 @@ class SelectionView: NSView {
         switch annotation.shape {
         case .rectangle: kind = .rectangle
         case .arrow: kind = .arrow
+        case .brush: kind = .brush
+        case .text(_, _, let family):
+            kind = .text
+            textFontFamily = family
+        case .mosaic: kind = .mosaic
         }
         lastStyleTool = kind
         setStyle(ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth), for: kind)
@@ -855,8 +1041,9 @@ class SelectionView: NSView {
 
     private func setLineWidth(from point: CGPoint, track: CGRect) {
         guard track.width > 0 else { return }
+        let range = sliderRange(for: styleKind())
         let t = min(max((point.x - track.minX) / track.width, 0), 1)
-        let raw = Self.minLineWidth + t * (Self.maxLineWidth - Self.minLineWidth)
+        let raw = range.lowerBound + t * (range.upperBound - range.lowerBound)
         // 按 0.5 取整，免得数值出现一长串小数
         applyLineWidth((raw * 2).rounded() / 2)
     }
@@ -880,6 +1067,14 @@ class SelectionView: NSView {
             applyColor(annotationColors[index])
             session.didPickPreset()
             commitChange(from: before)
+        case .font:
+            if let rect = toolbarLayout()?.fontButtonRect {
+                showFontMenu(from: rect)
+            }
+        case .mosaicType:
+            if let rect = toolbarLayout()?.typeButtonRect {
+                showMosaicTypeMenu(from: rect)
+            }
         case .customColor:
             if session.isPickerOpen {
                 session.setPickerOpen(false)
@@ -902,6 +1097,12 @@ class SelectionView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
+
+        // 文本框正在编辑：点到外面 = 收下文字结束编辑，这一下先不干别的
+        if textEditor != nil {
+            endTextEditing(commit: true)
+            return
+        }
 
         // ⓪ 色盘优先
         if session.isPickerOpen, let picker = pickerLayout() {
@@ -945,8 +1146,7 @@ class SelectionView: NSView {
             }
         }
 
-        // ② 标注编辑：先看选中标注的手柄 → 再看任意标注主体（选中/拖动）
-        //    工具是否激活都能编辑已有标注
+        // ② 选中标注的手柄：不论工具是否激活，抓住手柄就能拉伸/改大小（画的优先级让给手柄）
         if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             if let handle = annotationHandle(at: point, for: annotations[index]) {
                 changeStartState = currentHistoryState()
@@ -955,25 +1155,24 @@ class SelectionView: NSView {
                 return
             }
         }
-        for index in annotations.indices.reversed() {
-            if annotationBodyHit(at: point, annotation: annotations[index]) {
-                selectAnnotation(index)
-                changeStartState = currentHistoryState()
-                mode = .movingAnnotation
-                annotationDragBase = annotations[index]
-                annotationDragStart = point
-                return
-            }
-        }
 
-        // ③ 选着工具时：在选区内（空白处）按下 → 按当前工具效果画新标注（换个位置再画一个）
+        // ③ 选着工具时：在选区内按下 → 按当前工具效果画新标注（可以压着旧标注画，比如在马赛克上写文本）
+        //    —— 工具激活期间"拖动 = 画"，想移动/点选旧标注先再点一次工具按钮取消它
         if let tool = session.activeTool, !selection.isNull, selection.contains(point) {
             lastStyleTool = tool
             mode = .drawingAnnotation
             anchor = point
-            let shape: Annotation.Shape = (tool == .rectangle)
-                ? .rectangle(CGRect(origin: point, size: .zero))
-                : .arrow(from: point, to: point)
+            let shape: Annotation.Shape
+            switch tool {
+            case .rectangle:
+                shape = .rectangle(CGRect(origin: point, size: .zero))
+            case .arrow:
+                shape = .arrow(from: point, to: point)
+            case .brush:
+                shape = .brush(points: [point])
+            case .text, .mosaic:
+                shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框，松手时转文本编辑/马赛克
+            }
             let style = style(for: tool)
             draftAnnotation = Annotation(
                 shape: shape,
@@ -981,6 +1180,20 @@ class SelectionView: NSView {
                 lineWidth: style.lineWidth
             )
             return
+        }
+
+        // ③.5 没选工具：点中已有标注主体 → 选中并拖动它
+        if session.activeTool == nil {
+            for index in annotations.indices.reversed() {
+                if annotationBodyHit(at: point, annotation: annotations[index]) {
+                    selectAnnotation(index)
+                    changeStartState = currentHistoryState()
+                    mode = .movingAnnotation
+                    annotationDragBase = annotations[index]
+                    annotationDragStart = point
+                    return
+                }
+            }
         }
 
         // ④ 点到空白：取消选中标注
@@ -1115,16 +1328,40 @@ class SelectionView: NSView {
             draft.shape = .rectangle(SelectionGeometry.rect(from: anchor, to: inner))
         case .arrow:
             draft.shape = .arrow(from: anchor, to: inner)
+        case .brush(let points):
+            var updated = points
+            if let last = updated.last, hypot(inner.x - last.x, inner.y - last.y) >= 1.5 {
+                updated.append(inner)
+            }
+            draft.shape = .brush(points: updated)
+        case .text, .mosaic:
+            break
         }
         draftAnnotation = draft
     }
 
     /// 松手：够大才落成正式标注，并让它保持选中（焦点留在刚画的标注上）
     private func finishDraft() {
-        defer { draftAnnotation = nil }
-        guard let draft = draftAnnotation, isAnnotationUsable(draft) else { return }
+        guard let draft = draftAnnotation else { return }
+        draftAnnotation = nil
+
+        // 文本工具：拖出的框 → 原地进入文字编辑（写完才落成标注）
+        if session.activeTool == .text, case .rectangle(let rect) = draft.shape {
+            if rect.width >= 20, rect.height >= 14 {
+                beginTextEditing(in: rect)
+            }
+            return
+        }
+
+        // 马赛克工具：拖动时是矩形预览，落成马赛克区域
+        var finalDraft = draft
+        if session.activeTool == .mosaic, case .rectangle(let rect) = draft.shape {
+            finalDraft.shape = .mosaic(rect: rect)
+        }
+
+        guard isAnnotationUsable(finalDraft) else { return }
         let before = currentHistoryState()
-        annotations.append(draft)
+        annotations.append(finalDraft)
         session.didAddAnnotation(at: annotations.count - 1)
         syncStyleFromSelectedAnnotation()
         commitChange(from: before)
@@ -1136,24 +1373,39 @@ class SelectionView: NSView {
             return rect.width >= 3 && rect.height >= 3
         case .arrow(let tail, let tip):
             return hypot(tip.x - tail.x, tip.y - tail.y) >= 5
+        case .brush(let points):
+            guard points.count >= 2 else { return false }
+            var length: CGFloat = 0
+            for index in 0..<(points.count - 1) {
+                length += hypot(points[index + 1].x - points[index].x, points[index + 1].y - points[index].y)
+            }
+            return length >= 3
+        case .text(let rect, let text, _):
+            return rect.width >= 8 && rect.height >= 8 && !text.isEmpty
+        case .mosaic(let rect):
+            return rect.width >= 3 && rect.height >= 3
         }
     }
 
     private func annotationHandle(at point: CGPoint, for annotation: Annotation) -> AnnotationHandle? {
         switch annotation.shape {
-        case .rectangle(let rect):
+        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
             return AnnotationGeometry.rectHandle(at: point, in: rect)
         case .arrow(let tail, let tip):
             return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
+        case .brush:
+            return nil
         }
     }
 
     private func annotationBodyHit(at point: CGPoint, annotation: Annotation) -> Bool {
         switch annotation.shape {
-        case .rectangle(let rect):
+        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
             return AnnotationGeometry.hitTestRect(at: point, in: rect)
         case .arrow(let tail, let tip):
             return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
+        case .brush(let points):
+            return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
         }
     }
 
@@ -1169,11 +1421,23 @@ class SelectionView: NSView {
             let grabOffset = CGPoint(x: annotationDragStart.x - rect.minX, y: annotationDragStart.y - rect.minY)
             let moved = SelectionGeometry.moved(rect: rect, to: point, grabOffset: grabOffset, bounds: selection)
             annotations[index].shape = .rectangle(moved)
+        case .text(let rect, let text, let family):
+            let grabOffset = CGPoint(x: annotationDragStart.x - rect.minX, y: annotationDragStart.y - rect.minY)
+            let moved = SelectionGeometry.moved(rect: rect, to: point, grabOffset: grabOffset, bounds: selection)
+            annotations[index].shape = .text(rect: moved, text: text, fontFamily: family)
+        case .mosaic(let rect):
+            let grabOffset = CGPoint(x: annotationDragStart.x - rect.minX, y: annotationDragStart.y - rect.minY)
+            let moved = SelectionGeometry.moved(rect: rect, to: point, grabOffset: grabOffset, bounds: selection)
+            annotations[index].shape = .mosaic(rect: moved)
         case .arrow(let tail, let tip):
             let moved = AnnotationGeometry.movedArrow(tail: tail, tip: tip,
                                                        delta: CGSize(width: dx, height: dy),
                                                        within: selection)
             annotations[index].shape = .arrow(from: moved.tail, to: moved.tip)
+        case .brush(let points):
+            annotations[index].shape = .brush(points: AnnotationGeometry.movedPoints(
+                points, delta: CGSize(width: dx, height: dy), within: selection
+            ))
         }
     }
 
@@ -1186,6 +1450,11 @@ class SelectionView: NSView {
         switch (base.shape, handle) {
         case (.rectangle(let rect), _):
             annotations[index].shape = .rectangle(AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
+        case (.text(let rect, let text, let family), _):
+            annotations[index].shape = .text(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p),
+                                             text: text, fontFamily: family)
+        case (.mosaic(let rect), _):
+            annotations[index].shape = .mosaic(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
         case (.arrow(_, let tip), .arrowTail):
             annotations[index].shape = .arrow(from: p, to: tip)
         case (.arrow(let tail, _), .arrowTip):
@@ -1233,11 +1502,25 @@ class SelectionView: NSView {
                                                     to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
                                                     grabOffset: .zero, bounds: selection)
                 annotations[index].shape = .rectangle(moved)
+            case .text(let rect, let text, let family):
+                let moved = SelectionGeometry.moved(rect: rect,
+                                                    to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                    grabOffset: .zero, bounds: selection)
+                annotations[index].shape = .text(rect: moved, text: text, fontFamily: family)
+            case .mosaic(let rect):
+                let moved = SelectionGeometry.moved(rect: rect,
+                                                    to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                    grabOffset: .zero, bounds: selection)
+                annotations[index].shape = .mosaic(rect: moved)
             case .arrow(let tail, let tip):
                 let moved = AnnotationGeometry.movedArrow(tail: tail, tip: tip,
                                                           delta: CGSize(width: dx, height: dy),
                                                           within: selection)
                 annotations[index].shape = .arrow(from: moved.tail, to: moved.tip)
+            case .brush(let points):
+                annotations[index].shape = .brush(points: AnnotationGeometry.movedPoints(
+                    points, delta: CGSize(width: dx, height: dy), within: selection
+                ))
             }
             commitChange(from: before)
             needsDisplay = true
@@ -1263,6 +1546,111 @@ class SelectionView: NSView {
         onSave?(selection, annotations)
     }
 
+    // MARK: - 字体 / 马赛克类型 / 文本编辑
+
+    /// 弹系统字体家族菜单：选中后改文本标注（或文本工具）的字体
+    private func showFontMenu(from rect: CGRect) {
+        session.didPickPreset()
+        let menu = NSMenu()
+        let current = textFontFamily
+        for family in NSFontManager.shared.availableFontFamilies.sorted() {
+            let item = NSMenuItem(title: family, action: #selector(selectFontFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = family
+            item.state = (family == current) ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.minY - 4), in: self)
+    }
+
+    @objc private func selectFontFromMenu(_ sender: NSMenuItem) {
+        guard let family = sender.representedObject as? String else { return }
+        applyFontFamily(family)
+    }
+
+    /// 换字体：选中文本标注时改它；同时成为文本工具的当前字体
+    private func applyFontFamily(_ family: String) {
+        let before = currentHistoryState()
+        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index),
+           case .text(let rect, let text, _) = annotations[index].shape {
+            annotations[index].shape = .text(rect: rect, text: text, fontFamily: family)
+        }
+        textFontFamily = family
+        commitChange(from: before)
+        needsDisplay = true
+    }
+
+    /// 模糊类型菜单：目前只有「马赛克」（勾选态）
+    private func showMosaicTypeMenu(from rect: CGRect) {
+        session.didPickPreset()
+        let menu = NSMenu()
+        let item = NSMenuItem(title: "马赛克", action: #selector(selectMosaicTypeFromMenu(_:)), keyEquivalent: "")
+        item.target = self
+        item.state = .on
+        menu.addItem(item)
+        menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.minY - 4), in: self)
+    }
+
+    @objc private func selectMosaicTypeFromMenu(_ sender: NSMenuItem) {
+        needsDisplay = true
+    }
+
+    /// 在 rect 处放一个覆盖式文字编辑框开始编辑（NSTextView，支持中文输入法）
+    private func beginTextEditing(in rect: CGRect) {
+        endTextEditing(commit: false)
+        let textStyle = style(for: .text)
+        let editor = TextEditorView(frame: rect)
+        editor.owner = self
+        editor.isRichText = false
+        editor.importsGraphics = false
+        editor.allowsUndo = true
+        editor.isVerticallyResizable = false
+        editor.isHorizontallyResizable = false
+        editor.textContainerInset = NSSize(width: 2, height: 2)
+        editor.textContainer?.lineFragmentPadding = 2
+        editor.textContainer?.widthTracksTextView = true
+        editor.font = TextBoxRenderer.font(family: textFontFamily, size: textStyle.lineWidth)
+        editor.textColor = textStyle.color
+        editor.insertionPointColor = textStyle.color
+        editor.drawsBackground = true
+        editor.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.88)
+        editor.string = ""
+        addSubview(editor)
+        textEditor = editor
+        textEditorRect = rect
+        window?.makeFirstResponder(editor)
+    }
+
+    /// 结束文字编辑：commit=true 时非空文字落成文本标注（记历史），空文本丢弃
+    private func endTextEditing(commit: Bool) {
+        guard let editor = textEditor else { return }
+        let rect = textEditorRect
+        let text = editor.string
+        editor.removeFromSuperview()
+        textEditor = nil
+        textEditorRect = .null
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+
+        guard commit, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let textStyle = style(for: .text)
+        let before = currentHistoryState()
+        let annotation = Annotation(
+            shape: .text(rect: rect, text: text, fontFamily: textFontFamily),
+            color: textStyle.color,
+            lineWidth: textStyle.lineWidth
+        )
+        annotations.append(annotation)
+        session.didAddAnnotation(at: annotations.count - 1)
+        syncStyleFromSelectedAnnotation()
+        commitChange(from: before)
+    }
+
+    /// 文字编辑框按 Esc：收下文字结束编辑（不是取消整个截图）
+    fileprivate func finishTextEditingFromEditor() {
+        endTextEditing(commit: true)
+    }
+
     // MARK: - 几何辅助
 
     private func clamped(_ point: CGPoint) -> CGPoint {
@@ -1278,5 +1666,18 @@ class SelectionView: NSView {
             x: min(max(point.x, selection.minX), selection.maxX),
             y: min(max(point.y, selection.minY), selection.maxY)
         )
+    }
+}
+
+/// 覆盖在选区上的文字编辑框：Esc = 结束编辑并保留文字
+private final class TextEditorView: NSTextView {
+    weak var owner: SelectionView?
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 {          // Esc
+            owner?.finishTextEditingFromEditor()
+            return
+        }
+        super.keyDown(with: event)
     }
 }

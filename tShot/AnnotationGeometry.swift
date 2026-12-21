@@ -141,6 +141,32 @@ enum AnnotationGeometry {
         return distanceToSegment(point, from: tail, to: tip) <= threshold
     }
 
+    /// 点在画笔笔迹上（沿折线逐段求距离 + 线宽/2 + 容差）
+    static func hitTestBrush(at point: CGPoint, points: [CGPoint], lineWidth: CGFloat, tolerance: CGFloat = 5) -> Bool {
+        guard let first = points.first else { return false }
+        let threshold = max(lineWidth / 2 + tolerance, tolerance + 3)
+        if points.count == 1 {
+            return hypot(point.x - first.x, point.y - first.y) <= threshold
+        }
+        for index in 0..<(points.count - 1) {
+            if distanceToSegment(point, from: points[index], to: points[index + 1]) <= threshold {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 画笔整体平移：所有点一起移，并夹在 bounds 内
+    static func movedPoints(_ points: [CGPoint], delta: CGSize, within bounds: CGRect) -> [CGPoint] {
+        guard let minX = points.map({ $0.x }).min(),
+              let maxX = points.map({ $0.x }).max(),
+              let minY = points.map({ $0.y }).min(),
+              let maxY = points.map({ $0.y }).max() else { return points }
+        let dx = min(max(delta.width, bounds.minX - minX), bounds.maxX - maxX)
+        let dy = min(max(delta.height, bounds.minY - minY), bounds.maxY - maxY)
+        return points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+    }
+
     /// 箭头整体平移，两端夹在 bounds 内
     static func movedArrow(tail: CGPoint, tip: CGPoint, delta: CGSize, within bounds: CGRect) -> (tail: CGPoint, tip: CGPoint) {
         let minDx = bounds.minX - min(tail.x, tip.x)
