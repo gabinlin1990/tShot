@@ -1,0 +1,105 @@
+# tShot
+
+纯原生、超轻量的 macOS 截图工具：Swift + AppKit + ScreenCaptureKit，无第三方依赖。
+
+## 功能
+
+- **⌥⌘A 全局热键**（或点菜单栏相机图标 →「截图」）唤起
+- 全屏遮罩：先把屏幕「冻结」成一张截图再铺满显示，鼠标/键盘完全锁在遮罩里
+- 拖拽框选；**选区可整体拖动**（内部按住拖）、**八向手柄拉伸**（四角+四边中点）、**选区外按下重新框选**
+- **回车**确认 → 选区截图直接进入剪贴板（PNG + TIFF）；**ESC / 右键**取消
+- 多屏支持（每块屏各一个遮罩窗口）
+- 像素精确：按「图像像素 ÷ 屏幕点」实际比例换算，兼容 1x / 2x 屏和缩放模式
+
+## 环境要求
+
+- macOS 14+
+- Xcode（当前开发环境：macOS 27.3 / Xcode 27.3 / Swift 6.4）
+- 打开 `tShot.xcodeproj` → ⌘R 运行（临时建议装完整 Xcode 以便断点调试；编译可用 Command Line Tools 配合 xcodebuild）
+
+## 首次运行：屏幕录制权限
+
+macOS 的 TCC 要求用户手动授权，只需一次：
+
+1. 运行后按 **⌥⌘A** 或点菜单栏图标 →「截图」
+2. 弹出「需要“屏幕录制”权限」→ 点「打开系统设置」
+3. **系统设置 → 隐私与安全性 → 屏幕录制** → 勾选 **tShot**
+   - 列表里没有的话，点 `+` 手动选 `tShot.app`：Xcode 调试版在
+     `~/Library/Developer/Xcode/DerivedData/tShot-*/Build/Products/Debug/tShot.app`
+4. 授权后系统可能要求「退出并重新打开」→ 在 Xcode 里停止（⌘.）再 ⌘R
+
+> 调试版使用自动签名（ad-hoc），每次重新构建后系统有时会要求重新授权，属正常。
+> 想固定签名身份可以建一个自签名证书（钥匙串访问 → 证书助理），以后就不反复弹了。
+
+## 使用
+
+| 操作 | 效果 |
+|---|---|
+| **⌥⌘A** / 菜单栏图标 → 截图 | 唤起遮罩（屏幕冻结） |
+| 在遮罩上拖拽 | 框出选区 |
+| 选区**内部**按住拖 | 移动选区（尺寸不变，不许移出屏幕） |
+| 拖**八个手柄**（四角 + 四边中点） | 拉伸选区；拖过对边会自动翻转 |
+| 在选区**外**按下拖 | 重新框选 |
+| **回车** | 把选区截图写入剪贴板 → 到微信/备忘录/预览里 ⌘V 直接粘贴 |
+| **ESC** / 右键 | 取消并退出遮罩 |
+
+换热键：改 `HotKeyCenter.swift` 里的 `keyCode` 和 `modifiers` 两行即可（Carbon 键码，如 `kVK_ANSI_X` + `controlKey | shiftKey`）。
+
+## 代码结构
+
+```
+tShot/
+├── main.swift                # NSApplication 入口（.accessory：无 Dock 图标）
+├── AppDelegate.swift         # 状态栏菜单、热键接线、截图流程调度
+├── HotKeyCenter.swift        # Carbon RegisterEventHotKey 全局热键（不需要辅助功能权限）
+├── MaskWindow.swift          # 无边框、不透明、level = .screenSaver 的遮罩窗口
+├── SelectionView.swift       # 选区视图：绘制冻结画面 + 压暗 + 边框/手柄/尺寸；鼠标键盘交互
+├── ScreenCapturer.swift      # ScreenCaptureKit：抓整屏 / 按选区裁剪
+├── SelectionGeometry.swift   # 选区纯几何：建框、命中、移动、拉伸、有效性（可单测）
+├── CaptureGeometry.swift     # 屏幕坐标 → 像素矩形换算（可单测）
+├── ScreenPermission.swift    # 屏幕录制权限检查 / 申请 / 打开系统设置
+└── NSScreen+Display.swift    # NSScreen → CGDirectDisplayID
+Tests/
+├── GeometryTests.swift       # 几何纯函数断言
+└── main.swift                # 测试入口
+scripts/test.sh               # 一键跑单测（swiftc 编译 + 运行）
+```
+
+## 截图流程
+
+```
+⌥⌘A / 菜单「截图」
+  → 权限检查（无权限则引导去系统设置）
+  → ScreenCapturer.captureFullScreen：逐屏抓一张冻结截图（此时还没弹遮罩）
+  → 激活 App，presentMask：每块屏建一个 MaskWindow，contentView = SelectionView(截图)
+  → 用户拖选 / 移动 / 拉伸 → 回车
+  → 视图坐标 → 窗口坐标 → 全局屏幕坐标（convert → convertToScreen）
+  → ScreenCapturer.crop：CaptureGeometry.pixelRect 把屏幕坐标换算成像素矩形，从冻结图裁出
+  → 写剪贴板（NSPasteboard：PNG + TIFF）
+```
+
+## 设计要点（踩过的坑）
+
+- **为什么「先截图、后遮罩」**：遮罩窗口是不透明的，里面画的是一张冻结截图。底下没有任何真实窗口，鼠标点哪儿都只会落到自己的 SelectionView 上，物理上不可能点到下层 App；同时也避免了「隐藏遮罩→等 90ms→再抓屏」这种把遮罩拍进去/时机不稳的问题。
+- **遮罩为什么能盖住菜单栏和 Dock**：`NSWindow.level = .screenSaver`（1000），高于菜单栏(24)、Dock(20)；`collectionBehavior` 加上 `.canJoinAllSpaces / .fullScreenAuxiliary`。
+- **无边框窗口怎么收键盘**：`canBecomeKey` 重写为 `true`；视图 `acceptsFirstResponder` + `acceptsFirstMouse`；`makeFirstResponder(view)`。否则 ESC/回车收不到，第一下点击也会被吞。
+- **为什么还要 `NSApp.activate(ignoringOtherApps: true)`**：macOS 14+ 新的 `NSApp.activate()` 在热键唤起这种后台时机**不生效**（实测 `isActive` 仍为 false），键盘事件还会发给原来的 App；旧 API 实测有效。只在前台才激活，避免对系统玻璃窗口（`_NSGlassEffectWindow`）调 makeKeyWindow 刷警告。
+- **两套坐标系**：选区是 Cocoa 屏幕坐标（主屏左下为原点、单位点）；`CGImage.cropping` 是左上原点、像素。`CaptureGeometry` 负责翻转 Y 并乘「图像像素 ÷ 屏幕点」的比例。
+- **偶奇填充**：`NSBezierPath` 偶奇规则（大矩形 + 选区小矩形）＝选区外压暗、选区保持原亮度，不需要透明洞。
+
+## 测试
+
+```bash
+bash scripts/test.sh
+```
+
+- 用 `swiftc` 把 `SelectionGeometry.swift`、`CaptureGeometry.swift` 和 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。
+- 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算。
+- 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
+
+改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。
+
+## 已知限制 / 待办
+
+- 未支持：跨屏选区、标注（箭头/马赛克/文字）、自动保存文件、窗口吸附高亮、缩略预览浮窗、光标形状提示、开机自启
+- 调试构建（ad-hoc 签名）重新编译后 TCC 可能要求重新授权

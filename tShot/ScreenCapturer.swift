@@ -61,41 +61,16 @@ enum ScreenCapturer {
 
     /// 把整屏截图按选区（全局屏幕坐标）裁出来，返回像素尺寸的图
     static func crop(_ image: CGImage, screen: NSScreen, globalRect: CGRect) throws -> CGImage {
-        let crop = try pixelRect(
+        guard let crop = CaptureGeometry.pixelRect(
             for: globalRect,
-            screen: screen,
+            screenFrame: screen.frame,
             imageSize: CGSize(width: image.width, height: image.height)
-        )
+        ) else {
+            throw CaptureError.cropFailed
+        }
         guard let cropped = image.cropping(to: crop) else {
             throw CaptureError.cropFailed
         }
         return cropped
-    }
-
-    /// Cocoa 屏幕坐标（左下原点）→ 整屏图片里的像素矩形（左上原点，CGImage.cropping 用）
-    private static func pixelRect(for globalRect: CGRect, screen: NSScreen, imageSize: CGSize) throws -> CGRect {
-        let frame = screen.frame
-        guard frame.width > 0, frame.height > 0 else { throw CaptureError.cropFailed }
-
-        // 屏幕内坐标：x 从屏左边算，y 从屏顶边算
-        let localX = globalRect.minX - frame.minX
-        let localTop = frame.maxY - globalRect.maxY
-
-        // 用"图像像素 ÷ 屏幕点"的实际比例（兼容 1x / 2x / 缩放模式）
-        let factorX = imageSize.width / frame.width
-        let factorY = imageSize.height / frame.height
-
-        let proposed = CGRect(
-            x: localX * factorX,
-            y: localTop * factorY,
-            width: globalRect.width * factorX,
-            height: globalRect.height * factorY
-        ).integral
-
-        let clamped = proposed.intersection(CGRect(origin: .zero, size: imageSize))
-        guard !clamped.isNull, clamped.width >= 1, clamped.height >= 1 else {
-            throw CaptureError.cropFailed
-        }
-        return clamped
     }
 }

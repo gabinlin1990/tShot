@@ -1,0 +1,112 @@
+import CoreGraphics
+
+/// 选区的纯几何计算：建框、命中判定、移动、拉伸。
+/// 不依赖 AppKit 事件和视图，方便在命令行里单测（`scripts/test.sh`）。
+enum SelectionGeometry {
+    /// 选区最小边长（点）——小于这个尺寸视为误触
+    static let minSide: CGFloat = 4
+    /// 手柄命中半径（点）
+    static let handleHitRadius: CGFloat = 8
+
+    /// 八个手柄：四角 + 四边中点（坐标系 y 向上）
+    enum Handle: Equatable {
+        case bottomLeft, bottom, bottomRight, right, topRight, top, topLeft, left
+    }
+
+    /// 鼠标按下时的命中结果
+    enum Hit: Equatable {
+        case handle(Handle)     // 按在手柄上 → 拉伸
+        case inside             // 按在选区内部 → 整体移动
+        case outside            // 按在选区外 → 重新拉选区
+    }
+
+    /// 两点 → 矩形（往哪个方向拖都对）
+    static func rect(from a: CGPoint, to b: CGPoint) -> CGRect {
+        CGRect(
+            x: min(a.x, b.x),
+            y: min(a.y, b.y),
+            width: abs(a.x - b.x),
+            height: abs(a.y - b.y)
+        )
+    }
+
+    /// 判定一个点在选区的手柄上 / 内部 / 外部。
+    /// 手柄优先，四角优先于四边；带 `handleHitRadius` 的容差。
+    static func hitTest(_ point: CGPoint, in rect: CGRect?) -> Hit {
+        guard let r = rect, !r.isNull else { return .outside }
+        let tolerance = handleHitRadius
+
+        let corners: [(Handle, CGPoint)] = [
+            (.bottomLeft, CGPoint(x: r.minX, y: r.minY)),
+            (.bottomRight, CGPoint(x: r.maxX, y: r.minY)),
+            (.topLeft, CGPoint(x: r.minX, y: r.maxY)),
+            (.topRight, CGPoint(x: r.maxX, y: r.maxY))
+        ]
+        for (handle, p) in corners
+        where abs(point.x - p.x) <= tolerance && abs(point.y - p.y) <= tolerance {
+            return .handle(handle)
+        }
+
+        if abs(point.y - r.minY) <= tolerance && point.x > r.minX && point.x < r.maxX { return .handle(.bottom) }
+        if abs(point.y - r.maxY) <= tolerance && point.x > r.minX && point.x < r.maxX { return .handle(.top) }
+        if abs(point.x - r.minX) <= tolerance && point.y > r.minY && point.y < r.maxY { return .handle(.left) }
+        if abs(point.x - r.maxX) <= tolerance && point.y > r.minY && point.y < r.maxY { return .handle(.right) }
+
+        return r.contains(point) ? .inside : .outside
+    }
+
+    /// 移动：选区原点跟着鼠标走，尺寸不变，夹在 bounds 内（不许移出屏幕）
+    static func moved(rect: CGRect, to point: CGPoint, grabOffset: CGPoint, bounds: CGRect) -> CGRect {
+        var x = point.x - grabOffset.x
+        var y = point.y - grabOffset.y
+        x = min(max(x, bounds.minX), bounds.maxX - rect.width)
+        y = min(max(y, bounds.minY), bounds.maxY - rect.height)
+        return CGRect(x: x, y: y, width: rect.width, height: rect.height)
+    }
+
+    /// 拉伸：基于按下那一刻的 base 矩形，只改手柄对应的边；
+    /// 拖过对边用 min/abs 归一化（自动翻转，不会出现负宽高）。
+    static func resized(base: CGRect, handle: Handle, to point: CGPoint) -> CGRect {
+        var minX = base.minX
+        var maxX = base.maxX
+        var minY = base.minY
+        var maxY = base.maxY
+
+        switch handle {
+        case .bottomLeft:  minX = point.x; minY = point.y
+        case .bottom:      minY = point.y
+        case .bottomRight: maxX = point.x; minY = point.y
+        case .right:       maxX = point.x
+        case .topRight:    maxX = point.x; maxY = point.y
+        case .top:         maxY = point.y
+        case .topLeft:     minX = point.x; maxY = point.y
+        case .left:        minX = point.x
+        }
+
+        return CGRect(
+            x: min(minX, maxX),
+            y: min(minY, maxY),
+            width: abs(maxX - minX),
+            height: abs(maxY - minY)
+        )
+    }
+
+    /// 选区是否有效（非空且宽高都 >= minSide）
+    static func isValid(_ rect: CGRect) -> Bool {
+        !rect.isNull && rect.width >= minSide && rect.height >= minSide
+    }
+
+    /// 选区八个手柄的中心点（顺序：四角 + 四边中点）
+    static func handlePoints(for rect: CGRect) -> [CGPoint] {
+        [
+            CGPoint(x: rect.minX, y: rect.minY),   // 左下
+            CGPoint(x: rect.maxX, y: rect.minY),   // 右下
+            CGPoint(x: rect.minX, y: rect.maxY),   // 左上
+            CGPoint(x: rect.maxX, y: rect.maxY),   // 右上
+            CGPoint(x: rect.midX, y: rect.minY),   // 下
+            CGPoint(x: rect.midX, y: rect.maxY),   // 上
+            CGPoint(x: rect.minX, y: rect.midY),   // 左
+            CGPoint(x: rect.maxX, y: rect.midY)    // 右
+        ]
+    }
+}

@@ -3,18 +3,13 @@ import Cocoa
 /// 铺满单块屏幕的选区视图。
 /// 它画的是一张"冻结的屏幕截图"（不是透明挖洞）：整屏都是我们自己的不透明内容，
 /// 所以鼠标/键盘事件永远只落在本视图上，碰不到下面的任何真实窗口。
+/// 几何计算都在 `SelectionGeometry` 里（纯函数，有单测）。
 class SelectionView: NSView {
-    static let minSide: CGFloat = 4
-
     private enum DragMode {
         case none
         case creating                   // 从空白处/选区外按下：重新拉选区
         case moving                     // 按住选区内部：整体移动
-        case resizing(Handle)           // 按住边/角手柄：拉伸
-    }
-
-    private enum Handle {
-        case bottomLeft, bottom, bottomRight, right, topRight, top, topLeft, left
+        case resizing(SelectionGeometry.Handle)   // 按住边/角手柄：拉伸
     }
 
     private let screenshotImage: NSImage
@@ -88,7 +83,7 @@ class SelectionView: NSView {
         let side: CGFloat = 6
         NSColor.white.setFill()
         NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
-        for point in handlePoints() {
+        for point in SelectionGeometry.handlePoints(for: selection) {
             let square = CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
             let path = NSBezierPath(rect: square)
             path.fill()
@@ -97,38 +92,25 @@ class SelectionView: NSView {
         }
     }
 
-    /// 八个手柄的中心点（顺序：四角 + 四边中点）
-    private func handlePoints() -> [CGPoint] {
-        let r = selection
-        return [
-            CGPoint(x: r.minX, y: r.minY),   // 左下
-            CGPoint(x: r.maxX, y: r.minY),   // 右下
-            CGPoint(x: r.minX, y: r.maxY),   // 左上
-            CGPoint(x: r.maxX, y: r.maxY),   // 右上
-            CGPoint(x: r.midX, y: r.minY),   // 下
-            CGPoint(x: r.midX, y: r.maxY),   // 上
-            CGPoint(x: r.minX, y: r.midY),   // 左
-            CGPoint(x: r.maxX, y: r.midY)    // 右
-        ]
-    }
-
     // MARK: - 鼠标
 
     override func mouseDown(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
 
         if !selection.isNull {
-            // ① 按在边/角手柄上 → 拉伸
-            if let handle = handle(at: point) {
+            switch SelectionGeometry.hitTest(point, in: selection) {
+            case .handle(let handle):
+                // ① 按在边/角手柄上 → 拉伸
                 mode = .resizing(handle)
                 resizeBaseRect = selection
                 return
-            }
-            // ② 按在选区内部 → 整体移动
-            if selection.contains(point) {
+            case .inside:
+                // ② 按在选区内部 → 整体移动
                 mode = .moving
                 moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
                 return
+            case .outside:
+                break
             }
         }
 
@@ -143,11 +125,11 @@ class SelectionView: NSView {
         let point = clamped(convert(event.locationInWindow, from: nil))
         switch mode {
         case .creating:
-            selection = Self.rect(from: anchor, to: point)
+            selection = SelectionGeometry.rect(from: anchor, to: point)
         case .moving:
-            moveSelection(to: point)
+            selection = SelectionGeometry.moved(rect: selection, to: point, grabOffset: moveGrabOffset, bounds: bounds)
         case .resizing(let handle):
-            resizeSelection(handle: handle, to: point)
+            selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: point)
         case .none:
             return
         }
@@ -158,18 +140,18 @@ class SelectionView: NSView {
         let point = clamped(convert(event.locationInWindow, from: nil))
         switch mode {
         case .creating:
-            selection = Self.rect(from: anchor, to: point)
+            selection = SelectionGeometry.rect(from: anchor, to: point)
         case .moving:
-            moveSelection(to: point)
+            selection = SelectionGeometry.moved(rect: selection, to: point, grabOffset: moveGrabOffset, bounds: bounds)
         case .resizing(let handle):
-            resizeSelection(handle: handle, to: point)
+            selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: point)
         case .none:
             break
         }
         mode = .none
 
         // 太小的（只是点了一下）不算选区，清掉
-        if !selection.isNull, selection.width < Self.minSide || selection.height < Self.minSide {
+        if !selection.isNull, !SelectionGeometry.isValid(selection) {
             selection = .null
         }
         needsDisplay = true
@@ -178,67 +160,6 @@ class SelectionView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         onCancel?()
-    }
-
-    // MARK: - 移动 / 拉伸
-
-    private func moveSelection(to point: CGPoint) {
-        var x = point.x - moveGrabOffset.x
-        var y = point.y - moveGrabOffset.y
-        // 不许移出屏幕
-        x = min(max(x, bounds.minX), bounds.maxX - selection.width)
-        y = min(max(y, bounds.minY), bounds.maxY - selection.height)
-        selection.origin = CGPoint(x: x, y: y)
-    }
-
-    private func resizeSelection(handle: Handle, to point: CGPoint) {
-        var minX = resizeBaseRect.minX
-        var maxX = resizeBaseRect.maxX
-        var minY = resizeBaseRect.minY
-        var maxY = resizeBaseRect.maxY
-
-        switch handle {
-        case .bottomLeft:  minX = point.x; minY = point.y
-        case .bottom:      minY = point.y
-        case .bottomRight: maxX = point.x; minY = point.y
-        case .right:       maxX = point.x
-        case .topRight:    maxX = point.x; maxY = point.y
-        case .top:         maxY = point.y
-        case .topLeft:     minX = point.x; maxY = point.y
-        case .left:        minX = point.x
-        }
-
-        // 拖过对边就自动翻转（min/abs 归一化）
-        selection = CGRect(
-            x: min(minX, maxX),
-            y: min(minY, maxY),
-            width: abs(maxX - minX),
-            height: abs(maxY - minY)
-        )
-    }
-
-    /// 鼠标点在哪个手柄上（判定半径 8 点，优先四角）
-    private func handle(at point: CGPoint) -> Handle? {
-        guard !selection.isNull else { return nil }
-        let r = selection
-        let tolerance: CGFloat = 8
-
-        let corners: [(Handle, CGPoint)] = [
-            (.bottomLeft, CGPoint(x: r.minX, y: r.minY)),
-            (.bottomRight, CGPoint(x: r.maxX, y: r.minY)),
-            (.topLeft, CGPoint(x: r.minX, y: r.maxY)),
-            (.topRight, CGPoint(x: r.maxX, y: r.maxY))
-        ]
-        for (handle, p) in corners
-        where abs(point.x - p.x) <= tolerance && abs(point.y - p.y) <= tolerance {
-            return handle
-        }
-
-        if abs(point.y - r.minY) <= tolerance && point.x > r.minX && point.x < r.maxX { return .bottom }
-        if abs(point.y - r.maxY) <= tolerance && point.x > r.minX && point.x < r.maxX { return .top }
-        if abs(point.x - r.minX) <= tolerance && point.y > r.minY && point.y < r.maxY { return .left }
-        if abs(point.x - r.maxX) <= tolerance && point.y > r.minY && point.y < r.maxY { return .right }
-        return nil
     }
 
     // MARK: - 键盘
@@ -255,9 +176,7 @@ class SelectionView: NSView {
     }
 
     private func confirm() {
-        guard !selection.isNull,
-              selection.width >= Self.minSide,
-              selection.height >= Self.minSide else { return }
+        guard SelectionGeometry.isValid(selection) else { return }
         onConfirm?(selection)
     }
 
@@ -267,16 +186,6 @@ class SelectionView: NSView {
         CGPoint(
             x: min(max(point.x, bounds.minX), bounds.maxX),
             y: min(max(point.y, bounds.minY), bounds.maxY)
-        )
-    }
-
-    /// 两点 → 矩形（往哪个方向拖都对）
-    private static func rect(from a: CGPoint, to b: CGPoint) -> CGRect {
-        CGRect(
-            x: min(a.x, b.x),
-            y: min(a.y, b.y),
-            width: abs(a.x - b.x),
-            height: abs(a.y - b.y)
         )
     }
 }
