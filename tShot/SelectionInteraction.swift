@@ -14,9 +14,10 @@ enum SelectionPress: Equatable {
 
 /// 选区/标注交互的纯决策逻辑（与视图状态解耦，可单测）。
 enum SelectionInteraction {
-    /// 按下点 → 交互结果。判定顺序即优先级：
-    /// ② 选中标注的手柄 > ③ 点中已有标注主体（不论工具是否激活；后画的在上）
-    /// > ④ 激活工具 + 选区内空白 → 画新的 > ⑤ 有标注则锁定大选区 > ⑥ 选区手柄 / 内部 > ⑦ 重新拉选区
+    /// 按下点 → 交互结果。判定顺序即优先级（iShot 式：描边选中/拖动，框内继续叠加画）：
+    /// ② 选中标注的手柄 > ③ 已有标注的**边缘**命中（方框/文本/马赛克=边框带；箭头/画笔=整条线；后画的在上）
+    /// > ④ 没工具时点中标注主体（框内也认）→ 选中/拖动 > ⑤ 激活工具 + 选区内（空白或旧框内部）→ 画新的
+    /// > ⑥ 有标注则锁定大选区 > ⑦ 选区手柄 / 内部 > ⑧ 重新拉选区
     static func press(at point: CGPoint,
                       selection: CGRect,
                       annotations: [Annotation],
@@ -28,14 +29,21 @@ enum SelectionInteraction {
             return .resizeSelectedAnnotation(handle: handle)
         }
 
-        // ③ 点中已有标注主体 → 选中并拖动它（倒序：后画的在上层）。
-        //    不论工具是否激活都先判：选中工具时也能点别的旧标注（切换选中箭头/方框/文字…）；
-        //    工具不退出，想画新的就点选区内空白。
-        for index in annotations.indices.reversed() where bodyHit(at: point, annotation: annotations[index]) {
+        // ③ 边缘命中已有标注 → 选中并拖动它（倒序：后画的在上层）。
+        //    方框/文本/马赛克只有**边框带**算命中，框内部留给叠加画（比如在马赛克上写文本）；
+        //    箭头/画笔本身是线条，整条都算边。
+        for index in annotations.indices.reversed() where edgeHit(at: point, annotation: annotations[index]) {
             return .moveAnnotation(index: index)
         }
 
-        // ④ 选着工具 + 点在选区内空白 → 按当前工具效果画新标注
+        // ④ 没选工具时：点中已有标注主体（框内部也算）→ 选中并拖动它
+        if activeTool == nil {
+            for index in annotations.indices.reversed() where bodyHit(at: point, annotation: annotations[index]) {
+                return .moveAnnotation(index: index)
+            }
+        }
+
+        // ⑤ 选着工具 + 点在选区内（空白或旧标注框内部都行）→ 按当前工具效果画新标注（可叠加）
         if let tool = activeTool, !selection.isNull, selection.contains(point) {
             return .drawNew(tool: tool)
         }
@@ -71,6 +79,33 @@ enum SelectionInteraction {
         case .brush:
             return nil
         }
+    }
+
+    /// 边缘命中（iShot 式）：
+    /// - 方框 / 文本 / 马赛克：框的**边框带**算命中（内部不算 → 工具激活时可在框内继续叠加画新的）
+    /// - 箭头 / 画笔：本身就是线条，整条都算"边"
+    static func edgeHit(at point: CGPoint, annotation: Annotation) -> Bool {
+        switch annotation.shape {
+        case .rectangle(let rect):
+            return isNearBorder(point, rect: rect, tolerance: max(4, annotation.lineWidth / 2 + 2))
+        case .text(let rect, _, _):
+            return isNearBorder(point, rect: rect, tolerance: 6)
+        case .mosaic(let rect):
+            return isNearBorder(point, rect: rect, tolerance: 6)
+        case .arrow(let tail, let tip):
+            return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
+        case .brush(let points):
+            return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
+        }
+    }
+
+    /// 点在矩形边框的容差带内（外扩 tolerance 内、内缩 tolerance 之外）
+    private static func isNearBorder(_ point: CGPoint, rect: CGRect, tolerance: CGFloat) -> Bool {
+        let outer = rect.insetBy(dx: -tolerance, dy: -tolerance)
+        guard outer.contains(point) else { return false }
+        let inner = rect.insetBy(dx: tolerance, dy: tolerance)
+        if inner.width > 0, inner.height > 0, inner.contains(point) { return false }
+        return true
     }
 
     /// 标注主体命中

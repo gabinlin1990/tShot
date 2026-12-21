@@ -76,14 +76,33 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [mosaicAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 0), "点中马赛克 → 移动马赛克")
 
-    // MARK: 3) 工具激活：点旧标注主体 → 仍先选中/拖动它；点选区内空白 → 才画新的
+    // MARK: 3) 工具激活（iShot 式）：描边命中才选中/拖动，框内/空白 → 继续画新的（可叠加）
 
+    // rectAnn = (140,140,60,40)、线宽 4 → 边框带容差 max(4, 2+2)=4；(140,160) 在左边框带，(170,160) 是框内部
     iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
-                 .moveAnnotation(index: 0), "方框工具激活 + 点在旧方框上 → 选中/拖动旧标注（不抢画新标注）")
+                 .drawNew(tool: .rectangle), "方框工具激活 + 点在旧方框内部 → 叠加画新方框")
     iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .brush),
-                 .moveAnnotation(index: 0), "画笔工具激活 + 点在旧标注上 → 也是选中/拖动旧标注")
+                 .drawNew(tool: .brush), "画笔工具激活 + 点在旧方框内部 → drawNew(.brush)")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 140, y: 160), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .moveAnnotation(index: 0), "方框工具激活 + 点在旧方框边框上 → 选中/拖动旧方框")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 142), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .arrow),
+                 .moveAnnotation(index: 0), "箭头工具激活 + 点方框下边框 → 选中/拖动旧方框")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 130, y: 225), selection: selection,
+                                            annotations: [mosaicAnn], selectedAnnotationIndex: nil, activeTool: .text),
+                 .drawNew(tool: .text), "文本工具激活 + 点在马赛克内部 → 叠加写文本")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 110, y: 225), selection: selection,
+                                            annotations: [mosaicAnn], selectedAnnotationIndex: nil, activeTool: .text),
+                 .moveAnnotation(index: 0), "文本工具激活 + 点马赛克边框 → 选中/拖动马赛克")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 230, y: 212), selection: selection,
+                                            annotations: [textAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .drawNew(tool: .rectangle), "方框工具激活 + 点旧文本框内部 → 叠加画方框")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 212), selection: selection,
+                                            annotations: [textAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .moveAnnotation(index: 0), "方框工具激活 + 点旧文本框边框 → 选中/拖动旧文本")
     iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .drawNew(tool: .rectangle), "工具激活 + 点在选区内空白 → 画新标注（方框）")
@@ -94,12 +113,12 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .arrow),
                  .lockedSelection, "工具有但点在选区外、且有标注 → 锁定选区")
 
-    // 用户场景：箭头工具一直激活，可以直接点选切换不同的箭头
+    // 用户场景：箭头工具一直激活，可以直接点选切换不同的箭头（箭头整条线都算"边"）
     let arrowA = Annotation(shape: .arrow(from: CGPoint(x: 110, y: 110), to: CGPoint(x: 150, y: 120)), color: red, lineWidth: 4)
     let arrowB = Annotation(shape: .arrow(from: CGPoint(x: 220, y: 200), to: CGPoint(x: 280, y: 230)), color: red, lineWidth: 4)
     iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 215), selection: selection,
                                             annotations: [arrowA, arrowB], selectedAnnotationIndex: 0, activeTool: .arrow),
-                 .moveAnnotation(index: 1), "箭头工具激活 + 已选中箭头 A，点箭头 B 主体 → 切到 B（index 1）")
+                 .moveAnnotation(index: 1), "箭头工具激活 + 已选中箭头 A，点箭头 B 线身 → 切到 B（index 1）")
     iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 215), selection: selection,
                                             annotations: [arrowA, arrowB], selectedAnnotationIndex: 0, activeTool: nil),
                  .moveAnnotation(index: 1), "没工具时点箭头 B → 同样切到 B")
@@ -163,6 +182,21 @@ func runSelectionInteractionTests() -> Int {
             "文本框外 → nil")
     iExpect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: []) == nil,
             "没有标注 → nil")
+
+    // MARK: 6) edgeHit：方框/文本/马赛克=边框带；箭头/画笔=整条线
+
+    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 140, y: 160), annotation: rectAnn), "方框左边框带命中")
+    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 136, y: 160), annotation: rectAnn), "方框边框外缘容差 4 内命中")
+    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 170, y: 160), annotation: rectAnn), "方框内部不算边")
+    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 130, y: 160), annotation: rectAnn), "离方框 10 点不算边")
+    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 140), annotation: arrowAnn), "箭头线身上命中边")
+    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 150), annotation: arrowAnn), "箭头线外 ~8 点不算边")
+    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 135, y: 112), annotation: brushAnn), "画笔笔画上命中边")
+    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 135, y: 125), annotation: brushAnn), "画笔笔画外不算边")
+    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 200, y: 212), annotation: textAnn), "文本框边框带命中")
+    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 230, y: 212), annotation: textAnn), "文本框内部不算边")
+    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 110, y: 225), annotation: mosaicAnn), "马赛克边框带命中")
+    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 130, y: 225), annotation: mosaicAnn), "马赛克内部不算边")
 
     if interFailures == 0 {
         print("✅ SelectionInteraction \(interChecks) 项断言全部通过")
