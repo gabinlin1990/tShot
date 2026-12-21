@@ -55,6 +55,14 @@ extension SelectionView {
             }
         }
 
+        // ①.5 双击已有文本标注 → 重新进入原位文字编辑（预填原文；工具激活时也能双击）
+        if event.clickCount == 2, textEditor == nil,
+           let index = SelectionInteraction.textAnnotationIndex(at: point, annotations: annotations) {
+            selectAnnotation(index)
+            beginTextEditing(existing: annotations[index])
+            return
+        }
+
         // ②–⑦ 交互判定（纯函数 SelectionInteraction）→ 进入对应模式
         switch SelectionInteraction.press(at: point, selection: selection, annotations: annotations,
                                           selectedAnnotationIndex: selectedAnnotationIndex,

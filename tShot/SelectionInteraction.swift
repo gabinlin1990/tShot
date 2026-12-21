@@ -84,4 +84,13 @@ enum SelectionInteraction {
             return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
         }
     }
+
+    /// 双击要重新编辑的文本标注：按框命中（带容差），只认 `.text`，重叠时取上层（后画的）
+    static func textAnnotationIndex(at point: CGPoint, annotations: [Annotation]) -> Int? {
+        for index in annotations.indices.reversed() {
+            guard case .text(let rect, _, _) = annotations[index].shape else { continue }
+            if AnnotationGeometry.hitTestRect(at: point, in: rect) { return index }
+        }
+        return nil
+    }
 }

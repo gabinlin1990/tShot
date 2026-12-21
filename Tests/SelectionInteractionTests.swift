@@ -143,6 +143,27 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [], selectedAnnotationIndex: 9, activeTool: nil),
                  .movingSelection, "越界选中下标被忽略")
 
+    // MARK: 5) 双击文本标注的命中（textAnnotationIndex：只认文本，重叠取上层）
+
+    let textA = Annotation(shape: .text(rect: CGRect(x: 150, y: 150, width: 80, height: 20), text: "A", fontFamily: ""),
+                           color: red, lineWidth: 20)
+    let textB = Annotation(shape: .text(rect: CGRect(x: 170, y: 150, width: 80, height: 20), text: "B", fontFamily: ""),
+                           color: red, lineWidth: 20)
+    iExpectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: [rectAnn, textA]),
+                 1, "只认文本标注（同区域的方框不算）")
+    iExpectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 180, y: 160), annotations: [textA, textB]),
+                 1, "重叠文本取上层（后画的 B）")
+    iExpectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: [textA, textB]),
+                 0, "没被 B 盖住的地方命中 A")
+    iExpectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 154, y: 152), annotations: [textA]),
+                 0, "贴近框边（容差 4 内）也能双击到")
+    iExpect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 170, y: 160), annotations: [rectAnn]) == nil,
+            "只有方框（没有文本）→ nil")
+    iExpect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 290, y: 120), annotations: [textA, textB]) == nil,
+            "文本框外 → nil")
+    iExpect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: []) == nil,
+            "没有标注 → nil")
+
     if interFailures == 0 {
         print("✅ SelectionInteraction \(interChecks) 项断言全部通过")
     } else {

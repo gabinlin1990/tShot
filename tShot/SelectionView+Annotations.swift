@@ -54,8 +54,33 @@ extension SelectionView {
 
     /// 在 rect 处放一个覆盖式文字编辑框开始编辑（NSTextView，支持中文输入法）
     func beginTextEditing(in rect: CGRect) {
+        beginTextEditing(in: rect, initialText: "", existing: nil)
+    }
+
+    /// 重新编辑已有文本标注（双击触发）：用它的框 / 字体 / 字号 / 颜色，预填原文
+    func beginTextEditing(existing annotation: Annotation) {
+        guard case .text(let rect, let text, _) = annotation.shape else { return }
+        beginTextEditing(in: rect, initialText: text, existing: annotation)
+    }
+
+    private func beginTextEditing(in rect: CGRect, initialText: String, existing: Annotation?) {
         endTextEditing(commit: false)
-        let textStyle = style(for: .text)
+
+        // 已有标注用自己的字体 / 字号 / 颜色；新建文本用文本工具的当前属性
+        let family: String
+        let size: CGFloat
+        let color: NSColor
+        if let existing, case .text(_, _, let existingFamily) = existing.shape {
+            family = existingFamily
+            size = existing.lineWidth
+            color = existing.color
+        } else {
+            let textStyle = style(for: .text)
+            family = styleStore.textFontFamily
+            size = textStyle.lineWidth
+            color = textStyle.color
+        }
+
         let editor = TextEditorView(frame: rect)
         editor.owner = self
         editor.isRichText = false
@@ -66,30 +91,56 @@ extension SelectionView {
         editor.textContainerInset = NSSize(width: 2, height: 2)
         editor.textContainer?.lineFragmentPadding = 2
         editor.textContainer?.widthTracksTextView = true
-        editor.font = TextBoxRenderer.font(family: styleStore.textFontFamily, size: textStyle.lineWidth)
-        editor.textColor = textStyle.color
-        editor.insertionPointColor = textStyle.color
+        editor.font = TextBoxRenderer.font(family: family, size: size)
+        editor.textColor = color
+        editor.insertionPointColor = color
         editor.drawsBackground = true
         editor.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.88)
-        editor.string = ""
+        editor.string = initialText
+        editor.setSelectedRange(NSRange(location: (initialText as NSString).length, length: 0))   // 光标放末尾
         addSubview(editor)
         textEditor = editor
         textEditorRect = rect
+        editingTextAnnotationID = existing?.id
         window?.makeFirstResponder(editor)
     }
 
-    /// 结束文字编辑：commit=true 时非空文字落成文本标注（记历史），空文本丢弃
+    /// 结束文字编辑：
+    /// - 新建文本：commit=true 且非空 → 落成新标注（记历史）；空文本丢弃
+    /// - 双击重编辑已有文本：commit=true → 更新文字（改成空白 → 删掉这个标注）
     func endTextEditing(commit: Bool) {
         guard let editor = textEditor else { return }
         let rect = textEditorRect
         let text = editor.string
+        let editingID = editingTextAnnotationID
         editor.removeFromSuperview()
         textEditor = nil
         textEditorRect = .null
+        editingTextAnnotationID = nil
         window?.makeFirstResponder(self)
         needsDisplay = true
 
-        guard commit, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard commit else { return }
+        let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        // 情况 A：重新编辑已有文本标注
+        if let editingID, let index = annotations.firstIndex(where: { $0.id == editingID }) {
+            performEdit {
+                if isBlank {
+                    annotations.remove(at: index)
+                    if session.selectedAnnotationID == editingID {
+                        session.setSelectedAnnotation(nil)
+                    }
+                } else if case .text(_, _, let family) = annotations[index].shape {
+                    annotations[index].shape = .text(rect: rect, text: text, fontFamily: family)
+                }
+            }
+            if !isBlank { syncStyleFromSelectedAnnotation() }
+            return
+        }
+
+        // 情况 B：新建文本标注
+        guard !isBlank else { return }
         let textStyle = style(for: .text)
         let annotation = Annotation(
             shape: .text(rect: rect, text: text, fontFamily: styleStore.textFontFamily),

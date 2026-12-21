@@ -71,6 +71,8 @@ class SelectionView: NSView {
     // 文本框原位编辑（NSTextView 覆盖在选区上，支持中文输入法）
     var textEditor: NSTextView?
     var textEditorRect: CGRect = .null
+    /// 正在重新编辑的已有文本标注 id（双击进入）；nil = 正在新建文本框。编辑期间该标注不重复绘制
+    var editingTextAnnotationID: Annotation.ID?
 
     /// 回车确认：把选区（视图坐标）和标注交出去
     var onConfirm: ((CGRect, [Annotation]) -> Void)?
@@ -127,12 +129,16 @@ class SelectionView: NSView {
         // 3. 标注（已落的 + 正在拖的）走统一画笔（和导出同一份实现）+ 选中标注的手柄
         if let context = NSGraphicsContext.current?.cgContext {
             let mosaic = previewMosaicSource()
-            AnnotationPainter.draw(annotations, mosaic: mosaic, in: context)
+            // 正在原位重编辑的文本先不画（下面盖着 NSTextView，免得旧字透出来）
+            let visible = editingTextAnnotationID == nil
+                ? annotations
+                : annotations.filter { $0.id != editingTextAnnotationID }
+            AnnotationPainter.draw(visible, mosaic: mosaic, in: context)
             if let draft = draftAnnotation {
                 AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
             }
         }
-        if let index = selectedAnnotationIndex {
+        if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
             drawAnnotationHandles(for: annotations[index])
         }
 
