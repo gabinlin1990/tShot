@@ -1,0 +1,373 @@
+import CoreGraphics
+import CoreMedia
+import Foundation
+
+// 录屏能力层单测：几何/文件名（纯函数）+ ScreenRecorder 生命周期（mock 流 + mock 写入器）
+private var recFailures = 0
+private var recChecks = 0
+
+private func rExpect(_ condition: Bool, _ message: String, line: Int = #line) {
+    recChecks += 1
+    if !condition {
+        recFailures += 1
+        print("  ✗ RecordingTests.swift:\(line)  \(message)")
+    }
+}
+
+private func rExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+    rExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+private func rExpectClose(_ actual: Double, _ expected: Double, _ message: String, tolerance: Double = 0.0001, line: Int = #line) {
+    rExpect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+// MARK: - Mock 流 / Mock 写入器
+
+private final class MockStream: ScreenStreaming {
+    var startCount = 0
+    var stopCount = 0
+    var startError: Error?
+    var lastRegion: RecordingRegion?
+    var lastOptions: RecordingOptions?
+    var onFrame: ((CMSampleBuffer) -> Void)?
+
+    func start(region: RecordingRegion,
+               options: RecordingOptions,
+               onFrame: @escaping (CMSampleBuffer) -> Void) async throws {
+        startCount += 1
+        if let startError { throw startError }
+        lastRegion = region
+        lastOptions = options
+        self.onFrame = onFrame
+    }
+
+    func stop() async {
+        stopCount += 1
+        onFrame = nil
+    }
+
+    /// 模拟抓屏来了一帧
+    func emit(_ sampleBuffer: CMSampleBuffer) {
+        onFrame?(sampleBuffer)
+    }
+}
+
+private final class MockWriter: VideoFrameWriting {
+    var isReadyForMoreMediaData = true
+    private(set) var frameCount = 0
+
+    var startError: Error?
+    var finishError: Error?
+    var startedURL: URL?
+    var startedPixelSize: RecordingPixelSize?
+    var startedFrameRate: Int?
+    var appendCount = 0
+    var finished = false
+    var cancelled = false
+    var finishResult: RecordingResult?
+
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int) throws {
+        if let startError { throw startError }
+        startedURL = url
+        startedPixelSize = pixelSize
+        startedFrameRate = frameRate
+    }
+
+    func append(_ sampleBuffer: CMSampleBuffer) {
+        appendCount += 1
+        frameCount += 1
+    }
+
+    func finish() async throws -> RecordingResult {
+        finished = true
+        if let finishError { throw finishError }
+        if let finishResult { return finishResult }
+        return RecordingResult(url: startedURL ?? URL(fileURLWithPath: "/tmp/mock.mp4"),
+                               duration: 1,
+                               frameCount: appendCount,
+                               pixelSize: startedPixelSize ?? RecordingPixelSize(width: 2, height: 2))
+    }
+
+    func cancel() {
+        cancelled = true
+    }
+}
+
+/// 把一个 async 操作跑完并拿回结果（单测入口是同步顶层代码，用信号量桥接）
+private func rRun<T>(_ operation: @escaping () async throws -> T) -> Result<T, Error> {
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<T, Error> = .failure(RecordingError.notRecording)
+    Task {
+        do {
+            result = .success(try await operation())
+        } catch {
+            result = .failure(error)
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+    return result
+}
+
+private func rMockSampleBuffer(ptsSeconds: Double) -> CMSampleBuffer? {
+    var timing = CMSampleTimingInfo(
+        duration: CMTime(value: 1, timescale: 60),
+        presentationTimeStamp: CMTime(seconds: ptsSeconds, preferredTimescale: 600),
+        decodeTimeStamp: .invalid
+    )
+    var sampleBuffer: CMSampleBuffer?
+    let status = CMSampleBufferCreate(
+        allocator: kCFAllocatorDefault,
+        dataBuffer: nil,
+        dataReady: false,
+        makeDataReadyCallback: nil,
+        refcon: nil,
+        formatDescription: nil,
+        sampleCount: 1,
+        sampleTimingEntryCount: 1,
+        sampleTimingArray: &timing,
+        sampleSizeEntryCount: 0,
+        sampleSizeArray: nil,
+        sampleBufferOut: &sampleBuffer
+    )
+    return status == noErr ? sampleBuffer : nil
+}
+
+func runRecordingTests() -> Int {
+    recFailures = 0
+    recChecks = 0
+
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let region = RecordingRegion(displayID: 1, selection: CGRect(x: 100, y: 200, width: 300, height: 150),
+                                 screenFrame: screen, scale: 2)
+    let outputURL = URL(fileURLWithPath: "/tmp/tShot-test.mp4")
+
+    // MARK: 帧率归一化
+    rExpectEqual(RecordingGeometry.normalizedFrameRate(0), 1, "0 → 1")
+    rExpectEqual(RecordingGeometry.normalizedFrameRate(-5), 1, "负数 → 1")
+    rExpectEqual(RecordingGeometry.normalizedFrameRate(15), 15, "15 不变")
+    rExpectEqual(RecordingGeometry.normalizedFrameRate(60), 60, "60 不变")
+    rExpectEqual(RecordingGeometry.normalizedFrameRate(120), 60, "120 → 60")
+    rExpectEqual(RecordingOptions(frameRate: 240).normalizedFrameRate, 60, "options 里的帧率也归一化")
+
+    // MARK: 选区合法性
+    rExpect(RecordingGeometry.isValid(region: region), "正常选区有效")
+    rExpect(!RecordingGeometry.isValid(region: RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 0, height: 100),
+                                                              screenFrame: screen, scale: 2)), "零宽选区无效")
+    rExpect(!RecordingGeometry.isValid(region: RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 100, height: 100),
+                                                              screenFrame: screen, scale: 0)), "scale=0 无效")
+    rExpect(!RecordingGeometry.isValid(region: RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 0.5, height: 100),
+                                                              screenFrame: screen, scale: 2)), "亚 1 点选区无效")
+
+    // MARK: sourceRect（Cocoa 左下原点 → 屏幕左上原点）
+    let src = RecordingGeometry.sourceRect(for: region)
+    rExpectEqual(src, CGRect(x: 100, y: 900 - 350, width: 300, height: 150), "主屏上选区翻 Y")
+    let secondScreen = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
+    let region2 = RecordingRegion(displayID: 2, selection: CGRect(x: 1540, y: 200, width: 400, height: 300),
+                                  screenFrame: secondScreen, scale: 1)
+    rExpectEqual(RecordingGeometry.sourceRect(for: region2), CGRect(x: 100, y: 1080 - 500, width: 400, height: 300),
+                 "副屏（屏幕原点不为 0）相对坐标 + 翻 Y")
+
+    // MARK: 像素尺寸（× scale，取偶，最小 2）
+    rExpectEqual(RecordingGeometry.pixelSize(for: region), RecordingPixelSize(width: 600, height: 300), "300×150 @2x → 600×300")
+    rExpectEqual(RecordingGeometry.pixelSize(for: region2), RecordingPixelSize(width: 400, height: 300), "400×300 @1x → 400×300")
+    let oddRegion = RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 101, height: 51),
+                                    screenFrame: screen, scale: 1)
+    rExpectEqual(RecordingGeometry.pixelSize(for: oddRegion), RecordingPixelSize(width: 100, height: 50), "101×51 → 向下取偶 100×50")
+    let oddScaled = RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 101, height: 51),
+                                    screenFrame: screen, scale: 2)
+    rExpectEqual(RecordingGeometry.pixelSize(for: oddScaled), RecordingPixelSize(width: 202, height: 102), "101×51 @2x → 202×102")
+    let tinyRegion = RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                     screenFrame: screen, scale: 1)
+    rExpectEqual(RecordingGeometry.pixelSize(for: tinyRegion), RecordingPixelSize(width: 2, height: 2), "最小 2×2")
+
+    // MARK: 帧间隔 / 时长
+    rExpectClose(RecordingGeometry.frameInterval(forFrameRate: 15), 1.0 / 15.0, "15fps 帧间隔")
+    rExpectClose(RecordingGeometry.frameInterval(forFrameRate: 0), 1.0, "0fps 归一化成 1fps 帧间隔 1s")
+    rExpectClose(RecordingGeometry.duration(firstPTS: 10, lastPTS: 12.5, frameCount: 30, frameInterval: 1.0 / 15.0),
+                 2.5 + 1.0 / 15.0, "时长 = 尾-首 + 一帧")
+    rExpectEqual(RecordingGeometry.duration(firstPTS: 10, lastPTS: 12.5, frameCount: 0, frameInterval: 1.0 / 15.0), 0, "0 帧时长 0")
+    rExpectEqual(RecordingGeometry.duration(firstPTS: 5, lastPTS: 4, frameCount: 1, frameInterval: 0.1), 0.1, "时间戳倒退只算一帧不出现负数")
+
+    // MARK: 默认文件名 / 输出路径
+    let utc = TimeZone(identifier: "UTC")!
+    let epoch = Date(timeIntervalSince1970: 0)
+    rExpectEqual(RecordingGeometry.defaultOutputFileName(date: epoch, timeZone: utc), "tShot 1970-01-01 00.00.00.mp4", "Unix 纪元文件名")
+    var components = DateComponents()
+    components.year = 2026; components.month = 12; components.day = 21
+    components.hour = 18; components.minute = 20; components.second = 5
+    components.timeZone = utc
+    if let date = Calendar(identifier: .gregorian).date(from: components) {
+        rExpectEqual(RecordingGeometry.defaultOutputFileName(date: date, timeZone: utc), "tShot 2026-12-21 18.20.05.mp4",
+                     "普通日期文件名格式与截图一致")
+    } else {
+        rExpect(false, "构造测试日期失败")
+    }
+    let dir = URL(fileURLWithPath: "/tmp/recordings")
+    rExpectEqual(RecordingGeometry.defaultOutputURL(date: epoch, timeZone: utc, directory: dir).path,
+                 "/tmp/recordings/tShot 1970-01-01 00.00.00.mp4", "默认输出路径 = 目录 + 文件名")
+    rExpect(RecordingGeometry.defaultOutputFileName().hasSuffix(".mp4"), "默认文件名以 .mp4 结尾")
+
+    // MARK: 错误文案
+    rExpect(RecordingError.alreadyRecording.errorDescription?.contains("已经在录制") == true, "alreadyRecording 中文描述")
+    rExpect(RecordingError.notRecording.errorDescription?.contains("没有在录制") == true, "notRecording 中文描述")
+    rExpect(RecordingError.invalidRegion.errorDescription?.contains("不合法") == true, "invalidRegion 中文描述")
+    rExpect(RecordingError.displayUnavailable(7).errorDescription?.contains("7") == true, "displayUnavailable 带 displayID")
+    rExpect(RecordingError.streamFailed("abc").errorDescription?.contains("abc") == true, "streamFailed 带原因")
+    rExpect(RecordingError.writerFailed("xyz").errorDescription?.contains("xyz") == true, "writerFailed 带原因")
+    rExpect(RecordingError.emptyRecording.errorDescription?.contains("没有录到") == true, "emptyRecording 中文描述")
+
+    // MARK: ScreenRecorder 生命周期（mock）
+    // 1) 正常录制：start 参数传递 → 来帧 → stop 收尾（先停流，再等队列，再 finish）
+    let stream = MockStream()
+    let writer = MockWriter()
+    let recorder = ScreenRecorder(stream: stream, makeWriter: { writer })
+    rExpect(!recorder.isRecording, "初始未录制")
+
+    let startResult = rRun { try await recorder.start(region: region, outputURL: outputURL) }
+    if case .failure(let error) = startResult {
+        rExpect(false, "start 不应失败：\(error)")
+    }
+    rExpect(recorder.isRecording, "start 后 isRecording")
+    rExpectEqual(stream.startCount, 1, "流 start 一次")
+    rExpectEqual(stream.lastRegion, region, "流收到同一个 region")
+    rExpectEqual(stream.lastOptions, .default, "流收到默认 options")
+    rExpectEqual(writer.startedURL, outputURL, "写入器收到输出路径")
+    rExpectEqual(writer.startedPixelSize, RecordingPixelSize(width: 600, height: 300), "写入器收到像素尺寸")
+    rExpectEqual(writer.startedFrameRate, 15, "写入器收到帧率 15")
+
+    // 重复 start → .alreadyRecording，不改状态
+    let doubleStart = rRun { try await recorder.start(region: region, outputURL: outputURL) }
+    if case .failure(let error) = doubleStart {
+        rExpectEqual((error as? RecordingError), .alreadyRecording, "重复 start → alreadyRecording")
+    } else {
+        rExpect(false, "重复 start 应该抛错")
+    }
+    rExpectEqual(stream.startCount, 1, "重复 start 不再启动流")
+
+    // 来 3 帧
+    for index in 0..<3 {
+        if let buffer = rMockSampleBuffer(ptsSeconds: Double(index) / 15.0) {
+            stream.emit(buffer)
+        } else {
+            rExpect(false, "构造测试 CMSampleBuffer 失败（帧 \(index)）")
+        }
+    }
+    let stopResult = rRun { try await recorder.stop() }
+    switch stopResult {
+    case .success(let result):
+        rExpectEqual(result.frameCount, 3, "stop 结果包含 3 帧")
+        rExpectEqual(result.url, outputURL, "stop 结果 url 正确")
+    case .failure(let error):
+        rExpect(false, "stop 不应失败：\(error)")
+    }
+    rExpect(writer.appendCount >= 1, "帧经队列送进写入器（实际 \(writer.appendCount)）")
+    rExpectEqual(writer.appendCount, 3, "3 帧都写进写入器")
+    rExpect(writer.finished, "stop 调用了 writer.finish")
+    rExpectEqual(stream.stopCount, 1, "stop 调用了流 stop")
+    rExpect(!recorder.isRecording, "stop 后 isRecording 为 false")
+
+    // stop 之后再 stop → .notRecording
+    let stopAgain = rRun { try await recorder.stop() }
+    if case .failure(let error) = stopAgain {
+        rExpectEqual((error as? RecordingError), .notRecording, "重复 stop → notRecording")
+    } else {
+        rExpect(false, "重复 stop 应该抛错")
+    }
+
+    // 未开始就 stop → .notRecording
+    let freshStream = MockStream()
+    let freshRecorder = ScreenRecorder(stream: freshStream, makeWriter: { MockWriter() })
+    if case .failure(let error) = rRun({ try await freshRecorder.stop() }) {
+        rExpectEqual((error as? RecordingError), .notRecording, "没开始就 stop → notRecording")
+    } else {
+        rExpect(false, "没开始 stop 应该抛错")
+    }
+
+    // 2) 无效 region → .invalidRegion，不碰流和写入器
+    let invalidStream = MockStream()
+    let invalidWriter = MockWriter()
+    let invalidRecorder = ScreenRecorder(stream: invalidStream, makeWriter: { invalidWriter })
+    let badRegion = RecordingRegion(displayID: 1, selection: .zero, screenFrame: screen, scale: 2)
+    if case .failure(let error) = rRun({ try await invalidRecorder.start(region: badRegion, outputURL: outputURL) }) {
+        rExpectEqual((error as? RecordingError), .invalidRegion, "无效 region → invalidRegion")
+    } else {
+        rExpect(false, "无效 region 应该抛错")
+    }
+    rExpectEqual(invalidStream.startCount, 0, "无效 region 不启动流")
+    rExpect(invalidWriter.startedURL == nil, "无效 region 不启动写入器")
+    rExpect(!invalidRecorder.isRecording, "无效 region 后仍未录制")
+
+    // 3) 写入器启动失败 → 原样抛出，状态保持未录制、流不启动
+    let wFailWriter = MockWriter()
+    wFailWriter.startError = RecordingError.writerFailed("磁盘满了")
+    let wFailStream = MockStream()
+    let wFailRecorder = ScreenRecorder(stream: wFailStream, makeWriter: { wFailWriter })
+    if case .failure(let error) = rRun({ try await wFailRecorder.start(region: region, outputURL: outputURL) }) {
+        rExpectEqual((error as? RecordingError), .writerFailed("磁盘满了"), "写入器失败原样抛出")
+    } else {
+        rExpect(false, "写入器失败应该抛错")
+    }
+    rExpectEqual(wFailStream.startCount, 0, "写入器失败不启动流")
+    rExpect(!wFailRecorder.isRecording, "写入器失败后仍未录制")
+
+    // 4) 流启动失败 → 写入器被 cancel，状态回到未录制
+    let sFailStream = MockStream()
+    sFailStream.startError = RecordingError.streamFailed("没权限")
+    let sFailWriter = MockWriter()
+    let sFailRecorder = ScreenRecorder(stream: sFailStream, makeWriter: { sFailWriter })
+    if case .failure(let error) = rRun({ try await sFailRecorder.start(region: region, outputURL: outputURL) }) {
+        rExpectEqual((error as? RecordingError), .streamFailed("没权限"), "流失败原样抛出")
+    } else {
+        rExpect(false, "流失败应该抛错")
+    }
+    rExpect(sFailWriter.cancelled, "流启动失败 → 写入器 cancel 清掉半成品")
+    rExpect(!sFailRecorder.isRecording, "流失败后仍未录制")
+
+    // 5) cancel：停流 + cancel 写入器，之后不能再 stop
+    let cStream = MockStream()
+    let cWriter = MockWriter()
+    let cRecorder = ScreenRecorder(stream: cStream, makeWriter: { cWriter })
+    _ = rRun { try await cRecorder.start(region: region, outputURL: outputURL) }
+    _ = rRun { await cRecorder.cancel() }
+    rExpect(cWriter.cancelled, "cancel 调用了 writer.cancel")
+    rExpectEqual(cStream.stopCount, 1, "cancel 停了流")
+    rExpect(!cRecorder.isRecording, "cancel 后 isRecording 为 false")
+    rExpect(!cWriter.finished, "cancel 不调用 finish")
+    if case .failure(let error) = rRun({ try await cRecorder.stop() }) {
+        rExpectEqual((error as? RecordingError), .notRecording, "cancel 后 stop → notRecording")
+    } else {
+        rExpect(false, "cancel 后 stop 应该抛错")
+    }
+
+    // 6) options 帧率归一化后传给写入器
+    let optStream = MockStream()
+    let optWriter = MockWriter()
+    let optRecorder = ScreenRecorder(stream: optStream, makeWriter: { optWriter })
+    _ = rRun { try await optRecorder.start(region: region, outputURL: outputURL,
+                                            options: RecordingOptions(frameRate: 240, showsCursor: false, capturesAudio: false)) }
+    rExpectEqual(optWriter.startedFrameRate, 60, "帧率 240 归一化成 60 传给写入器")
+    rExpectEqual(optStream.lastOptions?.frameRate, 240, "流收到原始 options（由实现自己归一化）")
+    rExpectEqual(optStream.lastOptions?.showsCursor, false, "showsCursor 传给流")
+
+    // 7) finish 失败（例如空录制）向上抛
+    let eStream = MockStream()
+    let eWriter = MockWriter()
+    eWriter.finishError = RecordingError.emptyRecording
+    let eRecorder = ScreenRecorder(stream: eStream, makeWriter: { eWriter })
+    _ = rRun { try await eRecorder.start(region: region, outputURL: outputURL) }
+    if case .failure(let error) = rRun({ try await eRecorder.stop() }) {
+        rExpectEqual((error as? RecordingError), .emptyRecording, "finish 的 emptyRecording 向上抛")
+    } else {
+        rExpect(false, "finish 失败应该抛错")
+    }
+    rExpect(!eRecorder.isRecording, "finish 失败后 isRecording 也为 false")
+
+    if recFailures == 0 {
+        print("✅ Recording \(recChecks) 项断言全部通过")
+    } else {
+        print("❌ Recording \(recFailures)/\(recChecks) 项断言失败")
+    }
+    return recFailures
+}

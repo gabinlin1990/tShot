@@ -104,6 +104,15 @@ tShot/
 ├── TextBoxRenderer.swift     # 文本框渲染：按框宽自动换行（CoreText），由 AnnotationPainter 统一调用
 ├── ScreenPermission.swift    # 屏幕录制权限检查 / 申请 / 打开系统设置
 ├── NSScreen+Display.swift    # NSScreen → CGDirectDisplayID
+├── Capabilities/Recording/   # 录屏能力层（已备好，尚未接 UI）
+│   ├── RecordingModels.swift # RecordingRegion / RecordingOptions / RecordingResult / RecordingError（纯数据，不出现 SC/AV 类型）
+│   ├── RecordingGeometry.swift   # 帧率归一化、选区合法性、sourceRect 翻 Y、像素尺寸×scale 取偶、帧间隔/时长、默认文件名（纯函数，可单测）
+│   ├── VideoFrameWriting.swift   # 视频帧写入协议（CMSampleBuffer → 文件）
+│   ├── AssetWriterVideoWriter.swift # AVFoundation H.264/.mp4 流式写入（首帧 PTS 开会话、背压掉帧、空录制清理）
+│   ├── ScreenStreaming.swift     # 屏幕帧流协议（区域 → 持续出帧）
+│   ├── ScreenCaptureKitStream.swift # ScreenCaptureKit SCStream 实现（只取 complete 帧、排除自家窗口）
+│   ├── ScreenRecorder.swift      # 能力层入口：start/stop/cancel 生命周期 + 帧写入串行队列（可单测）
+│   └── ScreenRecorder+Live.swift # static live() = ScreenCaptureKitStream + AssetWriterVideoWriter
 └── Capabilities/OCR/         # OCR 能力层（选区内文字识别：按 `t` 触发）
     ├── OCRModels.swift       # OCRTextLine / OCRResult / OCROptions / OCRError（纯数据，不出现 Vision 类型）
     ├── OCRGeometry.swift     # 归一化框 → 选区视图/像素坐标、阅读顺序排序（纯函数，可单测）
@@ -158,6 +167,7 @@ bash scripts/test.sh
 - **工具栏布局**（`Tests/ToolbarLayoutTests.swift`，63 项）：尺寸/两行布局、选区贴底翻到上方、贴右夹回视图、各工具专属按钮（颜色/字体/类型/滑块）、点击命中、滑块加宽命中区、色盘布局。
 - **截图输出**（`Tests/OutputTests.swift`，8 项）：默认文件名（固定时区）、PNG 魔数、原子写文件、写入失败抛 writeFailed、剪贴板 PNG+TIFF。
 - **`AnnotationTools`**（`Tests/AnnotationToolsTests.swift`，22 项）：画笔逐段命中（横/竖/单点/空点集/超距）、画笔整体平移与越界夹取、文本按宽自动换行高度（窄框更高 / 短文本单行 / 空文本 0）、新形态 `Annotation` Equatable（文本字体不同、画笔点不同、马赛克大小不同）。
+- **录屏能力层**（`Tests/RecordingTests.swift`，72 项）：帧率归一化（0/负/120→60）、选区合法性、sourceRect 相对副屏 + 翻 Y、像素尺寸 ×scale 取偶（奇数/最小值 2×2）、帧间隔与时长（0 帧/时间戳倒退）、默认文件名与输出路径（固定时区确定性）、错误中文文案；`ScreenRecorder` 注入 mock 流 + mock 写入器验证生命周期：正常 start→来帧→stop（帧经队列写入、先停流再 finish）、重复 start/stop 与未录制 stop 报错、无效 region 不碰依赖、写入器/流启动失败回滚状态与清半成品、cancel 清理、options 帧率归一化传递、finish 错误上抛。
 - **OCR 能力层**（`Tests/OCRTests.swift`，30 项）：归一化框 → 选区视图坐标（左下同原点只缩放平移）、归一化框 → 像素矩形（翻 Y）、阅读顺序（两行两列 / 同行左右 / 换行上下 / 空与单行）、结果拼文本、默认选项、`OCRService` 注入 mock 引擎（成功 / 引擎不可用 / 识别失败透传）、错误描述。
 - **样式持久化**（`Tests/StylePersistenceTests.swift`，180 项）：默认载入=默认值、改颜色/线宽/字体/lastTool 保存后重载一致且其它工具不受影响、快照 JSON 与稳定字符串键、损坏/缺字段/类型错/未知版本回退默认、clearPersistence、缺失工具补默认与越界夹取。
 - **交互 reducer**（`Tests/SelectionInteractionTests.swift`，26 项）：按下判定优先级（选中标注手柄 > 激活工具画新的 > 没工具点中标注主体（后画在上）> 有标注锁定选区 > 选区手柄/内部 > 重新框选）、四种形态主体命中与手柄命中、越界选中下标忽略。

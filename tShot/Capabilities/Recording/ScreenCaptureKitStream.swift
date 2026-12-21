@@ -1,0 +1,89 @@
+import CoreMedia
+import Foundation
+import ScreenCaptureKit
+
+/// ScreenStreaming 的 ScreenCaptureKit 实现：SCStream 抓屏幕画面，只取 .screen 帧。
+/// 自己 App 的窗口（遮罩/控制条/设置窗）一律排除，避免录进去；
+/// 帧回调在私有串行队列上发生。
+final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, SCStreamDelegate {
+    private var stream: SCStream?
+    private var onFrame: ((CMSampleBuffer) -> Void)?
+    private let sampleQueue = DispatchQueue(label: "tShot.recording.frames")
+
+    func start(region: RecordingRegion,
+               options: RecordingOptions,
+               onFrame: @escaping (CMSampleBuffer) -> Void) async throws {
+        await stop()
+        self.onFrame = onFrame
+
+        // 1. 找这块屏对应的 SCDisplay（按 CGDirectDisplayID 匹配）
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
+            throw RecordingError.streamFailed("读取屏幕内容失败：\(error.localizedDescription)")
+        }
+        guard let display = content.displays.first(where: { $0.displayID == region.displayID }) else {
+            throw RecordingError.displayUnavailable(region.displayID)
+        }
+
+        // 2. 排除自家 App 的窗口
+        let ownBundleID = Bundle.main.bundleIdentifier
+        let ownWindows = content.windows.filter { window in
+            window.owningApplication?.bundleIdentifier == ownBundleID
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+
+        // 3. 只采选区：sourceRect 用屏幕左上原点点坐标；宽高用偶数像素尺寸
+        let pixelSize = RecordingGeometry.pixelSize(for: region)
+        let frameRate = options.normalizedFrameRate
+        let config = SCStreamConfiguration()
+        config.sourceRect = RecordingGeometry.sourceRect(for: region)
+        config.width = pixelSize.width
+        config.height = pixelSize.height
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate))
+        config.showsCursor = options.showsCursor
+        config.capturesAudio = options.capturesAudio
+        config.queueDepth = 5
+
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        do {
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+            try await stream.startCapture()
+        } catch {
+            throw RecordingError.streamFailed("启动录屏失败：\(error.localizedDescription)")
+        }
+        self.stream = stream
+    }
+
+    func stop() async {
+        guard let stream else { return }
+        self.stream = nil
+        onFrame = nil
+        do {
+            try await stream.stopCapture()
+        } catch {
+            // 已经停了 / 系统收回了流：忽略
+        }
+    }
+
+    // MARK: - SCStreamOutput
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid else { return }
+        // SCStream 会反复给状态帧（idle / blank 等），只接受完整画面帧
+        guard let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let attachments = attachmentsArray.first,
+              let rawStatus = attachments[.status] as? Int,
+              let status = SCFrameStatus(rawValue: rawStatus),
+              status == .complete else { return }
+        onFrame?(sampleBuffer)
+    }
+
+    // MARK: - SCStreamDelegate
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        // 系统中断（权限被收回、屏幕配置变化等）：当前实现不在这里重连，
+        // 上层调用 stop() 时能正常收尾已有帧；后续需要重连提示再扩展。
+    }
+}
