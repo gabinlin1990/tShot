@@ -3,6 +3,7 @@ import Cocoa
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var maskWindows: [MaskWindow] = []
+    private let hotKeyCenter = HotKeyCenter()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -20,11 +21,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "退出 tShot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
+
+        // 全局热键：别的 App 在前台时也能唤起截图（默认 ⌥⌘A）
+        hotKeyCenter.onPressed = { [weak self] in
+            self?.startCapture()
+        }
+        hotKeyCenter.register()
     }
 
     @objc private func startCapture() {
         maskWindows.removeAll { !$0.isVisible }
         guard maskWindows.isEmpty else { return }
+
+        // 把 App 顶到最前，遮罩窗口一出现就拿到键盘焦点（热键从别的 App 唤起时尤其需要）
+        NSApp.activate()
 
         guard ScreenPermission.isGranted else {
             ScreenPermission.request()

@@ -20,6 +20,9 @@ class SelectionView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// App 还没激活时，第一下点击也直接交给这个视图当拖动起点（不用先点一下"进入"遮罩）
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func draw(_ dirtyRect: NSRect) {
         // 1. 整屏半透明黑，但把选区"挖空"
         let dim = NSColor(white: 0, alpha: 0.45)
