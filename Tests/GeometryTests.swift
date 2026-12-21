@@ -191,6 +191,77 @@ func runGeometryTests() -> Int {
            "零长度箭头 → nil")
 
     // ============================================================
+    // MARK: - 标注编辑几何（手柄 / 命中 / 平移）+ HSV 取色
+    // ============================================================
+
+    let editRect = CGRect(x: 450, y: 350, width: 170, height: 120)
+
+    // 方框四角手柄
+    expectEqual(AnnotationGeometry.rectHandle(at: CGPoint(x: 620, y: 470), in: editRect), .rectTopRight, "右上角命中")
+    expectEqual(AnnotationGeometry.rectHandle(at: CGPoint(x: 454, y: 354), in: editRect), .rectBottomLeft, "角 8 点容差内")
+    expectEqual(AnnotationGeometry.rectHandle(at: CGPoint(x: 535, y: 350), in: editRect), nil, "边中点不算手柄")
+    expectEqual(AnnotationGeometry.resizedRect(editRect, handle: .rectTopRight, to: CGPoint(x: 700, y: 500)),
+                CGRect(x: 450, y: 350, width: 250, height: 150), "拖右上角拉大")
+    expectEqual(AnnotationGeometry.resizedRect(editRect, handle: .rectBottomLeft, to: CGPoint(x: 500, y: 400)),
+                CGRect(x: 500, y: 400, width: 120, height: 70), "拖左下角缩小")
+    expectEqual(AnnotationGeometry.resizedRect(editRect, handle: .rectTopRight, to: CGPoint(x: 100, y: 100)),
+                CGRect(x: 100, y: 100, width: 350, height: 250), "拖过对边 → 翻转")
+    expectEqual(AnnotationGeometry.resizedRect(editRect, handle: .arrowTip, to: .zero), editRect, "非方框角手柄原样返回")
+
+    // 箭头手柄 / 命中
+    let arrowTail = CGPoint(x: 450, y: 350)
+    let arrowTipPoint = CGPoint(x: 620, y: 470)
+    expectEqual(AnnotationGeometry.arrowHandle(at: CGPoint(x: 621, y: 472), from: arrowTail, to: arrowTipPoint),
+                .arrowTip, "尖端手柄（钟针头）")
+    expectEqual(AnnotationGeometry.arrowHandle(at: CGPoint(x: 452, y: 348), from: arrowTail, to: arrowTipPoint),
+                .arrowTail, "尾端手柄")
+    expectEqual(AnnotationGeometry.arrowHandle(at: CGPoint(x: 535, y: 410), from: arrowTail, to: arrowTipPoint),
+                nil, "箭身中间不算手柄")
+
+    expectClose(AnnotationGeometry.distanceToSegment(CGPoint(x: 480, y: 380),
+                                                     from: CGPoint(x: 450, y: 350), to: CGPoint(x: 450, y: 450)),
+                30, "点到线段距离（垂直距离）")
+    expectClose(AnnotationGeometry.distanceToSegment(CGPoint(x: 460, y: 390),
+                                                     from: .zero, to: .zero),
+                hypot(460, 390), "零长线段退化为点到点")
+    expect(AnnotationGeometry.hitTestArrow(at: CGPoint(x: 500, y: 404),
+                                           from: CGPoint(x: 400, y: 300), to: CGPoint(x: 600, y: 500),
+                                           lineWidth: 4), "箭身附近命中")
+    expect(!AnnotationGeometry.hitTestArrow(at: CGPoint(x: 400, y: 500),
+                                            from: CGPoint(x: 400, y: 300), to: CGPoint(x: 600, y: 500),
+                                            lineWidth: 4), "远离箭身不命中")
+    expect(AnnotationGeometry.hitTestRect(at: CGPoint(x: 452, y: 352), in: editRect, tolerance: 4), "方框内（含容差）命中")
+    expect(!AnnotationGeometry.hitTestRect(at: CGPoint(x: 440, y: 340), in: editRect, tolerance: 4), "方框外不命中")
+
+    // 箭头整体平移 + 夹在 bounds 内
+    let movedArrow = AnnotationGeometry.movedArrow(tail: CGPoint(x: 450, y: 350), tip: CGPoint(x: 620, y: 470),
+                                                   delta: CGSize(width: 100, height: -20),
+                                                   within: CGRect(x: 0, y: 0, width: 2000, height: 2000))
+    expectEqual(movedArrow.tail, CGPoint(x: 550, y: 330), "平移后尾")
+    expectEqual(movedArrow.tip, CGPoint(x: 720, y: 450), "平移后尖")
+    let clampedArrow = AnnotationGeometry.movedArrow(tail: CGPoint(x: 450, y: 350), tip: CGPoint(x: 620, y: 470),
+                                                     delta: CGSize(width: 1000, height: 0),
+                                                     within: CGRect(x: 400, y: 300, width: 250, height: 200))
+    expectEqual(clampedArrow.tip.x, 650, "右端被夹在选区右边界")
+    expectEqual(clampedArrow.tail.x, 480, "整支箭头一起被夹（相对位置不变）")
+
+    // HSV → RGB
+    let hsvRed = AnnotationGeometry.rgbFromHSV(h: 0, s: 1, v: 1)
+    expectClose(hsvRed.r, 1); expectClose(hsvRed.g, 0); expectClose(hsvRed.b, 0)
+    let hsvGreen = AnnotationGeometry.rgbFromHSV(h: 1.0 / 3, s: 1, v: 1)
+    expectClose(hsvGreen.r, 0); expectClose(hsvGreen.g, 1); expectClose(hsvGreen.b, 0)
+    let hsvBlue = AnnotationGeometry.rgbFromHSV(h: 2.0 / 3, s: 1, v: 1)
+    expectClose(hsvBlue.r, 0); expectClose(hsvBlue.g, 0); expectClose(hsvBlue.b, 1)
+    let hsvOrange = AnnotationGeometry.rgbFromHSV(h: 1.0 / 12, s: 1, v: 1)
+    expectClose(hsvOrange.r, 1); expectClose(hsvOrange.g, 0.5); expectClose(hsvOrange.b, 0)
+    let hsvGray = AnnotationGeometry.rgbFromHSV(h: 0.42, s: 0, v: 0.5)
+    expectClose(hsvGray.r, 0.5); expectClose(hsvGray.g, 0.5); expectClose(hsvGray.b, 0.5)
+    let hsvBlack = AnnotationGeometry.rgbFromHSV(h: 0.42, s: 1, v: 0)
+    expectClose(hsvBlack.r, 0); expectClose(hsvBlack.g, 0); expectClose(hsvBlack.b, 0)
+    let hsvWrap = AnnotationGeometry.rgbFromHSV(h: 1.0, s: 1, v: 1)   // 1.0 等同 0（绕一圈）
+    expectClose(hsvWrap.r, 1); expectClose(hsvWrap.g, 0); expectClose(hsvWrap.b, 0)
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 
