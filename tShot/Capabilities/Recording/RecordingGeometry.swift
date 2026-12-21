@@ -29,15 +29,29 @@ enum RecordingGeometry {
     }
 
     /// 输出视频像素尺寸：选区点数 × scale 后取偶（H.264 宽高要偶数），最小 2×2。
-    static func pixelSize(for region: RecordingRegion) -> RecordingPixelSize {
-        func evenPixels(_ points: CGFloat) -> Int {
-            let raw = max(2, Int((points * region.scale).rounded()))
-            return raw - (raw % 2)
-        }
+    /// quality 会按输出高度上限等比缩小（高清 ≤1080、标清 ≤720），不放大。
+    static func pixelSize(for region: RecordingRegion, quality: RecordingQuality = .ultra) -> RecordingPixelSize {
+        let native = nativePixelSize(for: region)
+        guard let maxHeight = quality.maxPixelHeight, native.height > maxHeight else { return native }
+        let ratio = CGFloat(maxHeight) / CGFloat(native.height)
         return RecordingPixelSize(
-            width: evenPixels(region.selection.width),
-            height: evenPixels(region.selection.height)
+            width: evenPixelValue(CGFloat(native.width) * ratio),
+            height: evenPixelValue(CGFloat(native.height) * ratio)
         )
+    }
+
+    /// 原画像素尺寸：选区点数 × scale 取偶
+    static func nativePixelSize(for region: RecordingRegion) -> RecordingPixelSize {
+        RecordingPixelSize(
+            width: evenPixelValue(region.selection.width * region.scale),
+            height: evenPixelValue(region.selection.height * region.scale)
+        )
+    }
+
+    /// 四舍五入到最近的偶数，最小 2（H.264 要求宽高偶数）
+    static func evenPixelValue(_ value: CGFloat) -> Int {
+        let rounded = max(2, Int(value.rounded()))
+        return rounded - (rounded % 2)
     }
 
     /// 帧间隔（秒）

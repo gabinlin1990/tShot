@@ -28,7 +28,7 @@ final class ScreenRecorder {
         guard RecordingGeometry.isValid(region: region) else { throw RecordingError.invalidRegion }
 
         let writer = makeWriter()
-        let pixelSize = RecordingGeometry.pixelSize(for: region)
+        let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)
         do {
             try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: options.normalizedFrameRate)
         } catch let error as RecordingError {

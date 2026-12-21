@@ -9,11 +9,12 @@ import Cocoa
 final class RecordingControlPanel {
     enum Mode {
         case ready
+        case countdown
         case recording
     }
 
     /// 就绪态尺寸（含帧率 / 光标两个选项控件）；录制态尺寸
-    static let readySize = CGSize(width: 306, height: 36)
+    static let readySize = CGSize(width: 444, height: 36)
     static let recordingSize = CGSize(width: 176, height: 36)
 
     var onStart: (() -> Void)?
@@ -63,6 +64,22 @@ final class RecordingControlPanel {
         resize(to: Self.readySize)
         place(near: screenRect, in: screen)
         panel.orderFrontRegardless()
+    }
+
+    /// 倒计时：显示「N 秒后开始录制」+ ✕ 取消（点开始后先倒数再真正开录）
+    func showCountdown(seconds: Int) {
+        stopTimer()
+        controlView.mode = .countdown
+        controlView.elapsedText = L10n.t("\(seconds) 秒后开始录制", "Starting in \(seconds)s")
+        controlView.needsDisplay = true
+        resize(to: CGSize(width: 176, height: 36))   // 倒计时/录制态都是窄条，✕ / 停止 贴右
+        panel.orderFrontRegardless()
+    }
+
+    func updateCountdown(seconds: Int) {
+        guard controlView.mode == .countdown else { return }
+        controlView.elapsedText = L10n.t("\(seconds) 秒后开始录制", "Starting in \(seconds)s")
+        controlView.needsDisplay = true
     }
 
     /// 录制中：红点 + 计时 + 停止
@@ -133,10 +150,12 @@ final class RecordingControlPanel {
         override var acceptsFirstResponder: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-        // 就绪态：宽 306 → [开始录制 122][帧率 64][光标 54][✕ 32]，间距 6，左右边距 8
+        // 就绪态：宽 444 → [开始录制 122][帧率 62][清晰度 64][倒计时 64][光标 54][✕ 32]，间距 6，左右边距 8
         private var startRect: CGRect { CGRect(x: 8, y: 6, width: 122, height: 24) }
-        private var frameRateRect: CGRect { CGRect(x: 136, y: 6, width: 64, height: 24) }
-        private var cursorRect: CGRect { CGRect(x: 206, y: 6, width: 54, height: 24) }
+        private var frameRateRect: CGRect { CGRect(x: 136, y: 6, width: 62, height: 24) }
+        private var qualityRect: CGRect { CGRect(x: 204, y: 6, width: 64, height: 24) }
+        private var countdownRect: CGRect { CGRect(x: 274, y: 6, width: 64, height: 24) }
+        private var cursorRect: CGRect { CGRect(x: 344, y: 6, width: 54, height: 24) }
         private var cancelRect: CGRect { CGRect(x: bounds.width - 8 - 32, y: 6, width: 32, height: 24) }
         // 录制态：宽 176 → [计时][停止 60]
         private var stopRect: CGRect { CGRect(x: 108, y: 6, width: 60, height: 24) }
@@ -152,9 +171,21 @@ final class RecordingControlPanel {
             switch mode {
             case .ready:
                 drawReady()
+            case .countdown:
+                drawCountdown()
             case .recording:
                 drawRecording()
             }
+        }
+
+        private func drawCountdown() {
+            drawText(elapsedText,
+                     in: CGRect(x: 12, y: 0, width: 118, height: bounds.height),
+                     color: .white, size: 12, weight: .medium, align: .left)
+            let cancel = NSBezierPath(roundedRect: cancelRect, xRadius: 6, yRadius: 6)
+            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            cancel.fill()
+            drawText("✕", in: cancelRect, color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 12, weight: .medium)
         }
 
         private func drawReady() {
@@ -174,6 +205,23 @@ final class RecordingControlPanel {
             NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
             fpsPill.fill()
             drawText("\(options.normalizedFrameRate) fps ▾", in: frameRateRect,
+                     color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
+
+            // [原画 ▾]
+            let qualityPill = NSBezierPath(roundedRect: qualityRect, xRadius: 6, yRadius: 6)
+            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            qualityPill.fill()
+            drawText("\(options.quality.shortDisplayName) ▾", in: qualityRect,
+                     color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
+
+            // [3 秒 ▾ / 不定时 ▾]
+            let countdownPill = NSBezierPath(roundedRect: countdownRect, xRadius: 6, yRadius: 6)
+            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            countdownPill.fill()
+            let countdownTitle = options.countdownSeconds == 0
+                ? L10n.t("不定时 ▾", "Off ▾")
+                : L10n.t("\(options.countdownSeconds) 秒 ▾", "\(options.countdownSeconds)s ▾")
+            drawText(countdownTitle, in: countdownRect,
                      color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
 
             // [✓ 光标]（关掉时暗一点，不带勾）
@@ -238,11 +286,19 @@ final class RecordingControlPanel {
                     onStart?()
                 } else if frameRateRect.contains(point) {
                     showFrameRateMenu(from: frameRateRect)
+                } else if qualityRect.contains(point) {
+                    showQualityMenu(from: qualityRect)
+                } else if countdownRect.contains(point) {
+                    showCountdownMenu(from: countdownRect)
                 } else if cursorRect.contains(point) {
                     options.showsCursor.toggle()
                     onOptionsChange?(options)
                     needsDisplay = true
                 } else if cancelRect.contains(point) {
+                    onCancel?()
+                }
+            case .countdown:
+                if cancelRect.contains(point) {
                     onCancel?()
                 }
             case .recording:
@@ -270,6 +326,51 @@ final class RecordingControlPanel {
         @objc private func pickFrameRateFromMenu(_ sender: NSMenuItem) {
             guard let rate = sender.representedObject as? Int else { return }
             options.frameRate = rate
+            onOptionsChange?(options)
+            needsDisplay = true
+        }
+
+        /// 清晰度下拉：原画 / 高清 1080p / 标清 720p（当前档打勾）
+        private func showQualityMenu(from rect: CGRect) {
+            let menu = NSMenu()
+            for quality in RecordingQuality.allCases {
+                let item = NSMenuItem(title: quality.displayName,
+                                      action: #selector(pickQualityFromMenu(_:)),
+                                      keyEquivalent: "")
+                item.target = self
+                item.representedObject = quality.rawValue
+                item.state = quality == options.quality ? .on : .off
+                menu.addItem(item)
+            }
+            menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.maxY + 4), in: self)
+        }
+
+        @objc private func pickQualityFromMenu(_ sender: NSMenuItem) {
+            guard let raw = sender.representedObject as? String,
+                  let quality = RecordingQuality(rawValue: raw) else { return }
+            options.quality = quality
+            onOptionsChange?(options)
+            needsDisplay = true
+        }
+
+        /// 倒计时下拉：不定时 / 3 秒 / 5 秒（当前档打勾）
+        private func showCountdownMenu(from rect: CGRect) {
+            let menu = NSMenu()
+            for seconds in RecordingOptionsStore.selectableCountdowns {
+                let item = NSMenuItem(title: seconds == 0 ? L10n.t("不定时", "Off") : L10n.t("\(seconds) 秒", "\(seconds)s"),
+                                      action: #selector(pickCountdownFromMenu(_:)),
+                                      keyEquivalent: "")
+                item.target = self
+                item.representedObject = seconds
+                item.state = seconds == options.countdownSeconds ? .on : .off
+                menu.addItem(item)
+            }
+            menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.maxY + 4), in: self)
+        }
+
+        @objc private func pickCountdownFromMenu(_ sender: NSMenuItem) {
+            guard let seconds = sender.representedObject as? Int else { return }
+            options.countdownSeconds = seconds
             onOptionsChange?(options)
             needsDisplay = true
         }

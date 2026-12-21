@@ -15,6 +15,7 @@ final class RecordingFlowController {
     private var recorder: ScreenRecorder?
     private var pendingRegion: RecordingRegion?
     private var recordingURL: URL?
+    private var countdownTask: Task<Void, Never>?
     private var isFinishing = false
 
     /// 录制开始 / 结束（停止、出错、取消）时回调：AppDelegate 用来把停止按钮放到状态栏
@@ -135,7 +136,7 @@ final class RecordingFlowController {
         return control
     }
 
-    /// 开始录制当前选区：关掉遮罩、控制条切到录制态（计时 + 停止）、ScreenRecorder 开录到临时文件
+    /// 开始录制当前选区：关掉遮罩 → 有倒计时先倒数（红框常驻、控制条逐秒显示），否则直接开录
     private func startRecording() {
         guard let region = pendingRegion, recorder == nil, !isFinishing else { return }
         closeMaskWindows()
@@ -143,9 +144,46 @@ final class RecordingFlowController {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("tShot-recording-\(UUID().uuidString).mp4")
         let options = RecordingOptionsStore.load()
+        recordingURL = url
+
+        if options.countdownSeconds > 0 {
+            // 倒计时阶段：录屏区红框常驻不闪 + 控制条「N 秒后开始录制 / ✕」
+            let frame = framePanel ?? RecordingFramePanel()
+            frame.showSteady(around: region.selection)
+            framePanel = frame
+            controlPanel().showCountdown(seconds: options.countdownSeconds)
+            beginCountdown(remaining: options.countdownSeconds, region: region, url: url, options: options)
+        } else {
+            beginCapture(region: region, url: url, options: options)
+        }
+    }
+
+    /// 倒计时：每秒减一，减到 0 真正开录；期间点控制条 ✕ 走 cancelAll（清理红框与临时文件）
+    private func beginCountdown(remaining: Int, region: RecordingRegion, url: URL, options: RecordingOptions) {
+        countdownTask?.cancel()
+        guard remaining > 0, !isFinishing else { return }
+        countdownTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+            } catch {
+                return   // 倒计时被取消
+            }
+            guard let self, !Task.isCancelled, self.recorder == nil, !self.isFinishing else { return }
+            if remaining - 1 > 0 {
+                self.controlPanel().updateCountdown(seconds: remaining - 1)
+                self.beginCountdown(remaining: remaining - 1, region: region, url: url, options: options)
+            } else {
+                self.countdownTask = nil
+                self.beginCapture(region: region, url: url, options: options)
+            }
+        }
+    }
+
+    /// 真正开录：ScreenRecorder 开录 + 红框每 5 秒闪一下 + 停止按钮交给状态栏
+    private func beginCapture(region: RecordingRegion, url: URL, options: RecordingOptions) {
+        guard recorder == nil, !isFinishing else { return }
         let screenRecorder = ScreenRecorder.live()
         recorder = screenRecorder
-        recordingURL = url
 
         // 页面上不留控制条：停止按钮交给状态栏；只留录屏区边框每 5 秒闪一下（点击穿透、不录进视频）
         let beganAt = Date()
@@ -155,7 +193,7 @@ final class RecordingFlowController {
         panel?.close()
         panel = nil
         onRecordingDidStart?(beganAt)
-        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) cursor=\(options.showsCursor)")
+        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) quality=\(options.quality.rawValue, privacy: .public) countdown=\(options.countdownSeconds) cursor=\(options.showsCursor)")
 
         Task { @MainActor in
             do {
@@ -203,9 +241,11 @@ final class RecordingFlowController {
         }
     }
 
-    /// 放弃这次录屏（选区阶段 ESC / 右键 / 出错）
+    /// 放弃这次录屏（选区阶段 ESC / 右键 / 倒计时点 ✕ / 出错）
     private func cancelAll() {
         closeMaskWindows()
+        countdownTask?.cancel()
+        countdownTask = nil
         panel?.close()
         panel = nil
         framePanel?.close()
@@ -224,6 +264,9 @@ final class RecordingFlowController {
                 }
                 self.isFinishing = false
             }
+        } else {
+            // 倒计时阶段取消：还没开始录，删掉预分配的临时路径占位
+            recordingURL = nil
         }
     }
 

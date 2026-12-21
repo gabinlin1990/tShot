@@ -5,9 +5,13 @@ import Foundation
 enum RecordingOptionsStore {
     private static let frameRateKey = "tShot.recording.frameRate"
     private static let showsCursorKey = "tShot.recording.showsCursor"
+    private static let qualityKey = "tShot.recording.quality"
+    private static let countdownKey = "tShot.recording.countdownSeconds"
 
     /// 设置窗口「帧率」下拉里可选的档位（UI 演示默认 15 fps 足够、体积小）
     static let selectableFrameRates = [10, 15, 24, 30, 60]
+    /// 设置窗口「倒计时」下拉里可选的秒数（0 = 不用倒计时）
+    static let selectableCountdowns = [0, 3, 5]
 
     static func load() -> RecordingOptions {
         var options = RecordingOptions.default
@@ -18,6 +22,12 @@ enum RecordingOptionsStore {
         if defaults.object(forKey: showsCursorKey) != nil {
             options.showsCursor = defaults.bool(forKey: showsCursorKey)
         }
+        if let rawQuality = defaults.string(forKey: qualityKey), let quality = RecordingQuality(rawValue: rawQuality) {
+            options.quality = quality
+        }
+        if defaults.object(forKey: countdownKey) != nil {
+            options.countdownSeconds = max(0, defaults.integer(forKey: countdownKey))
+        }
         return options
     }
 
@@ -25,5 +35,7 @@ enum RecordingOptionsStore {
         let defaults = UserDefaults.standard
         defaults.set(options.frameRate, forKey: frameRateKey)
         defaults.set(options.showsCursor, forKey: showsCursorKey)
+        defaults.set(options.quality.rawValue, forKey: qualityKey)
+        defaults.set(options.countdownSeconds, forKey: countdownKey)
     }
 }

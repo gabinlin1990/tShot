@@ -17,6 +17,39 @@ struct RecordingRegion: Equatable, Sendable {
     var scale: CGFloat
 }
 
+/// 录制清晰度：按「输出高度上限」压像素（小区域不放大，原样保留）
+enum RecordingQuality: String, CaseIterable, Equatable, Sendable {
+    case ultra   // 原画：选区点数 × scale（Retina 2x），不设上限
+    case hd      // 高清：最高 1080p
+    case sd      // 标清：最高 720p
+
+    /// 输出视频高度上限（像素）；nil = 不限制
+    var maxPixelHeight: Int? {
+        switch self {
+        case .ultra: return nil
+        case .hd: return 1080
+        case .sd: return 720
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .ultra: return L10n.t("原画", "Original")
+        case .hd: return L10n.t("高清 1080p", "HD 1080p")
+        case .sd: return L10n.t("标清 720p", "SD 720p")
+        }
+    }
+
+    /// 控制条小胶囊上用的短名
+    var shortDisplayName: String {
+        switch self {
+        case .ultra: return L10n.t("原画", "Original")
+        case .hd: return L10n.t("高清", "HD")
+        case .sd: return L10n.t("标清", "SD")
+        }
+    }
+}
+
 /// 录制参数
 struct RecordingOptions: Equatable, Sendable {
     /// 帧率（最终会被 RecordingGeometry.normalizedFrameRate 夹到 1...60；默认 15：UI 演示够用、体积小）
@@ -25,6 +58,10 @@ struct RecordingOptions: Equatable, Sendable {
     var showsCursor: Bool = true
     /// 是否采集系统声音（第一版只留字段，音频写入后续再做）
     var capturesAudio: Bool = false
+    /// 清晰度（默认原画：不压分辨率）
+    var quality: RecordingQuality = .ultra
+    /// 倒计时秒数（0 = 立刻开始；>0 时控制条先倒数再开录）
+    var countdownSeconds: Int = 0
 
     static let `default` = RecordingOptions()
 

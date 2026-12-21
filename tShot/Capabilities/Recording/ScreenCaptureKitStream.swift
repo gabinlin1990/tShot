@@ -35,7 +35,7 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
 
         // 3. 只采选区：sourceRect 用屏幕左上原点点坐标；宽高用偶数像素尺寸
-        let pixelSize = RecordingGeometry.pixelSize(for: region)
+        let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)
         let frameRate = options.normalizedFrameRate
         let config = SCStreamConfiguration()
         config.sourceRect = RecordingGeometry.sourceRect(for: region)

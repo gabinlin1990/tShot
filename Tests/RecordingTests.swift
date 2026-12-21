@@ -190,6 +190,30 @@ func runRecordingTests() -> Int {
     rExpectEqual(RecordingGeometry.duration(firstPTS: 10, lastPTS: 12.5, frameCount: 0, frameInterval: 1.0 / 15.0), 0, "0 帧时长 0")
     rExpectEqual(RecordingGeometry.duration(firstPTS: 5, lastPTS: 4, frameCount: 1, frameInterval: 0.1), 0.1, "时间戳倒退只算一帧不出现负数")
 
+    // MARK: 清晰度（按高度上限等比缩，不放大）+ 倒计时默认值
+    rExpectEqual(RecordingOptions.default.quality, .ultra, "默认清晰度 原画")
+    rExpectEqual(RecordingOptions.default.countdownSeconds, 0, "默认不倒计时")
+    let tall = RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 100, height: 2000),
+                               screenFrame: screen, scale: 1)
+    rExpectEqual(RecordingGeometry.pixelSize(for: tall), RecordingPixelSize(width: 100, height: 2000), "原画不缩")
+    rExpectEqual(RecordingGeometry.pixelSize(for: tall, quality: .hd), RecordingPixelSize(width: 54, height: 1080),
+                 "高清压到高 1080（宽等比 54）")
+    rExpectEqual(RecordingGeometry.pixelSize(for: tall, quality: .sd), RecordingPixelSize(width: 36, height: 720),
+                 "标清压到高 720（宽等比 36）")
+    let wide = RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 2000, height: 100),
+                               screenFrame: screen, scale: 1)
+    rExpectEqual(RecordingGeometry.pixelSize(for: wide, quality: .hd), RecordingPixelSize(width: 2000, height: 100),
+                 "不超过上限时清晰度不改变尺寸（不放大）")
+    let oddTall = RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 999, height: 2000),
+                                  screenFrame: screen, scale: 1)
+    rExpectEqual(RecordingGeometry.pixelSize(for: oddTall, quality: .hd), RecordingPixelSize(width: 538, height: 1080),
+                 "等比后宽度 539.46 四舍五入到偶数 538")
+    rExpectEqual(RecordingGeometry.evenPixelValue(3), 2, "3 取偶 → 2")
+    rExpectEqual(RecordingGeometry.evenPixelValue(4.4), 4, "4.4 → 4")
+    rExpectEqual(RecordingGeometry.evenPixelValue(0.1), 2, "最小 2")
+    rExpectEqual(RecordingQuality.hd.displayName, L10n.t("高清 1080p", "HD 1080p"), "高清显示名")
+    rExpectEqual(RecordingQuality.sd.maxPixelHeight, 720, "标清上限 720")
+
     // MARK: 计时显示
     rExpectEqual(RecordingGeometry.formatElapsed(0), "00:00", "0 秒")
     rExpectEqual(RecordingGeometry.formatElapsed(5.9), "00:05", "5.9 秒向下取整")

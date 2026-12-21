@@ -33,6 +33,16 @@ final class RecordingFramePanel {
         panel.isReleasedWhenClosed = false
     }
 
+    /// 倒计时期间常驻显示（不闪）：让用户在倒数时一直看得到要录的区域
+    func showSteady(around screenRect: CGRect) {
+        stopTimers()
+        let frame = screenRect.insetBy(dx: -2, dy: -2)
+        guard frame.width >= 4, frame.height >= 4 else { return }
+        panel.setFrame(frame, display: true)
+        frameView.needsDisplay = true
+        panel.orderFrontRegardless()
+    }
+
     /// 开始闪烁：立刻闪一下，之后每 `flashInterval` 秒再闪一下（每次约 `flashDuration` 秒后隐去）
     /// `screenRect` 是录屏区（全局屏幕坐标，Cocoa 左下原点）
     func startFlashing(around screenRect: CGRect) {
