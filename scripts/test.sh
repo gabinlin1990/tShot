@@ -9,7 +9,7 @@ OUT_DIR=".build-tests"
 mkdir -p "$OUT_DIR"
 
 echo "==> 类型检查 App 全部源码（防止“单测全绿但 App 编不过”）"
-swiftc -typecheck -target "$(uname -m)-apple-macos14.0" tShot/*.swift tShot/Capabilities/OCR/*.swift tShot/Capabilities/Recording/*.swift
+swiftc -typecheck -target "$(uname -m)-apple-macos14.0" tShot/*.swift tShot/Capabilities/OCR/*.swift tShot/Capabilities/Recording/*.swift tShot/Capabilities/LongCapture/*.swift
 
 echo "==> 编译测试 (swiftc)"
 swiftc -O \
@@ -39,6 +39,10 @@ swiftc -O \
   tShot/Capabilities/Recording/VideoFrameWriting.swift \
   tShot/Capabilities/Recording/ScreenStreaming.swift \
   tShot/Capabilities/Recording/ScreenRecorder.swift \
+  tShot/Capabilities/LongCapture/LongCaptureModels.swift \
+  tShot/Capabilities/LongCapture/PixelBuffer.swift \
+  tShot/Capabilities/LongCapture/ScrollStitch.swift \
+  tShot/Capabilities/LongCapture/LongImageStitcher.swift \
   Tests/GeometryTests.swift \
   Tests/AnnotationSessionTests.swift \
   Tests/HistoryTests.swift \
@@ -46,6 +50,7 @@ swiftc -O \
   Tests/AnnotationToolsTests.swift \
   Tests/OCRTests.swift \
   Tests/OCRCropTests.swift \
+  Tests/StitchTests.swift \
   Tests/AnnotationPainterTests.swift \
   Tests/DocumentModelTests.swift \
   Tests/ToolbarLayoutTests.swift \

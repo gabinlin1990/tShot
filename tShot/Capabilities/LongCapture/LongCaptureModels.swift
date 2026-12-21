@@ -1,0 +1,62 @@
+import Foundation
+
+// 长图拼接能力层的数据模型（纯 Swift，不依赖 AppKit / ScreenCaptureKit / 界面）。
+
+/// 长图滚动方向 = 用户往哪边滚（也就是想看哪边的新内容）
+enum ScrollDirection: Equatable, Sendable {
+    case down   // 向下滚：内容上移，新内容从底部进来
+    case up     // 向上滚：内容下移，新内容从顶部进来
+    case right  // 向右滚：内容左移，新内容从右侧进来
+    case left   // 向左滚：内容右移，新内容从左侧进来
+
+    /// 是否沿水平轴滚动
+    var isHorizontal: Bool { self == .left || self == .right }
+}
+
+/// 拼接参数
+struct StitchConfig: Equatable, Sendable {
+    /// 采样步长（像素）：比较时沿「线」方向每隔几个像素取一个点，加快速度
+    var sampleStep: Int = 4
+    /// 粗筛用的行带高度（像素）：先用新帧重叠侧的一小段去画布上滑窗找位置
+    var probeLines: Int = 24
+    /// 平均色差上限（0-255）：重叠区逐通道平均绝对差不超过它才算匹配
+    var maxMeanDiff: Double = 8
+    /// 最少重叠像素：重叠比这个还小就不可信，判失败
+    var minOverlap: Int = 16
+    /// 长图最大长度（像素，沿滚动方向）：超过后不再拼，返回 limitReached
+    var maxLength: Int = 30000
+
+    static let `default` = StitchConfig()
+}
+
+/// 配准结果（成功时）
+struct StitchAlignment: Equatable, Sendable {
+    /// 这一帧相对上一帧的实际位移（像素，沿滚动方向）；0 = 画面没动
+    let newLines: Int
+    /// 重叠区平均色差（越小越可信）
+    let cost: Double
+}
+
+/// 拼接失败原因
+enum StitchFailure: Error, Equatable, Sendable {
+    /// 新帧和已有长图在垂直于滚动的方向上尺寸对不上
+    case sizeMismatch
+    /// 所有候选重叠都小于 minOverlap（滚过头了 / 帧本身太小），没法比
+    case insufficientOverlap
+    /// 找到了候选位置但匹配度不达标（可能是动态内容、吸顶栏等固定元素干扰）
+    case lowConfidence(bestCost: Double)
+}
+
+/// 每次喂一帧的结果
+enum StitchOutcome: Equatable, Sendable {
+    /// 第一帧：画布初始化
+    case started
+    /// 匹配成功并拼入了新内容；newLines = 实际位移（像素，沿滚动方向）
+    case appended(newLines: Int)
+    /// 新帧和上一帧一致：画面没动（可能已经滚到底 / 没滚成）
+    case unchanged
+    /// 超过最大长度上限，已忽略这一帧
+    case limitReached
+    /// 配准失败，画布未改动
+    case failed(StitchFailure)
+}

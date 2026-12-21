@@ -113,7 +113,7 @@ tShot/
 │   ├── ScreenCaptureKitStream.swift # ScreenCaptureKit SCStream 实现（只取 complete 帧、排除自家窗口）
 │   ├── ScreenRecorder.swift      # 能力层入口：start/stop/cancel 生命周期 + 帧写入串行队列（可单测）
 │   └── ScreenRecorder+Live.swift # static live() = ScreenCaptureKitStream + AssetWriterVideoWriter
-└── Capabilities/OCR/         # OCR 能力层（选区内文字识别：按 `t` 触发）
+├── Capabilities/OCR/         # OCR 能力层（选区内文字识别：按 `t` 触发）
     ├── OCRModels.swift       # OCRTextLine / OCRResult / OCROptions / OCRError（纯数据，不出现 Vision 类型）
     ├── OCRGeometry.swift     # 归一化框 → 选区视图/像素坐标、阅读顺序排序（纯函数，可单测）
     ├── OCRRecognizing.swift  # 能力接口协议（换引擎只换实现）
@@ -122,6 +122,11 @@ tShot/
     ├── OCRCrop.swift         # 选区裁剪纯几何：视图坐标（左下原点、点）→ 图像像素（左上原点、整像素、夹取）（可单测）
     ├── OCRResultPanelController.swift # 识别结果浮窗：只读可选中 NSTextView + 「复制」/「关闭」/Esc；层级高于遮罩（可单测不了，走 typecheck）
     └── OCRSelectionService.swift # 胶水层：裁剪 → OCRService.live 识别 → 结果浮窗 / 错误文案；运行中忽略重复触发；关窗后把 key window 还给遮罩
+└── Capabilities/LongCapture/ # 长图拼接能力层（纯算法，尚未接滚动驱动/界面）
+    ├── LongCaptureModels.swift   # ScrollDirection / StitchConfig / StitchAlignment / StitchFailure / StitchOutcome
+    ├── PixelBuffer.swift         # RGBA8 像素缓冲 + CGImage 互转（第 0 行是顶部）
+    ├── ScrollStitch.swift        # 核心：重叠配准算真实位移 + 把新帧拼进长图（四方向，纯函数，可单测）
+    └── LongImageStitcher.swift   # 有状态封装：按顺序喂帧，第一帧建画布，自动配准拼接
 Tests/
 ├── GeometryTests.swift       # 几何纯函数断言
 └── main.swift                # 测试入口
@@ -157,7 +162,7 @@ scripts/test.sh               # 一键跑单测（swiftc 编译 + 运行）
 bash scripts/test.sh
 ```
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 707 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 753 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，23 项）：默认显示 ⌥⌘A、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
@@ -172,6 +177,7 @@ bash scripts/test.sh
 - **样式持久化**（`Tests/StylePersistenceTests.swift`，180 项）：默认载入=默认值、改颜色/线宽/字体/lastTool 保存后重载一致且其它工具不受影响、快照 JSON 与稳定字符串键、损坏/缺字段/类型错/未知版本回退默认、clearPersistence、缺失工具补默认与越界夹取。
 - **交互 reducer**（`Tests/SelectionInteractionTests.swift`，31 项）：按下判定优先级（选中标注手柄 > 点中已有标注主体（不论工具是否激活，后画在上）> 激活工具 + 选区内空白画新的 > 有标注锁定选区 > 选区手柄/内部 > 重新框选）、四种形态主体命中与手柄命中、工具激活时点选切换不同箭头、越界选中下标忽略。
 - **OCR 选区裁剪**（`Tests/OCRCropTests.swift`，28 项）：1x / 2x / 非零原点选区 → 图像像素矩形、Y 翻转（视图底边 = 图像最下面几行）、越界夹取、完全在图外 / 宽高不足 1 像素 / 零尺寸 / 空选区 / 视图或图像尺寸为 0 → nil、小数像素取整（1.5x）、`crop` 尺寸与位置（右下角涂绿验证没把 Y 搞反）。
+- **长图拼接**（`Tests/StitchTests.swift`，46 项）：合成内容 + 确定性噪声 → 帧间配准算真实位移（发给滚动多少无关）、向下单步/多步累加、向上从顶部拼、水平向右/向左拼、画面没动（unchanged）、滚过头 lowConfidence、帧太小 insufficientOverlap、不相关画面 lowConfidence、尺寸不一致 sizeMismatch、噪声容忍、最大长度上限 limitReached、`PixelBuffer` ⇄ `CGImage` 往返与顶行方向。1440x900 帧拼一次 ≈ 32ms，2880x1800 ≈ 92ms。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
 
 改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。
