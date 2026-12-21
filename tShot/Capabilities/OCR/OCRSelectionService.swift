@@ -14,12 +14,14 @@ final class OCRSelectionService {
     private init() {}
 
     /// 识别选区内的文字：
-    /// - 识别到文字 → 弹结果浮窗（只读可复制），关窗后键盘还给原来的截图遮罩
-    /// - 没识别到文字 / 出图失败 / 引擎报错 → `onError` 拿文案（主线程回调）
+    /// - 识别期间在选区上方显示「正在识别文字…」转圈提示（`screenRect` 是选区的全局屏幕坐标）
+    /// - 识别到文字 → 收提示、弹结果浮窗（只读可复制），关窗后键盘还给原来的截图遮罩
+    /// - 没识别到文字 / 出图失败 / 引擎报错 → 收提示、`onError` 拿文案（主线程回调）
     /// - 上一次还在识别中 → 这次直接忽略（避免连按 `t` 叠多次识别）
     func recognize(fullImage: CGImage,
                    viewSize: CGSize,
                    selection: CGRect,
+                   screenRect: CGRect? = nil,
                    onError: @escaping (String) -> Void) {
         guard !isRunning else { return }
         guard let cropped = OCRCrop.crop(from: fullImage, viewSize: viewSize, selection: selection) else {
@@ -28,16 +30,19 @@ final class OCRSelectionService {
         }
 
         isRunning = true
+        OCRProgressHUD.shared.show(selectionScreen: screenRect)
         Task { @MainActor in
             defer { self.isRunning = false }
             do {
                 let text = try await OCRService.live.recognizeText(in: cropped).text
+                OCRProgressHUD.shared.hide()
                 if text.isEmpty {
                     onError("没有识别到文字")
                 } else {
                     self.present(text: text)
                 }
             } catch {
+                OCRProgressHUD.shared.hide()
                 onError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
         }

@@ -194,6 +194,41 @@ func runOCRTests() -> Int {
     oExpect(OCRError.recognitionFailed("boom").errorDescription?.contains("boom") == true, "错误描述含原因")
 
     // ============================================================
+    // MARK: - 进度提示浮窗位置（progressHUDFrame）
+    // ============================================================
+
+    let hudScreen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let hudSize = CGSize(width: 156, height: 40)
+
+    // 常规：贴选区上方居中
+    let midSel = CGRect(x: 500, y: 300, width: 400, height: 200)
+    let midHUD = OCRGeometry.progressHUDFrame(selectionScreen: midSel, screen: hudScreen, size: hudSize)
+    oExpectClose(midHUD.width, 156, "HUD 宽 = 给定宽")
+    oExpectClose(midHUD.height, 40, "HUD 高 = 给定高")
+    oExpectClose(midHUD.midX, midSel.midX, "水平居中于选区")
+    oExpectClose(midHUD.minY, midSel.maxY + 12, "贴在选区上方 12 点")
+
+    // 选区贴顶：上方放不下 → 翻到下方
+    let topSel = CGRect(x: 500, y: 820, width: 400, height: 70)
+    let topHUD = OCRGeometry.progressHUDFrame(selectionScreen: topSel, screen: hudScreen, size: hudSize)
+    oExpectClose(topHUD.maxY, topSel.minY - 12, "上方放不下 → 翻到选区下方 12 点")
+
+    // 选区贴左 / 贴右：水平夹在屏幕内（边距 8）
+    let leftSel = CGRect(x: 0, y: 300, width: 60, height: 100)
+    let leftHUD = OCRGeometry.progressHUDFrame(selectionScreen: leftSel, screen: hudScreen, size: hudSize)
+    oExpectClose(leftHUD.minX, 8, "左边挤不下 → 夹到左边距 8")
+    let rightSel = CGRect(x: 1400, y: 300, width: 40, height: 100)
+    let rightHUD = OCRGeometry.progressHUDFrame(selectionScreen: rightSel, screen: hudScreen, size: hudSize)
+    oExpectClose(rightHUD.maxX, 1440 - 8, "右边挤不下 → 夹到右边距 8")
+
+    // 选区几乎占满整屏（上下都没地方）：仍夹在屏幕内、尺寸不变
+    let fullSel = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let fullHUD = OCRGeometry.progressHUDFrame(selectionScreen: fullSel, screen: hudScreen, size: hudSize)
+    oExpectEqual(fullHUD.size, hudSize, "占满屏时尺寸不变")
+    oExpect(fullHUD.minX >= 8 - 0.0001 && fullHUD.maxX <= 1440 - 8 + 0.0001
+            && fullHUD.minY >= 8 - 0.0001 && fullHUD.maxY <= 900 - 8 + 0.0001, "占满屏时仍夹在屏幕边距 8 内")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

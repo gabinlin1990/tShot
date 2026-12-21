@@ -452,10 +452,14 @@ extension SelectionView {
             NSSound.beep()
             return
         }
+        // 选区 → 全局屏幕坐标：给「正在识别文字…」进度提示定位用（贴选区上方）
+        let windowRect = convert(selection, to: nil)
+        let screenRect = window?.convertToScreen(windowRect)
         OCRSelectionService.shared.recognize(
             fullImage: screenshotCG,
             viewSize: bounds.size,
-            selection: selection
+            selection: selection,
+            screenRect: screenRect
         ) { [weak self] message in
             self?.showOCRFailure(message)
         }

@@ -53,6 +53,24 @@ enum OCRGeometry {
         }
     }
 
+    /// OCR 进度提示小浮窗的位置（全局屏幕坐标，点）：贴选区上方居中；
+    /// 上方放不下翻到下方；水平和垂直都夹在屏幕内。
+    static func progressHUDFrame(selectionScreen: CGRect, screen: CGRect, size: CGSize) -> CGRect {
+        let gap: CGFloat = 12
+        let edge: CGFloat = 8
+        let maxX = max(screen.minX + edge, screen.maxX - size.width - edge)
+        let x = min(max(selectionScreen.midX - size.width / 2, screen.minX + edge), maxX)
+
+        var y = selectionScreen.maxY + gap
+        if y + size.height > screen.maxY - edge {
+            y = selectionScreen.minY - gap - size.height
+        }
+        let maxY = max(screen.minY + edge, screen.maxY - size.height - edge)
+        y = min(max(y, screen.minY + edge), maxY)
+
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
     /// 两行是否算同一行：垂直中心差 ≤ 较矮那行高度的一半（零高度时用极小阈值兜底）
     private static func isSameRow(_ lhs: OCRTextLine, _ rhs: OCRTextLine) -> Bool {
         let a = lhs.boundingBox
