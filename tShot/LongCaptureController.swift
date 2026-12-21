@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 import os
 
 private let longCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "LongCapture")

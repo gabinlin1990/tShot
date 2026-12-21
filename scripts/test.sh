@@ -9,7 +9,8 @@ OUT_DIR=".build-tests"
 mkdir -p "$OUT_DIR"
 
 echo "==> 类型检查 App 全部源码（防止“单测全绿但 App 编不过”）"
-swiftc -typecheck -target "$(uname -m)-apple-macos14.0" tShot/*.swift tShot/Capabilities/OCR/*.swift tShot/Capabilities/Recording/*.swift tShot/Capabilities/LongCapture/*.swift
+# 与 Xcode 工程对齐的三个设置：SWIFT_VERSION=5.0、默认隔离 nonisolated、MemberImportVisibility（缺 import 会像 Xcode 一样报错）
+swiftc -typecheck -swift-version 5 -default-isolation nonisolated -enable-upcoming-feature MemberImportVisibility -target "$(uname -m)-apple-macos14.0" tShot/*.swift tShot/Capabilities/*/*.swift
 
 echo "==> 编译测试 (swiftc)"
 swiftc -O \
