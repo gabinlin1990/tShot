@@ -76,4 +76,36 @@ enum ScreenCapturer {
         }
         return cropped
     }
+
+    /// 跨屏合成：按 `CrossScreenCompose.plan` 把各屏裁好的小图拼成一张图。
+    /// 画布尺寸 / 每块的裁剪与放置位置都由纯几何方案给出（有单测），这里只建上下文并按放置矩形画进去；
+    /// 1x 屏放在 2x 画布上时会被放大，用高质量插值。屏幕上没有屏可覆盖的缺角
+    /// （副屏比主屏矮、选区拖到屏幕外等）保持透明，不伪造内容。
+    /// - Parameter images: 与 `plan.pieces` 一一对应（同序）的裁剪结果
+    static func stitch(plan: CrossScreenCompose.Plan, images: [CGImage]) -> CGImage? {
+        let width = Int(plan.canvasSize.width.rounded())
+        let height = Int(plan.canvasSize.height.rounded())
+        guard width > 0, height > 0, images.count == plan.pieces.count else { return nil }
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .high
+
+        for (index, piece) in plan.pieces.enumerated() {
+            // placement 是「左上原点像素」，CGContext 是左下原点 → 翻 y
+            let placement = piece.placement
+            let rect = CGRect(x: placement.minX,
+                              y: CGFloat(height) - placement.maxY,
+                              width: placement.width,
+                              height: placement.height)
+            ctx.draw(images[index], in: rect)
+        }
+        return ctx.makeImage()
+    }
 }

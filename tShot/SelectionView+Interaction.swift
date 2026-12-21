@@ -148,14 +148,17 @@ extension SelectionView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let point = clamped(convert(event.locationInWindow, from: nil))
+        let rawPoint = convert(event.locationInWindow, from: nil)
+        let point = clamped(rawPoint)
+        // 跨屏选区：拖框 / 拉伸用「没夹回本屏」的原始点，选区才能越过本屏边缘延伸到相邻屏
+        let freePoint = allowsCrossScreenSelection ? rawPoint : point
         switch mode {
         case .creating:
-            selection = SelectionGeometry.rect(from: anchor, to: point)
+            selection = SelectionGeometry.rect(from: anchor, to: freePoint)
         case .moving:
             selection = SelectionGeometry.moved(rect: selection, to: point, grabOffset: moveGrabOffset, bounds: bounds)
         case .resizing(let handle):
-            selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: point)
+            selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: freePoint)
         case .drawingAnnotation:
             updateDraft(to: point)
         case .movingAnnotation:
@@ -178,18 +181,28 @@ extension SelectionView {
         default:
             break
         }
+        // 选区变了：通知外部（跨屏选区要广播到其它屏的遮罩上）
+        switch mode {
+        case .creating, .moving, .resizing:
+            onSelectionChanged?(selection.isNull ? nil : selection)
+        default:
+            break
+        }
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        let point = clamped(convert(event.locationInWindow, from: nil))
+        let rawPoint = convert(event.locationInWindow, from: nil)
+        let point = clamped(rawPoint)
+        // 跨屏选区：松手时也按未夹取的原始点算，选区才停得住（不回弹到本屏边缘）
+        let freePoint = allowsCrossScreenSelection ? rawPoint : point
         switch mode {
         case .creating:
-            selection = SelectionGeometry.rect(from: anchor, to: point)
+            selection = SelectionGeometry.rect(from: anchor, to: freePoint)
         case .moving:
             selection = SelectionGeometry.moved(rect: selection, to: point, grabOffset: moveGrabOffset, bounds: bounds)
         case .resizing(let handle):
-            selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: point)
+            selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: freePoint)
         case .drawingAnnotation:
             updateDraft(to: point)
             finishDraft()
@@ -228,6 +241,16 @@ extension SelectionView {
         }
         flushStyleSave()                        // 松手：去抖中的样式改动立即落盘
         needsDisplay = true
+
+        // 松手后把最终选区（或"选区没了"）同步给外部：跨屏选区结束时要把其它屏的高亮收掉
+        if allowsCrossScreenSelection {
+            switch finishedMode {
+            case .creating, .moving, .resizing:
+                onSelectionChanged?(selection.isNull ? nil : selection)
+            default:
+                break
+            }
+        }
 
         // 录制选区模式：选区变化（拖选 / 移动 / 拉伸完）通知外部更新录制区域与控制条
         if isRecordingPicker, SelectionGeometry.isValid(selection) {

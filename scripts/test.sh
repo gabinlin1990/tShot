@@ -17,6 +17,11 @@ swiftc -O \
   tShot/SelectionGeometry.swift \
   tShot/SelectionToolbarLayout.swift \
   tShot/CaptureGeometry.swift \
+  tShot/CrossScreenCompose.swift \
+  tShot/PinOpacity.swift \
+  tShot/PinSummary.swift \
+  tShot/NSScreen+Display.swift \
+  tShot/ScreenCapturer.swift \
   tShot/Annotation.swift \
   tShot/AnnotationDocument.swift \
   tShot/ToolStyleStore.swift \
@@ -74,6 +79,9 @@ swiftc -O \
   Tests/ShelfStoreTests.swift \
   Tests/StatusBarVisibilityTests.swift \
   Tests/StatusBarIconTests.swift \
+  Tests/CrossScreenComposeTests.swift \
+  Tests/CrossScreenStitchTests.swift \
+  Tests/PinOpacityTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 

@@ -10,6 +10,8 @@ final class PinManager {
 
     private var controllers: [PinWindowController] = []
     private var cascadeStep = 0
+    /// 每张贴图的稳定编号（菜单项靠它指定操作哪一张，删掉别的贴图也不会串号）
+    private var nextID = 1
 
     private init() {}
 
@@ -20,6 +22,26 @@ final class PinManager {
 
     /// 当前贴图数量
     var count: Int { controllers.count }
+
+    /// 所有贴图的信息（状态栏「贴图」子菜单按这个列表显示），序号从 1 开始
+    var summaries: [PinSummary] {
+        controllers.enumerated().map { offset, controller in
+            PinSummary(
+                id: controller.id,
+                index: offset + 1,
+                pointSize: controller.pointSize,
+                pixelSize: CGSize(width: controller.image.width, height: controller.image.height),
+                frame: controller.frame,
+                isClickThrough: controller.isClickThrough,
+                opacity: controller.opacity
+            )
+        }
+    }
+
+    /// 有贴图正处在鼠标穿透状态（状态栏要提供「取消穿透」恢复入口）
+    var hasClickThroughPin: Bool {
+        controllers.contains { $0.isClickThrough }
+    }
 
     /// 把一张图贴到屏幕上。
     /// - Parameters:
@@ -56,14 +78,31 @@ final class PinManager {
         }
 
         let controller = PinWindowController(image: image, pointSize: size, frame: frame)
+        controller.id = nextID
+        nextID += 1
         controller.onClose = { [weak self, weak controller] in
             guard let self, let controller else { return }
             self.controllers.removeAll { $0 === controller }
         }
+        // 用户调了不透明度 → 记住（下一张贴图沿用）
+        controller.onOpacityChanged = { value in
+            PinOpacity.save(value)
+        }
         controllers.append(controller)
+        // 新贴图沿用最后一张的不透明度（不写回 UserDefaults，值没变）
+        controller.setOpacity(PinOpacity.load(), remember: false)
         controller.present()
-        pinManagerLogger.info("贴图：\(image.width)×\(image.height)px → \(Int(size.width))×\(Int(size.height))pt @ (\(Int(frame.minX)), \(Int(frame.minY)))")
+        pinManagerLogger.info("贴图 #\(controller.id)：\(image.width)×\(image.height)px → \(Int(size.width))×\(Int(size.height))pt @ (\(Int(frame.minX)), \(Int(frame.minY)))")
         return controller
+    }
+
+    /// 关掉指定的一张贴图（`id` 来自 `summaries`）
+    func close(id: Int) {
+        guard let controller = controllers.first(where: { $0.id == id }) else { return }
+        // 先摘掉回调再关：避免 onClose 里再操作已经清掉的列表
+        controller.onClose = nil
+        controllers.removeAll { $0 === controller }
+        controller.close()
     }
 
     /// 关掉所有贴图
@@ -73,6 +112,18 @@ final class PinManager {
         for controller in all {
             controller.onClose = nil
             controller.close()
+        }
+    }
+
+    /// 开启 / 取消某张贴图的鼠标穿透（每张贴图独立记录状态）
+    func setClickThrough(_ on: Bool, id: Int) {
+        controllers.first { $0.id == id }?.setClickThrough(on)
+    }
+
+    /// 把所有贴图的鼠标穿透都取消（状态栏「取消全部穿透」恢复入口）
+    func clearClickThrough() {
+        for controller in controllers where controller.isClickThrough {
+            controller.setClickThrough(false)
         }
     }
 
