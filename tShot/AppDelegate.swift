@@ -27,8 +27,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "camera", accessibilityDescription: "tShot")
-            button.image?.isTemplate = true
+            button.image = StatusBarIcon.image   // logo 的单色（灰色）版：取景角 + 圆点，template 自适应菜单栏深浅色
             button.toolTip = "tShot"
         }
         // 主状态栏图标默认隐藏（设置 → 状态栏 可打开）；录制时的红色停止按钮独立显示，不受影响
