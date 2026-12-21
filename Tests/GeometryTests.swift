@@ -19,6 +19,11 @@ private func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: St
     expect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", file: file, line: line)
 }
 
+private func expectClose(_ actual: CGFloat, _ expected: CGFloat, _ message: String = "",
+                         tolerance: CGFloat = 0.01, file: String = #file, line: Int = #line) {
+    expect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", file: file, line: line)
+}
+
 /// 跑全部几何单测，返回失败断言数（0 = 全过）
 func runGeometryTests() -> Int {
     failures = 0
@@ -152,6 +157,38 @@ func runGeometryTests() -> Int {
                 8, "2x：线宽 4 点 → 8 像素")
     expectEqual(AnnotationGeometry.pixelLineWidth(4, selection: .null, imageSize: annotationImage),
                 4, "选区为空 → 原样返回")
+
+    // 点换算：视图坐标（左下原点）→ 像素点（左上原点）
+    expectEqual(AnnotationGeometry.pixelPoint(for: CGPoint(x: 450, y: 350),
+                                              selection: annotationSelection,
+                                              imageSize: annotationImage),
+                CGPoint(x: 100, y: 300), "点 → 像素（翻转 Y）")
+
+    // 箭头头部几何：tail (0,0) → tip (100,0)，线宽 4 → 头长 14、±25°
+    if let head = AnnotationGeometry.arrowHeadPoints(from: CGPoint(x: 0, y: 0),
+                                                     to: CGPoint(x: 100, y: 0), lineWidth: 4) {
+        let headLength: CGFloat = 14
+        let angle: CGFloat = 25 * .pi / 180
+        expectClose(head.left.x, 100 - headLength * cos(angle), "左头 x")
+        expectClose(head.left.y, -headLength * sin(angle), "左头 y")
+        expectClose(head.right.x, 100 - headLength * cos(angle), "右头 x")
+        expectClose(head.right.y, headLength * sin(angle), "右头 y")
+    } else {
+        expect(false, "箭头头部应有值")
+    }
+
+    // 短箭头：头长被限制在箭身 60% 内（10 × 0.6 = 6，而不是 8×3.5=28）
+    if let head = AnnotationGeometry.arrowHeadPoints(from: CGPoint(x: 0, y: 0),
+                                                     to: CGPoint(x: 10, y: 0), lineWidth: 8) {
+        expectClose(head.left.x, 10 - 6 * cos(25 * .pi / 180), "短箭头头长被夹住")
+        expectClose(head.right.y, 6 * sin(25 * .pi / 180), "短箭头右头 y")
+    } else {
+        expect(false, "短箭头头部应有值")
+    }
+
+    // 零长度箭头 → nil
+    expect(AnnotationGeometry.arrowHeadPoints(from: CGPoint(x: 5, y: 5), to: CGPoint(x: 5, y: 5), lineWidth: 4) == nil,
+           "零长度箭头 → nil")
 
     // ============================================================
     // MARK: - 结果

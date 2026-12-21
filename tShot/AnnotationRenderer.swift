@@ -23,37 +23,64 @@ enum AnnotationRenderer {
 
         let width = CGFloat(image.width)
         let height = CGFloat(image.height)
+        let imageSize = CGSize(width: width, height: height)
 
         // 1. 底图（CGContext 默认 y 向上，整图方向正常）
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        // 2. 逐个画方框：视图坐标 → 像素（左上原点）→ 翻成 CG 的 y 向上
+        // 2. 逐个画标注
         for annotation in annotations {
-            let pixelRect = AnnotationGeometry.pixelRect(
-                for: annotation.rect,
-                selection: selection,
-                imageSize: CGSize(width: width, height: height)
-            )
-            let cgRect = CGRect(
-                x: pixelRect.minX,
-                y: height - pixelRect.maxY,
-                width: pixelRect.width,
-                height: pixelRect.height
-            )
             let lineWidth = AnnotationGeometry.pixelLineWidth(
                 annotation.lineWidth,
                 selection: selection,
-                imageSize: CGSize(width: width, height: height)
+                imageSize: imageSize
             )
 
-            ctx.setStrokeColor(annotation.color.cgColor)
-            ctx.setLineWidth(lineWidth)
-            // 线宽收在矩形内侧（和屏幕上画的一致）
-            let inset = lineWidth / 2
-            if cgRect.width > lineWidth, cgRect.height > lineWidth {
-                ctx.stroke(cgRect.insetBy(dx: inset, dy: inset))
-            } else {
-                ctx.stroke(cgRect)
+            switch annotation.shape {
+            case .rectangle(let rect):
+                // 视图坐标 → 像素（左上原点）→ 翻成 CG 的 y 向上
+                let pixelRect = AnnotationGeometry.pixelRect(for: rect, selection: selection, imageSize: imageSize)
+                let cgRect = CGRect(
+                    x: pixelRect.minX,
+                    y: height - pixelRect.maxY,
+                    width: pixelRect.width,
+                    height: pixelRect.height
+                )
+                ctx.setStrokeColor(annotation.color.cgColor)
+                ctx.setLineWidth(lineWidth)
+                // 线宽收在矩形内侧（和屏幕上画的一致）
+                let inset = lineWidth / 2
+                if cgRect.width > lineWidth, cgRect.height > lineWidth {
+                    ctx.stroke(cgRect.insetBy(dx: inset, dy: inset))
+                } else {
+                    ctx.stroke(cgRect)
+                }
+
+            case .arrow(let tail, let tip):
+                // pixelPoint 返回像素坐标（左上原点，y 向下）；CGContext 是 y 向上 → 翻转 Y
+                let pixelTail = AnnotationGeometry.pixelPoint(for: tail, selection: selection, imageSize: imageSize)
+                let pixelTip = AnnotationGeometry.pixelPoint(for: tip, selection: selection, imageSize: imageSize)
+                let p = CGPoint(x: pixelTail.x, y: height - pixelTail.y)
+                let q = CGPoint(x: pixelTip.x, y: height - pixelTip.y)
+                guard p != q else { break }
+
+                ctx.setStrokeColor(annotation.color.cgColor)
+                ctx.setLineWidth(lineWidth)
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
+
+                // 箭身
+                ctx.move(to: p)
+                ctx.addLine(to: q)
+                ctx.strokePath()
+
+                // 箭头
+                if let head = AnnotationGeometry.arrowHeadPoints(from: p, to: q, lineWidth: lineWidth) {
+                    ctx.move(to: head.left)
+                    ctx.addLine(to: q)
+                    ctx.addLine(to: head.right)
+                    ctx.strokePath()
+                }
             }
         }
 

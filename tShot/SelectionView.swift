@@ -1,32 +1,40 @@
 import Cocoa
 
+/// 标注工具
+enum AnnotationTool: Equatable {
+    case rectangle      // 方框
+    case arrow          // 箭头
+}
+
 /// 铺满单块屏幕的选区视图。
 /// 它画的是一张"冻结的屏幕截图"（不是透明挖洞）：整屏都是我们自己的不透明内容，
 /// 所以鼠标/键盘事件永远只落在本视图上，碰不到下面的任何真实窗口。
-/// 几何计算都在 `SelectionGeometry` 里（纯函数，有单测）。
+/// 几何计算都在 `SelectionGeometry` / `AnnotationGeometry` 里（纯函数，有单测）。
 class SelectionView: NSView {
     private enum DragMode {
         case none
         case creating                   // 从空白处/选区外按下：重新拉选区
         case moving                     // 按住选区内部：整体移动
         case resizing(SelectionGeometry.Handle)   // 按住边/角手柄：拉伸
-        case drawingAnnotation          // 方框标注模式下：拖出一个标注方框
+        case drawingAnnotation          // 标注模式下：正在画方框 / 箭头
     }
 
     private enum ToolbarItem {
-        case toolToggle                 // 「方框」开关
+        case tool(AnnotationTool)       // 「方框」「箭头」开关
         case color(Int)                 // 颜色圆点
         case thickness(Int)             // 细 / 中 / 粗
     }
 
     private struct ToolbarLayout {
         let frame: CGRect
-        let toolRect: CGRect
+        let toolRects: [CGRect]         // 顺序与 annotationTools 一致
         let colorRects: [CGRect]
         let widthRects: [CGRect]
     }
 
     // 标注工具的可选项
+    private let annotationTools: [AnnotationTool] = [.rectangle, .arrow]
+    private let annotationToolNames = ["方框", "箭头"]
     private let annotationColors: [NSColor] = [
         NSColor(red: 1.00, green: 0.23, blue: 0.19, alpha: 1),   // 红
         NSColor(red: 1.00, green: 0.80, blue: 0.00, alpha: 1),   // 黄
@@ -39,7 +47,8 @@ class SelectionView: NSView {
 
     private let toolbarHeight: CGFloat = 34
     private let toolbarPadding: CGFloat = 8
-    private let toolbarToolWidth: CGFloat = 52
+    private let toolWidth: CGFloat = 44
+    private let toolSpacing: CGFloat = 4
     private let colorDotSize: CGFloat = 22
     private let colorDotSpacing: CGFloat = 2
     private let thicknessWidth: CGFloat = 26
@@ -56,7 +65,7 @@ class SelectionView: NSView {
     // 标注
     private var annotations: [Annotation] = []
     private var draftAnnotation: Annotation?       // 正在拖的那个
-    private var annotationToolActive = false       // 「方框」模式开关
+    private var activeTool: AnnotationTool?        // 当前标注工具（nil = 不在标注模式）
     private var annotationColorIndex = 0
     private var annotationWidthIndex = 1           // 默认「中」
 
@@ -98,7 +107,7 @@ class SelectionView: NSView {
         // 还没拖出选区就只画暗色
         guard !selection.isNull, !selection.isEmpty else { return }
 
-        // 3. 标注方框（已落的 + 正在拖的）
+        // 3. 标注（已落的 + 正在拖的）
         for annotation in annotations {
             strokeAnnotation(annotation)
         }
@@ -125,23 +134,44 @@ class SelectionView: NSView {
         NSAttributedString(string: text, attributes: attributes)
             .draw(at: CGPoint(x: selection.minX, y: selection.minY - 20))
 
-        // 7. 工具栏（方框 / 颜色 / 粗细）
+        // 7. 工具栏（工具 / 颜色 / 粗细）
         if let layout = toolbarLayout() {
             drawToolbar(layout)
         }
     }
 
     private func strokeAnnotation(_ annotation: Annotation) {
-        let rect = annotation.rect
-        guard rect.width > 0, rect.height > 0 else { return }
-        let half = annotation.lineWidth / 2
-        let inner = (rect.width > annotation.lineWidth && rect.height > annotation.lineWidth)
-            ? rect.insetBy(dx: half, dy: half)
-            : rect
-        let path = NSBezierPath(rect: inner)
-        path.lineWidth = annotation.lineWidth
-        annotation.color.setStroke()
-        path.stroke()
+        let width = annotation.lineWidth
+        switch annotation.shape {
+        case .rectangle(let rect):
+            guard rect.width > 0, rect.height > 0 else { return }
+            let half = width / 2
+            let inner = (rect.width > width && rect.height > width)
+                ? rect.insetBy(dx: half, dy: half)
+                : rect
+            let path = NSBezierPath(rect: inner)
+            path.lineWidth = width
+            annotation.color.setStroke()
+            path.stroke()
+
+        case .arrow(let tail, let tip):
+            guard tail != tip else { return }
+            let path = NSBezierPath()
+            path.lineWidth = width
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            // 箭身
+            path.move(to: tail)
+            path.line(to: tip)
+            // 箭头（两条短边）
+            if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip, lineWidth: width) {
+                path.move(to: head.left)
+                path.line(to: tip)
+                path.line(to: head.right)
+            }
+            annotation.color.setStroke()
+            path.stroke()
+        }
     }
 
     private func drawHandles() {
@@ -162,9 +192,11 @@ class SelectionView: NSView {
     private func toolbarLayout() -> ToolbarLayout? {
         guard SelectionGeometry.isValid(selection) else { return nil }
 
+        let toolsWidth = CGFloat(annotationTools.count) * toolWidth
+            + CGFloat(annotationTools.count - 1) * toolSpacing
         let colorsWidth = CGFloat(annotationColors.count) * (colorDotSize + colorDotSpacing) - colorDotSpacing
         let widthsWidth = CGFloat(annotationWidths.count) * thicknessWidth
-        let totalWidth = toolbarPadding + toolbarToolWidth + 10 + colorsWidth + 10 + widthsWidth + toolbarPadding
+        let totalWidth = toolbarPadding + toolsWidth + 10 + colorsWidth + 10 + widthsWidth + toolbarPadding
         let height = toolbarHeight
 
         // 默认贴选区下方；放不下放上方；再不行夹在屏幕里
@@ -181,27 +213,39 @@ class SelectionView: NSView {
         let frame = CGRect(x: x, y: y, width: totalWidth, height: height)
         let midY = frame.midY
 
-        let toolRect = CGRect(x: frame.minX + toolbarPadding, y: midY - 11, width: toolbarToolWidth, height: 22)
+        // 工具按钮
+        var toolRects: [CGRect] = []
+        var cursorX = frame.minX + toolbarPadding
+        for _ in annotationTools {
+            toolRects.append(CGRect(x: cursorX, y: midY - 11, width: toolWidth, height: 22))
+            cursorX += toolWidth + toolSpacing
+        }
+        cursorX -= toolSpacing
 
+        // 颜色圆点
         var colorRects: [CGRect] = []
-        var cursorX = toolRect.maxX + 10
+        cursorX += 10
         for _ in annotationColors {
             colorRects.append(CGRect(x: cursorX, y: midY - colorDotSize / 2, width: colorDotSize, height: colorDotSize))
             cursorX += colorDotSize + colorDotSpacing
         }
+        cursorX -= colorDotSpacing
 
+        // 粗细
         var widthRects: [CGRect] = []
-        cursorX += 10 - colorDotSpacing
+        cursorX += 10
         for _ in annotationWidths {
             widthRects.append(CGRect(x: cursorX, y: midY - 11, width: thicknessWidth, height: 22))
             cursorX += thicknessWidth
         }
 
-        return ToolbarLayout(frame: frame, toolRect: toolRect, colorRects: colorRects, widthRects: widthRects)
+        return ToolbarLayout(frame: frame, toolRects: toolRects, colorRects: colorRects, widthRects: widthRects)
     }
 
     private func toolbarItem(at point: CGPoint, layout: ToolbarLayout) -> ToolbarItem? {
-        if layout.toolRect.contains(point) { return .toolToggle }
+        for (index, rect) in layout.toolRects.enumerated() where rect.contains(point) {
+            return .tool(annotationTools[index])
+        }
         for (index, rect) in layout.colorRects.enumerated() where rect.contains(point) {
             return .color(index)
         }
@@ -220,15 +264,18 @@ class SelectionView: NSView {
         background.lineWidth = 1
         background.stroke()
 
-        // 「方框」开关
-        let toolBackground = NSBezierPath(roundedRect: layout.toolRect, xRadius: 5, yRadius: 5)
-        if annotationToolActive {
-            NSColor.white.setFill()
-        } else {
-            NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+        // 「方框」「箭头」
+        for (index, rect) in layout.toolRects.enumerated() {
+            let isActive = activeTool == annotationTools[index]
+            let toolBackground = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            if isActive {
+                NSColor.white.setFill()
+            } else {
+                NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+            }
+            toolBackground.fill()
+            drawCenteredText(annotationToolNames[index], in: rect, color: isActive ? .black : .white)
         }
-        toolBackground.fill()
-        drawCenteredText("方框", in: layout.toolRect, color: annotationToolActive ? .black : .white)
 
         // 颜色圆点
         for (index, rect) in layout.colorRects.enumerated() {
@@ -271,8 +318,8 @@ class SelectionView: NSView {
 
     private func handleToolbarClick(_ item: ToolbarItem) {
         switch item {
-        case .toolToggle:
-            annotationToolActive.toggle()
+        case .tool(let tool):
+            activeTool = (activeTool == tool) ? nil : tool
         case .color(let index):
             annotationColorIndex = index
         case .thickness(let index):
@@ -292,12 +339,15 @@ class SelectionView: NSView {
             return
         }
 
-        // ① 方框标注模式：在选区内拖 → 画一个新方框
-        if annotationToolActive, !selection.isNull, selection.contains(point) {
+        // ① 标注模式：在选区内拖 → 画一个新标注（方框 / 箭头由当前工具决定）
+        if let tool = activeTool, !selection.isNull, selection.contains(point) {
             mode = .drawingAnnotation
             anchor = point
+            let shape: Annotation.Shape = (tool == .rectangle)
+                ? .rectangle(CGRect(origin: point, size: .zero))
+                : .arrow(from: point, to: point)
             draftAnnotation = Annotation(
-                rect: CGRect(origin: point, size: .zero),
+                shape: shape,
                 color: annotationColors[annotationColorIndex],
                 lineWidth: annotationWidths[annotationWidthIndex]
             )
@@ -331,7 +381,7 @@ class SelectionView: NSView {
         selection = CGRect(origin: point, size: .zero)
         annotations.removeAll()
         draftAnnotation = nil
-        annotationToolActive = false
+        activeTool = nil
         needsDisplay = true
     }
 
@@ -345,8 +395,7 @@ class SelectionView: NSView {
         case .resizing(let handle):
             selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: point)
         case .drawingAnnotation:
-            let inner = clampedToSelection(point)
-            draftAnnotation?.rect = SelectionGeometry.rect(from: anchor, to: inner)
+            updateDraft(to: point)
         case .none:
             return
         }
@@ -363,13 +412,8 @@ class SelectionView: NSView {
         case .resizing(let handle):
             selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: point)
         case .drawingAnnotation:
-            let inner = clampedToSelection(point)
-            let rect = SelectionGeometry.rect(from: anchor, to: inner)
-            if rect.width >= 3, rect.height >= 3, var draft = draftAnnotation {
-                draft.rect = rect
-                annotations.append(draft)
-            }
-            draftAnnotation = nil
+            updateDraft(to: point)
+            finishDraft()
         case .none:
             break
         }
@@ -386,6 +430,39 @@ class SelectionView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         onCancel?()
+    }
+
+    // MARK: - 标注草稿
+
+    /// 把当前拖拽点（夹在选区内）写进草稿
+    private func updateDraft(to point: CGPoint) {
+        guard var draft = draftAnnotation else { return }
+        let inner = clampedToSelection(point)
+        switch draft.shape {
+        case .rectangle:
+            draft.shape = .rectangle(SelectionGeometry.rect(from: anchor, to: inner))
+        case .arrow:
+            draft.shape = .arrow(from: anchor, to: inner)
+        }
+        draftAnnotation = draft
+    }
+
+    /// 松手：够大才落成正式标注，太小丢弃
+    private func finishDraft() {
+        defer { draftAnnotation = nil }
+        guard let draft = draftAnnotation else { return }
+        switch draft.shape {
+        case .rectangle(let rect):
+            if rect.width >= 3, rect.height >= 3 {
+                annotations.append(draft)
+            }
+        case .arrow(let tail, let tip):
+            let dx = tip.x - tail.x
+            let dy = tip.y - tail.y
+            if (dx * dx + dy * dy).squareRoot() >= 5 {
+                annotations.append(draft)
+            }
+        }
     }
 
     // MARK: - 键盘
