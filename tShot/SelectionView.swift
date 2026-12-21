@@ -97,11 +97,12 @@ class SelectionView: NSView {
     private var annotationDragBase: Annotation?    // 移动/调整标注时：按下前的状态
     private var annotationDragStart: CGPoint = .zero
 
-    /// 一步历史的快照：选区 + 标注 + 选中项
+    /// 一步历史的快照：只包含“文档内容”（选区 + 标注）。
+    /// 工具栏/交互状态（当前工具、选中标注、色盘开关、方框/箭头各自的颜色线宽）不进历史，
+    /// 撤销/重做不会回滚它们（工具栏管自己的状态）。
     private struct HistoryState: Equatable {
         var selection: CGRect
         var annotations: [Annotation]
-        var selectedAnnotationIndex: Int?
     }
     private var history = HistoryStack<HistoryState>()   // 撤销/重做（PS 式，每步一快照）
     private var changeStartState: HistoryState?          // 当前手势/操作开始前的状态（松开时提交）
@@ -813,8 +814,7 @@ class SelectionView: NSView {
     // MARK: - 撤销 / 重做（PS 式历史）
 
     private func currentHistoryState() -> HistoryState {
-        HistoryState(selection: selection, annotations: annotations,
-                     selectedAnnotationIndex: session.selectedAnnotationIndex)
+        HistoryState(selection: selection, annotations: annotations)
     }
 
     /// 提交一次变更：before 为操作前状态；与当前相同则被历史栈忽略
@@ -824,12 +824,13 @@ class SelectionView: NSView {
     }
 
     private func applyHistoryState(_ state: HistoryState) {
+        // 只替换文档内容；工具/选中/颜色线宽/色盘等工具栏状态一律不动
         selection = state.selection
         annotations = state.annotations
-        var index = state.selectedAnnotationIndex
-        if let i = index, !annotations.indices.contains(i) { index = nil }
-        session.setSelectedAnnotation(index)
-        if index != nil { syncStyleFromSelectedAnnotation() }
+        // 唯一例外：选中的那个标注被撤没了 → 清掉选中（避免指向不存在的下标）
+        if let index = session.selectedAnnotationIndex, !annotations.indices.contains(index) {
+            session.setSelectedAnnotation(nil)
+        }
         draftAnnotation = nil
         annotationDragBase = nil
         mode = .none
