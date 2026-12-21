@@ -1,11 +1,5 @@
 import Cocoa
 
-/// 标注工具
-enum AnnotationTool: Equatable {
-    case rectangle      // 方框
-    case arrow          // 箭头
-}
-
 /// 铺满单块屏幕的选区视图。
 /// 它画的是一张"冻结的屏幕截图"（不是透明挖洞）：整屏都是我们自己的不透明内容，
 /// 所以鼠标/键盘事件永远只落在本视图上，碰不到下面的任何真实窗口。
@@ -81,8 +75,7 @@ class SelectionView: NSView {
     // 标注
     private var annotations: [Annotation] = []
     private var draftAnnotation: Annotation?       // 正在拖的新标注
-    private var activeTool: AnnotationTool?        // 当前绘制工具（nil = 不在画新标注）
-    private var selectedAnnotationIndex: Int?      // 当前选中的已画标注（可调属性/坐标）
+    private var session = AnnotationSession()      // 工具 / 选中标注 / 色盘开关（纯状态机，有单测）
     private var annotationDragBase: Annotation?    // 移动/调整标注时：按下前的状态
     private var annotationDragStart: CGPoint = .zero
 
@@ -90,8 +83,7 @@ class SelectionView: NSView {
     private var annotationColor: NSColor = NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1)
     private var annotationWidthIndex = 1           // 默认「中」
 
-    // 取色器（内置 HSV 色盘）
-    private var pickerOpen = false
+    // 取色器（内置 HSV 色盘；开/关状态在 session 里）
     private var pickerHue: CGFloat = 0
     private var pickerSaturation: CGFloat = 0.85
     private var pickerValue: CGFloat = 1
@@ -115,11 +107,6 @@ class SelectionView: NSView {
 
     /// App 还没激活时，第一下点击也直接交给这个视图当拖动起点（不用先点一下"进入"遮罩）
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    /// 点了「方框 / 箭头」或选中了某个标注时，才显示颜色/粗细等属性区
-    private var showsAttributes: Bool {
-        activeTool != nil || selectedAnnotationIndex != nil
-    }
 
     // MARK: - 绘制
 
@@ -147,7 +134,7 @@ class SelectionView: NSView {
         if let draft = draftAnnotation {
             strokeAnnotation(draft)
         }
-        if let index = selectedAnnotationIndex, annotations.indices.contains(index) {
+        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             drawAnnotationHandles(for: annotations[index])
         }
 
@@ -266,7 +253,7 @@ class SelectionView: NSView {
     private func toolbarLayout() -> ToolbarLayout? {
         guard SelectionGeometry.isValid(selection) else { return nil }
 
-        let showAttrs = showsAttributes
+        let showAttrs = session.showsAttributes
         let toolsWidth = CGFloat(annotationTools.count) * toolWidth
             + CGFloat(annotationTools.count - 1) * toolSpacing
         let colorsWidth = CGFloat(annotationColors.count) * (colorDotSize + colorDotSpacing) - colorDotSpacing
@@ -361,7 +348,7 @@ class SelectionView: NSView {
 
         // 「方框」「箭头」
         for (index, rect) in layout.toolRects.enumerated() {
-            let isActive = activeTool == annotationTools[index]
+            let isActive = session.activeTool == annotationTools[index]
             let toolBackground = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
             if isActive {
                 NSColor.white.setFill()
@@ -391,8 +378,8 @@ class SelectionView: NSView {
             annotationColor.setFill()
             dot.fill()
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-            ring.lineWidth = pickerOpen ? 2.5 : 1.2
-            (pickerOpen ? NSColor.white : NSColor(calibratedWhite: 1, alpha: 0.7)).setStroke()
+            ring.lineWidth = session.isPickerOpen ? 2.5 : 1.2
+            (session.isPickerOpen ? NSColor.white : NSColor(calibratedWhite: 1, alpha: 0.7)).setStroke()
             ring.stroke()
             // 中间一个小「＋」，区别于纯色点
             drawCenteredText("+", in: rect, color: NSColor(calibratedWhite: 0, alpha: 0.65))
@@ -427,7 +414,7 @@ class SelectionView: NSView {
     // MARK: - 色盘
 
     private func pickerLayout() -> PickerLayout? {
-        guard pickerOpen, let toolbar = toolbarLayout() else { return nil }
+        guard session.isPickerOpen, let toolbar = toolbarLayout() else { return nil }
         let size = pickerFullSize
 
         var x = toolbar.frame.minX
@@ -555,13 +542,7 @@ class SelectionView: NSView {
             pickerSaturation = s
             pickerValue = v
         }
-        pickerOpen = true
-        needsDisplay = true
-    }
-
-    private func closePicker() {
-        guard pickerOpen else { return }
-        pickerOpen = false
+        session.setPickerOpen(true)
         needsDisplay = true
     }
 
@@ -591,7 +572,7 @@ class SelectionView: NSView {
 
     private func applyColor(_ color: NSColor) {
         annotationColor = color
-        if let index = selectedAnnotationIndex, annotations.indices.contains(index) {
+        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
             annotations[index].color = color
         }
         needsDisplay = true
@@ -600,7 +581,7 @@ class SelectionView: NSView {
     private func applyThickness(_ index: Int) {
         guard annotationWidths.indices.contains(index) else { return }
         annotationWidthIndex = index
-        if let annotationIndex = selectedAnnotationIndex, annotations.indices.contains(annotationIndex) {
+        if let annotationIndex = session.selectedAnnotationIndex, annotations.indices.contains(annotationIndex) {
             annotations[annotationIndex].lineWidth = annotationWidths[index]
         }
         needsDisplay = true
@@ -608,39 +589,38 @@ class SelectionView: NSView {
 
     private func selectAnnotation(_ index: Int) {
         guard annotations.indices.contains(index) else { return }
-        selectedAnnotationIndex = index
-        activeTool = nil
+        session.selectAnnotation(at: index, count: annotations.count)
+        syncAttributesFromSelected()
+        needsDisplay = true
+    }
+
+    /// 让当前颜色/粗细跟随选中的标注（工具栏属性区显示的就是它）
+    private func syncAttributesFromSelected() {
+        guard let index = session.selectedAnnotationIndex, annotations.indices.contains(index) else { return }
         let annotation = annotations[index]
         annotationColor = annotation.color
         if let widthIndex = annotationWidths.firstIndex(of: annotation.lineWidth) {
             annotationWidthIndex = widthIndex
         }
-        needsDisplay = true
     }
 
     private func handleToolbarClick(_ item: ToolbarItem) {
         switch item {
         case .tool(let tool):
-            if activeTool == tool {
-                activeTool = nil
-            } else {
-                activeTool = tool
-                selectedAnnotationIndex = nil
-                closePicker()
-            }
+            session.clickTool(tool)
         case .color(let index):
             guard annotationColors.indices.contains(index) else { return }
             applyColor(annotationColors[index])
-            closePicker()
+            session.didPickPreset()
         case .customColor:
-            if pickerOpen {
-                closePicker()
+            if session.isPickerOpen {
+                session.setPickerOpen(false)
             } else {
                 openPicker()
             }
         case .thickness(let index):
             applyThickness(index)
-            closePicker()
+            session.didPickPreset()
         }
         needsDisplay = true
     }
@@ -651,7 +631,7 @@ class SelectionView: NSView {
         let point = clamped(convert(event.locationInWindow, from: nil))
 
         // ⓪ 色盘优先
-        if pickerOpen, let picker = pickerLayout() {
+        if session.isPickerOpen, let picker = pickerLayout() {
             let center = picker.wheelCenter
             let dist = hypot(point.x - center.x, point.y - center.y)
             if dist <= picker.wheelRadius + 2 {
@@ -667,13 +647,12 @@ class SelectionView: NSView {
             if picker.frame.contains(point) {
                 return   // 面板空白处：吞掉
             }
-            // 点在色盘按钮上：收回色盘（直接 return，不再走下面的 toggle，否则会立刻又打开）
-            if let layout = toolbarLayout(), let customRect = layout.customColorRect, customRect.contains(point) {
-                closePicker()
-                return
-            }
-            closePicker()
-            // 继续处理这次点击
+            // 点在面板外：色盘收起；点在「＋」按钮上只收起并消耗这次点击（避免又 toggle 打开）
+            let onCustomColorButton = toolbarLayout()?.customColorRect?.contains(point) ?? false
+            let consumed = session.consumeOutsideClickWhilePickerOpen(onCustomColorButton: onCustomColorButton)
+            needsDisplay = true
+            if consumed { return }
+            // 其余情况继续按正常流程处理这次点击
         }
 
         // ① 工具栏按钮
@@ -683,7 +662,7 @@ class SelectionView: NSView {
         }
 
         // ② 标注工具：在选区内按下 → 画新标注
-        if let tool = activeTool, !selection.isNull, selection.contains(point) {
+        if let tool = session.activeTool, !selection.isNull, selection.contains(point) {
             mode = .drawingAnnotation
             anchor = point
             let shape: Annotation.Shape = (tool == .rectangle)
@@ -698,8 +677,8 @@ class SelectionView: NSView {
         }
 
         // ③ 标注编辑：先看选中标注的手柄 → 再看任意标注主体（重新选中）
-        if activeTool == nil {
-            if let index = selectedAnnotationIndex, annotations.indices.contains(index) {
+        if session.activeTool == nil {
+            if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
                 if let handle = annotationHandle(at: point, for: annotations[index]) {
                     mode = .resizingAnnotation(handle)
                     annotationDragBase = annotations[index]
@@ -718,7 +697,7 @@ class SelectionView: NSView {
         }
 
         // ④ 点到空白：取消选中标注
-        selectedAnnotationIndex = nil
+        session.deselectAnnotation()
 
         // ⑤ 选区编辑（手柄拉伸 / 内部移动）
         if !selection.isNull {
@@ -746,9 +725,7 @@ class SelectionView: NSView {
         selection = CGRect(origin: point, size: .zero)
         annotations.removeAll()
         draftAnnotation = nil
-        activeTool = nil
-        selectedAnnotationIndex = nil
-        pickerOpen = false
+        session.resetAll()
         needsDisplay = true
     }
 
@@ -794,7 +771,7 @@ class SelectionView: NSView {
         case .resizingAnnotation(let handle):
             resizeAnnotation(handle: handle, to: point)
             // 拖得太小就退回按下前的样子
-            if let index = selectedAnnotationIndex, annotations.indices.contains(index),
+            if let index = session.selectedAnnotationIndex, annotations.indices.contains(index),
                let base = annotationDragBase, !isAnnotationUsable(annotations[index]) {
                 annotations[index] = base
             }
@@ -809,7 +786,7 @@ class SelectionView: NSView {
         if !selection.isNull, !SelectionGeometry.isValid(selection) {
             selection = .null
             annotations.removeAll()
-            selectedAnnotationIndex = nil
+            session.resetAll()
         }
         needsDisplay = true
         print("选区（点）: \(selection)")
@@ -838,7 +815,8 @@ class SelectionView: NSView {
         defer { draftAnnotation = nil }
         guard let draft = draftAnnotation, isAnnotationUsable(draft) else { return }
         annotations.append(draft)
-        selectAnnotation(annotations.count - 1)
+        session.didAddAnnotation(at: annotations.count - 1)
+        syncAttributesFromSelected()
     }
 
     private func isAnnotationUsable(_ annotation: Annotation) -> Bool {
@@ -870,7 +848,7 @@ class SelectionView: NSView {
 
     /// 平移选中标注（坐标夹在选区内）
     private func moveAnnotation(to point: CGPoint) {
-        guard let index = selectedAnnotationIndex, annotations.indices.contains(index),
+        guard let index = session.selectedAnnotationIndex, annotations.indices.contains(index),
               let base = annotationDragBase else { return }
         let dx = point.x - annotationDragStart.x
         let dy = point.y - annotationDragStart.y
@@ -890,7 +868,7 @@ class SelectionView: NSView {
 
     /// 拖标注手柄：方框改角（改大小/坐标）、箭头改两端（拖尖端 = 像钟针一样转指向，同时可改长度）
     private func resizeAnnotation(handle: AnnotationHandle, to point: CGPoint) {
-        guard let index = selectedAnnotationIndex, annotations.indices.contains(index),
+        guard let index = session.selectedAnnotationIndex, annotations.indices.contains(index),
               let base = annotationDragBase else { return }
         let p = clampedToSelection(point)
 

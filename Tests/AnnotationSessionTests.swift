@@ -1,0 +1,138 @@
+import Foundation
+
+// AnnotationSession 状态机单测（纯 Swift，不需要 AppKit）
+private var sessionFailures = 0
+private var sessionChecks = 0
+
+private func sExpect(_ condition: Bool, _ message: String, line: Int = #line) {
+    sessionChecks += 1
+    if !condition {
+        sessionFailures += 1
+        print("  ✗ AnnotationSessionTests.swift:\(line)  \(message)")
+    }
+}
+
+private func sExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+    sExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+/// 跑标注交互状态机单测，返回失败断言数（0 = 全过）
+func runAnnotationSessionTests() -> Int {
+    sessionFailures = 0
+    sessionChecks = 0
+
+    // 初始：什么都没有，属性区隐藏
+    var s = AnnotationSession()
+    sExpectEqual(s.showsAttributes, false, "初始不显示属性区")
+    sExpect(s.activeTool == nil && s.selectedAnnotationIndex == nil && !s.isPickerOpen, "初始状态干净")
+
+    // 点「方框」→ 工具激活，属性区出现
+    s.clickTool(.rectangle)
+    sExpectEqual(s.activeTool, .rectangle, "点方框 → 方框工具")
+    sExpectEqual(s.showsAttributes, true, "点工具后显示属性区")
+
+    // 同一个再点一次 → 取消；没选中标注 → 属性区隐藏
+    s.clickTool(.rectangle)
+    sExpect(s.activeTool == nil, "再点方框 → 取消")
+    sExpectEqual(s.showsAttributes, false, "取消工具且无选中 → 属性区隐藏")
+
+    // 切到箭头工具
+    s.clickTool(.arrow)
+    sExpectEqual(s.activeTool, .arrow, "点箭头 → 箭头工具")
+    sExpectEqual(s.showsAttributes, true, "箭头工具 → 属性区显示")
+
+    // 画完新标注（下标 0）：退出工具、焦点留在刚画的标注上、属性区保持
+    s.didAddAnnotation(at: 0)
+    sExpect(s.activeTool == nil, "画完退出绘制工具")
+    sExpectEqual(s.selectedAnnotationIndex, 0, "焦点留在刚画的标注上")
+    sExpectEqual(s.showsAttributes, true, "选中标注 → 属性区显示")
+
+    // 点空白：取消选中 → 属性区隐藏
+    s.deselectAnnotation()
+    sExpect(s.selectedAnnotationIndex == nil, "点空白取消选中")
+    sExpectEqual(s.showsAttributes, false, "无工具无选中 → 属性区隐藏")
+
+    // 重新选中已有标注
+    s.selectAnnotation(at: 1, count: 2)
+    sExpectEqual(s.selectedAnnotationIndex, 1, "重新选中下标 1")
+    sExpectEqual(s.showsAttributes, true, "选中 → 属性区显示")
+
+    // 越界下标忽略，保持原选中
+    s.selectAnnotation(at: 5, count: 2)
+    sExpectEqual(s.selectedAnnotationIndex, 1, "越界下标被忽略")
+    s.selectAnnotation(at: -1, count: 2)
+    sExpectEqual(s.selectedAnnotationIndex, 1, "负下标被忽略")
+
+    // 选中标注时点工具：进入绘制、清掉选中、退出选中但属性区仍显示（工具激活）
+    s.clickTool(.arrow)
+    sExpectEqual(s.activeTool, .arrow, "选中标注时点箭头 → 切到绘制")
+    sExpect(s.selectedAnnotationIndex == nil, "进入绘制清掉选中")
+    sExpectEqual(s.showsAttributes, true, "绘制工具激活 → 属性区仍显示")
+
+    // 换工具（不同工具）→ 正常切换；同一工具再点 → 取消
+    s.clickTool(.rectangle)
+    sExpectEqual(s.activeTool, .rectangle, "换到方框工具")
+    s.clickTool(.rectangle)
+    sExpect(s.activeTool == nil, "再点方框取消")
+
+    // 色盘开关
+    s.togglePicker()
+    sExpectEqual(s.isPickerOpen, true, "togglePicker → 打开")
+    s.togglePicker()
+    sExpectEqual(s.isPickerOpen, false, "再 toggle → 收起")
+
+    // 点工具（换工具）会收起色盘
+    s.togglePicker()
+    s.clickTool(.arrow)
+    sExpectEqual(s.activeTool, .arrow, "切到箭头")
+    sExpectEqual(s.isPickerOpen, false, "切工具收起色盘")
+
+    // 选预设色/粗细 → 色盘收起
+    s.togglePicker()
+    s.didPickPreset()
+    sExpectEqual(s.isPickerOpen, false, "选预设色/粗细后色盘收起")
+
+    // 关键回归：色盘开着点「＋」→ 只收起并消耗这次点击（否则会收起又被 toggle 打开）
+    s.togglePicker()
+    sExpectEqual(s.isPickerOpen, true, "色盘已开")
+    let consumed = s.consumeOutsideClickWhilePickerOpen(onCustomColorButton: true)
+    sExpectEqual(consumed, true, "点＋ 消耗这次点击")
+    sExpectEqual(s.isPickerOpen, false, "色盘收起且保持关闭")
+
+    // 色盘开着点别处 → 收起，但点击继续交给后续流程
+    s.togglePicker()
+    let consumedElsewhere = s.consumeOutsideClickWhilePickerOpen(onCustomColorButton: false)
+    sExpectEqual(consumedElsewhere, false, "点别处不消耗")
+    sExpectEqual(s.isPickerOpen, false, "点别处也收起色盘")
+
+    // 色盘没开时 consume 不动状态、不消耗
+    let noop = s.consumeOutsideClickWhilePickerOpen(onCustomColorButton: true)
+    sExpectEqual(noop, false, "色盘没开 → 不消耗")
+    sExpectEqual(s.isPickerOpen, false, "色盘没开 → 保持关闭")
+
+    // 画完标注也会收起色盘
+    s.clickTool(.rectangle)
+    s.togglePicker()
+    s.didAddAnnotation(at: 0)
+    sExpectEqual(s.isPickerOpen, false, "画完标注收起色盘")
+    sExpectEqual(s.selectedAnnotationIndex, 0, "画完选中新标注")
+
+    // setPickerOpen 直接设值
+    s.setPickerOpen(true)
+    sExpectEqual(s.isPickerOpen, true, "setPickerOpen(true)")
+    s.setPickerOpen(false)
+    sExpectEqual(s.isPickerOpen, false, "setPickerOpen(false)")
+
+    // resetAll：清空一切，属性区隐藏
+    s.togglePicker()
+    s.resetAll()
+    sExpect(s.activeTool == nil && s.selectedAnnotationIndex == nil && !s.isPickerOpen, "resetAll 全清")
+    sExpectEqual(s.showsAttributes, false, "resetAll 后属性区隐藏")
+
+    if sessionFailures == 0 {
+        print("✅ AnnotationSession \(sessionChecks) 项断言全部通过")
+    } else {
+        print("❌ AnnotationSession \(sessionFailures)/\(sessionChecks) 项断言失败")
+    }
+    return sessionFailures
+}

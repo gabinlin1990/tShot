@@ -67,6 +67,7 @@ tShot/
 ├── SelectionGeometry.swift   # 选区纯几何：建框、命中、移动、拉伸、有效性（可单测）
 ├── CaptureGeometry.swift     # 屏幕坐标 → 像素矩形换算（可单测）
 ├── Annotation.swift          # 标注数据（方框/箭头 + 颜色 + 线宽）
+├── AnnotationSession.swift   # 标注交互状态机：工具/选中/色盘开关、属性区显隐规则（纯 Swift，可单测）
 ├── AnnotationGeometry.swift  # 标注坐标/点换算、箭头头部、手柄命中与变形、HSV→RGB（纯函数，可单测）
 ├── AnnotationRenderer.swift  # 把标注（方框 / 箭头）合成（烧录）进裁剪后的截图
 ├── ScreenPermission.swift    # 屏幕录制权限检查 / 申请 / 打开系统设置
@@ -106,8 +107,9 @@ scripts/test.sh               # 一键跑单测（swiftc 编译 + 运行）
 bash scripts/test.sh
 ```
 
-- 用 `swiftc` 把 `SelectionGeometry.swift`、`CaptureGeometry.swift`、`AnnotationGeometry.swift` 和 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。
+- 用 `swiftc` 把 `SelectionGeometry.swift`、`CaptureGeometry.swift`、`AnnotationGeometry.swift`、`AnnotationSession.swift` 和 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、标注框/点 → 裁剪图像素（含 Y 翻转与 2x 线宽）、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
+- **`AnnotationSession` 状态机**（`Tests/AnnotationSessionTests.swift`，40 项）：属性区显隐规则、点工具同键取消/换键清选中并收色盘、画完自动选中并退出工具、选中/取消选中/越界下标忽略、色盘开关与「＋」只收起不重开、`resetAll`。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
 
 改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。
