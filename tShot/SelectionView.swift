@@ -115,6 +115,8 @@ class SelectionView: NSView {
 
     // 悬停光标（边缘/手柄 → 张开抓手）
     var hoverTrackingArea: NSTrackingArea?
+    /// 鼠标当前悬停的工具栏按钮：只用来给按钮加一层高亮底色（不参与点击命中 / tooltip）
+    var hoveredToolbarItem: SelectionToolbarItem?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -130,11 +132,28 @@ class SelectionView: NSView {
         let point = clamped(convert(event.locationInWindow, from: nil))
         updateHoverCursor(at: point)
         updateHoverTooltip(at: point)
+        updateToolbarHover(at: point)
     }
 
     override func mouseExited(with event: NSEvent) {
         NSCursor.arrow.set()
         toolTip = nil
+        if hoveredToolbarItem != nil {
+            hoveredToolbarItem = nil
+            needsDisplay = true
+        }
+    }
+
+    /// 悬停高亮：命中工具栏按钮就记下来并重画（悬停内容没变就不重画，省电）
+    func updateToolbarHover(at point: CGPoint) {
+        var hovered: SelectionToolbarItem?
+        if textEditor == nil, case .none = mode, !isRecordingPicker, let layout = toolbarLayout() {
+            hovered = layout.item(at: point, tools: annotationTools)
+        }
+        if hovered != hoveredToolbarItem {
+            hoveredToolbarItem = hovered
+            needsDisplay = true
+        }
     }
 
     /// 悬停工具栏按钮 / 滑块：设置系统 tooltip（中文或英文，随语言设置）；其余清空
@@ -247,7 +266,8 @@ class SelectionView: NSView {
                 style: currentStyle(),
                 styleKind: styleKind(),
                 isPickerOpen: session.isPickerOpen,
-                textFontFamily: styleStore.textFontFamily
+                textFontFamily: styleStore.textFontFamily,
+                hoveredItem: hoveredToolbarItem
             )
             SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
         }

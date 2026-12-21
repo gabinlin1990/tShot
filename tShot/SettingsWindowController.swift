@@ -2,6 +2,7 @@ import Cocoa
 
 /// 快捷键录制框：点击后进入录制状态，按下新组合键即生效；Esc 取消。
 /// 录制期间用本地事件监听取键（连 ⌘ 组合也能接管，不会触发菜单快捷键）。
+/// 与别的槽位冲突时：红边 + 红字提示，**拒绝保存**并继续录制（原值不变，可按 Esc 退出）。
 final class HotKeyRecorderView: NSView {
     var config: HotKeyConfig {
         didSet { needsDisplay = true }
@@ -11,8 +12,12 @@ final class HotKeyRecorderView: NSView {
     var onRecordingStateChange: ((Bool) -> Void)?
     /// 录到合规的新快捷键
     var onRecorded: ((HotKeyConfig) -> Void)?
+    /// 录制到新组合后的校验：返回错误文案 = 拒绝保存（冲突），nil = 接受
+    var onValidate: ((HotKeyConfig) -> String?)?
 
     private(set) var isRecording = false
+    /// 冲突提示文案（非 nil 时框显示红边 + 红字）
+    private(set) var rejectionText: String?
     private var eventMonitor: Any?
 
     init(config: HotKeyConfig) {
@@ -28,20 +33,35 @@ final class HotKeyRecorderView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
-        if isRecording {
+        let isRejected = rejectionText != nil
+        if isRejected {
+            NSColor.systemRed.withAlphaComponent(0.16).setFill()
+        } else if isRecording {
             NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
         } else {
             NSColor.controlBackgroundColor.setFill()
         }
         box.fill()
-        (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
-        box.lineWidth = isRecording ? 2 : 1
+        if isRejected {
+            NSColor.systemRed.setStroke()
+        } else {
+            (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
+        }
+        box.lineWidth = (isRejected || isRecording) ? 2 : 1
         box.stroke()
 
-        let text = isRecording ? L10n.t("按下新快捷键…", "Press new shortcut…") : config.displayString
+        let text: String
+        if let rejectionText {
+            text = rejectionText
+        } else if isRecording {
+            text = L10n.t("按下新快捷键…", "Press new shortcut…")
+        } else {
+            text = config.displayString
+        }
+        let color: NSColor = isRejected ? .systemRed : (isRecording ? .controlAccentColor : .labelColor)
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: isRecording ? NSColor.controlAccentColor : NSColor.labelColor
+            .font: NSFont.systemFont(ofSize: isRejected ? 11 : 13, weight: .medium),
+            .foregroundColor: color
         ]
         let attributed = NSAttributedString(string: text, attributes: attributes)
         let size = attributed.size()
@@ -61,6 +81,7 @@ final class HotKeyRecorderView: NSView {
     private func beginRecording() {
         guard !isRecording else { return }
         isRecording = true
+        rejectionText = nil
         onRecordingStateChange?(true)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isRecording else { return event }
@@ -76,6 +97,14 @@ final class HotKeyRecorderView: NSView {
             return
         }
         if let candidate = HotKeyConfig.from(event: event) {
+            // 与别的槽位冲突：拒绝保存、红边提示，继续留在录制状态等用户换一个（原值不变）
+            if let message = onValidate?(candidate) {
+                rejectionText = message
+                NSSound.beep()
+                needsDisplay = true
+                return
+            }
+            rejectionText = nil
             config = candidate
             endRecording()
             onRecorded?(candidate)
@@ -87,6 +116,7 @@ final class HotKeyRecorderView: NSView {
     private func endRecording() {
         guard isRecording else { return }
         isRecording = false
+        rejectionText = nil
         if let eventMonitor {
             NSEvent.removeMonitor(eventMonitor)
             self.eventMonitor = nil
@@ -128,7 +158,8 @@ final class SettingsSectionView: NSView {
     }
 }
 
-/// 「tShot 设置」窗口：按功能分区（语言 / 快捷键 / 文字识别 / 截图暂存 / 工具样式），每区一张卡片。
+/// 「tShot 设置」窗口：按功能分区（语言 / 状态栏 / 快捷键 / 文字识别 / 截图暂存 / 输出 / 工具样式 / 启动），
+/// 每区一张卡片；卡片装在滚动视图里（分区变多也不会超出屏幕）。
 /// 录屏的帧率 / 光标不在这里配——每次触发录屏时在选区旁的控制条上现选。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let captureRecorder: HotKeyRecorderView
@@ -143,13 +174,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let languagePopup = NSPopUpButton()
     private let shelfMaxPopup = NSPopUpButton()
     private let statusBarCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    // 输出分区
+    private let confirmActionPopup = NSPopUpButton()
+    private let autoSaveCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private var autoSavePathLabel: NSTextField?
+    private var autoSaveResetButton: NSButton?
+    // 启动分区
+    private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private var launchAtLoginHint: NSTextField?
+    // 滚动容器
+    private let scrollView = NSScrollView()
+    private let documentView = NSView()
 
-    /// 窗口尺寸（内容坐标）：宽 420；高度按五张分区卡片（语言 / 快捷键 / OCR / 截图暂存 / 工具样式）累加
+    /// 窗口尺寸（内容坐标）：宽 420；高度固定 856，卡片超出时滚动
     static let windowSize = CGSize(width: 420, height: 856)
     private static let sideMargin: CGFloat = 20
     private static let cardGap: CGFloat = 14
     private static let topMargin: CGFloat = 18
     private static let bottomMargin: CGFloat = 18
+    /// 「输出」卡片高度（确认动作 / 自动保存 / 目录）
+    private static let outputCardHeight: CGFloat = 144
+    /// 「启动」卡片高度（开机自启）
+    private static let launchCardHeight: CGFloat = 96
+    /// 各分区卡片高度，顺序与 buildContent 里摆卡片的顺序一致
+    private static let cardHeights: [CGFloat] = [66, 102, 212, 80, 100, outputCardHeight, 190, launchCardHeight]
 
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
          currentRecordingConfig: @escaping () -> HotKeyConfig,
@@ -192,7 +240,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         pinRecorder.onRecorded = { [weak self] config in
             self?.onPinConfigChange(config)
         }
+        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 录屏 / 贴图）撞车 → 拒绝保存、红边提示
+        captureRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .capture)
+        }
+        recordingRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .recording)
+        }
+        pinRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .pin)
+        }
         buildContent()
+    }
+
+    /// 候选快捷键是否与其它槽位冲突：冲突返回提示文案（nil = 接受）。
+    /// 纯判定在 `HotKeyConflict.check`（有单测），这里只做接线。
+    private func conflictMessage(candidate: HotKeyConfig, slot: HotKeySlot) -> String? {
+        let all: [HotKeySlot: HotKeyConfig] = [
+            .capture: captureRecorder.config,
+            .recording: recordingRecorder.config,
+            .pin: pinRecorder.config
+        ]
+        guard let conflicting = HotKeyConflict.check(candidate: candidate, slot: slot, all: all) else {
+            return nil
+        }
+        return HotKeyConflict.message(conflictingSlot: conflicting)
     }
 
     required init?(coder: NSCoder) {
@@ -215,9 +287,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         // 重建前清掉旧控件（语言切换时复用）
         content.subviews.forEach { $0.removeFromSuperview() }
         styleResetButton = nil
+        autoSavePathLabel = nil
+        autoSaveResetButton = nil
+        launchAtLoginHint = nil
         let contentWidth = content.bounds.width
         let cardWidth = contentWidth - Self.sideMargin * 2
-        var cursorTop = content.bounds.maxY - Self.topMargin
+
+        // 卡片装在滚动视图里：分区再多也不会超出屏幕（窗口高度固定 windowSize.height）
+        let cardsHeight = Self.cardHeights.reduce(0, +)
+            + Self.cardGap * CGFloat(max(Self.cardHeights.count - 1, 0))
+        let documentHeight = max(Self.topMargin + cardsHeight + Self.bottomMargin, content.bounds.height)
+
+        documentView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: documentHeight)
+        documentView.subviews.forEach { $0.removeFromSuperview() }
+
+        scrollView.frame = content.bounds
+        scrollView.autoresizingMask = [.width, .height]
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        // 用覆盖式滚动条：不占宽度，卡片宽度始终 = 窗口宽度 - 两侧边距
+        scrollView.scrollerStyle = .overlay
+        scrollView.documentView = documentView
+        content.addSubview(scrollView)
+
+        var cursorTop = documentView.bounds.maxY - Self.topMargin
 
         /// 在当前位置放一张分区卡片，返回卡片并把游标下移
         func placeCard(title: String, height: CGFloat) -> SettingsSectionView {
@@ -225,7 +321,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 frame: NSRect(x: Self.sideMargin, y: cursorTop - height, width: cardWidth, height: height),
                 title: title
             )
-            content.addSubview(card)
+            documentView.addSubview(card)
             cursorTop -= height + Self.cardGap
             return card
         }
@@ -347,6 +443,57 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         shelfHint.textColor = .secondaryLabelColor
         shelfCard.addSubview(shelfHint)
 
+        // ============ 3.5) 输出：确认动作 / 自动保存 / 自动保存目录 ============
+        let outputCard = placeCard(title: L10n.t("输出", "Output"), height: Self.outputCardHeight)
+
+        let confirmLabel = NSTextField(labelWithString: L10n.t("确认动作", "Confirm action"))
+        confirmLabel.frame = NSRect(x: 14, y: 87, width: 110, height: 18)
+        confirmLabel.font = NSFont.systemFont(ofSize: 12)
+        outputCard.addSubview(confirmLabel)
+
+        confirmActionPopup.frame = NSRect(x: 130, y: 84, width: 200, height: 26)
+        confirmActionPopup.removeAllItems()
+        for action in ConfirmAction.allCases {
+            confirmActionPopup.addItem(withTitle: action.title)
+        }
+        let currentPreferences = OutputPreferencesStore.load()
+        if let index = ConfirmAction.allCases.firstIndex(of: currentPreferences.confirmAction) {
+            confirmActionPopup.selectItem(at: index)
+        }
+        confirmActionPopup.target = self
+        confirmActionPopup.action = #selector(confirmActionChanged)
+        outputCard.addSubview(confirmActionPopup)
+
+        autoSaveCheckbox.title = L10n.t("每次确认（手动保存除外）额外自动保存一份 PNG",
+                                        "Also auto-save a PNG on every confirm (except manual save)")
+        autoSaveCheckbox.frame = NSRect(x: 14, y: 56, width: cardWidth - 28, height: 24)
+        autoSaveCheckbox.state = currentPreferences.autoSaveEnabled ? .on : .off
+        autoSaveCheckbox.target = self
+        autoSaveCheckbox.action = #selector(autoSaveToggled)
+        outputCard.addSubview(autoSaveCheckbox)
+
+        let pathLabel = NSTextField(labelWithString: "")
+        pathLabel.frame = NSRect(x: 14, y: 34, width: cardWidth - 28, height: 18)
+        pathLabel.font = NSFont.systemFont(ofSize: 11)
+        pathLabel.textColor = .secondaryLabelColor
+        pathLabel.lineBreakMode = .byTruncatingMiddle
+        outputCard.addSubview(pathLabel)
+        autoSavePathLabel = pathLabel
+
+        let chooseDirectory = NSButton(title: L10n.t("选择目录…", "Choose Folder…"),
+                                       target: self, action: #selector(chooseAutoSaveDirectory))
+        chooseDirectory.bezelStyle = .rounded
+        chooseDirectory.frame = NSRect(x: 14, y: 4, width: 130, height: 26)
+        outputCard.addSubview(chooseDirectory)
+
+        let resetDirectory = NSButton(title: L10n.t("恢复默认目录", "Reset Folder"),
+                                      target: self, action: #selector(resetAutoSaveDirectory))
+        resetDirectory.bezelStyle = .rounded
+        resetDirectory.frame = NSRect(x: 152, y: 4, width: 130, height: 26)
+        outputCard.addSubview(resetDirectory)
+        autoSaveResetButton = resetDirectory
+        refreshAutoSavePathLabel()
+
         // ============ 4) 工具样式：颜色 / 大小 两个小区 ============
         let styleCard = placeCard(title: L10n.t("工具样式", "Tool Styles"), height: 190)
 
@@ -377,9 +524,103 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         styleResetButton.frame = NSRect(x: 14, y: 16, width: 150, height: 28)
         styleCard.addSubview(styleResetButton)
         self.styleResetButton = styleResetButton
+
+        // ============ 5) 启动：开机自启（登录项） ============
+        let launchCard = placeCard(title: L10n.t("启动", "Startup"), height: Self.launchCardHeight)
+
+        launchAtLoginCheckbox.title = L10n.t("登录 macOS 后自动启动 tShot", "Launch tShot at login")
+        launchAtLoginCheckbox.frame = NSRect(x: 14, y: 38, width: cardWidth - 28, height: 24)
+        launchAtLoginCheckbox.target = self
+        launchAtLoginCheckbox.action = #selector(launchAtLoginToggled)
+        launchCard.addSubview(launchAtLoginCheckbox)
+
+        let launchHint = NSTextField(labelWithString: "")
+        launchHint.frame = NSRect(x: 14, y: 4, width: cardWidth - 28, height: 30)
+        launchHint.font = NSFont.systemFont(ofSize: 11)
+        launchHint.textColor = .secondaryLabelColor
+        launchHint.maximumNumberOfLines = 2
+        launchHint.lineBreakMode = .byWordWrapping
+        launchCard.addSubview(launchHint)
+        launchAtLoginHint = launchHint
+        refreshLaunchAtLogin()
+
+        // 滚到最上面（非翻转的文档视图默认停在底部）
+        scrollToTop()
     }
 
     // MARK: - 动作
+
+    /// 滚动到最上面（重建界面后让用户先看到「语言 / 状态栏」）
+    private func scrollToTop() {
+        scrollView.layoutSubtreeIfNeeded()
+        let clip = scrollView.contentView
+        let top = max(documentView.bounds.height - clip.bounds.height, 0)
+        clip.scroll(to: NSPoint(x: 0, y: top))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    @objc private func confirmActionChanged() {
+        let index = confirmActionPopup.indexOfSelectedItem
+        guard ConfirmAction.allCases.indices.contains(index) else { return }
+        var preferences = OutputPreferencesStore.load()
+        preferences.confirmAction = ConfirmAction.allCases[index]
+        OutputPreferencesStore.save(preferences)
+    }
+
+    @objc private func autoSaveToggled() {
+        var preferences = OutputPreferencesStore.load()
+        preferences.autoSaveEnabled = (autoSaveCheckbox.state == .on)
+        OutputPreferencesStore.save(preferences)
+        refreshAutoSavePathLabel()
+    }
+
+    /// 选自动保存目录（NSOpenPanel 选文件夹）
+    @objc private func chooseAutoSaveDirectory() {
+        var preferences = OutputPreferencesStore.load()
+        let panel = NSOpenPanel()
+        panel.title = L10n.t("选择自动保存目录", "Choose Auto-Save Folder")
+        panel.prompt = L10n.t("选择", "Choose")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        preferences.autoSaveDirectoryPath = url.path
+        OutputPreferencesStore.save(preferences)
+        refreshAutoSavePathLabel()
+    }
+
+    @objc private func resetAutoSaveDirectory() {
+        var preferences = OutputPreferencesStore.load()
+        preferences.autoSaveDirectoryPath = nil
+        OutputPreferencesStore.save(preferences)
+        refreshAutoSavePathLabel()
+    }
+
+    /// 目录标签 + 「恢复默认目录」按钮状态跟着当前设置走
+    private func refreshAutoSavePathLabel() {
+        let preferences = OutputPreferencesStore.load()
+        let path = OutputPreferencesStore.displayPath(preferences)
+        autoSavePathLabel?.stringValue = L10n.t("保存到：\(path)", "Saves to: \(path)")
+        autoSaveResetButton?.isEnabled = !OutputPreferencesStore.isUsingDefaultDirectory(preferences)
+    }
+
+    @objc private func launchAtLoginToggled() {
+        let desired = (launchAtLoginCheckbox.state == .on)
+        if !LaunchAtLoginService.setEnabled(desired) {
+            NSSound.beep()
+        }
+        refreshLaunchAtLogin()
+    }
+
+    /// 开关状态 / 可用性 / 说明文字按系统登录项现状刷新
+    private func refreshLaunchAtLogin() {
+        let state = LaunchAtLoginService.state
+        launchAtLoginCheckbox.state = state.isOn ? .on : .off
+        launchAtLoginCheckbox.isEnabled = state != .unsupported
+        launchAtLoginHint?.stringValue = LaunchAtLoginStore.hintText(for: state)
+    }
 
     @objc private func statusBarVisibilityChanged() {
         StatusBarVisibility.showsIcon = (statusBarCheckbox.state == .on)

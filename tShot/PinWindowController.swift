@@ -38,9 +38,11 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// 显示到屏幕上（不抢当前 App 焦点，只在最前）
+    /// 显示到屏幕上（不抢当前 App 焦点，只在最前）+ 轻微淡入
     func present() {
-        window?.orderFrontRegardless()
+        guard let window else { return }
+        window.orderFrontRegardless()
+        PanelStyle.fadeIn(window)
     }
 
     // MARK: - 动作
@@ -148,17 +150,22 @@ private final class PinView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let image else { return }
         let displaySize = baseSize.width > 0 && baseSize.height > 0 ? baseSize : bounds.size
-        NSImage(cgImage: image, size: displaySize).draw(in: bounds)
 
-        // 细边框：白底截图贴在白页面上也能看出边界（外深内浅各 1px）
+        // 图按统一面板圆角裁切（与工具栏 / 通知一致）
+        let panelPath = PanelStyle.panelPath(in: bounds)
+        NSGraphicsContext.saveGraphicsState()
+        panelPath.addClip()
+        NSImage(cgImage: image, size: displaySize).draw(in: bounds)
+        NSGraphicsContext.restoreGraphicsState()
+
+        // 细边框：白底截图贴在白页面上也能看出边界（外深 + 统一面板亮边）
         NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
-        let outer = NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5))
+        let outer = PanelStyle.panelPath(in: bounds, cornerRadius: PanelStyle.cornerRadius + 1)
         outer.lineWidth = 1
         outer.stroke()
-        NSColor(calibratedWhite: 1, alpha: 0.25).setStroke()
-        let inner = NSBezierPath(rect: bounds.insetBy(dx: 1.5, dy: 1.5))
-        inner.lineWidth = 1
-        inner.stroke()
+        PanelStyle.borderColor.setStroke()
+        panelPath.lineWidth = PanelStyle.borderWidth
+        panelPath.stroke()
     }
 
     // MARK: - 鼠标

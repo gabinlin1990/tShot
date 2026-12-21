@@ -54,13 +54,8 @@ final class LongCapturePreviewView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let rects = LongCapturePreviewLayout.rects(in: bounds)
 
-        // 底板
-        let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
-        NSColor(calibratedWhite: 0.10, alpha: 0.94).setFill()
-        background.fill()
-        NSColor(calibratedWhite: 1, alpha: 0.18).setStroke()
-        background.lineWidth = 1
-        background.stroke()
+        // 底板：统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
+        PanelStyle.fillPanel(in: bounds)
 
         // 标题
         drawText(L10n.t("长截图", "Long Screenshot"), in: rects.title,

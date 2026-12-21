@@ -30,6 +30,45 @@ enum ScreenshotOutput {
         NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 
+    // MARK: - 不重名的文件名（自动保存用）
+
+    /// 在已有文件里找一个不重名的名字：`base.png` → `base-2.png` → `base-3.png` …
+    /// `exists` 可注入（单测不必真建文件）；永不会覆盖已有的图。
+    /// 上限 9999 个后缀，超了就直接返回最后一个候选（不会死循环）。
+    static func uniqueFileName(_ fileName: String, exists: (String) -> Bool) -> String {
+        guard exists(fileName) else { return fileName }
+        let ns = fileName as NSString
+        let ext = ns.pathExtension
+        let stem = ns.deletingPathExtension
+        var candidate = fileName
+        for index in 2...9999 {
+            candidate = ext.isEmpty ? "\(stem)-\(index)" : "\(stem)-\(index).\(ext)"
+            if !exists(candidate) { return candidate }
+        }
+        return candidate
+    }
+
+    /// 自动保存：把图存成目录下的默认文件名（重名自动加 -2/-3 后缀），返回写入的 URL。
+    /// 目录不存在会自动建（用户可能把自动保存目录删了）。
+    @discardableResult
+    static func autoSave(_ image: CGImage,
+                         in directory: URL,
+                         date: Date = Date(),
+                         timeZone: TimeZone = .current) throws -> URL {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            throw OutputError.writeFailed(error.localizedDescription)
+        }
+        let name = uniqueFileName(defaultSaveName(date: date, timeZone: timeZone)) { candidate in
+            fm.fileExists(atPath: directory.appendingPathComponent(candidate).path)
+        }
+        let url = directory.appendingPathComponent(name)
+        try writePNG(image, to: url)
+        return url
+    }
+
     /// 编码并原子写入 PNG；编码/写入失败抛 OutputError
     static func writePNG(_ image: CGImage, to url: URL) throws {
         guard let png = pngData(image) else { throw OutputError.encodeFailed }

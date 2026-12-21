@@ -1,0 +1,61 @@
+import Foundation
+
+/// 状态栏菜单「拷贝诊断信息」的纯文本拼装（纯逻辑，可单测）。
+/// 报问题时贴出来即可：版本、系统、权限、热键、各配置项现状。
+enum DiagnosticsReport {
+    /// 采集到的现场信息（全部是纯值，方便单测注入）
+    struct Input {
+        var appVersion: String = "1.0"
+        var build: String = "1"
+        var macOSVersion: String = ""
+        var language: String = ""
+        var screenRecordingGranted: Bool = false
+        var capture: HotKeyConfig = .defaultValue
+        var recording: HotKeyConfig = .recordingDefaultValue
+        var pin: HotKeyConfig = .pinDefaultValue
+        var ocrAccuracy: String = ""
+        var shelfCount: Int = 0
+        var shelfMaxCount: Int = ShelfStore.defaultMaxCount
+        var pinCount: Int = 0
+        var confirmAction: ConfirmAction = .copy
+        var autoSaveEnabled: Bool = false
+        var autoSaveDirectory: String = ""
+        var launchAtLogin: LaunchAtLoginStore.State = .unsupported
+    }
+
+    /// 组装成多行纯文本
+    static func text(_ input: Input) -> String {
+        var lines: [String] = []
+        lines.append("tShot \(input.appVersion) (\(input.build))")
+        lines.append("macOS: \(input.macOSVersion)")
+        if !input.language.isEmpty {
+            lines.append("\(L10n.t("界面语言", "Language")): \(input.language)")
+        }
+        lines.append("\(L10n.t("屏幕录制权限", "Screen Recording permission")): "
+                     + (input.screenRecordingGranted ? L10n.t("已授权", "granted") : L10n.t("未授权", "not granted")))
+        lines.append("\(L10n.t("快捷键", "Shortcuts")): "
+                     + "\(L10n.t("截图", "Capture")) \(input.capture.displayString)"
+                     + " / \(L10n.t("录屏", "Recording")) \(input.recording.displayString)"
+                     + " / \(L10n.t("贴图", "Pin")) \(input.pin.displayString)")
+        lines.append("\(L10n.t("确认动作", "Confirm action")): \(input.confirmAction.shortTitle)")
+        let autoSave = input.autoSaveEnabled ? L10n.t("开", "on") : L10n.t("关", "off")
+        let directory = input.autoSaveDirectory.isEmpty ? "-" : input.autoSaveDirectory
+        lines.append("\(L10n.t("自动保存", "Auto-save")): \(autoSave) (\(directory))")
+        if !input.ocrAccuracy.isEmpty {
+            lines.append("\(L10n.t("OCR 精度", "OCR accuracy")): \(input.ocrAccuracy)")
+        }
+        lines.append("\(L10n.t("截图暂存", "Shelf")): \(input.shelfCount) / \(input.shelfMaxCount)")
+        lines.append("\(L10n.t("贴图数量", "Pinned images")): \(input.pinCount)")
+        lines.append("\(L10n.t("开机自启", "Launch at login")): \(launchAtLoginText(input.launchAtLogin))")
+        return lines.joined(separator: "\n")
+    }
+
+    static func launchAtLoginText(_ state: LaunchAtLoginStore.State) -> String {
+        switch state {
+        case .unsupported: return L10n.t("不可用（非 .app 运行）", "unavailable (not running from a .app)")
+        case .disabled: return L10n.t("未开启", "off")
+        case .enabled: return L10n.t("已开启", "on")
+        case .requiresApproval: return L10n.t("待用户在登录项里允许", "needs approval in Login Items")
+        }
+    }
+}
