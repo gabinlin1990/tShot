@@ -1,7 +1,5 @@
 import Cocoa
 
-private let tShotDefaultAnnotationColor = NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1)
-
 /// 铺满单块屏幕的选区视图。
 /// 它画的是一张"冻结的屏幕截图"（不是透明挖洞）：整屏都是我们自己的不透明内容，
 /// 所以鼠标/键盘事件永远只落在本视图上，碰不到下面的任何真实窗口。
@@ -100,39 +98,25 @@ class SelectionView: NSView {
     // 标注
     private var annotations: [Annotation] = []
     private var draftAnnotation: Annotation?       // 正在拖的新标注
-    private var session = AnnotationSession()      // 工具 / 选中标注 / 色盘开关（纯状态机，有单测）
+    private var session = AnnotationSession()      // 工具 / 选中标注 id / 色盘开关（纯状态机，有单测）
     private var annotationDragBase: Annotation?    // 移动/调整标注时：按下前的状态
     private var annotationDragStart: CGPoint = .zero
 
-    /// 一步历史的快照：只包含“文档内容”（选区 + 标注）。
-    /// 工具栏/交互状态（当前工具、选中标注、色盘开关、方框/箭头各自的颜色线宽）不进历史，
-    /// 撤销/重做不会回滚它们（工具栏管自己的状态）。
-    private struct HistoryState: Equatable {
-        var selection: CGRect
-        var annotations: [Annotation]
+    /// 当前选中的标注下标：按稳定 id 现查（不存下标，增删/撤销都不会错位）
+    private var selectedAnnotationIndex: Int? {
+        guard let id = session.selectedAnnotationID else { return nil }
+        return annotations.firstIndex { $0.id == id }
     }
-    private var history = HistoryStack<HistoryState>()   // 撤销/重做（PS 式，每步一快照）
-    private var changeStartState: HistoryState?          // 当前手势/操作开始前的状态（松开时提交）
 
-    /// 一种标注工具自己的属性（各工具独立，不共用）。
-    /// lineWidth 的含义随工具：方框/箭头/画笔 = 线宽；文本 = 字号；马赛克 = 格子大小。
-    private struct ToolStyle {
-        var color: NSColor
-        var lineWidth: CGFloat
-    }
-    private var toolStyles: [AnnotationTool: ToolStyle] = [
-        .rectangle: ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 4),
-        .arrow: ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 4),
-        .brush: ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 6),
-        .text: ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 24),
-        .mosaic: ToolStyle(color: .white, lineWidth: 12)
-    ]
-    /// 文本工具的字体家族（系统字体菜单里选；选中文本标注时跟随它的字体）
-    private var textFontFamily: String = NSFont.systemFont(ofSize: 24).familyName ?? "Helvetica Neue"
+    /// 撤销/重做快照（文档内容：选区 + 标注）。
+    /// 工具栏/交互状态（当前工具、选中标注、色盘开关、各工具属性）不进历史，撤销/重做不会回滚它们。
+    private var history = HistoryStack<AnnotationDocument>()   // 每步一快照（PS 式）
+    private var changeStartState: AnnotationDocument?          // 当前手势/操作开始前的状态（松开时提交）
+
+    /// 每种标注工具自己的属性（颜色 + 线宽语义随工具）+ 字体家族 + 上次用的工具（纯状态，有单测）
+    private var styleStore = ToolStyleStore()
     private let fontButtonWidth: CGFloat = 88
     private let mosaicTypeButtonWidth: CGFloat = 64
-    /// 上次使用的工具（属性区粘性展开但无工具无选中时，显示/编辑它那套属性）
-    private var lastStyleTool: AnnotationTool = .rectangle
 
     // 取色器（内置 HSV 色盘；开/关状态在 session 里）
     private var pickerHue: CGFloat = 0
@@ -193,7 +177,7 @@ class SelectionView: NSView {
                 AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
             }
         }
-        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+        if let index = selectedAnnotationIndex {
             drawAnnotationHandles(for: annotations[index])
         }
 
@@ -289,15 +273,6 @@ class SelectionView: NSView {
     }
 
     // MARK: - 工具栏布局 / 绘制
-
-    /// 各工具滑块的范围：方框/箭头/画笔 = 线宽，文本 = 字号，马赛克 = 格子大小
-    private func sliderRange(for kind: AnnotationTool) -> ClosedRange<CGFloat> {
-        switch kind {
-        case .text: return 8...72
-        case .mosaic: return 4...40
-        default: return Self.minLineWidth...Self.maxLineWidth
-        }
-    }
 
     private func toolbarLayout() -> ToolbarLayout? {
         guard SelectionGeometry.isValid(selection) else { return nil }
@@ -526,7 +501,7 @@ class SelectionView: NSView {
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
             paragraph.lineBreakMode = .byTruncatingTail
-            let title = NSAttributedString(string: textFontFamily, attributes: [
+            let title = NSAttributedString(string: styleStore.textFontFamily, attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: .medium),
                 .foregroundColor: NSColor.white,
                 .paragraphStyle: paragraph
@@ -549,7 +524,7 @@ class SelectionView: NSView {
             NSColor(calibratedWhite: 1, alpha: 0.25).setFill()
             trackPath.fill()
 
-            let range = sliderRange(for: styleKind())
+            let range = ToolStyleStore.sliderRange(for: styleKind())
             let t = (style.lineWidth - range.lowerBound) / (range.upperBound - range.lowerBound)
             let clampedT = min(max(t, 0), 1)
             let knobX = track.minX + track.width * clampedT
@@ -832,106 +807,72 @@ class SelectionView: NSView {
 
     // MARK: - 属性 / 选中
 
-    // MARK: - 属性（颜色 / 线宽；方框和箭头各记各的）
-
-    /// 当前属性归属哪种工具：优先选中标注的类型，其次当前激活的工具，都没有就回退到“上次用的工具”
+    /// 当前属性归属哪种工具：选中标注的类型优先，其次当前激活的工具，都没有就回退到「上次用的工具」
     /// （属性区已经展开但既无工具也无选中时，仍然显示并编辑上次那套属性）
     private func styleKind() -> AnnotationTool {
-        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
-            switch annotations[index].shape {
-            case .rectangle: return .rectangle
-            case .arrow: return .arrow
-            case .brush: return .brush
-            case .text: return .text
-            case .mosaic: return .mosaic
-            }
-        }
-        if let active = session.activeTool { return active }
-        return lastStyleTool
+        let selectedKind = selectedAnnotationIndex.map { ToolStyleStore.kind(of: annotations[$0].shape) }
+        return styleStore.styleKind(selectedKind: selectedKind, activeTool: session.activeTool)
     }
 
     private func style(for tool: AnnotationTool) -> ToolStyle {
-        toolStyles[tool] ?? ToolStyle(color: tShotDefaultAnnotationColor, lineWidth: 4)
-    }
-
-    private func setStyle(_ style: ToolStyle, for tool: AnnotationTool) {
-        toolStyles[tool] = style
+        styleStore.style(for: tool)
     }
 
     /// 工具栏属性区当前展示的样式
     private func currentStyle() -> ToolStyle {
-        style(for: styleKind())
+        styleStore.style(for: styleKind())
     }
 
     /// 改颜色：选中标注时改它（并记为该类型的当前属性），否则改当前工具的默认
     private func applyColor(_ color: NSColor) {
-        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+        if let index = selectedAnnotationIndex {
             annotations[index].color = color
         }
-        let kind = styleKind()
-        var style = style(for: kind)
-        style.color = color
-        setStyle(style, for: kind)
+        styleStore.setColor(color, for: styleKind())
         needsDisplay = true
     }
 
-    /// 改线宽：同上（范围夹在 minLineWidth...maxLineWidth）
+    /// 改线宽 / 字号 / 格子大小：同上（夹在该工具自己的滑块范围内）
     private func applyLineWidth(_ width: CGFloat) {
         let kind = styleKind()
-        let range = sliderRange(for: kind)
-        let clamped = min(max(width, range.lowerBound), range.upperBound)
-        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+        let clamped = styleStore.setLineWidth(width, for: kind)
+        if let index = selectedAnnotationIndex {
             annotations[index].lineWidth = clamped
         }
-        var style = style(for: kind)
-        style.lineWidth = clamped
-        setStyle(style, for: kind)
         needsDisplay = true
     }
 
     private func selectAnnotation(_ index: Int) {
         guard annotations.indices.contains(index) else { return }
-        session.selectAnnotation(at: index, count: annotations.count)
+        session.selectAnnotation(id: annotations[index].id)
         syncStyleFromSelectedAnnotation()
         needsDisplay = true
     }
 
     /// 让该类型自己的属性跟随选中的标注（切回另一种类型时还是它自己的属性）
     private func syncStyleFromSelectedAnnotation() {
-        guard let index = session.selectedAnnotationIndex, annotations.indices.contains(index) else { return }
-        let annotation = annotations[index]
-        let kind: AnnotationTool
-        switch annotation.shape {
-        case .rectangle: kind = .rectangle
-        case .arrow: kind = .arrow
-        case .brush: kind = .brush
-        case .text(_, _, let family):
-            kind = .text
-            textFontFamily = family
-        case .mosaic: kind = .mosaic
-        }
-        lastStyleTool = kind
-        setStyle(ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth), for: kind)
+        guard let index = selectedAnnotationIndex else { return }
+        styleStore.adopt(annotations[index])
     }
 
     // MARK: - 撤销 / 重做（PS 式历史）
 
-    private func currentHistoryState() -> HistoryState {
-        HistoryState(selection: selection, annotations: annotations)
+    private func currentHistoryState() -> AnnotationDocument {
+        AnnotationDocument(selection: selection, annotations: annotations)
     }
 
     /// 提交一次变更：before 为操作前状态；与当前相同则被历史栈忽略
-    private func commitChange(from before: HistoryState) {
+    private func commitChange(from before: AnnotationDocument) {
         history.commit(before: before, after: currentHistoryState())
         needsDisplay = true
     }
 
-    private func applyHistoryState(_ state: HistoryState) {
+    private func applyHistoryState(_ state: AnnotationDocument) {
         // 只替换文档内容；工具/选中/颜色线宽/色盘等工具栏状态一律不动
         selection = state.selection
         annotations = state.annotations
-        // 唯一例外：选中的那个标注被撤没了 → 清掉选中（避免指向不存在的下标）
-        if let index = session.selectedAnnotationIndex, !annotations.indices.contains(index) {
+        // 唯一例外：选中的那个标注被撤没了 → 清掉选中（按稳定 id 判断，不受数组顺序影响）
+        if let id = session.selectedAnnotationID, !annotations.contains(where: { $0.id == id }) {
             session.setSelectedAnnotation(nil)
         }
         draftAnnotation = nil
@@ -956,7 +897,7 @@ class SelectionView: NSView {
 
     private func setLineWidth(from point: CGPoint, track: CGRect) {
         guard track.width > 0 else { return }
-        let range = sliderRange(for: styleKind())
+        let range = ToolStyleStore.sliderRange(for: styleKind())
         let t = min(max((point.x - track.minX) / track.width, 0), 1)
         let raw = range.lowerBound + t * (range.upperBound - range.lowerBound)
         // 按 0.5 取整，免得数值出现一长串小数
@@ -974,7 +915,7 @@ class SelectionView: NSView {
     private func handleToolbarClick(_ item: ToolbarItem) {
         switch item {
         case .tool(let tool):
-            lastStyleTool = tool
+            styleStore.noteUsed(tool)
             session.clickTool(tool)
         case .color(let index):
             guard annotationColors.indices.contains(index) else { return }
@@ -1062,7 +1003,7 @@ class SelectionView: NSView {
         }
 
         // ② 选中标注的手柄：不论工具是否激活，抓住手柄就能拉伸/改大小（画的优先级让给手柄）
-        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+        if let index = selectedAnnotationIndex {
             if let handle = annotationHandle(at: point, for: annotations[index]) {
                 changeStartState = currentHistoryState()
                 mode = .resizingAnnotation(handle)
@@ -1074,7 +1015,7 @@ class SelectionView: NSView {
         // ③ 选着工具时：在选区内按下 → 按当前工具效果画新标注（可以压着旧标注画，比如在马赛克上写文本）
         //    —— 工具激活期间"拖动 = 画"，想移动/点选旧标注先再点一次工具按钮取消它
         if let tool = session.activeTool, !selection.isNull, selection.contains(point) {
-            lastStyleTool = tool
+            styleStore.noteUsed(tool)
             mode = .drawingAnnotation
             anchor = point
             let shape: Annotation.Shape
@@ -1196,7 +1137,7 @@ class SelectionView: NSView {
         case .resizingAnnotation(let handle):
             resizeAnnotation(handle: handle, to: point)
             // 拖得太小就退回按下前的样子
-            if let index = session.selectedAnnotationIndex, annotations.indices.contains(index),
+            if let index = selectedAnnotationIndex,
                let base = annotationDragBase, !isAnnotationUsable(annotations[index]) {
                 annotations[index] = base
             }
@@ -1277,7 +1218,7 @@ class SelectionView: NSView {
         guard isAnnotationUsable(finalDraft) else { return }
         let before = currentHistoryState()
         annotations.append(finalDraft)
-        session.didAddAnnotation(at: annotations.count - 1)
+        session.didAddAnnotation(id: finalDraft.id)
         syncStyleFromSelectedAnnotation()
         commitChange(from: before)
     }
@@ -1326,7 +1267,7 @@ class SelectionView: NSView {
 
     /// 平移选中标注（坐标夹在选区内）
     private func moveAnnotation(to point: CGPoint) {
-        guard let index = session.selectedAnnotationIndex, annotations.indices.contains(index),
+        guard let index = selectedAnnotationIndex,
               let base = annotationDragBase else { return }
         let dx = point.x - annotationDragStart.x
         let dy = point.y - annotationDragStart.y
@@ -1358,7 +1299,7 @@ class SelectionView: NSView {
 
     /// 拖标注手柄：方框改角（改大小/坐标）、箭头改两端（拖尖端 = 像钟针一样转指向，同时可改长度）
     private func resizeAnnotation(handle: AnnotationHandle, to point: CGPoint) {
-        guard let index = session.selectedAnnotationIndex, annotations.indices.contains(index),
+        guard let index = selectedAnnotationIndex,
               let base = annotationDragBase else { return }
         let p = clampedToSelection(point)
 
@@ -1410,7 +1351,7 @@ class SelectionView: NSView {
     /// 方向键平移：选中标注 → 移动标注；否则 → 移动选区（分别夹在选区 / 屏幕内）
     private func nudgeFocused(dx: CGFloat, dy: CGFloat) {
         let before = currentHistoryState()
-        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+        if let index = selectedAnnotationIndex {
             switch annotations[index].shape {
             case .rectangle(let rect):
                 let moved = SelectionGeometry.moved(rect: rect,
@@ -1467,7 +1408,7 @@ class SelectionView: NSView {
     private func showFontMenu(from rect: CGRect) {
         session.didPickPreset()
         let menu = NSMenu()
-        let current = textFontFamily
+        let current = styleStore.textFontFamily
         for family in NSFontManager.shared.availableFontFamilies.sorted() {
             let item = NSMenuItem(title: family, action: #selector(selectFontFromMenu(_:)), keyEquivalent: "")
             item.target = self
@@ -1486,11 +1427,11 @@ class SelectionView: NSView {
     /// 换字体：选中文本标注时改它；同时成为文本工具的当前字体
     private func applyFontFamily(_ family: String) {
         let before = currentHistoryState()
-        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index),
+        if let index = selectedAnnotationIndex,
            case .text(let rect, let text, _) = annotations[index].shape {
             annotations[index].shape = .text(rect: rect, text: text, fontFamily: family)
         }
-        textFontFamily = family
+        styleStore.setTextFontFamily(family)
         commitChange(from: before)
         needsDisplay = true
     }
@@ -1524,7 +1465,7 @@ class SelectionView: NSView {
         editor.textContainerInset = NSSize(width: 2, height: 2)
         editor.textContainer?.lineFragmentPadding = 2
         editor.textContainer?.widthTracksTextView = true
-        editor.font = TextBoxRenderer.font(family: textFontFamily, size: textStyle.lineWidth)
+        editor.font = TextBoxRenderer.font(family: styleStore.textFontFamily, size: textStyle.lineWidth)
         editor.textColor = textStyle.color
         editor.insertionPointColor = textStyle.color
         editor.drawsBackground = true
@@ -1551,12 +1492,12 @@ class SelectionView: NSView {
         let textStyle = style(for: .text)
         let before = currentHistoryState()
         let annotation = Annotation(
-            shape: .text(rect: rect, text: text, fontFamily: textFontFamily),
+            shape: .text(rect: rect, text: text, fontFamily: styleStore.textFontFamily),
             color: textStyle.color,
             lineWidth: textStyle.lineWidth
         )
         annotations.append(annotation)
-        session.didAddAnnotation(at: annotations.count - 1)
+        session.didAddAnnotation(id: annotation.id)
         syncStyleFromSelectedAnnotation()
         commitChange(from: before)
     }

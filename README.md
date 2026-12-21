@@ -82,8 +82,10 @@ tShot/
 ├── ScreenCapturer.swift      # ScreenCaptureKit：抓整屏 / 按选区裁剪
 ├── SelectionGeometry.swift   # 选区纯几何：建框、命中、移动、拉伸、有效性（可单测）
 ├── CaptureGeometry.swift     # 屏幕坐标 → 像素矩形换算（可单测）
-├── Annotation.swift          # 标注数据：方框 / 箭头 / 画笔(points) / 文本(rect,text,fontFamily) / 马赛克(rect) + 颜色 + 大小（lineWidth 语义随形态：线宽/字号/格子大小）
-├── AnnotationSession.swift   # 标注交互状态机：工具/选中/色盘开关、属性区显隐规则（纯 Swift，可单测）
+├── Annotation.swift          # 标注数据：稳定 id + 方框 / 箭头 / 画笔(points) / 文本(rect,text,fontFamily) / 马赛克(rect) + 颜色 + 大小（lineWidth 语义随形态：线宽/字号/格子大小；== 只比内容不比 id）
+├── AnnotationDocument.swift  # 文档内容（选区 + 标注）= 撤销/重做快照单元；按 id 查找标注（纯 Swift，可单测）
+├── ToolStyleStore.swift      # 每工具各自属性（颜色 + 线宽/字号/格子大小）+ 文本字体 + 上次用的工具；滑块范围、属性归属规则（纯 Swift，可单测）
+├── AnnotationSession.swift   # 标注交互状态机：工具 / 选中标注 id / 色盘开关、属性区显隐规则（纯 Swift，可单测）
 ├── HistoryStack.swift        # 通用撤销/重做历史栈（纯 Swift，可单测）
 ├── AnnotationGeometry.swift  # 标注坐标/点换算、箭头头部、手柄命中与变形、画笔逐段命中与平移夹取、HSV→RGB（纯函数，可单测）
 ├── AnnotationPainter.swift   # 标注的唯一绘制实现（视图坐标，随 CTM 缩放）；屏幕预览与导出共用同一份，保证所见即所得

@@ -15,9 +15,12 @@ enum AnnotationTool: Equatable {
 /// - 点工具：同键取消；换键清选中并收色盘
 /// - 画完一个标注：焦点留在它上面（选中），退出绘制工具，收色盘
 /// - 色盘开着时点面板外：先收起；点「＋」只收起不重开（消耗这次点击）
+///
+/// 选中用标注的稳定 id（`Annotation.ID`）而不是数组下标：
+/// 增删/撤销/重做都不会让选中错位到别的标注上。
 struct AnnotationSession: Equatable {
     private(set) var activeTool: AnnotationTool?
-    private(set) var selectedAnnotationIndex: Int?
+    private(set) var selectedAnnotationID: Annotation.ID?
     private(set) var isPickerOpen = false
     /// 点过工具按钮后属性区就保持展开 —— 这是工具栏自己的状态：
     /// 撤销/重做/取消工具/取消选中都不会把它收起，只有重新框选 resetAll 才清。
@@ -25,52 +28,51 @@ struct AnnotationSession: Equatable {
 
     /// 属性区是否显示：工具激活 / 有选中标注 / 已点过工具（粘性）
     var showsAttributes: Bool {
-        activeTool != nil || selectedAnnotationIndex != nil || attributesRevealed
+        activeTool != nil || selectedAnnotationID != nil || attributesRevealed
     }
 
     // MARK: - 工具
 
-    /// 点工具栏「方框 / 箭头」：同一个再点一次取消；切工具会清掉已选标注并收色盘
+    /// 点工具栏工具按钮：同一个再点一次取消；切工具会清掉已选标注并收色盘
     mutating func clickTool(_ tool: AnnotationTool) {
         attributesRevealed = true
         if activeTool == tool {
             activeTool = nil
         } else {
             activeTool = tool
-            selectedAnnotationIndex = nil
+            selectedAnnotationID = nil
             isPickerOpen = false
         }
     }
 
-    // MARK: - 标注选中
+    // MARK: - 标注选中（按稳定 id）
 
-    /// 画完一个标注：新标注（下标 index）成为选中项。
+    /// 画完一个标注：它的 id 成为选中项。
     /// 工具保持选中——工具是工具栏自己的状态，不会因为去选区绘图而退出（再点工具按钮才取消）
-    mutating func didAddAnnotation(at index: Int) {
-        selectedAnnotationIndex = index
+    mutating func didAddAnnotation(id: Annotation.ID) {
+        selectedAnnotationID = id
         isPickerOpen = false
     }
 
-    /// 点中某个已有标注：重新选中它（工具状态不变）；下标不合法则忽略
-    mutating func selectAnnotation(at index: Int, count: Int) {
-        guard index >= 0, index < count else { return }
-        selectedAnnotationIndex = index
+    /// 点中某个已有标注：重新选中它（工具状态不变）
+    mutating func selectAnnotation(id: Annotation.ID) {
+        selectedAnnotationID = id
     }
 
     /// 点空白处：取消选中标注（工具状态不变）
     mutating func deselectAnnotation() {
-        selectedAnnotationIndex = nil
+        selectedAnnotationID = nil
     }
 
-    /// 直接恢复“选中的标注下标”（撤销/重做恢复快照时用）
-    mutating func setSelectedAnnotation(_ index: Int?) {
-        selectedAnnotationIndex = index
+    /// 直接恢复「选中的标注 id」（撤销/重做恢复快照时用）
+    mutating func setSelectedAnnotation(_ id: Annotation.ID?) {
+        selectedAnnotationID = id
     }
 
     /// 清空全部状态（重新框选 / 选区被改动时调用）
     mutating func resetAll() {
         activeTool = nil
-        selectedAnnotationIndex = nil
+        selectedAnnotationID = nil
         isPickerOpen = false
         attributesRevealed = false
     }

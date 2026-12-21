@@ -16,6 +16,8 @@ swiftc -O \
   tShot/SelectionGeometry.swift \
   tShot/CaptureGeometry.swift \
   tShot/Annotation.swift \
+  tShot/AnnotationDocument.swift \
+  tShot/ToolStyleStore.swift \
   tShot/AnnotationGeometry.swift \
   tShot/AnnotationPainter.swift \
   tShot/AnnotationRenderer.swift \
@@ -35,6 +37,7 @@ swiftc -O \
   Tests/AnnotationToolsTests.swift \
   Tests/OCRTests.swift \
   Tests/AnnotationPainterTests.swift \
+  Tests/DocumentModelTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 
