@@ -20,13 +20,14 @@ class MaskWindow: NSWindow {
 
         level = .screenSaver
         isOpaque = false
-        backgroundColor = NSColor(white: 0, alpha: 0.5)
+        backgroundColor = .clear
         hasShadow = false
         isMovable = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
         setFrame(screen.frame, display: true)
+        contentView = SelectionView(frame: CGRect(origin: .zero, size: screen.frame.size))
     }
 
     override func keyDown(with event: NSEvent) {
