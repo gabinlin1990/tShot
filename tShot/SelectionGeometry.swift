@@ -55,12 +55,18 @@ enum SelectionGeometry {
         return r.contains(point) ? .inside : .outside
     }
 
-    /// 移动：选区原点跟着鼠标走，尺寸不变，夹在 bounds 内（不许移出屏幕）
+    /// 移动：选区原点跟着鼠标走，尺寸不变，夹在 bounds 内（不许移出屏幕）。
+    /// 跨屏选区时选区可能比本屏还宽/还高：这时两个夹取边界会交叉（`maxX - width < minX`），
+    /// 直接夹会算出离谱的坐标让选区"跳走"，所以比屏还大的方向改成居中（位置全由用户拖的屏幕决定）。
     static func moved(rect: CGRect, to point: CGPoint, grabOffset: CGPoint, bounds: CGRect) -> CGRect {
         var x = point.x - grabOffset.x
         var y = point.y - grabOffset.y
-        x = min(max(x, bounds.minX), bounds.maxX - rect.width)
-        y = min(max(y, bounds.minY), bounds.maxY - rect.height)
+        x = rect.width >= bounds.width
+            ? bounds.midX - rect.width / 2
+            : min(max(x, bounds.minX), bounds.maxX - rect.width)
+        y = rect.height >= bounds.height
+            ? bounds.midY - rect.height / 2
+            : min(max(y, bounds.minY), bounds.maxY - rect.height)
         return CGRect(x: x, y: y, width: rect.width, height: rect.height)
     }
 

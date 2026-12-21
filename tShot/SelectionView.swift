@@ -109,6 +109,22 @@ class SelectionView: NSView {
     /// ESC / 右键取消
     var onCancel: (() -> Void)?
 
+    /// 跨屏选区：允许选区越过本屏边缘（拖到相邻屏继续拉框）。
+    /// 开启后拖框 / 拉伸时不再把鼠标点夹回本屏 `bounds`，选区矩形可以延伸到相邻屏；
+    /// 确认 / 保存 / 贴图时由 `CaptureFlowController` 按各屏分别裁剪再拼成一张图（见 `CrossScreenCompose`）。
+    var allowsCrossScreenSelection = false
+    /// 别的屏上正在拖的跨屏选区落在**本屏**的那一块（本视图坐标）：只用来高亮显示，本视图不参与交互。
+    /// 由 CaptureFlowController 广播（`broadcastCrossScreenSelection`），nil = 本屏不在跨屏选区里。
+    var crossScreenHighlight: CGRect? {
+        didSet { if oldValue != crossScreenHighlight { needsDisplay = true } }
+    }
+    /// 选区变化后回调（视图坐标；选区被清空 / 太小时回调 nil）。
+    /// CaptureFlowController 用它把跨屏选区广播给其它屏的遮罩。
+    var onSelectionChanged: ((CGRect?) -> Void)?
+
+    /// 正在为别的屏做「跨屏选区」的被动高亮显示（自己不接交互、不画标注/工具栏）
+    var isPassiveCrossScreen: Bool { crossScreenHighlight != nil }
+
     init(frame frameRect: NSRect, screenshot: CGImage) {
         screenshotImage = NSImage(cgImage: screenshot, size: frameRect.size)
         screenshotCG = screenshot
@@ -206,25 +222,42 @@ class SelectionView: NSView {
         // 1. 先铺满冻结的屏幕截图（原始亮度）
         screenshotImage.draw(in: bounds)
 
+        // 高亮区域：自己的选区；或者「别的屏正在跨屏拖框、落在本屏的那一块」（被动显示）
+        let highlight = crossScreenHighlight ?? selection
+
         // 2. 除选区外蒙一层半透明黑（偶奇规则：大矩形 + 选区 → 选区保持原亮度）
         let dim = NSColor(white: 0, alpha: 0.45)
         let mask = NSBezierPath(rect: bounds)
-        if !selection.isNull {
-            mask.appendRect(selection)
+        if !highlight.isNull {
+            mask.appendRect(highlight)
         }
         mask.windingRule = .evenOdd
         dim.setFill()
         mask.fill()
 
         // 2.5 光标跟随装饰（压在选区/标注之下）：光标所在窗口的候选高亮 + 贯穿全屏的十字线
-        drawWindowHighlight()
-        if let cursor = cursorPoint {
-            drawCrosshair(at: cursor)
+        //     被动显示（跨屏选区的另一半）不画这些，免得两块屏出现双份十字线/放大镜
+        if !isPassiveCrossScreen {
+            drawWindowHighlight()
+            if let cursor = cursorPoint {
+                drawCrosshair(at: cursor)
+            }
         }
 
         // 还没拖出选区就只画暗色 + 光标装饰（放大镜照常可用：选区外也能取色）
-        guard !selection.isNull, !selection.isEmpty else {
-            drawMagnifier()
+        guard !highlight.isNull, !highlight.isEmpty else {
+            if !isPassiveCrossScreen {
+                drawMagnifier()
+            }
+            return
+        }
+
+        // 被动显示（跨屏选区的另一半）：只画高亮边框，标注 / 工具栏 / 手柄 / 尺寸文字都由起始屏那个视图负责
+        if isPassiveCrossScreen {
+            let passiveBorder = NSBezierPath(rect: highlight)
+            passiveBorder.lineWidth = 1
+            NSColor.white.setStroke()
+            passiveBorder.stroke()
             return
         }
 

@@ -8,8 +8,29 @@ private let captureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "t
 /// 入口守卫 → 权限检查 → 逐屏冻结截图 → 铺不透明遮罩（SelectionView）→
 /// 确认（写剪贴板）/ 保存（NSSavePanel → PNG）/ 取消 / 保存取消后恢复遮罩。
 /// AppDelegate 只负责状态栏菜单与热键接线，触发时调 `start()`。
+///
+/// 跨屏选区：选区只在**起始屏**那个视图里维护，但允许它越过本屏边缘（见 `SelectionView.allowsCrossScreenSelection`）；
+/// 本控制器负责把选区广播给其它屏的遮罩做高亮（`broadcastCrossScreenSelection`），
+/// 并在确认 / 保存 / 贴图时按 `CrossScreenCompose.plan` 逐屏裁剪再拼成一张图。
 final class CaptureFlowController {
-    private var maskWindows: [MaskWindow] = []
+    /// 一块屏的遮罩上下文：屏 + 它的冻结整屏图 + 遮罩窗口/视图
+    private struct MaskTarget {
+        let screen: NSScreen
+        let image: CGImage
+        let window: MaskWindow
+        let view: SelectionView
+    }
+
+    /// 合成结果
+    private struct ComposedImage {
+        let image: CGImage
+        /// 图在屏幕上占的尺寸（点）
+        let pointSize: CGSize
+        /// 实际出图区域（全局屏幕坐标，点）——贴图定位用
+        let globalRect: CGRect
+    }
+
+    private var maskTargets: [MaskTarget] = []
     private var isPreparing = false
     private var isSaving = false
     /// 正在进行的「长截图」模式（nil = 不在长截图里）
@@ -17,15 +38,15 @@ final class CaptureFlowController {
 
     /// 是否有截图相关流程在进行（遮罩在屏 / 准备 / 保存 / 长截图进行中）——录屏入口据此互斥
     var isBusy: Bool {
-        maskWindows.contains { $0.isVisible } || isPreparing || isSaving || longCapture != nil
+        maskTargets.contains { $0.window.isVisible } || isPreparing || isSaving || longCapture != nil
     }
     /// 打开遮罩之前的前台 App：进入长截图、遮罩退场后要把焦点还给它
     private var previousApp: NSRunningApplication?
 
     /// 开始一次截图（热键 / 菜单都走这里）；已有遮罩在屏上、或正在准备/保存时忽略
     func start() {
-        maskWindows.removeAll { !$0.isVisible }
-        guard maskWindows.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        maskTargets.removeAll { !$0.window.isVisible }
+        guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
         previousApp = NSWorkspace.shared.frontmostApplication
 
         guard ScreenPermission.isGranted else {
@@ -68,41 +89,51 @@ final class CaptureFlowController {
             NSApp.activate(ignoringOtherApps: true)
         }
 
+        var targets: [MaskTarget] = []
         for (index, item) in frozen.enumerated() {
             let window = MaskWindow(screen: item.screen, screenshot: item.image)
             guard let view = window.contentView as? SelectionView else { continue }
+            // 跨屏选区：允许选区越过本屏边缘，拖到相邻屏继续拉框
+            view.allowsCrossScreenSelection = true
 
             view.onCancel = { [weak self] in
                 self?.closeMaskWindows()
             }
-            view.onConfirm = { [weak self, weak window, weak view] viewRect, annotations in
-                guard let self, let window, let view else { return }
-                // 视图坐标 → 窗口坐标 → 屏幕（全局）坐标
-                let windowRect = view.convert(viewRect, to: nil)
-                let screenRect = window.convertToScreen(windowRect)
-                self.closeMaskWindows()
+            // 选区变了 → 同步给其它屏的遮罩（高亮显示）
+            view.onSelectionChanged = { [weak self] localRect in
+                self?.broadcastCrossScreenSelection(ownerIndex: index, localRect: localRect)
+            }
+            view.onConfirm = { [weak self] viewRect, annotations in
+                guard let self else { return }
                 do {
-                    let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
-                                                           screenRect: screenRect, viewRect: viewRect,
-                                                           annotations: annotations)
-                    try ScreenshotOutput.copyToPasteboard(image)
-                    captureLogger.info("已复制到剪贴板: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
-                    self.addToShelf(image: image, pointSize: screenRect.size)
+                    let result = try self.composeAndClose(ownerIndex: index, viewRect: viewRect,
+                                                          annotations: annotations)
+                    try ScreenshotOutput.copyToPasteboard(result.image)
+                    captureLogger.info("已复制到剪贴板: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                    self.addToShelf(image: result.image, pointSize: result.pointSize)
                 } catch {
                     self.showError(error)
                 }
             }
-            view.onPin = { [weak self, weak window, weak view] viewRect, annotations in
-                guard let self, let window, let view else { return }
-                let windowRect = view.convert(viewRect, to: nil)
-                let screenRect = window.convertToScreen(windowRect)
-                self.closeMaskWindows()
+            view.onPin = { [weak self] viewRect, annotations in
+                guard let self else { return }
                 do {
-                    let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
-                                                           screenRect: screenRect, viewRect: viewRect,
-                                                           annotations: annotations)
-                    PinManager.shared.pin(image: image, pointSize: screenRect.size, near: screenRect)
-                    captureLogger.info("已贴图: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
+                    let result = try self.composeAndClose(ownerIndex: index, viewRect: viewRect,
+                                                          annotations: annotations)
+                    PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
+                    captureLogger.info("已贴图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                } catch {
+                    self.showError(error)
+                }
+            }
+            // 保存：保存面板要能在取消后回到遮罩继续编辑，所以只合成、不关遮罩
+            view.onSave = { [weak self] viewRect, annotations in
+                guard let self, let globalRect = self.globalRect(ownerIndex: index, viewRect: viewRect) else { return }
+                do {
+                    let result = try self.composeFinalImage(targets: self.maskTargets, ownerIndex: index,
+                                                            globalRect: globalRect, viewRect: viewRect,
+                                                            annotations: annotations)
+                    self.promptSave(result.image, pointSize: result.pointSize)
                 } catch {
                     self.showError(error)
                 }
@@ -112,20 +143,13 @@ final class CaptureFlowController {
                 // 视图坐标 → 窗口坐标 → 屏幕（全局）坐标；交给长截图模式
                 let windowRect = view.convert(viewRect, to: nil)
                 let screenRect = window.convertToScreen(windowRect)
-                self.beginLongCapture(screen: item.screen, screenRect: screenRect)
-            }
-            view.onSave = { [weak self, weak window, weak view] viewRect, annotations in
-                guard let self, let window, let view else { return }
-                let windowRect = view.convert(viewRect, to: nil)
-                let screenRect = window.convertToScreen(windowRect)
-                do {
-                    let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
-                                                           screenRect: screenRect, viewRect: viewRect,
-                                                           annotations: annotations)
-                    self.promptSave(image, pointSize: screenRect.size)
-                } catch {
-                    self.showError(error)
+                // 长截图只跟着**一块屏**滚动：跨屏选区时取落在起始屏内的那部分
+                let onOwnerScreen = screenRect.intersection(item.screen.frame)
+                guard SelectionGeometry.isValid(onOwnerScreen) else {
+                    NSSound.beep()
+                    return
                 }
+                self.beginLongCapture(screen: item.screen, screenRect: onOwnerScreen)
             }
 
             if index == 0 {
@@ -134,7 +158,31 @@ final class CaptureFlowController {
             } else {
                 window.orderFrontRegardless()
             }
-            maskWindows.append(window)
+            targets.append(MaskTarget(screen: item.screen, image: item.image, window: window, view: view))
+        }
+        maskTargets = targets
+    }
+
+    // MARK: - 跨屏选区
+
+    /// 起始屏视图里的选区变了 → 换算成全局屏幕坐标，广播给其它屏的遮罩视图：
+    /// 它们只把落在自己屏上的那一块高亮画出来（`crossScreenHighlight`），不参与交互。
+    private func broadcastCrossScreenSelection(ownerIndex: Int, localRect: CGRect?) {
+        guard maskTargets.indices.contains(ownerIndex) else { return }
+        let owner = maskTargets[ownerIndex]
+        let globalRect: CGRect? = localRect.flatMap { rect in
+            guard SelectionGeometry.isValid(rect) else { return nil }
+            // 视图坐标 → 窗口坐标 → 屏幕（全局）坐标
+            return owner.window.convertToScreen(owner.view.convert(rect, to: nil))
+        }
+        for (index, target) in maskTargets.enumerated() where index != ownerIndex {
+            guard let globalRect else {
+                target.view.crossScreenHighlight = nil
+                continue
+            }
+            let windowRect = target.window.convertFromScreen(globalRect)
+            let local = target.view.convert(windowRect, from: nil)
+            target.view.crossScreenHighlight = local.intersects(target.view.bounds) ? local : nil
         }
     }
 
@@ -156,24 +204,92 @@ final class CaptureFlowController {
     }
 
     private func closeMaskWindows() {
-        for window in maskWindows {
-            window.close()
+        for target in maskTargets {
+            target.window.close()
         }
-        maskWindows.removeAll()
+        maskTargets.removeAll()
     }
 
     /// 让当前还开着的截图遮罩立即恢复默认工具样式（设置窗口点「恢复默认工具样式」时调用）
     func resetToolStyles() {
-        for window in maskWindows {
-            (window.contentView as? SelectionView)?.resetStyleToDefault()
+        for target in maskTargets {
+            target.view.resetStyleToDefault()
         }
     }
 
-    /// 冻结整屏图 → 裁选区 → 把标注合成进去，得到最终截图
-    private func composeFinalImage(screen: NSScreen, fullImage: CGImage, screenRect: CGRect,
-                                   viewRect: CGRect, annotations: [Annotation]) throws -> CGImage {
-        let cropped = try ScreenCapturer.crop(fullImage, screen: screen, globalRect: screenRect)
-        return AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
+    // MARK: - 合成
+
+    /// 合成最终图然后关掉遮罩。
+    /// 注意顺序：**先**在窗口还活着的时候把「视图坐标 → 全局屏幕坐标」换算好、
+    /// 并把遮罩上下文快照下来，**再**关窗口 —— 窗口关掉之后不能再依赖它的坐标换算，
+    /// 而快照里的冻结整屏图 / 屏幕信息值语义保存，关掉后仍然可用。
+    /// 用户看到的效果还是"一确认遮罩就消失"（跟以前一样）。
+    private func composeAndClose(ownerIndex: Int, viewRect: CGRect,
+                                 annotations: [Annotation]) throws -> ComposedImage {
+        guard let globalRect = globalRect(ownerIndex: ownerIndex, viewRect: viewRect) else {
+            throw CaptureError.cropFailed
+        }
+        let targets = maskTargets
+        closeMaskWindows()
+        return try composeFinalImage(targets: targets, ownerIndex: ownerIndex, globalRect: globalRect,
+                                     viewRect: viewRect, annotations: annotations)
+    }
+
+    /// 视图坐标（某块屏的遮罩视图）→ 窗口坐标 → 屏幕（全局）坐标
+    private func globalRect(ownerIndex: Int, viewRect: CGRect) -> CGRect? {
+        guard maskTargets.indices.contains(ownerIndex) else { return nil }
+        let owner = maskTargets[ownerIndex]
+        return owner.window.convertToScreen(owner.view.convert(viewRect, to: nil))
+    }
+
+    /// 冻结整屏图 → 裁选区 → 把标注合成进去，得到最终截图。
+    /// 选区可能跨屏（起始屏视图里的坐标能超出本屏）：与选区相交的**每块屏各自裁一块**
+    /// （用各自的冻结整屏图，贴图白名单逻辑不变），再按屏幕位置拼成一张图；
+    /// 只有一块屏时走原来的单屏裁剪路径，输出与改跨屏之前逐像素一致。
+    /// 几何全部由 `CrossScreenCompose.plan`（纯函数、有单测）算，这里只负责取图与拼接。
+    /// - Parameters:
+    ///   - globalRect: 选区（全局屏幕坐标，点）——必须由调用方在遮罩还开着时换算好
+    ///   - viewRect: 选区在起始屏视图里的矩形（点）——标注坐标与它同一坐标系
+    private func composeFinalImage(targets: [MaskTarget], ownerIndex: Int, globalRect: CGRect,
+                                   viewRect: CGRect, annotations: [Annotation]) throws -> ComposedImage {
+        guard targets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
+        let owner = targets[ownerIndex]
+
+        let specs = targets.map {
+            CrossScreenCompose.ScreenSpec(
+                frame: $0.screen.frame,
+                pixelSize: CGSize(width: $0.image.width, height: $0.image.height)
+            )
+        }
+        guard let plan = CrossScreenCompose.plan(selection: globalRect, screens: specs) else {
+            throw CaptureError.cropFailed
+        }
+
+        // ① 单屏且选区完全落在起始屏里：沿用原来的裁剪 + 标注渲染（输出与旧版逐像素一致）
+        if plan.pieces.count == 1, let piece = plan.pieces.first,
+           piece.screenIndex == ownerIndex, plan.selection == globalRect {
+            let cropped = try ScreenCapturer.crop(owner.image, screen: owner.screen, globalRect: globalRect)
+            let image = AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
+            return ComposedImage(image: image, pointSize: plan.selection.size, globalRect: plan.selection)
+        }
+
+        // ② 跨屏（或多屏里只有一块被选中）：逐屏裁剪 → 按方案拼接
+        var pieces: [CGImage] = []
+        for piece in plan.pieces {
+            guard targets.indices.contains(piece.screenIndex),
+                  let cropped = targets[piece.screenIndex].image.cropping(to: piece.crop) else {
+                throw CaptureError.cropFailed
+            }
+            pieces.append(cropped)
+        }
+        guard let composed = ScreenCapturer.stitch(plan: plan, images: pieces) else {
+            throw CaptureError.cropFailed
+        }
+        // 标注只有起始屏那一份（坐标是起始屏视图的局部坐标）：乘上跨屏方案的仿射变换烧进画布
+        let transform = CrossScreenCompose.annotationTransform(plan: plan, screenFrame: owner.screen.frame)
+        let image = AnnotationRenderer.render(on: composed, transform: transform, annotations: annotations)
+        captureLogger.info("跨屏合成: \(plan.pieces.count) 块屏 → \(image.width)×\(image.height)px")
+        return ComposedImage(image: image, pointSize: plan.selection.size, globalRect: plan.selection)
     }
 
     /// 截图成功（复制 / 保存）后顺手存入「截图暂存」（最近 N 张，存满丢最旧）
@@ -189,8 +305,8 @@ final class CaptureFlowController {
         defer { isSaving = false }
 
         // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消后再恢复
-        for window in maskWindows {
-            window.orderOut(nil)
+        for target in maskTargets {
+            target.window.orderOut(nil)
         }
 
         let panel = NSSavePanel()
@@ -223,14 +339,12 @@ final class CaptureFlowController {
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
-        for (index, window) in maskWindows.enumerated() {
+        for (index, target) in maskTargets.enumerated() {
             if index == 0 {
-                window.makeKeyAndOrderFront(nil)
-                if let view = window.contentView {
-                    window.makeFirstResponder(view)
-                }
+                target.window.makeKeyAndOrderFront(nil)
+                target.window.makeFirstResponder(target.view)
             } else {
-                window.orderFrontRegardless()
+                target.window.orderFrontRegardless()
             }
         }
     }

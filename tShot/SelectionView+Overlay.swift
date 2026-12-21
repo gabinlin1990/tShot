@@ -47,6 +47,12 @@ extension SelectionView {
                               candidates: snapCandidates(), bounds: bounds)
     }
 
+    /// 跨屏拉伸：只吸附被拖动的边，但不夹回本屏（允许选区越过屏幕边缘伸到相邻屏）
+    func snappedResizedRectCrossScreen(_ handle: SelectionGeometry.Handle, to point: CGPoint) -> CGRect {
+        let snapped = SelectionSnap.snapDraggedPoint(point, handle: handle, candidates: snapCandidates())
+        return SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: snapped)
+    }
+
     /// 记下当前选区贴住的候选边（拖动时画一条淡蓝参考线，明确"吸到了"）
     func updateSnapGuides(for rect: CGRect) {
         let candidates = snapCandidates()

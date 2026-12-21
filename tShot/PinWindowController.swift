@@ -6,14 +6,18 @@ private let pinLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot
 
 /// 贴在屏幕上的一张图（无边框浮动面板）：
 /// - 拖动任意位置移动；四角拖拽等比缩放；滚轮以鼠标为锚缩放
-/// - 右键菜单：复制 / 保存为… / 实际大小（100%）/ 关闭
-/// - 键盘（点一下贴图后）：Esc 关闭、⌘C 复制、⌘S 保存、方向键微调（Shift 10 点）
+/// - 右键菜单：复制 / 保存为… / 实际大小（100%）/ 不透明度 / 鼠标穿透 / 关闭
+/// - 键盘（点一下贴图后）：Esc 关闭、⌘C 复制、⌘S 保存、方向键微调（Shift 10 点）、`[` / `]` 调不透明度
 final class PinWindowController: NSWindowController, NSWindowDelegate {
+    /// PinManager 分配的稳定编号：状态栏「贴图」菜单靠它指定操作哪一张
+    var id: Int = 0
     let image: CGImage
     /// 100% 时的显示尺寸（点）
     let pointSize: CGSize
     /// 窗口关了以后回调（PinManager 用它把 controller 移出列表）
     var onClose: (() -> Void)?
+    /// 用户调了不透明度（记住最后一张的不透明度，新贴图沿用它）
+    var onOpacityChanged: ((CGFloat) -> Void)?
 
     private let pinView: PinView
 
@@ -30,6 +34,11 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         pinView.onCopy = { [weak self] in self?.copyImage() }
         pinView.onSave = { [weak self] in self?.saveImage() }
         pinView.onClose = { [weak self] in self?.close() }
+        pinView.onOpacityChanged = { [weak self] value in self?.onOpacityChanged?(value) }
+        pinView.onToggleClickThrough = { [weak self] in
+            guard let self else { return }
+            self.setClickThrough(!self.isClickThrough)
+        }
         panel.contentView = pinView
         panel.delegate = self
     }
@@ -42,6 +51,29 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     func present() {
         window?.orderFrontRegardless()
     }
+
+    // MARK: - 状态（不透明度 / 鼠标穿透）
+
+    /// 当前不透明度（0.2 ~ 1.0）
+    var opacity: CGFloat { pinView.opacity }
+
+    /// 鼠标穿透中：窗口不接收鼠标事件（点不到，只能从状态栏「贴图」菜单恢复）
+    var isClickThrough: Bool { window?.ignoresMouseEvents ?? false }
+
+    /// 设置不透明度：作用在 panel.alphaValue 上（图 + 细边框一起淡），并通知外部记住
+    func setOpacity(_ value: CGFloat, remember: Bool = true) {
+        pinView.applyOpacity(value, notify: remember)
+    }
+
+    /// 鼠标穿透开关。开启后 `ignoresMouseEvents = true`：点不到也拖不动
+    /// （不透明度保持不变），恢复入口在状态栏「贴图」菜单里。每张贴图各自独立记录。
+    func setClickThrough(_ on: Bool) {
+        window?.ignoresMouseEvents = on
+        pinView.isClickThrough = on
+    }
+
+    /// 当前窗口在屏幕上的位置（全局屏幕坐标，点）
+    var frame: CGRect { window?.frame ?? .zero }
 
     // MARK: - 动作
 
@@ -94,6 +126,13 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
 
 /// 贴图窗口：无边框、浮动层（浮在普通窗口之上）、能接键盘
 private final class PinPanel: NSPanel {
+    /// 贴图窗口层级：`.floating`(3) 往上抬 1 级。
+    /// - 够盖住别的 App 的浮动面板（画中画之类）和全屏 App：原生全屏窗口在它自己的 Space 里
+    ///   仍然是普通层级，配上 `.canJoinAllSpaces` + `.fullScreenAuxiliary` 就能浮在全屏 App 之上；
+    /// - 远低于 Dock(20) / 菜单栏(24) / 系统弹窗与保存面板(101+) / 截图遮罩(1000)，
+    ///   所以贴图不会压住菜单栏和系统面板（保存贴图的 NSSavePanel 也照常盖在贴图上面）。
+    static let panelLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -102,12 +141,14 @@ private final class PinPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .floating
+        level = Self.panelLevel
         isMovable = false
         isMovableByWindowBackground = false
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // canJoinAllSpaces：切 Space 也跟着在；fullScreenAuxiliary：全屏 App 的 Space 里也显示；
+        // stationary：Mission Control / Stage Manager 切舞台时不跟着飘（贴图就该钉在原处）
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
     }
 }
 
@@ -119,6 +160,27 @@ private final class PinView: NSView {
     var onCopy: (() -> Void)?
     var onSave: (() -> Void)?
     var onClose: (() -> Void)?
+    /// 不透明度变了（右键菜单 / [ ] 快捷键）
+    var onOpacityChanged: ((CGFloat) -> Void)?
+    /// 右键菜单里点了「鼠标穿透」开关
+    var onToggleClickThrough: (() -> Void)?
+
+    /// 不透明度（0.2 ~ 1.0）：直接作用在 panel.alphaValue 上
+    var opacity: CGFloat = 1 {
+        didSet { window?.alphaValue = opacity }
+    }
+    /// 当前是否鼠标穿透中（只用于右键菜单里的勾选状态）
+    var isClickThrough = false {
+        didSet { window?.ignoresMouseEvents = isClickThrough }
+    }
+
+    /// 设置不透明度：夹到合法范围；真的变了才通知外部（避免重复写 UserDefaults）
+    func applyOpacity(_ value: CGFloat, notify: Bool) {
+        let clamped = PinOpacity.clamped(value)
+        guard clamped != opacity else { return }
+        opacity = clamped
+        if notify { onOpacityChanged?(clamped) }
+    }
 
     private enum Corner {
         case bottomLeft, bottomRight, topLeft, topRight
@@ -290,6 +352,30 @@ private final class PinView: NSView {
 
         menu.addItem(.separator())
 
+        // 不透明度子菜单：100% / 75% / 50% / 25%，当前档打勾（`[` / `]` 还能逐级微调）
+        let opacityItem = NSMenuItem(title: L10n.t("不透明度（[ / ] 微调）", "Opacity ([ / ] to adjust)"),
+                                     action: nil, keyEquivalent: "")
+        let opacityMenu = NSMenu()
+        for preset in PinOpacity.presets {
+            let item = NSMenuItem(title: PinOpacity.title(for: preset),
+                                  action: #selector(menuOpacity(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = Int((preset * 100).rounded())
+            item.state = PinOpacity.matches(opacity, preset: preset) ? .on : .off
+            opacityMenu.addItem(item)
+        }
+        opacityItem.submenu = opacityMenu
+        menu.addItem(opacityItem)
+
+        // 鼠标穿透：开了以后点不到（只能从状态栏「贴图」菜单取消/恢复）
+        let clickThrough = NSMenuItem(title: L10n.t("鼠标穿透（点不到）", "Click-through (unclickable)"),
+                                      action: #selector(menuToggleClickThrough), keyEquivalent: "")
+        clickThrough.target = self
+        clickThrough.state = isClickThrough ? .on : .off
+        menu.addItem(clickThrough)
+
+        menu.addItem(.separator())
+
         let close = NSMenuItem(title: L10n.t("关闭", "Close"), action: #selector(menuClose), keyEquivalent: "")
         close.target = self
         menu.addItem(close)
@@ -301,6 +387,10 @@ private final class PinView: NSView {
     @objc private func menuSave() { onSave?() }
     @objc private func menuActualSize() { resetToActualSize() }
     @objc private func menuClose() { onClose?() }
+    @objc private func menuOpacity(_ sender: NSMenuItem) {
+        applyOpacity(CGFloat(sender.tag) / 100, notify: true)
+    }
+    @objc private func menuToggleClickThrough() { onToggleClickThrough?() }
 
     // MARK: - 键盘
 
@@ -312,6 +402,19 @@ private final class PinView: NSView {
         if event.modifierFlags.contains(.command), event.keyCode == 1 {   // ⌘S
             onSave?()
             return
+        }
+        // `]` 变不透明 / `[` 变透明：10% 一档，夹在 20%~100%（带 ⌘/⌥/⌃ 的组合键交给系统）
+        if event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+            switch event.keyCode {
+            case 30:   // ]
+                applyOpacity(PinOpacity.stepped(from: opacity, levels: 1), notify: true)
+                return
+            case 33:   // [
+                applyOpacity(PinOpacity.stepped(from: opacity, levels: -1), notify: true)
+                return
+            default:
+                break
+            }
         }
         switch event.keyCode {
         case 53, 51, 117:   // Esc / Delete / 前向删除：关掉贴图

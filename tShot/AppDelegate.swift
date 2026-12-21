@@ -17,6 +17,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pinItem: NSMenuItem!
     private var recentItem: NSMenuItem!
     private let recentMenu = NSMenu()
+    /// 状态栏主菜单（打开时刷新「贴图」子菜单的显示/隐藏）
+    private var statusMenu: NSMenu!
+    /// 「贴图」子菜单：列出所有贴图（尺寸 + 位置），可单独关闭 / 取消穿透 / 全部关闭
+    private var pinsItem: NSMenuItem!
+    private let pinsMenu = NSMenu()
     private var settingsItem: NSMenuItem!
     private var quitItem: NSMenuItem!
     /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
@@ -54,6 +59,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recentItem.submenu = recentMenu
         menu.addItem(recentItem)
 
+        // 「贴图」子菜单：有贴图时才显示（状态栏菜单每次打开时重建）
+        pinsMenu.delegate = self
+        pinsItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        pinsItem.submenu = pinsMenu
+        menu.addItem(pinsItem)
+
         settingsItem = NSMenuItem(title: "", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -63,6 +74,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(quitItem)
         localizeMenu()
         statusItem.menu = menu
+        statusMenu = menu
+        menu.delegate = self
 
         // 语言切换（设置窗口里改）：菜单标题跟着刷新
         NotificationCenter.default.addObserver(self, selector: #selector(languageDidChange),
@@ -145,10 +158,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingItem.title = L10n.t("录制屏幕…", "Record Screen…")
         pinItem.title = L10n.t("贴图最近一张", "Pin Latest Screenshot")
         recentItem.title = L10n.t("最近截图", "Recent Screenshots")
+        pinsItem.title = L10n.t("贴图", "Pinned Images")
         settingsItem.title = L10n.t("设置…", "Settings…")
         quitItem.title = L10n.t("退出 tShot", "Quit tShot")
         mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")
         rebuildRecentMenu()
+        rebuildPinMenu()
     }
 
     // MARK: - 设置 / 快捷键
@@ -290,10 +305,84 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// 「最近截图」子菜单每次打开时重建（反映暂存最新状态）
+    /// 「最近截图」/「贴图」子菜单每次打开时重建；主菜单打开时刷新「贴图」入口的显示与隐藏
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === recentMenu else { return }
-        rebuildRecentMenu()
+        if menu === recentMenu {
+            rebuildRecentMenu()
+        } else if menu === pinsMenu {
+            rebuildPinMenu()
+        } else if menu === statusMenu {
+            rebuildPinMenu()
+        }
+    }
+
+    // MARK: - 贴图管理（状态栏「贴图」子菜单）
+
+    /// 重建「贴图」子菜单：没有贴图时把入口整个藏起来；
+    /// 有条目时顶部是「全部关闭」/「取消全部穿透」，下面是每张的尺寸与位置（可单独关闭 / 取消穿透）。
+    private func rebuildPinMenu() {
+        pinsMenu.removeAllItems()
+        let pins = PinManager.shared.summaries
+        pinsItem?.isHidden = pins.isEmpty
+        guard !pins.isEmpty else { return }
+
+        let closeAll = NSMenuItem(title: L10n.t("全部关闭", "Close All"),
+                                  action: #selector(closeAllPins), keyEquivalent: "")
+        closeAll.target = self
+        pinsMenu.addItem(closeAll)
+
+        // 有贴图被设成鼠标穿透（点不到）时，这里是恢复入口
+        if pins.contains(where: { $0.isClickThrough }) {
+            let clearAll = NSMenuItem(title: L10n.t("取消全部穿透", "Disable All Click-through"),
+                                      action: #selector(clearAllPinClickThrough), keyEquivalent: "")
+            clearAll.target = self
+            pinsMenu.addItem(clearAll)
+        }
+        pinsMenu.addItem(.separator())
+
+        for pin in pins {
+            let item = NSMenuItem(title: pin.title, action: nil, keyEquivalent: "")
+            item.representedObject = pin.id
+
+            let submenu = NSMenu()
+            let close = NSMenuItem(title: L10n.t("关闭", "Close"),
+                                   action: #selector(closePin(_:)), keyEquivalent: "")
+            close.target = self
+            close.representedObject = pin.id
+            submenu.addItem(close)
+
+            // 每张贴图独立记录穿透状态：开着的显示「取消穿透」，没开的显示「鼠标穿透」
+            let through = NSMenuItem(title: pin.isClickThrough
+                                        ? L10n.t("取消穿透", "Disable Click-through")
+                                        : L10n.t("鼠标穿透（点不到）", "Click-through (unclickable)"),
+                                     action: #selector(togglePinClickThrough(_:)), keyEquivalent: "")
+            through.target = self
+            through.representedObject = pin.id
+            through.state = pin.isClickThrough ? .on : .off
+            submenu.addItem(through)
+
+            item.submenu = submenu
+            pinsMenu.addItem(item)
+        }
+    }
+
+    @objc private func closePin(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? Int else { return }
+        PinManager.shared.close(id: id)
+    }
+
+    @objc private func closeAllPins() {
+        PinManager.shared.closeAll()
+    }
+
+    @objc private func togglePinClickThrough(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? Int else { return }
+        // 菜单项当前状态就是贴图的穿透状态：点一下取反
+        PinManager.shared.setClickThrough(sender.state != .on, id: id)
+    }
+
+    @objc private func clearAllPinClickThrough() {
+        PinManager.shared.clearClickThrough()
     }
 
     private func rebuildRecentMenu() {

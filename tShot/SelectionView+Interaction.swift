@@ -150,20 +150,25 @@ extension SelectionView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let point = clamped(convert(event.locationInWindow, from: nil))
+        let rawPoint = convert(event.locationInWindow, from: nil)
+        let point = clamped(rawPoint)
         cursorPoint = point                       // 十字线跟着光标（拖框 / 移动 / 标注时照常显示）
+        // 跨屏选区：拖框用「没夹回本屏」的原始点，选区才能越过本屏边缘延伸到相邻屏
+        let freePoint = allowsCrossScreenSelection ? rawPoint : point
         switch mode {
         case .creating:
-            // 建框：起止点都吸附到窗口边 / 屏幕边 / 角
-            selection = snappedCreateRect(from: anchor, to: point)
+            // 建框：起止点都吸附到窗口边 / 屏幕边 / 角（跨屏时允许越过本屏边缘）
+            selection = snappedCreateRect(from: anchor, to: freePoint)
             updateSnapGuides(for: selection)
         case .moving:
             // 移动选区：整块吸附
             selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset)
             updateSnapGuides(for: selection)
         case .resizing(let handle):
-            // 拉伸选区：只吸附被拖的边
-            selection = snappedResizedRect(handle, to: point)
+            // 拉伸选区：只吸附被拖的边（跨屏时允许越过本屏边缘）
+            selection = allowsCrossScreenSelection
+                ? snappedResizedRectCrossScreen(handle, to: freePoint)
+                : snappedResizedRect(handle, to: point)
             updateSnapGuides(for: selection)
         case .drawingAnnotation:
             updateDraft(to: point)
@@ -183,19 +188,31 @@ extension SelectionView {
         // 拖动中的光标：拉框 / 画标注 → 十字准星；移动 → 闭手；手柄 → 对应方向的拉伸光标
         applyDraggingCursor(for: mode)
         updateHighlightedWindow(at: point)         // 拖动时不显示窗口候选高亮
+        // 选区变了：通知外部（跨屏选区要广播到其它屏的遮罩上）
+        switch mode {
+        case .creating, .moving, .resizing:
+            onSelectionChanged?(selection.isNull ? nil : selection)
+        default:
+            break
+        }
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        let point = clamped(convert(event.locationInWindow, from: nil))
+        let rawPoint = convert(event.locationInWindow, from: nil)
+        let point = clamped(rawPoint)
         cursorPoint = point
+        // 跨屏选区：松手时也按未夹取的原始点算，选区才停得住（不回弹到本屏边缘）
+        let freePoint = allowsCrossScreenSelection ? rawPoint : point
         switch mode {
         case .creating:
-            selection = snappedCreateRect(from: anchor, to: point)
+            selection = snappedCreateRect(from: anchor, to: freePoint)
         case .moving:
             selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset)
         case .resizing(let handle):
-            selection = snappedResizedRect(handle, to: point)
+            selection = allowsCrossScreenSelection
+                ? snappedResizedRectCrossScreen(handle, to: freePoint)
+                : snappedResizedRect(handle, to: point)
         case .drawingAnnotation:
             updateDraft(to: point)
             finishDraft()
@@ -235,6 +252,16 @@ extension SelectionView {
         }
         flushStyleSave()                        // 松手：去抖中的样式改动立即落盘
         needsDisplay = true
+
+        // 松手后把最终选区（或"选区没了"）同步给外部：跨屏选区结束时要把其它屏的高亮收掉
+        if allowsCrossScreenSelection {
+            switch finishedMode {
+            case .creating, .moving, .resizing:
+                onSelectionChanged?(selection.isNull ? nil : selection)
+            default:
+                break
+            }
+        }
 
         // 录制选区模式：选区变化（拖选 / 移动 / 拉伸完）通知外部更新录制区域与控制条
         if isRecordingPicker, SelectionGeometry.isValid(selection) {
