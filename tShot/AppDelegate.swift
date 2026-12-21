@@ -19,11 +19,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let recentMenu = NSMenu()
     private var settingsItem: NSMenuItem!
     private var quitItem: NSMenuItem!
+    /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
+    private var mainMenuQuitItem: NSMenuItem?
     private var settingsController: SettingsWindowController?
     /// 录制中的红色停止按钮：独立状态栏项（不挂在主状态栏图标上）
     private let recordingStatusItem = RecordingStatusItemController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
         if let button = statusItem.button {
@@ -107,6 +110,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
+    // MARK: - 主菜单（让 ⌘Q 生效）
+
+    /// tShot 是 accessory App（无 Dock 图标）：状态栏菜单里的 ⌘Q 只在菜单展开时有效。
+    /// 补一个最小 NSApp.mainMenu（只含「退出 tShot ⌘Q」），这样设置窗口 / 截图遮罩等
+    /// tShot 激活状态下直接按 ⌘Q 就能退出。
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+
+        let appMenu = NSMenu(title: "tShot")
+        let quit = NSMenuItem(title: L10n.t("退出 tShot", "Quit tShot"),
+                              action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(quit)
+        appMenuItem.submenu = appMenu
+
+        NSApp.mainMenu = mainMenu
+        mainMenuQuitItem = quit
+    }
+
     // MARK: - 菜单文案（中/英）
 
     @objc private func languageDidChange() {
@@ -124,6 +147,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recentItem.title = L10n.t("最近截图", "Recent Screenshots")
         settingsItem.title = L10n.t("设置…", "Settings…")
         quitItem.title = L10n.t("退出 tShot", "Quit tShot")
+        mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")
         rebuildRecentMenu()
     }
 
