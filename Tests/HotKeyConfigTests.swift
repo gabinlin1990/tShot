@@ -35,6 +35,15 @@ func runHotKeyConfigTests() -> Int {
     hkExpectEqual(f5.menuKeyEquivalent, String(Character(UnicodeScalar(NSF5FunctionKey)!)), "F5 菜单等价键")
     hkExpectEqual(f5.menuModifierFlags, [.control, .shift], "F5 菜单修饰键 = ⌃⇧")
 
+    // 录屏热键默认 ⌥⌘R，与截图默认 ⌥⌘A 独立
+    let recordingDefault = HotKeyConfig.recordingDefaultValue
+    hkExpectEqual(recordingDefault.displayString, "⌥⌘R", "录屏默认显示 ⌥⌘R")
+    hkExpect(recordingDefault.isValid, "录屏默认配置有效")
+    hkExpectEqual(recordingDefault.menuKeyEquivalent, "r", "录屏默认菜单 keyEquivalent = r")
+    hkExpect(recordingDefault != HotKeyConfig.defaultValue, "录屏默认与截图默认不同")
+    hkExpectEqual(HotKeySlot.recording.defaultConfig, HotKeyConfig.recordingDefaultValue, "slot.recording 默认值")
+    hkExpectEqual(HotKeySlot.capture.defaultConfig, HotKeyConfig.defaultValue, "slot.capture 默认值")
+
     let cmdShiftS = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey))
     hkExpectEqual(cmdShiftS.displayString, "⇧⌘S", "⇧⌘S 显示")
 

@@ -96,23 +96,29 @@ final class HotKeyRecorderView: NSView {
     }
 }
 
-/// 「tShot 设置」窗口：全局截图快捷键（录制 + 恢复默认）+ 工具样式（恢复默认工具样式）。
+/// 「tShot 设置」窗口：截图快捷键 + 录屏快捷键（各自录制 + 恢复默认）+ 工具样式。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    private let recorder: HotKeyRecorderView
-    private let onConfigChange: (HotKeyConfig) -> Void
+    private let captureRecorder: HotKeyRecorderView
+    private let recordingRecorder: HotKeyRecorderView
+    private let onCaptureConfigChange: (HotKeyConfig) -> Void
+    private let onRecordingConfigChange: (HotKeyConfig) -> Void
     private let onResetToolStyles: () -> Void
     private var styleResetButton: NSButton?
 
-    init(currentConfig: @escaping () -> HotKeyConfig,
+    init(currentCaptureConfig: @escaping () -> HotKeyConfig,
+         currentRecordingConfig: @escaping () -> HotKeyConfig,
          onRecordingStateChange: @escaping (Bool) -> Void,
-         onConfigChange: @escaping (HotKeyConfig) -> Void,
+         onCaptureConfigChange: @escaping (HotKeyConfig) -> Void,
+         onRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
          onResetToolStyles: @escaping () -> Void) {
-        self.recorder = HotKeyRecorderView(config: currentConfig())
-        self.onConfigChange = onConfigChange
+        self.captureRecorder = HotKeyRecorderView(config: currentCaptureConfig())
+        self.recordingRecorder = HotKeyRecorderView(config: currentRecordingConfig())
+        self.onCaptureConfigChange = onCaptureConfigChange
+        self.onRecordingConfigChange = onRecordingConfigChange
         self.onResetToolStyles = onResetToolStyles
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 250),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 332),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -124,9 +130,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
 
-        recorder.onRecordingStateChange = onRecordingStateChange
-        recorder.onRecorded = { [weak self] config in
-            self?.onConfigChange(config)
+        for recorder in [captureRecorder, recordingRecorder] {
+            recorder.onRecordingStateChange = onRecordingStateChange
+        }
+        captureRecorder.onRecorded = { [weak self] config in
+            self?.onCaptureConfigChange(config)
+        }
+        recordingRecorder.onRecorded = { [weak self] config in
+            self?.onRecordingConfigChange(config)
         }
         buildContent()
     }
@@ -138,22 +149,36 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func buildContent() {
         guard let content = window?.contentView else { return }
 
-        // 上：全局截图快捷键
-        let titleLabel = NSTextField(labelWithString: "全局截图快捷键")
-        titleLabel.frame = NSRect(x: 24, y: 204, width: 200, height: 20)
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        content.addSubview(titleLabel)
+        // 上：截图快捷键
+        let captureTitle = NSTextField(labelWithString: "截图快捷键")
+        captureTitle.frame = NSRect(x: 24, y: 288, width: 200, height: 20)
+        captureTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        content.addSubview(captureTitle)
 
-        recorder.frame = NSRect(x: 24, y: 166, width: 190, height: 30)
-        content.addSubview(recorder)
+        captureRecorder.frame = NSRect(x: 24, y: 250, width: 190, height: 30)
+        content.addSubview(captureRecorder)
 
-        let resetButton = NSButton(title: "恢复默认", target: self, action: #selector(resetToDefault))
-        resetButton.bezelStyle = .rounded
-        resetButton.frame = NSRect(x: 226, y: 167, width: 110, height: 28)
-        content.addSubview(resetButton)
+        let captureReset = NSButton(title: "恢复默认", target: self, action: #selector(resetCaptureToDefault))
+        captureReset.bezelStyle = .rounded
+        captureReset.frame = NSRect(x: 226, y: 251, width: 110, height: 28)
+        content.addSubview(captureReset)
 
-        let hintLabel = NSTextField(labelWithString: "点击上面的框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。\n菜单栏「截图」右侧显示的快捷键就是当前生效的快捷键。")
-        hintLabel.frame = NSRect(x: 24, y: 124, width: 332, height: 38)
+        // 录屏快捷键
+        let recordingTitle = NSTextField(labelWithString: "录屏快捷键（选区录屏）")
+        recordingTitle.frame = NSRect(x: 24, y: 216, width: 260, height: 20)
+        recordingTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        content.addSubview(recordingTitle)
+
+        recordingRecorder.frame = NSRect(x: 24, y: 178, width: 190, height: 30)
+        content.addSubview(recordingRecorder)
+
+        let recordingReset = NSButton(title: "恢复默认", target: self, action: #selector(resetRecordingToDefault))
+        recordingReset.bezelStyle = .rounded
+        recordingReset.frame = NSRect(x: 226, y: 179, width: 110, height: 28)
+        content.addSubview(recordingReset)
+
+        let hintLabel = NSTextField(labelWithString: "点击上面的框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。\n菜单栏「截图 / 录制屏幕」右侧显示的快捷键就是当前生效的快捷键。")
+        hintLabel.frame = NSRect(x: 24, y: 134, width: 332, height: 36)
         hintLabel.font = NSFont.systemFont(ofSize: 11)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.maximumNumberOfLines = 2
@@ -161,28 +186,35 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         // 下：工具样式（各工具的颜色/线宽/字体存在 UserDefaults，下次启动仍生效）
         let styleTitleLabel = NSTextField(labelWithString: "工具样式")
-        styleTitleLabel.frame = NSRect(x: 24, y: 86, width: 200, height: 20)
+        styleTitleLabel.frame = NSRect(x: 24, y: 96, width: 200, height: 20)
         styleTitleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         content.addSubview(styleTitleLabel)
 
         let styleHintLabel = NSTextField(labelWithString: "工具的颜色 / 大小会记住，下次启动仍生效。")
-        styleHintLabel.frame = NSRect(x: 24, y: 62, width: 332, height: 18)
+        styleHintLabel.frame = NSRect(x: 24, y: 72, width: 332, height: 18)
         styleHintLabel.font = NSFont.systemFont(ofSize: 11)
         styleHintLabel.textColor = .secondaryLabelColor
         content.addSubview(styleHintLabel)
 
         let styleResetButton = NSButton(title: "恢复默认工具样式", target: self, action: #selector(resetToolStyles))
         styleResetButton.bezelStyle = .rounded
-        styleResetButton.frame = NSRect(x: 24, y: 24, width: 150, height: 28)
+        styleResetButton.frame = NSRect(x: 24, y: 32, width: 150, height: 28)
         content.addSubview(styleResetButton)
         self.styleResetButton = styleResetButton
     }
 
-    @objc private func resetToDefault() {
-        recorder.cancelRecording()
+    @objc private func resetCaptureToDefault() {
+        captureRecorder.cancelRecording()
         let config = HotKeyConfig.defaultValue
-        recorder.config = config
-        onConfigChange(config)
+        captureRecorder.config = config
+        onCaptureConfigChange(config)
+    }
+
+    @objc private func resetRecordingToDefault() {
+        recordingRecorder.cancelRecording()
+        let config = HotKeyConfig.recordingDefaultValue
+        recordingRecorder.config = config
+        onRecordingConfigChange(config)
     }
 
     /// 恢复默认工具样式：清掉持久化并重置当前遮罩（经 AppDelegate 接线）；按钮短暂变「已恢复默认」
@@ -198,6 +230,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        recorder.cancelRecording()
+        captureRecorder.cancelRecording()
+        recordingRecorder.cancelRecording()
     }
 }

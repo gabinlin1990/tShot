@@ -3,32 +3,55 @@ import Carbon.HIToolbox
 
 /// 全局热键配置：Carbon 键码 + 修饰键（cmdKey/optionKey/controlKey/shiftKey）。
 /// 负责：默认值、UserDefaults 持久化、显示字符串（⌥⌘A）、菜单 keyEquivalent 换算、从 NSEvent 录制。
+/// 快捷键槽位：截图（默认 ⌥⌘A）和录屏（默认 ⌥⌘R）各自独立、各自持久化
+enum HotKeySlot: String, CaseIterable {
+    case capture
+    case recording
+
+    var defaultConfig: HotKeyConfig {
+        switch self {
+        case .capture: return .defaultValue
+        case .recording: return .recordingDefaultValue
+        }
+    }
+}
+
 struct HotKeyConfig: Equatable {
     var keyCode: UInt32
     var modifiers: UInt32
 
-    /// 默认 ⌥⌘A
+    /// 截图默认 ⌥⌘A
     static let defaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(optionKey | cmdKey))
+    /// 录屏默认 ⌥⌘R
+    static let recordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey | cmdKey))
 
-    private static let keyCodeDefaultsKey = "tShot.hotKey.keyCode"
-    private static let modifiersDefaultsKey = "tShot.hotKey.modifiers"
+    private static func defaultsKeys(for slot: HotKeySlot) -> (keyCode: String, modifiers: String) {
+        switch slot {
+        case .capture:
+            return ("tShot.hotKey.keyCode", "tShot.hotKey.modifiers")      // 沿用旧 key，老配置不丢
+        case .recording:
+            return ("tShot.hotKey.recording.keyCode", "tShot.hotKey.recording.modifiers")
+        }
+    }
 
     // MARK: - 持久化
 
-    static func load() -> HotKeyConfig {
+    static func load(slot: HotKeySlot = .capture) -> HotKeyConfig {
         let defaults = UserDefaults.standard
-        guard defaults.object(forKey: keyCodeDefaultsKey) != nil else { return .defaultValue }
+        let keys = defaultsKeys(for: slot)
+        guard defaults.object(forKey: keys.keyCode) != nil else { return slot.defaultConfig }
         let config = HotKeyConfig(
-            keyCode: UInt32(defaults.integer(forKey: keyCodeDefaultsKey)),
-            modifiers: UInt32(defaults.integer(forKey: modifiersDefaultsKey))
+            keyCode: UInt32(defaults.integer(forKey: keys.keyCode)),
+            modifiers: UInt32(defaults.integer(forKey: keys.modifiers))
         )
-        return config.isValid ? config : .defaultValue
+        return config.isValid ? config : slot.defaultConfig
     }
 
-    func save() {
+    func save(slot: HotKeySlot = .capture) {
         let defaults = UserDefaults.standard
-        defaults.set(Int(keyCode), forKey: Self.keyCodeDefaultsKey)
-        defaults.set(Int(modifiers), forKey: Self.modifiersDefaultsKey)
+        let keys = Self.defaultsKeys(for: slot)
+        defaults.set(Int(keyCode), forKey: keys.keyCode)
+        defaults.set(Int(modifiers), forKey: keys.modifiers)
     }
 
     // MARK: - 校验 / 显示

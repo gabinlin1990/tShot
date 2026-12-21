@@ -13,14 +13,17 @@ final class HotKeyCenter {
     /// 热键按下时被调用（主线程）
     var onPressed: (() -> Void)?
 
-    private let hotKeyID = EventHotKeyID(signature: OSType(0x74536874), id: 1)   // 'tSht'
+    /// 同进程可以建多个 HotKeyCenter（截图 id=1、录屏 id=2），各自注册自己的热键；
+    /// 事件处理器按 id 认领，互不串台。
+    private let hotKeyID: EventHotKeyID
 
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private var handlerInstalled = false
 
-    init(config: HotKeyConfig) {
+    init(config: HotKeyConfig, id: UInt32 = 1) {
         self.config = config
+        self.hotKeyID = EventHotKeyID(signature: OSType(0x74536874), id: id)   // 'tSht'
     }
 
     /// 按当前 config 注册全局热键（会先反注册旧的）；事件处理器只装一次
@@ -88,9 +91,8 @@ final class HotKeyCenter {
                     nil,
                     &pressedID
                 )
-                guard err == noErr, pressedID.id == 1 else { return OSStatus(eventNotHandledErr) }
-
                 let center = Unmanaged<HotKeyCenter>.fromOpaque(userData).takeUnretainedValue()
+                guard err == noErr, pressedID.id == center.hotKeyID.id else { return OSStatus(eventNotHandledErr) }
                 center.onPressed?()
                 return noErr
             },

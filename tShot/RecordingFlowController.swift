@@ -1,0 +1,261 @@
+import Cocoa
+import UniformTypeIdentifiers
+import os
+
+private let recordingFlowLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Recording")
+
+/// 选区录屏流程编排：
+/// 入口（录制快捷键 / 菜单）→ 权限检查 → 冻结整屏 + 遮罩选区（SelectionView 录制选区模式，复用截图那套选区交互）
+/// → 选区旁控制条（● 开始录制 / 回车）→ ScreenRecorder.live() 录选区 → ■ 停止 → 保存面板写 mp4。
+final class RecordingFlowController {
+    private var maskWindows: [MaskWindow] = []
+    private var isPreparing = false
+    private var panel: RecordingControlPanel?
+    private var recorder: ScreenRecorder?
+    private var pendingRegion: RecordingRegion?
+    private var recordingURL: URL?
+    private var isFinishing = false
+
+    /// 是否正在选区 / 录制 / 收尾（供截图入口互斥）
+    var isBusy: Bool {
+        maskWindows.contains { $0.isVisible } || isPreparing || recorder != nil || panel != nil
+    }
+
+    /// 开始一次选区录屏（录制快捷键 / 菜单都走这里）；已有流程在进行时忽略
+    func start() {
+        maskWindows.removeAll { !$0.isVisible }
+        guard maskWindows.isEmpty, !isPreparing, recorder == nil, panel == nil, !isFinishing else { return }
+
+        guard ScreenPermission.isGranted else {
+            if !NSApp.isActive {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            ScreenPermission.request()
+            showPermissionAlert()
+            return
+        }
+
+        isPreparing = true
+        Task { @MainActor in
+            defer { self.isPreparing = false }
+            do {
+                // 先把每块屏截成冻结画面（铺遮罩前，用户看到的原始画面）
+                var frozen: [(screen: NSScreen, image: CGImage)] = []
+                for screen in NSScreen.screens {
+                    let image = try await ScreenCapturer.captureFullScreen(screen)
+                    frozen.append((screen: screen, image: image))
+                }
+                self.presentMask(frozen: frozen)
+            } catch {
+                self.showError(error)
+            }
+        }
+    }
+
+    /// 用冻结的截图铺遮罩，SelectionView 进入「录制选区」模式（不画标注、没有工具栏）
+    private func presentMask(frozen: [(screen: NSScreen, image: CGImage)]) {
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+
+        for (index, item) in frozen.enumerated() {
+            let window = MaskWindow(screen: item.screen, screenshot: item.image)
+            guard let view = window.contentView as? SelectionView else { continue }
+            view.isRecordingPicker = true
+
+            view.onCancel = { [weak self] in
+                self?.cancelAll()
+            }
+            view.onConfirm = { [weak self, weak view, weak window] viewRect, _ in
+                guard let self, let view, let window else { return }
+                let screenRect = Self.screenRect(for: viewRect, view: view, window: window)
+                self.updatePendingRegion(screenRect: screenRect, screen: item.screen)
+                self.startRecording()
+            }
+            view.onRecordingSelectionChanged = { [weak self, weak view, weak window] viewRect in
+                guard let self, let view, let window else { return }
+                let screenRect = Self.screenRect(for: viewRect, view: view, window: window)
+                self.updatePendingRegion(screenRect: screenRect, screen: item.screen)
+            }
+
+            if index == 0 {
+                window.makeKeyAndOrderFront(nil)
+                window.makeFirstResponder(view)
+            } else {
+                window.orderFrontRegardless()
+            }
+            maskWindows.append(window)
+        }
+    }
+
+    /// 视图坐标 → 全局屏幕坐标（Cocoa，左下原点）
+    private static func screenRect(for viewRect: CGRect, view: SelectionView, window: NSWindow) -> CGRect {
+        window.convertToScreen(view.convert(viewRect, to: nil))
+    }
+
+    /// 选区变了：记下录制区域；首次出现选区时弹出控制条（就绪态）
+    private func updatePendingRegion(screenRect: CGRect, screen: NSScreen) {
+        guard let displayID = screen.displayID else { return }
+        let region = RecordingRegion(
+            displayID: displayID,
+            selection: screenRect,
+            screenFrame: screen.frame,
+            scale: screen.backingScaleFactor
+        )
+        guard RecordingGeometry.isValid(region: region) else { return }
+        pendingRegion = region
+
+        let control = panel ?? RecordingControlPanel()
+        if panel == nil {
+            control.onStart = { [weak self] in self?.startRecording() }
+            control.onStop = { [weak self] in self?.stopRecording() }
+            control.onCancel = { [weak self] in
+                if self?.recorder != nil {
+                    self?.stopRecording()
+                } else {
+                    self?.cancelAll()
+                }
+            }
+            panel = control
+        }
+        if recorder == nil {
+            control.showReady(near: screenRect, in: screen)
+        }
+    }
+
+    /// 开始录制当前选区：关掉遮罩、控制条切到录制态（计时 + 停止）、ScreenRecorder 开录到临时文件
+    private func startRecording() {
+        guard let region = pendingRegion, recorder == nil, !isFinishing else { return }
+        closeMaskWindows()
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tShot-recording-\(UUID().uuidString).mp4")
+        let screenRecorder = ScreenRecorder.live()
+        recorder = screenRecorder
+        recordingURL = url
+
+        panel?.showRecording(startedAt: Date())
+        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(RecordingOptions.default.normalizedFrameRate)")
+
+        Task { @MainActor in
+            do {
+                try await screenRecorder.start(region: region, outputURL: url, options: .default)
+            } catch {
+                self.recorder = nil
+                self.recordingURL = nil
+                try? FileManager.default.removeItem(at: url)
+                self.panel?.close()
+                self.panel = nil
+                self.showError(error)
+            }
+        }
+    }
+
+    /// 停止录制：ScreenRecorder 收尾写文件 → 弹保存面板
+    private func stopRecording() {
+        guard let screenRecorder = recorder, !isFinishing else { return }
+        isFinishing = true
+        panel?.close()
+        panel = nil
+
+        Task { @MainActor in
+            defer {
+                self.isFinishing = false
+                self.recorder = nil
+                self.recordingURL = nil
+            }
+            do {
+                let result = try await screenRecorder.stop()
+                recordingFlowLogger.info("录屏完成：\(result.frameCount) 帧，\(result.duration, format: .fixed(precision: 2))s")
+                self.promptSave(result)
+            } catch {
+                if let url = self.recordingURL {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                self.showError(error)
+            }
+        }
+    }
+
+    /// 放弃这次录屏（选区阶段 ESC / 右键 / 出错）
+    private func cancelAll() {
+        closeMaskWindows()
+        panel?.close()
+        panel = nil
+        pendingRegion = nil
+        if let screenRecorder = recorder {
+            recorder = nil
+            isFinishing = true
+            let url = recordingURL
+            recordingURL = nil
+            Task { @MainActor in
+                await screenRecorder.cancel()
+                if let url {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                self.isFinishing = false
+            }
+        }
+    }
+
+    private func closeMaskWindows() {
+        for window in maskWindows {
+            window.close()
+        }
+        maskWindows.removeAll()
+    }
+
+    /// 录完弹系统保存面板：把临时 mp4 移到用户选的位置；取消就删掉临时文件
+    private func promptSave(_ result: RecordingResult) {
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let panel = NSSavePanel()
+        panel.title = "保存录屏"
+        panel.prompt = "保存"
+        panel.nameFieldStringValue = RecordingGeometry.defaultOutputFileName()
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    try FileManager.default.removeItem(at: url)
+                }
+                try FileManager.default.moveItem(at: result.url, to: url)
+                recordingFlowLogger.info("录屏已保存：\(url.path, privacy: .public)")
+            } catch {
+                try? FileManager.default.removeItem(at: result.url)
+                showError(error)
+            }
+        } else {
+            try? FileManager.default.removeItem(at: result.url)
+        }
+    }
+
+    // MARK: - 提示
+
+    private func showPermissionAlert() {
+        let alert = NSAlert()
+        alert.messageText = "需要“屏幕录制”权限"
+        alert.informativeText = """
+            tShot 需要屏幕录制权限才能录制屏幕画面。
+
+            请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，然后重新打开 tShot。
+            """
+        alert.addButton(withTitle: "打开系统设置")
+        alert.addButton(withTitle: "稍后")
+        if alert.runModal() == .alertFirstButtonReturn {
+            ScreenPermission.openSettings()
+        }
+    }
+
+    private func showError(_ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = "录屏失败"
+        alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        alert.runModal()
+    }
+}

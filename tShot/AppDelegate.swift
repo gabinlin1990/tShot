@@ -3,9 +3,13 @@ import Cocoa
 /// 只负责状态栏菜单、全局热键接线、设置窗口；截图流程交给 `CaptureFlowController`。
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
-    private let hotKeyCenter = HotKeyCenter(config: HotKeyConfig.load())
+    private let hotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .capture))
+    /// 录屏热键（默认 ⌥⌘R，可在设置里改）：独立于截图热键
+    private let recordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .recording), id: 2)
     private let captureFlow = CaptureFlowController()
+    private let recordingFlow = RecordingFlowController()
     private var captureItem: NSMenuItem!
+    private var recordingItem: NSMenuItem!
     private var settingsController: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -23,6 +27,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(captureItem)
         self.captureItem = captureItem
 
+        let recordingItem = NSMenuItem(title: "录制屏幕…", action: #selector(menuRecording), keyEquivalent: "")
+        recordingItem.target = self
+        menu.addItem(recordingItem)
+        self.recordingItem = recordingItem
+
         let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -37,6 +46,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         hotKeyCenter.register()
         updateCaptureMenuShortcut()
+
+        // 录屏热键：唤起选区录屏（默认 ⌥⌘R，可在设置里改）
+        recordingHotKeyCenter.onPressed = { [weak self] in
+            self?.startRecording()
+        }
+        recordingHotKeyCenter.register()
+        updateRecordingMenuShortcut()
     }
 
     // MARK: - 设置 / 快捷键
@@ -48,20 +64,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         captureItem.keyEquivalentModifierMask = config.menuModifierFlags
     }
 
+    private func updateRecordingMenuShortcut() {
+        let config = recordingHotKeyCenter.config
+        recordingItem.keyEquivalent = config.menuKeyEquivalent
+        recordingItem.keyEquivalentModifierMask = config.menuModifierFlags
+    }
+
     @objc private func openSettings() {
         if settingsController == nil {
             let controller = SettingsWindowController(
-                currentConfig: { [weak self] in self?.hotKeyCenter.config ?? .defaultValue },
+                currentCaptureConfig: { [weak self] in self?.hotKeyCenter.config ?? .defaultValue },
+                currentRecordingConfig: { [weak self] in self?.recordingHotKeyCenter.config ?? .recordingDefaultValue },
                 onRecordingStateChange: { [weak self] recording in
                     guard let self else { return }
                     if recording {
-                        self.hotKeyCenter.suspend()      // 录制时停用旧热键，避免按到旧组合直接弹遮罩
+                        // 录新快捷键时两个热键都先停用，避免按到旧组合直接弹截图/录屏
+                        self.hotKeyCenter.suspend()
+                        self.recordingHotKeyCenter.suspend()
                     } else {
-                        self.hotKeyCenter.register()     // 录完 / 取消后按当前配置恢复
+                        self.hotKeyCenter.register()
+                        self.recordingHotKeyCenter.register()
                     }
                 },
-                onConfigChange: { [weak self] config in
+                onCaptureConfigChange: { [weak self] config in
                     self?.applyHotKey(config)
+                },
+                onRecordingConfigChange: { [weak self] config in
+                    self?.applyRecordingHotKey(config)
                 },
                 onResetToolStyles: { [weak self] in
                     self?.resetToolStyles()
@@ -74,11 +103,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsController?.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// 应用新快捷键：重新注册全局热键、持久化、刷新菜单展示
+    /// 应用新截图快捷键：重新注册全局热键、持久化、刷新菜单展示
     private func applyHotKey(_ config: HotKeyConfig) {
         hotKeyCenter.update(config)
-        config.save()
+        config.save(slot: .capture)
         updateCaptureMenuShortcut()
+    }
+
+    /// 应用新录屏快捷键
+    private func applyRecordingHotKey(_ config: HotKeyConfig) {
+        recordingHotKeyCenter.update(config)
+        config.save(slot: .recording)
+        updateRecordingMenuShortcut()
     }
 
     /// 恢复默认工具样式：清掉持久化，并让当前还开着的截图遮罩立即用回默认样式
@@ -97,7 +133,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func menuRecording() {
+        // 同 menuCapture：等菜单/气泡这一轮收掉再开始，避免激活时刷系统玻璃窗警告
+        DispatchQueue.main.async { [weak self] in
+            self?.startRecording()
+        }
+    }
+
     private func startCapture() {
+        guard !recordingFlow.isBusy else { return }
         captureFlow.start()
+    }
+
+    private func startRecording() {
+        guard !captureFlow.isBusy else { return }
+        recordingFlow.start()
     }
 }

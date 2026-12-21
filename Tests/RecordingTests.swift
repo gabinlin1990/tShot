@@ -190,6 +190,14 @@ func runRecordingTests() -> Int {
     rExpectEqual(RecordingGeometry.duration(firstPTS: 10, lastPTS: 12.5, frameCount: 0, frameInterval: 1.0 / 15.0), 0, "0 帧时长 0")
     rExpectEqual(RecordingGeometry.duration(firstPTS: 5, lastPTS: 4, frameCount: 1, frameInterval: 0.1), 0.1, "时间戳倒退只算一帧不出现负数")
 
+    // MARK: 计时显示
+    rExpectEqual(RecordingGeometry.formatElapsed(0), "00:00", "0 秒")
+    rExpectEqual(RecordingGeometry.formatElapsed(5.9), "00:05", "5.9 秒向下取整")
+    rExpectEqual(RecordingGeometry.formatElapsed(65), "01:05", "1 分 05 秒")
+    rExpectEqual(RecordingGeometry.formatElapsed(3599), "59:59", "59:59")
+    rExpectEqual(RecordingGeometry.formatElapsed(3661), "61:01", "分钟超过 99 不进位成小时")
+    rExpectEqual(RecordingGeometry.formatElapsed(-3), "00:00", "负数按 0")
+
     // MARK: 默认文件名 / 输出路径
     let utc = TimeZone(identifier: "UTC")!
     let epoch = Date(timeIntervalSince1970: 0)

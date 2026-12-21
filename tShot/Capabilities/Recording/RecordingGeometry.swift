@@ -51,6 +51,12 @@ enum RecordingGeometry {
         return max(0, lastPTS - firstPTS) + frameInterval
     }
 
+    /// 录制计时显示：mm:ss（分钟可超过 99）
+    static func formatElapsed(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
     /// 默认输出文件名：`tShot yyyy-MM-dd HH.mm.ss.mp4`（与截图的命名规则一致）
     static func defaultOutputFileName(date: Date = Date(), timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()

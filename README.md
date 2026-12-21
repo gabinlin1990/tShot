@@ -4,7 +4,8 @@
 
 ## 功能
 
-- **⌥⌘A 全局热键**（或点菜单栏相机图标 →「截图」）唤起；**快捷键可配置**：状态栏菜单「设置…」（⌘,）里点录制框按下新组合（需含 ⌘/⌥/⌃ 之一，Esc 取消，「恢复默认」回 ⌥⌘A），立即重新注册并持久化；**菜单「截图」右侧显示的就是当前实际生效的快捷键**
+- **⌥⌘A 全局热键**（或点菜单栏相机图标 →「截图」）唤起；**快捷键可配置**：状态栏菜单「设置…」（⌘,）里有**两个录制框**——截图快捷键（默认 **⌥⌘A**）和录屏快捷键（默认 **⌥⌘R**），各自录制/恢复默认/持久化，立即重新注册；**菜单「截图」「录制屏幕…」右侧显示的就是各自当前实际生效的快捷键**
+- **选区录屏（MP4）**：按录制热键 **⌥⌘R**（或菜单「录制屏幕…」）→ 复用截图那套选区遮罩（冻结屏、拖选/移动/八向拉伸、ESC/右键取消、**不显示标注工具栏**，底部提示「回车开始录制 · ESC 取消」）→ 选区旁悬浮控制条 **「● 开始录制」/ 直接回车开始**（也可点 ✕ 取消）→ 录制中控制条变 **红点 + 计时 mm:ss +「■ 停止」** → 停止后弹保存面板存 **mp4**（默认桌面 `tShot yyyy-MM-dd HH.mm.ss.mp4`）；**只录选区**（不做全屏录制）；ScreenCaptureKit 15fps H.264，自动排除自家窗口（遮罩/控制条不会录进去）；无声音（`RecordingOptions.capturesAudio` 字段已留，后续接）
 - 全屏遮罩：先把屏幕「冻结」成一张截图再铺满显示，鼠标/键盘完全锁在遮罩里
 - 拖拽框选；**选区可整体拖动**（内部按住拖）、**八向手柄拉伸**（四角+四边中点）、**选区外按下重新框选**
 - **五种标注工具**：选区出来后工具栏第一行图标 `[□ 方框][↗ 箭头][〜 画笔][T 文本][▦ 马赛克]`；点了工具（或选中已画标注）才在**下方展开第二行属性区**，且**点过工具后属性区保持展开**（粘性，撤销/重做/取消选中都不收起，只有重新框选才重置；既无工具也无选中时，属性区显示/编辑“上次用的工具”那套）；**选中工具后画完标注工具不退出**（再点工具按钮才取消）；**一旦画了标注，大选区锁定**：不能再拖动/拉伸/重新框选，方向键也不挪选区（撤销到无标注后解锁）
@@ -47,7 +48,10 @@ macOS 的 TCC 要求用户手动授权，只需一次：
 | 操作 | 效果 |
 |---|---|
 | 当前热键（默认 **⌥⌘A**）/ 菜单栏图标 → 截图 | 唤起遮罩（屏幕冻结）；菜单里「截图」右侧显示的是当前生效热键 |
-| 菜单「设置…」（⌘,） | 打开设置窗口：点快捷键录制框 → 按新组合键（需含 ⌘/⌥/⌃，Esc 取消）→ 立即生效并保存；「恢复默认」回 ⌥⌘A；「恢复默认工具样式」清掉记住的颜色/大小/字体 |
+| 菜单「设置…」（⌘,） | 打开设置窗口：**截图快捷键 / 录屏快捷键**各一个录制框，点框 → 按新组合键（需含 ⌘/⌥/⌃，Esc 取消）→ 立即生效并保存；各自「恢复默认」回 ⌥⌘A / ⌥⌘R；「恢复默认工具样式」清掉记住的颜色/大小/字体 |
+| **⌥⌘R** / 菜单「录制屏幕…」 | 开始选区录屏：拖选区域（可移动/拉伸调整）→ 控制条点「● 开始录制」或按**回车**开始；**ESC / 右键 / ✕** 取消；已停着选区时按回车=开始录制当前选区 |
+| 录制中控制条「■ 停止」 | 结束录制 → 保存面板选位置存 `.mp4`（取消保存则删除临时文件） |
+| 截图与录屏互斥 | 选区/录屏流程进行中时，另一边的热键/菜单入口不响应 |
 | 在遮罩上拖拽 | 框出选区 |
 | 选区**内部**按住拖 | 移动选区（尺寸不变，不许移出屏幕） |
 | 拖**八个手柄**（四角 + 四边中点） | 拉伸选区；拖过对边会自动翻转 |
@@ -72,7 +76,7 @@ macOS 的 TCC 要求用户手动授权，只需一次：
 | **ESC** / 右键 | 取消并退出遮罩 |
 | 按 **`t`**（选区有效时） | 识别选区内文字（本地 Vision，离线、无需额外权限）→ 结果浮窗（只读可选中）：**「复制」**（或 ⌘C）把文本写进剪贴板（按钮短暂变「已复制」）、**「关闭」**（或 Esc）关窗，关窗后键盘还给遮罩；没识别到文字 / 识别失败弹提示；正在原地编辑文本或选区无效时不识别（无效选区只响一声） |
 
-换热键：状态栏菜单 →「设置…」里直接录制；默认配置在 `HotKeyConfig.defaultValue`（⌥⌘A），配置存 UserDefaults。
+换热键：状态栏菜单 →「设置…」里直接录制；截图默认 `HotKeyConfig.defaultValue`（⌥⌘A）、录屏默认 `HotKeyConfig.recordingDefaultValue`（⌥⌘R），按 `HotKeySlot`（capture / recording）分别存 UserDefaults。
 
 ## 代码结构
 
@@ -83,7 +87,9 @@ tShot/
 ├── CaptureFlowController.swift # 截图流程编排：权限检查 → 逐屏冻结 → 铺遮罩 → 剪贴板 / 保存面板 / 取消恢复
 ├── HotKeyConfig.swift        # 热键配置：键码表、显示串（⌥⌘A）、菜单 keyEquivalent 换算、录制解析、UserDefaults 持久化
 ├── HotKeyCenter.swift        # Carbon RegisterEventHotKey 全局热键（不需要辅助功能权限）；支持换键/临时停用
-├── SettingsWindowController.swift # 设置窗口 + 快捷键录制框（本地事件监听、Esc 取消、恢复默认）+ 恢复默认工具样式
+├── SettingsWindowController.swift # 设置窗口：截图/录屏两个快捷键录制框（本地事件监听、Esc 取消、恢复默认）+ 恢复默认工具样式
+├── RecordingFlowController.swift # 选区录屏流程：入口 → 权限 → 冻结屏+遮罩选区（SelectionView 录制选区模式）→ 控制条 → ScreenRecorder.live() → 保存面板
+├── RecordingControlPanel.swift   # 录制控制条（无边框悬浮面板）：就绪「● 开始录制 / ✕」/ 录制中「红点+计时 mm:ss+■ 停止」
 ├── MaskWindow.swift          # 无边框、不透明、level = .screenSaver 的遮罩窗口
 ├── SelectionView.swift       # 选区视图本体：状态属性 + 冻结画面/压暗/手柄/尺寸绘制 + 坐标夹取
 ├── SelectionView+Styling.swift     # 工具栏/色盘联动、属性同步、撤销重做（beginEdit/endEdit/performEdit）
@@ -112,7 +118,7 @@ tShot/
 ├── NSScreen+Display.swift    # NSScreen → CGDirectDisplayID
 ├── Capabilities/Recording/   # 录屏能力层（已备好，尚未接 UI）
 │   ├── RecordingModels.swift # RecordingRegion / RecordingOptions / RecordingResult / RecordingError（纯数据，不出现 SC/AV 类型）
-│   ├── RecordingGeometry.swift   # 帧率归一化、选区合法性、sourceRect 翻 Y、像素尺寸×scale 取偶、帧间隔/时长、默认文件名（纯函数，可单测）
+│   ├── RecordingGeometry.swift   # 帧率归一化、选区合法性、sourceRect 翻 Y、像素尺寸×scale 取偶、帧间隔/时长、计时格式 mm:ss、默认文件名（纯函数，可单测）
 │   ├── VideoFrameWriting.swift   # 视频帧写入协议（CMSampleBuffer → 文件）
 │   ├── AssetWriterVideoWriter.swift # AVFoundation H.264/.mp4 流式写入（首帧 PTS 开会话、背压掉帧、空录制清理）
 │   ├── ScreenStreaming.swift     # 屏幕帧流协议（区域 → 持续出帧）
@@ -169,9 +175,9 @@ scripts/test.sh               # 一键跑单测（swiftc 编译 + 运行）
 bash scripts/test.sh
 ```
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 854 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 866 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
-- **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，23 项）：默认显示 ⌥⌘A、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
+- **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，29 项）：截图默认 ⌥⌘A、录屏默认 ⌥⌘R（两个槽位独立及默认值）、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
 - **`AnnotationSession` 状态机**（`Tests/AnnotationSessionTests.swift`，51 项）：属性区显隐规则与粘性展开（点工具后常驻、resetAll 才清）、点工具同键取消/换键清选中并收色盘、画完自动选中且工具保持选中（不退出）、按稳定 id 选中/取消选中（重复点幂等）、色盘开关与「＋」只收起不重开、`resetAll`。
 - **数据模型**（`Tests/DocumentModelTests.swift`，55 项）：Annotation 稳定 id（拷贝不变、改属性不变、新建不同）与 `==` 忽略 id、AnnotationDocument 按 id 查找同名标注与删除后下标变化、HistoryStack 撤销/重做后 `contains(id:)`、ToolStyleStore 默认值/各工具互不共用/滑块范围夹取/adopt/styleKind 优先级。
@@ -179,7 +185,7 @@ bash scripts/test.sh
 - **工具栏布局**（`Tests/ToolbarLayoutTests.swift`，63 项）：尺寸/两行布局、选区贴底翻到上方、贴右夹回视图、各工具专属按钮（颜色/字体/类型/滑块）、点击命中、滑块加宽命中区、色盘布局。
 - **截图输出**（`Tests/OutputTests.swift`，8 项）：默认文件名（固定时区）、PNG 魔数、原子写文件、写入失败抛 writeFailed、剪贴板 PNG+TIFF。
 - **`AnnotationTools`**（`Tests/AnnotationToolsTests.swift`，22 项）：画笔逐段命中（横/竖/单点/空点集/超距）、画笔整体平移与越界夹取、文本按宽自动换行高度（窄框更高 / 短文本单行 / 空文本 0）、新形态 `Annotation` Equatable（文本字体不同、画笔点不同、马赛克大小不同）。
-- **录屏能力层**（`Tests/RecordingTests.swift`，72 项）：帧率归一化（0/负/120→60）、选区合法性、sourceRect 相对副屏 + 翻 Y、像素尺寸 ×scale 取偶（奇数/最小值 2×2）、帧间隔与时长（0 帧/时间戳倒退）、默认文件名与输出路径（固定时区确定性）、错误中文文案；`ScreenRecorder` 注入 mock 流 + mock 写入器验证生命周期：正常 start→来帧→stop（帧经队列写入、先停流再 finish）、重复 start/stop 与未录制 stop 报错、无效 region 不碰依赖、写入器/流启动失败回滚状态与清半成品、cancel 清理、options 帧率归一化传递、finish 错误上抛。
+- **录屏能力层**（`Tests/RecordingTests.swift`，78 项）：计时显示 mm:ss（0/小数/超 99 分/负数）、帧率归一化（0/负/120→60）、选区合法性、sourceRect 相对副屏 + 翻 Y、像素尺寸 ×scale 取偶（奇数/最小值 2×2）、帧间隔与时长（0 帧/时间戳倒退）、默认文件名与输出路径（固定时区确定性）、错误中文文案；`ScreenRecorder` 注入 mock 流 + mock 写入器验证生命周期：正常 start→来帧→stop（帧经队列写入、先停流再 finish）、重复 start/stop 与未录制 stop 报错、无效 region 不碰依赖、写入器/流启动失败回滚状态与清半成品、cancel 清理、options 帧率归一化传递、finish 错误上抛。
 - **OCR 能力层**（`Tests/OCRTests.swift`，30 项）：归一化框 → 选区视图坐标（左下同原点只缩放平移）、归一化框 → 像素矩形（翻 Y）、阅读顺序（两行两列 / 同行左右 / 换行上下 / 空与单行）、结果拼文本、默认选项、`OCRService` 注入 mock 引擎（成功 / 引擎不可用 / 识别失败透传）、错误描述。
 - **样式持久化**（`Tests/StylePersistenceTests.swift`，180 项）：默认载入=默认值、改颜色/线宽/字体/lastTool 保存后重载一致且其它工具不受影响、快照 JSON 与稳定字符串键、损坏/缺字段/类型错/未知版本回退默认、clearPersistence、缺失工具补默认与越界夹取。
 - **交互 reducer**（`Tests/SelectionInteractionTests.swift`，38 项）：按下判定优先级（选中标注手柄 > 点中已有标注主体（不论工具是否激活，后画在上）> 激活工具 + 选区内空白画新的 > 有标注锁定选区 > 选区手柄/内部 > 重新框选）、四种形态主体命中与手柄命中、工具激活时点选切换不同箭头、越界选中下标忽略、双击文本标注的命中（只认文本、重叠取上层、框边容差）。

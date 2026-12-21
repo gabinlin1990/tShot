@@ -80,6 +80,10 @@ class SelectionView: NSView {
     var onSave: ((CGRect, [Annotation]) -> Void)?
     /// 点工具栏「长截图」：把选区（视图坐标）交出去，进入长截图模式（滚动监测 + 实时拼接）
     var onLongCapture: ((CGRect) -> Void)?
+    /// 录制选区模式：只选区域（不画标注、不显示标注工具栏/色盘）
+    var isRecordingPicker = false
+    /// 录制选区模式下：选区变化（拖选/移动/拉伸松手）后回调当前选区（视图坐标）
+    var onRecordingSelectionChanged: ((CGRect) -> Void)?
     /// ESC / 右键取消
     var onCancel: (() -> Void)?
 
@@ -127,19 +131,22 @@ class SelectionView: NSView {
         guard !selection.isNull, !selection.isEmpty else { return }
 
         // 3. 标注（已落的 + 正在拖的）走统一画笔（和导出同一份实现）+ 选中标注的手柄
-        if let context = NSGraphicsContext.current?.cgContext {
-            let mosaic = previewMosaicSource()
-            // 正在原位重编辑的文本先不画（下面盖着 NSTextView，免得旧字透出来）
-            let visible = editingTextAnnotationID == nil
-                ? annotations
-                : annotations.filter { $0.id != editingTextAnnotationID }
-            AnnotationPainter.draw(visible, mosaic: mosaic, in: context)
-            if let draft = draftAnnotation {
-                AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
+        //    录制选区模式没有标注，跳过
+        if !isRecordingPicker {
+            if let context = NSGraphicsContext.current?.cgContext {
+                let mosaic = previewMosaicSource()
+                // 正在原位重编辑的文本先不画（下面盖着 NSTextView，免得旧字透出来）
+                let visible = editingTextAnnotationID == nil
+                    ? annotations
+                    : annotations.filter { $0.id != editingTextAnnotationID }
+                AnnotationPainter.draw(visible, mosaic: mosaic, in: context)
+                if let draft = draftAnnotation {
+                    AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
+                }
             }
-        }
-        if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
-            drawAnnotationHandles(for: annotations[index])
+            if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
+                drawAnnotationHandles(for: annotations[index])
+            }
         }
 
         // 4. 选区边框
@@ -153,13 +160,18 @@ class SelectionView: NSView {
 
         // 6. 选区尺寸（像素）
         let scale = window?.backingScaleFactor ?? 2
-        let text = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
+        let text = isRecordingPicker
+            ? "\(Int(selection.width * scale)) × \(Int(selection.height * scale))  ·  回车开始录制 · ESC 取消"
+            : "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white
         ]
         NSAttributedString(string: text, attributes: attributes)
             .draw(at: CGPoint(x: selection.minX, y: selection.minY - 20))
+
+        // 录制选区模式：只画选区，不画标注工具栏 / 色盘
+        if isRecordingPicker { return }
 
         // 7. 工具栏 + 色盘（绘制交给 SelectionToolbarPainter，纯 UI 装饰、不进导出图）
         if let layout = toolbarLayout() {

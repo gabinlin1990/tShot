@@ -14,6 +14,11 @@ final class CaptureFlowController {
     private var isSaving = false
     /// 正在进行的「长截图」模式（nil = 不在长截图里）
     private var longCapture: LongCaptureController?
+
+    /// 是否有截图相关流程在进行（遮罩在屏 / 准备 / 保存 / 长截图进行中）——录屏入口据此互斥
+    var isBusy: Bool {
+        maskWindows.contains { $0.isVisible } || isPreparing || isSaving || longCapture != nil
+    }
     /// 打开遮罩之前的前台 App：进入长截图、遮罩退场后要把焦点还给它
     private var previousApp: NSRunningApplication?
 

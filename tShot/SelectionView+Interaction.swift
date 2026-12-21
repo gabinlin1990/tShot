@@ -13,8 +13,8 @@ extension SelectionView {
             return
         }
 
-        // ⓪ 色盘优先
-        if session.isPickerOpen, let picker = pickerLayout() {
+        // ⓪ 色盘优先（录制选区模式没有色盘/工具栏）
+        if !isRecordingPicker, session.isPickerOpen, let picker = pickerLayout() {
             let center = picker.wheelCenter
             let dist = hypot(point.x - center.x, point.y - center.y)
             if dist <= picker.wheelRadius + 2 {
@@ -41,7 +41,7 @@ extension SelectionView {
         }
 
         // ① 工具栏按钮 / 粗细滑块
-        if let layout = toolbarLayout() {
+        if !isRecordingPicker, let layout = toolbarLayout() {
             if let item = layout.item(at: point, tools: annotationTools) {
                 handleToolbarClick(item)
                 return
@@ -56,7 +56,7 @@ extension SelectionView {
         }
 
         // ①.5 双击已有文本标注 → 重新进入原位文字编辑（预填原文；工具激活时也能双击）
-        if event.clickCount == 2, textEditor == nil,
+        if !isRecordingPicker, event.clickCount == 2, textEditor == nil,
            let index = SelectionInteraction.textAnnotationIndex(at: point, annotations: annotations) {
             selectAnnotation(index)
             beginTextEditing(existing: annotations[index])
@@ -210,6 +210,11 @@ extension SelectionView {
         }
         flushStyleSave()                        // 松手：去抖中的样式改动立即落盘
         needsDisplay = true
+
+        // 录制选区模式：选区变化（拖选 / 移动 / 拉伸完）通知外部更新录制区域与控制条
+        if isRecordingPicker, SelectionGeometry.isValid(selection) {
+            onRecordingSelectionChanged?(selection)
+        }
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -431,6 +436,7 @@ extension SelectionView {
 
     /// 按 `t`：识别选区内的文字 → 结果浮窗（只读可选中，「复制」写剪贴板）
     func triggerOCR() {
+        guard !isRecordingPicker else { return }
         // 正在原地编辑文本：`t` 是在打字，不做识别
         guard textEditor == nil else { return }
         guard SelectionGeometry.isValid(selection) else {
