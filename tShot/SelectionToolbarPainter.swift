@@ -63,6 +63,12 @@ enum SelectionToolbarPainter {
             drawSymbol(symbolName, in: rect, color: enabled ? .white : NSColor(calibratedWhite: 1, alpha: 0.28))
         }
 
+        // 右侧：贴图按钮（图标 pin，把选区钉在屏幕上）
+        let pinBackground = NSBezierPath(roundedRect: layout.pinRect, xRadius: 5, yRadius: 5)
+        NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+        pinBackground.fill()
+        drawSymbol("pin", in: layout.pinRect, color: .white)
+
         // 右侧：OCR 文字识别按钮（图标 text.viewfinder）
         let ocrBackground = NSBezierPath(roundedRect: layout.ocrRect, xRadius: 5, yRadius: 5)
         NSColor(calibratedWhite: 1, alpha: 0.15).setFill()

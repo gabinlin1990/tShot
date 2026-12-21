@@ -44,6 +44,14 @@ func runHotKeyConfigTests() -> Int {
     hkExpectEqual(HotKeySlot.recording.defaultConfig, HotKeyConfig.recordingDefaultValue, "slot.recording 默认值")
     hkExpectEqual(HotKeySlot.capture.defaultConfig, HotKeyConfig.defaultValue, "slot.capture 默认值")
 
+    // 贴图热键默认 ⌥⌘P，与截图 / 录屏独立
+    let pinDefault = HotKeyConfig.pinDefaultValue
+    hkExpectEqual(pinDefault.displayString, "⌥⌘P", "贴图默认显示 ⌥⌘P")
+    hkExpect(pinDefault.isValid, "贴图默认配置有效")
+    hkExpectEqual(pinDefault.menuKeyEquivalent, "p", "贴图默认菜单 keyEquivalent = p")
+    hkExpect(pinDefault != HotKeyConfig.defaultValue && pinDefault != HotKeyConfig.recordingDefaultValue, "贴图默认与截图/录屏默认不同")
+    hkExpectEqual(HotKeySlot.pin.defaultConfig, HotKeyConfig.pinDefaultValue, "slot.pin 默认值")
+
     let cmdShiftS = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey))
     hkExpectEqual(cmdShiftS.displayString, "⇧⌘S", "⇧⌘S 显示")
 

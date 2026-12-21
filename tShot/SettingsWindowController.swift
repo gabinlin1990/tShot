@@ -128,20 +128,23 @@ final class SettingsSectionView: NSView {
     }
 }
 
-/// 「tShot 设置」窗口：按功能分区（快捷键 / 文字识别 / 工具样式），每区一张卡片。
+/// 「tShot 设置」窗口：按功能分区（语言 / 快捷键 / 文字识别 / 截图暂存 / 工具样式），每区一张卡片。
 /// 录屏的帧率 / 光标不在这里配——每次触发录屏时在选区旁的控制条上现选。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let captureRecorder: HotKeyRecorderView
     private let recordingRecorder: HotKeyRecorderView
+    private let pinRecorder: HotKeyRecorderView
     private let onCaptureConfigChange: (HotKeyConfig) -> Void
     private let onRecordingConfigChange: (HotKeyConfig) -> Void
+    private let onPinConfigChange: (HotKeyConfig) -> Void
     private let onResetToolStyles: () -> Void
     private var styleResetButton: NSButton?
     private let ocrLevelPopup = NSPopUpButton()
     private let languagePopup = NSPopUpButton()
+    private let shelfMaxPopup = NSPopUpButton()
 
-    /// 窗口尺寸（内容坐标）：宽 420；高度按四张分区卡片（语言 / 快捷键 / OCR / 工具样式）累加
-    static let windowSize = CGSize(width: 420, height: 582)
+    /// 窗口尺寸（内容坐标）：宽 420；高度按五张分区卡片（语言 / 快捷键 / OCR / 截图暂存 / 工具样式）累加
+    static let windowSize = CGSize(width: 420, height: 740)
     private static let sideMargin: CGFloat = 20
     private static let cardGap: CGFloat = 14
     private static let topMargin: CGFloat = 18
@@ -149,14 +152,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
          currentRecordingConfig: @escaping () -> HotKeyConfig,
+         currentPinConfig: @escaping () -> HotKeyConfig,
          onRecordingStateChange: @escaping (Bool) -> Void,
          onCaptureConfigChange: @escaping (HotKeyConfig) -> Void,
          onRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
+         onPinConfigChange: @escaping (HotKeyConfig) -> Void,
          onResetToolStyles: @escaping () -> Void) {
         self.captureRecorder = HotKeyRecorderView(config: currentCaptureConfig())
         self.recordingRecorder = HotKeyRecorderView(config: currentRecordingConfig())
+        self.pinRecorder = HotKeyRecorderView(config: currentPinConfig())
         self.onCaptureConfigChange = onCaptureConfigChange
         self.onRecordingConfigChange = onRecordingConfigChange
+        self.onPinConfigChange = onPinConfigChange
         self.onResetToolStyles = onResetToolStyles
 
         let window = NSWindow(
@@ -172,7 +179,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
 
-        for recorder in [captureRecorder, recordingRecorder] {
+        for recorder in [captureRecorder, recordingRecorder, pinRecorder] {
             recorder.onRecordingStateChange = onRecordingStateChange
         }
         captureRecorder.onRecorded = { [weak self] config in
@@ -180,6 +187,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         recordingRecorder.onRecorded = { [weak self] config in
             self?.onRecordingConfigChange(config)
+        }
+        pinRecorder.onRecorded = { [weak self] config in
+            self?.onPinConfigChange(config)
         }
         buildContent()
     }
@@ -195,6 +205,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window?.title = L10n.t("tShot 设置", "tShot Settings")
         captureRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
+        pinRecorder.cancelRecording()
         buildContent()
     }
 
@@ -237,10 +248,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         languagePopup.action = #selector(languageChanged)
         languageCard.addSubview(languagePopup)
 
-        // ============ 1) 快捷键 ============
-        let hotkeyCard = placeCard(title: L10n.t("快捷键", "Shortcuts"), height: 168)
-        let captureRowY: CGFloat = 98
-        let recordingRowY: CGFloat = 58
+        // ============ 1) 快捷键（截图 / 录屏 / 贴图） ============
+        let hotkeyCard = placeCard(title: L10n.t("快捷键", "Shortcuts"), height: 212)
+        let captureRowY: CGFloat = 140
+        let recordingRowY: CGFloat = 100
+        let pinRowY: CGFloat = 60
 
         captureRecorder.frame = NSRect(x: 14, y: captureRowY, width: 190, height: 30)
         hotkeyCard.addSubview(captureRecorder)
@@ -256,8 +268,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         recordingReset.frame = NSRect(x: 220, y: recordingRowY + 1, width: 110, height: 28)
         hotkeyCard.addSubview(recordingReset)
 
-        let hintLabel = NSTextField(labelWithString: L10n.t("上：截图快捷键；下：录屏快捷键。点击框后按下新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），按 Esc 取消录制。", "Top: capture shortcut; bottom: recording shortcut. Click a box then press the new combination (must include ⌘ / ⌥ / ⌃). Esc cancels recording."))
-        hintLabel.frame = NSRect(x: 14, y: 12, width: cardWidth - 28, height: 32)
+        pinRecorder.frame = NSRect(x: 14, y: pinRowY, width: 190, height: 30)
+        hotkeyCard.addSubview(pinRecorder)
+        let pinReset = NSButton(title: L10n.t("恢复默认", "Restore Defaults"), target: self, action: #selector(resetPinToDefault))
+        pinReset.bezelStyle = .rounded
+        pinReset.frame = NSRect(x: 220, y: pinRowY + 1, width: 110, height: 28)
+        hotkeyCard.addSubview(pinReset)
+
+        let hintLabel = NSTextField(labelWithString: L10n.t("上：截图；中：录屏；下：贴图（把最近一张暂存截图贴到屏幕上）。点击框后按新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），Esc 取消。", "Top: capture; middle: recording; bottom: pin (pins the latest shelved screenshot). Click a box then press the new combination (must include ⌘ / ⌥ / ⌃). Esc cancels."))
+        hintLabel.frame = NSRect(x: 14, y: 12, width: cardWidth - 28, height: 36)
         hintLabel.font = NSFont.systemFont(ofSize: 11)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.maximumNumberOfLines = 2
@@ -285,7 +304,32 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         ocrLevelPopup.action = #selector(ocrLevelChanged)
         ocrCard.addSubview(ocrLevelPopup)
 
-        // ============ 3) 工具样式：颜色 / 大小 两个小区 ============
+        // ============ 3) 截图暂存（最多保存 1–30 张） ============
+        let shelfCard = placeCard(title: L10n.t("截图暂存", "Screenshot Shelf"), height: 100)
+
+        let shelfLabel = NSTextField(labelWithString: L10n.t("最多保存", "Keep at most"))
+        shelfLabel.frame = NSRect(x: 14, y: 36, width: 100, height: 18)
+        shelfLabel.font = NSFont.systemFont(ofSize: 12)
+        shelfCard.addSubview(shelfLabel)
+
+        shelfMaxPopup.frame = NSRect(x: 130, y: 32, width: 150, height: 26)
+        shelfMaxPopup.removeAllItems()
+        for count in ShelfStore.minMaxCount...ShelfStore.maxMaxCount {
+            shelfMaxPopup.addItem(withTitle: L10n.t("\(count) 张", "\(count) images"))
+        }
+        let currentMax = ShelfStore.loadMaxCount()
+        shelfMaxPopup.selectItem(at: currentMax - ShelfStore.minMaxCount)
+        shelfMaxPopup.target = self
+        shelfMaxPopup.action = #selector(shelfMaxChanged)
+        shelfCard.addSubview(shelfMaxPopup)
+
+        let shelfHint = NSTextField(labelWithString: L10n.t("每次截图成功自动存入，最新在前，超出丢最旧；快捷键贴图默认贴最新一张。", "Every successful capture is shelved automatically, newest first; the oldest is dropped past the limit. The pin shortcut pins the newest one."))
+        shelfHint.frame = NSRect(x: 14, y: 10, width: cardWidth - 28, height: 16)
+        shelfHint.font = NSFont.systemFont(ofSize: 11)
+        shelfHint.textColor = .secondaryLabelColor
+        shelfCard.addSubview(shelfHint)
+
+        // ============ 4) 工具样式：颜色 / 大小 两个小区 ============
         let styleCard = placeCard(title: L10n.t("工具样式", "Tool Styles"), height: 190)
 
         let colorLabel = NSTextField(labelWithString: L10n.t("颜色", "Color"))
@@ -325,6 +369,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         OCROptionsStore.save(OCROptionsStore.selectableLevels[index])
     }
 
+    @objc private func shelfMaxChanged() {
+        let index = shelfMaxPopup.indexOfSelectedItem
+        let count = ShelfStore.minMaxCount + index
+        guard count >= ShelfStore.minMaxCount, count <= ShelfStore.maxMaxCount else { return }
+        ShelfStore.saveMaxCount(count)
+    }
+
+    @objc private func resetPinToDefault() {
+        pinRecorder.cancelRecording()
+        let config = HotKeyConfig.pinDefaultValue
+        pinRecorder.config = config
+        onPinConfigChange(config)
+    }
+
     @objc private func resetCaptureToDefault() {
         captureRecorder.cancelRecording()
         let config = HotKeyConfig.defaultValue
@@ -362,5 +420,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         captureRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
+        pinRecorder.cancelRecording()
     }
 }

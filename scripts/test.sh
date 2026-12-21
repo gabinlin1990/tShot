@@ -24,6 +24,7 @@ swiftc -O \
   tShot/SelectionToolbarTooltip.swift \
   tShot/SelectionToolbarPainter.swift \
   tShot/ScreenshotOutput.swift \
+  tShot/ShelfStore.swift \
   tShot/AnnotationGeometry.swift \
   tShot/AnnotationPainter.swift \
   tShot/AnnotationRenderer.swift \
@@ -68,6 +69,7 @@ swiftc -O \
   Tests/SelectionInteractionTests.swift \
   Tests/L10nTooltipTests.swift \
   Tests/RecordingTests.swift \
+  Tests/ShelfStoreTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 

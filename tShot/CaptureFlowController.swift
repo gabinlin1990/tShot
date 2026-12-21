@@ -44,7 +44,11 @@ final class CaptureFlowController {
                 // 1. 先把每块屏截成一张"冻结画面"（此时还没弹遮罩，画面就是用户正看到的样子）
                 var frozen: [(screen: NSScreen, image: CGImage)] = []
                 for screen in NSScreen.screens {
-                    let image = try await ScreenCapturer.captureFullScreen(screen)
+                    // 贴图窗口算进画面：二次截图能把贴在屏幕上的图一起框进去
+                    let image = try await ScreenCapturer.captureFullScreen(
+                        screen,
+                        includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+                    )
                     frozen.append((screen, image))
                 }
                 // 2. 再用这张图铺遮罩
@@ -83,6 +87,22 @@ final class CaptureFlowController {
                                                            annotations: annotations)
                     try ScreenshotOutput.copyToPasteboard(image)
                     captureLogger.info("已复制到剪贴板: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
+                    self.addToShelf(image: image, pointSize: screenRect.size)
+                } catch {
+                    self.showError(error)
+                }
+            }
+            view.onPin = { [weak self, weak window, weak view] viewRect, annotations in
+                guard let self, let window, let view else { return }
+                let windowRect = view.convert(viewRect, to: nil)
+                let screenRect = window.convertToScreen(windowRect)
+                self.closeMaskWindows()
+                do {
+                    let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
+                                                           screenRect: screenRect, viewRect: viewRect,
+                                                           annotations: annotations)
+                    PinManager.shared.pin(image: image, pointSize: screenRect.size, near: screenRect)
+                    captureLogger.info("已贴图: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
                 } catch {
                     self.showError(error)
                 }
@@ -102,7 +122,7 @@ final class CaptureFlowController {
                     let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
                                                            screenRect: screenRect, viewRect: viewRect,
                                                            annotations: annotations)
-                    self.promptSave(image)
+                    self.promptSave(image, pointSize: screenRect.size)
                 } catch {
                     self.showError(error)
                 }
@@ -156,8 +176,15 @@ final class CaptureFlowController {
         return AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
     }
 
+    /// 截图成功（复制 / 保存）后顺手存入「截图暂存」（最近 N 张，存满丢最旧）
+    private func addToShelf(image: CGImage, pointSize: CGSize) {
+        if ShelfStore().add(image: image, pointSize: pointSize) != nil {
+            captureLogger.info("已存入截图暂存（最多 \(ShelfStore.loadMaxCount()) 张）")
+        }
+    }
+
     /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑
-    private func promptSave(_ image: CGImage) {
+    private func promptSave(_ image: CGImage, pointSize: CGSize) {
         isSaving = true
         defer { isSaving = false }
 
@@ -180,6 +207,7 @@ final class CaptureFlowController {
                 try ScreenshotOutput.writePNG(image, to: url)
                 closeMaskWindows()
                 captureLogger.info("已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
+                addToShelf(image: image, pointSize: pointSize)
             } catch {
                 closeMaskWindows()
                 showError(error)

@@ -483,4 +483,10 @@ extension SelectionView {
         onLongCapture?(selection)
     }
 
+    /// 点「贴图」：把选区 + 标注交出去（控制器合成后钉在屏幕上，关遮罩）
+    func pinToScreen() {
+        guard SelectionGeometry.isValid(selection) else { return }
+        onPin?(selection, annotations)
+    }
+
 }

@@ -85,6 +85,8 @@ class SelectionView: NSView {
     var onSave: ((CGRect, [Annotation]) -> Void)?
     /// 点工具栏「长截图」：把选区（视图坐标）交出去，进入长截图模式（滚动监测 + 实时拼接）
     var onLongCapture: ((CGRect) -> Void)?
+    /// 点工具栏「贴图」：把选区（视图坐标）和标注交出去（控制台合成后钉在屏幕上）
+    var onPin: ((CGRect, [Annotation]) -> Void)?
     /// 录制选区模式：只选区域（不画标注、不显示标注工具栏/色盘）
     var isRecordingPicker = false
     /// 录制选区模式下：选区变化（拖选/移动/拉伸松手）后回调当前选区（视图坐标）

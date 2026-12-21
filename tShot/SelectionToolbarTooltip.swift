@@ -22,6 +22,7 @@ enum SelectionToolbarTooltip {
         case .mosaicType: return L10n.t("马赛克类型", "Mosaic type")
         case .undo: return L10n.t("撤销 (⌘Z)", "Undo (⌘Z)")
         case .redo: return L10n.t("重做 (⇧⌘Z)", "Redo (⇧⌘Z)")
+        case .pin: return L10n.t("贴图（钉在屏幕上）", "Pin to screen")
         case .ocr: return L10n.t("识别选区内文字 (t)", "Recognize text in selection (t)")
         case .longCapture: return L10n.t("长截图（滚动拼接）", "Scrolling capture (scroll & stitch)")
         case .save: return L10n.t("保存为 PNG…", "Save as PNG…")

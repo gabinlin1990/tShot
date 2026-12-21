@@ -24,7 +24,10 @@ enum CaptureError: LocalizedError {
 enum ScreenCapturer {
     /// 抓取整块屏幕（冻结画面）。
     /// 遮罩显示前先调这个；之后遮罩窗口里画的就是这张不透明图片，底下没有任何真实窗口。
-    static func captureFullScreen(_ screen: NSScreen) async throws -> CGImage {
+    /// - Parameter includingOwnWindowNumbers: 自家窗口里要算进画面的那些（贴图窗口）：
+    ///   默认排除全部自家窗口（遮罩/控制条/提示等不入画），贴图窗口要能被二次截图框进去就传它们的 windowNumber。
+    static func captureFullScreen(_ screen: NSScreen,
+                                  includingOwnWindowNumbers: Set<CGWindowID> = []) async throws -> CGImage {
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -37,11 +40,11 @@ enum ScreenCapturer {
             throw CaptureError.displayNotFound
         }
 
-        // 把自家 App 的窗口从画面里排除（状态栏图标等）
+        // 把自家 App 的窗口从画面里排除（状态栏图标等）；贴图窗口例外，照常入画
         let myBundleID = Bundle.main.bundleIdentifier
         let ownWindows = content.windows.filter { window in
             guard let myBundleID, let app = window.owningApplication else { return false }
-            return app.bundleIdentifier == myBundleID
+            return app.bundleIdentifier == myBundleID && !includingOwnWindowNumbers.contains(window.windowID)
         }
 
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)

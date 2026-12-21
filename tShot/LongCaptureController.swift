@@ -107,7 +107,10 @@ final class LongCaptureController {
     private func captureTick() async {
         guard !isPaused, !isFinished else { return }
         do {
-            let full = try await ScreenCapturer.captureFullScreen(screen)
+            let full = try await ScreenCapturer.captureFullScreen(
+                screen,
+                includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+            )
             guard !isPaused, !isFinished else { return }
             let cropped = try ScreenCapturer.crop(full, screen: screen, globalRect: selectionScreenRect)
             guard let buffer = PixelBuffer(cgImage: cropped) else { return }
@@ -180,6 +183,7 @@ final class LongCaptureController {
         do {
             try ScreenshotOutput.copyToPasteboard(image)
             longCaptureLogger.info("长图已复制到剪贴板: \(image.width)×\(image.height)")
+            addToShelf(image: image)
         } catch {
             showError(error)
         }
@@ -209,6 +213,7 @@ final class LongCaptureController {
             do {
                 try ScreenshotOutput.writePNG(image, to: url)
                 longCaptureLogger.info("长图已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
+                addToShelf(image: image)
                 finish()
             } catch {
                 resumeAfterSavePanel()
@@ -217,6 +222,13 @@ final class LongCaptureController {
         } else {
             resumeAfterSavePanel()
         }
+    }
+
+    /// 长图完成 / 保存成功 → 存入截图暂存（点尺寸按屏幕缩放比换算）
+    private func addToShelf(image: CGImage) {
+        let scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 2
+        let pointSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        _ = ShelfStore().add(image: image, pointSize: pointSize)
     }
 
     private func resumeAfterSavePanel() {
