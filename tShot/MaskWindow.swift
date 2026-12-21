@@ -30,14 +30,5 @@ class MaskWindow: NSWindow {
         contentView = SelectionView(frame: CGRect(origin: .zero, size: screen.frame.size))
     }
 
-    override func keyDown(with event: NSEvent) {
-        guard event.keyCode == 53 else {
-            super.keyDown(with: event)
-            return
-        }
-        // ESC(键码 53)：关掉所有遮罩窗口
-        for window in NSApp.windows {
-            (window as? MaskWindow)?.close()
-        }
-    }
+   
 }

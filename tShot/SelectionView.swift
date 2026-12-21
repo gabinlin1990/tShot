@@ -8,8 +8,17 @@
 import Cocoa
 
 class SelectionView: NSView {
+    static let minSide: CGFloat = 4
+
     private var anchor: CGPoint = .zero        // 按下时的起点
     private var selection: CGRect = .null      // 当前选区（视图坐标）
+
+    /// 回车确认：把选区（视图坐标）交出去
+    var onConfirm: ((CGRect) -> Void)?
+    /// ESC / 右键取消
+    var onCancel: (() -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         // 1. 整屏半透明黑，但把选区"挖空"
@@ -59,8 +68,35 @@ class SelectionView: NSView {
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         selection = Self.rect(from: anchor, to: point)
+        if selection.width < Self.minSide || selection.height < Self.minSide {
+            // 只是点了一下没拖动：清空重来
+            selection = .null
+        }
         needsDisplay = true
-        print("选区（点）: \(selection)")
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onCancel?()
+    }
+
+    // MARK: - 键盘
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 53:          // ESC
+            onCancel?()
+        case 36, 76:      // 回车 / 小键盘回车
+            confirm()
+        default:
+            super.keyDown(with: event)
+        }
+    }
+
+    private func confirm() {
+        guard !selection.isNull,
+              selection.width >= Self.minSide,
+              selection.height >= Self.minSide else { return }
+        onConfirm?(selection)
     }
 
     /// 两点 → 矩形（往哪个方向拖都对）
