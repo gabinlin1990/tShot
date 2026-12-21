@@ -73,17 +73,76 @@ final class RecordingFramePanel {
 
     private final class FrameView: NSView {
         override func draw(_ dirtyRect: NSRect) {
-            // 最外 1px 半透明深色描边，浅背景上也能看清边界
-            let outer = NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5))
-            outer.lineWidth = 1
-            NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
-            outer.stroke()
+            // VCR 式取景角标：不画整圈边框，只在四角各画一个带圆弧的「┌ ┐ └ ┘」
+            let inset: CGFloat = 2
+            let arm = min(22, min(bounds.width, bounds.height) / 3)
+            let radius = min(10, arm / 2)
+            let corners = cornerPaths(inset: inset, arm: arm, radius: radius)
 
-            // 3px 红框：录屏区边界
-            let border = NSBezierPath(rect: bounds.insetBy(dx: 1.5, dy: 1.5))
-            border.lineWidth = 3
+            // 先垫一层半透明深色描边（浅背景上也能看清），再画 3px 红角标
+            NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
+            for path in corners {
+                path.lineWidth = 5
+                path.lineCapStyle = .round
+                path.lineJoinStyle = .round
+                path.stroke()
+            }
             NSColor(srgbRed: 0.95, green: 0.23, blue: 0.19, alpha: 1).setStroke()
-            border.stroke()
+            for path in corners {
+                path.lineWidth = 3
+                path.lineCapStyle = .round
+                path.lineJoinStyle = .round
+                path.stroke()
+            }
+        }
+
+        /// 四个角的圆角折线路径（视图坐标，左下原点）
+        private func cornerPaths(inset: CGFloat, arm: CGFloat, radius: CGFloat) -> [NSBezierPath] {
+            let minX = bounds.minX + inset
+            let maxX = bounds.maxX - inset
+            let minY = bounds.minY + inset
+            let maxY = bounds.maxY - inset
+
+            func corner(_ points: (CGPoint, CGPoint, CGPoint, CGPoint), center: CGPoint,
+                        startAngle: CGFloat, endAngle: CGFloat) -> NSBezierPath {
+                let path = NSBezierPath()
+                path.move(to: points.0)          // 臂端 → 圆角起点
+                path.line(to: points.1)
+                path.appendArc(withCenter: center, radius: radius,
+                               startAngle: startAngle, endAngle: endAngle, clockwise: false)
+                path.line(to: points.3)          // 圆角终点 → 另一臂端
+                return path
+            }
+
+            // 左下角：竖臂上端 → (minX, minY+radius) → 绕圆心 (−90°→−180°?) → (minX+radius, minY) → 横臂右端
+            let bottomLeft = corner(
+                (CGPoint(x: minX, y: minY + arm), CGPoint(x: minX, y: minY + radius),
+                 CGPoint(x: minX + radius, y: minY), CGPoint(x: minX + arm, y: minY)),
+                center: CGPoint(x: minX + radius, y: minY + radius),
+                startAngle: 180, endAngle: 270
+            )
+            // 右下角
+            let bottomRight = corner(
+                (CGPoint(x: maxX - arm, y: minY), CGPoint(x: maxX - radius, y: minY),
+                 CGPoint(x: maxX, y: minY + radius), CGPoint(x: maxX, y: minY + arm)),
+                center: CGPoint(x: maxX - radius, y: minY + radius),
+                startAngle: 270, endAngle: 360
+            )
+            // 右上角
+            let topRight = corner(
+                (CGPoint(x: maxX, y: maxY - arm), CGPoint(x: maxX, y: maxY - radius),
+                 CGPoint(x: maxX - radius, y: maxY), CGPoint(x: maxX - arm, y: maxY)),
+                center: CGPoint(x: maxX - radius, y: maxY - radius),
+                startAngle: 0, endAngle: 90
+            )
+            // 左上角
+            let topLeft = corner(
+                (CGPoint(x: minX + arm, y: maxY), CGPoint(x: minX + radius, y: maxY),
+                 CGPoint(x: minX, y: maxY - radius), CGPoint(x: minX, y: maxY - arm)),
+                center: CGPoint(x: minX + radius, y: maxY - radius),
+                startAngle: 90, endAngle: 180
+            )
+            return [bottomLeft, bottomRight, topRight, topLeft]
         }
     }
 }
