@@ -71,6 +71,38 @@ enum RecordingGeometry {
         return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
+    // MARK: - 录后预览 / 点击光圈（纯计算，可单测）
+
+    /// 文件大小文案：B / KB / MB / GB
+    static func formatByteCount(_ bytes: Int64) -> String {
+        let value = max(0, bytes)
+        if value < 1024 { return "\(value) B" }
+        let kb = Double(value) / 1024
+        if kb < 1024 { return String(format: "%.0f KB", kb) }
+        let mb = kb / 1024
+        if mb < 1024 { return String(format: "%.1f MB", mb) }
+        return String(format: "%.2f GB", mb / 1024)
+    }
+
+    /// 录后预览窗口上的元信息行：「00:12 · 600 × 300 · 1.5 MB」
+    static func previewSummary(duration: TimeInterval, pixelSize: RecordingPixelSize, fileSize: Int64) -> String {
+        "\(formatElapsed(duration)) · \(pixelSize.width) × \(pixelSize.height) · \(formatByteCount(fileSize))"
+    }
+
+    /// 点击光圈的半径（age 秒内从 startRadius 线性扩散到 endRadius，超出时长后停在 endRadius）
+    static func rippleRadius(age: TimeInterval, duration: TimeInterval,
+                             startRadius: CGFloat, endRadius: CGFloat) -> CGFloat {
+        guard duration > 0 else { return endRadius }
+        let progress = min(max(age / duration, 0), 1)
+        return startRadius + (endRadius - startRadius) * CGFloat(progress)
+    }
+
+    /// 点击光圈的不透明度（1 → 0 线性淡出）
+    static func rippleAlpha(age: TimeInterval, duration: TimeInterval) -> CGFloat {
+        guard duration > 0 else { return 0 }
+        return CGFloat(min(max(1 - age / duration, 0), 1))
+    }
+
     /// 默认输出文件名：`tShot yyyy-MM-dd HH.mm.ss.mp4`（与截图的命名规则一致）
     static func defaultOutputFileName(date: Date = Date(), timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()

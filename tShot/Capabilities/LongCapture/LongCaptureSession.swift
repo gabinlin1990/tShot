@@ -3,6 +3,14 @@ import Foundation
 /// 长截图会话状态机（纯 Swift，可单测）：
 /// 把一帧一帧的选区画面变成「自动识别滚动方向 + 累进拼接 + 失败计数」。
 /// 不负责抓帧、滚动和界面——那些在 LongCaptureController 里。
+///
+/// 两条刻意不做的取舍（宁可不拼，也不能重影 / 吞内容）：
+/// 1. **不做「链式补偿」**：某一帧没拼上时，虽然它后面的帧可能和它对得上，但那一帧相对画布的位置是未知的，
+///    链上去就是猜位移 —— 猜小了重影、猜大了丢内容。所以失败只留缺口（真实缺口只能靠更密的抓帧避免，
+///    见 CapturePacer），画布不动，等下一帧直接和画布对齐。
+/// 2. **固定元素（吸顶栏 / 底部工具栏）不裁掉，只是不让它参与配准**：检测到的条带高度交给
+///    ScrollStitch（`StitchConfig.fixedBandLines`），探针与整段比对都跳过它；位移一旦大到会把这条带
+///    又拼一遍（重叠区整个落在固定条带里）就判失败，绝不把它重复拼进长图。
 struct LongCaptureSession {
     enum FrameResult: Equatable {
         /// 第一帧：画布建立
@@ -24,10 +32,21 @@ struct LongCaptureSession {
     private(set) var consecutiveFailures = 0
     /// 是否已经到最大长度上限
     private(set) var isAtLimit = false
+    /// 检测出来的固定元素条带（吸顶栏 / 底部工具栏）高度，0 = 没有
+    private(set) var fixedBandLines = 0
 
     let config: StitchConfig
     /// 还没锁定方向时，逐个尝试的方向（默认先竖后横：下、上、右、左）
     let candidateDirections: [ScrollDirection]
+
+    /// 最近几帧（检测固定元素条带用：只在「同一位置好几帧都一样、而下面内容在变」时才算固定元素）
+    private var recentFrames: [PixelBuffer] = []
+    /// 最近一次检测到的首侧（down / right）固定条带高度：没在滚的帧看不出固定元素，保留上次结果
+    private var leadingBand = 0
+    /// 最近一次检测到的尾侧（up / left）固定条带高度
+    private var trailingBand = 0
+    /// 检测固定元素时最多回看几帧
+    private static let detectionWindow = 4
 
     init(config: StitchConfig = .default,
          candidateDirections: [ScrollDirection] = [.down, .up, .right, .left]) {
@@ -39,6 +58,7 @@ struct LongCaptureSession {
     @discardableResult
     mutating func add(_ frame: PixelBuffer) -> FrameResult {
         guard frame.width > 0, frame.height > 0 else { return .failed(.sizeMismatch) }
+        remember(frame)
 
         guard let current = canvas else {
             canvas = frame
@@ -47,8 +67,9 @@ struct LongCaptureSession {
 
         // 方向已锁定：只按这个方向拼
         if let locked = direction {
+            let stitched = config.withFixedBand(band(for: locked))
             let (outcome, newCanvas) = ScrollStitch.append(
-                frame: frame, to: current, direction: locked, config: config
+                frame: frame, to: current, direction: locked, config: stitched
             )
             return absorb(outcome, newCanvas: newCanvas, direction: locked)
         }
@@ -57,11 +78,12 @@ struct LongCaptureSession {
         var firstFailure: StitchFailure?
         var sawStill = false
         for candidate in candidateDirections {
-            switch ScrollStitch.align(frame: frame, canvas: current, direction: candidate, config: config) {
+            let stitched = config.withFixedBand(band(for: candidate))
+            switch ScrollStitch.align(frame: frame, canvas: current, direction: candidate, config: stitched) {
             case .success(let alignment) where alignment.newLines > 0:
                 direction = candidate
                 let (outcome, newCanvas) = ScrollStitch.append(
-                    frame: frame, to: current, direction: candidate, config: config
+                    frame: frame, to: current, direction: candidate, config: stitched
                 )
                 return absorb(outcome, newCanvas: newCanvas, direction: candidate)
             case .success:
@@ -73,6 +95,38 @@ struct LongCaptureSession {
         if sawStill { return .ignored }
         consecutiveFailures += 1
         return .failed(firstFailure ?? .lowConfidence(bestCost: .infinity))
+    }
+
+    // MARK: - 固定元素（吸顶栏 / 底部工具栏）
+
+    /// 把这一帧记进检测窗口（只留最近几帧，尺寸不一致的帧直接丢掉）
+    private mutating func remember(_ frame: PixelBuffer) {
+        if let last = recentFrames.last, last.width != frame.width || last.height != frame.height {
+            recentFrames.removeAll()
+        }
+        recentFrames.append(frame)
+        if recentFrames.count > Self.detectionWindow {
+            recentFrames.removeFirst(recentFrames.count - Self.detectionWindow)
+        }
+    }
+
+    /// 某个方向下的固定条带高度：从最近几帧里检测，检测到就记住（没在滚的时候检测不出来，沿用上次结果）
+    private mutating func band(for direction: ScrollDirection) -> Int {
+        let horizontal = direction.isHorizontal
+        let isLeading = (direction == .down || direction == .right)
+        let stored = isLeading ? leadingBand : trailingBand
+        guard recentFrames.count >= 2 else { return stored }
+        let frameLines = horizontal ? recentFrames[0].width : recentFrames[0].height
+        // 固定条带超过半屏就没有可比对的内容了，截一半
+        let maxLines = frameLines / 2
+        guard maxLines > 0 else { return stored }
+        let detected = isLeading
+            ? FixedBandDetector.leadingBand(frames: recentFrames, horizontal: horizontal, maxLines: maxLines)
+            : FixedBandDetector.trailingBand(frames: recentFrames, horizontal: horizontal, maxLines: maxLines)
+        guard detected > 0 else { return stored }
+        if isLeading { leadingBand = detected } else { trailingBand = detected }
+        fixedBandLines = max(leadingBand, trailingBand)
+        return detected
     }
 
     private mutating func absorb(_ outcome: StitchOutcome, newCanvas: PixelBuffer,

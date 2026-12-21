@@ -31,10 +31,10 @@ func runLongCapturePreviewLayoutTests() -> Int {
     let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
     let selection = CGRect(x: 400, y: 200, width: 500, height: 300)
     let left = LongCapturePreviewLayout.panelFrame(selectionScreen: selection, screen: screen)
-    plExpectClose(left.width, 240, "面板宽 240")
+    plExpectClose(left.width, 264, "面板宽 264（放得下四个按钮）")
     plExpectClose(left.height, 392, "面板高 392")
     plExpectClose(left.maxX, 400 - 12, "面板右边距选区 12（放左侧）")
-    plExpectClose(left.minX, 148, "面板左边 x = 400 - 12 - 240")
+    plExpectClose(left.minX, 124, "面板左边 x = 400 - 12 - 264")
     plExpectClose(left.midY, selection.midY, "垂直居中对齐选区")
 
     // ============================================================
@@ -106,7 +106,7 @@ func runLongCapturePreviewLayoutTests() -> Int {
     plExpectEqual(LongCapturePreviewLayout.previewDrawRect(canvasSize: CGSize(width: 0, height: 100), viewport: viewport), .zero, "宽 0 → 零矩形")
 
     // ============================================================
-    // MARK: - 面板内部区域（240 × 392）
+    // MARK: - 面板内部区域（264 × 392）
     // ============================================================
 
     let panelBounds = CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize)
@@ -114,7 +114,8 @@ func runLongCapturePreviewLayoutTests() -> Int {
 
     for (name, rect) in [("标题", rects.title), ("方向", rects.direction), ("预览", rects.preview),
                          ("状态", rects.status), ("警告", rects.warning),
-                         ("完成", rects.finishButton), ("保存", rects.saveButton), ("取消", rects.cancelButton)] {
+                         ("完成", rects.finishButton), ("贴图", rects.pinButton),
+                         ("保存", rects.saveButton), ("取消", rects.cancelButton)] {
         plExpect(panelBounds.contains(rect), "\(name) 区域在面板内")
         plExpect(rect.width > 0 && rect.height > 0, "\(name) 区域尺寸有效")
     }
@@ -126,16 +127,21 @@ func runLongCapturePreviewLayoutTests() -> Int {
     plExpect(rects.warning.minY > rects.status.maxY, "警告在状态上面")
     plExpect(rects.status.minY > rects.finishButton.maxY, "状态在按钮上面")
 
-    // 按钮同一行、从左到右：完成 → 保存 → 取消，间距 6
-    plExpectEqual(rects.finishButton.midY, rects.cancelButton.midY, "三个按钮同一行")
-    plExpectClose(rects.saveButton.minX, rects.finishButton.maxX + 6, "保存紧挨完成（间隔 6）")
+    // 按钮同一行、从左到右：完成 → 贴图 → 保存 → 取消，间距 6
+    plExpectEqual(rects.finishButton.midY, rects.cancelButton.midY, "四个按钮同一行")
+    plExpectEqual(rects.pinButton.midY, rects.finishButton.midY, "贴图按钮和完成同高")
+    plExpectClose(rects.pinButton.minX, rects.finishButton.maxX + 6, "贴图紧挨完成（间隔 6）")
+    plExpectClose(rects.saveButton.minX, rects.pinButton.maxX + 6, "保存紧挨贴图（间隔 6）")
     plExpectClose(rects.cancelButton.minX, rects.saveButton.maxX + 6, "取消紧挨保存（间隔 6）")
+    plExpectClose(rects.pinButton.width, 48, "贴图按钮宽 48")
+    plExpectClose(rects.saveButton.width, 60, "保存按钮宽 60")
+    plExpectClose(rects.cancelButton.width, 52, "取消按钮宽 52")
     plExpectClose(rects.cancelButton.maxX, panelBounds.maxX - 12, "取消贴右内边距 12")
     plExpectClose(rects.finishButton.minX, 12, "完成贴左内边距 12")
     plExpect(rects.finishButton.width >= 60, "完成按钮够宽（至少 60）")
 
     // 预览视口占主要高度
-    plExpectClose(rects.preview.width, 216, "预览视口宽 = 面板宽 - 2×12")
+    plExpectClose(rects.preview.width, 240, "预览视口宽 = 面板宽 - 2×12")
     plExpectClose(rects.preview.height, 240, "预览视口高 240")
 
     // ============================================================

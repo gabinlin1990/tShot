@@ -77,3 +77,84 @@ enum ScreenCapturer {
         return cropped
     }
 }
+
+/// 连续抓「同一块选区」的抓帧源（长截图用）。
+/// 比每帧都调 `ScreenCapturer.captureFullScreen` 快得多，因为它：
+/// 1. 把 SCContentFilter（要用 SCShareableContent 枚举系统里所有窗口，很贵）缓存起来，不再每帧重建；
+/// 2. 用 `sourceRect` 只抓选区那一块（像素量按选区面积算，不是整屏），省掉整屏像素拷贝；
+/// 3. 万一系统忽略了 sourceRect（拿回来的是整屏），按尺寸兜底再裁一次，保证交给拼接的一定是选区画面。
+///
+/// 自家 App 的窗口照旧排除，贴图窗口（`includingOwnWindowNumbers`）照常入画 —— 与整屏抓帧口径一致。
+final class ScreenRegionCapturer {
+    private struct Prepared {
+        let filter: SCContentFilter
+        let configuration: SCStreamConfiguration
+        let pixelSize: CGSize
+    }
+
+    private let screen: NSScreen
+    private let selection: CGRect
+    private let includingOwnWindowNumbers: Set<CGWindowID>
+    private var prepared: Prepared?
+
+    init(screen: NSScreen, selection: CGRect, includingOwnWindowNumbers: Set<CGWindowID> = []) {
+        self.screen = screen
+        self.selection = selection
+        self.includingOwnWindowNumbers = includingOwnWindowNumbers
+    }
+
+    /// 抓一帧选区画面（像素尺寸 = 选区点数 × backingScaleFactor）
+    func capture() async throws -> CGImage {
+        let ready = try await preparation()
+        do {
+            let image = try await SCScreenshotManager.captureImage(contentFilter: ready.filter,
+                                                                  configuration: ready.configuration)
+            if CGFloat(image.width) == ready.pixelSize.width, CGFloat(image.height) == ready.pixelSize.height {
+                return image
+            }
+            // sourceRect 没生效（拿回来的是整屏）：按选区裁一次兜底
+            return try ScreenCapturer.crop(image, screen: screen, globalRect: selection)
+        } catch {
+            // 屏幕配置变了 / 流被系统收回：丢掉缓存下次重建，并把错误交给上层显示
+            prepared = nil
+            throw CaptureError.captureFailed(error.localizedDescription)
+        }
+    }
+
+    private func preparation() async throws -> Prepared {
+        if let prepared { return prepared }
+        guard let displayID = screen.displayID else { throw CaptureError.displayNotFound }
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
+            throw CaptureError.captureFailed(error.localizedDescription)
+        }
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+            throw CaptureError.displayNotFound
+        }
+
+        // 自家 App 的窗口从画面里排除（状态栏图标、悬浮面板等）；贴图窗口例外，照常入画
+        let myBundleID = Bundle.main.bundleIdentifier
+        let ownWindows = content.windows.filter { window in
+            guard let myBundleID, let app = window.owningApplication else { return false }
+            return app.bundleIdentifier == myBundleID && !includingOwnWindowNumbers.contains(window.windowID)
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+
+        let region = RecordingRegion(displayID: displayID, selection: selection,
+                                     screenFrame: screen.frame, scale: screen.backingScaleFactor)
+        let pixelSize = RecordingGeometry.pixelSize(for: region)
+        let configuration = SCStreamConfiguration()
+        configuration.sourceRect = RecordingGeometry.sourceRect(for: region)
+        configuration.width = pixelSize.width
+        configuration.height = pixelSize.height
+        configuration.captureResolution = .best   // Retina 不降采样
+        configuration.showsCursor = false         // 不拍鼠标（跟着光标移动会出现大块无效变化）
+
+        let ready = Prepared(filter: filter, configuration: configuration,
+                             pixelSize: CGSize(width: pixelSize.width, height: pixelSize.height))
+        prepared = ready
+        return ready
+    }
+}

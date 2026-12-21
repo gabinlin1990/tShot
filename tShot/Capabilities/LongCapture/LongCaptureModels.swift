@@ -17,7 +17,8 @@ enum ScrollDirection: Equatable, Sendable {
 struct StitchConfig: Equatable, Sendable {
     /// 采样步长（像素）：比较时沿「线」方向每隔几个像素取一个点，加快速度
     var sampleStep: Int = 4
-    /// 粗筛用的行带高度（像素）：先用新帧重叠侧的一小段去画布上滑窗找位置
+    /// 粗筛用的行带高度（像素）：先用新帧重叠区里的一小段去画布上滑窗找位置
+    /// （取「紧挨新内容」的那一段，避开吸顶栏之类的固定元素，见 ScrollStitch.align）
     var probeLines: Int = 24
     /// 平均色差上限（0-255）：重叠区逐通道平均绝对差不超过它才算匹配
     var maxMeanDiff: Double = 8
@@ -25,8 +26,19 @@ struct StitchConfig: Equatable, Sendable {
     var minOverlap: Int = 16
     /// 长图最大长度（像素，沿滚动方向）：超过后不再拼，返回 limitReached
     var maxLength: Int = 30000
+    /// 固定元素条带高度（行/列，像素）：检测出来的吸顶栏 / 底部工具栏。
+    /// 探针会避开这条带；位移大到会把这条带又拼一遍时直接判失败（宁可不拼，也不能出现重影 / 吞内容）。
+    /// 0 = 没检测到固定元素（默认，行为与检测前完全一致）
+    var fixedBandLines: Int = 0
 
     static let `default` = StitchConfig()
+
+    /// 换掉固定元素条带高度（其余参数不变）
+    func withFixedBand(_ lines: Int) -> StitchConfig {
+        var copy = self
+        copy.fixedBandLines = max(0, lines)
+        return copy
+    }
 }
 
 /// 配准结果（成功时）

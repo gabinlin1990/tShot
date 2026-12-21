@@ -50,6 +50,8 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
         if options.capturesSystemAudio {
             config.sampleRate = 48_000
             config.channelCount = 2
+            // 只录「别的 App 放出来的声音」：tShot 自己（提示音等）的声音不进视频，避免回授
+            config.excludesCurrentProcessAudio = true
         }
         config.queueDepth = 5
 

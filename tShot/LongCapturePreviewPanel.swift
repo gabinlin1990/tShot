@@ -41,6 +41,8 @@ final class LongCapturePreviewView: NSView {
     }
 
     var onFinish: (() -> Void)?
+    /// 贴图：把当前长图贴到屏幕上（贴图窗口由 PinManager 持有）
+    var onPin: (() -> Void)?
     var onSave: (() -> Void)?
     var onCancel: (() -> Void)?
 
@@ -113,6 +115,7 @@ final class LongCapturePreviewView: NSView {
 
         // 按钮
         drawButton(rects.finishButton, title: L10n.t("完成", "Done"), primary: true, enabled: state.canFinish)
+        drawButton(rects.pinButton, title: L10n.t("贴图", "Pin"), primary: false, enabled: state.canFinish)
         drawButton(rects.saveButton, title: L10n.t("保存…", "Save…"), primary: false, enabled: state.canFinish)
         drawButton(rects.cancelButton, title: L10n.t("取消", "Cancel"), primary: false, enabled: true)
     }
@@ -124,6 +127,8 @@ final class LongCapturePreviewView: NSView {
         let rects = LongCapturePreviewLayout.rects(in: bounds)
         if rects.finishButton.contains(point) {
             if state.canFinish { onFinish?() }
+        } else if rects.pinButton.contains(point) {
+            if state.canFinish { onPin?() }
         } else if rects.saveButton.contains(point) {
             if state.canFinish { onSave?() }
         } else if rects.cancelButton.contains(point) {
