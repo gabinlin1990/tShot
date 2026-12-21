@@ -15,7 +15,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
-        let captureItem = NSMenuItem(title: "截图", action: #selector(startCapture), keyEquivalent: "s")
+        let captureItem = NSMenuItem(title: "截图", action: #selector(menuCapture), keyEquivalent: "s")
         captureItem.target = self
         menu.addItem(captureItem)
         menu.addItem(.separator())
@@ -29,14 +29,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeyCenter.register()
     }
 
+    /// 状态栏菜单点「截图」：等这一轮 runloop 把菜单/提示气泡完全收掉后再开始，
+    /// 否则紧接着的 activate 会让 AppKit 对系统玻璃窗口（_NSGlassEffectWindow）调 makeKeyWindow 刷警告
+    @objc private func menuCapture() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startCapture()
+        }
+    }
+
     @objc private func startCapture() {
         maskWindows.removeAll { !$0.isVisible }
         guard maskWindows.isEmpty else { return }
 
         // 把 App 真正顶到前台，遮罩窗口才能成为 key window 接到 ESC / 回车。
         // 注意：macOS 14 新的 NSApp.activate() 在热键唤起这种后台时机不生效（实测 isActive 仍 false），
-        // 只有 activate(ignoringOtherApps:) 能把 App 激活（有 deprecation 警告，但实测有效）
-        NSApp.activate(ignoringOtherApps: true)
+        // 只有 activate(ignoringOtherApps:) 能把 App 激活（有 deprecation 警告，但实测有效）。
+        // 已经在最前时不要重复激活，否则可能对系统玻璃窗口（_NSGlassEffectWindow）调 makeKeyWindow 刷警告。
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
 
         guard ScreenPermission.isGranted else {
             ScreenPermission.request()
