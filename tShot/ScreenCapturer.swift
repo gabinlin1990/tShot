@@ -22,23 +22,9 @@ enum CaptureError: LocalizedError {
 }
 
 enum ScreenCapturer {
-    /// 按选区截图：先抓整块屏，再按 globalRect 裁出选区（返回像素尺寸的图）
-    static func capture(screen: NSScreen, globalRect: CGRect) async throws -> CGImage {
-        let full = try await captureScreen(screen)
-
-        let crop = try pixelRect(
-            for: globalRect,
-            screen: screen,
-            imageSize: CGSize(width: full.width, height: full.height)
-        )
-        guard let cropped = full.cropping(to: crop) else {
-            throw CaptureError.cropFailed
-        }
-        return cropped
-    }
-
-    /// 抓取整块屏幕
-    private static func captureScreen(_ screen: NSScreen) async throws -> CGImage {
+    /// 抓取整块屏幕（冻结画面）。
+    /// 遮罩显示前先调这个；之后遮罩窗口里画的就是这张不透明图片，底下没有任何真实窗口。
+    static func captureFullScreen(_ screen: NSScreen) async throws -> CGImage {
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -51,7 +37,7 @@ enum ScreenCapturer {
             throw CaptureError.displayNotFound
         }
 
-        // 把自家 App 的窗口从画面里排除（遮罩刚关、状态栏图标等）
+        // 把自家 App 的窗口从画面里排除（状态栏图标等）
         let myBundleID = Bundle.main.bundleIdentifier
         let ownWindows = content.windows.filter { window in
             guard let myBundleID, let app = window.owningApplication else { return false }
@@ -71,6 +57,19 @@ enum ScreenCapturer {
         } catch {
             throw CaptureError.captureFailed(error.localizedDescription)
         }
+    }
+
+    /// 把整屏截图按选区（全局屏幕坐标）裁出来，返回像素尺寸的图
+    static func crop(_ image: CGImage, screen: NSScreen, globalRect: CGRect) throws -> CGImage {
+        let crop = try pixelRect(
+            for: globalRect,
+            screen: screen,
+            imageSize: CGSize(width: image.width, height: image.height)
+        )
+        guard let cropped = image.cropping(to: crop) else {
+            throw CaptureError.cropFailed
+        }
+        return cropped
     }
 
     /// Cocoa 屏幕坐标（左下原点）→ 整屏图片里的像素矩形（左上原点，CGImage.cropping 用）

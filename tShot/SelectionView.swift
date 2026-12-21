@@ -1,5 +1,8 @@
 import Cocoa
 
+/// 铺满单块屏幕的选区视图。
+/// 它画的是一张"冻结的屏幕截图"（不是透明挖洞）：整屏都是我们自己的不透明内容，
+/// 所以鼠标/键盘事件永远只落在本视图上，碰不到下面的任何真实窗口。
 class SelectionView: NSView {
     static let minSide: CGFloat = 4
 
@@ -14,6 +17,8 @@ class SelectionView: NSView {
         case bottomLeft, bottom, bottomRight, right, topRight, top, topLeft, left
     }
 
+    private let screenshotImage: NSImage
+
     private var mode: DragMode = .none
 
     private var anchor: CGPoint = .zero            // 创建选区时的起点
@@ -26,6 +31,15 @@ class SelectionView: NSView {
     /// ESC / 右键取消
     var onCancel: (() -> Void)?
 
+    init(frame frameRect: NSRect, screenshot: CGImage) {
+        screenshotImage = NSImage(cgImage: screenshot, size: frameRect.size)
+        super.init(frame: frameRect)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
     override var acceptsFirstResponder: Bool { true }
 
     /// App 还没激活时，第一下点击也直接交给这个视图当拖动起点（不用先点一下"进入"遮罩）
@@ -34,7 +48,10 @@ class SelectionView: NSView {
     // MARK: - 绘制
 
     override func draw(_ dirtyRect: NSRect) {
-        // 1. 整屏半透明黑，但把选区"挖空"
+        // 1. 先铺满冻结的屏幕截图（原始亮度）
+        screenshotImage.draw(in: bounds)
+
+        // 2. 除选区外蒙一层半透明黑（偶奇规则：大矩形 + 选区 → 选区保持原亮度）
         let dim = NSColor(white: 0, alpha: 0.45)
         let mask = NSBezierPath(rect: bounds)
         if !selection.isNull {
@@ -47,16 +64,16 @@ class SelectionView: NSView {
         // 还没拖出选区就只画暗色
         guard !selection.isNull, !selection.isEmpty else { return }
 
-        // 2. 选区边框
+        // 3. 选区边框
         let border = NSBezierPath(rect: selection)
         border.lineWidth = 1
         NSColor.white.setStroke()
         border.stroke()
 
-        // 3. 八个小手柄（四角 + 四边中点），提示可以拉伸
+        // 4. 八个小手柄（四角 + 四边中点），提示可以拉伸
         drawHandles()
 
-        // 4. 选区尺寸（像素）
+        // 5. 选区尺寸（像素）
         let scale = window?.backingScaleFactor ?? 2
         let text = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
         let attributes: [NSAttributedString.Key: Any] = [
