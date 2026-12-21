@@ -12,6 +12,7 @@ echo "==> 编译测试 (swiftc)"
 swiftc -O \
   tShot/SelectionGeometry.swift \
   tShot/CaptureGeometry.swift \
+  tShot/AnnotationGeometry.swift \
   Tests/GeometryTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/geometry-tests"

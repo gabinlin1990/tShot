@@ -85,17 +85,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             view.onCancel = { [weak self] in
                 self?.closeMaskWindows()
             }
-            view.onConfirm = { [weak self, weak window, weak view] viewRect in
+            view.onConfirm = { [weak self, weak window, weak view] viewRect, annotations in
                 guard let self, let window, let view else { return }
                 // 视图坐标 → 窗口坐标 → 屏幕（全局）坐标
                 let windowRect = view.convert(viewRect, to: nil)
                 let screenRect = window.convertToScreen(windowRect)
                 self.closeMaskWindows()
                 do {
-                    // 直接从冻结的整屏图里裁选区（不用再抓屏）
-                    let image = try ScreenCapturer.crop(item.image, screen: item.screen, globalRect: screenRect)
+                    // 1. 直接从冻结的整屏图里裁选区（不用再抓屏）
+                    let cropped = try ScreenCapturer.crop(item.image, screen: item.screen, globalRect: screenRect)
+                    // 2. 把标注方框合成进裁剪图
+                    let image = AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
                     try self.copyToPasteboard(image)
-                    print("已复制到剪贴板: \(image.width)×\(image.height)")
+                    print("已复制到剪贴板: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
                 } catch {
                     self.showError(error)
                 }
