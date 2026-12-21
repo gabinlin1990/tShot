@@ -41,17 +41,16 @@ struct AnnotationSession: Equatable {
 
     // MARK: - 标注选中
 
-    /// 画完一个标注：新标注（下标 index）成为选中项，退出绘制工具
+    /// 画完一个标注：新标注（下标 index）成为选中项。
+    /// 工具保持选中——工具是工具栏自己的状态，不会因为去选区绘图而退出（再点工具按钮才取消）
     mutating func didAddAnnotation(at index: Int) {
-        activeTool = nil
         selectedAnnotationIndex = index
         isPickerOpen = false
     }
 
-    /// 点中某个已有标注：重新选中它（退出绘制工具）；下标不合法则忽略
+    /// 点中某个已有标注：重新选中它（工具状态不变）；下标不合法则忽略
     mutating func selectAnnotation(at index: Int, count: Int) {
         guard index >= 0, index < count else { return }
-        activeTool = nil
         selectedAnnotationIndex = index
     }
 

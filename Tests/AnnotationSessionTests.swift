@@ -41,9 +41,9 @@ func runAnnotationSessionTests() -> Int {
     sExpectEqual(s.activeTool, .arrow, "点箭头 → 箭头工具")
     sExpectEqual(s.showsAttributes, true, "箭头工具 → 属性区显示")
 
-    // 画完新标注（下标 0）：退出工具、焦点留在刚画的标注上、属性区保持
+    // 画完新标注（下标 0）：工具保持选中（不因画图退出）、焦点留在刚画的标注上、属性区保持
     s.didAddAnnotation(at: 0)
-    sExpect(s.activeTool == nil, "画完退出绘制工具")
+    sExpectEqual(s.activeTool, .arrow, "画完工具保持选中（不退出）")
     sExpectEqual(s.selectedAnnotationIndex, 0, "焦点留在刚画的标注上")
     sExpectEqual(s.showsAttributes, true, "选中标注 → 属性区显示")
 
@@ -63,17 +63,17 @@ func runAnnotationSessionTests() -> Int {
     s.selectAnnotation(at: -1, count: 2)
     sExpectEqual(s.selectedAnnotationIndex, 1, "负下标被忽略")
 
-    // 选中标注时点工具：进入绘制、清掉选中、退出选中但属性区仍显示（工具激活）
-    s.clickTool(.arrow)
-    sExpectEqual(s.activeTool, .arrow, "选中标注时点箭头 → 切到绘制")
-    sExpect(s.selectedAnnotationIndex == nil, "进入绘制清掉选中")
-    sExpectEqual(s.showsAttributes, true, "绘制工具激活 → 属性区仍显示")
-
-    // 换工具（不同工具）→ 正常切换；同一工具再点 → 取消
+    // 选中标注时换工具：切换工具并清掉选中；属性区仍显示
     s.clickTool(.rectangle)
-    sExpectEqual(s.activeTool, .rectangle, "换到方框工具")
+    sExpectEqual(s.activeTool, .rectangle, "选中标注时点方框 → 切换工具")
+    sExpect(s.selectedAnnotationIndex == nil, "换工具清掉选中")
+    sExpectEqual(s.showsAttributes, true, "工具激活 → 属性区仍显示")
+
+    // 同一工具再点 → 取消；再点箭头 → 激活
     s.clickTool(.rectangle)
     sExpect(s.activeTool == nil, "再点方框取消")
+    s.clickTool(.arrow)
+    sExpectEqual(s.activeTool, .arrow, "点箭头 → 箭头工具")
 
     // 色盘开关
     s.togglePicker()
@@ -81,10 +81,10 @@ func runAnnotationSessionTests() -> Int {
     s.togglePicker()
     sExpectEqual(s.isPickerOpen, false, "再 toggle → 收起")
 
-    // 点工具（换工具）会收起色盘
+    // 换工具会收起色盘
     s.togglePicker()
-    s.clickTool(.arrow)
-    sExpectEqual(s.activeTool, .arrow, "切到箭头")
+    s.clickTool(.rectangle)
+    sExpectEqual(s.activeTool, .rectangle, "切到方框")
     sExpectEqual(s.isPickerOpen, false, "切工具收起色盘")
 
     // 选预设色/粗细 → 色盘收起
@@ -110,12 +110,13 @@ func runAnnotationSessionTests() -> Int {
     sExpectEqual(noop, false, "色盘没开 → 不消耗")
     sExpectEqual(s.isPickerOpen, false, "色盘没开 → 保持关闭")
 
-    // 画完标注也会收起色盘
-    s.clickTool(.rectangle)
+    // 画完标注也会收起色盘，且工具保持选中
+    s.clickTool(.arrow)
     s.togglePicker()
     s.didAddAnnotation(at: 0)
     sExpectEqual(s.isPickerOpen, false, "画完标注收起色盘")
     sExpectEqual(s.selectedAnnotationIndex, 0, "画完选中新标注")
+    sExpectEqual(s.activeTool, .arrow, "画完工具保持选中")
 
     // setPickerOpen 直接设值
     s.setPickerOpen(true)

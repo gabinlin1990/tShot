@@ -945,7 +945,28 @@ class SelectionView: NSView {
             }
         }
 
-        // ② 标注工具：在选区内按下 → 画新标注
+        // ② 标注编辑：先看选中标注的手柄 → 再看任意标注主体（选中/拖动）
+        //    工具是否激活都能编辑已有标注
+        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+            if let handle = annotationHandle(at: point, for: annotations[index]) {
+                changeStartState = currentHistoryState()
+                mode = .resizingAnnotation(handle)
+                annotationDragBase = annotations[index]
+                return
+            }
+        }
+        for index in annotations.indices.reversed() {
+            if annotationBodyHit(at: point, annotation: annotations[index]) {
+                selectAnnotation(index)
+                changeStartState = currentHistoryState()
+                mode = .movingAnnotation
+                annotationDragBase = annotations[index]
+                annotationDragStart = point
+                return
+            }
+        }
+
+        // ③ 选着工具时：在选区内（空白处）按下 → 按当前工具效果画新标注（换个位置再画一个）
         if let tool = session.activeTool, !selection.isNull, selection.contains(point) {
             lastStyleTool = tool
             mode = .drawingAnnotation
@@ -962,32 +983,16 @@ class SelectionView: NSView {
             return
         }
 
-        // ③ 标注编辑：先看选中标注的手柄 → 再看任意标注主体（重新选中）
-        if session.activeTool == nil {
-            if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
-                if let handle = annotationHandle(at: point, for: annotations[index]) {
-                    changeStartState = currentHistoryState()
-                    mode = .resizingAnnotation(handle)
-                    annotationDragBase = annotations[index]
-                    return
-                }
-            }
-            for index in annotations.indices.reversed() {
-                if annotationBodyHit(at: point, annotation: annotations[index]) {
-                    selectAnnotation(index)
-                    changeStartState = currentHistoryState()
-                    mode = .movingAnnotation
-                    annotationDragBase = annotations[index]
-                    annotationDragStart = point
-                    return
-                }
-            }
-        }
-
         // ④ 点到空白：取消选中标注
         session.deselectAnnotation()
 
-        // ⑤ 选区编辑（手柄拉伸 / 内部移动）
+        // ⑤ 已经开始标注（有标注存在）→ 大选区锁定：不允许移动 / 拉伸 / 重新框选
+        if !annotations.isEmpty {
+            needsDisplay = true
+            return
+        }
+
+        // ⑥ 还没开始标注：选区可以移动 / 拉伸 / 重新框
         if !selection.isNull {
             switch SelectionGeometry.hitTest(point, in: selection) {
             case .handle(let handle):
@@ -1009,7 +1014,7 @@ class SelectionView: NSView {
             }
         }
 
-        // ⑥ 空白处（或选区外）按下 → 重新拉一个选区
+        // ⑦ 空白处（或选区外）按下 → 重新拉一个选区
         mode = .creating
         anchor = point
         selection = CGRect(origin: point, size: .zero)
@@ -1238,7 +1243,8 @@ class SelectionView: NSView {
             needsDisplay = true
             return
         }
-        guard !selection.isNull else { return }
+        // 已经开始标注（有标注存在）→ 大选区锁定，方向键也不挪选区
+        guard !selection.isNull, annotations.isEmpty else { return }
         selection = SelectionGeometry.moved(rect: selection,
                                             to: CGPoint(x: selection.minX + dx, y: selection.minY + dy),
                                             grabOffset: .zero, bounds: bounds)
