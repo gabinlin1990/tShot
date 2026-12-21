@@ -92,12 +92,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 let screenRect = window.convertToScreen(windowRect)
                 self.closeMaskWindows()
                 do {
-                    // 1. 直接从冻结的整屏图里裁选区（不用再抓屏）
-                    let cropped = try ScreenCapturer.crop(item.image, screen: item.screen, globalRect: screenRect)
-                    // 2. 把标注方框合成进裁剪图
-                    let image = AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
+                    let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
+                                                           screenRect: screenRect, viewRect: viewRect,
+                                                           annotations: annotations)
                     try self.copyToPasteboard(image)
                     print("已复制到剪贴板: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
+                } catch {
+                    self.showError(error)
+                }
+            }
+            view.onSave = { [weak self, weak window, weak view] viewRect, annotations in
+                guard let self, let window, let view else { return }
+                let windowRect = view.convert(viewRect, to: nil)
+                let screenRect = window.convertToScreen(windowRect)
+                self.closeMaskWindows()
+                do {
+                    let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
+                                                           screenRect: screenRect, viewRect: viewRect,
+                                                           annotations: annotations)
+                    let url = try self.savePNG(image)
+                    print("已保存到: \(url.path)（\(image.width)×\(image.height)，标注 \(annotations.count) 个）")
                 } catch {
                     self.showError(error)
                 }
@@ -118,6 +132,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             window.close()
         }
         maskWindows.removeAll()
+    }
+
+    /// 冻结整屏图 → 裁选区 → 把标注合成进去，得到最终截图
+    private func composeFinalImage(screen: NSScreen, fullImage: CGImage, screenRect: CGRect,
+                                   viewRect: CGRect, annotations: [Annotation]) throws -> CGImage {
+        let cropped = try ScreenCapturer.crop(fullImage, screen: screen, globalRect: screenRect)
+        return AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
+    }
+
+    /// 把截图存到 ~/Desktop/tShot/tShot yyyy-MM-dd HH.mm.ss.png，返回文件地址
+    private func savePNG(_ image: CGImage) throws -> URL {
+        let rep = NSBitmapImageRep(cgImage: image)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            throw SaveError.encodeFailed
+        }
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
+        let directory = desktop.appendingPathComponent("tShot", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+            let url = directory.appendingPathComponent("tShot \(formatter.string(from: Date())).png")
+            try png.write(to: url, options: .atomic)
+            return url
+        } catch {
+            throw SaveError.writeFailed(error.localizedDescription)
+        }
     }
 
     /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）
@@ -159,5 +202,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "截屏失败"
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         alert.runModal()
+    }
+}
+
+enum SaveError: LocalizedError {
+    case encodeFailed
+    case writeFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .encodeFailed:
+            return "无法把截图编码成 PNG。"
+        case .writeFailed(let message):
+            return "保存文件失败：\(message)"
+        }
     }
 }

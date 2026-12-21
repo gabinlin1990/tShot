@@ -155,6 +155,20 @@ enum AnnotationGeometry {
         )
     }
 
+    // MARK: - 方向键平移
+
+    /// 方向键键码 → 平移量（左右上下，单位点；Shift 倍率由调用方乘）。
+    /// 左 123 / 右 124 / 下 125 / 上 126，其它键返回 nil。
+    static func nudgeDelta(keyCode: UInt16) -> CGSize? {
+        switch keyCode {
+        case 123: return CGSize(width: -1, height: 0)
+        case 124: return CGSize(width: 1, height: 0)
+        case 125: return CGSize(width: 0, height: -1)
+        case 126: return CGSize(width: 0, height: 1)
+        default: return nil
+        }
+    }
+
     // MARK: - 取色（HSV ↔ 色盘坐标）
 
     /// 色盘圆盘上的点 →（色相, 饱和度）。角度 = 色相（0 在右，逆时针增大），到圆心距离 = 饱和度；

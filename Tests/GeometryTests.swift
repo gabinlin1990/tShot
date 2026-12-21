@@ -261,6 +261,14 @@ func runGeometryTests() -> Int {
     let hsvWrap = AnnotationGeometry.rgbFromHSV(h: 1.0, s: 1, v: 1)   // 1.0 等同 0（绕一圈）
     expectClose(hsvWrap.r, 1); expectClose(hsvWrap.g, 0); expectClose(hsvWrap.b, 0)
 
+    // 方向键 → 平移量（点）；Shift 倍率由调用方乘
+    expectEqual(AnnotationGeometry.nudgeDelta(keyCode: 123), CGSize(width: -1, height: 0), "← 左")
+    expectEqual(AnnotationGeometry.nudgeDelta(keyCode: 124), CGSize(width: 1, height: 0), "→ 右")
+    expectEqual(AnnotationGeometry.nudgeDelta(keyCode: 125), CGSize(width: 0, height: -1), "↓ 下")
+    expectEqual(AnnotationGeometry.nudgeDelta(keyCode: 126), CGSize(width: 0, height: 1), "↑ 上")
+    expect(AnnotationGeometry.nudgeDelta(keyCode: 36) == nil, "回车不是方向键")
+    expect(AnnotationGeometry.nudgeDelta(keyCode: 53) == nil, "ESC 不是方向键")
+
     // 色盘圆盘坐标 → (色相, 饱和度)
     let wheelCenter = CGPoint(x: 460, y: 358)
     let wheelRadius: CGFloat = 50

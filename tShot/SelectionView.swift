@@ -22,6 +22,8 @@ class SelectionView: NSView {
         case tool(AnnotationTool)       // 「方框」「箭头」开关
         case color(Int)                 // 预设颜色圆点
         case customColor                // 打开/关闭色盘
+        case save                       // 保存 PNG 到本地
+        case confirm                    // ✓ 确认（同回车）
     }
 
     private struct ToolbarLayout {
@@ -31,6 +33,8 @@ class SelectionView: NSView {
         let customColorRect: CGRect?
         let sliderTrackRect: CGRect?    // 粗细滑块轨道
         let sliderValueRect: CGRect?    // 滑块右侧数值文字
+        let saveRect: CGRect            // 第一行右侧：保存
+        let confirmRect: CGRect         // 第一行最右：✓ 确认
     }
 
     private struct PickerLayout {
@@ -63,6 +67,10 @@ class SelectionView: NSView {
     private let sliderTrackWidth: CGFloat = 110
     private let sliderTrackHeight: CGFloat = 4
     private let sliderValueWidth: CGFloat = 34
+    private let saveButtonWidth: CGFloat = 40
+    private let confirmButtonWidth: CGFloat = 30
+    private let rightButtonsGap: CGFloat = 4
+    private let rightBlockLeftGap: CGFloat = 16
     private let pickerFullSize = CGSize(width: 144, height: 120)
 
     /// 粗细（线宽）范围，点
@@ -101,6 +109,8 @@ class SelectionView: NSView {
 
     /// 回车确认：把选区（视图坐标）和标注交出去
     var onConfirm: ((CGRect, [Annotation]) -> Void)?
+    /// 点「保存」：把选区（视图坐标）和标注交出去（AppDelegate 存 PNG）
+    var onSave: ((CGRect, [Annotation]) -> Void)?
     /// ESC / 右键取消
     var onCancel: (() -> Void)?
 
@@ -267,9 +277,11 @@ class SelectionView: NSView {
 
         let toolsWidth = CGFloat(annotationTools.count) * toolWidth
             + CGFloat(annotationTools.count - 1) * toolSpacing
+        let rightWidth = saveButtonWidth + rightButtonsGap + confirmButtonWidth
+        let toolsRowWidth = toolsWidth + rightBlockLeftGap + rightWidth
         let colorsWidth = CGFloat(annotationColors.count) * (colorDotSize + colorDotSpacing) - colorDotSpacing
         let attrsWidth = colorsWidth + 6 + colorDotSize + 10 + sliderTrackWidth + 6 + sliderValueWidth
-        let contentWidth = showAttrs ? max(toolsWidth, attrsWidth) : toolsWidth
+        let contentWidth = showAttrs ? max(attrsWidth, toolsRowWidth) : toolsRowWidth
         let totalWidth = toolbarPadding + contentWidth + toolbarPadding
 
         let rowHeight = toolbarRowHeight
@@ -297,6 +309,12 @@ class SelectionView: NSView {
             toolRects.append(CGRect(x: cursorX, y: topMidY - rowHeight / 2, width: toolWidth, height: rowHeight))
             cursorX += toolWidth + toolSpacing
         }
+
+        // 第一行右侧：✓ 确认在最右，保存是它左边（从右数第二个）
+        let confirmRect = CGRect(x: frame.maxX - toolbarPadding - confirmButtonWidth,
+                                 y: topMidY - rowHeight / 2, width: confirmButtonWidth, height: rowHeight)
+        let saveRect = CGRect(x: confirmRect.minX - rightButtonsGap - saveButtonWidth,
+                              y: topMidY - rowHeight / 2, width: saveButtonWidth, height: rowHeight)
 
         // 第二行（下）：属性区 —— 颜色圆点 / 色盘按钮 / 粗细滑块（只在点工具或选中标注时出现）
         var colorRects: [CGRect] = []
@@ -329,11 +347,15 @@ class SelectionView: NSView {
             colorRects: colorRects,
             customColorRect: customColorRect,
             sliderTrackRect: sliderTrackRect,
-            sliderValueRect: sliderValueRect
+            sliderValueRect: sliderValueRect,
+            saveRect: saveRect,
+            confirmRect: confirmRect
         )
     }
 
     private func toolbarItem(at point: CGPoint, layout: ToolbarLayout) -> ToolbarItem? {
+        if layout.confirmRect.contains(point) { return .confirm }
+        if layout.saveRect.contains(point) { return .save }
         for (index, rect) in layout.toolRects.enumerated() where rect.contains(point) {
             return .tool(annotationTools[index])
         }
@@ -367,6 +389,25 @@ class SelectionView: NSView {
             toolBackground.fill()
             drawCenteredText(annotationToolNames[index], in: rect, color: isActive ? .black : .white)
         }
+
+        // 右侧：保存（从右数第二）/ ✓ 确认（最右，点完等同回车）
+        let saveBackground = NSBezierPath(roundedRect: layout.saveRect, xRadius: 5, yRadius: 5)
+        NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+        saveBackground.fill()
+        drawCenteredText("保存", in: layout.saveRect, color: .white)
+
+        let confirmBackground = NSBezierPath(roundedRect: layout.confirmRect, xRadius: 5, yRadius: 5)
+        NSColor.white.setFill()
+        confirmBackground.fill()
+        let check = NSBezierPath()
+        check.move(to: CGPoint(x: layout.confirmRect.minX + 9, y: layout.confirmRect.midY + 1))
+        check.line(to: CGPoint(x: layout.confirmRect.minX + 14, y: layout.confirmRect.midY - 4))
+        check.line(to: CGPoint(x: layout.confirmRect.maxX - 8, y: layout.confirmRect.midY + 5))
+        check.lineWidth = 2.2
+        check.lineCapStyle = .round
+        check.lineJoinStyle = .round
+        NSColor.black.setStroke()
+        check.stroke()
 
         // 当前正在用的属性（选中标注的类型 / 当前工具，各用各的）
         guard let style = currentStyle() else { return }
@@ -707,6 +748,10 @@ class SelectionView: NSView {
             } else {
                 openPicker()
             }
+        case .save:
+            save()
+        case .confirm:
+            confirm()
         }
         needsDisplay = true
     }
@@ -984,6 +1029,12 @@ class SelectionView: NSView {
     // MARK: - 键盘
 
     override func keyDown(with event: NSEvent) {
+        // 方向键：平移当前焦点（选中标注优先；否则移动选区）；按住 Shift 一次 10 点
+        if let delta = AnnotationGeometry.nudgeDelta(keyCode: event.keyCode) {
+            let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+            nudgeFocused(dx: delta.width * step, dy: delta.height * step)
+            return
+        }
         switch event.keyCode {
         case 53:          // ESC
             onCancel?()
@@ -994,9 +1045,40 @@ class SelectionView: NSView {
         }
     }
 
+    /// 方向键平移：选中标注 → 移动标注；否则 → 移动选区（分别夹在选区 / 屏幕内）
+    private func nudgeFocused(dx: CGFloat, dy: CGFloat) {
+        if let index = session.selectedAnnotationIndex, annotations.indices.contains(index) {
+            switch annotations[index].shape {
+            case .rectangle(let rect):
+                let moved = SelectionGeometry.moved(rect: rect,
+                                                    to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                    grabOffset: .zero, bounds: selection)
+                annotations[index].shape = .rectangle(moved)
+            case .arrow(let tail, let tip):
+                let moved = AnnotationGeometry.movedArrow(tail: tail, tip: tip,
+                                                          delta: CGSize(width: dx, height: dy),
+                                                          within: selection)
+                annotations[index].shape = .arrow(from: moved.tail, to: moved.tip)
+            }
+            needsDisplay = true
+            return
+        }
+        guard !selection.isNull else { return }
+        selection = SelectionGeometry.moved(rect: selection,
+                                            to: CGPoint(x: selection.minX + dx, y: selection.minY + dy),
+                                            grabOffset: .zero, bounds: bounds)
+        needsDisplay = true
+    }
+
     private func confirm() {
         guard SelectionGeometry.isValid(selection) else { return }
         onConfirm?(selection, annotations)
+    }
+
+    /// 点「保存」：把选区 + 标注交出去（AppDelegate 负责落盘 PNG）
+    private func save() {
+        guard SelectionGeometry.isValid(selection) else { return }
+        onSave?(selection, annotations)
     }
 
     // MARK: - 几何辅助
