@@ -79,6 +79,21 @@ class SelectionView: NSView {
     var textEditorFontSize: CGFloat = 24
     var textEditorColor: NSColor = .white
 
+    // 选区体验打磨：光标跟随状态（十字线 / 窗口候选高亮 / 吸附参考线 / 放大镜取色）
+    /// 光标位置（视图坐标；nil = 光标还没进过遮罩）
+    var cursorPoint: CGPoint?
+    /// 屏幕上的候选窗口 frame（视图坐标；供吸附与悬停高亮）
+    var windowFrames: [CGRect] = []
+    /// 候选窗口是否已经抓过（进遮罩时抓一次，避免每次鼠标移动都查窗口列表）
+    var windowCandidatesLoaded = false
+    /// 光标下正在高亮的候选窗口
+    var highlightedWindow: CGRect?
+    /// 拖动时命中的吸附参考线（贴住窗口边 / 屏幕边的那条候选边）
+    var snapGuideX: CGFloat?
+    var snapGuideY: CGFloat?
+    /// 放大镜「已复制」提示的失效时刻（按 c 复制颜色后短暂提示）
+    var magnifierCopiedUntil: Date?
+
     /// 回车确认：把选区（视图坐标）和标注交出去
     var onConfirm: ((CGRect, [Annotation]) -> Void)?
     /// 点「保存」：把选区（视图坐标）和标注交出去（AppDelegate 存 PNG）
@@ -113,28 +128,44 @@ class SelectionView: NSView {
         }
     }
 
-    // 悬停光标（边缘/手柄 → 张开抓手）
+    // 悬停追踪区域（光标形状 / 十字线 / 放大镜 / 悬停说明都靠它收 mouseMoved）
     var hoverTrackingArea: NSTrackingArea?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        // activeAlways：多屏时非 key 的那几块遮罩也要收到 mouseMoved（十字线 / 放大镜 / 窗口高亮跟着鼠标走）
         let area = NSTrackingArea(rect: .zero,
-                                  options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverTrackingArea = area
     }
 
+    /// 遮罩上屏：抓一次屏幕上的候选窗口（吸附 + 悬停高亮的来源）
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        refreshWindowCandidates()
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
+        cursorPoint = point
+        if !windowCandidatesLoaded { refreshWindowCandidates() }
+        updateHighlightedWindow(at: point)
         updateHoverCursor(at: point)
         updateHoverTooltip(at: point)
+        needsDisplay = true                     // 十字线 / 放大镜 / 窗口高亮跟着光标走
     }
 
     override func mouseExited(with event: NSEvent) {
+        cursorPoint = nil
+        highlightedWindow = nil
+        clearSnapGuides()
         NSCursor.arrow.set()
         toolTip = nil
+        needsDisplay = true
     }
 
     /// 悬停工具栏按钮 / 滑块：设置系统 tooltip（中文或英文，随语言设置）；其余清空
@@ -157,17 +188,11 @@ class SelectionView: NSView {
         if toolTip != tip { toolTip = tip }
     }
 
-    /// 悬停判定：手柄 / 标注边缘（方框/文本/马赛克边框带、箭头/画笔线身）/ 没工具时的框内 → 张开抓手；其余箭头。
-    /// 正在拖动或正在编辑文字时不抢光标（拖动中由 mouseDragged 设闭手，文本编辑保持 I 型光标）。
+    /// 悬停光标（形状判定在 `SelectionCursor`，见 SelectionView+Overlay）：
+    /// 选区外 / 拉框 → 十字准星；选区内部 / 可抓标注 → 张开抓手；手柄 → 对应方向的拉伸；工具栏 → 箭头。
+    /// 正在拖动或正在编辑文字时不抢光标（拖动中由 mouseDragged 设，文本编辑保持 I 型光标）。
     func updateHoverCursor(at point: CGPoint) {
-        guard textEditor == nil, case .none = mode else { return }
-        let cursor = SelectionInteraction.hoverCursor(at: point, selection: selection, annotations: annotations,
-                                                      selectedAnnotationIndex: selectedAnnotationIndex,
-                                                      activeTool: session.activeTool)
-        switch cursor {
-        case .grab: NSCursor.openHand.set()
-        case .arrow: NSCursor.arrow.set()
-        }
+        applyHoverCursor(at: point)
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -191,8 +216,17 @@ class SelectionView: NSView {
         dim.setFill()
         mask.fill()
 
-        // 还没拖出选区就只画暗色
-        guard !selection.isNull, !selection.isEmpty else { return }
+        // 2.5 光标跟随装饰（压在选区/标注之下）：光标所在窗口的候选高亮 + 贯穿全屏的十字线
+        drawWindowHighlight()
+        if let cursor = cursorPoint {
+            drawCrosshair(at: cursor)
+        }
+
+        // 还没拖出选区就只画暗色 + 光标装饰（放大镜照常可用：选区外也能取色）
+        guard !selection.isNull, !selection.isEmpty else {
+            drawMagnifier()
+            return
+        }
 
         // 3. 标注（已落的 + 正在拖的）走统一画笔（和导出同一份实现）+ 选中标注的手柄
         //    录制选区模式没有标注，跳过
@@ -213,32 +247,28 @@ class SelectionView: NSView {
             }
         }
 
-        // 4. 选区边框
+        // 4. 吸附参考线（拖框/移动/拉伸贴住窗口边或屏幕边时）
+        drawSnapGuides()
+
+        // 5. 选区边框
         let border = NSBezierPath(rect: selection)
         border.lineWidth = 1
         NSColor.white.setStroke()
         border.stroke()
 
-        // 5. 八个小手柄（四角 + 四边中点），提示可以拉伸选区
+        // 6. 八个小手柄（四角 + 四边中点），提示可以拉伸选区
         drawSelectionHandles()
 
-        // 6. 选区尺寸（像素）
-        let scale = window?.backingScaleFactor ?? 2
-        let sizeText = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
-        let text = isRecordingPicker
-            ? L10n.t("\(sizeText)  ·  回车开始录制 · ESC 取消", "\(sizeText)  ·  Return to record · Esc to cancel")
-            : sizeText
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        NSAttributedString(string: text, attributes: attributes)
-            .draw(at: CGPoint(x: selection.minX, y: selection.minY - 20))
+        // 7. 实时尺寸角标（像素，深色圆角小标签；拖框/移动/拉伸时跟着变）
+        drawSizeBadge()
 
         // 录制选区模式：只画选区，不画标注工具栏 / 色盘
-        if isRecordingPicker { return }
+        if isRecordingPicker {
+            drawMagnifier()
+            return
+        }
 
-        // 7. 工具栏 + 色盘（绘制交给 SelectionToolbarPainter，纯 UI 装饰、不进导出图）
+        // 8. 工具栏 + 色盘（绘制交给 SelectionToolbarPainter，纯 UI 装饰、不进导出图）
         if let layout = toolbarLayout() {
             let state = SelectionToolbarRenderState(
                 activeTool: session.activeTool,
@@ -254,6 +284,9 @@ class SelectionView: NSView {
         if let picker = pickerLayout() {
             SelectionToolbarPainter.drawPicker(picker, hue: pickerHue, saturation: pickerSaturation, value: pickerValue)
         }
+
+        // 9. 放大镜取色（最上层；拖动 / 输入文字 / 色盘 / 悬停工具栏时自己藏起来）
+        drawMagnifier()
     }
 
     /// 预览的马赛克源：整屏冻结截图 + 「视图坐标 → 源图像素（左上原点）」映射

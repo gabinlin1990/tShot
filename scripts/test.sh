@@ -30,6 +30,10 @@ swiftc -O \
   tShot/AnnotationRenderer.swift \
   tShot/AnnotationSession.swift \
   tShot/SelectionInteraction.swift \
+  tShot/SelectionSnap.swift \
+  tShot/ColorMagnifier.swift \
+  tShot/SelectionCursor.swift \
+  tShot/SelectionOverlayLayout.swift \
   tShot/HistoryStack.swift \
   tShot/HotKeyConfig.swift \
   tShot/StatusBarVisibility.swift \
@@ -73,6 +77,10 @@ swiftc -O \
   Tests/OutputTests.swift \
   Tests/StylePersistenceTests.swift \
   Tests/SelectionInteractionTests.swift \
+  Tests/SelectionSnapTests.swift \
+  Tests/ColorMagnifierTests.swift \
+  Tests/SelectionCursorTests.swift \
+  Tests/SelectionOverlayLayoutTests.swift \
   Tests/L10nTooltipTests.swift \
   Tests/RecordingTests.swift \
   Tests/RecordingAudioTests.swift \

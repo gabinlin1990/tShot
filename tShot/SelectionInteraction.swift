@@ -81,7 +81,9 @@ enum SelectionInteraction {
         }
     }
 
-    /// 悬停光标语义（纯判定）：可抓 → 张开抓手；其余 → 箭头
+    /// 悬停光标语义（纯判定）：可抓 → 张开抓手；其余 → 箭头。
+    /// 注：遮罩上真正用的细分光标（十字准星 / 八向拉伸 / 闭手）在 `SelectionCursor`，
+    /// 它直接复用下面的 `press` 判定，保证"光标提示"和"按下去干什么"一致；这里保留给老的断言用。
     enum HoverCursor: Equatable {
         case arrow
         case grab

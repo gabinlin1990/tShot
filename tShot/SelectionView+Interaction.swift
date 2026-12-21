@@ -6,6 +6,8 @@ extension SelectionView {
 
     override func mouseDown(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
+        cursorPoint = point                       // 十字线 / 放大镜跟着光标
+        if !windowCandidatesLoaded { refreshWindowCandidates() }
         toolTip = nil                             // 按下后收起悬停说明
 
         // 文本框正在编辑：点到外面 = 收下文字结束编辑，这一下先不干别的
@@ -149,13 +151,20 @@ extension SelectionView {
 
     override func mouseDragged(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
+        cursorPoint = point                       // 十字线跟着光标（拖框 / 移动 / 标注时照常显示）
         switch mode {
         case .creating:
-            selection = SelectionGeometry.rect(from: anchor, to: point)
+            // 建框：起止点都吸附到窗口边 / 屏幕边 / 角
+            selection = snappedCreateRect(from: anchor, to: point)
+            updateSnapGuides(for: selection)
         case .moving:
-            selection = SelectionGeometry.moved(rect: selection, to: point, grabOffset: moveGrabOffset, bounds: bounds)
+            // 移动选区：整块吸附
+            selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset)
+            updateSnapGuides(for: selection)
         case .resizing(let handle):
-            selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: point)
+            // 拉伸选区：只吸附被拖的边
+            selection = snappedResizedRect(handle, to: point)
+            updateSnapGuides(for: selection)
         case .drawingAnnotation:
             updateDraft(to: point)
         case .movingAnnotation:
@@ -171,25 +180,22 @@ extension SelectionView {
         case .none:
             return
         }
-        // 拖动标注 / 拖动选区时：张开抓手 → 闭手
-        switch mode {
-        case .moving, .movingAnnotation:
-            NSCursor.closedHand.set()
-        default:
-            break
-        }
+        // 拖动中的光标：拉框 / 画标注 → 十字准星；移动 → 闭手；手柄 → 对应方向的拉伸光标
+        applyDraggingCursor(for: mode)
+        updateHighlightedWindow(at: point)         // 拖动时不显示窗口候选高亮
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
+        cursorPoint = point
         switch mode {
         case .creating:
-            selection = SelectionGeometry.rect(from: anchor, to: point)
+            selection = snappedCreateRect(from: anchor, to: point)
         case .moving:
-            selection = SelectionGeometry.moved(rect: selection, to: point, grabOffset: moveGrabOffset, bounds: bounds)
+            selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset)
         case .resizing(let handle):
-            selection = SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: point)
+            selection = snappedResizedRect(handle, to: point)
         case .drawingAnnotation:
             updateDraft(to: point)
             finishDraft()
@@ -209,6 +215,7 @@ extension SelectionView {
         }
         let finishedMode = mode
         mode = .none
+        clearSnapGuides()                       // 松手：吸附参考线收起来
 
         // 太小的（只是点了一下）不算选区，清掉
         if !selection.isNull, !SelectionGeometry.isValid(selection) {
@@ -233,8 +240,9 @@ extension SelectionView {
         if isRecordingPicker, SelectionGeometry.isValid(selection) {
             onRecordingSelectionChanged?(selection)
         }
-        // 松手后按当前落点恢复光标（闭合抓手 → 张开 / 箭头）
+        // 松手后按当前落点恢复光标（闭合抓手 → 张开 / 箭头 / 十字准星）
         updateHoverCursor(at: point)
+        updateHighlightedWindow(at: point)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -380,6 +388,12 @@ extension SelectionView {
         case 17:          // T：识别选区内的文字（带 ⌘/⌥/⌃ 的组合键仍交给系统/输入法）
             if event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
                 triggerOCR()
+            } else {
+                super.keyDown(with: event)
+            }
+        case 8:           // C：复制光标下像素的颜色（#RRGGBB）到剪贴板（⌘C 仍交给系统）
+            if event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+                copyColorHexUnderCursor()
             } else {
                 super.keyDown(with: event)
             }
