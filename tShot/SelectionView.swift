@@ -18,42 +18,6 @@ class SelectionView: NSView {
         case widthSlider                // 拖粗细滑块
     }
 
-    private enum ToolbarItem {
-        case tool(AnnotationTool)       // 方框/箭头/画笔/文本/马赛克 开关
-        case font                       // 文本字体（弹系统字体菜单）
-        case mosaicType                 // 模糊类型（弹菜单，目前只有马赛克）
-        case color(Int)                 // 预设颜色圆点
-        case customColor                // 打开/关闭色盘
-        case undo                       // 撤销
-        case redo                       // 重做
-        case save                       // 保存 PNG 到本地
-        case confirm                    // ✓ 确认（同回车）
-    }
-
-    private struct ToolbarLayout {
-        let frame: CGRect
-        let toolRects: [CGRect]         // 第一行：顺序与 annotationTools 一致
-        let colorRects: [CGRect]        // 第二行（属性区）：未点工具/未选中标注时为空
-        let customColorRect: CGRect?
-        let fontButtonRect: CGRect?     // 文本工具：字体按钮
-        let typeButtonRect: CGRect?     // 马赛克工具：类型按钮
-        let sliderTrackRect: CGRect?    // 粗细/字号/格子大小 滑块轨道
-        let sliderValueRect: CGRect?    // 滑块右侧数值文字
-        let undoRect: CGRect            // 第一行右侧：撤销
-        let redoRect: CGRect            // 第一行右侧：重做
-        let saveRect: CGRect            // 第一行右侧：保存
-        let confirmRect: CGRect         // 第一行最右：✓ 确认
-    }
-
-    private struct PickerLayout {
-        let frame: CGRect
-        let wheelRect: CGRect
-        let valueRect: CGRect
-
-        var wheelCenter: CGPoint { CGPoint(x: wheelRect.midX, y: wheelRect.midY) }
-        var wheelRadius: CGFloat { wheelRect.width / 2 }
-    }
-
     // 标注工具的可选项
     private let annotationTools: [AnnotationTool] = [.rectangle, .arrow, .brush, .text, .mosaic]
     private let annotationColors: [NSColor] = [
@@ -63,24 +27,6 @@ class SelectionView: NSView {
         NSColor(srgbRed: 0.04, green: 0.52, blue: 1.00, alpha: 1),   // 蓝
         NSColor(srgbRed: 1.00, green: 1.00, blue: 1.00, alpha: 1)    // 白
     ]
-    private let toolbarPadding: CGFloat = 8
-    private let toolbarPaddingV: CGFloat = 6
-    private let toolbarRowHeight: CGFloat = 24
-    private let toolbarRowGap: CGFloat = 4
-    private let toolWidth: CGFloat = 44
-    private let toolSpacing: CGFloat = 4
-    private let colorDotSize: CGFloat = 22
-    private let colorDotSpacing: CGFloat = 2
-    private let sliderTrackWidth: CGFloat = 110
-    private let sliderTrackHeight: CGFloat = 4
-    private let sliderValueWidth: CGFloat = 34
-    private let saveButtonWidth: CGFloat = 30
-    private let confirmButtonWidth: CGFloat = 30
-    private let historyButtonWidth: CGFloat = 30
-    private let rightButtonsGap: CGFloat = 4
-    private let rightBlockLeftGap: CGFloat = 16
-    private let pickerFullSize = CGSize(width: 144, height: 120)
-
     /// 粗细（线宽）范围，点
     static let minLineWidth: CGFloat = 1
     static let maxLineWidth: CGFloat = 20
@@ -115,14 +61,11 @@ class SelectionView: NSView {
 
     /// 每种标注工具自己的属性（颜色 + 线宽语义随工具）+ 字体家族 + 上次用的工具（纯状态，有单测）
     private var styleStore = ToolStyleStore()
-    private let fontButtonWidth: CGFloat = 88
-    private let mosaicTypeButtonWidth: CGFloat = 64
 
     // 取色器（内置 HSV 色盘；开/关状态在 session 里）
     private var pickerHue: CGFloat = 0
     private var pickerSaturation: CGFloat = 0.85
     private var pickerValue: CGFloat = 1
-    private var wheelImage: NSImage?
 
     // 文本框原位编辑（NSTextView 覆盖在选区上，支持中文输入法）
     private var textEditor: NSTextView?
@@ -200,12 +143,21 @@ class SelectionView: NSView {
         NSAttributedString(string: text, attributes: attributes)
             .draw(at: CGPoint(x: selection.minX, y: selection.minY - 20))
 
-        // 7. 工具栏 + 色盘
+        // 7. 工具栏 + 色盘（绘制交给 SelectionToolbarPainter，纯 UI 装饰、不进导出图）
         if let layout = toolbarLayout() {
-            drawToolbar(layout)
+            let state = SelectionToolbarRenderState(
+                activeTool: session.activeTool,
+                canUndo: history.canUndo,
+                canRedo: history.canRedo,
+                style: currentStyle(),
+                styleKind: styleKind(),
+                isPickerOpen: session.isPickerOpen,
+                textFontFamily: styleStore.textFontFamily
+            )
+            SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
         }
         if let picker = pickerLayout() {
-            drawPicker(picker)
+            SelectionToolbarPainter.drawPicker(picker, hue: pickerHue, saturation: pickerSaturation, value: pickerValue)
         }
     }
 
@@ -274,498 +226,22 @@ class SelectionView: NSView {
 
     // MARK: - 工具栏布局 / 绘制
 
-    private func toolbarLayout() -> ToolbarLayout? {
-        guard SelectionGeometry.isValid(selection) else { return nil }
-
-        let showAttrs = session.showsAttributes
-        let kind = styleKind()
-        let showsColors = kind != .mosaic
-        let showsFont = kind == .text
-        let showsType = kind == .mosaic
-
-        let toolsWidth = CGFloat(annotationTools.count) * toolWidth
-            + CGFloat(annotationTools.count - 1) * toolSpacing
-        let rightWidth = historyButtonWidth * 2 + rightButtonsGap * 2
-            + saveButtonWidth + rightButtonsGap + confirmButtonWidth
-        let toolsRowWidth = toolsWidth + rightBlockLeftGap + rightWidth
-
-        let colorsWidth = showsColors
-            ? CGFloat(annotationColors.count) * (colorDotSize + colorDotSpacing) - colorDotSpacing + 6 + colorDotSize
-            : 0
-        let fontBlockWidth = showsFont ? 6 + fontButtonWidth : 0
-        let typeBlockWidth = showsType ? mosaicTypeButtonWidth : 0
-        let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth
-            + 10 + sliderTrackWidth + 6 + sliderValueWidth
-        let contentWidth = showAttrs ? max(attrsWidth, toolsRowWidth) : toolsRowWidth
-        let totalWidth = toolbarPadding + contentWidth + toolbarPadding
-
-        let rowHeight = toolbarRowHeight
-        let contentHeight = showAttrs ? (rowHeight + toolbarRowGap + rowHeight) : rowHeight
-        let height = toolbarPaddingV + contentHeight + toolbarPaddingV
-
-        // 默认贴选区下方；放不下放上方；再不行夹在屏幕里
-        var y = selection.minY - 8 - height
-        if y < 8 {
-            y = selection.maxY + 8
-        }
-        if y + height > bounds.height - 8 {
-            y = bounds.height - height - 8
-        }
-        var x = selection.minX
-        x = min(max(x, 8), bounds.width - totalWidth - 8)
-
-        let frame = CGRect(x: x, y: y, width: totalWidth, height: height)
-
-        // 第一行（上）：工具按钮（方框 / 箭头 / 画笔 / 文本 / 马赛克）
-        let topMidY = frame.maxY - toolbarPaddingV - rowHeight / 2
-        var toolRects: [CGRect] = []
-        var cursorX = frame.minX + toolbarPadding
-        for _ in annotationTools {
-            toolRects.append(CGRect(x: cursorX, y: topMidY - rowHeight / 2, width: toolWidth, height: rowHeight))
-            cursorX += toolWidth + toolSpacing
-        }
-
-        // 第一行右侧：✓ 确认在最右，保存是它左边（从右数第二个）
-        let confirmRect = CGRect(x: frame.maxX - toolbarPadding - confirmButtonWidth,
-                                 y: topMidY - rowHeight / 2, width: confirmButtonWidth, height: rowHeight)
-        let saveRect = CGRect(x: confirmRect.minX - rightButtonsGap - saveButtonWidth,
-                              y: topMidY - rowHeight / 2, width: saveButtonWidth, height: rowHeight)
-        let redoRect = CGRect(x: saveRect.minX - rightButtonsGap - historyButtonWidth,
-                              y: topMidY - rowHeight / 2, width: historyButtonWidth, height: rowHeight)
-        let undoRect = CGRect(x: redoRect.minX - rightButtonsGap - historyButtonWidth,
-                              y: topMidY - rowHeight / 2, width: historyButtonWidth, height: rowHeight)
-
-        // 第二行（下）：属性区 —— 颜色圆点 / 字体按钮（文本）/ 类型按钮（马赛克）/ 大小滑块
-        var colorRects: [CGRect] = []
-        var customColorRect: CGRect?
-        var fontButtonRect: CGRect?
-        var typeButtonRect: CGRect?
-        var sliderTrackRect: CGRect?
-        var sliderValueRect: CGRect?
-        if showAttrs {
-            let bottomMidY = frame.minY + toolbarPaddingV + rowHeight / 2
-            var cx = frame.minX + toolbarPadding
-            if showsColors {
-                for _ in annotationColors {
-                    colorRects.append(CGRect(x: cx, y: bottomMidY - colorDotSize / 2, width: colorDotSize, height: colorDotSize))
-                    cx += colorDotSize + colorDotSpacing
-                }
-                cx -= colorDotSpacing
-
-                cx += 6
-                customColorRect = CGRect(x: cx, y: bottomMidY - colorDotSize / 2, width: colorDotSize, height: colorDotSize)
-                cx += colorDotSize
-            }
-            if showsFont {
-                cx += 6
-                fontButtonRect = CGRect(x: cx, y: bottomMidY - 11, width: fontButtonWidth, height: 22)
-                cx += fontButtonWidth
-            }
-            if showsType {
-                typeButtonRect = CGRect(x: cx, y: bottomMidY - 11, width: mosaicTypeButtonWidth, height: 22)
-                cx += mosaicTypeButtonWidth
-            }
-            cx += 10
-            sliderTrackRect = CGRect(x: cx, y: bottomMidY - sliderTrackHeight / 2,
-                                     width: sliderTrackWidth, height: sliderTrackHeight)
-            cx += sliderTrackWidth + 6
-            sliderValueRect = CGRect(x: cx, y: bottomMidY - 10, width: sliderValueWidth, height: 20)
-        }
-
-        return ToolbarLayout(
-            frame: frame,
-            toolRects: toolRects,
-            colorRects: colorRects,
-            customColorRect: customColorRect,
-            fontButtonRect: fontButtonRect,
-            typeButtonRect: typeButtonRect,
-            sliderTrackRect: sliderTrackRect,
-            sliderValueRect: sliderValueRect,
-            undoRect: undoRect,
-            redoRect: redoRect,
-            saveRect: saveRect,
-            confirmRect: confirmRect
+    private func toolbarLayout() -> SelectionToolbarLayout? {
+        SelectionToolbarLayout.make(
+            selection: selection,
+            bounds: bounds,
+            showsAttributes: session.showsAttributes,
+            styleKind: styleKind(),
+            toolCount: annotationTools.count,
+            colorCount: annotationColors.count
         )
-    }
-
-    private func toolbarItem(at point: CGPoint, layout: ToolbarLayout) -> ToolbarItem? {
-        if layout.confirmRect.contains(point) { return .confirm }
-        if layout.saveRect.contains(point) { return .save }
-        if layout.undoRect.contains(point) { return .undo }
-        if layout.redoRect.contains(point) { return .redo }
-        for (index, rect) in layout.toolRects.enumerated() where rect.contains(point) {
-            return .tool(annotationTools[index])
-        }
-        for (index, rect) in layout.colorRects.enumerated() where rect.contains(point) {
-            return .color(index)
-        }
-        if let rect = layout.customColorRect, rect.contains(point) {
-            return .customColor
-        }
-        if let rect = layout.fontButtonRect, rect.contains(point) {
-            return .font
-        }
-        if let rect = layout.typeButtonRect, rect.contains(point) {
-            return .mosaicType
-        }
-        return nil
-    }
-
-    private func drawToolbar(_ layout: ToolbarLayout) {
-        // 底板
-        let background = NSBezierPath(roundedRect: layout.frame, xRadius: 8, yRadius: 8)
-        NSColor(calibratedWhite: 0.12, alpha: 0.92).setFill()
-        background.fill()
-        NSColor(calibratedWhite: 1, alpha: 0.15).setStroke()
-        background.lineWidth = 1
-        background.stroke()
-
-        // 「方框」「箭头」
-        for (index, rect) in layout.toolRects.enumerated() {
-            let isActive = session.activeTool == annotationTools[index]
-            let toolBackground = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-            if isActive {
-                NSColor.white.setFill()
-            } else {
-                NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
-            }
-            toolBackground.fill()
-            drawToolIcon(annotationTools[index], in: rect, color: isActive ? .black : .white)
-        }
-
-        // 右侧最左两个：↶ 撤销 / ↷ 重做（不可用时变暗）
-        let historyButtons: [(CGRect, String, Bool)] = [
-            (layout.undoRect, "arrow.uturn.backward", history.canUndo),
-            (layout.redoRect, "arrow.uturn.forward", history.canRedo)
-        ]
-        for (rect, symbolName, enabled) in historyButtons {
-            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-            NSColor(calibratedWhite: 1, alpha: enabled ? 0.15 : 0.06).setFill()
-            bg.fill()
-            drawSymbol(symbolName, in: rect, color: enabled ? .white : NSColor(calibratedWhite: 1, alpha: 0.28))
-        }
-
-        // 右侧：下载图标（保存，紧挨 ✓ 左边）/ ✓ 确认（最右，点完等同回车）
-        let saveBackground = NSBezierPath(roundedRect: layout.saveRect, xRadius: 5, yRadius: 5)
-        NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
-        saveBackground.fill()
-        drawDownloadIcon(in: layout.saveRect, color: .white)
-
-        let confirmBackground = NSBezierPath(roundedRect: layout.confirmRect, xRadius: 5, yRadius: 5)
-        NSColor.white.setFill()
-        confirmBackground.fill()
-        let check = NSBezierPath()
-        check.move(to: CGPoint(x: layout.confirmRect.minX + 9, y: layout.confirmRect.midY + 1))
-        check.line(to: CGPoint(x: layout.confirmRect.minX + 14, y: layout.confirmRect.midY - 4))
-        check.line(to: CGPoint(x: layout.confirmRect.maxX - 8, y: layout.confirmRect.midY + 5))
-        check.lineWidth = 2.2
-        check.lineCapStyle = .round
-        check.lineJoinStyle = .round
-        NSColor.black.setStroke()
-        check.stroke()
-
-        // 当前正在用的属性（选中标注的类型 / 当前工具，各用各的）
-        let style = currentStyle()
-
-        // 预设颜色圆点
-        for (index, rect) in layout.colorRects.enumerated() {
-            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
-            annotationColors[index].setFill()
-            dot.fill()
-            if annotationColors[index].isEqual(style.color) {
-                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-                ring.lineWidth = 1.5
-                NSColor.white.setStroke()
-                ring.stroke()
-            }
-        }
-
-        // 自定义颜色（色盘）按钮：显示当前颜色
-        if let rect = layout.customColorRect {
-            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
-            style.color.setFill()
-            dot.fill()
-            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-            ring.lineWidth = session.isPickerOpen ? 2.5 : 1.2
-            (session.isPickerOpen ? NSColor.white : NSColor(calibratedWhite: 1, alpha: 0.7)).setStroke()
-            ring.stroke()
-            // 中间一个小「＋」，区别于纯色点
-            drawCenteredText("+", in: rect, color: NSColor(calibratedWhite: 0, alpha: 0.65))
-        }
-
-        // 字体按钮（文本工具）：显示当前字体家族，点了弹系统字体菜单
-        if let rect = layout.fontButtonRect {
-            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-            NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
-            bg.fill()
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .center
-            paragraph.lineBreakMode = .byTruncatingTail
-            let title = NSAttributedString(string: styleStore.textFontFamily, attributes: [
-                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-                .foregroundColor: NSColor.white,
-                .paragraphStyle: paragraph
-            ])
-            title.draw(with: rect.insetBy(dx: 4, dy: max(0, (rect.height - title.size().height) / 2)),
-                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        }
-
-        // 类型按钮（马赛克工具）：目前只有「马赛克」，点了弹类型菜单
-        if let rect = layout.typeButtonRect {
-            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-            NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
-            bg.fill()
-            drawCenteredText("马赛克", in: rect, color: .white, size: 11)
-        }
-
-        // 大小滑块（线宽 1–20 / 字号 8–72 / 格子大小 4–40，可拖）
-        if let track = layout.sliderTrackRect {
-            let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
-            NSColor(calibratedWhite: 1, alpha: 0.25).setFill()
-            trackPath.fill()
-
-            let range = ToolStyleStore.sliderRange(for: styleKind())
-            let t = (style.lineWidth - range.lowerBound) / (range.upperBound - range.lowerBound)
-            let clampedT = min(max(t, 0), 1)
-            let knobX = track.minX + track.width * clampedT
-
-            if clampedT > 0 {
-                let fillRect = CGRect(x: track.minX, y: track.minY, width: knobX - track.minX, height: track.height)
-                style.color.setFill()
-                NSBezierPath(roundedRect: fillRect, xRadius: 2, yRadius: 2).fill()
-            }
-
-            let knob = NSBezierPath(ovalIn: CGRect(x: knobX - 7, y: track.midY - 7, width: 14, height: 14))
-            NSColor.white.setFill()
-            knob.fill()
-            NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
-            knob.lineWidth = 1
-            knob.stroke()
-
-            if let rect = layout.sliderValueRect {
-                drawCenteredText(Self.formatLineWidth(style.lineWidth), in: rect,
-                                 color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 11)
-            }
-        }
-    }
-
-    /// 工具图标：方框（空心矩形）/ 箭头（斜向箭头），用贝塞尔画，不依赖字体符号
-    private func drawToolIcon(_ tool: AnnotationTool, in rect: CGRect, color: NSColor) {
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let path = NSBezierPath()
-        path.lineWidth = 1.8
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-
-        switch tool {
-        case .rectangle:
-            let box = CGRect(x: center.x - 7, y: center.y - 5.5, width: 14, height: 11)
-            path.appendRect(box)
-        case .arrow:
-            let tail = CGPoint(x: center.x - 7, y: center.y - 6)
-            let tip = CGPoint(x: center.x + 7, y: center.y + 6)
-            path.move(to: tail)
-            path.line(to: tip)
-            if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip, lineWidth: 1.6) {
-                path.move(to: head.left)
-                path.line(to: tip)
-                path.line(to: head.right)
-            }
-        case .brush:
-            // 一笔波浪
-            path.move(to: CGPoint(x: center.x - 8, y: center.y - 3))
-            path.curve(to: CGPoint(x: center.x + 1, y: center.y + 1),
-                       controlPoint1: CGPoint(x: center.x - 4, y: center.y + 7),
-                       controlPoint2: CGPoint(x: center.x - 2, y: center.y - 6))
-            path.curve(to: CGPoint(x: center.x + 8, y: center.y + 3),
-                       controlPoint1: CGPoint(x: center.x + 4, y: center.y + 6),
-                       controlPoint2: CGPoint(x: center.x + 5, y: center.y + 4))
-        case .text:
-            // 字母 T
-            path.move(to: CGPoint(x: center.x - 6, y: center.y + 5.5))
-            path.line(to: CGPoint(x: center.x + 6, y: center.y + 5.5))
-            path.move(to: CGPoint(x: center.x, y: center.y + 5.5))
-            path.line(to: CGPoint(x: center.x, y: center.y - 6))
-        case .mosaic:
-            // 棋盘格小方块
-            let cells: [(CGFloat, CGFloat)] = [(0, 0), (2, 0), (1, 1), (0, 2), (2, 2)]
-            let cellSide: CGFloat = 4
-            let originX = center.x - 7
-            let originY = center.y - 7
-            for (ix, iy) in cells {
-                path.appendRect(CGRect(x: originX + ix * 5, y: originY + iy * 5, width: cellSide, height: cellSide))
-            }
-            color.setFill()
-            path.fill()
-            return
-        }
-        color.setStroke()
-        path.stroke()
-    }
-
-    /// 下载图标：向下箭头 + 底部托盘（保存按钮）
-    private func drawDownloadIcon(in rect: CGRect, color: NSColor) {
-        let cx = rect.midX
-        let cy = rect.midY
-        let path = NSBezierPath()
-        path.lineWidth = 1.8
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        // 竖杆 + 箭头
-        path.move(to: CGPoint(x: cx, y: cy + 6))
-        path.line(to: CGPoint(x: cx, y: cy - 2.5))
-        path.move(to: CGPoint(x: cx - 4, y: cy + 2))
-        path.line(to: CGPoint(x: cx, y: cy - 2.5))
-        path.line(to: CGPoint(x: cx + 4, y: cy + 2))
-        // 托盘（U 形）
-        path.move(to: CGPoint(x: cx - 7, y: cy - 3.5))
-        path.line(to: CGPoint(x: cx - 7, y: cy - 6.5))
-        path.line(to: CGPoint(x: cx + 7, y: cy - 6.5))
-        path.line(to: CGPoint(x: cx + 7, y: cy - 3.5))
-        color.setStroke()
-        path.stroke()
-    }
-
-    /// 用 SF Symbols 画符号图标并染色（撤销 / 重做）
-    private func drawSymbol(_ name: String, in rect: CGRect, color: NSColor) {
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config) else { return }
-        let size = image.size
-        let drawRect = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
-                              width: size.width, height: size.height)
-        image.draw(in: drawRect)
-    }
-
-    private func drawCenteredText(_ text: String, in rect: CGRect, color: NSColor, size: CGFloat = 12) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: size, weight: .medium),
-            .foregroundColor: color
-        ]
-        let attributed = NSAttributedString(string: text, attributes: attributes)
-        let size = attributed.size()
-        attributed.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
     }
 
     // MARK: - 色盘
 
-    private func pickerLayout() -> PickerLayout? {
+    private func pickerLayout() -> SelectionPickerLayout? {
         guard session.isPickerOpen, let toolbar = toolbarLayout() else { return nil }
-        let size = pickerFullSize
-
-        var x = toolbar.frame.minX
-        x = min(max(x, 8), bounds.width - size.width - 8)
-        var y = toolbar.frame.maxY + 6
-        if y + size.height > bounds.height - 8 {
-            y = toolbar.frame.minY - 6 - size.height
-        }
-        if y < 8 { y = 8 }
-
-        let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
-        let wheelRect = CGRect(x: frame.minX + 10, y: frame.minY + 10, width: 100, height: 100)
-        let valueRect = CGRect(x: wheelRect.maxX + 10, y: frame.minY + 10, width: 14, height: 100)
-        return PickerLayout(frame: frame, wheelRect: wheelRect, valueRect: valueRect)
-    }
-
-    private func drawPicker(_ layout: PickerLayout) {
-        // 底板
-        let background = NSBezierPath(roundedRect: layout.frame, xRadius: 10, yRadius: 10)
-        NSColor(calibratedWhite: 0.12, alpha: 0.96).setFill()
-        background.fill()
-        NSColor(calibratedWhite: 1, alpha: 0.18).setStroke()
-        background.lineWidth = 1
-        background.stroke()
-
-        // 色相-饱和度圆盘
-        if let image = wheelImageIfNeeded() {
-            image.draw(in: layout.wheelRect)
-        }
-
-        // 圆盘上的当前位置圈
-        let center = layout.wheelCenter
-        let radius = layout.wheelRadius
-        let angle = pickerHue * 2 * .pi
-        let markerPoint = CGPoint(
-            x: center.x + cos(angle) * pickerSaturation * radius,
-            y: center.y + sin(angle) * pickerSaturation * radius
-        )
-        let marker = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 5, y: markerPoint.y - 5, width: 10, height: 10))
-        marker.lineWidth = 2
-        NSColor.white.setStroke()
-        marker.stroke()
-        let markerInner = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 3, y: markerPoint.y - 3, width: 6, height: 6))
-        markerInner.lineWidth = 1
-        NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
-        markerInner.stroke()
-
-        // 明度条（上亮下暗）
-        let valueRect = layout.valueRect
-        let steps = max(1, Int(valueRect.height))
-        for step in 0..<steps {
-            let v = 1 - (CGFloat(step) + 0.5) / CGFloat(steps)
-            let rgb = AnnotationGeometry.rgbFromHSV(h: pickerHue, s: pickerSaturation, v: v)
-            NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1).setFill()
-            NSBezierPath(rect: CGRect(x: valueRect.minX, y: valueRect.maxY - CGFloat(step) - 1,
-                                      width: valueRect.width, height: 1)).fill()
-        }
-        // 明度条上的位置线
-        let knobY = valueRect.minY + valueRect.height * pickerValue
-        let knob = NSBezierPath()
-        knob.move(to: CGPoint(x: valueRect.minX - 3, y: knobY))
-        knob.line(to: CGPoint(x: valueRect.maxX + 3, y: knobY))
-        knob.lineWidth = 2
-        NSColor.white.setStroke()
-        knob.stroke()
-    }
-
-    /// 色相-饱和度圆盘（角度 = 色相，半径 = 饱和度）；按 200×200 像素生成一次
-    private func wheelImageIfNeeded() -> NSImage? {
-        if let wheelImage { return wheelImage }
-        let diameter = 200
-        var pixels = [UInt8](repeating: 0, count: diameter * diameter * 4)
-        let center = (CGFloat(diameter) - 1) / 2
-        let radius = CGFloat(diameter) / 2 - 1
-
-        for row in 0..<diameter {
-            let y = CGFloat(diameter - 1 - row) - center      // 视图坐标 y 向上
-            for col in 0..<diameter {
-                let x = CGFloat(col) - center
-                let dist = (x * x + y * y).squareRoot()
-                let offset = (row * diameter + col) * 4
-                if dist <= radius {
-                    var hue = atan2(y, x) / (2 * .pi)
-                    if hue < 0 { hue += 1 }
-                    let sat = min(dist / radius, 1)
-                    let rgb = AnnotationGeometry.rgbFromHSV(h: hue, s: sat, v: 1)
-                    pixels[offset] = UInt8(max(0, min(255, (rgb.r * 255).rounded())))
-                    pixels[offset + 1] = UInt8(max(0, min(255, (rgb.g * 255).rounded())))
-                    pixels[offset + 2] = UInt8(max(0, min(255, (rgb.b * 255).rounded())))
-                    pixels[offset + 3] = 255
-                }
-            }
-        }
-
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let cgImage = CGImage(
-                  width: diameter,
-                  height: diameter,
-                  bitsPerComponent: 8,
-                  bitsPerPixel: 32,
-                  bytesPerRow: diameter * 4,
-                  space: CGColorSpaceCreateDeviceRGB(),
-                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                  provider: provider,
-                  decode: nil,
-                  shouldInterpolate: true,
-                  intent: .defaultIntent
-              ) else {
-            return nil
-        }
-
-        let image = NSImage(cgImage: cgImage, size: CGSize(width: 100, height: 100))
-        wheelImage = image
-        return image
+        return SelectionPickerLayout.make(toolbarFrame: toolbar.frame, bounds: bounds)
     }
 
     private func openPicker() {
@@ -783,7 +259,7 @@ class SelectionView: NSView {
         needsDisplay = true
     }
 
-    private func pickColorFromWheel(_ point: CGPoint, layout: PickerLayout) {
+    private func pickColorFromWheel(_ point: CGPoint, layout: SelectionPickerLayout) {
         let hs = AnnotationGeometry.hueSaturation(
             inWheelAt: point,
             center: layout.wheelCenter,
@@ -794,7 +270,7 @@ class SelectionView: NSView {
         applyPickerColor()
     }
 
-    private func pickValue(_ point: CGPoint, layout: PickerLayout) {
+    private func pickValue(_ point: CGPoint, layout: SelectionPickerLayout) {
         pickerValue = AnnotationGeometry.brightness(inValueBarAt: point, rect: layout.valueRect)
         applyPickerColor()
     }
@@ -861,6 +337,25 @@ class SelectionView: NSView {
         AnnotationDocument(selection: selection, annotations: annotations)
     }
 
+    /// 手势/拖动开始：记下操作前的文档快照，结束时用 `endEdit()` 提交（没变化会被历史栈忽略）
+    private func beginEdit() {
+        changeStartState = currentHistoryState()
+    }
+
+    /// 手势/拖动结束：提交自 `beginEdit()` 以来的变更
+    private func endEdit() {
+        guard let before = changeStartState else { return }
+        changeStartState = nil
+        commitChange(from: before)
+    }
+
+    /// 一次性编辑（点按钮改颜色、落成标注、方向键微调等）：前后各取一次快照提交
+    private func performEdit(_ body: () -> Void) {
+        let before = currentHistoryState()
+        body()
+        commitChange(from: before)
+    }
+
     /// 提交一次变更：before 为操作前状态；与当前相同则被历史栈忽略
     private func commitChange(from before: AnnotationDocument) {
         history.commit(before: before, after: currentHistoryState())
@@ -891,10 +386,6 @@ class SelectionView: NSView {
         applyHistoryState(next)
     }
 
-    private func sliderHitRect(_ track: CGRect) -> CGRect {
-        track.insetBy(dx: -6, dy: -12)
-    }
-
     private func setLineWidth(from point: CGPoint, track: CGRect) {
         guard track.width > 0 else { return }
         let range = ToolStyleStore.sliderRange(for: styleKind())
@@ -904,25 +395,17 @@ class SelectionView: NSView {
         applyLineWidth((raw * 2).rounded() / 2)
     }
 
-    private static func formatLineWidth(_ width: CGFloat) -> String {
-        let rounded = (width * 2).rounded() / 2
-        if rounded == rounded.rounded() {
-            return "\(Int(rounded))"
-        }
-        return String(format: "%.1f", rounded)
-    }
-
-    private func handleToolbarClick(_ item: ToolbarItem) {
+    private func handleToolbarClick(_ item: SelectionToolbarItem) {
         switch item {
         case .tool(let tool):
             styleStore.noteUsed(tool)
             session.clickTool(tool)
         case .color(let index):
             guard annotationColors.indices.contains(index) else { return }
-            let before = currentHistoryState()
-            applyColor(annotationColors[index])
-            session.didPickPreset()
-            commitChange(from: before)
+            performEdit {
+                applyColor(annotationColors[index])
+                session.didPickPreset()
+            }
         case .font:
             if let rect = toolbarLayout()?.fontButtonRect {
                 showFontMenu(from: rect)
@@ -966,13 +449,13 @@ class SelectionView: NSView {
             let dist = hypot(point.x - center.x, point.y - center.y)
             if dist <= picker.wheelRadius + 2 {
                 mode = .pickerWheel
-                changeStartState = currentHistoryState()
+                beginEdit()
                 pickColorFromWheel(point, layout: picker)
                 return
             }
             if picker.valueRect.insetBy(dx: -4, dy: 0).contains(point) {
                 mode = .pickerValue
-                changeStartState = currentHistoryState()
+                beginEdit()
                 pickValue(point, layout: picker)
                 return
             }
@@ -989,14 +472,14 @@ class SelectionView: NSView {
 
         // ① 工具栏按钮 / 粗细滑块
         if let layout = toolbarLayout() {
-            if let item = toolbarItem(at: point, layout: layout) {
+            if let item = layout.item(at: point, tools: annotationTools) {
                 handleToolbarClick(item)
                 return
             }
-            if let track = layout.sliderTrackRect, sliderHitRect(track).contains(point) {
+            if let hit = layout.sliderHitRect(), hit.contains(point), let track = layout.sliderTrackRect {
                 session.didPickPreset()          // 拖滑块也收起色盘
                 mode = .widthSlider
-                changeStartState = currentHistoryState()
+                beginEdit()
                 setLineWidth(from: point, track: track)
                 return
             }
@@ -1005,7 +488,7 @@ class SelectionView: NSView {
         // ② 选中标注的手柄：不论工具是否激活，抓住手柄就能拉伸/改大小（画的优先级让给手柄）
         if let index = selectedAnnotationIndex {
             if let handle = annotationHandle(at: point, for: annotations[index]) {
-                changeStartState = currentHistoryState()
+                beginEdit()
                 mode = .resizingAnnotation(handle)
                 annotationDragBase = annotations[index]
                 return
@@ -1043,7 +526,7 @@ class SelectionView: NSView {
             for index in annotations.indices.reversed() {
                 if annotationBodyHit(at: point, annotation: annotations[index]) {
                     selectAnnotation(index)
-                    changeStartState = currentHistoryState()
+                    beginEdit()
                     mode = .movingAnnotation
                     annotationDragBase = annotations[index]
                     annotationDragStart = point
@@ -1065,14 +548,14 @@ class SelectionView: NSView {
         if !selection.isNull {
             switch SelectionGeometry.hitTest(point, in: selection) {
             case .handle(let handle):
-                changeStartState = currentHistoryState()
+                beginEdit()
                 mode = .resizing(handle)
                 resizeBaseRect = selection
                 annotations.removeAll()
                 draftAnnotation = nil
                 return
             case .inside:
-                changeStartState = currentHistoryState()
+                beginEdit()
                 mode = .moving
                 moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
                 annotations.removeAll()
@@ -1162,9 +645,8 @@ class SelectionView: NSView {
             // 重新拉了选区：作为新历史的起点（旧历史清空）
             history.reset()
             changeStartState = nil
-        } else if let before = changeStartState {
-            commitChange(from: before)          // 没实际变化会自动忽略
-            changeStartState = nil
+        } else {
+            endEdit()                           // 没实际变化会自动忽略
         }
         needsDisplay = true
         print("选区（点）: \(selection)")
@@ -1216,11 +698,11 @@ class SelectionView: NSView {
         }
 
         guard isAnnotationUsable(finalDraft) else { return }
-        let before = currentHistoryState()
-        annotations.append(finalDraft)
-        session.didAddAnnotation(id: finalDraft.id)
-        syncStyleFromSelectedAnnotation()
-        commitChange(from: before)
+        performEdit {
+            annotations.append(finalDraft)
+            session.didAddAnnotation(id: finalDraft.id)
+            syncStyleFromSelectedAnnotation()
+        }
     }
 
     private func isAnnotationUsable(_ annotation: Annotation) -> Bool {
@@ -1350,44 +832,45 @@ class SelectionView: NSView {
 
     /// 方向键平移：选中标注 → 移动标注；否则 → 移动选区（分别夹在选区 / 屏幕内）
     private func nudgeFocused(dx: CGFloat, dy: CGFloat) {
-        let before = currentHistoryState()
         if let index = selectedAnnotationIndex {
-            switch annotations[index].shape {
-            case .rectangle(let rect):
-                let moved = SelectionGeometry.moved(rect: rect,
-                                                    to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
-                                                    grabOffset: .zero, bounds: selection)
-                annotations[index].shape = .rectangle(moved)
-            case .text(let rect, let text, let family):
-                let moved = SelectionGeometry.moved(rect: rect,
-                                                    to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
-                                                    grabOffset: .zero, bounds: selection)
-                annotations[index].shape = .text(rect: moved, text: text, fontFamily: family)
-            case .mosaic(let rect):
-                let moved = SelectionGeometry.moved(rect: rect,
-                                                    to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
-                                                    grabOffset: .zero, bounds: selection)
-                annotations[index].shape = .mosaic(rect: moved)
-            case .arrow(let tail, let tip):
-                let moved = AnnotationGeometry.movedArrow(tail: tail, tip: tip,
-                                                          delta: CGSize(width: dx, height: dy),
-                                                          within: selection)
-                annotations[index].shape = .arrow(from: moved.tail, to: moved.tip)
-            case .brush(let points):
-                annotations[index].shape = .brush(points: AnnotationGeometry.movedPoints(
-                    points, delta: CGSize(width: dx, height: dy), within: selection
-                ))
+            performEdit {
+                switch annotations[index].shape {
+                case .rectangle(let rect):
+                    let moved = SelectionGeometry.moved(rect: rect,
+                                                        to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                        grabOffset: .zero, bounds: selection)
+                    annotations[index].shape = .rectangle(moved)
+                case .text(let rect, let text, let family):
+                    let moved = SelectionGeometry.moved(rect: rect,
+                                                        to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                        grabOffset: .zero, bounds: selection)
+                    annotations[index].shape = .text(rect: moved, text: text, fontFamily: family)
+                case .mosaic(let rect):
+                    let moved = SelectionGeometry.moved(rect: rect,
+                                                        to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                        grabOffset: .zero, bounds: selection)
+                    annotations[index].shape = .mosaic(rect: moved)
+                case .arrow(let tail, let tip):
+                    let moved = AnnotationGeometry.movedArrow(tail: tail, tip: tip,
+                                                              delta: CGSize(width: dx, height: dy),
+                                                              within: selection)
+                    annotations[index].shape = .arrow(from: moved.tail, to: moved.tip)
+                case .brush(let points):
+                    annotations[index].shape = .brush(points: AnnotationGeometry.movedPoints(
+                        points, delta: CGSize(width: dx, height: dy), within: selection
+                    ))
+                }
             }
-            commitChange(from: before)
             needsDisplay = true
             return
         }
         // 已经开始标注（有标注存在）→ 大选区锁定，方向键也不挪选区
         guard !selection.isNull, annotations.isEmpty else { return }
-        selection = SelectionGeometry.moved(rect: selection,
-                                            to: CGPoint(x: selection.minX + dx, y: selection.minY + dy),
-                                            grabOffset: .zero, bounds: bounds)
-        commitChange(from: before)
+        performEdit {
+            selection = SelectionGeometry.moved(rect: selection,
+                                                to: CGPoint(x: selection.minX + dx, y: selection.minY + dy),
+                                                grabOffset: .zero, bounds: bounds)
+        }
         needsDisplay = true
     }
 
@@ -1426,13 +909,13 @@ class SelectionView: NSView {
 
     /// 换字体：选中文本标注时改它；同时成为文本工具的当前字体
     private func applyFontFamily(_ family: String) {
-        let before = currentHistoryState()
-        if let index = selectedAnnotationIndex,
-           case .text(let rect, let text, _) = annotations[index].shape {
-            annotations[index].shape = .text(rect: rect, text: text, fontFamily: family)
+        performEdit {
+            if let index = selectedAnnotationIndex,
+               case .text(let rect, let text, _) = annotations[index].shape {
+                annotations[index].shape = .text(rect: rect, text: text, fontFamily: family)
+            }
+            styleStore.setTextFontFamily(family)
         }
-        styleStore.setTextFontFamily(family)
-        commitChange(from: before)
         needsDisplay = true
     }
 
@@ -1490,16 +973,16 @@ class SelectionView: NSView {
 
         guard commit, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let textStyle = style(for: .text)
-        let before = currentHistoryState()
         let annotation = Annotation(
             shape: .text(rect: rect, text: text, fontFamily: styleStore.textFontFamily),
             color: textStyle.color,
             lineWidth: textStyle.lineWidth
         )
-        annotations.append(annotation)
-        session.didAddAnnotation(id: annotation.id)
-        syncStyleFromSelectedAnnotation()
-        commitChange(from: before)
+        performEdit {
+            annotations.append(annotation)
+            session.didAddAnnotation(id: annotation.id)
+            syncStyleFromSelectedAnnotation()
+        }
     }
 
     /// 文字编辑框按 Esc：收下文字结束编辑（不是取消整个截图）

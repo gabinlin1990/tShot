@@ -78,7 +78,10 @@ tShot/
 ├── HotKeyCenter.swift        # Carbon RegisterEventHotKey 全局热键（不需要辅助功能权限）；支持换键/临时停用
 ├── SettingsWindowController.swift # 设置窗口 + 快捷键录制框（本地事件监听、Esc 取消、恢复默认）
 ├── MaskWindow.swift          # 无边框、不透明、level = .screenSaver 的遮罩窗口
-├── SelectionView.swift       # 选区视图：绘制冻结画面 + 压暗 + 边框/手柄/尺寸；鼠标键盘交互
+├── SelectionView.swift       # 选区视图：冻结画面 + 压暗 + 选区/标注手柄 + 尺寸；鼠标键盘交互与编辑编排（历史提交走 beginEdit/endEdit/performEdit）
+├── SelectionToolbarLayout.swift  # 工具栏/色盘纯布局：按钮矩形、贴选区上下翻转、夹回视图、点击命中、滑块加宽命中区（可单测）
+├── SelectionToolbarPainter.swift # 工具栏/色盘绘制（纯 UI 装饰，不进导出图）：图标、色盘圆盘缓存、滑块
+├── ScreenshotOutput.swift    # 截图输出：PNG 编码、默认文件名、原子写文件、剪贴板（PNG+TIFF）（可单测）
 ├── ScreenCapturer.swift      # ScreenCaptureKit：抓整屏 / 按选区裁剪
 ├── SelectionGeometry.swift   # 选区纯几何：建框、命中、移动、拉伸、有效性（可单测）
 ├── CaptureGeometry.swift     # 屏幕坐标 → 像素矩形换算（可单测）

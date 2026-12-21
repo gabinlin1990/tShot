@@ -1,0 +1,370 @@
+import Cocoa
+
+/// 工具栏/色盘绘制所需的只读状态快照（SelectionView 在 draw 时组装）
+struct SelectionToolbarRenderState {
+    let activeTool: AnnotationTool?
+    let canUndo: Bool
+    let canRedo: Bool
+    /// 当前属性区展示/编辑的那套样式
+    let style: ToolStyle
+    /// 当前属性归属哪种工具（决定滑块范围）
+    let styleKind: AnnotationTool
+    let isPickerOpen: Bool
+    let textFontFamily: String
+}
+
+/// 选区工具栏 + 色盘的绘制（纯绘制，不持有视图状态、不改任何东西）。
+/// 全部是纯 UI 装饰：不进最终导出图（导出走 AnnotationPainter）。
+enum SelectionToolbarPainter {
+    static func formatLineWidth(_ width: CGFloat) -> String {
+        let rounded = (width * 2).rounded() / 2
+        if rounded == rounded.rounded() {
+            return "\(Int(rounded))"
+        }
+        return String(format: "%.1f", rounded)
+    }
+
+    // MARK: - 工具栏
+
+    static func drawToolbar(_ layout: SelectionToolbarLayout,
+                            tools: [AnnotationTool],
+                            colors: [NSColor],
+                            state: SelectionToolbarRenderState) {
+        // 底板
+        let background = NSBezierPath(roundedRect: layout.frame, xRadius: 8, yRadius: 8)
+        NSColor(calibratedWhite: 0.12, alpha: 0.92).setFill()
+        background.fill()
+        NSColor(calibratedWhite: 1, alpha: 0.15).setStroke()
+        background.lineWidth = 1
+        background.stroke()
+
+        // 工具按钮（方框 / 箭头 / 画笔 / 文本 / 马赛克）
+        for (index, rect) in layout.toolRects.enumerated() where tools.indices.contains(index) {
+            let isActive = state.activeTool == tools[index]
+            let toolBackground = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            if isActive {
+                NSColor.white.setFill()
+            } else {
+                NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+            }
+            toolBackground.fill()
+            drawToolIcon(tools[index], in: rect, color: isActive ? .black : .white)
+        }
+
+        // 右侧最左两个：↶ 撤销 / ↷ 重做（不可用时变暗）
+        let historyButtons: [(CGRect, String, Bool)] = [
+            (layout.undoRect, "arrow.uturn.backward", state.canUndo),
+            (layout.redoRect, "arrow.uturn.forward", state.canRedo)
+        ]
+        for (rect, symbolName, enabled) in historyButtons {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            NSColor(calibratedWhite: 1, alpha: enabled ? 0.15 : 0.06).setFill()
+            bg.fill()
+            drawSymbol(symbolName, in: rect, color: enabled ? .white : NSColor(calibratedWhite: 1, alpha: 0.28))
+        }
+
+        // 右侧：下载图标（保存，紧挨 ✓ 左边）/ ✓ 确认（最右，点完等同回车）
+        let saveBackground = NSBezierPath(roundedRect: layout.saveRect, xRadius: 5, yRadius: 5)
+        NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+        saveBackground.fill()
+        drawDownloadIcon(in: layout.saveRect, color: .white)
+
+        let confirmBackground = NSBezierPath(roundedRect: layout.confirmRect, xRadius: 5, yRadius: 5)
+        NSColor.white.setFill()
+        confirmBackground.fill()
+        let check = NSBezierPath()
+        check.move(to: CGPoint(x: layout.confirmRect.minX + 9, y: layout.confirmRect.midY + 1))
+        check.line(to: CGPoint(x: layout.confirmRect.minX + 14, y: layout.confirmRect.midY - 4))
+        check.line(to: CGPoint(x: layout.confirmRect.maxX - 8, y: layout.confirmRect.midY + 5))
+        check.lineWidth = 2.2
+        check.lineCapStyle = .round
+        check.lineJoinStyle = .round
+        NSColor.black.setStroke()
+        check.stroke()
+
+        let style = state.style
+
+        // 预设颜色圆点
+        for (index, rect) in layout.colorRects.enumerated() where colors.indices.contains(index) {
+            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
+            colors[index].setFill()
+            dot.fill()
+            if colors[index].isEqual(style.color) {
+                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+                ring.lineWidth = 1.5
+                NSColor.white.setStroke()
+                ring.stroke()
+            }
+        }
+
+        // 自定义颜色（色盘）按钮：显示当前颜色
+        if let rect = layout.customColorRect {
+            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
+            style.color.setFill()
+            dot.fill()
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+            ring.lineWidth = state.isPickerOpen ? 2.5 : 1.2
+            (state.isPickerOpen ? NSColor.white : NSColor(calibratedWhite: 1, alpha: 0.7)).setStroke()
+            ring.stroke()
+            // 中间一个小「＋」，区别于纯色点
+            drawCenteredText("+", in: rect, color: NSColor(calibratedWhite: 0, alpha: 0.65))
+        }
+
+        // 字体按钮（文本工具）：显示当前字体家族，点了弹系统字体菜单
+        if let rect = layout.fontButtonRect {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+            bg.fill()
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byTruncatingTail
+            let title = NSAttributedString(string: state.textFontFamily, attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: NSColor.white,
+                .paragraphStyle: paragraph
+            ])
+            title.draw(with: rect.insetBy(dx: 4, dy: max(0, (rect.height - title.size().height) / 2)),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+
+        // 类型按钮（马赛克工具）：目前只有「马赛克」，点了弹类型菜单
+        if let rect = layout.typeButtonRect {
+            let bg = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
+            bg.fill()
+            drawCenteredText("马赛克", in: rect, color: .white, size: 11)
+        }
+
+        // 大小滑块（线宽 1–20 / 字号 8–72 / 格子大小 4–40，可拖）
+        if let track = layout.sliderTrackRect {
+            let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
+            NSColor(calibratedWhite: 1, alpha: 0.25).setFill()
+            trackPath.fill()
+
+            let range = ToolStyleStore.sliderRange(for: state.styleKind)
+            let t = (style.lineWidth - range.lowerBound) / (range.upperBound - range.lowerBound)
+            let clampedT = min(max(t, 0), 1)
+            let knobX = track.minX + track.width * clampedT
+
+            if clampedT > 0 {
+                let fillRect = CGRect(x: track.minX, y: track.minY, width: knobX - track.minX, height: track.height)
+                style.color.setFill()
+                NSBezierPath(roundedRect: fillRect, xRadius: 2, yRadius: 2).fill()
+            }
+
+            let knob = NSBezierPath(ovalIn: CGRect(x: knobX - 7, y: track.midY - 7, width: 14, height: 14))
+            NSColor.white.setFill()
+            knob.fill()
+            NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
+            knob.lineWidth = 1
+            knob.stroke()
+
+            if let rect = layout.sliderValueRect {
+                drawCenteredText(formatLineWidth(style.lineWidth), in: rect,
+                                 color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 11)
+            }
+        }
+    }
+
+    // MARK: - 色盘面板
+
+    static func drawPicker(_ layout: SelectionPickerLayout, hue: CGFloat, saturation: CGFloat, value: CGFloat) {
+        // 底板
+        let background = NSBezierPath(roundedRect: layout.frame, xRadius: 10, yRadius: 10)
+        NSColor(calibratedWhite: 0.12, alpha: 0.96).setFill()
+        background.fill()
+        NSColor(calibratedWhite: 1, alpha: 0.18).setStroke()
+        background.lineWidth = 1
+        background.stroke()
+
+        // 色相-饱和度圆盘
+        if let image = wheelImage {
+            image.draw(in: layout.wheelRect)
+        }
+
+        // 圆盘上的当前位置圈
+        let center = layout.wheelCenter
+        let radius = layout.wheelRadius
+        let angle = hue * 2 * .pi
+        let markerPoint = CGPoint(
+            x: center.x + cos(angle) * saturation * radius,
+            y: center.y + sin(angle) * saturation * radius
+        )
+        let marker = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 5, y: markerPoint.y - 5, width: 10, height: 10))
+        marker.lineWidth = 2
+        NSColor.white.setStroke()
+        marker.stroke()
+        let markerInner = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 3, y: markerPoint.y - 3, width: 6, height: 6))
+        markerInner.lineWidth = 1
+        NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
+        markerInner.stroke()
+
+        // 明度条（上亮下暗）
+        let valueRect = layout.valueRect
+        let steps = max(1, Int(valueRect.height))
+        for step in 0..<steps {
+            let v = 1 - (CGFloat(step) + 0.5) / CGFloat(steps)
+            let rgb = AnnotationGeometry.rgbFromHSV(h: hue, s: saturation, v: v)
+            NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1).setFill()
+            NSBezierPath(rect: CGRect(x: valueRect.minX, y: valueRect.maxY - CGFloat(step) - 1,
+                                      width: valueRect.width, height: 1)).fill()
+        }
+        // 明度条上的位置线
+        let knobY = valueRect.minY + valueRect.height * value
+        let knob = NSBezierPath()
+        knob.move(to: CGPoint(x: valueRect.minX - 3, y: knobY))
+        knob.line(to: CGPoint(x: valueRect.maxX + 3, y: knobY))
+        knob.lineWidth = 2
+        NSColor.white.setStroke()
+        knob.stroke()
+    }
+
+    /// 色相-饱和度圆盘（角度 = 色相，半径 = 饱和度）；按 200×200 像素生成一次并缓存
+    private static let wheelImage: NSImage? = makeWheelImage()
+
+    private static func makeWheelImage() -> NSImage? {
+        let diameter = 200
+        var pixels = [UInt8](repeating: 0, count: diameter * diameter * 4)
+        let center = (CGFloat(diameter) - 1) / 2
+        let radius = CGFloat(diameter) / 2 - 1
+
+        for row in 0..<diameter {
+            let y = CGFloat(diameter - 1 - row) - center      // 视图坐标 y 向上
+            for col in 0..<diameter {
+                let x = CGFloat(col) - center
+                let dist = (x * x + y * y).squareRoot()
+                let offset = (row * diameter + col) * 4
+                if dist <= radius {
+                    var hue = atan2(y, x) / (2 * .pi)
+                    if hue < 0 { hue += 1 }
+                    let sat = min(dist / radius, 1)
+                    let rgb = AnnotationGeometry.rgbFromHSV(h: hue, s: sat, v: 1)
+                    pixels[offset] = UInt8(max(0, min(255, (rgb.r * 255).rounded())))
+                    pixels[offset + 1] = UInt8(max(0, min(255, (rgb.g * 255).rounded())))
+                    pixels[offset + 2] = UInt8(max(0, min(255, (rgb.b * 255).rounded())))
+                    pixels[offset + 3] = 255
+                }
+            }
+        }
+
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let cgImage = CGImage(
+                  width: diameter,
+                  height: diameter,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: diameter * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: true,
+                  intent: .defaultIntent
+              ) else {
+            return nil
+        }
+
+        return NSImage(cgImage: cgImage, size: CGSize(width: 100, height: 100))
+    }
+
+    // MARK: - 图标
+
+    /// 工具图标：方框 / 箭头 / 画笔 / 文本 T / 马赛克棋盘格，用贝塞尔画，不依赖字体符号
+    private static func drawToolIcon(_ tool: AnnotationTool, in rect: CGRect, color: NSColor) {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let path = NSBezierPath()
+        path.lineWidth = 1.8
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+
+        switch tool {
+        case .rectangle:
+            let box = CGRect(x: center.x - 7, y: center.y - 5.5, width: 14, height: 11)
+            path.appendRect(box)
+        case .arrow:
+            let tail = CGPoint(x: center.x - 7, y: center.y - 6)
+            let tip = CGPoint(x: center.x + 7, y: center.y + 6)
+            path.move(to: tail)
+            path.line(to: tip)
+            if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip, lineWidth: 1.6) {
+                path.move(to: head.left)
+                path.line(to: tip)
+                path.line(to: head.right)
+            }
+        case .brush:
+            // 一笔波浪
+            path.move(to: CGPoint(x: center.x - 8, y: center.y - 3))
+            path.curve(to: CGPoint(x: center.x + 1, y: center.y + 1),
+                       controlPoint1: CGPoint(x: center.x - 4, y: center.y + 7),
+                       controlPoint2: CGPoint(x: center.x - 2, y: center.y - 6))
+            path.curve(to: CGPoint(x: center.x + 8, y: center.y + 3),
+                       controlPoint1: CGPoint(x: center.x + 4, y: center.y + 6),
+                       controlPoint2: CGPoint(x: center.x + 5, y: center.y + 4))
+        case .text:
+            // 字母 T
+            path.move(to: CGPoint(x: center.x - 6, y: center.y + 5.5))
+            path.line(to: CGPoint(x: center.x + 6, y: center.y + 5.5))
+            path.move(to: CGPoint(x: center.x, y: center.y + 5.5))
+            path.line(to: CGPoint(x: center.x, y: center.y - 6))
+        case .mosaic:
+            // 棋盘格小方块
+            let cells: [(CGFloat, CGFloat)] = [(0, 0), (2, 0), (1, 1), (0, 2), (2, 2)]
+            let cellSide: CGFloat = 4
+            let originX = center.x - 7
+            let originY = center.y - 7
+            for (ix, iy) in cells {
+                path.appendRect(CGRect(x: originX + ix * 5, y: originY + iy * 5, width: cellSide, height: cellSide))
+            }
+            color.setFill()
+            path.fill()
+            return
+        }
+        color.setStroke()
+        path.stroke()
+    }
+
+    /// 下载图标：向下箭头 + 底部托盘（保存按钮）
+    private static func drawDownloadIcon(in rect: CGRect, color: NSColor) {
+        let cx = rect.midX
+        let cy = rect.midY
+        let path = NSBezierPath()
+        path.lineWidth = 1.8
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        // 竖杆 + 箭头
+        path.move(to: CGPoint(x: cx, y: cy + 6))
+        path.line(to: CGPoint(x: cx, y: cy - 2.5))
+        path.move(to: CGPoint(x: cx - 4, y: cy + 2))
+        path.line(to: CGPoint(x: cx, y: cy - 2.5))
+        path.line(to: CGPoint(x: cx + 4, y: cy + 2))
+        // 托盘（U 形）
+        path.move(to: CGPoint(x: cx - 7, y: cy - 3.5))
+        path.line(to: CGPoint(x: cx - 7, y: cy - 6.5))
+        path.line(to: CGPoint(x: cx + 7, y: cy - 6.5))
+        path.line(to: CGPoint(x: cx + 7, y: cy - 3.5))
+        color.setStroke()
+        path.stroke()
+    }
+
+    /// 用 SF Symbols 画符号图标并染色（撤销 / 重做）
+    private static func drawSymbol(_ name: String, in rect: CGRect, color: NSColor) {
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) else { return }
+        let size = image.size
+        let drawRect = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                              width: size.width, height: size.height)
+        image.draw(in: drawRect)
+    }
+
+    private static func drawCenteredText(_ text: String, in rect: CGRect, color: NSColor, size: CGFloat = 12) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: size, weight: .medium),
+            .foregroundColor: color
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let textSize = attributed.size()
+        attributed.draw(at: CGPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2))
+    }
+}

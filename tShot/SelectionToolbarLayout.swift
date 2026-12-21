@@ -1,0 +1,250 @@
+import CoreGraphics
+
+/// 工具栏的交互项（点击命中的结果）
+enum SelectionToolbarItem: Equatable {
+    case tool(AnnotationTool)       // 方框/箭头/画笔/文本/马赛克 开关
+    case font                       // 文本字体（弹系统字体菜单）
+    case mosaicType                 // 模糊类型（弹菜单，目前只有马赛克）
+    case color(Int)                 // 预设颜色圆点
+    case customColor                // 打开/关闭色盘
+    case undo                       // 撤销
+    case redo                       // 重做
+    case save                       // 保存 PNG 到本地
+    case confirm                    // ✓ 确认（同回车）
+}
+
+/// 工具栏 / 色盘的尺寸常量（纯布局与绘制用，集中一处改）
+enum SelectionToolbarMetrics {
+    static let padding: CGFloat = 8
+    static let paddingV: CGFloat = 6
+    static let rowHeight: CGFloat = 24
+    static let rowGap: CGFloat = 4
+    static let toolWidth: CGFloat = 44
+    static let toolSpacing: CGFloat = 4
+    static let colorDotSize: CGFloat = 22
+    static let colorDotSpacing: CGFloat = 2
+    static let sliderTrackWidth: CGFloat = 110
+    static let sliderTrackHeight: CGFloat = 4
+    static let sliderValueWidth: CGFloat = 34
+    static let saveButtonWidth: CGFloat = 30
+    static let confirmButtonWidth: CGFloat = 30
+    static let historyButtonWidth: CGFloat = 30
+    static let rightButtonsGap: CGFloat = 4
+    static let rightBlockLeftGap: CGFloat = 16
+    static let fontButtonWidth: CGFloat = 88
+    static let mosaicTypeButtonWidth: CGFloat = 64
+    static let pickerSize = CGSize(width: 144, height: 120)
+    /// 贴边时与视图边缘保持的最小距离
+    static let edge: CGFloat = 8
+}
+
+/// 工具栏布局（纯几何计算，不依赖 AppKit / 视图状态，可单测）。
+/// 输入：选区、视图 bounds、属性区是否展开、当前属性归属的工具、工具数、预设颜色数。
+struct SelectionToolbarLayout {
+    let frame: CGRect
+    let toolRects: [CGRect]         // 第一行：顺序与 tools 一致
+    let colorRects: [CGRect]        // 第二行（属性区）：未点工具/未选中标注时为空
+    let customColorRect: CGRect?
+    let fontButtonRect: CGRect?     // 文本工具：字体按钮
+    let typeButtonRect: CGRect?     // 马赛克工具：类型按钮
+    let sliderTrackRect: CGRect?    // 粗细/字号/格子大小 滑块轨道
+    let sliderValueRect: CGRect?    // 滑块右侧数值文字
+    let undoRect: CGRect            // 第一行右侧：撤销
+    let redoRect: CGRect            // 第一行右侧：重做
+    let saveRect: CGRect            // 第一行右侧：保存
+    let confirmRect: CGRect         // 第一行最右：✓ 确认
+
+    /// 选区无效（没有选东西）时返回 nil
+    static func make(selection: CGRect,
+                     bounds: CGRect,
+                     showsAttributes: Bool,
+                     styleKind: AnnotationTool,
+                     toolCount: Int,
+                     colorCount: Int) -> SelectionToolbarLayout? {
+        guard SelectionGeometry.isValid(selection) else { return nil }
+
+        let showsColors = styleKind != .mosaic
+        let showsFont = styleKind == .text
+        let showsType = styleKind == .mosaic
+
+        let toolsWidth = CGFloat(toolCount) * SelectionToolbarMetrics.toolWidth
+            + CGFloat(max(toolCount - 1, 0)) * SelectionToolbarMetrics.toolSpacing
+        let rightWidth = SelectionToolbarMetrics.historyButtonWidth * 2
+            + SelectionToolbarMetrics.rightButtonsGap * 2
+            + SelectionToolbarMetrics.saveButtonWidth
+            + SelectionToolbarMetrics.rightButtonsGap
+            + SelectionToolbarMetrics.confirmButtonWidth
+        let toolsRowWidth = toolsWidth + SelectionToolbarMetrics.rightBlockLeftGap + rightWidth
+
+        let colorsWidth = showsColors
+            ? CGFloat(colorCount) * (SelectionToolbarMetrics.colorDotSize + SelectionToolbarMetrics.colorDotSpacing)
+                - SelectionToolbarMetrics.colorDotSpacing + 6 + SelectionToolbarMetrics.colorDotSize
+            : 0
+        let fontBlockWidth = showsFont ? 6 + SelectionToolbarMetrics.fontButtonWidth : 0
+        let typeBlockWidth = showsType ? SelectionToolbarMetrics.mosaicTypeButtonWidth : 0
+        let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth
+            + 10 + SelectionToolbarMetrics.sliderTrackWidth + 6 + SelectionToolbarMetrics.sliderValueWidth
+        let contentWidth = showsAttributes ? max(attrsWidth, toolsRowWidth) : toolsRowWidth
+        let totalWidth = SelectionToolbarMetrics.padding + contentWidth + SelectionToolbarMetrics.padding
+
+        let rowHeight = SelectionToolbarMetrics.rowHeight
+        let contentHeight = showsAttributes ? (rowHeight + SelectionToolbarMetrics.rowGap + rowHeight) : rowHeight
+        let height = SelectionToolbarMetrics.paddingV + contentHeight + SelectionToolbarMetrics.paddingV
+
+        // 默认贴选区下方；放不下放上方；再不行夹在屏幕里
+        let edge = SelectionToolbarMetrics.edge
+        var y = selection.minY - edge - height
+        if y < edge {
+            y = selection.maxY + edge
+        }
+        if y + height > bounds.height - edge {
+            y = bounds.height - height - edge
+        }
+        var x = selection.minX
+        x = min(max(x, edge), bounds.width - totalWidth - edge)
+
+        let frame = CGRect(x: x, y: y, width: totalWidth, height: height)
+
+        // 第一行（上）：工具按钮
+        let topMidY = frame.maxY - SelectionToolbarMetrics.paddingV - rowHeight / 2
+        var toolRects: [CGRect] = []
+        var cursorX = frame.minX + SelectionToolbarMetrics.padding
+        for _ in 0..<toolCount {
+            toolRects.append(CGRect(x: cursorX, y: topMidY - rowHeight / 2,
+                                    width: SelectionToolbarMetrics.toolWidth, height: rowHeight))
+            cursorX += SelectionToolbarMetrics.toolWidth + SelectionToolbarMetrics.toolSpacing
+        }
+
+        // 第一行右侧：✓ 确认在最右，保存是它左边（从右数第二个），再往左是重做、撤销
+        let confirmRect = CGRect(x: frame.maxX - SelectionToolbarMetrics.padding - SelectionToolbarMetrics.confirmButtonWidth,
+                                 y: topMidY - rowHeight / 2,
+                                 width: SelectionToolbarMetrics.confirmButtonWidth, height: rowHeight)
+        let saveRect = CGRect(x: confirmRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.saveButtonWidth,
+                              y: topMidY - rowHeight / 2,
+                              width: SelectionToolbarMetrics.saveButtonWidth, height: rowHeight)
+        let redoRect = CGRect(x: saveRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.historyButtonWidth,
+                              y: topMidY - rowHeight / 2,
+                              width: SelectionToolbarMetrics.historyButtonWidth, height: rowHeight)
+        let undoRect = CGRect(x: redoRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.historyButtonWidth,
+                              y: topMidY - rowHeight / 2,
+                              width: SelectionToolbarMetrics.historyButtonWidth, height: rowHeight)
+
+        // 第二行（下）：属性区 —— 颜色圆点 / 色盘按钮 / 字体按钮（文本）/ 类型按钮（马赛克）/ 大小滑块
+        var colorRects: [CGRect] = []
+        var customColorRect: CGRect?
+        var fontButtonRect: CGRect?
+        var typeButtonRect: CGRect?
+        var sliderTrackRect: CGRect?
+        var sliderValueRect: CGRect?
+        if showsAttributes {
+            let bottomMidY = frame.minY + SelectionToolbarMetrics.paddingV + rowHeight / 2
+            var cx = frame.minX + SelectionToolbarMetrics.padding
+            if showsColors {
+                for _ in 0..<colorCount {
+                    colorRects.append(CGRect(x: cx, y: bottomMidY - SelectionToolbarMetrics.colorDotSize / 2,
+                                             width: SelectionToolbarMetrics.colorDotSize,
+                                             height: SelectionToolbarMetrics.colorDotSize))
+                    cx += SelectionToolbarMetrics.colorDotSize + SelectionToolbarMetrics.colorDotSpacing
+                }
+                cx -= SelectionToolbarMetrics.colorDotSpacing
+
+                cx += 6
+                customColorRect = CGRect(x: cx, y: bottomMidY - SelectionToolbarMetrics.colorDotSize / 2,
+                                         width: SelectionToolbarMetrics.colorDotSize,
+                                         height: SelectionToolbarMetrics.colorDotSize)
+                cx += SelectionToolbarMetrics.colorDotSize
+            }
+            if showsFont {
+                cx += 6
+                fontButtonRect = CGRect(x: cx, y: bottomMidY - 11,
+                                        width: SelectionToolbarMetrics.fontButtonWidth, height: 22)
+                cx += SelectionToolbarMetrics.fontButtonWidth
+            }
+            if showsType {
+                typeButtonRect = CGRect(x: cx, y: bottomMidY - 11,
+                                        width: SelectionToolbarMetrics.mosaicTypeButtonWidth, height: 22)
+                cx += SelectionToolbarMetrics.mosaicTypeButtonWidth
+            }
+            cx += 10
+            sliderTrackRect = CGRect(x: cx, y: bottomMidY - SelectionToolbarMetrics.sliderTrackHeight / 2,
+                                     width: SelectionToolbarMetrics.sliderTrackWidth,
+                                     height: SelectionToolbarMetrics.sliderTrackHeight)
+            cx += SelectionToolbarMetrics.sliderTrackWidth + 6
+            sliderValueRect = CGRect(x: cx, y: bottomMidY - 10,
+                                     width: SelectionToolbarMetrics.sliderValueWidth, height: 20)
+        }
+
+        return SelectionToolbarLayout(
+            frame: frame,
+            toolRects: toolRects,
+            colorRects: colorRects,
+            customColorRect: customColorRect,
+            fontButtonRect: fontButtonRect,
+            typeButtonRect: typeButtonRect,
+            sliderTrackRect: sliderTrackRect,
+            sliderValueRect: sliderValueRect,
+            undoRect: undoRect,
+            redoRect: redoRect,
+            saveRect: saveRect,
+            confirmRect: confirmRect
+        )
+    }
+
+    /// 点击命中：返回命中的交互项（tools 用于把 toolRects 下标映射回工具）
+    func item(at point: CGPoint, tools: [AnnotationTool]) -> SelectionToolbarItem? {
+        if confirmRect.contains(point) { return .confirm }
+        if saveRect.contains(point) { return .save }
+        if undoRect.contains(point) { return .undo }
+        if redoRect.contains(point) { return .redo }
+        for (index, rect) in toolRects.enumerated() where rect.contains(point) {
+            guard tools.indices.contains(index) else { continue }
+            return .tool(tools[index])
+        }
+        for (index, rect) in colorRects.enumerated() where rect.contains(point) {
+            return .color(index)
+        }
+        if let rect = customColorRect, rect.contains(point) {
+            return .customColor
+        }
+        if let rect = fontButtonRect, rect.contains(point) {
+            return .font
+        }
+        if let rect = typeButtonRect, rect.contains(point) {
+            return .mosaicType
+        }
+        return nil
+    }
+
+    /// 粗细滑块的命中区（轨道加宽，好拖）
+    func sliderHitRect() -> CGRect? {
+        sliderTrackRect?.insetBy(dx: -6, dy: -12)
+    }
+}
+
+/// 色盘面板布局（挂在工具栏上方或下方，夹在视图内）
+struct SelectionPickerLayout {
+    let frame: CGRect
+    let wheelRect: CGRect
+    let valueRect: CGRect
+
+    var wheelCenter: CGPoint { CGPoint(x: wheelRect.midX, y: wheelRect.midY) }
+    var wheelRadius: CGFloat { wheelRect.width / 2 }
+
+    static func make(toolbarFrame: CGRect, bounds: CGRect) -> SelectionPickerLayout {
+        let size = SelectionToolbarMetrics.pickerSize
+        let edge = SelectionToolbarMetrics.edge
+
+        var x = toolbarFrame.minX
+        x = min(max(x, edge), bounds.width - size.width - edge)
+        var y = toolbarFrame.maxY + 6
+        if y + size.height > bounds.height - edge {
+            y = toolbarFrame.minY - 6 - size.height
+        }
+        if y < edge { y = edge }
+
+        let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+        let wheelRect = CGRect(x: frame.minX + 10, y: frame.minY + 10, width: 100, height: 100)
+        let valueRect = CGRect(x: wheelRect.maxX + 10, y: frame.minY + 10, width: 14, height: 100)
+        return SelectionPickerLayout(frame: frame, wheelRect: wheelRect, valueRect: valueRect)
+    }
+}

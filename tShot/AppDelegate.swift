@@ -145,7 +145,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
                                                            screenRect: screenRect, viewRect: viewRect,
                                                            annotations: annotations)
-                    try self.copyToPasteboard(image)
+                    try ScreenshotOutput.copyToPasteboard(image)
                     print("已复制到剪贴板: \(image.width)×\(image.height)（标注 \(annotations.count) 个）")
                 } catch {
                     self.showError(error)
@@ -191,11 +191,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑
     private func promptSave(_ image: CGImage) {
-        guard let png = pngData(image) else {
-            showError(SaveError.encodeFailed)
-            return
-        }
-
         isSaving = true
         defer { isSaving = false }
 
@@ -207,7 +202,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = NSSavePanel()
         panel.title = "保存截图"
         panel.prompt = "保存"
-        panel.nameFieldStringValue = defaultSaveName()
+        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName()
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
@@ -215,12 +210,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try png.write(to: url, options: .atomic)
+                try ScreenshotOutput.writePNG(image, to: url)
                 closeMaskWindows()
                 print("已保存到: \(url.path)（\(image.width)×\(image.height)）")
             } catch {
                 closeMaskWindows()
-                showError(SaveError.writeFailed(error.localizedDescription))
+                showError(error)
             }
         } else {
             // 取消：把遮罩原样恢复，继续编辑
@@ -242,33 +237,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 window.orderFrontRegardless()
             }
-        }
-    }
-
-    private func defaultSaveName() -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return "tShot \(formatter.string(from: Date())).png"
-    }
-
-    private func pngData(_ image: CGImage) -> Data? {
-        NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-    }
-
-    /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）
-    private func copyToPasteboard(_ image: CGImage) throws {
-        guard let png = pngData(image) else {
-            throw CaptureError.encodeFailed
-        }
-
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setData(png, forType: .png)
-
-        let nsImage = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
-        if let tiff = nsImage.tiffRepresentation {
-            pasteboard.setData(tiff, forType: .tiff)
         }
     }
 
@@ -294,19 +262,5 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "截屏失败"
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         alert.runModal()
-    }
-}
-
-enum SaveError: LocalizedError {
-    case encodeFailed
-    case writeFailed(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .encodeFailed:
-            return "无法把截图编码成 PNG。"
-        case .writeFailed(let message):
-            return "保存文件失败：\(message)"
-        }
     }
 }

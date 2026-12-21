@@ -14,10 +14,12 @@ swiftc -typecheck -target "$(uname -m)-apple-macos14.0" tShot/*.swift tShot/Capa
 echo "==> 编译测试 (swiftc)"
 swiftc -O \
   tShot/SelectionGeometry.swift \
+  tShot/SelectionToolbarLayout.swift \
   tShot/CaptureGeometry.swift \
   tShot/Annotation.swift \
   tShot/AnnotationDocument.swift \
   tShot/ToolStyleStore.swift \
+  tShot/ScreenshotOutput.swift \
   tShot/AnnotationGeometry.swift \
   tShot/AnnotationPainter.swift \
   tShot/AnnotationRenderer.swift \
@@ -38,6 +40,8 @@ swiftc -O \
   Tests/OCRTests.swift \
   Tests/AnnotationPainterTests.swift \
   Tests/DocumentModelTests.swift \
+  Tests/ToolbarLayoutTests.swift \
+  Tests/OutputTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 
