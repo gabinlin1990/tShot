@@ -1,0 +1,220 @@
+import Cocoa
+
+/// 截图 / 保存完成后的缩略通知浮窗。
+/// 无边框 + nonactivating（**不抢焦点**，当前 App 继续收键盘），贴屏幕右上角，
+/// 2.5s 自动消失；点击后在 Finder 里显示保存的文件（没有文件就只是关掉）。
+/// 多条同时存在时按 index 向下排（见 `ThumbnailNotificationLayout`），互不重叠。
+final class ThumbnailNotificationController: NSWindowController {
+    /// 自动消失延时
+    static let displayDuration: TimeInterval = 2.5
+
+    /// 关掉后通知呈现器（用它重排剩下的）
+    var onDismiss: (() -> Void)?
+
+    private let fileURL: URL?
+    private let notificationView: ThumbnailNotificationView
+    private var dismissWorkItem: DispatchWorkItem?
+    private var isDismissed = false
+
+    init(frame: CGRect, image: CGImage, notice: OutputNotice, fileURL: URL?) {
+        self.fileURL = fileURL
+        self.notificationView = ThumbnailNotificationView(frame: CGRect(origin: .zero, size: frame.size))
+        super.init(window: ThumbnailNotificationPanel(contentRect: frame))
+
+        notificationView.image = image
+        notificationView.notice = notice
+        notificationView.onClick = { [weak self] in self?.handleClick() }
+        window?.contentView = notificationView
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 显示（轻微淡入 + 定时自动关闭）
+    func present() {
+        guard let window else { return }
+        window.orderFrontRegardless()
+        PanelStyle.fadeIn(window)
+
+        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
+        dismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.displayDuration, execute: work)
+    }
+
+    /// 点通知：有文件 → 在 Finder 里显示；然后关掉
+    private func handleClick() {
+        if let fileURL {
+            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+        }
+        dismiss()
+    }
+
+    /// 淡出并关闭（重复调用无害）
+    func dismiss() {
+        guard !isDismissed else { return }
+        isDismissed = true
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+
+        guard let window, window.isVisible else {
+            finish()
+            return
+        }
+        PanelStyle.fadeOut(window) { [weak self] in
+            self?.window?.orderOut(nil)
+            self?.finish()
+        }
+    }
+
+    private func finish() {
+        let handler = onDismiss
+        onDismiss = nil
+        close()
+        handler?()
+    }
+}
+
+/// 通知面板：不激活 App（nonactivating）、不接键盘、常驻浮层最上
+private final class ThumbnailNotificationPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init(contentRect: CGRect) {
+        super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .statusBar
+        isFloatingPanel = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        // 不参与 ⌘Tab / 窗口循环，跟着当前空间显示
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    }
+}
+
+/// 通知内容：左缩略图 + 右两行文字（标题 / 细节），整块可点
+private final class ThumbnailNotificationView: NSView {
+    var image: CGImage? { didSet { needsDisplay = true } }
+    var notice = OutputNotice(title: "", detail: "") { didSet { needsDisplay = true } }
+    var onClick: (() -> Void)?
+
+    override var isOpaque: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // 统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
+        PanelStyle.fillPanel(in: bounds)
+
+        // 左：缩略图（等比缩放居中，细边框）
+        let thumbRect = ThumbnailNotificationLayout.thumbnailRect(in: bounds)
+        if let image, thumbRect.width > 0, thumbRect.height > 0 {
+            let box = NSBezierPath(roundedRect: thumbRect, xRadius: 6, yRadius: 6)
+            NSColor(calibratedWhite: 0, alpha: 0.35).setFill()
+            box.fill()
+
+            let imageSize = CGSize(width: image.width, height: image.height)
+            let scale = min(thumbRect.width / max(imageSize.width, 1), thumbRect.height / max(imageSize.height, 1))
+            let fitted = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+            let drawRect = CGRect(x: thumbRect.midX - fitted.width / 2, y: thumbRect.midY - fitted.height / 2,
+                                  width: fitted.width, height: fitted.height)
+
+            NSGraphicsContext.saveGraphicsState()
+            box.addClip()
+            NSImage(cgImage: image, size: imageSize).draw(in: drawRect)
+            NSGraphicsContext.restoreGraphicsState()
+
+            PanelStyle.borderColor.setStroke()
+            box.lineWidth = 1
+            box.stroke()
+        }
+
+        // 右：标题 + 细节
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+
+        let title = NSAttributedString(string: notice.title, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.96),
+            .paragraphStyle: paragraph
+        ])
+        title.draw(with: ThumbnailNotificationLayout.titleRect(in: bounds),
+                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+
+        let detail = NSAttributedString(string: notice.detail, attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.62),
+            .paragraphStyle: paragraph
+        ])
+        detail.draw(with: ThumbnailNotificationLayout.detailRect(in: bounds),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+    }
+}
+
+/// 通知呈现器：管当前屏幕上所有通知的排布（顺序排列、不重叠、超出容量挤掉最旧的）
+final class ThumbnailNotificationPresenter {
+    static let shared = ThumbnailNotificationPresenter()
+
+    private var controllers: [ThumbnailNotificationController] = []
+
+    private init() {}
+
+    /// 当前正在显示的通知条数（诊断 / 单测观察用）
+    var count: Int { controllers.count }
+
+    /// 弹一条通知（不抢焦点）
+    func show(image: CGImage, notice: OutputNotice, fileURL: URL? = nil) {
+        let visible = currentVisibleFrame()
+        let capacity = ThumbnailNotificationLayout.capacity(visibleFrame: visible)
+        guard capacity > 0 else { return }
+
+        // 超出容量：先收掉最旧的（不触发重排）
+        while controllers.count >= capacity {
+            let oldest = controllers.removeFirst()
+            oldest.onDismiss = nil
+            oldest.dismiss()
+        }
+
+        let index = controllers.count
+        let frame = ThumbnailNotificationLayout.frame(index: index, visibleFrame: visible)
+        let controller = ThumbnailNotificationController(frame: frame, image: image,
+                                                         notice: notice, fileURL: fileURL)
+        controller.onDismiss = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            self.controllers.removeAll { $0 === controller }
+            self.relayout(visibleFrame: visible)
+        }
+        controllers.append(controller)
+        controller.present()
+    }
+
+    /// 收起全部通知（退出 / 关贴图时用）
+    func dismissAll() {
+        let all = controllers
+        controllers.removeAll()
+        for controller in all {
+            controller.onDismiss = nil
+            controller.dismiss()
+        }
+    }
+
+    private func relayout(visibleFrame: CGRect) {
+        for (index, controller) in controllers.enumerated() {
+            let frame = ThumbnailNotificationLayout.frame(index: index, visibleFrame: visibleFrame)
+            controller.window?.setFrame(frame, display: true)
+        }
+    }
+
+    /// 通知挂在鼠标所在的屏（没有就主屏）
+    private func currentVisibleFrame() -> CGRect {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+        return screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+}

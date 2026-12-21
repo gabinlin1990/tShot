@@ -105,15 +105,7 @@ final class CaptureFlowController {
             }
             view.onConfirm = { [weak self] viewRect, annotations in
                 guard let self else { return }
-                do {
-                    let result = try self.composeAndClose(ownerIndex: index, viewRect: viewRect,
-                                                          annotations: annotations)
-                    try ScreenshotOutput.copyToPasteboard(result.image)
-                    captureLogger.info("已复制到剪贴板: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                    self.addToShelf(image: result.image, pointSize: result.pointSize)
-                } catch {
-                    self.showError(error)
-                }
+                self.performConfirm(ownerIndex: index, viewRect: viewRect, annotations: annotations)
             }
             view.onPin = { [weak self] viewRect, annotations in
                 guard let self else { return }
@@ -122,6 +114,8 @@ final class CaptureFlowController {
                                                           annotations: annotations)
                     PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
                     captureLogger.info("已贴图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                    self.addToShelf(image: result.image, pointSize: result.pointSize)
+                    self.notify(image: result.image, action: .pin)
                 } catch {
                     self.showError(error)
                 }
@@ -158,6 +152,8 @@ final class CaptureFlowController {
             } else {
                 window.orderFrontRegardless()
             }
+            // 轻微淡入（0.12s）：窗口此时已经是 key window，回车 / ESC / 拖动立刻可用，不拖慢手感
+            window.fadeIn()
             targets.append(MaskTarget(screen: item.screen, image: item.image, window: window, view: view))
         }
         maskTargets = targets
@@ -184,6 +180,94 @@ final class CaptureFlowController {
             let local = target.view.convert(windowRect, from: nil)
             target.view.crossScreenHighlight = local.intersects(target.view.bounds) ? local : nil
         }
+    }
+
+    /// 回车 / 工具栏 ✓：按设置的「确认动作」走。
+    /// - 保存动作先不关遮罩（保存面板取消后还能回来继续编辑）
+    /// - 复制 / 贴图动作：合成完立刻关遮罩再执行
+    private func performConfirm(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation]) {
+        do {
+            let preferences = OutputPreferencesStore.load()
+            if preferences.confirmAction == .save {
+                guard let globalRect = globalRect(ownerIndex: ownerIndex, viewRect: viewRect) else {
+                    throw CaptureError.cropFailed
+                }
+                let result = try composeFinalImage(targets: maskTargets, ownerIndex: ownerIndex,
+                                                   globalRect: globalRect, viewRect: viewRect,
+                                                   annotations: annotations)
+                captureLogger.info("确认截图（保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                promptSave(result.image, pointSize: result.pointSize)
+            } else {
+                let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
+                                                 annotations: annotations)
+                captureLogger.info("确认截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                performConfirmAction(image: result.image, pointSize: result.pointSize, screenRect: result.globalRect)
+            }
+        } catch {
+            showError(error)
+        }
+    }
+
+    /// 回车 / 工具栏 ✓ 的出口：按设置里的「确认动作」执行（默认复制到剪贴板）。
+    /// - 复制：写剪贴板 + 存暂存
+    /// - 贴图：原位贴到屏幕上 + 存暂存
+    /// - 保存：走 NSSavePanel 手动选位置（这种手动保存不再额外自动保存）
+    /// 「自动保存」开着且这次不是手动保存动作 → 再往自动保存目录存一份 PNG。
+    private func performConfirmAction(image: CGImage, pointSize: CGSize, screenRect: CGRect) {
+        let preferences = OutputPreferencesStore.load()
+
+        switch preferences.confirmAction {
+        case .copy:
+            do {
+                try ScreenshotOutput.copyToPasteboard(image)
+                captureLogger.info("已复制到剪贴板: \(image.width)×\(image.height)")
+            } catch {
+                showError(error)
+                return
+            }
+            addToShelf(image: image, pointSize: pointSize)
+            let autoSaved = autoSave(image: image, preferences: preferences)
+            notify(image: image, action: .copy, autoSavedURL: autoSaved)
+
+        case .pin:
+            PinManager.shared.pin(image: image, pointSize: pointSize, near: screenRect)
+            captureLogger.info("已贴图: \(image.width)×\(image.height)")
+            addToShelf(image: image, pointSize: pointSize)
+            let autoSaved = autoSave(image: image, preferences: preferences)
+            notify(image: image, action: .pin, autoSavedURL: autoSaved)
+
+        case .save:
+            promptSave(image, pointSize: pointSize)
+        }
+    }
+
+    /// 自动保存：按设置把图额外存一份 PNG 到自动保存目录（重名自动 -2/-3 后缀），返回存到的文件。
+    /// 没开开关就返回 nil；失败只记日志（不影响已经复制/贴好的图）。
+    private func autoSave(image: CGImage, preferences: OutputPreferences) -> URL? {
+        guard preferences.autoSaveEnabled else { return nil }
+        let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
+        do {
+            let url = try ScreenshotOutput.autoSave(image, in: directory)
+            captureLogger.info("已自动保存到: \(url.path, privacy: .public)")
+            return url
+        } catch {
+            captureLogger.error("自动保存失败: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// 缩略通知浮窗（不抢焦点，2.5s 自动消失；有文件时点一下在 Finder 里显示）
+    private func notify(image: CGImage, action: ConfirmAction,
+                        savedURL: URL? = nil, autoSavedURL: URL? = nil) {
+        let notice = OutputNotice.make(
+            action: action,
+            pixelWidth: image.width,
+            pixelHeight: image.height,
+            savedFileName: savedURL?.lastPathComponent,
+            autoSavedFileName: autoSavedURL?.lastPathComponent
+        )
+        ThumbnailNotificationPresenter.shared.show(image: image, notice: notice,
+                                                   fileURL: savedURL ?? autoSavedURL)
     }
 
     /// 从遮罩切到长截图模式：遮罩退场 → 还焦点给原 App → 选区滚动监测 + 左侧预览 + 实时拼接
@@ -316,7 +400,8 @@ final class CaptureFlowController {
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        // 起始目录：设置里配过的自动保存目录（没配就是桌面）
+        panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(OutputPreferencesStore.load())
 
         if panel.runModal() == .OK, let url = panel.url {
             do {
@@ -324,6 +409,7 @@ final class CaptureFlowController {
                 closeMaskWindows()
                 captureLogger.info("已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
                 addToShelf(image: image, pointSize: pointSize)
+                notify(image: image, action: .save, savedURL: url)
             } catch {
                 closeMaskWindows()
                 showError(error)

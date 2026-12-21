@@ -36,4 +36,10 @@ class MaskWindow: NSWindow {
             screenshot: screenshot
         )
     }
+
+    /// 轻微淡入（0.12s，alpha 0 → 1）：只是视觉过渡，不阻塞事件循环——
+    /// 窗口在动画开始前就已经是 key window，回车 / ESC / 拖动立刻可用，手感不打折。
+    func fadeIn(duration: TimeInterval = PanelStyle.fadeInDuration) {
+        PanelStyle.fadeIn(self, duration: duration)
+    }
 }

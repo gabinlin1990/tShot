@@ -767,7 +767,7 @@ func runRecordingAudioTests() -> Int {
         aExpectEqual(legacy.showsCursor, false, "旧数据光标照常读")
         aExpectEqual(legacy.countdownSeconds, 3, "旧数据倒计时照常读")
 
-        // 保存麦克风开 → 字面键名持久化 + 回读一致
+        // 保存麦克风开 → 版本化快照持久化（合并了「配置健壮性」后不再写裸 key）+ 回读一致
         var toSave = RecordingOptions.default
         toSave.capturesMicrophone = true
         toSave.capturesSystemAudio = true
@@ -776,9 +776,10 @@ func runRecordingAudioTests() -> Int {
         toSave.countdownSeconds = 5
         toSave.showsCursor = false
         RecordingOptionsStore.save(toSave, to: suite)
-        aExpectEqual(suite.object(forKey: "tShot.recording.capturesMicrophone") as? Bool, true,
-                     "麦克风开关写到 tShot.recording.capturesMicrophone")
-        aExpectEqual(suite.bool(forKey: "tShot.recording.capturesMicrophone"), true, "字面键名可读到 true")
+        aExpect(suite.data(forKey: RecordingOptionsStore.persistenceKey) != nil,
+                "录屏选项写入版本化快照 key")
+        aExpect(suite.object(forKey: RecordingOptionsStore.LegacyKey.capturesMicrophone) == nil,
+                "迁移后旧裸 key 已清掉，不再两份打架")
         let reloaded = RecordingOptionsStore.load(from: suite)
         aExpectEqual(reloaded, toSave, "全字段保存后回读一致")
         aExpectEqual(reloaded.capturesMicrophone, true, "回读麦克风开")
@@ -787,8 +788,6 @@ func runRecordingAudioTests() -> Int {
         // 再关掉 → 回读 false
         toSave.capturesMicrophone = false
         RecordingOptionsStore.save(toSave, to: suite)
-        aExpectEqual(suite.object(forKey: "tShot.recording.capturesMicrophone") as? Bool, false,
-                     "关闭后字面键名写 false")
         aExpectEqual(RecordingOptionsStore.load(from: suite).capturesMicrophone, false, "关闭后回读 false")
 
         // 另一个 suite 不受影响（隔离）

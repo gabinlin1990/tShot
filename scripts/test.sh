@@ -69,6 +69,14 @@ swiftc -O \
   tShot/Capabilities/LongCapture/CapturePacing.swift \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
   tShot/LongCapturePreviewLayout.swift \
+  tShot/OutputPreferencesStore.swift \
+  tShot/OutputNotice.swift \
+  tShot/ThumbnailNotificationLayout.swift \
+  tShot/PanelStyle.swift \
+  tShot/HotKeyConflict.swift \
+  tShot/LaunchAtLoginStore.swift \
+  tShot/FirstLaunchGuide.swift \
+  tShot/DiagnosticsReport.swift \
   Tests/GeometryTests.swift \
   Tests/AnnotationSessionTests.swift \
   Tests/HistoryTests.swift \
@@ -95,6 +103,11 @@ swiftc -O \
   Tests/RecordingAudioTests.swift \
   Tests/RecordingTimelineTests.swift \
   Tests/ShelfStoreTests.swift \
+  Tests/OutputPreferencesTests.swift \
+  Tests/ThumbnailNotificationTests.swift \
+  Tests/HotKeyConflictTests.swift \
+  Tests/ConfigRobustnessTests.swift \
+  Tests/LaunchGuideDiagnosticsTests.swift \
   Tests/StatusBarVisibilityTests.swift \
   Tests/StatusBarIconTests.swift \
   Tests/CrossScreenComposeTests.swift \

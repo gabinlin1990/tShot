@@ -20,7 +20,12 @@ struct ShelfEntry: Codable, Equatable {
 /// 最多保存张数存 UserDefaults（1–30，默认 10）；超出丢最旧（连文件一起删）。
 /// 纯 Foundation / CoreGraphics，可单测。
 struct ShelfStore {
+    /// 老版本用的裸 Int key（只读，用于迁移）
     static let maxCountKey = "tShot.shelf.maxCount"
+    /// 版本化快照 key
+    static let settingsKey = "tShot.shelf.settings.v1"
+    /// 当前快照格式版本
+    static let currentSnapshotVersion = 1
     static let defaultMaxCount = 10
     static let minMaxCount = 1
     static let maxMaxCount = 30
@@ -39,21 +44,54 @@ struct ShelfStore {
             .appendingPathComponent("shelf", isDirectory: true)
     }
 
-    // MARK: - 最多保存张数（配置）
+    // MARK: - 最多保存张数（配置：版本化快照 + 损坏回退）
+
+    /// 快照内容（version = 1）
+    private struct SettingsSnapshot: Codable {
+        var version: Int
+        var maxCount: Int
+    }
 
     /// 夹到 1...30
     static func clampedMaxCount(_ value: Int) -> Int {
         min(max(value, minMaxCount), maxMaxCount)
     }
 
-    /// 读配置；没存过 / 脏数据回退默认 10
+    /// 读配置：版本化快照 → 老版本裸 Int key（迁移兜底）→ 默认 10。
+    /// 数据缺失 / 损坏 / 版本不认 / 数字越界一律回退默认（不崩）。
     static func loadMaxCount(defaults: UserDefaults = .standard) -> Int {
-        guard defaults.object(forKey: maxCountKey) != nil else { return defaultMaxCount }
-        return clampedMaxCount(defaults.integer(forKey: maxCountKey))
+        if let data = defaults.data(forKey: settingsKey),
+           let snapshot = try? JSONDecoder().decode(SettingsSnapshot.self, from: data),
+           snapshot.version == currentSnapshotVersion {
+            return clampedMaxCount(snapshot.maxCount)
+        }
+        // 老 key（裸 Int）迁移兜底：类型不对（比如被写成字符串）当没配过
+        if let legacy = defaults.object(forKey: maxCountKey) as? Int {
+            return clampedMaxCount(legacy)
+        }
+        return defaultMaxCount
     }
 
     static func saveMaxCount(_ value: Int, defaults: UserDefaults = .standard) {
-        defaults.set(clampedMaxCount(value), forKey: maxCountKey)
+        let snapshot = SettingsSnapshot(version: currentSnapshotVersion, maxCount: clampedMaxCount(value))
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        defaults.set(data, forKey: settingsKey)
+        // 老 key 已迁进快照：清掉免得两份打架
+        defaults.removeObject(forKey: maxCountKey)
+    }
+
+    /// 解析快照 Data（纯函数，单测用）：非 JSON / 版本不认 → nil
+    static func maxCount(fromSnapshot data: Data) -> Int? {
+        guard let snapshot = try? JSONDecoder().decode(SettingsSnapshot.self, from: data),
+              snapshot.version == currentSnapshotVersion else {
+            return nil
+        }
+        return clampedMaxCount(snapshot.maxCount)
+    }
+
+    static func snapshotData(maxCount: Int) -> Data? {
+        try? JSONEncoder().encode(SettingsSnapshot(version: currentSnapshotVersion,
+                                                  maxCount: clampedMaxCount(maxCount)))
     }
 
     // MARK: - 暂存条目

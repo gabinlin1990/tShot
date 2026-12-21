@@ -25,10 +25,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pinsItem: NSMenuItem!
     private let pinsMenu = NSMenu()
     private var settingsItem: NSMenuItem!
+    private var guideItem: NSMenuItem!
+    private var diagnosticsItem: NSMenuItem!
     private var quitItem: NSMenuItem!
     /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
     private var mainMenuQuitItem: NSMenuItem?
     private var settingsController: SettingsWindowController?
+    private var guideController: FirstLaunchGuideWindowController?
     /// 录制中的红色停止按钮：独立状态栏项（不挂在主状态栏图标上）
     private let recordingStatusItem = RecordingStatusItemController()
 
@@ -76,6 +79,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem = NSMenuItem(title: "", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
+
+        guideItem = NSMenuItem(title: "", action: #selector(menuShowGuide), keyEquivalent: "")
+        guideItem.target = self
+        menu.addItem(guideItem)
+
+        diagnosticsItem = NSMenuItem(title: "", action: #selector(menuCopyDiagnostics), keyEquivalent: "")
+        diagnosticsItem.target = self
+        menu.addItem(diagnosticsItem)
 
         menu.addItem(.separator())
         quitItem = NSMenuItem(title: "", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -129,6 +140,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingFlow.onRecordingPauseDidChange = { [weak self] paused in
             self?.updateRecordingPause(paused)
         }
+
+        // 首次启动（还没有标记）→ 弹一次欢迎引导；之后不再自动弹（菜单「显示引导」可再看）
+        if FirstLaunchGuide.shouldShow() {
+            DispatchQueue.main.async { [weak self] in
+                self?.showFirstLaunchGuide()
+            }
+        }
     }
 
     /// App 图标被点击/重新打开（例如状态栏图标隐藏时双击 tShot.app）：直接打开设置窗口
@@ -177,6 +195,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recentItem.title = L10n.t("最近截图", "Recent Screenshots")
         pinsItem.title = L10n.t("贴图", "Pinned Images")
         settingsItem.title = L10n.t("设置…", "Settings…")
+        guideItem.title = L10n.t("显示引导", "Show Guide")
+        diagnosticsItem.title = L10n.t("拷贝诊断信息", "Copy Diagnostics")
         quitItem.title = L10n.t("退出 tShot", "Quit tShot")
         mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")
         rebuildRecentMenu()
@@ -243,7 +263,59 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsController?.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// 应用新截图快捷键：重新注册全局热键、持久化、刷新菜单展示
+    // MARK: - 首次启动引导 / 诊断信息
+
+    /// 弹欢迎引导窗（首次启动自动弹；菜单「显示引导」手动弹）
+    private func showFirstLaunchGuide() {
+        if guideController == nil {
+            let controller = FirstLaunchGuideWindowController(
+                capture: hotKeyCenter.config,
+                recording: recordingHotKeyCenter.config,
+                pin: pinHotKeyCenter.config,
+                onClose: { [weak self] in self?.guideController = nil }
+            )
+            guideController = controller
+        }
+        guideController?.present()
+    }
+
+    @objc private func menuShowGuide() {
+        DispatchQueue.main.async { [weak self] in
+            self?.showFirstLaunchGuide()
+        }
+    }
+
+    /// 「拷贝诊断信息」：把版本 / 系统 / 权限 / 热键 / 各项配置现状拼成纯文本拷到剪贴板
+    @objc private func menuCopyDiagnostics() {
+        let text = DiagnosticsReport.text(diagnosticsInput())
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    private func diagnosticsInput() -> DiagnosticsReport.Input {
+        let info = Bundle.main.infoDictionary
+        let preferences = OutputPreferencesStore.load()
+        var input = DiagnosticsReport.Input()
+        input.appVersion = info?["CFBundleShortVersionString"] as? String ?? "1.0"
+        input.build = info?["CFBundleVersion"] as? String ?? "1"
+        input.macOSVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        input.language = L10n.effectiveLanguage == "en" ? "English" : "简体中文"
+        input.screenRecordingGranted = ScreenPermission.isGranted
+        input.capture = hotKeyCenter.config
+        input.recording = recordingHotKeyCenter.config
+        input.pin = pinHotKeyCenter.config
+        input.ocrAccuracy = OCROptionsStore.title(for: OCROptionsStore.load())
+        input.shelfCount = ShelfStore().entries().count
+        input.shelfMaxCount = ShelfStore.loadMaxCount()
+        input.pinCount = PinManager.shared.count
+        input.confirmAction = preferences.confirmAction
+        input.autoSaveEnabled = preferences.autoSaveEnabled
+        input.autoSaveDirectory = OutputPreferencesStore.displayPath(preferences)
+        input.launchAtLogin = LaunchAtLoginService.state
+        return input
+    }
+
     private func applyHotKey(_ config: HotKeyConfig) {
         hotKeyCenter.update(config)
         config.save(slot: .capture)
