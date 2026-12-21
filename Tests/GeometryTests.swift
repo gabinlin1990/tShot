@@ -261,6 +261,40 @@ func runGeometryTests() -> Int {
     let hsvWrap = AnnotationGeometry.rgbFromHSV(h: 1.0, s: 1, v: 1)   // 1.0 等同 0（绕一圈）
     expectClose(hsvWrap.r, 1); expectClose(hsvWrap.g, 0); expectClose(hsvWrap.b, 0)
 
+    // 色盘圆盘坐标 → (色相, 饱和度)
+    let wheelCenter = CGPoint(x: 460, y: 358)
+    let wheelRadius: CGFloat = 50
+
+    let hsRight = AnnotationGeometry.hueSaturation(inWheelAt: CGPoint(x: 510, y: 358), center: wheelCenter, radius: wheelRadius)
+    expectClose(hsRight.hue, 0, "右边 → 色相 0"); expectClose(hsRight.saturation, 1, "圆周一圈 → 饱和 1")
+
+    let hsTop = AnnotationGeometry.hueSaturation(inWheelAt: CGPoint(x: 460, y: 408), center: wheelCenter, radius: wheelRadius)
+    expectClose(hsTop.hue, 0.25, "上边 → 色相 0.25"); expectClose(hsTop.saturation, 1)
+
+    let hsLeft = AnnotationGeometry.hueSaturation(inWheelAt: CGPoint(x: 410, y: 358), center: wheelCenter, radius: wheelRadius)
+    expectClose(hsLeft.hue, 0.5, "左边 → 色相 0.5"); expectClose(hsLeft.saturation, 1)
+
+    let hsBottom = AnnotationGeometry.hueSaturation(inWheelAt: CGPoint(x: 460, y: 308), center: wheelCenter, radius: wheelRadius)
+    expectClose(hsBottom.hue, 0.75, "下边 → 色相 0.75"); expectClose(hsBottom.saturation, 1)
+
+    let hsMidLeft = AnnotationGeometry.hueSaturation(inWheelAt: CGPoint(x: 435, y: 358), center: wheelCenter, radius: wheelRadius)
+    expectClose(hsMidLeft.hue, 0.5, "左半半径 → 色相 0.5"); expectClose(hsMidLeft.saturation, 0.5, "半半径 → 饱和 0.5")
+
+    let hsCenter = AnnotationGeometry.hueSaturation(inWheelAt: wheelCenter, center: wheelCenter, radius: wheelRadius)
+    expectClose(hsCenter.saturation, 0, "圆心 → 饱和 0")
+
+    let hsOutside = AnnotationGeometry.hueSaturation(inWheelAt: CGPoint(x: 610, y: 358), center: wheelCenter, radius: wheelRadius)
+    expectClose(hsOutside.hue, 0, "圆外仍按角度 → 色相 0"); expectClose(hsOutside.saturation, 1, "圆外饱和被夹到 1")
+
+    // 明度条：底部 0，顶部 1，超出夹紧
+    let bar = CGRect(x: 520, y: 308, width: 14, height: 100)
+    expectClose(AnnotationGeometry.brightness(inValueBarAt: CGPoint(x: 527, y: 308), rect: bar), 0, "条底 → 0")
+    expectClose(AnnotationGeometry.brightness(inValueBarAt: CGPoint(x: 527, y: 358), rect: bar), 0.5, "条中 → 0.5")
+    expectClose(AnnotationGeometry.brightness(inValueBarAt: CGPoint(x: 527, y: 408), rect: bar), 1, "条顶 → 1")
+    expectClose(AnnotationGeometry.brightness(inValueBarAt: CGPoint(x: 527, y: 500), rect: bar), 1, "超出上方 → 夹到 1")
+    expectClose(AnnotationGeometry.brightness(inValueBarAt: CGPoint(x: 527, y: 0), rect: bar), 0, "超出下方 → 夹到 0")
+    expectClose(AnnotationGeometry.brightness(inValueBarAt: CGPoint(x: 527, y: 50), rect: .zero), 0, "零高度 → 0")
+
     // ============================================================
     // MARK: - 结果
     // ============================================================

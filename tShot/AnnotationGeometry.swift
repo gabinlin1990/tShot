@@ -155,6 +155,25 @@ enum AnnotationGeometry {
         )
     }
 
+    // MARK: - 取色（HSV ↔ 色盘坐标）
+
+    /// 色盘圆盘上的点 →（色相, 饱和度）。角度 = 色相（0 在右，逆时针增大），到圆心距离 = 饱和度；
+    /// 点在圆外按圆周算（饱和度夹在 1）。
+    static func hueSaturation(inWheelAt point: CGPoint, center: CGPoint, radius: CGFloat) -> (hue: CGFloat, saturation: CGFloat) {
+        let dx = point.x - center.x
+        let dy = point.y - center.y
+        let dist = min(hypot(dx, dy), radius)
+        var hue = atan2(dy, dx) / (2 * .pi)
+        if hue < 0 { hue += 1 }
+        return (hue: hue, saturation: radius > 0 ? dist / radius : 0)
+    }
+
+    /// 明度条上的点 → 明度 0..1（底部 0，顶部 1，超出夹紧）
+    static func brightness(inValueBarAt point: CGPoint, rect: CGRect) -> CGFloat {
+        guard rect.height > 0 else { return 0 }
+        return min(max((point.y - rect.minY) / rect.height, 0), 1)
+    }
+
     // MARK: - 取色（HSV → RGB）
 
     /// h: 0..1（1 = 一整圈），s: 0..1，v: 0..1 → 各分量 0..1

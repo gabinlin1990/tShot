@@ -566,22 +566,18 @@ class SelectionView: NSView {
     }
 
     private func pickColorFromWheel(_ point: CGPoint, layout: PickerLayout) {
-        let center = layout.wheelCenter
-        let radius = layout.wheelRadius
-        let dx = point.x - center.x
-        let dy = point.y - center.y
-        let dist = min((dx * dx + dy * dy).squareRoot(), radius)
-        var hue = atan2(dy, dx) / (2 * .pi)
-        if hue < 0 { hue += 1 }
-        pickerHue = hue
-        pickerSaturation = dist / radius
+        let hs = AnnotationGeometry.hueSaturation(
+            inWheelAt: point,
+            center: layout.wheelCenter,
+            radius: layout.wheelRadius
+        )
+        pickerHue = hs.hue
+        pickerSaturation = hs.saturation
         applyPickerColor()
     }
 
     private func pickValue(_ point: CGPoint, layout: PickerLayout) {
-        let rect = layout.valueRect
-        let t = (point.y - rect.minY) / rect.height
-        pickerValue = min(max(t, 0), 1)
+        pickerValue = AnnotationGeometry.brightness(inValueBarAt: point, rect: layout.valueRect)
         applyPickerColor()
     }
 
