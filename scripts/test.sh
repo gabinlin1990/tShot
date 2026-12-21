@@ -32,12 +32,14 @@ swiftc -O \
   tShot/Capabilities/OCR/OCRRecognizing.swift \
   tShot/Capabilities/OCR/VisionOCRRecognizer.swift \
   tShot/Capabilities/OCR/OCRService.swift \
+  tShot/Capabilities/OCR/OCRCrop.swift \
   Tests/GeometryTests.swift \
   Tests/AnnotationSessionTests.swift \
   Tests/HistoryTests.swift \
   Tests/HotKeyConfigTests.swift \
   Tests/AnnotationToolsTests.swift \
   Tests/OCRTests.swift \
+  Tests/OCRCropTests.swift \
   Tests/AnnotationPainterTests.swift \
   Tests/DocumentModelTests.swift \
   Tests/ToolbarLayoutTests.swift \

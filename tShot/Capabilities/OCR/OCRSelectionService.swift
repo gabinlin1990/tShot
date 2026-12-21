@@ -1,0 +1,71 @@
+import Cocoa
+
+/// 把「选区裁剪 → OCR 识别 → 结果浮窗 / 错误文案」串起来的胶水层。
+/// 只在主线程调用；不直接 import Vision（引擎藏在 `OCRService.live` 里）。
+@MainActor
+final class OCRSelectionService {
+    /// App 里用的那一份：记住「正在识别」状态和结果浮窗的强引用
+    static let shared = OCRSelectionService()
+
+    private var isRunning = false
+    /// 结果浮窗的强引用（AppKit 不会替你持有 controller，浮窗关掉才放手）
+    private var panelController: OCRResultPanelController?
+
+    private init() {}
+
+    /// 识别选区内的文字：
+    /// - 识别到文字 → 弹结果浮窗（只读可复制），关窗后键盘还给原来的截图遮罩
+    /// - 没识别到文字 / 出图失败 / 引擎报错 → `onError` 拿文案（主线程回调）
+    /// - 上一次还在识别中 → 这次直接忽略（避免连按 `t` 叠多次识别）
+    func recognize(fullImage: CGImage,
+                   viewSize: CGSize,
+                   selection: CGRect,
+                   onError: @escaping (String) -> Void) {
+        guard !isRunning else { return }
+        guard let cropped = OCRCrop.crop(from: fullImage, viewSize: viewSize, selection: selection) else {
+            onError("选区里没有可识别的画面（选区太小或超出屏幕）。")
+            return
+        }
+
+        isRunning = true
+        Task { @MainActor in
+            defer { self.isRunning = false }
+            do {
+                let text = try await OCRService.live.recognizeText(in: cropped).text
+                if text.isEmpty {
+                    onError("没有识别到文字")
+                } else {
+                    self.present(text: text)
+                }
+            } catch {
+                onError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - 浮窗
+
+    private func present(text: String) {
+        // 记住遮罩窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 t 才能继续用）
+        let maskWindow = NSApp.keyWindow
+        let controller = OCRResultPanelController(text: text, screen: maskWindow?.screen ?? NSScreen.main)
+        controller.onClose = { [weak self, weak maskWindow] in
+            Self.restoreKeyWindow(maskWindow)
+            self?.panelController = nil
+        }
+        panelController = controller
+        controller.present()
+    }
+
+    /// 把键盘焦点还给截图遮罩（内容视图 = SelectionView）
+    private static func restoreKeyWindow(_ window: NSWindow?) {
+        guard let window, window.isVisible else { return }
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        window.makeKeyAndOrderFront(nil)
+        if let view = window.contentView {
+            window.makeFirstResponder(view)
+        }
+    }
+}

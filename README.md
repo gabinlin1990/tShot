@@ -15,6 +15,7 @@
 - **标注可再编辑**：画完自动选中（焦点留在刚画的标注上）；之后点任意标注可重新选中——拖主体移动，拖方框四角改大小/坐标，**拖箭头尖端像钟针一样转指向**（同时可改长度）、拖尾端改起点；选中时改颜色/线宽直接作用于它（并记为该类型工具的当前属性）；回车时把标注合成进截图
 - **回车** / 工具栏 **✓** 确认 → 选区截图直接进入剪贴板（PNG + TIFF）；工具栏 **⤓ 下载图标** 弹出系统保存窗口（NSSavePanel）把最终图（含标注）存到自选位置（默认文件名 `tShot yyyy-MM-dd HH.mm.ss.png`、桌面）；**ESC / 右键**取消
 - **方向键**平移当前焦点：选中标注时移动标注（方框/箭头都行），否则移动选区；按住 **Shift** 一次 10 点
+- **选区文字识别（OCR）**：框好选区按 **`t`** → 用本地 Vision 识别选区内文字 → 弹出结果浮窗（只读、可选中，**「复制」**一键进剪贴板，**「关闭」/ Esc** 关窗，关窗后键盘还给遮罩）；没识别到文字 / 识别失败会用系统提示说明原因，选区无效时只会响一声
 - **撤销 / 重做（PS 式历史）**：每一步一快照，**只包含文档内容（选区 + 标注）**——新建标注、移动/拉伸选区或标注、改颜色/线宽、方向键微调都可撤销/重做；**工具栏/交互状态（当前工具、选中标注、颜色线宽、色盘开关）独立于历史，撤销/重做不回滚它们**；工具栏 **↶ / ↷** 按钮或 **⌘Z / ⇧⌘Z**（不可用时按钮变暗；撤销后做新操作会清空重做栈；重新框选清空历史）
 - 多屏支持（每块屏各一个遮罩窗口）
 - 像素精确：按「图像像素 ÷ 屏幕点」实际比例换算，兼容 1x / 2x 屏和缩放模式
@@ -65,6 +66,7 @@ macOS 的 TCC 要求用户手动授权，只需一次：
 | 点工具栏 **⤓ 保存图标**（紧挨 ✓ 左边） | 弹出系统保存窗口（NSSavePanel）：选位置/文件名（默认桌面 + `tShot yyyy-MM-dd HH.mm.ss.png`）→ 保存后关遮罩；**取消** 则恢复遮罩继续编辑 |
 | **方向键**（Shift = 10 点/步） | 平移当前焦点：选中了标注 → 移动该标注；否则 → 移动选区（方框/箭头都支持，夹在边界内） |
 | **ESC** / 右键 | 取消并退出遮罩 |
+| 按 **`t`**（选区有效时） | 识别选区内文字（本地 Vision，离线、无需额外权限）→ 结果浮窗（只读可选中）：**「复制」**（或 ⌘C）把文本写进剪贴板（按钮短暂变「已复制」）、**「关闭」**（或 Esc）关窗，关窗后键盘还给遮罩；没识别到文字 / 识别失败弹提示；正在原地编辑文本或选区无效时不识别（无效选区只响一声） |
 
 换热键：状态栏菜单 →「设置…」里直接录制；默认配置在 `HotKeyConfig.defaultValue`（⌥⌘A），配置存 UserDefaults。
 
@@ -81,7 +83,7 @@ tShot/
 ├── MaskWindow.swift          # 无边框、不透明、level = .screenSaver 的遮罩窗口
 ├── SelectionView.swift       # 选区视图本体：状态属性 + 冻结画面/压暗/手柄/尺寸绘制 + 坐标夹取
 ├── SelectionView+Styling.swift     # 工具栏/色盘联动、属性同步、撤销重做（beginEdit/endEdit/performEdit）
-├── SelectionView+Interaction.swift # 鼠标/键盘事件：选区与标注的交互分发
+├── SelectionView+Interaction.swift # 鼠标/键盘事件：选区与标注的交互分发（含 `t` → 选区文字识别）
 ├── SelectionView+Annotations.swift # 标注草稿/编辑、字体菜单、文本原位编辑（TextEditorView）
 ├── SelectionToolbarLayout.swift  # 工具栏/色盘纯布局：按钮矩形、贴选区上下翻转、夹回视图、点击命中、滑块加宽命中区（可单测）
 ├── SelectionToolbarPainter.swift # 工具栏/色盘绘制（纯 UI 装饰，不进导出图）：图标、色盘圆盘缓存、滑块
@@ -100,12 +102,15 @@ tShot/
 ├── TextBoxRenderer.swift     # 文本框渲染：按框宽自动换行（CoreText），由 AnnotationPainter 统一调用
 ├── ScreenPermission.swift    # 屏幕录制权限检查 / 申请 / 打开系统设置
 ├── NSScreen+Display.swift    # NSScreen → CGDirectDisplayID
-└── Capabilities/OCR/         # OCR 能力层（已备好，尚未接 UI）
+└── Capabilities/OCR/         # OCR 能力层（选区内文字识别：按 `t` 触发）
     ├── OCRModels.swift       # OCRTextLine / OCRResult / OCROptions / OCRError（纯数据，不出现 Vision 类型）
     ├── OCRGeometry.swift     # 归一化框 → 选区视图/像素坐标、阅读顺序排序（纯函数，可单测）
     ├── OCRRecognizing.swift  # 能力接口协议（换引擎只换实现）
     ├── VisionOCRRecognizer.swift # Vision VNRecognizeTextRequest 实现（本地离线、无需权限）
-    └── OCRService.swift      # 能力入口（默认 Vision，可注入 mock/别的引擎）
+    ├── OCRService.swift      # 能力入口（默认 Vision，可注入 mock/别的引擎）
+    ├── OCRCrop.swift         # 选区裁剪纯几何：视图坐标（左下原点、点）→ 图像像素（左上原点、整像素、夹取）（可单测）
+    ├── OCRResultPanelController.swift # 识别结果浮窗：只读可选中 NSTextView + 「复制」/「关闭」/Esc；层级高于遮罩（可单测不了，走 typecheck）
+    └── OCRSelectionService.swift # 胶水层：裁剪 → OCRService.live 识别 → 结果浮窗 / 错误文案；运行中忽略重复触发；关窗后把 key window 还给遮罩
 Tests/
 ├── GeometryTests.swift       # 几何纯函数断言
 └── main.swift                # 测试入口
@@ -141,7 +146,7 @@ scripts/test.sh               # 一键跑单测（swiftc 编译 + 运行）
 bash scripts/test.sh
 ```
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 396 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 424 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，23 项）：默认显示 ⌥⌘A、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
@@ -152,6 +157,7 @@ bash scripts/test.sh
 - **截图输出**（`Tests/OutputTests.swift`，8 项）：默认文件名（固定时区）、PNG 魔数、原子写文件、写入失败抛 writeFailed、剪贴板 PNG+TIFF。
 - **`AnnotationTools`**（`Tests/AnnotationToolsTests.swift`，22 项）：画笔逐段命中（横/竖/单点/空点集/超距）、画笔整体平移与越界夹取、文本按宽自动换行高度（窄框更高 / 短文本单行 / 空文本 0）、新形态 `Annotation` Equatable（文本字体不同、画笔点不同、马赛克大小不同）。
 - **OCR 能力层**（`Tests/OCRTests.swift`，30 项）：归一化框 → 选区视图坐标（左下同原点只缩放平移）、归一化框 → 像素矩形（翻 Y）、阅读顺序（两行两列 / 同行左右 / 换行上下 / 空与单行）、结果拼文本、默认选项、`OCRService` 注入 mock 引擎（成功 / 引擎不可用 / 识别失败透传）、错误描述。
+- **OCR 选区裁剪**（`Tests/OCRCropTests.swift`，28 项）：1x / 2x / 非零原点选区 → 图像像素矩形、Y 翻转（视图底边 = 图像最下面几行）、越界夹取、完全在图外 / 宽高不足 1 像素 / 零尺寸 / 空选区 / 视图或图像尺寸为 0 → nil、小数像素取整（1.5x）、`crop` 尺寸与位置（右下角涂绿验证没把 Y 搞反）。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
 
 改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。
@@ -159,5 +165,6 @@ bash scripts/test.sh
 ## 已知限制 / 待办
 
 - 标注目前只有方框和箭头：其它工具（马赛克/文字/序号）、删除、多选 —— 都还没有；改选区大小/位置或重新框选时旧标注会清空
+- OCR（按 `t`）目前只有「识别 → 浮窗复制」这一段：不在遮罩上画识别框（`OCRGeometry.viewRect` 已备好但还没用），识别结果也不进撤销/重做历史；识别中再按 `t` 会被忽略
 - 未支持：跨屏选区、自动保存文件、窗口吸附高亮、缩略预览浮窗、光标形状提示、开机自启
 - 调试构建（ad-hoc 签名）重新编译后 TCC 可能要求重新授权
