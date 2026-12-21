@@ -48,7 +48,6 @@ class SelectionView: NSView {
 
     // 标注工具的可选项
     private let annotationTools: [AnnotationTool] = [.rectangle, .arrow]
-    private let annotationToolNames = ["方框", "箭头"]
     private let annotationColors: [NSColor] = [
         NSColor(srgbRed: 1.00, green: 0.23, blue: 0.19, alpha: 1),   // 红
         NSColor(srgbRed: 1.00, green: 0.80, blue: 0.00, alpha: 1),   // 黄
@@ -67,7 +66,7 @@ class SelectionView: NSView {
     private let sliderTrackWidth: CGFloat = 110
     private let sliderTrackHeight: CGFloat = 4
     private let sliderValueWidth: CGFloat = 34
-    private let saveButtonWidth: CGFloat = 40
+    private let saveButtonWidth: CGFloat = 30
     private let confirmButtonWidth: CGFloat = 30
     private let rightButtonsGap: CGFloat = 4
     private let rightBlockLeftGap: CGFloat = 16
@@ -387,14 +386,14 @@ class SelectionView: NSView {
                 NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
             }
             toolBackground.fill()
-            drawCenteredText(annotationToolNames[index], in: rect, color: isActive ? .black : .white)
+            drawToolIcon(annotationTools[index], in: rect, color: isActive ? .black : .white)
         }
 
-        // 右侧：保存（从右数第二）/ ✓ 确认（最右，点完等同回车）
+        // 右侧：下载图标（保存，从右数第二）/ ✓ 确认（最右，点完等同回车）
         let saveBackground = NSBezierPath(roundedRect: layout.saveRect, xRadius: 5, yRadius: 5)
         NSColor(calibratedWhite: 1, alpha: 0.15).setFill()
         saveBackground.fill()
-        drawCenteredText("保存", in: layout.saveRect, color: .white)
+        drawDownloadIcon(in: layout.saveRect, color: .white)
 
         let confirmBackground = NSBezierPath(roundedRect: layout.confirmRect, xRadius: 5, yRadius: 5)
         NSColor.white.setFill()
@@ -466,6 +465,56 @@ class SelectionView: NSView {
                                  color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 11)
             }
         }
+    }
+
+    /// 工具图标：方框（空心矩形）/ 箭头（斜向箭头），用贝塞尔画，不依赖字体符号
+    private func drawToolIcon(_ tool: AnnotationTool, in rect: CGRect, color: NSColor) {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let path = NSBezierPath()
+        path.lineWidth = 1.8
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+
+        switch tool {
+        case .rectangle:
+            let box = CGRect(x: center.x - 7, y: center.y - 5.5, width: 14, height: 11)
+            path.appendRect(box)
+        case .arrow:
+            let tail = CGPoint(x: center.x - 7, y: center.y - 6)
+            let tip = CGPoint(x: center.x + 7, y: center.y + 6)
+            path.move(to: tail)
+            path.line(to: tip)
+            if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip, lineWidth: 1.6) {
+                path.move(to: head.left)
+                path.line(to: tip)
+                path.line(to: head.right)
+            }
+        }
+        color.setStroke()
+        path.stroke()
+    }
+
+    /// 下载图标：向下箭头 + 底部托盘（保存按钮）
+    private func drawDownloadIcon(in rect: CGRect, color: NSColor) {
+        let cx = rect.midX
+        let cy = rect.midY
+        let path = NSBezierPath()
+        path.lineWidth = 1.8
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        // 竖杆 + 箭头
+        path.move(to: CGPoint(x: cx, y: cy + 6))
+        path.line(to: CGPoint(x: cx, y: cy - 2.5))
+        path.move(to: CGPoint(x: cx - 4, y: cy + 2))
+        path.line(to: CGPoint(x: cx, y: cy - 2.5))
+        path.line(to: CGPoint(x: cx + 4, y: cy + 2))
+        // 托盘（U 形）
+        path.move(to: CGPoint(x: cx - 7, y: cy - 3.5))
+        path.line(to: CGPoint(x: cx - 7, y: cy - 6.5))
+        path.line(to: CGPoint(x: cx + 7, y: cy - 6.5))
+        path.line(to: CGPoint(x: cx + 7, y: cy - 3.5))
+        color.setStroke()
+        path.stroke()
     }
 
     private func drawCenteredText(_ text: String, in rect: CGRect, color: NSColor, size: CGFloat = 12) {

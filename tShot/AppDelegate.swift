@@ -1,10 +1,12 @@
 import Cocoa
+import UniformTypeIdentifiers
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var maskWindows: [MaskWindow] = []
     private let hotKeyCenter = HotKeyCenter()
     private var isPreparing = false
+    private var isSaving = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -40,7 +42,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func startCapture() {
         maskWindows.removeAll { !$0.isVisible }
-        guard maskWindows.isEmpty, !isPreparing else { return }
+        guard maskWindows.isEmpty, !isPreparing, !isSaving else { return }
 
         guard ScreenPermission.isGranted else {
             if !NSApp.isActive {
@@ -105,13 +107,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, let window, let view else { return }
                 let windowRect = view.convert(viewRect, to: nil)
                 let screenRect = window.convertToScreen(windowRect)
-                self.closeMaskWindows()
                 do {
                     let image = try self.composeFinalImage(screen: item.screen, fullImage: item.image,
                                                            screenRect: screenRect, viewRect: viewRect,
                                                            annotations: annotations)
-                    let url = try self.savePNG(image)
-                    print("已保存到: \(url.path)（\(image.width)×\(image.height)，标注 \(annotations.count) 个）")
+                    self.promptSave(image)
                 } catch {
                     self.showError(error)
                 }
@@ -141,32 +141,76 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
     }
 
-    /// 把截图存到 ~/Desktop/tShot/tShot yyyy-MM-dd HH.mm.ss.png，返回文件地址
-    private func savePNG(_ image: CGImage) throws -> URL {
-        let rep = NSBitmapImageRep(cgImage: image)
-        guard let png = rep.representation(using: .png, properties: [:]) else {
-            throw SaveError.encodeFailed
+    /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑
+    private func promptSave(_ image: CGImage) {
+        guard let png = pngData(image) else {
+            showError(SaveError.encodeFailed)
+            return
         }
-        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
-        let directory = desktop.appendingPathComponent("tShot", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-            let url = directory.appendingPathComponent("tShot \(formatter.string(from: Date())).png")
-            try png.write(to: url, options: .atomic)
-            return url
-        } catch {
-            throw SaveError.writeFailed(error.localizedDescription)
+
+        isSaving = true
+        defer { isSaving = false }
+
+        // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消后再恢复
+        for window in maskWindows {
+            window.orderOut(nil)
         }
+
+        let panel = NSSavePanel()
+        panel.title = "保存截图"
+        panel.prompt = "保存"
+        panel.nameFieldStringValue = defaultSaveName()
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try png.write(to: url, options: .atomic)
+                closeMaskWindows()
+                print("已保存到: \(url.path)（\(image.width)×\(image.height)）")
+            } catch {
+                closeMaskWindows()
+                showError(SaveError.writeFailed(error.localizedDescription))
+            }
+        } else {
+            // 取消：把遮罩原样恢复，继续编辑
+            restoreMaskWindows()
+        }
+    }
+
+    /// 保存面板取消后把遮罩重新显示，并把键盘焦点还给遮罩
+    private func restoreMaskWindows() {
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        for (index, window) in maskWindows.enumerated() {
+            if index == 0 {
+                window.makeKeyAndOrderFront(nil)
+                if let view = window.contentView {
+                    window.makeFirstResponder(view)
+                }
+            } else {
+                window.orderFrontRegardless()
+            }
+        }
+    }
+
+    private func defaultSaveName() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return "tShot \(formatter.string(from: Date())).png"
+    }
+
+    private func pngData(_ image: CGImage) -> Data? {
+        NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 
     /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）
     private func copyToPasteboard(_ image: CGImage) throws {
-        let rep = NSBitmapImageRep(cgImage: image)
-        guard let png = rep.representation(using: .png, properties: [:]) else {
+        guard let png = pngData(image) else {
             throw CaptureError.encodeFailed
         }
 
