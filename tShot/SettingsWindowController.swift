@@ -128,7 +128,8 @@ final class SettingsSectionView: NSView {
     }
 }
 
-/// 「tShot 设置」窗口：按功能分区（快捷键 / 录屏 / 文字识别 / 工具样式），每区一张卡片。
+/// 「tShot 设置」窗口：按功能分区（快捷键 / 文字识别 / 工具样式），每区一张卡片。
+/// 录屏的帧率 / 光标不在这里配——每次触发录屏时在选区旁的控制条上现选。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let captureRecorder: HotKeyRecorderView
     private let recordingRecorder: HotKeyRecorderView
@@ -136,12 +137,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let onRecordingConfigChange: (HotKeyConfig) -> Void
     private let onResetToolStyles: () -> Void
     private var styleResetButton: NSButton?
-    private let frameRatePopup = NSPopUpButton()
-    private let cursorCheckbox = NSButton(checkboxWithTitle: "显示光标", target: nil, action: nil)
     private let ocrLevelPopup = NSPopUpButton()
 
     /// 窗口尺寸（内容坐标）：宽 420；高度按四张分区卡片累加
-    static let windowSize = CGSize(width: 420, height: 596)
+    static let windowSize = CGSize(width: 420, height: 502)
     private static let sideMargin: CGFloat = 20
     private static let cardGap: CGFloat = 14
     private static let topMargin: CGFloat = 18
@@ -234,35 +233,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hintLabel.lineBreakMode = .byWordWrapping
         hotkeyCard.addSubview(hintLabel)
 
-        // ============ 2) 录屏 ============
-        let recordingCard = placeCard(title: "录屏", height: 80)
-        let recordingOptions = RecordingOptionsStore.load()
-
-        let frameRateLabel = NSTextField(labelWithString: "帧率")
-        frameRateLabel.frame = NSRect(x: 14, y: 16, width: 44, height: 18)
-        frameRateLabel.font = NSFont.systemFont(ofSize: 12)
-        recordingCard.addSubview(frameRateLabel)
-
-        frameRatePopup.frame = NSRect(x: 66, y: 12, width: 104, height: 26)
-        frameRatePopup.removeAllItems()
-        for rate in RecordingOptionsStore.selectableFrameRates {
-            frameRatePopup.addItem(withTitle: "\(rate) fps")
-        }
-        let currentRate = RecordingGeometry.normalizedFrameRate(recordingOptions.frameRate)
-        if let index = RecordingOptionsStore.selectableFrameRates.firstIndex(of: currentRate) {
-            frameRatePopup.selectItem(at: index)
-        }
-        frameRatePopup.target = self
-        frameRatePopup.action = #selector(frameRateChanged)
-        recordingCard.addSubview(frameRatePopup)
-
-        cursorCheckbox.frame = NSRect(x: 200, y: 13, width: 140, height: 24)
-        cursorCheckbox.state = recordingOptions.showsCursor ? .on : .off
-        cursorCheckbox.target = self
-        cursorCheckbox.action = #selector(cursorChanged)
-        recordingCard.addSubview(cursorCheckbox)
-
-        // ============ 3) 文字识别（OCR） ============
+        // ============ 2) 文字识别（OCR） ============
         let ocrCard = placeCard(title: "文字识别（OCR）", height: 80)
 
         let ocrLevelLabel = NSTextField(labelWithString: "识别精度")
@@ -283,7 +254,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         ocrLevelPopup.action = #selector(ocrLevelChanged)
         ocrCard.addSubview(ocrLevelPopup)
 
-        // ============ 4) 工具样式：颜色 / 大小 两个小区 ============
+        // ============ 3) 工具样式：颜色 / 大小 两个小区 ============
         let styleCard = placeCard(title: "工具样式", height: 190)
 
         let colorLabel = NSTextField(labelWithString: "颜色")
@@ -321,20 +292,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let index = ocrLevelPopup.indexOfSelectedItem
         guard OCROptionsStore.selectableLevels.indices.contains(index) else { return }
         OCROptionsStore.save(OCROptionsStore.selectableLevels[index])
-    }
-
-    @objc private func frameRateChanged() {
-        var options = RecordingOptionsStore.load()
-        let index = frameRatePopup.indexOfSelectedItem
-        guard RecordingOptionsStore.selectableFrameRates.indices.contains(index) else { return }
-        options.frameRate = RecordingOptionsStore.selectableFrameRates[index]
-        RecordingOptionsStore.save(options)
-    }
-
-    @objc private func cursorChanged() {
-        var options = RecordingOptionsStore.load()
-        options.showsCursor = (cursorCheckbox.state == .on)
-        RecordingOptionsStore.save(options)
     }
 
     @objc private func resetCaptureToDefault() {

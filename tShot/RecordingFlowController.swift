@@ -108,7 +108,10 @@ final class RecordingFlowController {
 
         let control = controlPanel()
         if recorder == nil {
-            control.showReady(near: screenRect, in: screen)
+            // 每次触发都在控制条上现选帧率 / 光标（默认读上次的选择）
+            control.showReady(near: screenRect, in: screen, options: RecordingOptionsStore.load()) { options in
+                RecordingOptionsStore.save(options)
+            }
         }
     }
 

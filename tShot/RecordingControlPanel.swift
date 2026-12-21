@@ -2,14 +2,19 @@ import Cocoa
 
 /// 录制控制条（无边框悬浮小面板）。
 /// 两个状态：
-/// - ready：选区选好后出现 ——「● 开始录制」+「✕」（也可以直接按回车开始）
+/// - ready：选区选好后出现 ——「● 开始录制」+ 帧率（点开下拉选）+ 光标开关 +「✕」（也可以直接按回车开始）
 /// - recording：录制中 —— 红点 + 计时 mm:ss +「■ 停止」
+/// 帧率 / 光标每次触发录屏时在这里现选，选完记进 UserDefaults；真正开录时由流程读出来用。
 /// 它是自家 App 的窗口，录制时会被 ScreenCaptureKitStream 按 bundle 自动排除，不会录进去。
 final class RecordingControlPanel {
     enum Mode {
         case ready
         case recording
     }
+
+    /// 就绪态尺寸（含帧率 / 光标两个选项控件）；录制态尺寸
+    static let readySize = CGSize(width: 306, height: 36)
+    static let recordingSize = CGSize(width: 176, height: 36)
 
     var onStart: (() -> Void)?
     var onStop: (() -> Void)?
@@ -21,9 +26,9 @@ final class RecordingControlPanel {
     private var startedAt: Date?
 
     init() {
-        controlView = ControlView(frame: NSRect(x: 0, y: 0, width: 176, height: 36))
+        controlView = ControlView(frame: NSRect(origin: .zero, size: Self.readySize))
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 176, height: 36),
+            contentRect: NSRect(origin: .zero, size: Self.readySize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -45,15 +50,17 @@ final class RecordingControlPanel {
         controlView.onCancel = { [weak self] in self?.onCancel?() }
     }
 
-    /// 就绪态：贴在选区下方 8pt（放不下放上方），水平对齐选区并夹在屏幕可见范围内
-    func showReady(near screenRect: CGRect, in screen: NSScreen) {
+    /// 就绪态：贴在选区下方 8pt（放不下放上方），水平对齐选区并夹在屏幕可见范围内；
+    /// `options` 是这次触发时要展示的帧率 / 光标设置（改了会回调 `onOptionsChange`）
+    func showReady(near screenRect: CGRect, in screen: NSScreen, options: RecordingOptions,
+                   onOptionsChange: @escaping (RecordingOptions) -> Void) {
         stopTimer()
         controlView.mode = .ready
+        controlView.options = options
+        controlView.onOptionsChange = onOptionsChange
         controlView.elapsedText = ""
         controlView.needsDisplay = true
-        if panel.frame.size != CGSize(width: 176, height: 36) {
-            panel.setFrame(NSRect(origin: panel.frame.origin, size: CGSize(width: 176, height: 36)), display: true)
-        }
+        resize(to: Self.readySize)
         place(near: screenRect, in: screen)
         panel.orderFrontRegardless()
     }
@@ -67,6 +74,7 @@ final class RecordingControlPanel {
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             self?.updateElapsed()
         }
+        resize(to: Self.recordingSize)
         panel.orderFrontRegardless()
     }
 
@@ -75,6 +83,12 @@ final class RecordingControlPanel {
         startedAt = nil
         panel.orderOut(nil)
         panel.close()
+    }
+
+    private func resize(to size: CGSize) {
+        let origin = panel.frame.origin
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        controlView.frame = NSRect(origin: .zero, size: size)
     }
 
     private func updateElapsed() {
@@ -108,16 +122,24 @@ final class RecordingControlPanel {
     private final class ControlView: NSView {
         var mode: Mode = .ready
         var elapsedText: String = ""
+        /// 当前选中的帧率 / 光标（就绪态展示并可点选）
+        var options = RecordingOptions()
+        var onOptionsChange: ((RecordingOptions) -> Void)?
         var onStart: (() -> Void)?
         var onStop: (() -> Void)?
         var onCancel: (() -> Void)?
 
+        /// 上一项选项在「就绪态」点开/切换后回调（由面板存进 UserDefaults）
         override var acceptsFirstResponder: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+        // 就绪态：宽 306 → [开始录制 122][帧率 64][光标 54][✕ 32]，间距 6，左右边距 8
         private var startRect: CGRect { CGRect(x: 8, y: 6, width: 122, height: 24) }
+        private var frameRateRect: CGRect { CGRect(x: 136, y: 6, width: 64, height: 24) }
+        private var cursorRect: CGRect { CGRect(x: 206, y: 6, width: 54, height: 24) }
+        private var cancelRect: CGRect { CGRect(x: bounds.width - 8 - 32, y: 6, width: 32, height: 24) }
+        // 录制态：宽 176 → [计时][停止 60]
         private var stopRect: CGRect { CGRect(x: 108, y: 6, width: 60, height: 24) }
-        private var cancelRect: CGRect { CGRect(x: 136, y: 6, width: 32, height: 24) }
 
         override func draw(_ dirtyRect: NSRect) {
             let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
@@ -146,6 +168,21 @@ final class RecordingControlPanel {
             drawText("开始录制",
                      in: CGRect(x: startRect.minX + 24, y: startRect.minY, width: startRect.width - 28, height: startRect.height),
                      color: .white, size: 12, weight: .medium, align: .left)
+
+            // [15 fps ▾]
+            let fpsPill = NSBezierPath(roundedRect: frameRateRect, xRadius: 6, yRadius: 6)
+            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            fpsPill.fill()
+            drawText("\(options.normalizedFrameRate) fps ▾", in: frameRateRect,
+                     color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
+
+            // [✓ 光标]（关掉时暗一点，不带勾）
+            let cursorPill = NSBezierPath(roundedRect: cursorRect, xRadius: 6, yRadius: 6)
+            NSColor(calibratedWhite: 1, alpha: options.showsCursor ? 0.18 : 0.06).setFill()
+            cursorPill.fill()
+            drawText(options.showsCursor ? "✓ 光标" : "光标", in: cursorRect,
+                     color: options.showsCursor ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
+                     size: 11, weight: .medium)
 
             // [✕]
             let cancel = NSBezierPath(roundedRect: cancelRect, xRadius: 6, yRadius: 6)
@@ -199,6 +236,12 @@ final class RecordingControlPanel {
             case .ready:
                 if startRect.contains(point) {
                     onStart?()
+                } else if frameRateRect.contains(point) {
+                    showFrameRateMenu(from: frameRateRect)
+                } else if cursorRect.contains(point) {
+                    options.showsCursor.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
                 } else if cancelRect.contains(point) {
                     onCancel?()
                 }
@@ -207,6 +250,28 @@ final class RecordingControlPanel {
                     onStop?()
                 }
             }
+        }
+
+        /// 帧率下拉：10 / 15 / 24 / 30 / 60 fps（当前档打勾）
+        private func showFrameRateMenu(from rect: CGRect) {
+            let menu = NSMenu()
+            for rate in RecordingOptionsStore.selectableFrameRates {
+                let item = NSMenuItem(title: "\(rate) fps",
+                                      action: #selector(pickFrameRateFromMenu(_:)),
+                                      keyEquivalent: "")
+                item.target = self
+                item.representedObject = rate
+                item.state = rate == options.normalizedFrameRate ? .on : .off
+                menu.addItem(item)
+            }
+            menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.maxY + 4), in: self)
+        }
+
+        @objc private func pickFrameRateFromMenu(_ sender: NSMenuItem) {
+            guard let rate = sender.representedObject as? Int else { return }
+            options.frameRate = rate
+            onOptionsChange?(options)
+            needsDisplay = true
         }
     }
 }
