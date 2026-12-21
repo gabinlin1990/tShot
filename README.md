@@ -81,7 +81,13 @@ tShot/
 ├── AnnotationGeometry.swift  # 标注坐标/点换算、箭头头部、手柄命中与变形、HSV→RGB（纯函数，可单测）
 ├── AnnotationRenderer.swift  # 把标注（方框 / 箭头）合成（烧录）进裁剪后的截图
 ├── ScreenPermission.swift    # 屏幕录制权限检查 / 申请 / 打开系统设置
-└── NSScreen+Display.swift    # NSScreen → CGDirectDisplayID
+├── NSScreen+Display.swift    # NSScreen → CGDirectDisplayID
+└── Capabilities/OCR/         # OCR 能力层（已备好，尚未接 UI）
+    ├── OCRModels.swift       # OCRTextLine / OCRResult / OCROptions / OCRError（纯数据，不出现 Vision 类型）
+    ├── OCRGeometry.swift     # 归一化框 → 选区视图/像素坐标、阅读顺序排序（纯函数，可单测）
+    ├── OCRRecognizing.swift  # 能力接口协议（换引擎只换实现）
+    ├── VisionOCRRecognizer.swift # Vision VNRecognizeTextRequest 实现（本地离线、无需权限）
+    └── OCRService.swift      # 能力入口（默认 Vision，可注入 mock/别的引擎）
 Tests/
 ├── GeometryTests.swift       # 几何纯函数断言
 └── main.swift                # 测试入口
@@ -122,6 +128,7 @@ bash scripts/test.sh
 - **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，23 项）：默认显示 ⌥⌘A、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
 - **`AnnotationSession` 状态机**（`Tests/AnnotationSessionTests.swift`，51 项）：属性区显隐规则与粘性展开（点工具后常驻、resetAll 才清）、点工具同键取消/换键清选中并收色盘、画完自动选中并退出工具、选中/取消选中/越界下标忽略、色盘开关与「＋」只收起不重开、`resetAll`。
+- **OCR 能力层**（`Tests/OCRTests.swift`，30 项）：归一化框 → 选区视图坐标（左下同原点只缩放平移）、归一化框 → 像素矩形（翻 Y）、阅读顺序（两行两列 / 同行左右 / 换行上下 / 空与单行）、结果拼文本、默认选项、`OCRService` 注入 mock 引擎（成功 / 引擎不可用 / 识别失败透传）、错误描述。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
 
 改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。

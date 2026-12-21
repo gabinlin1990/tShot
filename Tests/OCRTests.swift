@@ -1,0 +1,206 @@
+import Foundation
+import CoreGraphics
+
+// OCR 能力层单测：纯几何换算、阅读顺序、结果拼文本、能力入口（mock 引擎注入）
+private var ocrFailures = 0
+private var ocrChecks = 0
+
+private func oExpect(_ condition: Bool, _ message: String, line: Int = #line) {
+    ocrChecks += 1
+    if !condition {
+        ocrFailures += 1
+        print("  ✗ OCRTests.swift:\(line)  \(message)")
+    }
+}
+
+private func oExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+    oExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+private func oExpectClose(_ actual: CGFloat, _ expected: CGFloat, _ message: String,
+                          tolerance: CGFloat = 0.0001, line: Int = #line) {
+    oExpect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+private func oLine(_ text: String, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat,
+                   confidence: Float = 0.9) -> OCRTextLine {
+    OCRTextLine(text: text, confidence: confidence,
+                boundingBox: CGRect(x: x, y: y, width: w, height: h))
+}
+
+/// 同步桥接一个 async 闭包（测试用，不依赖 XCTest）
+private func oAwait<T>(_ operation: @escaping @Sendable () async throws -> T) -> Result<T, Error> {
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<T, Error>!
+    Task.detached {
+        do { result = .success(try await operation()) }
+        catch { result = .failure(error) }
+        semaphore.signal()
+    }
+    semaphore.wait()
+    return result
+}
+
+/// 造一张最小的合法 CGImage
+private func oMakeImage(width: Int = 8, height: Int = 8) -> CGImage {
+    let ctx = CGContext(
+        data: nil, width: width, height: height,
+        bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    return ctx.makeImage()!
+}
+
+private struct MockOCRRecognizer: OCRRecognizing {
+    var name: String = "mock"
+    var isAvailable: Bool = true
+    var lines: [OCRTextLine] = []
+    var failure: Error?
+    func recognizeText(in image: CGImage, options: OCROptions) async throws -> OCRResult {
+        if let failure { throw failure }
+        return OCRResult(lines: lines, engine: name)
+    }
+}
+
+/// 跑 OCR 能力层单测，返回失败断言数（0 = 全过）
+func runOCRTests() -> Int {
+    ocrFailures = 0
+    ocrChecks = 0
+
+    // ============================================================
+    // MARK: - 归一化框 → 选区视图坐标（同是左下原点：只缩放 + 平移）
+    // ============================================================
+
+    let selection = CGRect(x: 100, y: 50, width: 400, height: 200)
+    let mapped = OCRGeometry.viewRect(
+        forNormalizedBox: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25),
+        selection: selection
+    )
+    oExpectClose(mapped.minX, 200, "视图 x 平移+缩放")
+    oExpectClose(mapped.minY, 150, "视图 y 平移+缩放")
+    oExpectClose(mapped.width, 200, "视图宽度按选区宽缩放")
+    oExpectClose(mapped.height, 50, "视图高度按选区高缩放")
+
+    // 整框 → 正好等于选区
+    oExpectEqual(OCRGeometry.viewRect(forNormalizedBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                      selection: selection), selection, "整图框 → 等于选区")
+
+    // ============================================================
+    // MARK: - 归一化框 → 图像像素矩形（左下原点 → 左上原点，要翻 Y）
+    // ============================================================
+
+    let imageSize = CGSize(width: 800, height: 600)
+    let pixel = OCRGeometry.pixelRect(
+        forNormalizedBox: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25),
+        imageSize: imageSize
+    )
+    oExpectClose(pixel.minX, 200, "像素 x")
+    oExpectClose(pixel.minY, 150, "像素 y 翻转：1 - (0.5+0.25) = 0.25 → 150")
+    oExpectClose(pixel.width, 400, "像素宽")
+    oExpectClose(pixel.height, 150, "像素高")
+
+    // 贴在左下角（y=0）的框 → 像素图里的最底部
+    let bottomBox = OCRGeometry.pixelRect(
+        forNormalizedBox: CGRect(x: 0, y: 0, width: 0.5, height: 0.5),
+        imageSize: imageSize
+    )
+    oExpectClose(bottomBox.minY, 300, "左下角框 → 翻转后落在图像下半部")
+    oExpectClose(bottomBox.maxY, 600, "贴着图像底边")
+
+    // ============================================================
+    // MARK: - 阅读顺序（上→下，同行左→右）
+    // ============================================================
+
+    // 两行两列，乱序传入
+    let lineA = oLine("左上", x: 0.10, y: 0.80, w: 0.20, h: 0.08)
+    let lineB = oLine("右上", x: 0.55, y: 0.82, w: 0.20, h: 0.08)   // 同一行，略高一点
+    let lineC = oLine("左下", x: 0.10, y: 0.50, w: 0.20, h: 0.08)
+    let lineD = oLine("右下", x: 0.55, y: 0.50, w: 0.20, h: 0.08)
+    let ordered = OCRGeometry.readingOrder([lineD, lineB, lineC, lineA])
+    oExpectEqual(ordered.map(\.text), ["左上", "右上", "左下", "右下"], "两行两列排序")
+
+    // 单行多段：按 x 从左到右
+    let left = oLine("A", x: 0.1, y: 0.4, w: 0.1, h: 0.05)
+    let right = oLine("B", x: 0.7, y: 0.4, w: 0.1, h: 0.05)
+    oExpectEqual(OCRGeometry.readingOrder([right, left]).map(\.text), ["A", "B"], "同一行内左→右")
+
+    // 垂直中心差超过半行高 → 不算同一行
+    let upper = oLine("上", x: 0.5, y: 0.60, w: 0.1, h: 0.05)   // midY 0.625
+    let lower = oLine("下", x: 0.1, y: 0.50, w: 0.1, h: 0.05)   // midY 0.525
+    oExpectEqual(OCRGeometry.readingOrder([lower, upper]).map(\.text), ["上", "下"], "不同行按上→下")
+
+    // 空 / 单行原样返回
+    oExpectEqual(OCRGeometry.readingOrder([]).count, 0, "空列表")
+    oExpectEqual(OCRGeometry.readingOrder([lineA]), [lineA], "单行原样")
+
+    // ============================================================
+    // MARK: - OCRResult.text（按阅读顺序拼行）
+    // ============================================================
+
+    let result = OCRResult(lines: [lineD, lineB, lineC, lineA], engine: "mock")
+    oExpectEqual(result.text, "左上\n右上\n左下\n右下", "结果拼文本按阅读顺序")
+    oExpectEqual(OCRResult(lines: [], engine: "mock").text, "", "没识别到文字 → 空串")
+    oExpectEqual(result.linesInReadingOrder.map(\.text), ["左上", "右上", "左下", "右下"], "linesInReadingOrder")
+
+    // ============================================================
+    // MARK: - 选项默认值
+    // ============================================================
+
+    let options = OCROptions.default
+    oExpectEqual(options.languages, ["zh-Hans", "en-US"], "默认语言")
+    oExpectEqual(options.level, .accurate, "默认精确档")
+    oExpect(options.usesLanguageCorrection, "默认开语言校正")
+    oExpect(options.automaticallyDetectsLanguage, "默认开自动语言检测")
+    oExpectEqual(options.minimumTextHeight, 0, "默认不限最小高度")
+
+    // ============================================================
+    // MARK: - OCRService（能力入口 + 引擎注入）
+    // ============================================================
+
+    let image = oMakeImage()
+    let expectedLines = [lineA]
+    let mock = MockOCRRecognizer(lines: expectedLines)
+    let service = OCRService(recognizer: mock)
+
+    switch oAwait({ try await service.recognizeText(in: image) }) {
+    case .success(let value):
+        oExpectEqual(value.lines, expectedLines, "通过能力入口拿到 mock 引擎的结果")
+        oExpectEqual(value.engine, "mock", "结果带引擎名")
+    case .failure(let error):
+        oExpect(false, "mock 识别不该失败：\(error)")
+    }
+
+    // 引擎不可用 → OCRError.engineUnavailable
+    let unavailable = OCRService(recognizer: MockOCRRecognizer(name: "mock", isAvailable: false))
+    switch oAwait({ try await unavailable.recognizeText(in: image) }) {
+    case .success:
+        oExpect(false, "不可用引擎不该返回成功")
+    case .failure(let error):
+        oExpectEqual(error as? OCRError, .engineUnavailable("mock"), "不可用引擎抛 engineUnavailable")
+    }
+
+    // 引擎内部失败 → 原样透传 OCRError
+    let failing = OCRService(recognizer: MockOCRRecognizer(failure: OCRError.recognitionFailed("boom")))
+    switch oAwait({ try await failing.recognizeText(in: image) }) {
+    case .success:
+        oExpect(false, "失败引擎不该返回成功")
+    case .failure(let error):
+        oExpectEqual(error as? OCRError, .recognitionFailed("boom"), "识别失败透传")
+    }
+
+    // OCR 错误描述不空
+    oExpect(OCRError.engineUnavailable("mask").errorDescription?.contains("mask") == true, "错误描述含引擎名")
+    oExpect(OCRError.recognitionFailed("boom").errorDescription?.contains("boom") == true, "错误描述含原因")
+
+    // ============================================================
+    // MARK: - 结果
+    // ============================================================
+
+    if ocrFailures == 0 {
+        print("✅ OCR 能力层 \(ocrChecks) 项断言全部通过")
+    } else {
+        print("❌ OCR 能力层 \(ocrFailures)/\(ocrChecks) 项断言失败")
+    }
+    return ocrFailures
+}
