@@ -33,11 +33,20 @@ enum ScrollStitch {
         // 新内容从哪一侧进来：down / right = 尾侧（画布尾端是上一帧），up / left = 首侧
         let trailing = (direction == .down || direction == .right)
 
-        // 0. 画面完全没动：整帧和「上一帧区域」（画布重叠侧）一致
+        // 固定元素条带（检测出来的吸顶栏 / 底部工具栏）高度：比对的每一处都要跳过它 ——
+        // 它每帧都一样，跟画布上的滚动内容对不上，算进去只会把真实匹配也判失败
+        let band = max(0, config.fixedBandLines)
+
+        // 0. 画面完全没动：整帧和「上一帧区域」（画布重叠侧）一致（固定条带那几行不比）
         let edgeStart = trailing ? canvasLines - frameLines : 0
-        let sameCost = meanDiff(frame: frame, frameStart: 0,
-                                canvas: canvas, canvasStart: edgeStart,
-                                lineCount: frameLines, horizontal: horizontal, config: config)
+        let sameFrameStart = trailing ? band : 0
+        let sameCanvasStart = edgeStart + (trailing ? band : 0)
+        let sameLineCount = frameLines - band
+        let sameCost = sameLineCount > 0
+            ? meanDiff(frame: frame, frameStart: sameFrameStart,
+                       canvas: canvas, canvasStart: sameCanvasStart,
+                       lineCount: sameLineCount, horizontal: horizontal, config: config)
+            : Double.infinity
         if sameCost <= config.maxMeanDiff {
             return .success(StitchAlignment(newLines: 0, cost: sameCost))
         }
@@ -52,7 +61,14 @@ enum ScrollStitch {
         var bestCost = Double.infinity
         var bestProbeCost = Double.infinity
 
+        // 位移不能大到把固定条带又拼进长图：k <= band 时重叠区整个落在固定条带里，
+        // 量不出真实位移（探针没内容可比），而且拼进去就是重影
+        let probeBudget = max(config.probeLines, 1)
+
         for k in stride(from: maxK, through: minK, by: -1) {
+            // k 是递减的：一旦重叠区全落到固定条带里，后面更小的 k 也一样，直接停
+            guard k > band else { break }
+
             // 重叠区起点：尾侧从画布尾部倒推 k 行；首侧从帧尾倒推 k 行
             let frameStart: Int
             let canvasStart: Int
@@ -64,18 +80,34 @@ enum ScrollStitch {
                 canvasStart = 0
             }
 
-            // 粗筛：只比重叠区的头 probeLines 条线
-            let probeCount = min(max(config.probeLines, 1), k)
-            let probeCost = meanDiff(frame: frame, frameStart: frameStart,
-                                     canvas: canvas, canvasStart: canvasStart,
+            // 粗筛：只比重叠区里的一小段（probeLines 条线）。
+            // 探针取「紧挨新内容」的那一段重叠：尾侧（down / right）取重叠区的最后几条线，
+            // 首侧（up / left）取最前几条线。因为固定元素永远在新帧的另一头（顶栏在帧首、
+            // 底栏在帧尾），拿它去画布上找位置只会全盘失配 —— 这正是「有吸顶栏就拼不上」的原因。
+            let probeFrameStart: Int
+            let probeCanvasStart: Int
+            let probeCount: Int
+            if trailing {
+                probeFrameStart = max(k - probeBudget, band)          // 帧首的 band 条线是固定元素，跳过
+                probeCount = min(probeBudget, k - probeFrameStart)
+                probeCanvasStart = canvasStart + (probeFrameStart - frameStart)
+            } else {
+                probeFrameStart = frameStart
+                probeCount = min(probeBudget, k - band)               // 帧尾的 band 条线同理
+                probeCanvasStart = canvasStart
+            }
+            guard probeCount >= 1 else { continue }
+            let probeCost = meanDiff(frame: frame, frameStart: probeFrameStart,
+                                     canvas: canvas, canvasStart: probeCanvasStart,
                                      lineCount: probeCount, horizontal: horizontal, config: config)
             bestProbeCost = min(bestProbeCost, probeCost)
             guard probeCost <= config.maxMeanDiff else { continue }
 
-            // 精算：整个重叠区比一遍
-            let cost = meanDiff(frame: frame, frameStart: frameStart,
-                                canvas: canvas, canvasStart: canvasStart,
-                                lineCount: k, horizontal: horizontal, config: config)
+            // 精算：整个重叠区比一遍（固定条带那 band 行不算：它们本来就和画布对不上，
+            // 算进去会把大位移的正确匹配也判失败 —— 这正是「滚快一点、露出更多内容就拼不上」的原因）
+            let cost = meanDiff(frame: frame, frameStart: frameStart + (trailing ? band : 0),
+                                canvas: canvas, canvasStart: canvasStart + (trailing ? band : 0),
+                                lineCount: k - band, horizontal: horizontal, config: config)
             // 多个候选都达标时取色差最小的；完全并列时保留先遇到的（k 更大 = 位移更小）
             if cost <= config.maxMeanDiff, cost < bestCost {
                 bestCost = cost

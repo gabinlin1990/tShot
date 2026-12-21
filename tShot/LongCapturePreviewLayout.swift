@@ -3,7 +3,8 @@ import CoreGraphics
 /// 长截图左侧预览面板的布局（纯几何，不依赖 AppKit，可单测）。
 /// 坐标约定：屏幕/选区用全局屏幕坐标（点，y 向上）；视图内用视图坐标（左下原点）。
 enum LongCapturePreviewLayout {
-    static let panelSize = CGSize(width: 240, height: 392)
+    /// 面板尺寸：宽 264（按钮行要放下 完成 / 贴图 / 保存 / 取消 四个按钮），高 392
+    static let panelSize = CGSize(width: 264, height: 392)
     /// 面板与屏幕边缘的最小距离
     static let edge: CGFloat = 10
     /// 面板与选区之间的间隔
@@ -37,7 +38,7 @@ enum LongCapturePreviewLayout {
         return CGRect(x: viewport.minX, y: y, width: viewport.width, height: height)
     }
 
-    /// 面板内部各区域（相对面板 bounds，左下原点；bounds 一般是 240 × 392）
+    /// 面板内部各区域（相对面板 bounds，左下原点；bounds 一般是 264 × 392）
     struct Rects: Equatable {
         let title: CGRect
         let direction: CGRect
@@ -45,6 +46,7 @@ enum LongCapturePreviewLayout {
         let status: CGRect
         let warning: CGRect
         let finishButton: CGRect
+        let pinButton: CGRect
         let saveButton: CGRect
         let cancelButton: CGRect
     }
@@ -54,9 +56,11 @@ enum LongCapturePreviewLayout {
         let buttonHeight: CGFloat = 28
         let buttonGap: CGFloat = 6
 
+        // 按钮行（从左到右）：完成（占满剩余宽度）→ 贴图 48 → 保存 60 → 取消 52
         let cancelButton = CGRect(x: bounds.maxX - pad - 52, y: pad, width: 52, height: buttonHeight)
-        let saveButton = CGRect(x: cancelButton.minX - buttonGap - 64, y: pad, width: 64, height: buttonHeight)
-        let finishButton = CGRect(x: pad, y: pad, width: saveButton.minX - buttonGap - pad, height: buttonHeight)
+        let saveButton = CGRect(x: cancelButton.minX - buttonGap - 60, y: pad, width: 60, height: buttonHeight)
+        let pinButton = CGRect(x: saveButton.minX - buttonGap - 48, y: pad, width: 48, height: buttonHeight)
+        let finishButton = CGRect(x: pad, y: pad, width: pinButton.minX - buttonGap - pad, height: buttonHeight)
 
         let status = CGRect(x: pad, y: pad + buttonHeight + 8, width: bounds.width - pad * 2, height: 18)
         let warning = CGRect(x: pad, y: status.maxY + 2, width: bounds.width - pad * 2, height: 16)
@@ -77,6 +81,7 @@ enum LongCapturePreviewLayout {
             status: status,
             warning: warning,
             finishButton: finishButton,
+            pinButton: pinButton,
             saveButton: saveButton,
             cancelButton: cancelButton
         )

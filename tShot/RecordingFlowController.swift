@@ -8,12 +8,17 @@ private let recordingFlowLogger = Logger(subsystem: Bundle.main.bundleIdentifier
 /// 选区录屏流程编排：
 /// 入口（录制快捷键 / 菜单）→ 屏幕录制权限检查 → 冻结整屏 + 遮罩选区（SelectionView 录制选区模式，复用截图那套选区交互）
 /// → 选区旁控制条（● 开始录制 / 回车）→ 麦克风权限（仅开了麦克风开关时检查，拒绝则剔除麦克风继续）
-/// → ScreenRecorder.live() 录选区 → ■ 停止 → 保存面板写 mp4。
+/// → ScreenRecorder.live() 录选区 → ■ 停止 → 录后预览 → 保存面板写 mp4。
+/// 录制中控制条不常驻：停止 / 暂停 / 继续都在状态栏（见 RecordingStatusItemController）。
 final class RecordingFlowController {
     private var maskWindows: [MaskWindow] = []
     private var isPreparing = false
     private var panel: RecordingControlPanel?
     private var framePanel: RecordingFramePanel?
+    /// 录制中的点击光圈（点击穿透、不录进视频）
+    private var clickHighlight: ClickHighlightController?
+    /// 录后预览小窗
+    private var previewController: RecordingPreviewWindowController?
     private var recorder: ScreenRecorder?
     private var pendingRegion: RecordingRegion?
     private var recordingURL: URL?
@@ -25,11 +30,16 @@ final class RecordingFlowController {
     /// 录制开始 / 结束（停止、出错、取消）时回调：AppDelegate 用来把停止按钮放到状态栏
     var onRecordingDidStart: ((Date) -> Void)?
     var onRecordingDidEnd: (() -> Void)?
+    /// 暂停 / 继续时回调：AppDelegate 用来更新状态栏（冻结计时、文案「已暂停」）
+    var onRecordingPauseDidChange: ((Bool) -> Void)?
 
-    /// 是否正在选区 / 录制 / 收尾 / 等麦克风权限（供截图入口互斥）
+    /// 当前是否暂停
+    var isRecordingPaused: Bool { recorder?.isPaused ?? false }
+
+    /// 是否正在选区 / 录制 / 收尾 / 等麦克风权限 / 看录后预览（供截图入口互斥）
     var isBusy: Bool {
         maskWindows.contains { $0.isVisible } || isPreparing || isResolvingMicrophone
-            || recorder != nil || panel != nil || framePanel != nil
+            || recorder != nil || panel != nil || framePanel != nil || previewController != nil
     }
 
     /// 开始一次选区录屏（录制快捷键 / 菜单都走这里）；已有流程在进行时忽略
@@ -240,6 +250,10 @@ final class RecordingFlowController {
         let frame = framePanel ?? RecordingFramePanel()
         frame.startFlashing(around: region.selection)
         framePanel = frame
+        // 点击光圈：点击处画一个扩散圆，方便看教程时知道点了哪里（点击穿透、自家窗口不入画）
+        let highlight = ClickHighlightController(around: region.selection)
+        highlight.start()
+        clickHighlight = highlight
         panel?.close()
         panel = nil
         onRecordingDidStart?(beganAt)
@@ -256,13 +270,15 @@ final class RecordingFlowController {
                 self.panel = nil
                 self.framePanel?.close()
                 self.framePanel = nil
+                self.clickHighlight?.stop()
+                self.clickHighlight = nil
                 self.onRecordingDidEnd?()
                 self.showError(error)
             }
         }
     }
 
-    /// 停止录制：ScreenRecorder 收尾写文件 → 弹保存面板
+    /// 停止录制：ScreenRecorder 收尾写文件 → 录后预览 → 保存面板
     private func stopRecording() {
         guard let screenRecorder = recorder, !isFinishing else { return }
         isFinishing = true
@@ -270,6 +286,8 @@ final class RecordingFlowController {
         panel = nil
         framePanel?.close()
         framePanel = nil
+        clickHighlight?.stop()
+        clickHighlight = nil
         onRecordingDidEnd?()
 
         Task { @MainActor in
@@ -284,7 +302,7 @@ final class RecordingFlowController {
                 if let failure = screenRecorder.microphoneStartFailureDescription {
                     recordingFlowLogger.info("本次录制不带麦克风：\(failure, privacy: .public)")
                 }
-                self.promptSave(result)
+                self.showPreview(result)
             } catch {
                 if let url = self.recordingURL {
                     try? FileManager.default.removeItem(at: url)
@@ -292,6 +310,19 @@ final class RecordingFlowController {
                 self.showError(error)
             }
         }
+    }
+
+    /// 暂停 / 继续录制（状态栏菜单调用）：暂停期间不写帧和音频，恢复后成片时长扣掉暂停时长
+    func togglePauseFromMenuBar() {
+        guard let recorder, recorder.isRecording, !isFinishing else { return }
+        if recorder.isPaused {
+            recorder.resume()
+        } else {
+            recorder.pause()
+        }
+        let paused = recorder.isPaused
+        recordingFlowLogger.info("录屏\(paused ? "暂停" : "继续", privacy: .public)")
+        onRecordingPauseDidChange?(paused)
     }
 
     /// 放弃这次录屏（选区阶段 ESC / 右键 / 倒计时点 ✕ / 出错）
@@ -303,6 +334,10 @@ final class RecordingFlowController {
         panel = nil
         framePanel?.close()
         framePanel = nil
+        clickHighlight?.stop()
+        clickHighlight = nil
+        previewController?.close()
+        previewController = nil
         pendingRegion = nil
         if let screenRecorder = recorder {
             recorder = nil
@@ -349,6 +384,28 @@ final class RecordingFlowController {
         let response = alert.runModal()
         guard response == .alertSecondButtonReturn else { return }   // 继续录制：什么都不做
         stopRecording()
+    }
+
+    /// 录后预览：先让你看一眼（临时 mp4 + 时长 / 尺寸 / 文件大小），再决定「保存…」还是「丢弃」
+    private func showPreview(_ result: RecordingResult) {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: result.url.path)
+        let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let controller = RecordingPreviewWindowController(result: result, fileSize: fileSize)
+        controller.onSave = { [weak self] in
+            self?.previewController = nil
+            self?.promptSave(result)
+        }
+        controller.onDiscard = { [weak self] in
+            self?.previewController = nil
+            try? FileManager.default.removeItem(at: result.url)
+            recordingFlowLogger.info("录屏已丢弃")
+        }
+        previewController = controller
+        controller.showWindow(nil)
     }
 
     private func closeMaskWindows() {

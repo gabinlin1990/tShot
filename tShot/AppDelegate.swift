@@ -14,6 +14,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let recordingFlow = RecordingFlowController()
     private var captureItem: NSMenuItem!
     private var recordingItem: NSMenuItem!
+    /// 录制中的「暂停 / 继续录制」（录制时才启用，标题跟着状态变）
+    private var pauseRecordingItem: NSMenuItem!
     private var pinItem: NSMenuItem!
     private var recentItem: NSMenuItem!
     private let recentMenu = NSMenu()
@@ -49,6 +51,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingItem = NSMenuItem(title: "", action: #selector(menuRecording), keyEquivalent: "")
         recordingItem.target = self
         menu.addItem(recordingItem)
+
+        // 录制中才有用：暂停 / 继续（停止在独立的红色状态项上，这里也留一份入口）
+        pauseRecordingItem = NSMenuItem(title: "", action: #selector(menuToggleRecordingPause), keyEquivalent: "")
+        pauseRecordingItem.target = self
+        pauseRecordingItem.isEnabled = false
+        menu.addItem(pauseRecordingItem)
 
         pinItem = NSMenuItem(title: "", action: #selector(menuPinLatest), keyEquivalent: "")
         pinItem.target = self
@@ -109,11 +117,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingStatusItem.onStop = { [weak self] in
             self?.menuStopRecording()
         }
+        recordingStatusItem.onTogglePause = { [weak self] in
+            self?.menuToggleRecordingPause()
+        }
         recordingFlow.onRecordingDidStart = { [weak self] startedAt in
             self?.enterRecordingStatus(startedAt: startedAt)
         }
         recordingFlow.onRecordingDidEnd = { [weak self] in
             self?.leaveRecordingStatus()
+        }
+        recordingFlow.onRecordingPauseDidChange = { [weak self] paused in
+            self?.updateRecordingPause(paused)
         }
     }
 
@@ -156,6 +170,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func localizeMenu() {
         captureItem.title = L10n.t("截图", "Capture")
         recordingItem.title = L10n.t("录制屏幕…", "Record Screen…")
+        pauseRecordingItem.title = recordingFlow.isRecordingPaused
+            ? L10n.t("继续录制", "Resume Recording")
+            : L10n.t("暂停录制", "Pause Recording")
         pinItem.title = L10n.t("贴图最近一张", "Pin Latest Screenshot")
         recentItem.title = L10n.t("最近截图", "Recent Screenshots")
         pinsItem.title = L10n.t("贴图", "Pinned Images")
@@ -253,18 +270,32 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         captureFlow.resetToolStyles()
     }
 
-    // MARK: - 录制中的红色停止按钮（独立状态项）
+    // MARK: - 录制中的红色停止按钮（独立状态项）+ 暂停 / 继续
 
     private func enterRecordingStatus(startedAt: Date) {
         recordingStatusItem.start(startedAt: startedAt)
+        updateRecordingPause(false)
+        pauseRecordingItem.isEnabled = true
     }
 
     private func leaveRecordingStatus() {
         recordingStatusItem.stop()
+        updateRecordingPause(false)
+        pauseRecordingItem.isEnabled = false
+    }
+
+    /// 暂停 / 继续：状态栏红点的计时跟着冻结，文案变「已暂停」，菜单标题跟着翻
+    private func updateRecordingPause(_ paused: Bool) {
+        recordingStatusItem.setPaused(paused)
+        pauseRecordingItem.title = paused ? L10n.t("继续录制", "Resume Recording") : L10n.t("暂停录制", "Pause Recording")
     }
 
     @objc private func menuStopRecording() {
         recordingFlow.stopFromMenuBar()
+    }
+
+    @objc private func menuToggleRecordingPause() {
+        recordingFlow.togglePauseFromMenuBar()
     }
 
     // MARK: - 贴图 / 截图暂存（最近截图）

@@ -65,6 +65,9 @@ swiftc -O \
   tShot/Capabilities/LongCapture/ScrollStitch.swift \
   tShot/Capabilities/LongCapture/LongImageStitcher.swift \
   tShot/Capabilities/LongCapture/LongCaptureSession.swift \
+  tShot/Capabilities/LongCapture/FixedBand.swift \
+  tShot/Capabilities/LongCapture/CapturePacing.swift \
+  tShot/Capabilities/Recording/RecordingTimeline.swift \
   tShot/LongCapturePreviewLayout.swift \
   Tests/GeometryTests.swift \
   Tests/AnnotationSessionTests.swift \
@@ -75,6 +78,7 @@ swiftc -O \
   Tests/OCRCropTests.swift \
   Tests/StitchTests.swift \
   Tests/LongCaptureSessionTests.swift \
+  Tests/LongCaptureCaptureTests.swift \
   Tests/LongCapturePreviewLayoutTests.swift \
   Tests/AnnotationPainterTests.swift \
   Tests/DocumentModelTests.swift \
@@ -89,6 +93,7 @@ swiftc -O \
   Tests/L10nTooltipTests.swift \
   Tests/RecordingTests.swift \
   Tests/RecordingAudioTests.swift \
+  Tests/RecordingTimelineTests.swift \
   Tests/ShelfStoreTests.swift \
   Tests/StatusBarVisibilityTests.swift \
   Tests/StatusBarIconTests.swift \
