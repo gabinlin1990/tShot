@@ -8,6 +8,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     private var entries: [ShelfEntry] = []
     private var thumbnails: [String: NSImage] = [:]
     private var selectedID: String?
+    /// 暂存变化通知（新截图入库 / 删除 / 清空）→ 窗口打开时实时刷新网格
+    private var shelfObserver: NSObjectProtocol?
 
     private let collectionView = NSCollectionView()
     private let scrollView = NSScrollView()
@@ -39,10 +41,21 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         window.delegate = self
         buildContent()
         localize()
+        shelfObserver = NotificationCenter.default.addObserver(
+            forName: ShelfStore.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.shelfDidChange()
+        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        if let shelfObserver {
+            NotificationCenter.default.removeObserver(shelfObserver)
+        }
     }
 
     // MARK: - 界面
@@ -154,23 +167,43 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     // MARK: - 数据
 
-    private func reload() {
+    /// 暂存数据变化：窗口可见时实时刷新；保留仍然存在的选中项，否则选中最新一张
+    private func shelfDidChange() {
+        guard window?.isVisible == true else { return }
+        reload(preservingSelection: true)
+    }
+
+    /// 重读暂存并刷新网格。
+    /// - `preservingSelection == false`：打开窗口时用，始终选中最新一张
+    /// - `preservingSelection == true`：新截图入库时用，尽量保留用户当前选中项（失效则回退最新）
+    private func reload(preservingSelection: Bool = false) {
+        let previousID = preservingSelection ? selectedID : nil
         let all = store.entries()
-        entries = []
-        thumbnails = [:]
+        var nextEntries: [ShelfEntry] = []
+        var nextThumbnails: [String: NSImage] = [:]
         for entry in all {
-            guard let thumbnail = makeThumbnail(for: entry) else { continue }
-            entries.append(entry)
-            thumbnails[entry.id] = thumbnail
+            // 同一 id 的缩略图复用缓存，新截图只解码新增那张
+            if let cached = thumbnails[entry.id] {
+                nextEntries.append(entry)
+                nextThumbnails[entry.id] = cached
+            } else if let thumbnail = makeThumbnail(for: entry) {
+                nextEntries.append(entry)
+                nextThumbnails[entry.id] = thumbnail
+            }
         }
+        entries = nextEntries
+        thumbnails = nextThumbnails
 
         collectionView.reloadData()
         collectionView.layoutSubtreeIfNeeded()
-        selectedID = entries.first?.id
-        if !entries.isEmpty {
-            let first = IndexPath(item: 0, section: 0)
-            collectionView.selectItems(at: [first], scrollPosition: [])
+        let targetID = previousID.flatMap { id in
+            entries.contains(where: { $0.id == id }) ? id : nil
+        } ?? entries.first?.id
+        collectionView.selectionIndexPaths = []
+        if let targetID, let index = entries.firstIndex(where: { $0.id == targetID }) {
+            collectionView.selectItems(at: [IndexPath(item: index, section: 0)], scrollPosition: [])
         }
+        selectedID = targetID
         updateEmptyState()
         updateActionButtons()
     }

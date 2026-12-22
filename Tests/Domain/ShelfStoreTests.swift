@@ -17,6 +17,11 @@ private func shExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: 
     shExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
 }
 
+/// 通知回调计数盒（类引用避免闭包捕获可变局部变量）
+private final class ShelfChangeCounter {
+    var count = 0
+}
+
 /// 生成一张确定性的纯色/条纹 CGImage（宽高像素）
 private func shMakeImage(width: Int, height: Int, seed: Int = 0) -> CGImage {
     var bytes = [UInt8](repeating: 255, count: width * height * 4)
@@ -159,6 +164,33 @@ func runShelfStoreTests() -> Int {
     // 默认目录路径以 tShot/shelf 结尾
     let defPath = ShelfStore.defaultDirectory.path
     shExpect(defPath.hasSuffix("/tShot/shelf"), "默认目录在 Application Support/tShot/shelf")
+
+    // ============================================================
+    // MARK: - 变更通知（历史截图窗口等视图据此实时刷新）
+    // ============================================================
+
+    let notifyDir = root.appendingPathComponent("notify", isDirectory: true)
+    let notifyStore = ShelfStore(directory: notifyDir)
+    let changeCounter = ShelfChangeCounter()
+    let observer = NotificationCenter.default.addObserver(
+        forName: ShelfStore.didChangeNotification, object: nil, queue: nil
+    ) { _ in
+        changeCounter.count += 1
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+
+    let added = notifyStore.add(image: imgA, pointSize: CGSize(width: 20, height: 12),
+                                createdAt: t0, maxCount: 5)
+    shExpect(added != nil, "通知测试：存入成功")
+    shExpectEqual(changeCounter.count, 1, "存入新截图发一次变更通知")
+    shExpectEqual(notifyStore.remove(id: "missing"), false, "通知测试：删不存在的 id 返回 false")
+    shExpectEqual(changeCounter.count, 1, "删除不存在的条目不发通知")
+    if let added {
+        shExpectEqual(notifyStore.remove(id: added.id), true, "通知测试：删除成功")
+        shExpectEqual(changeCounter.count, 2, "删除成功发一次变更通知")
+    }
+    notifyStore.clear()
+    shExpectEqual(changeCounter.count, 3, "清空发一次变更通知")
 
     // ============================================================
     // MARK: - 结果

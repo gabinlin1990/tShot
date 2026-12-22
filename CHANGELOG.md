@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 历史截图实时刷新
+- `ShelfStore` 新增 `didChangeNotification`：新增截图、删除单条、清空暂存成功后发通知（删除不存在的 id 不发）；历史截图窗口监听通知并在主队列实时刷新网格
+- `HistoryWindowController` 刷新时保留仍然存在的选中项（被淘汰 / 清空则回退最新一张），缩略图按 id 复用缓存、只为新截图解码；关闭状态下不刷新，再次打开仍自动选中最新一张
+- `ShelfStoreTests` 新增变更通知断言（42 → 49 项），总计 40 组 3095 项
+
 ### 新图标（小篆「汀」）
 - App 图标换成《说文》小篆「汀」字形（开源字库 Shuowen Seal，OFL-1.1）：深灰圆角底 + 珊瑚色「水」 + 白色「丁」 + 顶部取景角，`AppIcon.appiconset` 16–1024 全尺寸重出
 - 状态栏主图标改为同一小篆「汀」字形的单色 template 版（`Domain/StatusBarIcon.swift` 内嵌字形轮廓矢量重画，18 pt 下略描边加粗保形）；`StatusBarIconTests` 断言改为「水」「丁」两处有墨 + 中间留白

@@ -29,6 +29,8 @@ struct ShelfStore {
     static let defaultMaxCount = 10
     static let minMaxCount = 1
     static let maxMaxCount = 30
+    /// 暂存数据变化通知（新增 / 删除 / 清空）：历史截图窗口等视图据此实时刷新
+    static let didChangeNotification = Notification.Name("tShot.shelfDidChange")
 
     /// 暂存目录（默认 Application Support/tShot/shelf）
     let directory: URL
@@ -146,10 +148,15 @@ struct ShelfStore {
                 try? fm.removeItem(at: directory.appendingPathComponent(dropped.fileName))
             }
             saveEntries(list)
+            postDidChange()
             return entry
         } catch {
             return nil
         }
+    }
+
+    private func postDidChange() {
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 
     /// 读回某条暂存的图片；文件丢了 / 损坏返回 nil
@@ -173,6 +180,7 @@ struct ShelfStore {
         let entry = list.remove(at: index)
         try? FileManager.default.removeItem(at: directory.appendingPathComponent(entry.fileName))
         saveEntries(list)
+        postDidChange()
         return true
     }
 
@@ -183,6 +191,7 @@ struct ShelfStore {
             try? fm.removeItem(at: directory.appendingPathComponent(entry.fileName))
         }
         try? fm.removeItem(at: indexURL)
+        postDidChange()
     }
 
     // MARK: - PNG 编解码（ImageIO，不依赖 AppKit）
