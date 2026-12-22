@@ -67,12 +67,39 @@ enum UpdateInstall {
         return Result(appURL: target, backupURL: backup)
     }
 
+    /// 当前运行的 App 是否被系统「移植」（App Translocation）到了只读随机路径。
+    /// 从下载目录 / 磁盘映像里直接双击带隔离属性的 App 时会这样：路径里带 `/AppTranslocation/`，
+    /// 那个位置是只读的，没法原地替换安装（再往那里拷文件只会得到「准备更新文件失败」）。
+    static func isTranslocated(_ appURL: URL) -> Bool {
+        appURL.standardizedFileURL.path.contains("/AppTranslocation/")
+    }
+
+    /// 自动安装的「目标 App 位置」：
+    /// - 正常运行 → 就是当前运行的 App 本身（原位替换）
+    /// - 被 App Translocation → 原位只读装不了，改为 `applicationsFolder` 里的同名 App
+    ///   （存在且 bundle id 一致时；装到那之后重启出来的新版本就不再是移植副本）
+    /// - 找不到可替换的位置 → nil（调用方退回手动安装）
+    static func installTarget(runningApp: URL,
+                              applicationsFolder: URL = URL(fileURLWithPath: "/Applications", isDirectory: true),
+                              fileManager fm: FileManager = .default) -> URL? {
+        let running = runningApp.standardizedFileURL
+        guard isTranslocated(running) else { return running }
+        let candidate = applicationsFolder.appendingPathComponent(running.lastPathComponent, isDirectory: true)
+        guard fm.fileExists(atPath: candidate.path),
+              let runningID = Bundle(url: running)?.bundleIdentifier,
+              let candidateID = Bundle(url: candidate)?.bundleIdentifier,
+              runningID == candidateID else { return nil }
+        return candidate
+    }
+
     /// 清理上次更新留下的旧 App 备份（只删早于 `olderThan` 秒的：旧进程可能还没退干净）
     static func cleanupStaleBackups(in backupDirectory: URL, olderThan: TimeInterval = 60,
                                     now: Date = Date(), fileManager fm: FileManager = .default) {
         cleanupStale(in: backupDirectory, prefix: backupPrefix, olderThan: olderThan, now: now, fileManager: fm)
         // 解压出来的临时目录（tShot-update-<uuid>）也一起清：正常装完会立刻删，进程异常退出时会残留
         cleanupStale(in: backupDirectory, prefix: "tShot-update-", olderThan: olderThan, now: now, fileManager: fm)
+        // URLSession 下载更新包留下的临时文件（CFNetworkDownload_*.tmp）：以前没删，攒多了白占容器空间
+        cleanupStale(in: backupDirectory, prefix: "CFNetworkDownload_", olderThan: olderThan, now: now, fileManager: fm)
     }
 
     private static func cleanupStale(in directory: URL, prefix: String, olderThan: TimeInterval,

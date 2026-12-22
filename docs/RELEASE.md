@@ -38,6 +38,7 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
   - 用户取消授权 / 目录不可写 / 替换失败 → 退回手动流程：Finder 里显示新 App，用户拖进「应用程序」覆盖
   - 旧 App 备份（`tShot-update-backup-*`）下次启动时清理（早于 60 秒的）；解压临时目录 `tShot-update-<uuid>` 装完即删
   - **quarantine**：沙盒里 URLSession 下载的 zip 会被系统打上 `com.apple.quarantine`，解压后 `.app` 也带着 → 启动会被 Gatekeeper 拦成「打不开」。解压校验完立刻用 `UpdateInstall.stripQuarantine(from:)` 递归清掉（包内容已由 appcast.json 的 SHA-256 校验）
+  - **App Translocation**：从下载目录 / 磁盘映像直接双击 tShot 时，系统会把它挂到只读的 `/private/var/folders/.../AppTranslocation/<uuid>/d/tShot.app`，原位替换不了。`UpdateInstall.installTarget(runningApp:applicationsFolder:)` 识别到移植副本（路径带 `/AppTranslocation/`）时改为替换「应用程序」里的同名 App（存在且 bundle id 一致）；找不到就退回手动安装并提示把 tShot 拖进「应用程序」
   - 相关代码：`tShot/Domain/UpdateInstall.swift`、单测 `Tests/Domain/UpdateTests.swift`（假 App bundle 实测替换 / 暂存清理 / 备份清理 / quarantine 清理）
 - 任何失败都提供「打开发布页」降级入口；沙盒下需要 `com.apple.security.network.client`（已加在 `tShot.entitlements`，只用于更新检查 / 下载）
 - 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/Domain/UpdateTests.swift`

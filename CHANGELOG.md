@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-22
+
+### 修复：从下载目录直接打开（App Translocation）时自动更新失败「准备更新文件失败」
+- 根因：从下载目录 / 磁盘映像直接双击带隔离属性的 App，系统会把它挂到只读的 `/private/var/folders/.../AppTranslocation/<uuid>/d/tShot.app`；自动更新往这个只读路径的同目录里建暂存目录直接失败 → 弹「准备更新文件失败（磁盘空间不足？）」
+- 新增 `UpdateInstall.isTranslocated(_:)`（路径带 `/AppTranslocation/`）与 `UpdateInstall.installTarget(runningApp:applicationsFolder:)`：移植副本不能原位替换时，改为装到「应用程序」里的同名 App（存在且 bundle id 一致）；找不到就退回手动安装并说明原因（原来只说「磁盘空间不足？」）
+- 下载解压完立刻删掉 URLSession 的临时 zip（`CFNetworkDownload_*.tmp`）；启动清理顺手清掉 60 秒前的这类残留（之前会一直攒在容器 tmp 里）
+- `UpdateTests` +7 项（移植路径识别 / 普通路径原位替换 / 移植副本改装到应用程序 / 无同名 App → nil / bundle id 不一致 → nil / 下载残留清理）
+
 ## [1.0.6] - 2026-12-22
 
 ### 修复：拒绝屏幕录制权限后，每次按热键都重复弹系统授权弹窗

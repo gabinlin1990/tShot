@@ -172,6 +172,7 @@ final class UpdateController {
     func downloadAndPrepare(feed: UpdateFeed,
                             expectedBundleID: String? = Bundle.main.bundleIdentifier) async throws -> URL {
         let zipURL = try await downloadAndVerify(feed)
+        defer { try? FileManager.default.removeItem(at: zipURL) }   // 解压完把 URLSession 的临时 zip 删掉
         return try await unzipAndValidate(zipURL, expectedBundleID: expectedBundleID)
     }
 
@@ -253,7 +254,15 @@ final class UpdateController {
     /// 沙盒下写不了 App 所在目录：先看有没有存过的目录授权，没有就弹一次 NSOpenPanel 请用户选一下该目录。
     @MainActor
     private func installAndRelaunch(newApp: URL) {
-        let target = Bundle.main.bundleURL.standardizedFileURL
+        let running = Bundle.main.bundleURL.standardizedFileURL
+        guard let target = UpdateInstall.installTarget(runningApp: running) else {
+            // 被 App Translocation 到了只读随机路径（通常是从下载目录 / 磁盘映像直接双击打开的），
+            // 原位替换不了，「应用程序」里也没有可替换的同名 App → 退回手动安装并说清楚
+            fallbackToManualInstall(newApp: newApp,
+                                    reason: L10n.t("当前运行的 tShot 在系统的只读临时位置（App Translocation，常见于从下载目录直接双击打开）。请把 Finder 里的 tShot 拖到「应用程序」文件夹，然后从「应用程序」里打开，之后就能一键更新了。",
+                                                   "The running tShot is at a read-only App Translocation location (usually because it was opened straight from Downloads). Drag tShot from Finder into the Applications folder and open it from there — updates will install in one click afterwards."))
+            return
+        }
         let parent = target.deletingLastPathComponent()
 
         guard hasInstallFolderAccess(to: parent) else {

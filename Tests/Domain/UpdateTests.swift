@@ -241,6 +241,53 @@ func runUpdateTests() -> Int {
     try? fm.removeItem(at: installRoot)
 
     // ============================================================
+    // MARK: - 7) App Translocation（只读移植路径）下的安装目标选择
+    // ============================================================
+
+    // 普通位置（/Applications 或任意普通目录）→ 就是原位替换
+    upExpect(UpdateInstall.installTarget(runningApp: URL(fileURLWithPath: "/Applications/tShot.app"))?.path
+                == "/Applications/tShot.app",
+             "普通位置 → 原位替换")
+
+    // 移植路径：/…/AppTranslocation/<uuid>/d/tShot.app
+    let translocated = URL(fileURLWithPath: "/private/var/folders/xx/T/AppTranslocation/UUID/d/tShot.app", isDirectory: true)
+    upExpect(UpdateInstall.isTranslocated(translocated), "路径带 /AppTranslocation/ → 识别为移植副本")
+    upExpect(!UpdateInstall.isTranslocated(URL(fileURLWithPath: "/Applications/tShot.app")), "普通路径不算移植")
+
+    // 移植副本在「应用程序」里有同名同 id 的 App → 自动改装到 /Applications/tShot.app
+    let transRoot = fm.temporaryDirectory.appendingPathComponent("tShot-transloc-test-\(UUID().uuidString)", isDirectory: true)
+    let fakeApps = transRoot.appendingPathComponent("Applications", isDirectory: true)
+    let transRunning = transRoot.appendingPathComponent("AppTranslocation/UUID/d/tShot.app", isDirectory: true)
+    upMakeTestBundle(at: transRunning, bundleID: "io.test.tshot", marker: "trans")
+    upMakeTestBundle(at: fakeApps.appendingPathComponent("tShot.app", isDirectory: true),
+                     bundleID: "io.test.tshot", marker: "apps")
+    upExpectEqual(UpdateInstall.installTarget(runningApp: transRunning, applicationsFolder: fakeApps)?.path,
+                  fakeApps.appendingPathComponent("tShot.app").path,
+                  "移植副本 + 应用程序有同名同 id App → 改装到 /Applications/tShot.app")
+
+    // 应用程序里没有同名 App / id 不一致 → nil（调用方退回手动安装），不会瞎装到别的位置
+    let emptyApps = transRoot.appendingPathComponent("EmptyApps", isDirectory: true)
+    try? fm.createDirectory(at: emptyApps, withIntermediateDirectories: true)
+    upExpect(UpdateInstall.installTarget(runningApp: transRunning, applicationsFolder: emptyApps) == nil,
+             "移植副本 + 应用程序里没有 tShot.app → nil（退回手动安装）")
+    let wrongApps = transRoot.appendingPathComponent("WrongApps", isDirectory: true)
+    upMakeTestBundle(at: wrongApps.appendingPathComponent("tShot.app", isDirectory: true),
+                     bundleID: "io.test.other", marker: "other")
+    upExpect(UpdateInstall.installTarget(runningApp: transRunning, applicationsFolder: wrongApps) == nil,
+             "移植副本 + 应用程序里 App 的 bundle id 不一致 → nil")
+
+    // 清理过期文件：CFNetworkDownload_*.tmp（URLSession 下载残留）也要清
+    let staleDownload = installRoot.appendingPathComponent("CFNetworkDownload_abc123.tmp")
+    try? fm.createDirectory(at: installRoot, withIntermediateDirectories: true)
+    try? Data("x".utf8).write(to: staleDownload)
+    try? fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: staleDownload.path)
+    UpdateInstall.cleanupStaleBackups(in: installRoot, olderThan: 60)
+    upExpect(!fm.fileExists(atPath: staleDownload.path), "超过 60 秒的 CFNetworkDownload_ 残留被清掉")
+
+    try? fm.removeItem(at: transRoot)
+    try? fm.removeItem(at: installRoot)
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 
