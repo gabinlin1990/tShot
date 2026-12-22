@@ -1,0 +1,189 @@
+import Cocoa
+import ImageIO
+import UniformTypeIdentifiers
+
+/// 只负责状态栏菜单、全局热键接线、设置窗口；截图流程交给 `CaptureFlowController`。
+///
+/// 按职责分文件：
+/// - `AppDelegate.swift`（本文件）：状态、启动接线、主菜单
+/// - `AppDelegate+Menu.swift`：状态栏菜单文案 / 快捷键显示 / 最近截图（暂存）子菜单
+/// - `AppDelegate+Pins.swift`：贴图（贴到屏幕）子菜单与贴图入口
+/// - `AppDelegate+Settings.swift`：设置窗口、首次引导、诊断信息、热键应用、工具样式重置
+/// - `AppDelegate+Capture.swift`：截图 / 录屏入口与录制中的状态栏停止按钮
+class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var statusItem: NSStatusItem!
+    let hotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .capture))
+    /// 录屏热键（默认 ⌥⌘R，可在设置里改）：独立于截图热键
+    let recordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .recording), id: 2)
+    /// 贴图热键（默认 ⌥⌘P）：把最近一张暂存截图贴到屏幕上
+    let pinHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .pin), id: 3)
+    let captureFlow = CaptureFlowController()
+    let recordingFlow = RecordingFlowController()
+    var captureItem: NSMenuItem!
+    var recordingItem: NSMenuItem!
+    /// 录制中的「暂停 / 继续录制」（录制时才启用，标题跟着状态变）
+    var pauseRecordingItem: NSMenuItem!
+    var pinItem: NSMenuItem!
+    var recentItem: NSMenuItem!
+    let recentMenu = NSMenu()
+    /// 状态栏主菜单（打开时刷新「贴图」子菜单的显示/隐藏）
+    var statusMenu: NSMenu!
+    /// 「贴图」子菜单：列出所有贴图（尺寸 + 位置），可单独关闭 / 取消穿透 / 全部关闭
+    var pinsItem: NSMenuItem!
+    let pinsMenu = NSMenu()
+    var settingsItem: NSMenuItem!
+    var guideItem: NSMenuItem!
+    var diagnosticsItem: NSMenuItem!
+    var quitItem: NSMenuItem!
+    /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
+    var mainMenuQuitItem: NSMenuItem?
+    var settingsController: SettingsWindowController?
+    var guideController: FirstLaunchGuideWindowController?
+    /// 录制中的红色停止按钮：独立状态栏项（不挂在主状态栏图标上）
+    let recordingStatusItem = RecordingStatusItemController()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+
+        if let button = statusItem.button {
+            button.image = StatusBarIcon.image   // logo 的单色（灰色）版：取景角 + 圆点，template 自适应菜单栏深浅色
+            button.toolTip = "tShot"
+        }
+        // 主状态栏图标默认隐藏（设置 → 状态栏 可打开）；录制时的红色停止按钮独立显示，不受影响
+        statusItem.isVisible = StatusBarVisibility.showsIcon
+
+        let menu = NSMenu()
+        captureItem = NSMenuItem(title: "", action: #selector(menuCapture), keyEquivalent: "")
+        captureItem.target = self
+        menu.addItem(captureItem)
+
+        recordingItem = NSMenuItem(title: "", action: #selector(menuRecording), keyEquivalent: "")
+        recordingItem.target = self
+        menu.addItem(recordingItem)
+
+        // 录制中才有用：暂停 / 继续（停止在独立的红色状态项上，这里也留一份入口）
+        pauseRecordingItem = NSMenuItem(title: "", action: #selector(menuToggleRecordingPause), keyEquivalent: "")
+        pauseRecordingItem.target = self
+        pauseRecordingItem.isEnabled = false
+        menu.addItem(pauseRecordingItem)
+
+        pinItem = NSMenuItem(title: "", action: #selector(menuPinLatest), keyEquivalent: "")
+        pinItem.target = self
+        menu.addItem(pinItem)
+
+        recentMenu.delegate = self
+        recentItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        recentItem.submenu = recentMenu
+        menu.addItem(recentItem)
+
+        // 「贴图」子菜单：有贴图时才显示（状态栏菜单每次打开时重建）
+        pinsMenu.delegate = self
+        pinsItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        pinsItem.submenu = pinsMenu
+        menu.addItem(pinsItem)
+
+        settingsItem = NSMenuItem(title: "", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        guideItem = NSMenuItem(title: "", action: #selector(menuShowGuide), keyEquivalent: "")
+        guideItem.target = self
+        menu.addItem(guideItem)
+
+        diagnosticsItem = NSMenuItem(title: "", action: #selector(menuCopyDiagnostics), keyEquivalent: "")
+        diagnosticsItem.target = self
+        menu.addItem(diagnosticsItem)
+
+        menu.addItem(.separator())
+        quitItem = NSMenuItem(title: "", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quitItem)
+        localizeMenu()
+        statusItem.menu = menu
+        statusMenu = menu
+        menu.delegate = self
+
+        // 语言切换（设置窗口里改）：菜单标题跟着刷新
+        NotificationCenter.default.addObserver(self, selector: #selector(languageDidChange),
+                                               name: L10n.didChangeNotification, object: nil)
+        // 设置 → 状态栏：显示/隐藏主状态栏图标
+        NotificationCenter.default.addObserver(self, selector: #selector(statusBarVisibilityDidChange),
+                                               name: StatusBarVisibility.didChangeNotification, object: nil)
+
+        // 全局热键：别的 App 在前台时也能唤起截图（默认 ⌥⌘A，可在设置里改）
+        hotKeyCenter.onPressed = { [weak self] in
+            self?.startCapture()
+        }
+        hotKeyCenter.register()
+        updateCaptureMenuShortcut()
+
+        // 录屏热键：唤起选区录屏（默认 ⌥⌘R，可在设置里改）
+        recordingHotKeyCenter.onPressed = { [weak self] in
+            self?.startRecording()
+        }
+        recordingHotKeyCenter.register()
+        updateRecordingMenuShortcut()
+
+        // 贴图热键：把最近一张暂存截图贴到屏幕上（默认 ⌥⌘P，可在设置里改）
+        pinHotKeyCenter.onPressed = { [weak self] in
+            self?.pinLatestScreenshot()
+        }
+        pinHotKeyCenter.register()
+        updatePinMenuShortcut()
+
+        // 录制开始 / 结束：独立的红色停止按钮出现 / 收起（主状态栏图标不动）
+        recordingStatusItem.onStop = { [weak self] in
+            self?.menuStopRecording()
+        }
+        recordingStatusItem.onTogglePause = { [weak self] in
+            self?.menuToggleRecordingPause()
+        }
+        recordingFlow.onRecordingDidStart = { [weak self] startedAt in
+            self?.enterRecordingStatus(startedAt: startedAt)
+        }
+        recordingFlow.onRecordingDidEnd = { [weak self] in
+            self?.leaveRecordingStatus()
+        }
+        recordingFlow.onRecordingPauseDidChange = { [weak self] paused in
+            self?.updateRecordingPause(paused)
+        }
+
+        // 首次启动（还没有标记）→ 弹一次欢迎引导；之后不再自动弹（菜单「显示引导」可再看）
+        if FirstLaunchGuide.shouldShow() {
+            DispatchQueue.main.async { [weak self] in
+                self?.showFirstLaunchGuide()
+            }
+        }
+    }
+
+    /// App 图标被点击/重新打开（例如状态栏图标隐藏时双击 tShot.app）：直接打开设置窗口
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return false
+    }
+
+    // MARK: - 主菜单（让 ⌘Q 生效）
+
+    /// tShot 是 accessory App（无 Dock 图标）：状态栏菜单里的 ⌘Q 只在菜单展开时有效。
+    /// 补一个最小 NSApp.mainMenu（只含「退出 tShot ⌘Q」），这样设置窗口 / 截图遮罩等
+    /// tShot 激活状态下直接按 ⌘Q 就能退出。
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+
+        let appMenu = NSMenu(title: "tShot")
+        let quit = NSMenuItem(title: L10n.t("退出 tShot", "Quit tShot"),
+                              action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(quit)
+        appMenuItem.submenu = appMenu
+
+        NSApp.mainMenu = mainMenu
+        mainMenuQuitItem = quit
+    }
+
+    /// 设置 → 状态栏：显示/隐藏主状态栏图标（录制中的红色停止按钮是独立状态项，不受这里影响）
+    @objc func statusBarVisibilityDidChange() {
+        statusItem.isVisible = StatusBarVisibility.showsIcon
+    }
+}

@@ -1,0 +1,61 @@
+import Cocoa
+
+// 录屏流程里的系统弹窗（权限 / 失败）
+extension RecordingFlowController {
+    // MARK: - 提示
+
+    func showPermissionAlert() {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("需要“屏幕录制”权限", "Screen Recording permission needed")
+        alert.informativeText = L10n.t("""
+            tShot 需要屏幕录制权限才能录制屏幕画面。
+
+            请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，然后重新打开 tShot。
+            """, """
+            tShot needs Screen Recording permission to record the screen.
+
+            Please enable tShot in System Settings → Privacy & Security → Screen Recording, then reopen tShot.
+            """)
+        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
+        alert.addButton(withTitle: L10n.t("稍后", "Later"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            ScreenPermission.openSettings()
+        }
+    }
+
+    /// 麦克风权限被拒绝 / 受限：提示去系统设置；本次录制已经剔除麦克风继续录
+    func showMicrophonePermissionAlert() {
+        // 控制条是 screenSaver+1 层级，会盖住普通弹窗：先收起（倒计时 / 开录时会重新建）
+        panel?.close()
+        panel = nil
+        let alert = NSAlert()
+        alert.messageText = L10n.t("没有麦克风权限", "Microphone permission needed")
+        alert.informativeText = L10n.t("""
+            tShot 没有访问麦克风的权限，本次录制不会采集旁白声音（画面和系统声音照常录制）。
+
+            如需录制麦克风，请在 系统设置 → 隐私与安全性 → 麦克风 中勾选 tShot。
+            """, """
+            tShot can't access the microphone, so this recording continues without voice narration (screen and system audio are still recorded).
+
+            To record the microphone, enable tShot in System Settings → Privacy & Security → Microphone.
+            """)
+        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
+        alert.addButton(withTitle: L10n.t("继续录制", "Continue"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            openMicrophoneSettings()
+        }
+    }
+
+    private func openMicrophoneSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func showError(_ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("录屏失败", "Recording failed")
+        alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        alert.runModal()
+    }
+}

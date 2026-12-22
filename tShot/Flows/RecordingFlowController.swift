@@ -3,22 +3,25 @@ import Cocoa
 import UniformTypeIdentifiers
 import os
 
-private let recordingFlowLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Recording")
+let recordingFlowLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Recording")
 
 /// 选区录屏流程编排：
 /// 入口（录制快捷键 / 菜单）→ 屏幕录制权限检查 → 冻结整屏 + 遮罩选区（SelectionView 录制选区模式，复用截图那套选区交互）
 /// → 选区旁控制条（● 开始录制 / 回车）→ 麦克风权限（仅开了麦克风开关时检查，拒绝则剔除麦克风继续）
 /// → ScreenRecorder.live() 录选区 → ■ 停止 → 录后预览 → 保存面板写 mp4。
 /// 录制中控制条不常驻：停止 / 暂停 / 继续都在状态栏（见 RecordingStatusItemController）。
+///
+/// 分文件：`RecordingFlowController+Preview.swift`（录后预览 / 保存面板）、
+/// `RecordingFlowController+Alerts.swift`（权限与失败提示）。
 final class RecordingFlowController {
     private var maskWindows: [MaskWindow] = []
     private var isPreparing = false
-    private var panel: RecordingControlPanel?
+    var panel: RecordingControlPanel?
     private var framePanel: RecordingFramePanel?
     /// 录制中的点击光圈（点击穿透、不录进视频）
     private var clickHighlight: ClickHighlightController?
     /// 录后预览小窗
-    private var previewController: RecordingPreviewWindowController?
+    var previewController: RecordingPreviewWindowController?
     private var recorder: ScreenRecorder?
     private var pendingRegion: RecordingRegion?
     private var recordingURL: URL?
@@ -386,28 +389,6 @@ final class RecordingFlowController {
         stopRecording()
     }
 
-    /// 录后预览：先让你看一眼（临时 mp4 + 时长 / 尺寸 / 文件大小），再决定「保存…」还是「丢弃」
-    private func showPreview(_ result: RecordingResult) {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: result.url.path)
-        let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-
-        if !NSApp.isActive {
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        let controller = RecordingPreviewWindowController(result: result, fileSize: fileSize)
-        controller.onSave = { [weak self] in
-            self?.previewController = nil
-            self?.promptSave(result)
-        }
-        controller.onDiscard = { [weak self] in
-            self?.previewController = nil
-            try? FileManager.default.removeItem(at: result.url)
-            recordingFlowLogger.info("录屏已丢弃")
-        }
-        previewController = controller
-        controller.showWindow(nil)
-    }
-
     private func closeMaskWindows() {
         for window in maskWindows {
             window.close()
@@ -415,90 +396,4 @@ final class RecordingFlowController {
         maskWindows.removeAll()
     }
 
-    /// 录完弹系统保存面板：把临时 mp4 移到用户选的位置；取消就删掉临时文件
-    private func promptSave(_ result: RecordingResult) {
-        if !NSApp.isActive {
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        let panel = NSSavePanel()
-        panel.title = L10n.t("保存录屏", "Save Recording")
-        panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = RecordingGeometry.defaultOutputFileName()
-        panel.allowedContentTypes = [.mpeg4Movie]
-        panel.canCreateDirectories = true
-        panel.isExtensionHidden = false
-        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
-                }
-                try FileManager.default.moveItem(at: result.url, to: url)
-                recordingFlowLogger.info("录屏已保存：\(url.path, privacy: .public)")
-            } catch {
-                try? FileManager.default.removeItem(at: result.url)
-                showError(error)
-            }
-        } else {
-            try? FileManager.default.removeItem(at: result.url)
-        }
-    }
-
-    // MARK: - 提示
-
-    private func showPermissionAlert() {
-        let alert = NSAlert()
-        alert.messageText = L10n.t("需要“屏幕录制”权限", "Screen Recording permission needed")
-        alert.informativeText = L10n.t("""
-            tShot 需要屏幕录制权限才能录制屏幕画面。
-
-            请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，然后重新打开 tShot。
-            """, """
-            tShot needs Screen Recording permission to record the screen.
-
-            Please enable tShot in System Settings → Privacy & Security → Screen Recording, then reopen tShot.
-            """)
-        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
-        alert.addButton(withTitle: L10n.t("稍后", "Later"))
-        if alert.runModal() == .alertFirstButtonReturn {
-            ScreenPermission.openSettings()
-        }
-    }
-
-    /// 麦克风权限被拒绝 / 受限：提示去系统设置；本次录制已经剔除麦克风继续录
-    private func showMicrophonePermissionAlert() {
-        // 控制条是 screenSaver+1 层级，会盖住普通弹窗：先收起（倒计时 / 开录时会重新建）
-        panel?.close()
-        panel = nil
-        let alert = NSAlert()
-        alert.messageText = L10n.t("没有麦克风权限", "Microphone permission needed")
-        alert.informativeText = L10n.t("""
-            tShot 没有访问麦克风的权限，本次录制不会采集旁白声音（画面和系统声音照常录制）。
-
-            如需录制麦克风，请在 系统设置 → 隐私与安全性 → 麦克风 中勾选 tShot。
-            """, """
-            tShot can't access the microphone, so this recording continues without voice narration (screen and system audio are still recorded).
-
-            To record the microphone, enable tShot in System Settings → Privacy & Security → Microphone.
-            """)
-        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
-        alert.addButton(withTitle: L10n.t("继续录制", "Continue"))
-        if alert.runModal() == .alertFirstButtonReturn {
-            openMicrophoneSettings()
-        }
-    }
-
-    private func openMicrophoneSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    private func showError(_ error: Error) {
-        let alert = NSAlert()
-        alert.messageText = L10n.t("录屏失败", "Recording failed")
-        alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        alert.runModal()
-    }
 }

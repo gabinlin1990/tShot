@@ -1,0 +1,124 @@
+import Cocoa
+
+// 设置窗口 / 首次启动引导 / 诊断信息 / 热键与工具样式的应用
+extension AppDelegate {
+    // MARK: - 设置 / 快捷键
+
+    @objc func openSettings() {
+        if settingsController == nil {
+            let controller = SettingsWindowController(
+                currentCaptureConfig: { [weak self] in self?.hotKeyCenter.config ?? .defaultValue },
+                currentRecordingConfig: { [weak self] in self?.recordingHotKeyCenter.config ?? .recordingDefaultValue },
+                currentPinConfig: { [weak self] in self?.pinHotKeyCenter.config ?? .pinDefaultValue },
+                onRecordingStateChange: { [weak self] recording in
+                    guard let self else { return }
+                    if recording {
+                        // 录新快捷键时三个热键都先停用，避免按到旧组合直接弹截图/录屏/贴图
+                        self.hotKeyCenter.suspend()
+                        self.recordingHotKeyCenter.suspend()
+                        self.pinHotKeyCenter.suspend()
+                    } else {
+                        self.hotKeyCenter.register()
+                        self.recordingHotKeyCenter.register()
+                        self.pinHotKeyCenter.register()
+                    }
+                },
+                onCaptureConfigChange: { [weak self] config in
+                    self?.applyHotKey(config)
+                },
+                onRecordingConfigChange: { [weak self] config in
+                    self?.applyRecordingHotKey(config)
+                },
+                onPinConfigChange: { [weak self] config in
+                    self?.applyPinHotKey(config)
+                },
+                onResetToolStyles: { [weak self] in
+                    self?.resetToolStyles()
+                }
+            )
+            settingsController = controller
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsController?.showWindow(nil)
+        settingsController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func applyHotKey(_ config: HotKeyConfig) {
+        hotKeyCenter.update(config)
+        config.save(slot: .capture)
+        updateCaptureMenuShortcut()
+    }
+
+    /// 应用新录屏快捷键
+    func applyRecordingHotKey(_ config: HotKeyConfig) {
+        recordingHotKeyCenter.update(config)
+        config.save(slot: .recording)
+        updateRecordingMenuShortcut()
+    }
+
+    /// 应用新贴图快捷键
+    func applyPinHotKey(_ config: HotKeyConfig) {
+        pinHotKeyCenter.update(config)
+        config.save(slot: .pin)
+        updatePinMenuShortcut()
+    }
+
+    /// 恢复默认工具样式：清掉持久化，并让当前还开着的截图遮罩立即用回默认样式
+    func resetToolStyles() {
+        ToolStyleStore.clearPersistence()
+        captureFlow.resetToolStyles()
+    }
+
+    // MARK: - 首次启动引导 / 诊断信息
+
+    /// 弹欢迎引导窗（首次启动自动弹；菜单「显示引导」手动弹）
+    func showFirstLaunchGuide() {
+        if guideController == nil {
+            let controller = FirstLaunchGuideWindowController(
+                capture: hotKeyCenter.config,
+                recording: recordingHotKeyCenter.config,
+                pin: pinHotKeyCenter.config,
+                onClose: { [weak self] in self?.guideController = nil }
+            )
+            guideController = controller
+        }
+        guideController?.present()
+    }
+
+    @objc func menuShowGuide() {
+        DispatchQueue.main.async { [weak self] in
+            self?.showFirstLaunchGuide()
+        }
+    }
+
+    /// 「拷贝诊断信息」：把版本 / 系统 / 权限 / 热键 / 各项配置现状拼成纯文本拷到剪贴板
+    @objc func menuCopyDiagnostics() {
+        let text = DiagnosticsReport.text(diagnosticsInput())
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    func diagnosticsInput() -> DiagnosticsReport.Input {
+        let info = Bundle.main.infoDictionary
+        let preferences = OutputPreferencesStore.load()
+        var input = DiagnosticsReport.Input()
+        input.appVersion = info?["CFBundleShortVersionString"] as? String ?? "1.0"
+        input.build = info?["CFBundleVersion"] as? String ?? "1"
+        input.macOSVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        input.language = L10n.effectiveLanguage == "en" ? "English" : "简体中文"
+        input.screenRecordingGranted = ScreenPermission.isGranted
+        input.capture = hotKeyCenter.config
+        input.recording = recordingHotKeyCenter.config
+        input.pin = pinHotKeyCenter.config
+        input.ocrAccuracy = OCROptionsStore.title(for: OCROptionsStore.load())
+        input.shelfCount = ShelfStore().entries().count
+        input.shelfMaxCount = ShelfStore.loadMaxCount()
+        input.pinCount = PinManager.shared.count
+        input.confirmAction = preferences.confirmAction
+        input.autoSaveEnabled = preferences.autoSaveEnabled
+        input.autoSaveDirectory = OutputPreferencesStore.displayPath(preferences)
+        input.launchAtLogin = LaunchAtLoginService.state
+        return input
+    }
+}
