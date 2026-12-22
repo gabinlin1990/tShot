@@ -1,0 +1,50 @@
+# 发布与更新
+
+> 返回 [README](../README.md) · 其他文档：[开发指南](DEVELOPMENT.md) · [测试](TESTING.md)
+
+## 1) 打 Release 包
+
+```bash
+# 先改版本号：tShot.xcodeproj/project.xcproj 里的 MARKETING_VERSION（如 1.0.0 → 1.0.1）
+bash scripts/make-release.sh "这一版的更新说明"
+```
+
+脚本会输出：
+- `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；没配证书时用 ad-hoc 签名，沙盒 entitlements 已签进去）
+- `build/release/appcast.json`（`version` / `minOS` / `zipURL` / `sha256` / `notes`，自建更新器读取）
+- 下一步的 `gh release create` 命令提示
+
+> 没在 `tShot.entitlements` 之外的构建：`make-release.sh` 用 `CODE_SIGN_IDENTITY="-"`（ad-hoc），不要改成 `CODE_SIGNING_ALLOWED=NO`，否则沙盒 entitlements 不入包。
+
+## 2) 上传 GitHub Releases
+
+```bash
+git tag v1.0.1 && git push origin v1.0.1
+gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.json \
+  --title "v1.0.1" --notes "这一版的更新说明"
+```
+
+或在网页 Releases → Draft a new release → 选 tag → 上传 `tShot-<版本>.zip` 与 `appcast.json` → Publish。
+**注意** `appcast.json` 必须在 Release 资产里（更新器地址是 `releases/latest/download/appcast.json`，`raw.githubusercontent.com` 在国内不可靠）。
+
+## 3) 自建更新器（App 内）
+
+- 更新源：`https://github.com/gabinlin1990/tShot/releases/latest/download/appcast.json`（`UpdateController.appcastURL`）
+- 启动后延迟 5 秒自动检查（24 小时内只查一次、失败静默）；状态栏菜单「检查更新…」强制检查
+- 发现新版：弹窗显示更新说明 →「下载并安装」→ 下载 zip → SHA-256 校验 → `ditto` 解压 → bundle id 校验 →
+  在 Finder 中显示新 App，用户拖进「应用程序」覆盖（**App Sandbox 下不做自替换**）
+- 任何失败都提供「打开发布页」降级入口
+- 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/UpdateTests.swift`
+
+### 本地调试更新器
+
+1. 在 `build/release/` 里放一个假的新版本 `appcast.json`（version 大于当前版本，`zipURL` 指向本地 HTTP 服务上的 zip，`sha256` 用 `shasum -a 256` 算），
+2. `cd build/release && python3 -m http.server 8000`，
+3. 临时把 `UpdateController.appcastURL` 改成 `http://127.0.0.1:8000/appcast.json` 跑 Debug 版（测完记得改回）。
+
+## 4) 用户安装（未签名直装包）
+
+当前没有付费开发者账号，zip 是 ad-hoc 签名：用户解压后首次打开可能被 Gatekeeper 拦，
+需要「右键 → 打开」或在 系统设置 → 隐私与安全性 里点「仍要打开」。README / Release Notes 里注明即可。
+之后如果买了 Apple Developer Program：用 Developer ID 签名 + 公证（notarize + staple），
+或直接改走 App Store（详见 [DEVELOPMENT.md](DEVELOPMENT.md) 待办）。

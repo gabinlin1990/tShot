@@ -52,6 +52,11 @@
 
 - 无障碍（VoiceOver）：自绘工具栏（5 工具 / 贴图 / OCR / 长截图 / 撤销重做 / 保存 / 确认 / 色点 / 字体 / 类型 / 滑块 / 色盘）、长截图预览面板、录制控制条、贴图窗口全部接入 NSAccessibility；新增 `AccessibilityItems` / `RecordingControlLayout` 纯逻辑与 185 项断言（总计 37 组 2242 项）
 
+### 自建更新器（轻量）
+- `SemVer` / `UpdateFeed` / `UpdateController`：GitHub Releases 的 `appcast.json` 作为更新源；启动后延迟 5 秒自动检查（24h 一次、失败静默）+ 状态栏菜单「检查更新…」
+- 新版流程：弹窗更新说明 → 下载 zip → SHA-256 校验 → ditto 解压 → bundle id 校验 → Finder 显示新 App 让用户拖进「应用程序」（沙盒下不自替换）；失败降级「打开发布页」
+- `scripts/make-release.sh`：一键 Release 构建（通用二进制 + ad-hoc 签名）→ zip → `appcast.json`（sha256/zipURL/notes）；`docs/RELEASE.md` 发布与调试说明；`UpdateTests` 45 项断言
+
 ### 工程 / 开源基础
 - Bundle ID 改为 `io.github.gabinlin1990.tshot`（测试 target：`io.github.gabinlin1990.tshotTests`）；自用版切换后配置 / 暂存 / 屏幕录制授权会重置一次
 - 新增 **Apache-2.0** 许可证（LICENSE）

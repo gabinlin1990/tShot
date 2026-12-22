@@ -70,6 +70,7 @@ tShotTests/      XCTest 入口；Tests/  断言代码；scripts/  测试与钩�
 | [docs/TESTING.md](docs/TESTING.md) | 测试方式、断言分组、如何加测试 |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 构建运行、代码约定、扩展指南、上架/发布待办 |
 | [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox 适配说明与真机手动验证清单 |
+| [docs/RELEASE.md](docs/RELEASE.md) | 打 Release 包、GitHub Releases 上传、自建更新器与本地调试 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 参与贡献指南 |
 | [SECURITY.md](SECURITY.md) | 安全与隐私说明 |

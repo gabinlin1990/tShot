@@ -1,0 +1,160 @@
+import Foundation
+
+// 自建更新器纯逻辑单测：SemVer 解析/比较、UpdateFeed（appcast.json）解析校验、minOS 兼容判断
+private var upFailures = 0
+private var upChecks = 0
+
+private func upExpect(_ condition: Bool, _ message: String, line: Int = #line) {
+    upChecks += 1
+    if !condition {
+        upFailures += 1
+        print("  ✗ UpdateTests.swift:\(line)  \(message)")
+    }
+}
+
+private func upExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+    upExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
+private let upSha = String(repeating: "a1", count: 32)   // 64 位 hex
+
+private func upFeedJSON(version: String = "1.0.1", zipURL: String = "https://example.com/tShot-1.0.1.zip",
+                        sha: String = upSha, minOS: String? = "14.0", notes: String? = "修复问题") -> Data {
+    var fields: [String] = [
+        "\"version\":\"\(version)\"",
+        "\"zipURL\":\"\(zipURL)\"",
+        "\"sha256\":\"\(sha)\""
+    ]
+    if let minOS { fields.append("\"minOS\":\"\(minOS)\"") }
+    if let notes { fields.append("\"notes\":\"\(notes)\"") }
+    return Data("{\n\(fields.joined(separator: ",\n"))\n}".utf8)
+}
+
+func runUpdateTests() -> Int {
+    upFailures = 0
+    upChecks = 0
+
+    // ============================================================
+    // MARK: - 1) SemVer 解析
+    // ============================================================
+
+    let v = SemVer("1.2.3")
+    upExpectEqual(v?.major, 1, "1.2.3 major")
+    upExpectEqual(v?.minor, 2, "1.2.3 minor")
+    upExpectEqual(v?.patch, 3, "1.2.3 patch")
+    upExpectEqual(v?.string, "1.2.3", "规范串")
+
+    upExpectEqual(SemVer("v1.2.3")?.string, "1.2.3", "前缀 v 忽略")
+    upExpectEqual(SemVer("V2.0.1")?.string, "2.0.1", "前缀 V 忽略")
+    upExpectEqual(SemVer("1.2")?.string, "1.2.0", "缺 patch → 补 0")
+    upExpectEqual(SemVer("3")?.string, "3.0.0", "缺 minor/patch → 补 0")
+    upExpectEqual(SemVer("  1.2.3  ")?.string, "1.2.3", "前后空白忽略")
+    upExpectEqual(SemVer("1.2.3-beta.1")?.string, "1.2.3", "预发布后缀忽略")
+    upExpectEqual(SemVer("1.2.3+build.7")?.string, "1.2.3", "构建后缀忽略")
+    upExpectEqual(SemVer("0.0.0")?.string, "0.0.0", "0.0.0 合法")
+
+    upExpect(SemVer("") == nil, "空串 → nil")
+    upExpect(SemVer("1.2.3.4") == nil, "四段 → nil")
+    upExpect(SemVer("1.a.3") == nil, "非数字 → nil")
+    upExpect(SemVer("1..3") == nil, "空段 → nil")
+    upExpect(SemVer("1.2.x") == nil, "字母段 → nil")
+    upExpect(SemVer("1.2.3 ") != nil, "尾部空白可解析")
+    upExpect(SemVer("-1.0.0") == nil, "负号 → nil")
+    upExpect(SemVer("1.2.3-") != nil, "空的预发布段也能解析（只取主版本）")
+
+    // ============================================================
+    // MARK: - 2) SemVer 比较 / isNewer（按数字段比，别按字符串比）
+    // ============================================================
+
+    upExpect(SemVer("1.0.10")! > SemVer("1.0.9")!, "1.0.10 > 1.0.9（不是字符串比较）")
+    upExpect(SemVer("1.10.0")! > SemVer("1.9.9")!, "1.10.0 > 1.9.9")
+    upExpect(SemVer("2.0.0")! > SemVer("1.99.99")!, "2.0.0 > 1.99.99")
+    upExpect(!(SemVer("1.2.3")! > SemVer("1.2.3")!), "相同版本不大于")
+    upExpect(SemVer("1.2.3")! < SemVer("1.2.4")!, "patch 小则小于")
+    upExpectEqual(SemVer("1.2")!, SemVer("1.2.0"), "1.2 == 1.2.0")
+
+    upExpect(SemVer.isNewer(current: "1.0.0", latest: "1.0.1"), "1.0.1 比 1.0.0 新")
+    upExpect(!SemVer.isNewer(current: "1.0.1", latest: "1.0.1"), "同版本不是新版")
+    upExpect(!SemVer.isNewer(current: "1.1.0", latest: "1.0.9"), "本地更新 → 不提示")
+    upExpect(!SemVer.isNewer(current: "bad", latest: "1.0.1"), "本地版本非法 → false（保守）")
+    upExpect(!SemVer.isNewer(current: "1.0.0", latest: "bad"), "远端版本非法 → false")
+    upExpect(SemVer.isNewer(current: "0.9.9", latest: "v1.0.0"), "远端带 v 也能比")
+
+    // ============================================================
+    // MARK: - 3) UpdateFeed 解析（appcast.json）
+    // ============================================================
+
+    guard let feed = UpdateFeed.parse(upFeedJSON()) else {
+        upExpect(false, "合法 appcast.json 应能解析")
+        print("❌ UpdateTests \(upFailures)/\(upChecks) 项断言失败")
+        return upFailures
+    }
+    upExpectEqual(feed.version, "1.0.1", "解析 version")
+    upExpectEqual(feed.minOS, "14.0", "解析 minOS")
+    upExpectEqual(feed.zipURL.absoluteString, "https://example.com/tShot-1.0.1.zip", "解析 zipURL")
+    upExpectEqual(feed.sha256, upSha, "解析 sha256")
+    upExpectEqual(feed.notes, "修复问题", "解析 notes")
+
+    // 可选字段：minOS / notes 缺失
+    let minimal = UpdateFeed.parse(upFeedJSON(minOS: nil, notes: nil))
+    upExpect(minimal != nil, "缺 minOS / notes 也能解析")
+    upExpect(minimal?.minOS == nil, "缺 minOS → nil")
+    upExpectEqual(minimal?.notes, "", "缺 notes → 空串")
+
+    // notes 首尾空白被 trim
+    upExpectEqual(UpdateFeed.parse(upFeedJSON(notes: "  hi  "))?.notes, "hi", "notes 首尾空白 trim")
+
+    // SHA 大写 + 空白 → 统一小写
+    let upperSha = String(repeating: "A1", count: 32)
+    upExpectEqual(UpdateFeed.parse(upFeedJSON(sha: " \(upperSha) "))?.sha256, upSha, "SHA 大写/空白归一为小写")
+
+    // 非法输入 → nil
+    upExpect(UpdateFeed.parse(Data("not json".utf8)) == nil, "非 JSON → nil")
+    upExpect(UpdateFeed.parse(Data()) == nil, "空数据 → nil")
+    upExpect(UpdateFeed.parse(upFeedJSON(version: "abc")) == nil, "版本号非法 → nil")
+    upExpect(UpdateFeed.parse(upFeedJSON(version: "")) == nil, "版本号空 → nil")
+    upExpect(UpdateFeed.parse(upFeedJSON(zipURL: "ftp://example.com/a.zip")) == nil, "非 http(s) → nil")
+    upExpect(UpdateFeed.parse(upFeedJSON(zipURL: "file:///tmp/a.zip")) == nil, "file:// → nil")
+    upExpect(UpdateFeed.parse(upFeedJSON(zipURL: "not a url")) == nil, "非法 URL → nil")
+    upExpect(UpdateFeed.parse(upFeedJSON(zipURL: "https:///a.zip")) == nil, "缺 host → nil")
+    upExpect(UpdateFeed.parse(upFeedJSON(sha: "abc")) == nil, "SHA 太短 → nil")
+    upExpect(UpdateFeed.parse(upFeedJSON(sha: String(repeating: "z", count: 64))) == nil, "SHA 非 hex → nil")
+    let missingSha = Data(#"{"version":"1.0.1","zipURL":"https://example.com/a.zip"}"#.utf8)
+    upExpect(UpdateFeed.parse(missingSha) == nil, "缺 sha256 → nil")
+    let missingURL = Data(#"{"version":"1.0.1","sha256":"\#(upSha)"}"#.utf8)
+    upExpect(UpdateFeed.parse(missingURL) == nil, "缺 zipURL → nil")
+    let httpFeed = UpdateFeed.parse(upFeedJSON(zipURL: "http://example.com/a.zip"))
+    upExpect(httpFeed != nil, "http 也允许（本地调试）")
+
+    // ============================================================
+    // MARK: - 4) minOS 兼容判断
+    // ============================================================
+
+    upExpect(feed.isCompatible(withSystemVersion: "14.5.0"), "系统 14.5 ≥ 最低 14.0 → 兼容")
+    upExpect(feed.isCompatible(withSystemVersion: "14.0.0"), "刚好等于最低版本 → 兼容")
+    upExpect(!feed.isCompatible(withSystemVersion: "13.6.0"), "系统低于最低版本 → 不兼容")
+    upExpect(feed.isCompatible(withSystemVersion: "15.0"), "系统更新 → 兼容")
+    upExpect(feed.isCompatible(withSystemVersion: "bad"), "系统版本解析失败 → 不挡（true）")
+    let noMin = UpdateFeed(version: "1.0.1", minOS: nil, zipURL: URL(string: "https://example.com/a.zip")!,
+                           sha256: upSha, notes: "")
+    upExpect(noMin.isCompatible(withSystemVersion: "12.0"), "没写 minOS → 不限制")
+    let badMin = UpdateFeed(version: "1.0.1", minOS: "abc", zipURL: URL(string: "https://example.com/a.zip")!,
+                            sha256: upSha, notes: "")
+    upExpect(badMin.isCompatible(withSystemVersion: "12.0"), "minOS 非法 → 不限制")
+
+    // 错误描述非空
+    upExpect(UpdateError.checksumMismatch.errorDescription?.isEmpty == false, "校验失败有描述")
+    upExpect(UpdateError.unzipFailed.errorDescription?.isEmpty == false, "解压失败有描述")
+    upExpect(UpdateError.bundleMismatch.errorDescription?.isEmpty == false, "bundle 不匹配有描述")
+
+    // ============================================================
+    // MARK: - 结果
+    // ============================================================
+
+    if upFailures == 0 {
+        print("✅ 更新器  \(upChecks) 项断言全部通过")
+    } else {
+        print("❌ 更新器 \(upFailures)/\(upChecks) 项断言失败")
+    }
+    return upFailures
+}

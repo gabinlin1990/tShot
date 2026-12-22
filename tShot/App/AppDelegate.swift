@@ -40,6 +40,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var settingsItem: NSMenuItem!
     var guideItem: NSMenuItem!
     var diagnosticsItem: NSMenuItem!
+    var updateItem: NSMenuItem!
     var quitItem: NSMenuItem!
     /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
     var mainMenuQuitItem: NSMenuItem?
@@ -109,6 +110,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         diagnosticsItem = NSMenuItem(title: "", action: #selector(menuCopyDiagnostics), keyEquivalent: "")
         diagnosticsItem.target = self
         menu.addItem(diagnosticsItem)
+
+        updateItem = NSMenuItem(title: "", action: #selector(menuCheckForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
 
         menu.addItem(.separator())
         quitItem = NSMenuItem(title: "", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -182,6 +187,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async { [weak self] in
                 self?.showFirstLaunchGuide()
             }
+        }
+
+        // 启动后延迟 5 秒检查更新（24h 内只自动查一次，失败静默、不阻塞启动）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            UpdateController.shared.autoCheckIfDue()
         }
     }
 

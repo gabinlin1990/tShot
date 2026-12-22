@@ -162,4 +162,8 @@ final class tShotHarnessTests: XCTestCase {
     func testLaunchGuideDiagnostics() {
         XCTAssertEqual(runLaunchGuideDiagnosticsTests(), 0, "首次引导/开机自启/诊断信息断言有失败")
     }
+
+    func testUpdate() {
+        XCTAssertEqual(runUpdateTests(), 0, "自建更新器断言有失败")
+    }
 }

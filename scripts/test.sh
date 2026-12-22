@@ -87,6 +87,8 @@ swiftc -O \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/OutputPreferencesStore.swift \
+  tShot/Domain/SemVer.swift \
+  tShot/Domain/UpdateFeed.swift \
   tShot/Domain/OutputFormat.swift \
   tShot/Domain/RecordingOutputPreferencesStore.swift \
   tShot/Domain/RecordingOutput.swift \
@@ -136,6 +138,7 @@ swiftc -O \
   Tests/CrossScreenComposeTests.swift \
   Tests/CrossScreenStitchTests.swift \
   Tests/PinOpacityTests.swift \
+  Tests/UpdateTests.swift \
   Tests/main.swift \
   -o "$OUT_DIR/tests"
 

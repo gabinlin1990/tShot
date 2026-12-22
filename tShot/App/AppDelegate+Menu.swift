@@ -23,6 +23,7 @@ extension AppDelegate {
         settingsItem.title = L10n.t("设置…", "Settings…")
         guideItem.title = L10n.t("显示引导", "Show Guide")
         diagnosticsItem.title = L10n.t("拷贝诊断信息", "Copy Diagnostics")
+        updateItem.title = L10n.t("检查更新…", "Check for Updates…")
         quitItem.title = L10n.t("退出 tShot", "Quit tShot")
         mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")
         rebuildRecentMenu()
@@ -64,6 +65,15 @@ extension AppDelegate {
     }
 
     // MARK: - 历史截图窗口
+
+    // MARK: - 检查更新（自建更新器：GitHub Releases appcast.json）
+
+    @objc func menuCheckForUpdates() {
+        DispatchQueue.main.async { [weak self] in
+            _ = self
+            UpdateController.shared.check(force: true)
+        }
+    }
 
     @objc func menuHistory() {
         DispatchQueue.main.async { [weak self] in

@@ -64,6 +64,7 @@
     { "path": "Tests/OutputPreferencesTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/OutputFormatTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/OutputTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/UpdateTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/PinOpacityTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/RecordingAudioTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/RecordingTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
