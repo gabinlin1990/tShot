@@ -5,7 +5,15 @@ extension SelectionView {
     // MARK: - 工具栏布局 / 绘制
 
     func toolbarLayout() -> SelectionToolbarLayout? {
-        SelectionToolbarLayout.make(
+        // 拖框 / 拉伸选区期间不算「定下来」：先不摆工具栏，免得它跟着光标一路飘（x 跟着移动的边、贴边来回翻）。
+        // 松手定下来后再算一次，固定贴在选区下方（放不下才翻到上方）。
+        switch mode {
+        case .creating, .resizing:
+            return nil
+        default:
+            break
+        }
+        return SelectionToolbarLayout.make(
             selection: selection,
             bounds: bounds,
             showsAttributes: session.showsAttributes,

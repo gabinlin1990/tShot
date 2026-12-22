@@ -144,9 +144,27 @@ class SelectionView: NSView {
     /// 选区变化后回调（视图坐标；选区被清空 / 太小时回调 nil）。
     /// CaptureFlowController 用它把跨屏选区广播给其它屏的遮罩。
     var onSelectionChanged: ((CGRect?) -> Void)?
+    /// 选区定下来了（拖框松手）：参数 = 选区是否有效。
+    /// CaptureFlowController 据此释放副屏遮罩（之后选区只能在本屏内调整，不再跨屏）。
+    var onSelectionSettled: ((Bool) -> Void)?
 
     /// 正在为别的屏做「跨屏选区」的被动高亮显示（自己不接交互、不画标注/工具栏）
     var isPassiveCrossScreen: Bool { crossScreenHighlight != nil }
+
+    /// 正在调整选区（拖框 / 移动 / 拉伸）：只有这时才显示十字线 / 放大镜取色 / 尺寸角标这些「测量态」装饰。
+    var isAdjustingSelection: Bool {
+        switch mode {
+        case .creating, .moving, .resizing: return true
+        default: return false
+        }
+    }
+
+    /// 选区已经定下来（有效选区 + 没在调整选区）：收起十字线 / 放大镜取色 / 尺寸角标这些「测量态」装饰。
+    var hidesMeasuringChrome: Bool {
+        guard !isRecordingPicker, !isPassiveCrossScreen else { return false }
+        guard !isAdjustingSelection else { return false }
+        return SelectionGeometry.isValid(selection)
+    }
 
     init(frame frameRect: NSRect, snapshot: ScreenSnapshot) {
         self.snapshot = snapshot

@@ -133,6 +133,7 @@ enum ColorMagnifier {
         var isPickerOpen = false        // 色盘打开
         var isOverToolbar = false       // 悬停在工具栏上
         var isOverPicker = false        // 悬停在色盘上
+        var isSelectionSettled = false  // 选区已经定下来（松手后不再采样颜色 / 显示坐标）
 
         static let idle = Visibility()
     }
@@ -143,6 +144,7 @@ enum ColorMagnifier {
             && !visibility.isPickerOpen
             && !visibility.isOverToolbar
             && !visibility.isOverPicker
+            && !visibility.isSelectionSettled
             && visibility.isCursorInside
     }
 }

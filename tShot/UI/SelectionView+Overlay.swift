@@ -145,7 +145,8 @@ extension SelectionView {
             isTextEditing: textEditor != nil,
             isPickerOpen: session.isPickerOpen,
             isOverToolbar: (toolbarLayout()?.frame.contains(cursor) ?? false),
-            isOverPicker: pickerLayout()?.frame.contains(cursor) ?? false
+            isOverPicker: pickerLayout()?.frame.contains(cursor) ?? false,
+            isSelectionSettled: hidesMeasuringChrome
         )
     }
 
@@ -236,6 +237,8 @@ extension SelectionView {
     /// 尺寸角标的文案与位置（绘制与叠加层包围盒共用，避免两处口径漂移）
     func sizeBadgePayload() -> (attributed: NSAttributedString, frame: CGRect)? {
         guard SelectionGeometry.isValid(selection) else { return nil }
+        // 选区定下来后收起尺寸角标（拖框 / 移动 / 拉伸时才显示）
+        guard !hidesMeasuringChrome else { return nil }
         let scale = window?.backingScaleFactor ?? 2
         let sizeText = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
         let text: String

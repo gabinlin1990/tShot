@@ -116,6 +116,7 @@ func runColorMagnifierTests() -> Int {
     mExpect(!ColorMagnifier.shouldShow(ColorMagnifier.Visibility(isOverToolbar: true)), "悬停工具栏 → 不显示")
     mExpect(!ColorMagnifier.shouldShow(ColorMagnifier.Visibility(isOverPicker: true)), "悬停在色盘上 → 不显示")
     mExpect(!ColorMagnifier.shouldShow(ColorMagnifier.Visibility(isCursorInside: false)), "光标不在遮罩上 → 不显示")
+    mExpect(!ColorMagnifier.shouldShow(ColorMagnifier.Visibility(isSelectionSettled: true)), "选区已定下来 → 不再采样颜色 / 显示坐标")
 
     // MARK: 7) 真实像素取样（2×2 小图：row 0 = 顶行）
 

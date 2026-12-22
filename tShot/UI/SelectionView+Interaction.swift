@@ -273,6 +273,24 @@ extension SelectionView {
             }
         }
 
+        // 选区定下来了（拖框松手）：裁到本屏内，之后选区只能在本屏里移动 / 拉伸，不再跨屏；
+        // 同时通知控制器释放副屏遮罩
+        if case .creating = finishedMode {
+            if SelectionGeometry.isValid(selection) {
+                let clamped = selection.intersection(bounds)
+                if SelectionGeometry.isValid(clamped) {
+                    selection = clamped
+                    allowsCrossScreenSelection = false
+                    onSelectionSettled?(true)
+                } else {
+                    selection = .null
+                    onSelectionSettled?(false)
+                }
+            } else {
+                onSelectionSettled?(false)
+            }
+        }
+
         // 全局 OCR 选区模式：框选松手且选区有效 → 交给控制器收遮罩并自动识别（一次性）
         if autoOCROnRelease, case .creating = finishedMode, SelectionGeometry.isValid(selection) {
             onAutoOCRSelection?(selection)

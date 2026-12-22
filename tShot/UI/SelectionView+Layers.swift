@@ -104,7 +104,7 @@ extension SelectionView {
             windowHighlightLayer.isHidden = true
             windowHighlightLayer.path = nil
         }
-        if !passive, let cursor = cursorPoint {
+        if !passive, !hidesMeasuringChrome, let cursor = cursorPoint {
             let path = CGMutablePath()
             path.move(to: CGPoint(x: boundsRect.minX, y: cursor.y))
             path.addLine(to: CGPoint(x: boundsRect.maxX, y: cursor.y))

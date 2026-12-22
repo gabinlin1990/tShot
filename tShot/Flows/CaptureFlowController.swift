@@ -109,9 +109,10 @@ final class CaptureFlowController {
             view.allowsCrossScreenSelection = true
             // 全局 OCR 入口：框选松手自动识别（不再等回车 / t）
             view.autoOCROnRelease = autoOCR
-            view.onAutoOCRSelection = { [weak self] viewRect in
+            view.onAutoOCRSelection = { [weak self, weak view] viewRect in
                 MainActor.assumeIsolated {
-                    self?.performOCR(ownerIndex: index, viewRect: viewRect)
+                    guard let self, let view, let index = self.maskIndex(of: view) else { return }
+                    self.performOCR(ownerIndex: index, viewRect: viewRect)
                 }
             }
 
@@ -119,15 +120,25 @@ final class CaptureFlowController {
                 self?.closeMaskWindows()
             }
             // 选区变了 → 同步给其它屏的遮罩（高亮显示）
-            view.onSelectionChanged = { [weak self] localRect in
-                self?.broadcastCrossScreenSelection(ownerIndex: index, localRect: localRect)
+            view.onSelectionChanged = { [weak self, weak view] localRect in
+                guard let self, let view, let index = self.maskIndex(of: view) else { return }
+                self.broadcastCrossScreenSelection(ownerIndex: index, localRect: localRect)
             }
-            view.onConfirm = { [weak self] viewRect, annotations in
-                guard let self else { return }
+            // 选区定下来（拖框松手）→ 释放副屏遮罩，之后选区只能在本屏内调整
+            view.onSelectionSettled = { [weak self, weak view] isValid in
+                guard let self, let view else { return }
+                if isValid {
+                    self.releasePassiveMasks(ownerView: view)
+                } else {
+                    self.clearCrossScreenHighlights()
+                }
+            }
+            view.onConfirm = { [weak self, weak view] viewRect, annotations in
+                guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.performConfirm(ownerIndex: index, viewRect: viewRect, annotations: annotations)
             }
-            view.onPin = { [weak self] viewRect, annotations in
-                guard let self else { return }
+            view.onPin = { [weak self, weak view] viewRect, annotations in
+                guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 do {
                     let result = try self.composeAndClose(ownerIndex: index, viewRect: viewRect,
                                                           annotations: annotations)
@@ -140,13 +151,14 @@ final class CaptureFlowController {
                 }
             }
             // ⌘C：强制复制到剪贴板（不受「确认动作」设置影响），复制后关遮罩
-            view.onCopy = { [weak self] viewRect, annotations in
-                guard let self else { return }
+            view.onCopy = { [weak self, weak view] viewRect, annotations in
+                guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.performCopy(ownerIndex: index, viewRect: viewRect, annotations: annotations)
             }
             // 保存：保存面板要能在取消后回到遮罩继续编辑，所以只合成、不关遮罩
-            view.onSave = { [weak self] viewRect, annotations in
-                guard let self, let globalRect = self.globalRect(ownerIndex: index, viewRect: viewRect) else { return }
+            view.onSave = { [weak self, weak view] viewRect, annotations in
+                guard let self, let view, let index = self.maskIndex(of: view),
+                      let globalRect = self.globalRect(ownerIndex: index, viewRect: viewRect) else { return }
                 do {
                     let result = try self.composeFinalImage(targets: self.maskTargets, ownerIndex: index,
                                                             globalRect: globalRect, viewRect: viewRect,
@@ -185,6 +197,31 @@ final class CaptureFlowController {
             targets.append(MaskTarget(screen: item.screen, snapshot: item.snapshot, window: window, view: view))
         }
         maskTargets = targets
+    }
+
+    // MARK: - 跨屏遮罩的释放
+
+    /// 视图在 maskTargets 里的当前下标（释放副屏遮罩后数组会缩短，所以统一现查、不缓存下标）
+    private func maskIndex(of view: SelectionView) -> Int? {
+        maskTargets.firstIndex { $0.view === view }
+    }
+
+    /// 选区定下来了（起始屏拖框松手且有效）：关掉其它屏的遮罩窗口、丢掉它们的快照，只留起始屏一项。
+    /// 起始屏视图那边同时把 `allowsCrossScreenSelection` 关掉 —— 之后选区只能在本屏内移动 / 拉伸。
+    private func releasePassiveMasks(ownerView: SelectionView) {
+        guard let ownerIndex = maskTargets.firstIndex(where: { $0.view === ownerView }) else { return }
+        let owner = maskTargets[ownerIndex]
+        for (index, target) in maskTargets.enumerated() where index != ownerIndex {
+            target.view.crossScreenHighlight = nil
+            target.window.contentView = nil      // 断开窗口对 SelectionView（快照）的引用
+            target.window.close()
+        }
+        maskTargets = [owner]
+    }
+
+    /// 拖框松手但选区无效（只是点了一下）：只收掉其它屏上的跨屏高亮，遮罩都留着
+    private func clearCrossScreenHighlights() {
+        for target in maskTargets { target.view.crossScreenHighlight = nil }
     }
 
     // MARK: - 跨屏选区

@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-22
+
+### 选区定下来后退出测量态、释放副屏遮罩
+- 拖框 / 拉伸过程中不再摆工具栏（`toolbarLayout()` 在 `mode` 为 `.creating` / `.resizing` 时返回 nil）：工具栏不再跟着光标一路飘，松手选区定下来后才出现、固定在选区下方（放不下才翻上方）
+- 拖框松手（选区定下来）后：十字线 / 放大镜取色（坐标 + hex）/ 尺寸角标这些「测量态」装饰收起（`SelectionView.hidesMeasuringChrome`，只在拖框 / 移动 / 拉伸选区时显示）；`ColorMagnifier.Visibility` 新增 `isSelectionSettled`，`ColorMagnifierTests` +1 项断言
+- `SelectionView.onSelectionSettled`（拖框松手回调）：选区裁到起始屏 `bounds` 内并把 `allowsCrossScreenSelection` 关掉 → 之后只能在本屏内移动 / 拉伸，不再跨屏调整
+- `CaptureFlowController.releasePassiveMasks(ownerView:)`：选区定下来后关掉其它屏的遮罩窗口、释放它们的 `ScreenSnapshot`，`maskTargets` 只留起始屏一项；回调一律按视图身份现查下标（`maskIndex(of:)`），释放后确认 / 保存 / 贴图 / 复制 / OCR / 长截图不受下标变化影响
+
 ### 遮罩窗口分层渲染（去掉 32 MB/屏窗口 backing）
 - `SelectionView` 改为 `wantsUpdateLayer` 的 CALayer 分层渲染：冻结屏预览进 `baseLayer.contents`、暗化蒙层 / 选区边框 / 手柄 / 十字线 / 窗口高亮 / 参考线 / 被动跨屏边框全部走矢量 `CAShapeLayer`，不再让整屏窗口分配 4K 位图 backing（原 32 MB/4K 屏）
 - 标注、选中手柄、尺寸角标、工具栏、色盘、放大镜、悬停气泡、toast、速查面板画进一块「按内容包围盒裁剪」的局部离屏 2x 位图（`overlayLayer.contents`），保持 2x 清晰；绝大多数情况只有几百 KB～几 MB
