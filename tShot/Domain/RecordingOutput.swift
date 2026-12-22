@@ -46,7 +46,7 @@ enum RecordingOutput {
         return destination
     }
 
-    /// 复制到剪贴板：按视频格式的 UTType 写入文件数据（同时写 public.movie 兜底给只认通用电影类型的 App）。
+    /// 复制到剪贴板：按视频格式的 UTType 写入文件数据；仅视频容器额外写 public.movie 兜底，GIF 只写 GIF 类型。
     static func copyToPasteboard(_ fileURL: URL,
                                  format: VideoFormat = .mp4,
                                  pasteboard: NSPasteboard = .general) throws {
@@ -58,7 +58,7 @@ enum RecordingOutput {
         }
         pasteboard.clearContents()
         pasteboard.setData(data, forType: NSPasteboard.PasteboardType(format.contentType.identifier))
-        if format.contentType != .movie {
+        if format.contentType.conforms(to: .movie), format.contentType != .movie {
             pasteboard.setData(data, forType: NSPasteboard.PasteboardType(UTType.movie.identifier))
         }
     }

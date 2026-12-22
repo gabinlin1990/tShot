@@ -110,25 +110,59 @@ enum ImageQuality: String, CaseIterable, Codable, Equatable, Sendable {
     }
 }
 
-/// 录屏输出格式（当前仅 MP4；枚举 + 扩展名 / UTType 已抽象，后续可继续扩展）。
+/// 录屏输出格式：MP4（H.264 + AAC）/ GIF（256 色动图，可选采样率）。
+/// 每种格式自带扩展名、UTType 与国际化说明（设置窗口文件类型旁的 ? 悬停说明）。
 enum VideoFormat: String, CaseIterable, Codable, Equatable, Sendable {
     case mp4
+    case gif
 
     var displayName: String {
         switch self {
         case .mp4: return "MP4"
+        case .gif: return "GIF"
         }
     }
 
     var fileExtension: String {
         switch self {
         case .mp4: return "mp4"
+        case .gif: return "gif"
         }
     }
 
     var contentType: UTType {
         switch self {
         case .mp4: return .mpeg4Movie
+        case .gif: return .gif
+        }
+    }
+
+    /// 是否支持音轨（GIF 没有声音，开启声音 / 麦克风时也会被忽略）
+    var supportsAudio: Bool {
+        switch self {
+        case .mp4: return true
+        case .gif: return false
+        }
+    }
+
+    /// 是否有独立的「采样率」配置（GIF 可选每秒采样帧数）
+    var supportsSamplingRate: Bool {
+        switch self {
+        case .mp4: return false
+        case .gif: return true
+        }
+    }
+
+    /// 采样率旁的国际化问号说明（没有该配置的格式返回 nil）
+    var samplingRateHelpText: String? {
+        switch self {
+        case .mp4:
+            return nil
+        case .gif:
+            return L10n.t(
+                "GIF 采样率：每秒从画面中采样多少帧写入 GIF（5–30 fps，默认 15 fps）；越高越流畅、文件越大。帧间隔按 1/100 秒精度写入；GIF 不包含声音。",
+                "GIF sampling rate: how many frames per second are sampled into the GIF (5–30 fps, default 15 fps); higher is smoother and larger. Frame delays use 1/100-second precision, and GIF has no audio."
+            )
         }
     }
 
@@ -139,6 +173,11 @@ enum VideoFormat: String, CaseIterable, Codable, Equatable, Sendable {
             return L10n.t(
                 "MP4（H.264 + AAC）：兼容性最好的通用视频格式，macOS、Windows 和主流播放器都能直接打开。",
                 "MP4 (H.264 + AAC): the most compatible video format — opens on macOS, Windows and mainstream players."
+            )
+        case .gif:
+            return L10n.t(
+                "GIF：256 色动图，体积小、可直接插入文档和聊天；不含声音，画质与流畅度取决于采样率。",
+                "GIF: 256-color animated image, small and easy to paste into documents or chats; no audio, and smoothness depends on the sampling rate."
             )
         }
     }

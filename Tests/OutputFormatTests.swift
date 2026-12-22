@@ -19,6 +19,10 @@ private func oftExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message:
     oftExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
 }
 
+private func oftExpectClose(_ actual: Double, _ expected: Double, _ message: String, tolerance: Double = 0.0001, line: Int = #line) {
+    oftExpect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+}
+
 /// 带伪随机噪声的图：有损压缩低/高质量档的体积差异才明显
 private func oftMakeNoisyImage(width: Int, height: Int) -> CGImage {
     var bytes = [UInt8](repeating: 255, count: width * height * 4)
@@ -88,10 +92,20 @@ func runOutputFormatTests() -> Int {
     oftExpect(ImageQuality.allCases.allSatisfy { !$0.title.isEmpty }, "质量档位名字非空")
     oftExpectEqual(Set(ImageQuality.allCases.map(\.title)).count, ImageQuality.allCases.count, "质量档位名字互不相同")
 
-    oftExpectEqual(VideoFormat.allCases, [.mp4], "视频格式当前只有 MP4（模型可扩展）")
+    oftExpectEqual(VideoFormat.allCases, [.mp4, .gif], "视频格式：MP4 / GIF")
     oftExpectEqual(VideoFormat.mp4.displayName, "MP4", "MP4 短名")
     oftExpectEqual(VideoFormat.mp4.fileExtension, "mp4", "MP4 扩展名")
     oftExpectEqual(VideoFormat.mp4.contentType, .mpeg4Movie, "MP4 UTType")
+    oftExpectEqual(VideoFormat.gif.displayName, "GIF", "GIF 短名")
+    oftExpectEqual(VideoFormat.gif.fileExtension, "gif", "GIF 扩展名")
+    oftExpectEqual(VideoFormat.gif.contentType, .gif, "GIF UTType")
+    oftExpectEqual(Set(VideoFormat.allCases.map(\.displayName)).count, VideoFormat.allCases.count, "视频格式短名互不相同")
+    oftExpectEqual(Set(VideoFormat.allCases.map(\.fileExtension)).count, VideoFormat.allCases.count, "视频格式扩展名互不相同")
+    oftExpect(VideoFormat.mp4.supportsAudio, "MP4 支持音频")
+    oftExpect(!VideoFormat.gif.supportsAudio, "GIF 不支持音频")
+    oftExpect(!VideoFormat.mp4.supportsSamplingRate, "MP4 没有独立采样率配置")
+    oftExpect(VideoFormat.gif.supportsSamplingRate, "GIF 支持采样率配置")
+    oftExpect(VideoFormat.mp4.samplingRateHelpText == nil, "MP4 采样率说明为 nil")
 
     oftExpectEqual(RecordingSaveBehavior.allCases, [.saveToDirectory, .copyToClipboard, .chooseSaveLocation],
                    "录屏保存行为三选")
@@ -108,9 +122,11 @@ func runOutputFormatTests() -> Int {
     L10n.language = .simplifiedChinese
     let zhFormatHelp = ImageFormat.allCases.map(\.helpText)
     let zhVideoHelp = VideoFormat.allCases.map(\.helpText)
+    let zhGifSamplingHelp = VideoFormat.gif.samplingRateHelpText ?? ""
     L10n.language = .english
     let enFormatHelp = ImageFormat.allCases.map(\.helpText)
     let enVideoHelp = VideoFormat.allCases.map(\.helpText)
+    let enGifSamplingHelp = VideoFormat.gif.samplingRateHelpText ?? ""
 
     oftExpect(zhFormatHelp.allSatisfy { !$0.isEmpty } && enFormatHelp.allSatisfy { !$0.isEmpty }, "每种图片格式都有中英文说明")
     for (index, format) in ImageFormat.allCases.enumerated() {
@@ -120,11 +136,31 @@ func runOutputFormatTests() -> Int {
     }
     oftExpectEqual(Set(zhFormatHelp).count, ImageFormat.allCases.count, "不同图片格式的中文说明各不相同")
     oftExpectEqual(Set(enFormatHelp).count, ImageFormat.allCases.count, "不同图片格式的英文说明各不相同")
-    oftExpect(zhVideoHelp.allSatisfy { $0.contains("MP4") } && enVideoHelp.allSatisfy { $0.contains("MP4") }, "视频格式说明提到 MP4")
-    oftExpect(zhVideoHelp[0] != enVideoHelp[0], "视频格式中英文说明不同")
+    for (index, format) in VideoFormat.allCases.enumerated() {
+        oftExpect(zhVideoHelp[index].contains(format.displayName), "中文说明提到格式名 \(format.displayName)")
+        oftExpect(enVideoHelp[index].contains(format.displayName), "英文说明提到格式名 \(format.displayName)")
+        oftExpect(zhVideoHelp[index] != enVideoHelp[index], "\(format.displayName) 中英文说明不同")
+    }
+    oftExpectEqual(Set(zhVideoHelp).count, VideoFormat.allCases.count, "不同视频格式的中文说明各不相同")
+    oftExpectEqual(Set(enVideoHelp).count, VideoFormat.allCases.count, "不同视频格式的英文说明各不相同")
+    L10n.language = .simplifiedChinese
+    let gifHelpZh = VideoFormat.gif.helpText
+    let samplingHelpZh = VideoFormat.gif.samplingRateHelpText ?? ""
+    L10n.language = .english
+    let gifHelpEn = VideoFormat.gif.helpText
+    let samplingHelpEn = VideoFormat.gif.samplingRateHelpText ?? ""
+    oftExpect(gifHelpZh.contains("声音") && gifHelpEn.contains("audio"), "GIF 说明写明不含声音")
+    oftExpect(samplingHelpZh.contains("采样率") && samplingHelpEn.contains("sampling"), "GIF 采样率说明含采样率描述")
+    oftExpect(!samplingHelpZh.isEmpty && !samplingHelpEn.isEmpty, "GIF 采样率有中英文说明")
+    oftExpect(samplingHelpZh != samplingHelpEn, "GIF 采样率说明中英文不同")
+    oftExpect(!zhGifSamplingHelp.isEmpty && !enGifSamplingHelp.isEmpty, "采样率说明中英文都非空")
 
     // 停止录屏确认框按默认保存行为 / 视频格式拼文案
     L10n.language = .simplifiedChinese
+    oftExpect(RecordingStopConfirmation.message(behavior: .saveToDirectory, format: .gif).contains("GIF"),
+              "中文：GIF 确认文案带 GIF")
+    oftExpect(RecordingStopConfirmation.message(behavior: .copyToClipboard, format: .gif).contains("GIF"),
+              "中文：GIF 剪贴板确认文案带 GIF")
     oftExpect(RecordingStopConfirmation.message(behavior: .saveToDirectory, format: .mp4).contains("默认目录"),
               "中文：直接存目录说明")
     oftExpect(RecordingStopConfirmation.message(behavior: .copyToClipboard, format: .mp4).contains("剪贴板"),
@@ -140,6 +176,9 @@ func runOutputFormatTests() -> Int {
               "英文：复制到剪贴板说明")
     oftExpect(RecordingStopConfirmation.message(behavior: .chooseSaveLocation, format: .mp4).contains("asked where to save"),
               "英文：自行选择保存路径说明")
+    oftExpect(RecordingStopConfirmation.message(behavior: .chooseSaveLocation, format: .gif).contains("GIF"),
+              "英文：GIF 确认文案带 GIF")
+    L10n.language = .simplifiedChinese
 
     // ============================================================
     // MARK: - 3) 输出偏好快照：图片格式 / 质量（v1 向后兼容）
@@ -273,25 +312,55 @@ func runOutputFormatTests() -> Int {
     oftExpectEqual(defaultsValue, RecordingOutputPreferences.default, "没配过 → 默认录屏输出偏好")
     oftExpectEqual(defaultsValue.saveBehavior, .chooseSaveLocation, "默认保存行为沿用旧行为：保存面板")
     oftExpectEqual(defaultsValue.videoFormat, .mp4, "默认视频格式 MP4")
+    oftExpectEqual(defaultsValue.gifSampleRate, 15, "默认 GIF 采样率 15 fps")
+    oftExpectEqual(defaultsValue.formatSummary, "MP4", "默认诊断格式摘要 MP4")
     oftExpect(RecordingOutputPreferencesStore.isUsingDefaultDirectory(defaultsValue), "没配目录 → 默认目录")
 
     var recordingPrefs = RecordingOutputPreferences.default
     recordingPrefs.saveBehavior = .saveToDirectory
     recordingPrefs.directoryPath = "/tmp/tShotRecordings"
     recordingPrefs.directoryBookmark = Data([4, 3, 2, 1])
-    recordingPrefs.videoFormat = .mp4
+    recordingPrefs.videoFormat = .gif
+    recordingPrefs.gifSampleRate = 20
     RecordingOutputPreferencesStore.save(recordingPrefs, defaults: defaults)
-    oftExpectEqual(RecordingOutputPreferencesStore.load(defaults: defaults), recordingPrefs, "录屏输出偏好往返一致")
+    oftExpectEqual(RecordingOutputPreferencesStore.load(defaults: defaults), recordingPrefs, "录屏输出偏好往返一致（GIF + 采样率）")
+    oftExpectEqual(recordingPrefs.formatSummary, "GIF 20 fps", "GIF 诊断格式摘要带采样率")
     oftExpect(!RecordingOutputPreferencesStore.isUsingDefaultDirectory(recordingPrefs), "配过目录 → 不是默认目录")
 
     if let raw = defaults.data(forKey: RecordingOutputPreferencesStore.defaultPersistenceKey),
        let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
         oftExpectEqual(json["version"] as? Int, 1, "录屏输出快照带 version = 1")
         oftExpectEqual(json["saveBehavior"] as? String, "saveToDirectory", "快照存保存行为稳定串")
-        oftExpectEqual(json["videoFormat"] as? String, "mp4", "快照存视频格式稳定串")
+        oftExpectEqual(json["videoFormat"] as? String, "gif", "快照存视频格式稳定串")
+        oftExpectEqual(json["gifSampleRate"] as? Int, 20, "快照存 GIF 采样率")
     } else {
         oftExpect(false, "录屏输出写入的应是 JSON Data 快照")
     }
+
+    // 老快照（没有 videoFormat / gifSampleRate）→ 保持 MP4 + 15 fps
+    let legacyRecordingSnapshot = Data(#"{"version":1,"saveBehavior":"copyToClipboard"}"#.utf8)
+    let legacyRecording = RecordingOutputPreferencesStore.preferences(from: legacyRecordingSnapshot)
+    oftExpectEqual(legacyRecording.videoFormat, .mp4, "老录屏快照没有视频格式 → MP4")
+    oftExpectEqual(legacyRecording.gifSampleRate, 15, "老录屏快照没有采样率 → 15 fps")
+    // 有 GIF 但没有采样率 → 15 fps；采样率超范围 / 非标准值 → 归一化保留
+    let gifNoRateRecording = RecordingOutputPreferencesStore.preferences(
+        from: Data(#"{"version":1,"saveBehavior":"chooseSaveLocation","videoFormat":"gif"}"#.utf8))
+    oftExpectEqual(gifNoRateRecording.videoFormat, .gif, "只有 videoFormat=gif 也能读")
+    oftExpectEqual(gifNoRateRecording.gifSampleRate, 15, "GIF 快照没有采样率 → 15 fps")
+    let highRateRecording = RecordingOutputPreferencesStore.preferences(
+        from: Data(#"{"version":1,"saveBehavior":"chooseSaveLocation","videoFormat":"gif","gifSampleRate":99}"#.utf8))
+    oftExpectEqual(highRateRecording.gifSampleRate, 30, "采样率 99 → 归一化上限 30")
+    oftExpectEqual(highRateRecording.formatSummary, "GIF 30 fps", "归一化后的格式摘要")
+    let lowRateRecording = RecordingOutputPreferencesStore.preferences(
+        from: Data(#"{"version":1,"saveBehavior":"chooseSaveLocation","videoFormat":"gif","gifSampleRate":0}"#.utf8))
+    oftExpectEqual(lowRateRecording.gifSampleRate, 1, "采样率 0 → 归一化下限 1")
+    let customRateRecording = RecordingOutputPreferencesStore.preferences(
+        from: Data(#"{"version":1,"saveBehavior":"chooseSaveLocation","videoFormat":"gif","gifSampleRate":12}"#.utf8))
+    oftExpectEqual(customRateRecording.gifSampleRate, 12, "快照里的非标准采样率 12 保留")
+    var summaryPrefs = RecordingOutputPreferences.default
+    summaryPrefs.videoFormat = .gif
+    summaryPrefs.gifSampleRate = 99
+    oftExpectEqual(summaryPrefs.formatSummary, "GIF 30 fps", "formatSummary 对采样率归一化")
 
     let customKey = "tShot.tests.recordingOutputPreferences.custom"
     RecordingOutputPreferencesStore.save(recordingPrefs, defaults: defaults, key: customKey)
@@ -335,14 +404,44 @@ func runOutputFormatTests() -> Int {
               "只设 bookmark 也不算默认目录")
 
     // ============================================================
-    // MARK: - 6) RecordingGeometry 默认文件名 / RecordingOutput 保存与剪贴板
+    // MARK: - 6) GIF 采样率 / 默认文件名 / RecordingOutput 保存与剪贴板
     // ============================================================
+
+    // GIF 采样率归一化 / 下拉选项 / 帧延迟量化
+    oftExpectEqual(RecordingGeometry.minGIFSampleRate, 1, "GIF 采样率下限 1")
+    oftExpectEqual(RecordingGeometry.maxGIFSampleRate, 30, "GIF 采样率上限 30")
+    oftExpectEqual(RecordingGeometry.defaultGIFSampleRate, 15, "GIF 默认采样率 15")
+    oftExpectEqual(RecordingGeometry.selectableGIFSampleRates, [5, 10, 15, 20, 30], "GIF 采样率档位")
+    oftExpectEqual(RecordingGeometry.normalizedGIFSampleRate(0), 1, "GIF 采样率 0 → 1")
+    oftExpectEqual(RecordingGeometry.normalizedGIFSampleRate(-5), 1, "GIF 采样率负数 → 1")
+    oftExpectEqual(RecordingGeometry.normalizedGIFSampleRate(15), 15, "GIF 采样率 15 不变")
+    oftExpectEqual(RecordingGeometry.normalizedGIFSampleRate(30), 30, "GIF 采样率 30 不变")
+    oftExpectEqual(RecordingGeometry.normalizedGIFSampleRate(99), 30, "GIF 采样率 99 → 30")
+    oftExpectEqual(RecordingGeometry.gifSampleRateOptions(), [5, 10, 15, 20, 30], "默认采样率下拉选项")
+    oftExpectEqual(RecordingGeometry.gifSampleRateOptions(current: 15), [5, 10, 15, 20, 30], "当前值在档位里不重复")
+    oftExpectEqual(RecordingGeometry.gifSampleRateOptions(current: 12), [5, 10, 12, 15, 20, 30], "非标准当前值补进下拉选项")
+    oftExpectEqual(RecordingGeometry.gifSampleRateOptions(current: 99), [5, 10, 15, 20, 30], "越界当前值归一化后不重复")
+    oftExpectClose(RecordingGeometry.gifFrameDelay(forFrameIndex: 0, sampleRate: 10), 0.1, "10 fps 第 0 帧延迟 0.1s")
+    oftExpectClose(RecordingGeometry.gifFrameDelay(forFrameIndex: 3, sampleRate: 10), 0.1, "10 fps 第 3 帧延迟 0.1s")
+    let fifteenFPSDelays = (0..<15).map { RecordingGeometry.gifFrameDelay(forFrameIndex: $0, sampleRate: 15) }
+    oftExpectClose(fifteenFPSDelays.reduce(0, +), 1.0, "15 fps 前 15 帧累计延迟正好 1 秒（不漂移）", tolerance: 1e-9)
+    oftExpect(fifteenFPSDelays.allSatisfy { $0 == 0.06 || $0 == 0.07 }, "15 fps 帧延迟量化到 0.06/0.07 秒")
+    let thirtyFPSDelays = (0..<30).map { RecordingGeometry.gifFrameDelay(forFrameIndex: $0, sampleRate: 99) }
+    oftExpectClose(thirtyFPSDelays.reduce(0, +), 1.0, "采样率越界归一化到 30 fps 后 30 帧累计 1 秒", tolerance: 1e-9)
+    oftExpect(thirtyFPSDelays.allSatisfy { $0 == 0.03 || $0 == 0.04 }, "30 fps 帧延迟量化到 0.03/0.04 秒")
+    oftExpectClose(RecordingGeometry.gifFrameDelay(forFrameIndex: 0, sampleRate: 1), 1.0, "1 fps 帧延迟 1 秒")
+    oftExpect(RecordingGeometry.gifFrameDelay(forFrameIndex: 0, sampleRate: 30) >= 0.01, "GIF 帧延迟至少 0.01 秒")
 
     oftExpectEqual(RecordingGeometry.defaultOutputFileName(date: fixedDate, timeZone: utc, format: .mp4),
                    RecordingGeometry.defaultOutputFileName(date: fixedDate, timeZone: utc),
                    "传默认格式与旧调用一致")
     oftExpect(RecordingGeometry.defaultOutputFileName(date: fixedDate, timeZone: utc, format: .mp4).hasSuffix(".mp4"),
               "视频默认文件名以 .mp4 结尾")
+    oftExpect(RecordingGeometry.defaultOutputFileName(date: fixedDate, timeZone: utc, format: .gif).hasSuffix(".gif"),
+              "GIF 默认文件名以 .gif 结尾")
+    oftExpectEqual(RecordingGeometry.defaultOutputURL(date: fixedDate, timeZone: utc, directory: URL(fileURLWithPath: "/tmp/rec"), format: .gif).path,
+                   "/tmp/rec/\(RecordingGeometry.defaultOutputFileName(date: fixedDate, timeZone: utc, format: .gif))",
+                   "GIF 默认输出路径按 .gif 命名")
 
     let recordingRoot = fm.temporaryDirectory.appendingPathComponent("tShot-recording-output-\(UUID().uuidString)", isDirectory: true)
     defer { try? fm.removeItem(at: recordingRoot) }
@@ -362,6 +461,17 @@ func runOutputFormatTests() -> Int {
         try payload.write(to: source2)
         let saved2 = try RecordingOutput.save(source2, to: outDir, format: .mp4, date: fixedDate, timeZone: utc)
         oftExpect(saved2.lastPathComponent.contains("-2.mp4"), "重名自动 -2 后缀（实际 \(saved2.lastPathComponent)）")
+
+        // GIF 直接保存：文件名 / 扩展名跟随格式
+        let gifSource = recordingRoot.appendingPathComponent("gif-source.tmp")
+        try payload.write(to: gifSource)
+        let savedGif = try RecordingOutput.save(gifSource, to: outDir, format: .gif, date: fixedDate, timeZone: utc)
+        oftExpect(savedGif.lastPathComponent.hasSuffix(".gif"), "GIF 保存扩展名 .gif（实际 \(savedGif.lastPathComponent)）")
+        oftExpectEqual(try Data(contentsOf: savedGif), payload, "GIF 保存后内容不变")
+        let gifSource2 = recordingRoot.appendingPathComponent("gif-source2.tmp")
+        try payload.write(to: gifSource2)
+        let savedGif2 = try RecordingOutput.save(gifSource2, to: outDir, format: .gif, date: fixedDate, timeZone: utc)
+        oftExpect(savedGif2.lastPathComponent.contains("-2.gif"), "GIF 重名自动 -2 后缀（实际 \(savedGif2.lastPathComponent)）")
 
         let badDir = URL(fileURLWithPath: "/dev/null/nope")
         let source3 = recordingRoot.appendingPathComponent("source3.tmp")
@@ -387,6 +497,13 @@ func runOutputFormatTests() -> Int {
                        "剪贴板写入 MP4 数据")
         oftExpectEqual(pasteboard.data(forType: NSPasteboard.PasteboardType(UTType.movie.identifier)), payload,
                        "剪贴板同时写通用 movie 类型")
+
+        // GIF 剪贴板：只写 GIF 类型，不写 public.movie 兜底
+        try RecordingOutput.copyToPasteboard(savedGif, format: .gif, pasteboard: pasteboard)
+        oftExpectEqual(pasteboard.data(forType: NSPasteboard.PasteboardType(UTType.gif.identifier)), payload,
+                       "剪贴板写入 GIF 数据")
+        oftExpect(pasteboard.data(forType: NSPasteboard.PasteboardType(UTType.movie.identifier)) == nil,
+                  "GIF 剪贴板不写通用 movie 类型")
 
         // 源文件不存在 → readFailed
         do {
@@ -420,12 +537,12 @@ func runOutputFormatTests() -> Int {
     diagnosticsInput.imageQuality = "Low"
     diagnosticsInput.recordingSaveBehavior = "Folder"
     diagnosticsInput.recordingDirectory = "/tmp/rec"
-    diagnosticsInput.recordingVideoFormat = "MP4"
+    diagnosticsInput.recordingVideoFormat = "GIF 15 fps"
     let report = DiagnosticsReport.text(diagnosticsInput)
     oftExpect(report.contains("JPEG"), "诊断信息含图片格式")
     oftExpect(report.contains("Low"), "诊断信息含图片质量")
     oftExpect(report.contains("/tmp/rec"), "诊断信息含录屏保存目录")
-    oftExpect(report.contains("MP4"), "诊断信息含视频格式")
+    oftExpect(report.contains("GIF 15 fps"), "诊断信息含视频格式与 GIF 采样率")
 
     defaults.removePersistentDomain(forName: suiteName)
 

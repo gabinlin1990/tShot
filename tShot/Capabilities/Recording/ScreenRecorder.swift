@@ -10,7 +10,8 @@ private let recordingRecorderLogger = Logger(subsystem: Bundle.main.bundleIdenti
 /// 这个文件本身只依赖 CoreMedia / Foundation（系统实现在 ScreenRecorder+Live.swift 里接上），所以可单测。
 final class ScreenRecorder {
     private let stream: any ScreenStreaming
-    private let makeWriter: () -> any VideoFrameWriting
+    /// 按输出格式选择写入器：.mp4 → AssetWriterVideoWriter，.gif → GIFVideoWriter
+    private let makeWriter: (VideoFormat) -> any VideoFrameWriting
     /// 麦克风采集工厂（nil = 没接线，开了麦克风选项也只能降级为不带麦克风）
     private let makeMicrophone: (() -> any MicrophoneCapturing)?
     /// 帧写入串行队列：抓屏回调 / 麦克风回调 → 混音器 + 写入器 append 全部排队在这里
@@ -28,7 +29,7 @@ final class ScreenRecorder {
     private var timeline = RecordingTimeline()
 
     init(stream: any ScreenStreaming,
-         makeWriter: @escaping () -> any VideoFrameWriting,
+         makeWriter: @escaping (VideoFormat) -> any VideoFrameWriting,
          makeMicrophone: (() -> any MicrophoneCapturing)? = nil) {
         self.stream = stream
         self.makeWriter = makeWriter
@@ -40,19 +41,23 @@ final class ScreenRecorder {
     /// - region 不合法 → .invalidRegion
     /// - 麦克风启动失败（没设备 / 会话起不来）→ 不中止录制，降级为不带麦克风继续（原因记在 microphoneStartFailureDescription）
     /// - 写入器/抓屏启动失败 → 对应 RecordingError，状态回到未录制（不留半成品、已起的麦克风会停掉）
+    /// - `format` 不支持音频（GIF）时：不启动麦克风、抓屏流强制关闭音频，`gifSampleRate` 作为写入器采样率（1...30）
     func start(region: RecordingRegion,
                outputURL: URL,
                options: RecordingOptions = .default,
-               format: VideoFormat = .mp4) async throws {
+               format: VideoFormat = .mp4,
+               gifSampleRate: Int = RecordingGeometry.defaultGIFSampleRate) async throws {
         guard !isRecording else { throw RecordingError.alreadyRecording }
         guard RecordingGeometry.isValid(region: region) else { throw RecordingError.invalidRegion }
 
         microphoneStartFailureDescription = nil
-        let systemAudioOn = options.capturesSystemAudio
+        let supportsAudio = format.supportsAudio
+        let systemAudioOn = supportsAudio && options.capturesSystemAudio
+        let microphoneRequested = supportsAudio && options.capturesMicrophone
 
-        // 1. 先起麦克风（如果选项开了）：失败就降级为不带麦克风，不让整次录制黄掉
+        // 1. 先起麦克风（如果选项开了且格式支持音频）：失败就降级为不带麦克风，不让整次录制黄掉
         var activeMicrophone: (any MicrophoneCapturing)?
-        if options.capturesMicrophone {
+        if microphoneRequested {
             if let candidate = makeMicrophone?() {
                 candidate.onSample = { [weak self] sampleBuffer in
                     self?.handleMicrophone(sampleBuffer)
@@ -74,12 +79,16 @@ final class ScreenRecorder {
         }
         let microphoneActive = activeMicrophone != nil
 
-        // 2. 写入器：系统声音 / 麦克风任一路开就加一条 AAC 音轨（两路同时开时先混成这一路）
-        let includesAudio = systemAudioOn || microphoneActive
-        let writer = makeWriter()
+        // 2. 写入器：系统声音 / 麦克风任一路开就加一条 AAC 音轨（两路同时开时先混成这一路）；
+        //    GIF 不支持音频，includesAudio 强制 false，帧率参数传 GIF 采样率
+        let includesAudio = supportsAudio && (systemAudioOn || microphoneActive)
+        let writer = makeWriter(format)
         let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)
+        let writerFrameRate = format.supportsSamplingRate
+            ? RecordingGeometry.normalizedGIFSampleRate(gifSampleRate)
+            : options.normalizedFrameRate
         do {
-            try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: options.normalizedFrameRate,
+            try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: writerFrameRate,
                              includesAudio: includesAudio, format: format)
         } catch {
             activeMicrophone?.stop()
@@ -87,9 +96,14 @@ final class ScreenRecorder {
             throw RecordingError.writerFailed(error.localizedDescription)
         }
 
-        // 3. 抓屏流
+        // 3. 抓屏流：不支持音频的格式强制关闭音频采集（GIF 不启动 system audio stream）
+        var streamOptions = options
+        if !supportsAudio {
+            streamOptions.capturesSystemAudio = false
+            streamOptions.capturesMicrophone = false
+        }
         do {
-            try await stream.start(region: region, options: options,
+            try await stream.start(region: region, options: streamOptions,
                                    onFrame: { [weak self] sampleBuffer in
                                        self?.handleFrame(sampleBuffer)
                                    },
@@ -121,7 +135,7 @@ final class ScreenRecorder {
             self.mixer = nil
         }
         isRecording = true
-        recordingRecorderLogger.info("开始录制音轨：系统声音=\(systemAudioOn) 麦克风=\(microphoneActive) 音频轨=\(includesAudio)")
+        recordingRecorderLogger.info("开始录制音轨：格式=\(format.rawValue, privacy: .public) 系统声音=\(systemAudioOn) 麦克风=\(microphoneActive) 音频轨=\(includesAudio) 帧率=\(writerFrameRate)")
     }
 
     /// 停止录制：先停出帧 → 等已排队的帧 / 音频处理完 → 收尾写文件，返回结果。

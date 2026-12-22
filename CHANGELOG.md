@@ -4,14 +4,21 @@
 
 ## [Unreleased]
 
+### 录屏 GIF 与采样率
+- `VideoFormat` 新增 `.gif`（扩展名 `gif`、UTType `gif`、`supportsAudio = false`、`supportsSamplingRate = true`、中英 `helpText` / `samplingRateHelpText`）；`RecordingOutputPreferences` v1 快照新增可选 `gifSampleRate`（默认 15，归一化范围 1...30，旧快照回退 15），新增诊断格式摘要 `formatSummary`（如 `GIF 15 fps`）
+- 新增 `GIFVideoWriter`（ImageIO `CGImageDestination` 增量写 256 色动图：无限循环、按 PTS 以采样率抽帧、帧延迟按累计时间量化到 0.01s 防漂移、忽略音频帧）；`ScreenRecorder` 写入器工厂改为 `(VideoFormat) -> VideoFrameWriting`，GIF 不启动麦克风 / 系统声音采集、不写音轨；`VideoFormat.avFileType` 对 GIF 返回 nil，与 `AVAssetWriter` 路径隔离
+- `RecordingFlowController` 开始录制即固定本次输出偏好（格式 / GIF 采样率 / 保存行为 / 目录），临时文件扩展名、停止确认、预览 / 保存 / 剪贴板全程一致；GIF 剪贴板只写 GIF 类型，不附加 `public.movie`
+- 设置「录屏」页新增「采样率」下拉（仅 GIF 显示 / 启用，5/10/15/20/30 fps + 兼容非标准当前值；旁带中英 `?` 说明），MP4 时隐藏；提示补充 GIF 不含声音；录后预览对 GIF 改用 `NSImageView` 播放动图（MP4 仍 `AVPlayer`）
+- 测试：`OutputFormatTests` 扩展至 201 项、`RecordingTests` 129 项（含 GIF 写入器真实 ImageIO 编码 / 采样与帧延迟 / 循环 / cancel 与 `ScreenRecorder` GIF 音频禁用断言）；总计 38 组 2541 项；文档同步（README / FEATURES / USAGE / TESTING / ARCHITECTURE / SANDBOX / CHANGELOG）
+
 ### 输出格式与保存行为配置
 - 截图默认保存行为 `ConfirmAction` 扩展为 4 项：直接保存到目录 / 复制到剪贴板 / 自行选择保存路径… / 贴到屏幕上（保留旧 rawValue 与旧 v1 快照可读，未知值回退默认）
 - 新增 `ImageFormat`（PNG / JPEG / HEIC / TIFF，含扩展名、UTType、`supportsQuality`、中英 `helpText`）与通用质量档 `ImageQuality`（低 0.5 / 中 0.75 / 高 0.9；PNG / TIFF 无损忽略质量）；`ScreenshotOutput` 支持多格式编码 / 按格式命名 / 按格式与质量写文件与自动保存；`OutputPreferences` v1 快照新增可选 `imageFormat` / `imageQuality` 字段（老快照回退 PNG + 高质量）
-- 新增录屏输出偏好 `RecordingOutputPreferencesStore`（独立 key `tShot.recordingOutputPreferences.v1`）：默认保存行为 `RecordingSaveBehavior`（直存目录 / 复制到剪贴板 / 自行选择保存路径…，默认沿用弹保存面板）、默认保存目录（复用 security-scoped bookmark 解析与过期刷新）、视频格式 `VideoFormat`（当前仅 MP4，模型 / 写入器已预留 `format` 参数）
+- 新增录屏输出偏好 `RecordingOutputPreferencesStore`（独立 key `tShot.recordingOutputPreferences.v1`）：默认保存行为 `RecordingSaveBehavior`（直存目录 / 复制到剪贴板 / 自行选择保存路径…，默认沿用弹保存面板）、默认保存目录（复用 security-scoped bookmark 解析与过期刷新）、视频格式 `VideoFormat`（MP4 / GIF，GIF 采样率见上）
 - 新增 `RecordingOutput` 纯逻辑：直存默认目录（默认文件名 / 重名 `-2` / 移动临时文件）与按格式 UTType + `public.movie` 写剪贴板；录屏流程按保存行为分流（自行选路径保留预览小窗，直存 / 剪贴板不弹面板并显示右上角非阻塞轻提示，点提示可在 Finder 显示）
 - 设置窗口：截图页「输出」分区改为默认保存行为 / 自动保存与目录 / 图片格式 / 图片质量；新增「录屏」分区（默认保存行为 / 目录 / 视频格式）；每种文件类型旁加国际化 `?` 说明按钮（tooltip / 无障碍标签随当前格式与界面语言刷新），PNG / TIFF 质量下拉置灰并加提示；设置分区增至 6 个
 - 长截图「保存…」与截图工具栏保存面板按配置的图片格式 / 质量 / 默认目录 / 默认文件名走；诊断信息新增图片格式 / 质量与录屏输出行；停止录屏确认文案按当前保存行为与视频格式生成；工具栏保存悬停说明改为「保存…」
-- 新增 `Tests/OutputFormatTests.swift`（136 项）并同步既有断言（`OutputPreferencesTests` 81 / `L10nTooltipTests` 46 / `AccessibilityItemsTests` 185 / `LaunchGuideDiagnosticsTests` 70）；文档同步（README / FEATURES / USAGE / TESTING / ARCHITECTURE / SANDBOX / CHANGELOG）
+- 新增 `Tests/OutputFormatTests.swift`（初始 136 项，GIF 扩展后 201 项）并同步既有断言（`OutputPreferencesTests` 81 / `L10nTooltipTests` 46 / `AccessibilityItemsTests` 185 / `LaunchGuideDiagnosticsTests` 70）；文档同步（README / FEATURES / USAGE / TESTING / ARCHITECTURE / SANDBOX / CHANGELOG）
 
 ### 历史截图与全局 OCR 快捷键
 - 新增历史截图窗口 `HistoryWindowController`（菜单「历史截图…」/ 快捷键 **⌥⌘H**，可在设置里改）：基于 `ShelfStore` 暂存网格展示缩略图，打开自动选中最新一张，支持复制到剪贴板 / 贴到屏幕 / 关闭（回车复制、Esc 关闭），暂存为空有提示

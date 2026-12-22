@@ -153,7 +153,7 @@ extension AppDelegate {
         let recordingOutput = RecordingOutputPreferencesStore.load()
         input.recordingSaveBehavior = recordingOutput.saveBehavior.shortTitle
         input.recordingDirectory = RecordingOutputPreferencesStore.displayPath(recordingOutput)
-        input.recordingVideoFormat = recordingOutput.videoFormat.displayName
+        input.recordingVideoFormat = recordingOutput.formatSummary
         input.launchAtLogin = LaunchAtLoginService.state
         return input
     }

@@ -7,9 +7,43 @@ enum RecordingGeometry {
     static let maxFrameRate = 60
     static let defaultFrameRate = 15
 
+    /// GIF 采样率（每秒采样帧数）范围与默认值；上限 30 fps 兼顾 GIF 1/100 秒延迟精度与体积。
+    static let minGIFSampleRate = 1
+    static let maxGIFSampleRate = 30
+    static let defaultGIFSampleRate = 15
+    /// 设置窗口下拉里可选的 GIF 采样率档位
+    static let selectableGIFSampleRates = [5, 10, 15, 20, 30]
+
     /// 帧率夹在 1...60
     static func normalizedFrameRate(_ frameRate: Int) -> Int {
         min(max(frameRate, minFrameRate), maxFrameRate)
+    }
+
+    /// GIF 采样率夹在 1...30
+    static func normalizedGIFSampleRate(_ sampleRate: Int) -> Int {
+        min(max(sampleRate, minGIFSampleRate), maxGIFSampleRate)
+    }
+
+    /// 采样率下拉选项：固定档位 + 当前值（兼容手改快照里的非标准值，避免下拉无选中项）
+    static func gifSampleRateOptions(current: Int? = nil) -> [Int] {
+        var options = selectableGIFSampleRates
+        if let current {
+            let normalized = normalizedGIFSampleRate(current)
+            if !options.contains(normalized) {
+                options.append(normalized)
+                options.sort()
+            }
+        }
+        return options
+    }
+
+    /// GIF 第 `index` 帧的延迟（秒），按累计时间量化到 1/100 秒，保证平均采样率不漂移。
+    /// 例如 15 fps 得到 0.07/0.06/0.07…，累计平均正好 1/15 秒；最小 0.01 秒。
+    static func gifFrameDelay(forFrameIndex index: Int, sampleRate: Int) -> Double {
+        let rate = normalizedGIFSampleRate(sampleRate)
+        let previousCentiseconds = Int((Double(index) * 100.0 / Double(rate)).rounded())
+        let currentCentiseconds = Int((Double(index + 1) * 100.0 / Double(rate)).rounded())
+        return Double(max(1, currentCentiseconds - previousCentiseconds)) / 100.0
     }
 
     /// 选区是否有效（宽高至少 1 点，scale > 0）

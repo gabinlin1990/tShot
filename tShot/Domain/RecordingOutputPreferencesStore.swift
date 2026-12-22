@@ -1,6 +1,6 @@
 import Foundation
 
-/// 录屏输出偏好：默认保存行为 / 默认保存目录（标题 + security-scoped bookmark）/ 视频格式。
+/// 录屏输出偏好：默认保存行为 / 默认保存目录（标题 + security-scoped bookmark）/ 视频格式 / GIF 采样率。
 struct RecordingOutputPreferences: Equatable {
     /// 默认保存行为（默认沿用旧行为：弹预览 + 保存面板选路径）
     var saveBehavior: RecordingSaveBehavior = .chooseSaveLocation
@@ -8,10 +8,20 @@ struct RecordingOutputPreferences: Equatable {
     var directoryPath: String?
     /// 默认保存目录的 security-scoped bookmark（App Sandbox 下重启后仍能读写）
     var directoryBookmark: Data?
-    /// 视频输出格式（当前仅 mp4）
+    /// 视频输出格式（默认 mp4；可选 gif）
     var videoFormat: VideoFormat = .mp4
+    /// GIF 采样率（每秒采样帧数，1...30；默认 15；MP4 不使用）
+    var gifSampleRate: Int = RecordingGeometry.defaultGIFSampleRate
 
     static let `default` = RecordingOutputPreferences()
+
+    /// 诊断信息里的格式摘要：MP4 / GIF 15 fps
+    var formatSummary: String {
+        if videoFormat.supportsSamplingRate {
+            return "\(videoFormat.displayName) \(RecordingGeometry.normalizedGIFSampleRate(gifSampleRate)) fps"
+        }
+        return videoFormat.displayName
+    }
 }
 
 /// 录屏输出偏好持久化：版本化 JSON 快照，缺失 / 损坏 / 未知版本 / 字段非法一律回退默认。
@@ -26,6 +36,7 @@ enum RecordingOutputPreferencesStore {
         var directoryPath: String?
         var directoryBookmark: Data?
         var videoFormat: String?
+        var gifSampleRate: Int?
     }
 
     // MARK: - 读 / 写
@@ -55,7 +66,8 @@ enum RecordingOutputPreferencesStore {
             saveBehavior: preferences.saveBehavior.rawValue,
             directoryPath: preferences.directoryPath,
             directoryBookmark: preferences.directoryBookmark,
-            videoFormat: preferences.videoFormat.rawValue
+            videoFormat: preferences.videoFormat.rawValue,
+            gifSampleRate: RecordingGeometry.normalizedGIFSampleRate(preferences.gifSampleRate)
         )
         return try? JSONEncoder().encode(snapshot)
     }
@@ -69,6 +81,9 @@ enum RecordingOutputPreferencesStore {
         var preferences = RecordingOutputPreferences.default
         preferences.saveBehavior = RecordingSaveBehavior(rawValue: snapshot.saveBehavior) ?? .chooseSaveLocation
         preferences.videoFormat = snapshot.videoFormat.flatMap(VideoFormat.init(rawValue:)) ?? .mp4
+        if let sampleRate = snapshot.gifSampleRate {
+            preferences.gifSampleRate = RecordingGeometry.normalizedGIFSampleRate(sampleRate)
+        }
         let path = snapshot.directoryPath?.trimmingCharacters(in: .whitespacesAndNewlines)
         preferences.directoryPath = (path?.isEmpty ?? true) ? nil : path
         preferences.directoryBookmark = snapshot.directoryBookmark.flatMap { $0.isEmpty ? nil : $0 }

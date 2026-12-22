@@ -68,6 +68,7 @@ swiftc -O \
   tShot/Capabilities/Recording/RecordingModels.swift \
   tShot/Capabilities/Recording/RecordingGeometry.swift \
   tShot/Capabilities/Recording/VideoFrameWriting.swift \
+  tShot/Capabilities/Recording/GIFVideoWriter.swift \
   tShot/Capabilities/Recording/ScreenStreaming.swift \
   tShot/Capabilities/Recording/MicrophonePolicy.swift \
   tShot/Capabilities/Recording/MicrophoneCapture.swift \

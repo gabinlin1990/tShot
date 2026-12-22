@@ -2,7 +2,8 @@ import AVFoundation
 import Cocoa
 
 /// 录后预览小窗：点「停止录制」之后、弹保存面板之前，先让你看一眼录成什么样。
-/// - 播放临时 mp4（AVPlayerLayer），下面一行显示「时长 · 尺寸 · 文件大小」
+/// - MP4 用 AVPlayerLayer 循环播放；GIF 用 NSImageView 播放动图
+/// - 下面一行显示「时长 · 尺寸 · 文件大小」
 /// - 「保存…」→ 走现有的 NSSavePanel 逻辑（`onSave`）；「丢弃」/ Esc / 关窗 → 删掉临时文件（`onDiscard`）
 /// - 录制已经停了（红框、点击光圈都收掉了），所以用普通 floating 层级就够了
 final class RecordingPreviewWindowController: NSWindowController, NSWindowDelegate {
@@ -11,12 +12,17 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     var onSave: (() -> Void)?
     var onDiscard: (() -> Void)?
 
-    private let player: AVPlayer
+    private var player: AVPlayer?
     private let previewView: PreviewView
     private var didFinish = false
 
-    init(result: RecordingResult, fileSize: Int64) {
-        player = AVPlayer(url: result.url)
+    init(result: RecordingResult, fileSize: Int64, format: VideoFormat = .mp4) {
+        if format == .gif {
+            player = nil
+        } else {
+            let avPlayer = AVPlayer(url: result.url)
+            player = avPlayer
+        }
         previewView = PreviewView(frame: CGRect(origin: .zero, size: Self.contentSize),
                                   summary: RecordingGeometry.previewSummary(duration: result.duration,
                                                                            pixelSize: result.pixelSize,
@@ -36,13 +42,16 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         super.init(window: window)
 
         window.delegate = self
-        previewView.attach(player)
+        if let player {
+            previewView.attach(player)
+            // 播完自动重播（预览窗里循环看）
+            NotificationCenter.default.addObserver(self, selector: #selector(didPlayToEnd),
+                                                   name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
+        } else {
+            previewView.attachImage(NSImage(contentsOf: result.url))
+        }
         previewView.onSave = { [weak self] in self?.finish(save: true) }
         previewView.onDiscard = { [weak self] in self?.finish(save: false) }
-
-        // 播完自动重播（预览窗里循环看）
-        NotificationCenter.default.addObserver(self, selector: #selector(didPlayToEnd),
-                                               name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
     }
 
     required init?(coder: NSCoder) {
@@ -56,26 +65,27 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
         window?.makeKeyAndOrderFront(nil)
-        player.play()
+        player?.play()
     }
 
     /// 关闭窗口（红叉）= 丢弃
     func windowWillClose(_ notification: Notification) {
-        player.pause()
+        player?.pause()
         finish(save: false)
     }
 
     @objc private func didPlayToEnd() {
-        player.seek(to: .zero)
-        player.play()
+        player?.seek(to: .zero)
+        player?.play()
     }
 
     /// 只结算一次：保存交给 onSave（后面接 NSSavePanel），丢弃交给 onDiscard（删临时文件）
     private func finish(save: Bool) {
         guard !didFinish else { return }
         didFinish = true
-        player.pause()
+        player?.pause()
         previewView.attach(nil)
+        previewView.attachImage(nil)
         let handler = save ? onSave : onDiscard
         onSave = nil
         onDiscard = nil
@@ -92,6 +102,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         var onDiscard: (() -> Void)?
 
         private let videoView = VideoView(frame: .zero)
+        private let imageView = NSImageView(frame: .zero)
         private let summaryLabel = NSTextField(labelWithString: "")
         private let saveButton = NSButton(title: "", target: nil, action: nil)
         private let discardButton = NSButton(title: "", target: nil, action: nil)
@@ -123,9 +134,21 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         func attach(_ player: AVPlayer?) {
             videoView.attach(player)
+            videoView.isHidden = player == nil
+        }
+
+        func attachImage(_ image: NSImage?) {
+            imageView.image = image
+            imageView.animates = image != nil
+            imageView.isHidden = image == nil
         }
 
         private func layoutSubviews() {
+            imageView.imageScaling = .scaleProportionallyUpOrDown
+            imageView.imageAlignment = .alignCenter
+            imageView.imageFrameStyle = .none
+            imageView.wantsLayer = true
+            imageView.layer?.backgroundColor = NSColor.black.cgColor
             let pad: CGFloat = 16
             let buttonHeight: CGFloat = 28
             let buttonWidth: CGFloat = 96
@@ -140,10 +163,13 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             summaryLabel.frame = CGRect(x: pad, y: labelY, width: bounds.width - pad * 2, height: 16)
 
             let videoY = labelY + 16 + 10
-            videoView.frame = CGRect(x: pad, y: videoY, width: bounds.width - pad * 2,
-                                     height: max(0, bounds.height - videoY - pad))
+            let contentFrame = CGRect(x: pad, y: videoY, width: bounds.width - pad * 2,
+                                      height: max(0, bounds.height - videoY - pad))
+            videoView.frame = contentFrame
+            imageView.frame = contentFrame
 
             addSubview(videoView)
+            addSubview(imageView)
             addSubview(summaryLabel)
             addSubview(saveButton)
             addSubview(discardButton)

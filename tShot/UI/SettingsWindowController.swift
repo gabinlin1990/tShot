@@ -56,9 +56,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     // 录屏输出分区
     let recordingSaveBehaviorPopup = NSPopUpButton()
     let videoFormatPopup = NSPopUpButton()
+    let gifSampleRatePopup = NSPopUpButton()
     var recordingPathLabel: NSTextField?
     var recordingResetButton: NSButton?
     var videoFormatHelpButton: NSButton?
+    var gifSampleRateLabel: NSTextField?
+    var gifSampleRateHelpButton: NSButton?
     // 启动分区
     let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     var launchAtLoginHint: NSTextField?
@@ -191,6 +194,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         recordingPathLabel = nil
         recordingResetButton = nil
         videoFormatHelpButton = nil
+        gifSampleRateLabel = nil
+        gifSampleRateHelpButton = nil
         launchAtLoginHint = nil
 
         let contentWidth = content.bounds.width
@@ -454,7 +459,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         refreshVideoFormatControls()
     }
 
-    /// 视频格式控件 + 格式旁 ? 说明跟着当前设置走
+    /// 视频格式控件 + 格式旁 ? 说明 + GIF 采样率行（仅 GIF 显示）跟着当前设置走
     func refreshVideoFormatControls() {
         let preferences = RecordingOutputPreferencesStore.load()
         if let index = VideoFormat.allCases.firstIndex(of: preferences.videoFormat) {
@@ -464,6 +469,42 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         videoFormatHelpButton?.toolTip = helpText
         videoFormatHelpButton?.setAccessibilityLabel(helpText)
         videoFormatHelpButton?.setAccessibilityHelp(helpText)
+
+        let supportsSampling = preferences.videoFormat.supportsSamplingRate
+        let options = RecordingGeometry.gifSampleRateOptions(current: preferences.gifSampleRate)
+        gifSampleRatePopup.removeAllItems()
+        for rate in options {
+            gifSampleRatePopup.addItem(withTitle: "\(rate) fps")
+        }
+        let normalizedRate = RecordingGeometry.normalizedGIFSampleRate(preferences.gifSampleRate)
+        if let index = options.firstIndex(of: normalizedRate) {
+            gifSampleRatePopup.selectItem(at: index)
+        }
+        gifSampleRatePopup.isEnabled = supportsSampling
+        gifSampleRatePopup.isHidden = !supportsSampling
+        gifSampleRateLabel?.isHidden = !supportsSampling
+
+        if let samplingHelp = preferences.videoFormat.samplingRateHelpText {
+            gifSampleRateHelpButton?.isHidden = false
+            gifSampleRateHelpButton?.toolTip = samplingHelp
+            gifSampleRateHelpButton?.setAccessibilityLabel(samplingHelp)
+            gifSampleRateHelpButton?.setAccessibilityHelp(samplingHelp)
+        } else {
+            gifSampleRateHelpButton?.isHidden = true
+            gifSampleRateHelpButton?.toolTip = nil
+            gifSampleRateHelpButton?.setAccessibilityLabel("")
+            gifSampleRateHelpButton?.setAccessibilityHelp("")
+        }
+    }
+
+    @objc func gifSampleRateChanged() {
+        let index = gifSampleRatePopup.indexOfSelectedItem
+        let current = RecordingOutputPreferencesStore.load()
+        let options = RecordingGeometry.gifSampleRateOptions(current: current.gifSampleRate)
+        guard options.indices.contains(index) else { return }
+        var preferences = current
+        preferences.gifSampleRate = RecordingGeometry.normalizedGIFSampleRate(options[index])
+        RecordingOutputPreferencesStore.save(preferences)
     }
 
     @objc func launchAtLoginToggled() {

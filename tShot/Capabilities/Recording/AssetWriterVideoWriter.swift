@@ -45,10 +45,11 @@ final class AssetWriterVideoWriter: VideoFrameWriting {
 // MARK: - 共用小工具
 
 extension VideoFormat {
-    /// 录屏写入容器类型（当前仅 MP4；以后加 MOV / WebM 时在这里映射）
-    var avFileType: AVFileType {
+    /// AVAssetWriter 可写的容器类型；GIF 不走 AVFoundation（由 GIFVideoWriter 写），返回 nil
+    var avFileType: AVFileType? {
         switch self {
         case .mp4: return .mp4
+        case .gif: return nil
         }
     }
 }
@@ -130,8 +131,13 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         self.frameRate = RecordingGeometry.normalizedFrameRate(frameRate)
         try AssetWriterSupport.prepareOutputURL(url)
 
+        guard let fileType = format.avFileType else {
+            throw RecordingError.writerFailed(
+                L10n.t("AVAssetWriter 不支持 \(format.displayName) 格式", "AVAssetWriter does not support \(format.displayName)")
+            )
+        }
         do {
-            let writer = try AVAssetWriter(outputURL: url, fileType: format.avFileType)
+            let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
             let videoInput = AVAssetWriterInput(
                 mediaType: .video,
                 outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize)
@@ -288,8 +294,13 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         self.frameRate = RecordingGeometry.normalizedFrameRate(frameRate)
         try AssetWriterSupport.prepareOutputURL(url)
 
+        guard let fileType = format.avFileType else {
+            throw RecordingError.writerFailed(
+                L10n.t("AVAssetWriter 不支持 \(format.displayName) 格式", "AVAssetWriter does not support \(format.displayName)")
+            )
+        }
         do {
-            let writer = try AVAssetWriter(outputURL: url, fileType: format.avFileType)
+            let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
             let videoInput = AVAssetWriterInput(
                 mediaType: .video,
                 outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize)

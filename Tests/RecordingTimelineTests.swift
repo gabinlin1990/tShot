@@ -223,7 +223,7 @@ func runRecordingTimelineTests() -> Int {
 
     let stream = PauseMockStream()
     let writer = PauseMockWriter()
-    let recorder = ScreenRecorder(stream: stream, makeWriter: { writer })
+    let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer })
     // 合并麦克风/系统声音混音后：要写音频轨得开系统声音（单路直通），否则 mixer 为空、音频按设计丢弃
     var audioOptions = RecordingOptions.default
     audioOptions.capturesSystemAudio = true
@@ -276,7 +276,7 @@ func runRecordingTimelineTests() -> Int {
     // 暂停后再 cancel：一样收尾干净（不写文件）
     let cancelStream = PauseMockStream()
     let cancelWriter = PauseMockWriter()
-    let cancelRecorder = ScreenRecorder(stream: cancelStream, makeWriter: { cancelWriter })
+    let cancelRecorder = ScreenRecorder(stream: cancelStream, makeWriter: { _ in cancelWriter })
     _ = rtlRun { try await cancelRecorder.start(region: region, outputURL: outputURL) }
     cancelRecorder.pause()
     cancelStream.emit(pts: 3.0)
@@ -286,7 +286,7 @@ func runRecordingTimelineTests() -> Int {
     rtlExpect(!cancelRecorder.isPaused, "cancel 后暂停状态被清掉")
 
     // 没在录制 / 没开始 → pause/resume 不炸也不改状态
-    let idleRecorder = ScreenRecorder(stream: PauseMockStream(), makeWriter: { PauseMockWriter() })
+    let idleRecorder = ScreenRecorder(stream: PauseMockStream(), makeWriter: { _ in PauseMockWriter() })
     idleRecorder.pause()
     rtlExpect(!idleRecorder.isPaused, "没在录制时 pause 无效")
     idleRecorder.resume()
@@ -295,7 +295,7 @@ func runRecordingTimelineTests() -> Int {
     // 全程不暂停：所有帧都写进去，时间戳原样
     let plainStream = PauseMockStream()
     let plainWriter = PauseMockWriter()
-    let plainRecorder = ScreenRecorder(stream: plainStream, makeWriter: { plainWriter })
+    let plainRecorder = ScreenRecorder(stream: plainStream, makeWriter: { _ in plainWriter })
     _ = rtlRun { try await plainRecorder.start(region: region, outputURL: outputURL) }
     for index in 0..<5 { plainStream.emit(pts: Double(index) / 15.0) }
     _ = rtlRun { try await plainRecorder.stop() }

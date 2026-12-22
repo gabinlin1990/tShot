@@ -8,11 +8,11 @@ extension RecordingFlowController {
     /// - 自行选择保存路径：先弹预览小窗（可看可丢弃），点「保存…」再弹 NSSavePanel
     /// - 直接保存到目录：按视频格式直接存到默认保存目录（重名自动 -2/-3）
     /// - 复制到剪贴板：按视频格式写入剪贴板并删掉临时文件
-    func showPreview(_ result: RecordingResult) {
-        let preferences = RecordingOutputPreferencesStore.load()
+    func showPreview(_ result: RecordingResult, preferences: RecordingOutputPreferences? = nil) {
+        let preferences = preferences ?? RecordingOutputPreferencesStore.load()
         switch preferences.saveBehavior {
         case .chooseSaveLocation:
-            presentPreviewWindow(result)
+            presentPreviewWindow(result, preferences: preferences)
         case .saveToDirectory:
             saveDirectly(result, preferences: preferences)
         case .copyToClipboard:
@@ -21,17 +21,18 @@ extension RecordingFlowController {
     }
 
     /// 录后预览：先让你看一眼（临时文件 + 时长 / 尺寸 / 文件大小），再决定「保存…」还是「丢弃」
-    private func presentPreviewWindow(_ result: RecordingResult) {
+    private func presentPreviewWindow(_ result: RecordingResult, preferences: RecordingOutputPreferences) {
         let attributes = try? FileManager.default.attributesOfItem(atPath: result.url.path)
         let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
 
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
-        let controller = RecordingPreviewWindowController(result: result, fileSize: fileSize)
+        let controller = RecordingPreviewWindowController(result: result, fileSize: fileSize,
+                                                          format: preferences.videoFormat)
         controller.onSave = { [weak self] in
             self?.previewController = nil
-            self?.promptSave(result)
+            self?.promptSave(result, preferences: preferences)
         }
         controller.onDiscard = { [weak self] in
             self?.previewController = nil
@@ -84,11 +85,10 @@ extension RecordingFlowController {
     }
 
     /// 录完弹系统保存面板：把临时文件移到用户选的位置；取消就删掉临时文件
-    func promptSave(_ result: RecordingResult) {
+    func promptSave(_ result: RecordingResult, preferences: RecordingOutputPreferences) {
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
-        let preferences = RecordingOutputPreferencesStore.load()
         let panel = NSSavePanel()
         panel.title = L10n.t("保存录屏", "Save Recording")
         panel.prompt = L10n.t("保存", "Save")

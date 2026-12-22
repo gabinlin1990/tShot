@@ -25,6 +25,8 @@ final class RecordingFlowController {
     private var recorder: ScreenRecorder?
     private var pendingRegion: RecordingRegion?
     private var recordingURL: URL?
+    /// 本次录屏开始时固定的输出偏好（格式 / 采样率 / 保存行为 / 目录），录制期间改设置不影响本次
+    private var activeOutputPreferences: RecordingOutputPreferences?
     private var countdownTask: Task<Void, Never>?
     private var isFinishing = false
     /// 正在等麦克风权限结果（.notDetermined 的异步 requestAccess）：期间忽略重复点「开始录制」
@@ -165,6 +167,7 @@ final class RecordingFlowController {
             .appendingPathComponent("tShot-recording-\(UUID().uuidString).\(outputPreferences.videoFormat.fileExtension)")
         let options = RecordingOptionsStore.load()
         recordingURL = url
+        activeOutputPreferences = outputPreferences
 
         resolveMicrophoneOption(from: options) { [weak self] resolved in
             guard let self, let region = self.pendingRegion, self.recorder == nil, !self.isFinishing else { return }
@@ -175,9 +178,10 @@ final class RecordingFlowController {
                 frame.showSteady(around: region.selection)
                 self.framePanel = frame
                 self.controlPanel().showCountdown(seconds: resolved.countdownSeconds)
-                self.beginCountdown(remaining: resolved.countdownSeconds, region: region, url: url, options: resolved)
+                self.beginCountdown(remaining: resolved.countdownSeconds, region: region, url: url,
+                                    options: resolved, preferences: outputPreferences)
             } else {
-                self.beginCapture(region: region, url: url, options: resolved)
+                self.beginCapture(region: region, url: url, options: resolved, preferences: outputPreferences)
             }
         }
     }
@@ -223,7 +227,8 @@ final class RecordingFlowController {
     }
 
     /// 倒计时：每秒减一，减到 0 真正开录；期间点控制条 ✕ 走 cancelAll（清理红框与临时文件）
-    private func beginCountdown(remaining: Int, region: RecordingRegion, url: URL, options: RecordingOptions) {
+    private func beginCountdown(remaining: Int, region: RecordingRegion, url: URL, options: RecordingOptions,
+                                preferences: RecordingOutputPreferences) {
         countdownTask?.cancel()
         guard remaining > 0, !isFinishing else { return }
         countdownTask = Task { @MainActor [weak self] in
@@ -235,17 +240,20 @@ final class RecordingFlowController {
             guard let self, !Task.isCancelled, self.recorder == nil, !self.isFinishing else { return }
             if remaining - 1 > 0 {
                 self.controlPanel().updateCountdown(seconds: remaining - 1)
-                self.beginCountdown(remaining: remaining - 1, region: region, url: url, options: options)
+                self.beginCountdown(remaining: remaining - 1, region: region, url: url,
+                                    options: options, preferences: preferences)
             } else {
                 self.countdownTask = nil
-                self.beginCapture(region: region, url: url, options: options)
+                self.beginCapture(region: region, url: url, options: options, preferences: preferences)
             }
         }
     }
 
     /// 真正开录：ScreenRecorder 开录 + 红框每 5 秒闪一下 + 停止按钮交给状态栏
-    private func beginCapture(region: RecordingRegion, url: URL, options: RecordingOptions) {
+    private func beginCapture(region: RecordingRegion, url: URL, options: RecordingOptions,
+                              preferences: RecordingOutputPreferences) {
         guard recorder == nil, !isFinishing else { return }
+        activeOutputPreferences = preferences
         let screenRecorder = ScreenRecorder.live()
         recorder = screenRecorder
 
@@ -261,15 +269,17 @@ final class RecordingFlowController {
         panel?.close()
         panel = nil
         onRecordingDidStart?(beganAt)
-        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) quality=\(options.quality.rawValue, privacy: .public) countdown=\(options.countdownSeconds) cursor=\(options.showsCursor) systemAudio=\(options.capturesSystemAudio) microphone=\(options.capturesMicrophone)")
+        recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) quality=\(options.quality.rawValue, privacy: .public) countdown=\(options.countdownSeconds) cursor=\(options.showsCursor) systemAudio=\(options.capturesSystemAudio) microphone=\(options.capturesMicrophone) format=\(preferences.videoFormat.rawValue, privacy: .public) output=\(preferences.formatSummary, privacy: .public)")
 
         Task { @MainActor in
             do {
                 try await screenRecorder.start(region: region, outputURL: url, options: options,
-                                                format: RecordingOutputPreferencesStore.load().videoFormat)
+                                                format: preferences.videoFormat,
+                                                gifSampleRate: preferences.gifSampleRate)
             } catch {
                 self.recorder = nil
                 self.recordingURL = nil
+                self.activeOutputPreferences = nil
                 try? FileManager.default.removeItem(at: url)
                 self.panel?.close()
                 self.panel = nil
@@ -286,6 +296,7 @@ final class RecordingFlowController {
     /// 停止录制：ScreenRecorder 收尾写文件 → 录后预览 → 保存面板
     private func stopRecording() {
         guard let screenRecorder = recorder, !isFinishing else { return }
+        let preferences = activeOutputPreferences ?? RecordingOutputPreferencesStore.load()
         isFinishing = true
         panel?.close()
         panel = nil
@@ -300,14 +311,15 @@ final class RecordingFlowController {
                 self.isFinishing = false
                 self.recorder = nil
                 self.recordingURL = nil
+                self.activeOutputPreferences = nil
             }
             do {
                 let result = try await screenRecorder.stop()
-                recordingFlowLogger.info("录屏完成：\(result.frameCount) 帧、\(result.audioFrameCount) 帧音频，\(result.duration, format: .fixed(precision: 2))s")
+                recordingFlowLogger.info("录屏完成：\(preferences.formatSummary) \(result.frameCount) 帧、\(result.audioFrameCount) 帧音频，\(result.duration, format: .fixed(precision: 2))s")
                 if let failure = screenRecorder.microphoneStartFailureDescription {
                     recordingFlowLogger.info("本次录制不带麦克风：\(failure, privacy: .public)")
                 }
-                self.showPreview(result)
+                self.showPreview(result, preferences: preferences)
             } catch {
                 if let url = self.recordingURL {
                     try? FileManager.default.removeItem(at: url)
@@ -344,6 +356,7 @@ final class RecordingFlowController {
         previewController?.close()
         previewController = nil
         pendingRegion = nil
+        activeOutputPreferences = nil
         if let screenRecorder = recorder {
             recorder = nil
             isFinishing = true
@@ -375,7 +388,7 @@ final class RecordingFlowController {
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
-        let outputPreferences = RecordingOutputPreferencesStore.load()
+        let outputPreferences = activeOutputPreferences ?? RecordingOutputPreferencesStore.load()
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = RecordingStopConfirmation.title

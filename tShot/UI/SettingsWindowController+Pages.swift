@@ -22,6 +22,8 @@ extension SettingsWindowController {
         recordingPathLabel = nil
         recordingResetButton = nil
         videoFormatHelpButton = nil
+        gifSampleRateLabel = nil
+        gifSampleRateHelpButton = nil
         launchAtLoginHint = nil
 
         switch page {
@@ -303,17 +305,17 @@ extension SettingsWindowController {
         ]
     }
 
-    // MARK: - 录屏：输出（保存行为 / 目录 / 视频格式）
+    // MARK: - 录屏：输出（保存行为 / 目录 / 视频格式 / GIF 采样率）
 
     private func recordingOutputSections() -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("录屏输出", "Recording Output"), height: 220) { section, width in
+            SettingsSectionSpec(title: L10n.t("录屏输出", "Recording Output"), height: 260) { section, width in
                 let currentPreferences = RecordingOutputPreferencesStore.load()
                 let behaviorLabel = self.makeLabel(L10n.t("默认保存行为", "Save behavior"))
-                behaviorLabel.frame = NSRect(x: 0, y: 160, width: 110, height: 18)
+                behaviorLabel.frame = NSRect(x: 0, y: 200, width: 110, height: 18)
                 section.addSubview(behaviorLabel)
 
-                self.recordingSaveBehaviorPopup.frame = NSRect(x: 118, y: 156, width: 230, height: 26)
+                self.recordingSaveBehaviorPopup.frame = NSRect(x: 118, y: 196, width: 230, height: 26)
                 self.recordingSaveBehaviorPopup.removeAllItems()
                 for behavior in RecordingSaveBehavior.allCases {
                     self.recordingSaveBehaviorPopup.addItem(withTitle: behavior.title)
@@ -326,7 +328,7 @@ extension SettingsWindowController {
                 section.addSubview(self.recordingSaveBehaviorPopup)
 
                 let pathLabel = NSTextField(labelWithString: "")
-                pathLabel.frame = NSRect(x: 0, y: 134, width: width, height: 16)
+                pathLabel.frame = NSRect(x: 0, y: 174, width: width, height: 16)
                 pathLabel.font = NSFont.systemFont(ofSize: 11)
                 pathLabel.textColor = .secondaryLabelColor
                 pathLabel.lineBreakMode = .byTruncatingMiddle
@@ -335,21 +337,21 @@ extension SettingsWindowController {
 
                 let chooseDirectory = self.makeResetButton(title: L10n.t("选择目录…", "Choose Folder…"),
                                                           action: #selector(self.chooseRecordingDirectory))
-                chooseDirectory.frame = NSRect(x: 0, y: 102, width: 130, height: 26)
+                chooseDirectory.frame = NSRect(x: 0, y: 142, width: 130, height: 26)
                 section.addSubview(chooseDirectory)
 
                 let resetDirectory = self.makeResetButton(title: L10n.t("恢复默认目录", "Reset Folder"),
                                                          action: #selector(self.resetRecordingDirectory))
-                resetDirectory.frame = NSRect(x: 138, y: 102, width: 130, height: 26)
+                resetDirectory.frame = NSRect(x: 138, y: 142, width: 130, height: 26)
                 section.addSubview(resetDirectory)
                 self.recordingResetButton = resetDirectory
                 self.refreshRecordingPathLabel()
 
                 let formatLabel = self.makeLabel(L10n.t("视频格式", "Video format"))
-                formatLabel.frame = NSRect(x: 0, y: 58, width: 110, height: 18)
+                formatLabel.frame = NSRect(x: 0, y: 98, width: 110, height: 18)
                 section.addSubview(formatLabel)
 
-                self.videoFormatPopup.frame = NSRect(x: 118, y: 54, width: 120, height: 26)
+                self.videoFormatPopup.frame = NSRect(x: 118, y: 94, width: 120, height: 26)
                 self.videoFormatPopup.removeAllItems()
                 for format in VideoFormat.allCases {
                     self.videoFormatPopup.addItem(withTitle: format.displayName)
@@ -359,14 +361,29 @@ extension SettingsWindowController {
                 section.addSubview(self.videoFormatPopup)
 
                 let helpButton = self.makeHelpButton(currentPreferences.videoFormat.helpText)
-                helpButton.frame = NSRect(x: 246, y: 57, width: 20, height: 20)
+                helpButton.frame = NSRect(x: 246, y: 97, width: 20, height: 20)
                 section.addSubview(helpButton)
                 self.videoFormatHelpButton = helpButton
+
+                let samplingLabel = self.makeLabel(L10n.t("采样率", "Sampling rate"))
+                samplingLabel.frame = NSRect(x: 0, y: 58, width: 110, height: 18)
+                section.addSubview(samplingLabel)
+                self.gifSampleRateLabel = samplingLabel
+
+                self.gifSampleRatePopup.frame = NSRect(x: 118, y: 54, width: 120, height: 26)
+                self.gifSampleRatePopup.target = self
+                self.gifSampleRatePopup.action = #selector(self.gifSampleRateChanged)
+                section.addSubview(self.gifSampleRatePopup)
+
+                let samplingHelp = self.makeHelpButton(currentPreferences.videoFormat.samplingRateHelpText ?? "")
+                samplingHelp.frame = NSRect(x: 246, y: 57, width: 20, height: 20)
+                section.addSubview(samplingHelp)
+                self.gifSampleRateHelpButton = samplingHelp
                 self.refreshVideoFormatControls()
 
                 let hint = self.makeHint(L10n.t(
-                    "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选。",
-                    "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording."
+                    "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选；GIF 不含声音。",
+                    "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording; GIF has no audio."
                 ))
                 hint.frame = NSRect(x: 0, y: 10, width: width, height: 32)
                 section.addSubview(hint)

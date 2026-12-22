@@ -1,6 +1,9 @@
 import CoreGraphics
 import CoreMedia
+import CoreVideo
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 // 录屏能力层单测：几何/文件名（纯函数）+ ScreenRecorder 生命周期（mock 流 + mock 写入器）
 private var recFailures = 0
@@ -73,6 +76,7 @@ private final class MockWriter: VideoFrameWriting {
     var startedPixelSize: RecordingPixelSize?
     var startedFrameRate: Int?
     var startedIncludesAudio: Bool?
+    var startedFormat: VideoFormat?
     var appendCount = 0
     var appendAudioCount = 0
     var finished = false
@@ -85,6 +89,7 @@ private final class MockWriter: VideoFrameWriting {
         startedPixelSize = pixelSize
         startedFrameRate = frameRate
         startedIncludesAudio = includesAudio
+        startedFormat = format
     }
 
     func append(_ sampleBuffer: CMSampleBuffer) {
@@ -111,6 +116,15 @@ private final class MockWriter: VideoFrameWriting {
     func cancel() {
         cancelled = true
     }
+}
+
+private final class RecordingMicMock: MicrophoneCapturing {
+    var onSample: ((CMSampleBuffer) -> Void)?
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+
+    func start() throws { startCount += 1 }
+    func stop() { stopCount += 1 }
 }
 
 /// 把一个 async 操作跑完并拿回结果（单测入口是同步顶层代码，用信号量桥接）
@@ -150,6 +164,56 @@ private func rMockSampleBuffer(ptsSeconds: Double) -> CMSampleBuffer? {
         sampleSizeArray: nil,
         sampleBufferOut: &sampleBuffer
     )
+    return status == noErr ? sampleBuffer : nil
+}
+
+private func rMakePixelBuffer(width: Int, height: Int, gray: UInt8) -> CVPixelBuffer? {
+    var pixelBuffer: CVPixelBuffer?
+    let attributes: [CFString: Any] = [
+        kCVPixelBufferCGImageCompatibilityKey: true,
+        kCVPixelBufferCGBitmapContextCompatibilityKey: true
+    ]
+    let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height,
+                                     kCVPixelFormatType_32BGRA,
+                                     attributes as CFDictionary, &pixelBuffer)
+    guard status == kCVReturnSuccess, let buffer = pixelBuffer else { return nil }
+    CVPixelBufferLockBaseAddress(buffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+    guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+    let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+    let pointer = base.assumingMemoryBound(to: UInt8.self)
+    for y in 0..<height {
+        let row = pointer + y * bytesPerRow
+        for x in 0..<width {
+            let pixel = row + x * 4
+            pixel[0] = gray
+            pixel[1] = gray
+            pixel[2] = gray
+            pixel[3] = 255
+        }
+    }
+    return buffer
+}
+
+/// 带真实图像缓冲的测试帧（GIFVideoWriter 需要 CVPixelBuffer）
+private func rImageSampleBuffer(ptsSeconds: Double, width: Int = 8, height: Int = 8, gray: UInt8 = 128) -> CMSampleBuffer? {
+    guard let pixelBuffer = rMakePixelBuffer(width: width, height: height, gray: gray) else { return nil }
+    var formatDescription: CMVideoFormatDescription?
+    guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault,
+                                                       imageBuffer: pixelBuffer,
+                                                       formatDescriptionOut: &formatDescription) == noErr,
+          let format = formatDescription else { return nil }
+    var timing = CMSampleTimingInfo(
+        duration: CMTime(value: 1, timescale: 60),
+        presentationTimeStamp: CMTime(seconds: ptsSeconds, preferredTimescale: 600),
+        decodeTimeStamp: .invalid
+    )
+    var sampleBuffer: CMSampleBuffer?
+    let status = CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault,
+                                                          imageBuffer: pixelBuffer,
+                                                          formatDescription: format,
+                                                          sampleTiming: &timing,
+                                                          sampleBufferOut: &sampleBuffer)
     return status == noErr ? sampleBuffer : nil
 }
 
@@ -277,7 +341,7 @@ func runRecordingTests() -> Int {
     // 1) 正常录制：start 参数传递 → 来帧 → stop 收尾（先停流，再等队列，再 finish）
     let stream = MockStream()
     let writer = MockWriter()
-    let recorder = ScreenRecorder(stream: stream, makeWriter: { writer })
+    let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer })
     rExpect(!recorder.isRecording, "初始未录制")
 
     let startResult = rRun { try await recorder.start(region: region, outputURL: outputURL) }
@@ -333,7 +397,7 @@ func runRecordingTests() -> Int {
 
     // 未开始就 stop → .notRecording
     let freshStream = MockStream()
-    let freshRecorder = ScreenRecorder(stream: freshStream, makeWriter: { MockWriter() })
+    let freshRecorder = ScreenRecorder(stream: freshStream, makeWriter: { _ in MockWriter() })
     if case .failure(let error) = rRun({ try await freshRecorder.stop() }) {
         rExpectEqual((error as? RecordingError), .notRecording, "没开始就 stop → notRecording")
     } else {
@@ -343,7 +407,7 @@ func runRecordingTests() -> Int {
     // 2) 无效 region → .invalidRegion，不碰流和写入器
     let invalidStream = MockStream()
     let invalidWriter = MockWriter()
-    let invalidRecorder = ScreenRecorder(stream: invalidStream, makeWriter: { invalidWriter })
+    let invalidRecorder = ScreenRecorder(stream: invalidStream, makeWriter: { _ in invalidWriter })
     let badRegion = RecordingRegion(displayID: 1, selection: .zero, screenFrame: screen, scale: 2)
     if case .failure(let error) = rRun({ try await invalidRecorder.start(region: badRegion, outputURL: outputURL) }) {
         rExpectEqual((error as? RecordingError), .invalidRegion, "无效 region → invalidRegion")
@@ -358,7 +422,7 @@ func runRecordingTests() -> Int {
     let wFailWriter = MockWriter()
     wFailWriter.startError = RecordingError.writerFailed("磁盘满了")
     let wFailStream = MockStream()
-    let wFailRecorder = ScreenRecorder(stream: wFailStream, makeWriter: { wFailWriter })
+    let wFailRecorder = ScreenRecorder(stream: wFailStream, makeWriter: { _ in wFailWriter })
     if case .failure(let error) = rRun({ try await wFailRecorder.start(region: region, outputURL: outputURL) }) {
         rExpectEqual((error as? RecordingError), .writerFailed("磁盘满了"), "写入器失败原样抛出")
     } else {
@@ -371,7 +435,7 @@ func runRecordingTests() -> Int {
     let sFailStream = MockStream()
     sFailStream.startError = RecordingError.streamFailed("没权限")
     let sFailWriter = MockWriter()
-    let sFailRecorder = ScreenRecorder(stream: sFailStream, makeWriter: { sFailWriter })
+    let sFailRecorder = ScreenRecorder(stream: sFailStream, makeWriter: { _ in sFailWriter })
     if case .failure(let error) = rRun({ try await sFailRecorder.start(region: region, outputURL: outputURL) }) {
         rExpectEqual((error as? RecordingError), .streamFailed("没权限"), "流失败原样抛出")
     } else {
@@ -383,7 +447,7 @@ func runRecordingTests() -> Int {
     // 5) cancel：停流 + cancel 写入器，之后不能再 stop
     let cStream = MockStream()
     let cWriter = MockWriter()
-    let cRecorder = ScreenRecorder(stream: cStream, makeWriter: { cWriter })
+    let cRecorder = ScreenRecorder(stream: cStream, makeWriter: { _ in cWriter })
     _ = rRun { try await cRecorder.start(region: region, outputURL: outputURL) }
     _ = rRun { await cRecorder.cancel() }
     rExpect(cWriter.cancelled, "cancel 调用了 writer.cancel")
@@ -399,7 +463,7 @@ func runRecordingTests() -> Int {
     // 6) options 帧率归一化后传给写入器
     let optStream = MockStream()
     let optWriter = MockWriter()
-    let optRecorder = ScreenRecorder(stream: optStream, makeWriter: { optWriter })
+    let optRecorder = ScreenRecorder(stream: optStream, makeWriter: { _ in optWriter })
     _ = rRun { try await optRecorder.start(region: region, outputURL: outputURL,
                                             options: RecordingOptions(frameRate: 240, showsCursor: false, capturesSystemAudio: false)) }
     rExpectEqual(optWriter.startedFrameRate, 60, "帧率 240 归一化成 60 传给写入器")
@@ -409,7 +473,7 @@ func runRecordingTests() -> Int {
     // 6.5) 系统声音：options 打开音频 → 写入器收到 includesAudio=true，音频帧经队列写入并计入结果
     let audioStream = MockStream()
     let audioWriter = MockWriter()
-    let audioRecorder = ScreenRecorder(stream: audioStream, makeWriter: { audioWriter })
+    let audioRecorder = ScreenRecorder(stream: audioStream, makeWriter: { _ in audioWriter })
     var audioOptions = RecordingOptions.default
     audioOptions.capturesSystemAudio = true
     _ = rRun { try await audioRecorder.start(region: region, outputURL: outputURL, options: audioOptions) }
@@ -431,15 +495,72 @@ func runRecordingTests() -> Int {
     // 默认（不开声音）时 includesAudio=false
     let silentStream = MockStream()
     let silentWriter = MockWriter()
-    let silentRecorder = ScreenRecorder(stream: silentStream, makeWriter: { silentWriter })
+    let silentRecorder = ScreenRecorder(stream: silentStream, makeWriter: { _ in silentWriter })
     _ = rRun { try await silentRecorder.start(region: region, outputURL: outputURL) }
     rExpectEqual(silentWriter.startedIncludesAudio, false, "默认 includesAudio=false")
+
+    // 6.6) GIF：按格式选写入器、采样率传给写入器、不启动麦克风、流强制关闭音频
+    let gifStream = MockStream()
+    let gifMockWriter = MockWriter()
+    var gifFactoryFormats: [VideoFormat] = []
+    var gifMicCreated = 0
+    let gifRecorder = ScreenRecorder(stream: gifStream,
+                                     makeWriter: { format in
+                                         gifFactoryFormats.append(format)
+                                         return gifMockWriter
+                                     },
+                                     makeMicrophone: {
+                                         gifMicCreated += 1
+                                         return RecordingMicMock()
+                                     })
+    var gifOptions = RecordingOptions(frameRate: 60, showsCursor: true)
+    gifOptions.capturesSystemAudio = true
+    gifOptions.capturesMicrophone = true
+    let gifStart = rRun {
+        try await gifRecorder.start(region: region, outputURL: outputURL, options: gifOptions,
+                                    format: .gif, gifSampleRate: 24)
+    }
+    if case .failure(let error) = gifStart { rExpect(false, "GIF start 不应失败：\(error)") }
+    rExpectEqual(gifFactoryFormats, [.gif], "写入器工厂收到 GIF 格式")
+    rExpectEqual(gifMockWriter.startedFormat, .gif, "写入器收到 GIF 格式")
+    rExpectEqual(gifMockWriter.startedFrameRate, 24, "GIF 采样率 24 传给写入器")
+    rExpectEqual(gifMockWriter.startedIncludesAudio, false, "GIF 不写音轨")
+    rExpectEqual(gifStream.lastOptions?.capturesSystemAudio, false, "GIF 强制关闭系统声音采集")
+    rExpectEqual(gifStream.lastOptions?.capturesMicrophone, false, "GIF 强制关闭麦克风选项")
+    rExpectEqual(gifStream.lastOptions?.frameRate, 60, "其它采集选项原样传给流")
+    rExpectEqual(gifMicCreated, 0, "GIF 不创建麦克风采集")
+    if let gifFrame = rMockSampleBuffer(ptsSeconds: 0) { gifStream.emit(gifFrame) }
+    if let gifAudio = rMockSampleBuffer(ptsSeconds: 0.0) { gifStream.emitAudio(gifAudio) }
+    let gifStop = rRun { try await gifRecorder.stop() }
+    switch gifStop {
+    case .success(let result):
+        rExpectEqual(result.frameCount, 1, "GIF 视频帧照常写入")
+        rExpectEqual(result.audioFrameCount, 0, "GIF 结果没有音频帧")
+    case .failure(let error):
+        rExpect(false, "GIF stop 不应失败：\(error)")
+    }
+    rExpectEqual(gifMockWriter.appendAudioCount, 0, "GIF 不向写入器送音频帧")
+
+    // GIF 采样率越界归一化；默认采样率 15
+    let gifClampStream = MockStream()
+    let gifClampWriter = MockWriter()
+    let gifClampRecorder = ScreenRecorder(stream: gifClampStream, makeWriter: { _ in gifClampWriter })
+    _ = rRun { try await gifClampRecorder.start(region: region, outputURL: outputURL,
+                                                 format: .gif, gifSampleRate: 999) }
+    rExpectEqual(gifClampWriter.startedFrameRate, 30, "GIF 采样率 999 归一化成 30 传给写入器")
+    _ = rRun { try await gifClampRecorder.stop() }
+    let gifDefaultStream = MockStream()
+    let gifDefaultWriter = MockWriter()
+    let gifDefaultRecorder = ScreenRecorder(stream: gifDefaultStream, makeWriter: { _ in gifDefaultWriter })
+    _ = rRun { try await gifDefaultRecorder.start(region: region, outputURL: outputURL, format: .gif) }
+    rExpectEqual(gifDefaultWriter.startedFrameRate, 15, "GIF 默认采样率 15 传给写入器")
+    _ = rRun { try await gifDefaultRecorder.stop() }
 
     // 7) finish 失败（例如空录制）向上抛
     let eStream = MockStream()
     let eWriter = MockWriter()
     eWriter.finishError = RecordingError.emptyRecording
-    let eRecorder = ScreenRecorder(stream: eStream, makeWriter: { eWriter })
+    let eRecorder = ScreenRecorder(stream: eStream, makeWriter: { _ in eWriter })
     _ = rRun { try await eRecorder.start(region: region, outputURL: outputURL) }
     if case .failure(let error) = rRun({ try await eRecorder.stop() }) {
         rExpectEqual((error as? RecordingError), .emptyRecording, "finish 的 emptyRecording 向上抛")
@@ -447,6 +568,103 @@ func runRecordingTests() -> Int {
         rExpect(false, "finish 失败应该抛错")
     }
     rExpect(!eRecorder.isRecording, "finish 失败后 isRecording 也为 false")
+
+    // MARK: GIF 写入器（ImageIO 真实编码：抽帧 / 延迟量化 / 循环 / 无音频）
+    let gifRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tShot-gif-writer-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: gifRoot) }
+    do {
+        try FileManager.default.createDirectory(at: gifRoot, withIntermediateDirectories: true)
+
+        // 60 fps 源帧 0...0.9 秒，按 10 fps 采样 → 应有 10 帧、总时长 1.0 秒
+        let gifURL = gifRoot.appendingPathComponent("sample.gif")
+        let gifWriter = GIFVideoWriter()
+        try gifWriter.start(writingTo: gifURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                            frameRate: 10, includesAudio: true, format: .gif)
+        rExpect(gifWriter.isReadyForMoreMediaData, "GIF 写入器 start 后可接帧")
+        for index in 0..<55 {
+            let gray = UInt8((index * 4) % 256)
+            if let buffer = rImageSampleBuffer(ptsSeconds: Double(index) / 60.0, gray: gray) {
+                gifWriter.append(buffer)
+            } else {
+                rExpect(false, "构造 GIF 测试帧失败（\(index)）")
+                break
+            }
+        }
+        if let audioBuffer = rMockSampleBuffer(ptsSeconds: 0.0) {
+            gifWriter.appendAudio(audioBuffer)
+        }
+        rExpectEqual(gifWriter.audioFrameCount, 0, "GIF 忽略音频帧")
+
+        let gifFinish = rRun { try await gifWriter.finish() }
+        switch gifFinish {
+        case .success(let result):
+            rExpectEqual(result.frameCount, 10, "60 fps 源按 10 fps 采样出 10 帧")
+            rExpectEqual(result.audioFrameCount, 0, "GIF 结果没有音频帧")
+            rExpectEqual(result.pixelSize, RecordingPixelSize(width: 8, height: 8), "GIF 结果尺寸")
+            rExpectEqual(result.url, gifURL, "GIF 结果路径")
+            rExpectClose(result.duration, 1.0, "GIF 总时长 1.0 秒（10 帧 × 0.1s）", tolerance: 0.0001)
+        case .failure(let error):
+            rExpect(false, "GIF finish 不应失败：\(error)")
+        }
+        rExpect(!gifWriter.isReadyForMoreMediaData, "GIF finish 后不可再接帧")
+
+        let gifData = try Data(contentsOf: gifURL)
+        rExpect(Array(gifData.prefix(3)) == Array("GIF".utf8), "写出的是 GIF 文件（GIF 魔数）")
+        if let source = CGImageSourceCreateWithURL(gifURL as CFURL, nil) {
+            rExpectEqual(CGImageSourceGetCount(source), 10, "GIF 容器里也是 10 帧")
+            let container = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
+            let containerGIF = container?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            rExpectEqual(containerGIF?[kCGImagePropertyGIFLoopCount] as? Int, 0, "GIF 循环次数 0（无限循环）")
+            var delaySum = 0.0
+            var delays: [Double] = []
+            for index in 0..<10 {
+                let frameProps = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+                let gifProps = frameProps?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+                let delay = (gifProps?[kCGImagePropertyGIFUnclampedDelayTime] as? Double)
+                    ?? (gifProps?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0
+                delays.append(delay)
+                delaySum += delay
+            }
+            rExpect(delays.allSatisfy { abs($0 - 0.1) < 0.001 }, "10 fps 每帧延迟 0.1 秒（实际 \(delays)）")
+            rExpectClose(delaySum, 1.0, "GIF 各帧延迟累计 1.0 秒", tolerance: 0.001)
+        } else {
+            rExpect(false, "GIF 文件应能被 ImageIO 读取")
+        }
+
+        // 帧率非法格式 / 空录制 / cancel
+        let badWriter = GIFVideoWriter()
+        do {
+            try badWriter.start(writingTo: gifRoot.appendingPathComponent("bad.gif"),
+                                pixelSize: RecordingPixelSize(width: 8, height: 8),
+                                frameRate: 15, includesAudio: false, format: .mp4)
+            rExpect(false, "GIF 写入器应拒绝 MP4 格式")
+        } catch {
+            rExpect(error is RecordingError, "拒绝非 GIF 格式抛 RecordingError")
+        }
+
+        let emptyURL = gifRoot.appendingPathComponent("empty.gif")
+        let emptyWriter = GIFVideoWriter()
+        try emptyWriter.start(writingTo: emptyURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                              frameRate: 15, includesAudio: false, format: .gif)
+        if case .failure(let error) = rRun({ try await emptyWriter.finish() }) {
+            rExpectEqual(error as? RecordingError, .emptyRecording, "GIF 无帧收尾 → emptyRecording")
+        } else {
+            rExpect(false, "GIF 无帧收尾应失败")
+        }
+        rExpect(!FileManager.default.fileExists(atPath: emptyURL.path), "空 GIF 不留半成品")
+
+        let cancelledURL = gifRoot.appendingPathComponent("cancelled.gif")
+        let cancelledWriter = GIFVideoWriter()
+        try cancelledWriter.start(writingTo: cancelledURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                                  frameRate: 15, includesAudio: false, format: .gif)
+        if let buffer = rImageSampleBuffer(ptsSeconds: 0) { cancelledWriter.append(buffer) }
+        cancelledWriter.cancel()
+        rExpect(!FileManager.default.fileExists(atPath: cancelledURL.path), "GIF cancel 删除半成品")
+        rExpectEqual(cancelledWriter.frameCount, 0, "GIF cancel 重置帧数")
+    } catch {
+        rExpect(false, "GIF 写入器测试不应抛错：\(error)")
+    }
 
     if recFailures == 0 {
         print("✅ Recording \(recChecks) 项断言全部通过")
