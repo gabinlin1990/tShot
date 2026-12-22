@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复：拒绝屏幕录制权限后，每次按热键都重复弹系统授权弹窗
+- 根因：`CaptureFlowController` / `RecordingFlowController` 每次入口都无条件调 `CGRequestScreenCaptureAccess()`；macOS 15+ 下用户点过「拒绝」后再调它还会重新弹系统弹窗，于是拒绝后每按一次截图 / 录屏热键就弹一次
+- 新增 `ScreenPermissionPromptPolicy`（Domain，纯逻辑）：`tShot.screenPermission.requested.v1` 记「已经请求过系统授权」，同一状态下只允许弹一次系统弹窗；授权成功后清标记（权限被关掉还能再弹一次）
+- `ScreenPermission` 增加 `shouldRequest` / `noteGranted()`；截图、录屏两条入口改为「没请求过才调 `request()`，之后只弹自家提示」
+- `LaunchGuideDiagnosticsTests` +6 项（首次允许弹 / 已授权不弹 / 拒绝后不再弹 / 授权清标记 / 清标记后可再弹 / 键名带版本后缀）
+
 ### 优化：放大镜取色时提示「按 C 复制」
 
 - 放大镜信息行（坐标 + hex）后面追加一条浅色提示「按 C 复制」（英文 `Press C to copy`，键位跟随「复制光标处颜色」的当前绑定）；录制选区时该快捷键被屏蔽，不显示提示

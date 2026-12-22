@@ -195,6 +195,32 @@ func runLaunchGuideDiagnosticsTests() -> Int {
 
     defaults.removePersistentDomain(forName: suiteName)
 
+    // ============================================================
+    // MARK: - 4) 屏幕录制权限提示策略（ScreenPermissionPromptPolicy）
+    // ============================================================
+
+    let permSuite = "tShot.tests.screenPermissionPrompt"
+    let permDefaults = UserDefaults(suiteName: permSuite)!
+    permDefaults.removePersistentDomain(forName: permSuite)
+
+    lgdExpect(ScreenPermissionPromptPolicy.shouldRequestSystemPrompt(granted: false, defaults: permDefaults),
+              "没请求过、未授权 → 第一次允许弹系统授权弹窗")
+    lgdExpect(!ScreenPermissionPromptPolicy.shouldRequestSystemPrompt(granted: true, defaults: permDefaults),
+              "已授权 → 不弹系统授权弹窗")
+    ScreenPermissionPromptPolicy.markRequested(defaults: permDefaults)
+    lgdExpect(!ScreenPermissionPromptPolicy.shouldRequestSystemPrompt(granted: false, defaults: permDefaults),
+              "已请求过且仍未授权（用户拒绝）→ 不再弹系统授权弹窗")
+    lgdExpect(ScreenPermissionPromptPolicy.shouldRequestSystemPrompt(granted: true, defaults: permDefaults)
+                == false && permDefaults.object(forKey: ScreenPermissionPromptPolicy.requestedKey) == nil,
+              "授权成功 → 清掉「已请求」标记（以后权限被关掉还能再弹一次）")
+    ScreenPermissionPromptPolicy.markRequested(defaults: permDefaults)
+    ScreenPermissionPromptPolicy.clearRequested(defaults: permDefaults)
+    lgdExpect(ScreenPermissionPromptPolicy.shouldRequestSystemPrompt(granted: false, defaults: permDefaults),
+              "清掉标记后、未授权 → 又能弹一次系统弹窗")
+    lgdExpect(ScreenPermissionPromptPolicy.requestedKey.contains(".v1"), "标记键带版本后缀")
+
+    permDefaults.removePersistentDomain(forName: permSuite)
+
     if lgdFailures == 0 {
         print("✅ 首次引导 / 开机自启 / 诊断信息 \(lgdChecks) 项断言全部通过")
     } else {

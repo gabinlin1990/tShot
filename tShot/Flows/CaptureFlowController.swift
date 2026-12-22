@@ -58,10 +58,14 @@ final class CaptureFlowController {
             if !NSApp.isActive {
                 NSApp.activate(ignoringOtherApps: true)
             }
-            ScreenPermission.request()
+            // 系统授权弹窗只弹一次：用户拒绝过就不再调 request（否则 macOS 15+ 每次按热键都重弹），只给自家提示
+            if ScreenPermission.shouldRequest {
+                ScreenPermission.request()
+            }
             showPermissionAlert()
             return
         }
+        ScreenPermission.noteGranted()
 
         isPreparing = true
         Task { @MainActor in

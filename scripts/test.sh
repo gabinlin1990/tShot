@@ -100,6 +100,7 @@ swiftc -O \
   tShot/Domain/HotKeyConflict.swift \
   tShot/Domain/LaunchAtLoginStore.swift \
   tShot/Domain/FirstLaunchGuide.swift \
+  tShot/Domain/ScreenPermissionPromptPolicy.swift \
   tShot/Domain/DiagnosticsReport.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \
