@@ -25,6 +25,7 @@
 - 无障碍（VoiceOver）：自绘工具栏（5 工具 / 贴图 / OCR / 长截图 / 撤销重做 / 保存 / 确认 / 色点 / 字体 / 类型 / 滑块 / 色盘）、长截图预览面板、录制控制条、贴图窗口全部接入 NSAccessibility；新增 `AccessibilityItems` / `RecordingControlLayout` 纯逻辑与 185 项断言（总计 37 组 2242 项）
 
 ### 工程 / 开源基础
+- Bundle ID 改为 `io.github.gabinlin1990.tshot`（测试 target：`io.github.gabinlin1990.tshotTests`）；自用版切换后配置 / 暂存 / 屏幕录制授权会重置一次
 - 新增 **Apache-2.0** 许可证（LICENSE）
 - 源码按职责分目录：`tShot/App`、`tShot/Domain`、`tShot/UI`、`tShot/Flows`、`tShot/Capabilities`；拆分 5 个超长文件（SettingsWindowController / AppDelegate / RecordingAudioMixer / SelectionView+Interaction / RecordingFlowController）
 - 测试接入 Xcode：新增 `tShotTests` XCTest target 与共享 scheme（⌘U / `xcodebuild test`），与 `scripts/test.sh` 共用同一份断言代码（36 组 2047 项）

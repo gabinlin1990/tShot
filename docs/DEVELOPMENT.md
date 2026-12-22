@@ -47,7 +47,8 @@
 - [x] `InfoPlist.strings` 中英本地化（`zh-Hans.lproj` / `en.lproj`：显示名、麦克风用途）
 - [x] 开启 App Sandbox + entitlements（`tShot.entitlements`：app-sandbox / files.user-selected.read-write / files.bookmarks.app-scope / device.audio-input）；自动保存目录改 security-scoped bookmark、沙盒默认目录改容器 Documents、bookmark 过期自刷新（见 [SANDBOX.md](SANDBOX.md) 手动验证清单）
 - [x] 通用二进制：Release 默认 `ARCHS = arm64 x86_64`（`ONLY_ACTIVE_ARCH = NO`），已实测编出 x86_64+arm64 双架构（App 体积约 3.8 MB）；代码无任何架构相关 API/指令
-- [ ] 正式 Bundle ID（当前 `com.github.gabinlin1990.tshot.tShot`，改 ID 会换 UserDefaults 域需迁移）、`DEVELOPMENT_TEAM`、Hardened Runtime
+- [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（测试 target 为 `io.github.gabinlin1990.tshotTests`）；改 ID 会切一次配置域/授权
+- [ ] `DEVELOPMENT_TEAM`、Hardened Runtime
 - [ ] App Store Connect 物料：截图 / 预览 / 中英描述 / 关键词、隐私政策链接、Review Notes（屏幕录制权限流程 + 不联网）
 - [ ] 无障碍后续（非阻塞）：选区八向拉伸手柄、标注的选中/移动操作、`setAccessibilityValue` 反向写入
 - [x] VoiceOver 无障碍支持（工具栏 / 长截图预览面板 / 录制控制条 / 贴图窗口：容器 group + 现算的虚拟 NSAccessibilityElement，滑块/色盘用 increment/decrement，纯逻辑在 `Domain/AccessibilityItems.swift`）
