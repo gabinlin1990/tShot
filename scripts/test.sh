@@ -1,6 +1,10 @@
 #!/bin/bash
 # 单测：把纯逻辑源码 + 测试文件编成一个命令行程序跑断言。
 # 不需要启动 App，也不需要屏幕录制权限。用法: bash scripts/test.sh
+# 同一批断言也能在 Xcode 里跑（⌘U）或命令行跑：
+#   DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+#   xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
+# （Xcode 侧由 tShotTests target 里的 tShotHarnessTests 包一层 XCTest，断言代码共用 Tests/*.swift）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -9,41 +13,48 @@ OUT_DIR=".build-tests"
 mkdir -p "$OUT_DIR"
 
 echo "==> 类型检查 App 全部源码（防止“单测全绿但 App 编不过”）"
+# 源码按职责分在 App / Domain / UI / Flows / Capabilities 五个子目录下（Xcode 用同步文件夹引用，自动包含）。
 # 与 Xcode 工程对齐的三个设置：SWIFT_VERSION=5.0、默认隔离 nonisolated、MemberImportVisibility（缺 import 会像 Xcode 一样报错）
-swiftc -typecheck -swift-version 5 -default-isolation nonisolated -enable-upcoming-feature MemberImportVisibility -target "$(uname -m)-apple-macos14.0" tShot/*.swift tShot/Capabilities/*/*.swift
+swiftc -typecheck -swift-version 5 -default-isolation nonisolated -enable-upcoming-feature MemberImportVisibility -target "$(uname -m)-apple-macos14.0" \
+  tShot/App/*.swift \
+  tShot/Domain/*.swift \
+  tShot/UI/*.swift \
+  tShot/Flows/*.swift \
+  tShot/Capabilities/*/*.swift
 
 echo "==> 编译测试 (swiftc)"
+# 编译列表 = tShot/Domain/*.swift（可单测层，全部纯逻辑/可离屏跑）+ 能力层里的纯逻辑文件 + Tests/*.swift
 swiftc -O \
-  tShot/SelectionGeometry.swift \
-  tShot/SelectionToolbarLayout.swift \
-  tShot/CaptureGeometry.swift \
-  tShot/CrossScreenCompose.swift \
-  tShot/PinOpacity.swift \
-  tShot/PinSummary.swift \
-  tShot/NSScreen+Display.swift \
-  tShot/ScreenCapturer.swift \
-  tShot/Annotation.swift \
-  tShot/AnnotationDocument.swift \
-  tShot/ToolStyleStore.swift \
-  tShot/L10n.swift \
-  tShot/SelectionToolbarTooltip.swift \
-  tShot/SelectionToolbarPainter.swift \
-  tShot/ScreenshotOutput.swift \
-  tShot/ShelfStore.swift \
-  tShot/AnnotationGeometry.swift \
-  tShot/AnnotationPainter.swift \
-  tShot/AnnotationRenderer.swift \
-  tShot/AnnotationSession.swift \
-  tShot/SelectionInteraction.swift \
-  tShot/SelectionSnap.swift \
-  tShot/ColorMagnifier.swift \
-  tShot/SelectionCursor.swift \
-  tShot/SelectionOverlayLayout.swift \
-  tShot/HistoryStack.swift \
-  tShot/HotKeyConfig.swift \
-  tShot/StatusBarVisibility.swift \
-  tShot/StatusBarIcon.swift \
-  tShot/TextBoxRenderer.swift \
+  tShot/Domain/SelectionGeometry.swift \
+  tShot/Domain/SelectionToolbarLayout.swift \
+  tShot/Domain/CaptureGeometry.swift \
+  tShot/Domain/CrossScreenCompose.swift \
+  tShot/Domain/PinOpacity.swift \
+  tShot/Domain/PinSummary.swift \
+  tShot/Domain/NSScreen+Display.swift \
+  tShot/Domain/ScreenCapturer.swift \
+  tShot/Domain/Annotation.swift \
+  tShot/Domain/AnnotationDocument.swift \
+  tShot/Domain/ToolStyleStore.swift \
+  tShot/Domain/L10n.swift \
+  tShot/Domain/SelectionToolbarTooltip.swift \
+  tShot/Domain/SelectionToolbarPainter.swift \
+  tShot/Domain/ScreenshotOutput.swift \
+  tShot/Domain/ShelfStore.swift \
+  tShot/Domain/AnnotationGeometry.swift \
+  tShot/Domain/AnnotationPainter.swift \
+  tShot/Domain/AnnotationRenderer.swift \
+  tShot/Domain/AnnotationSession.swift \
+  tShot/Domain/SelectionInteraction.swift \
+  tShot/Domain/SelectionSnap.swift \
+  tShot/Domain/ColorMagnifier.swift \
+  tShot/Domain/SelectionCursor.swift \
+  tShot/Domain/SelectionOverlayLayout.swift \
+  tShot/Domain/HistoryStack.swift \
+  tShot/Domain/HotKeyConfig.swift \
+  tShot/Domain/StatusBarVisibility.swift \
+  tShot/Domain/StatusBarIcon.swift \
+  tShot/Domain/TextBoxRenderer.swift \
   tShot/Capabilities/OCR/OCRModels.swift \
   tShot/Capabilities/OCR/OCRGeometry.swift \
   tShot/Capabilities/OCR/OCRRecognizing.swift \
@@ -51,13 +62,15 @@ swiftc -O \
   tShot/Capabilities/OCR/OCRService.swift \
   tShot/Capabilities/OCR/OCRCrop.swift \
   tShot/Capabilities/OCR/OCROptionsStore.swift \
-  tShot/RecordingOptionsStore.swift \
+  tShot/Domain/RecordingOptionsStore.swift \
   tShot/Capabilities/Recording/RecordingModels.swift \
   tShot/Capabilities/Recording/RecordingGeometry.swift \
   tShot/Capabilities/Recording/VideoFrameWriting.swift \
   tShot/Capabilities/Recording/ScreenStreaming.swift \
   tShot/Capabilities/Recording/MicrophonePolicy.swift \
   tShot/Capabilities/Recording/MicrophoneCapture.swift \
+  tShot/Capabilities/Recording/RecordingAudioChunk.swift \
+  tShot/Capabilities/Recording/RecordingAudioPCM.swift \
   tShot/Capabilities/Recording/RecordingAudioMixer.swift \
   tShot/Capabilities/Recording/ScreenRecorder.swift \
   tShot/Capabilities/LongCapture/LongCaptureModels.swift \
@@ -68,15 +81,15 @@ swiftc -O \
   tShot/Capabilities/LongCapture/FixedBand.swift \
   tShot/Capabilities/LongCapture/CapturePacing.swift \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
-  tShot/LongCapturePreviewLayout.swift \
-  tShot/OutputPreferencesStore.swift \
-  tShot/OutputNotice.swift \
-  tShot/ThumbnailNotificationLayout.swift \
-  tShot/PanelStyle.swift \
-  tShot/HotKeyConflict.swift \
-  tShot/LaunchAtLoginStore.swift \
-  tShot/FirstLaunchGuide.swift \
-  tShot/DiagnosticsReport.swift \
+  tShot/Domain/LongCapturePreviewLayout.swift \
+  tShot/Domain/OutputPreferencesStore.swift \
+  tShot/Domain/OutputNotice.swift \
+  tShot/Domain/ThumbnailNotificationLayout.swift \
+  tShot/Domain/PanelStyle.swift \
+  tShot/Domain/HotKeyConflict.swift \
+  tShot/Domain/LaunchAtLoginStore.swift \
+  tShot/Domain/FirstLaunchGuide.swift \
+  tShot/Domain/DiagnosticsReport.swift \
   Tests/GeometryTests.swift \
   Tests/AnnotationSessionTests.swift \
   Tests/HistoryTests.swift \

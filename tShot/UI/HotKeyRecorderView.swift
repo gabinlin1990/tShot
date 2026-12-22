@@ -1,0 +1,127 @@
+import Cocoa
+
+/// 快捷键录制框：点击后进入录制状态，按下新组合键即生效；Esc 取消。
+/// 录制期间用本地事件监听取键（连 ⌘ 组合也能接管，不会触发菜单快捷键）。
+/// 与别的槽位冲突时：红边 + 红字提示，**拒绝保存**并继续录制（原值不变，可按 Esc 退出）。
+final class HotKeyRecorderView: NSView {
+    var config: HotKeyConfig {
+        didSet { needsDisplay = true }
+    }
+
+    /// 开始/结束录制（外部据此临时停用/恢复全局热键）
+    var onRecordingStateChange: ((Bool) -> Void)?
+    /// 录到合规的新快捷键
+    var onRecorded: ((HotKeyConfig) -> Void)?
+    /// 录制到新组合后的校验：返回错误文案 = 拒绝保存（冲突），nil = 接受
+    var onValidate: ((HotKeyConfig) -> String?)?
+
+    private(set) var isRecording = false
+    /// 冲突提示文案（非 nil 时框显示红边 + 红字）
+    private(set) var rejectionText: String?
+    private var eventMonitor: Any?
+
+    init(config: HotKeyConfig) {
+        self.config = config
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+        let isRejected = rejectionText != nil
+        if isRejected {
+            NSColor.systemRed.withAlphaComponent(0.16).setFill()
+        } else if isRecording {
+            NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
+        } else {
+            NSColor.controlBackgroundColor.setFill()
+        }
+        box.fill()
+        if isRejected {
+            NSColor.systemRed.setStroke()
+        } else {
+            (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
+        }
+        box.lineWidth = (isRejected || isRecording) ? 2 : 1
+        box.stroke()
+
+        let text: String
+        if let rejectionText {
+            text = rejectionText
+        } else if isRecording {
+            text = L10n.t("按下新快捷键…", "Press new shortcut…")
+        } else {
+            text = config.displayString
+        }
+        let color: NSColor = isRejected ? .systemRed : (isRecording ? .controlAccentColor : .labelColor)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: isRejected ? 11 : 13, weight: .medium),
+            .foregroundColor: color
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let size = attributed.size()
+        attributed.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        beginRecording()
+    }
+
+    /// 外部取消录制（窗口关闭/失焦时）
+    func cancelRecording() {
+        endRecording()
+    }
+
+    private func beginRecording() {
+        guard !isRecording else { return }
+        isRecording = true
+        rejectionText = nil
+        onRecordingStateChange?(true)
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isRecording else { return event }
+            self.handleRecording(event)
+            return nil   // 吞掉这次按键，避免触发其他快捷键
+        }
+        needsDisplay = true
+    }
+
+    private func handleRecording(_ event: NSEvent) {
+        if event.keyCode == 53 {          // Esc：取消录制
+            endRecording()
+            return
+        }
+        if let candidate = HotKeyConfig.from(event: event) {
+            // 与别的槽位冲突：拒绝保存、红边提示，继续留在录制状态等用户换一个（原值不变）
+            if let message = onValidate?(candidate) {
+                rejectionText = message
+                NSSound.beep()
+                needsDisplay = true
+                return
+            }
+            rejectionText = nil
+            config = candidate
+            endRecording()
+            onRecorded?(candidate)
+        } else {
+            NSSound.beep()                // 没带 ⌘/⌥/⌃ 或不支持的键：提示重按
+        }
+    }
+
+    private func endRecording() {
+        guard isRecording else { return }
+        isRecording = false
+        rejectionText = nil
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+        onRecordingStateChange?(false)
+        needsDisplay = true
+    }
+}
