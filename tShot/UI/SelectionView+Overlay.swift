@@ -195,7 +195,7 @@ extension SelectionView {
         )
     }
 
-    /// 当前光标位置：优先用追踪到的，没有就现问窗口（`c` 键在第一次鼠标移动之前也能用）
+    /// 当前光标位置：优先用追踪到的，没有就现问窗口（`C` 键在第一次鼠标移动之前也能用）
     func currentCursorPoint() -> CGPoint? {
         if let cursorPoint { return cursorPoint }
         guard let window else { return nil }
@@ -203,11 +203,12 @@ extension SelectionView {
         return bounds.contains(point) ? point : nil
     }
 
-    /// 按 `c`：把光标下那个像素的颜色 hex 复制到剪贴板，并让放大镜闪一下
-    func copyColorHexUnderCursor() {
+    /// 按 `C`：把光标下那个像素的颜色 hex 复制到剪贴板，并让放大镜闪一下。
+    /// 返回 false 表示光标下没有可取的颜色（由调用方给轻提示 / beep）。
+    @discardableResult
+    func copyColorHexUnderCursor() -> Bool {
         guard let cursor = currentCursorPoint(), let picked = colorSample(atViewPoint: cursor) else {
-            NSSound.beep()
-            return
+            return false
         }
         let hex = picked.sample.hex
         let pasteboard = NSPasteboard.general
@@ -220,6 +221,8 @@ extension SelectionView {
             self?.magnifierCopiedUntil = nil
             self?.needsDisplay = true
         }
+        announceAccessibility(AccessibilityLabels.colorCopied(hex))
+        return true
     }
 
     // MARK: - 绘制（全部画在遮罩这一层上：光标跟随元素不能让工具栏 hover / tooltip 失效）
@@ -277,9 +280,15 @@ extension SelectionView {
     func drawSizeBadge() {
         let scale = window?.backingScaleFactor ?? 2
         let sizeText = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
-        let text = isRecordingPicker
-            ? L10n.t("\(sizeText)  ·  回车开始录制 · ESC 取消", "\(sizeText)  ·  Return to record · Esc to cancel")
-            : sizeText
+        let text: String
+        if isRecordingPicker {
+            let confirm = SelectionShortcuts.displayString(for: .confirm)
+            let cancel = SelectionShortcuts.displayString(for: .cancel)
+            text = L10n.t("\(sizeText)  ·  \(confirm) 开始录制 · \(cancel) 取消",
+                          "\(sizeText)  ·  \(confirm) to record · \(cancel) to cancel")
+        } else {
+            text = sizeText
+        }
         let attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
             .foregroundColor: NSColor.white

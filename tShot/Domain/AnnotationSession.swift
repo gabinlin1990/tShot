@@ -1,7 +1,7 @@
 import Foundation
 
 /// 标注工具
-enum AnnotationTool: Equatable {
+enum AnnotationTool: Hashable {
     case rectangle      // 方框
     case arrow          // 箭头
     case brush          // 画笔

@@ -11,6 +11,12 @@ extension SelectionView {
         if !windowCandidatesLoaded { refreshWindowCandidates() }
         toolTip = nil                             // 按下后收起悬停说明
 
+        // 快捷键速查浮层打开时：点任意处只关闭浮层
+        if isShortcutHelpVisible {
+            hideShortcutHelp()
+            return
+        }
+
         // 文本框正在编辑：点到外面 = 收下文字结束编辑，这一下先不干别的
         if textEditor != nil {
             endTextEditing(commit: true)
@@ -285,6 +291,10 @@ extension SelectionView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        if isShortcutHelpVisible {
+            hideShortcutHelp()
+            return
+        }
         onCancel?()
     }
 }

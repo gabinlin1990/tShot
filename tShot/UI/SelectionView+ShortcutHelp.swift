@@ -1,0 +1,138 @@
+import Cocoa
+
+// 快捷键反馈（AppKit 侧）：不可用轻提示 toast、速查浮层、VoiceOver 播报入口。
+// 纯几何 / 文案分别在 `SelectionOverlayLayout` / `AccessibilityLabels` / `SelectionShortcuts` 里（有单测）。
+extension SelectionView {
+    // MARK: - 速查浮层开关
+
+    /// 打开或关闭快捷键速查浮层（`?` / 点击任意处 / Esc）
+    func toggleShortcutHelp() {
+        if isShortcutHelpVisible {
+            hideShortcutHelp()
+        } else {
+            showShortcutHelp()
+        }
+    }
+
+    func showShortcutHelp() {
+        guard !isShortcutHelpVisible else { return }
+        isShortcutHelpVisible = true
+        toolTip = nil
+        needsDisplay = true
+        announceAccessibility(AccessibilityLabels.shortcutHelpOpened())
+    }
+
+    func hideShortcutHelp() {
+        guard isShortcutHelpVisible else { return }
+        isShortcutHelpVisible = false
+        needsDisplay = true
+    }
+
+    // MARK: - 不可用轻提示
+
+    /// 顶部小胶囊提示（同时发 VoiceOver announcement，1.4s 自动消失）
+    func showShortcutToast(_ text: String, announce: Bool = true) {
+        shortcutToastText = text
+        needsDisplay = true
+        shortcutToastWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.shortcutToastText = nil
+            self.shortcutToastWorkItem = nil
+            self.needsDisplay = true
+        }
+        shortcutToastWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
+        if announce {
+            announceAccessibility(text, priority: .medium)
+        }
+    }
+
+    /// 快捷键被屏蔽 / 选区无效等：beep + 轻提示 + 播报，不再静默失败
+    func showShortcutFeedback(_ reason: SelectionShortcuts.BlockReason) {
+        NSSound.beep()
+        showShortcutToast(AccessibilityLabels.shortcutBlockReason(reason))
+    }
+
+    // MARK: - 绘制（遮罩自绘，层级最上）
+
+    func drawShortcutToast() {
+        guard let text = shortcutToastText, !text.isEmpty else { return }
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: NSColor.white
+        ])
+        let textSize = attributed.size()
+        let frame = SelectionOverlayLayout.toastFrame(textSize: textSize, bounds: bounds)
+        let path = NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8)
+        NSColor(white: 0.08, alpha: 0.92).setFill()
+        path.fill()
+        NSColor(white: 1, alpha: 0.22).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
+                                    y: frame.midY - textSize.height / 2))
+    }
+
+    func drawShortcutHelp() {
+        let layout = ShortcutHelpLayoutBuilder.layout(in: bounds)
+
+        // 面板：深色底 + 细边（不透明度更高，压住底下截图）
+        let panelPath = PanelStyle.panelPath(in: layout.panel, cornerRadius: 12)
+        NSColor(white: 0.09, alpha: 0.97).setFill()
+        panelPath.fill()
+        PanelStyle.borderColor.setStroke()
+        panelPath.lineWidth = PanelStyle.borderWidth
+        panelPath.stroke()
+
+        drawCentered(SelectionShortcuts.title(for: .help), in: layout.titleRect,
+                     font: .systemFont(ofSize: 14, weight: .semibold), color: NSColor.white)
+        drawLeftAligned(L10n.t("工具", "Tools"), in: layout.leftHeaderRect,
+                        font: .systemFont(ofSize: 11, weight: .medium),
+                        color: NSColor(white: 1, alpha: 0.5))
+        drawLeftAligned(L10n.t("操作", "Actions"), in: layout.rightHeaderRect,
+                        font: .systemFont(ofSize: 11, weight: .medium),
+                        color: NSColor(white: 1, alpha: 0.5))
+
+        for row in layout.rows {
+            drawLeftAligned(SelectionShortcuts.title(for: row.command), in: row.titleRect,
+                            font: .systemFont(ofSize: 12, weight: .regular),
+                            color: NSColor(white: 1, alpha: 0.92))
+            let key = NSAttributedString(string: SelectionShortcuts.displayString(for: row.command), attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: NSColor(white: 1, alpha: 0.72)
+            ])
+            let keySize = key.size()
+            key.draw(at: CGPoint(x: row.keyRect.maxX - keySize.width,
+                                 y: row.keyRect.midY - keySize.height / 2))
+        }
+
+        let cancel = SelectionShortcuts.displayString(for: .cancel)
+        let help = SelectionShortcuts.displayString(for: .help)
+        let footer = L10n.t("按 \(cancel) 或 \(help) 关闭 · 点击任意处关闭",
+                            "\(cancel) or \(help) to close · Click anywhere to close")
+        drawCentered(footer, in: layout.footerRect,
+                     font: .systemFont(ofSize: 11, weight: .regular),
+                     color: NSColor(white: 1, alpha: 0.55))
+    }
+
+    private func drawCentered(_ text: String, in rect: CGRect, font: NSFont, color: NSColor) {
+        let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+        let size = attributed.size()
+        attributed.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
+    }
+
+    private func drawLeftAligned(_ text: String, in rect: CGRect, font: NSFont, color: NSColor) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: paragraph
+        ])
+        let size = attributed.size()
+        let drawRect = CGRect(x: rect.minX, y: rect.midY - size.height / 2,
+                              width: rect.width, height: min(size.height, rect.height))
+        attributed.draw(with: drawRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}

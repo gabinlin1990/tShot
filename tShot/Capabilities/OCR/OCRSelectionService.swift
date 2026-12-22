@@ -17,12 +17,13 @@ final class OCRSelectionService {
     /// - 识别期间在选区上方显示「正在识别文字…」转圈提示（`screenRect` 是选区的全局屏幕坐标）
     /// - 识别到文字 → 收提示、弹结果浮窗（只读可复制），关窗后键盘还给原来的截图遮罩
     /// - 没识别到文字 / 出图失败 / 引擎报错 → 收提示、`onError` 拿文案（主线程回调）
-    /// - 上一次还在识别中 → 这次直接忽略（避免连按 `t` 叠多次识别）
+    /// - 上一次还在识别中 → 这次直接忽略（避免连按 O 叠多次识别）
     func recognize(fullImage: CGImage,
                    viewSize: CGSize,
                    selection: CGRect,
                    screenRect: CGRect? = nil,
                    screen: NSScreen? = nil,
+                   onSuccess: (() -> Void)? = nil,
                    onError: @escaping (String) -> Void) {
         guard !isRunning else { return }
         guard let cropped = OCRCrop.crop(from: fullImage, viewSize: viewSize, selection: selection) else {
@@ -42,6 +43,7 @@ final class OCRSelectionService {
                     onError(L10n.t("没有识别到文字", "No text recognized"))
                 } else {
                     self.present(text: text, level: options.level, screen: screen)
+                    onSuccess?()
                 }
             } catch {
                 OCRProgressHUD.shared.hide()
@@ -53,7 +55,7 @@ final class OCRSelectionService {
     // MARK: - 浮窗
 
     private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?) {
-        // 记住遮罩窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 t 才能继续用）
+        // 记住遮罩窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 O 才能继续用）
         let maskWindow = NSApp.keyWindow
         let controller = OCRResultPanelController(text: text, screen: screen ?? maskWindow?.screen ?? NSScreen.main, level: level)
         controller.onClose = { [weak self, weak maskWindow] in

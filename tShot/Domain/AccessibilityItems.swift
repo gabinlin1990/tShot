@@ -125,8 +125,62 @@ enum AccessibilityLabels {
     }
 
     static func selectionHelp() -> String {
-        L10n.t("拖拽建立选区，方向键微调，回车确认，ESC 取消，T 识别文字，C 复制光标处颜色",
-               "Drag to select, arrow keys nudge, Return confirms, Esc cancels, T recognizes text, C copies the color under the cursor")
+        // 键位从唯一事实源取，改键位时帮助文案自动跟着变
+        let confirm = SelectionShortcuts.displayString(for: .confirm)
+        let cancel = SelectionShortcuts.displayString(for: .cancel)
+        let ocr = SelectionShortcuts.displayString(for: .ocr)
+        let copyColor = SelectionShortcuts.displayString(for: .copyColor)
+        let help = SelectionShortcuts.displayString(for: .help)
+        return L10n.t("拖拽建立选区，方向键微调，\(confirm) 确认，\(cancel) 取消，\(ocr) 识别文字，\(copyColor) 复制光标处颜色，\(help) 查看快捷键",
+                      "Drag to select, arrow keys nudge, \(confirm) confirms, \(cancel) cancels, \(ocr) recognizes text, \(copyColor) copies the color under the cursor, \(help) shows shortcuts")
+    }
+
+    // MARK: 操作反馈（VoiceOver announcement）
+
+    /// 键盘切换工具后的播报
+    static func toolSelected(_ tool: AnnotationTool) -> String {
+        let name = SelectionShortcuts.title(for: .tool(tool))
+        return L10n.t("已切换到\(name)工具", "\(name) tool selected")
+    }
+
+    /// 取色成功后的播报
+    static func colorCopied(_ hex: String) -> String {
+        L10n.t("已复制颜色 \(hex)", "Copied color \(hex)")
+    }
+
+    static func ocrStarted() -> String {
+        L10n.t("正在识别选区文字", "Recognizing text in the selection")
+    }
+
+    static func ocrFinished() -> String {
+        L10n.t("文字识别完成", "Text recognition complete")
+    }
+
+    static func ocrFailed(_ message: String) -> String {
+        L10n.t("文字识别失败：\(message)", "Text recognition failed: \(message)")
+    }
+
+    /// 快捷键不可用时的轻提示文案（同时用于遮罩 toast 与 VoiceOver 播报）
+    static func shortcutBlockReason(_ reason: SelectionShortcuts.BlockReason) -> String {
+        switch reason {
+        case .recordingPickerOnly:
+            return L10n.t("录制选区时仅支持确认、取消和方向键",
+                          "In recording selection only confirm, cancel, and arrow keys work")
+        case .noValidSelection:
+            return L10n.t("请先拖出有效选区", "Drag a valid selection first")
+        case .nothingToUndo:
+            return L10n.t("没有可撤销的操作", "Nothing to undo")
+        case .nothingToRedo:
+            return L10n.t("没有可重做的操作", "Nothing to redo")
+        case .noColorUnderCursor:
+            return L10n.t("光标下没有可取的颜色", "No color under the cursor")
+        }
+    }
+
+    static func shortcutHelpOpened() -> String {
+        let cancel = SelectionShortcuts.displayString(for: .cancel)
+        return L10n.t("快捷键速查已打开，按 \(cancel) 关闭",
+                      "Keyboard shortcuts opened, press \(cancel) to close")
     }
 
     /// 选区尺寸（像素）
@@ -289,7 +343,8 @@ enum AccessibilityItems {
                              canRedo: Bool,
                              activeTool: AnnotationTool?,
                              selectedColorIndex: Int?,
-                             isPickerOpen: Bool) -> [AccessibilityItem] {
+                             isPickerOpen: Bool,
+                             confirmAction: ConfirmAction = .copy) -> [AccessibilityItem] {
         var items: [AccessibilityItem] = []
 
         // 第一行：5 个工具
@@ -299,7 +354,8 @@ enum AccessibilityItems {
             items.append(AccessibilityItem(
                 id: "toolbar.tool.\(index)",
                 role: .button,
-                label: SelectionToolbarTooltip.tip(for: .tool(tool)),
+                label: SelectionToolbarTooltip.label(for: .tool(tool)),
+                help: SelectionShortcuts.detail(for: .tool(tool)),
                 value: tool == activeTool ? selectedValue() : nil,
                 frame: rect,
                 action: .toolbar(.tool(tool))
@@ -320,7 +376,7 @@ enum AccessibilityItems {
             items.append(AccessibilityItem(
                 id: "toolbar.\(identifier(for: item))",
                 role: .button,
-                label: SelectionToolbarTooltip.tip(for: item),
+                label: SelectionToolbarTooltip.label(for: item, confirmAction: confirmAction),
                 frame: rect,
                 isEnabled: enabled,
                 action: .toolbar(item)
@@ -332,7 +388,7 @@ enum AccessibilityItems {
             items.append(AccessibilityItem(
                 id: "toolbar.color.\(index)",
                 role: .button,
-                label: SelectionToolbarTooltip.tip(for: .color(index)),
+                label: SelectionToolbarTooltip.label(for: .color(index)),
                 value: index == selectedColorIndex ? selectedValue() : nil,
                 frame: rect,
                 action: .toolbar(.color(index))
@@ -342,7 +398,7 @@ enum AccessibilityItems {
             items.append(AccessibilityItem(
                 id: "toolbar.customColor",
                 role: .button,
-                label: SelectionToolbarTooltip.tip(for: .customColor),
+                label: SelectionToolbarTooltip.label(for: .customColor),
                 value: isPickerOpen ? selectedValue() : nil,
                 frame: rect,
                 action: .toolbar(.customColor)
@@ -352,7 +408,7 @@ enum AccessibilityItems {
             items.append(AccessibilityItem(
                 id: "toolbar.font",
                 role: .button,
-                label: SelectionToolbarTooltip.tip(for: .font),
+                label: SelectionToolbarTooltip.label(for: .font),
                 frame: rect,
                 action: .toolbar(.font)
             ))
@@ -361,7 +417,7 @@ enum AccessibilityItems {
             items.append(AccessibilityItem(
                 id: "toolbar.mosaicType",
                 role: .button,
-                label: SelectionToolbarTooltip.tip(for: .mosaicType),
+                label: SelectionToolbarTooltip.label(for: .mosaicType),
                 frame: rect,
                 action: .toolbar(.mosaicType)
             ))

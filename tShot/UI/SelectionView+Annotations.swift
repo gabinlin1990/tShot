@@ -222,7 +222,7 @@ private final class TextEditorView: NSTextView {
     weak var owner: SelectionView?
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {          // Esc
+        if SelectionShortcuts.matches(.cancel, event: event) {   // Esc：收下文字结束编辑
             owner?.finishTextEditingFromEditor()
             return
         }

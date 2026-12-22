@@ -54,12 +54,27 @@ func runL10nTooltipTests() -> Int {
 
     L10n.language = .english
     lExpectEqual(L10n.effectiveLanguage, "en", "切到 English 后生效语言 = en")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)), "Rectangle", "英文：方框 → Rectangle")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.text)), "Text", "英文：文本 → Text")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)),
+                 "Rectangle (1)\nDrag to draw a rectangle", "英文：方框 → 标题 + 键位 + 工具说明")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.text)),
+                 "Text (7)\nClick to type text", "英文：文本 → Text (7) + 说明")
+    lExpectEqual(SelectionToolbarTooltip.label(for: .tool(.rectangle)), "Rectangle (1)",
+                 "英文：无障碍简洁标签不带说明")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(0)), "Color: Red", "英文：红色 → Color: Red")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(99)), "Color: Red", "英文：色点下标越界回退红")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm), "Confirm (Return)", "英文：确认 → Confirm (Return)")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm),
+                 "Confirm & Copy to Clipboard (↩)\nRuns the action set in Capture → Confirm action",
+                 "英文：确认说明跟随确认动作（复制）")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm, confirmAction: .save),
+                 "Confirm & Save to File… (↩)\nRuns the action set in Capture → Confirm action",
+                 "英文：确认说明跟随确认动作（保存）")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm, confirmAction: .pin),
+                 "Confirm & Pin to Screen (↩)\nRuns the action set in Capture → Confirm action",
+                 "英文：确认说明跟随确认动作（贴图）")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .save),
+                 "Save to File (U)\nSave the selection as a PNG file", "英文：保存单键 U + 说明")
     lExpectContains(SelectionToolbarTooltip.tip(for: .ocr), "Recognize", "英文：OCR 按钮说明")
+    lExpectContains(SelectionToolbarTooltip.tip(for: .ocr), "(O)", "英文：OCR 按钮说明带键位 O")
     lExpectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "Font size: 24 (drag)", "英文：文本滑块说明带字号")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "Mosaic block size: 12 (drag)", "英文：马赛克滑块说明带格子大小")
@@ -67,9 +82,17 @@ func runL10nTooltipTests() -> Int {
 
     L10n.language = .simplifiedChinese
     lExpectEqual(L10n.effectiveLanguage, "zh-Hans", "切到简体中文后生效语言 = zh-Hans")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)), "方框", "中文：方框")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)),
+                 "方框 (1)\n拖拽绘制矩形标注", "中文：方框标题 + 键位 + 说明")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(2)), "颜色：绿", "中文：绿色 → 颜色：绿")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .save), "保存…", "中文：保存")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .save),
+                 "保存为文件 (U)\n把选区保存为 PNG 文件", "中文：保存单键 U + 说明")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm),
+                 "确认并复制到剪贴板 (↩)\n按「截图 → 确认动作」设置执行当前动作",
+                 "中文：确认说明跟随确认动作（复制）")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm, confirmAction: .save),
+                 "确认并保存到文件… (↩)\n按「截图 → 确认动作」设置执行当前动作",
+                 "中文：确认说明跟随确认动作（保存）")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
 

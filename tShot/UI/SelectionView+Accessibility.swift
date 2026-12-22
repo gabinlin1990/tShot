@@ -51,7 +51,8 @@ extension SelectionView {
                 canRedo: history.canRedo,
                 activeTool: session.activeTool,
                 selectedColorIndex: annotationColors.firstIndex { $0.isEqual(style.color) },
-                isPickerOpen: session.isPickerOpen
+                isPickerOpen: session.isPickerOpen,
+                confirmAction: OutputPreferencesStore.load().confirmAction
             )
         }
 

@@ -140,6 +140,12 @@ func runThumbnailNotificationTests() -> Int {
 
     tnExpect(PanelStyle.fadeInDuration >= 0.10 && PanelStyle.fadeInDuration <= 0.15,
              "淡入时长 0.10~0.15s（实际 \(PanelStyle.fadeInDuration)）")
+    tnExpectClose(PanelStyle.effectiveDuration(0.12, reduceMotion: true), 0,
+                  "减弱动态效果开启 → 淡入淡出时长压成 0（跳过动画）")
+    tnExpectClose(PanelStyle.effectiveDuration(0.12, reduceMotion: false), 0.12,
+                  "未开启减弱动态效果 → 保留原淡入淡出时长")
+    tnExpectClose(PanelStyle.effectiveDuration(0, reduceMotion: false), 0,
+                  "传入 0 时长仍为 0")
     tnExpect(PanelStyle.buttonHoverFillColor.alphaComponent > PanelStyle.buttonFillColor.alphaComponent,
              "悬停底色比常态更亮")
 
