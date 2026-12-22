@@ -279,10 +279,19 @@ final class UpdateController {
             updateLogger.info("更新已安装: \(result.appURL.path, privacy: .public)（旧版备份 \(result.backupURL.lastPathComponent, privacy: .public)）")
             // 装完再清一次 quarantine：App 被替换/修改后系统可能重新打隔离属性（「App 管理」保护），
             // 带着它重启会被 Gatekeeper 拦下（还要用户输密码放行，甚至被 App Translocation 走只读路径）
-            UpdateInstall.stripQuarantine(from: result.appURL)
+            let quarantineLeft = UpdateInstall.stripQuarantine(from: result.appURL)
+            if quarantineLeft > 0 {
+                // 沙盒里 removexattr 会被拒（EPERM），清不掉是常态：如实记下来，下面等系统确认框
+                updateLogger.info("quarantine 未清干净：还有 \(quarantineLeft, privacy: .public) 个文件带隔离属性（沙盒里 removexattr 被拒）；新版本首次启动会弹系统确认框")
+            } else {
+                updateLogger.info("新版本 quarantine 已清掉")
+            }
             // 装完把解压临时目录（tShot-update-<uuid>）删掉，别留在容器 tmp 里占地方
             try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
-            relaunch(at: result.appURL)
+            // 记下「这次是更新完的启动」：ad-hoc 签名每次构建 cdhash 都变，新版本会被系统当成新 App，
+            // 屏幕录制授权要重新勾一次 —— 新版本启动后会弹一次说明
+            PostUpdateScreenPermissionNotice.markPending()
+            relaunch(at: result.appURL, quarantineRemaining: quarantineLeft)
         } catch {
             updateLogger.error("自动安装更新失败: \(error.localizedDescription, privacy: .public)")
             fallbackToManualInstall(newApp: newApp,
@@ -329,8 +338,11 @@ final class UpdateController {
     /// 启动新版本，**确认新进程真的起来了**再退出当前进程。
     /// `openApplication` 报错为 nil 不算数：未公证 App 首次启动会被 Gatekeeper 评估 / 拦下
     /// （实测新版本被拦后直接退出），所以隔一会儿查一下进程列表，没起来就留在当前版本并提示手动打开。
+    ///
+    /// - Parameter quarantineRemaining: 安装后仍带 quarantine 的文件数（>0 = 沙盒里清不掉，首次启动会弹系统确认框 /
+    ///   需要用户去「系统设置 → 隐私与安全性」点一下「仍要打开」）。这种情况要等用户去点，不能 1.5s 就判失败。
     @MainActor
-    private func relaunch(at appURL: URL) {
+    private func relaunch(at appURL: URL, quarantineRemaining: Int = 0) {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         let ourPID = ProcessInfo.processInfo.processIdentifier
@@ -342,20 +354,32 @@ final class UpdateController {
                     Self.showOpenManuallyAlert()
                     return
                 }
-                // 等新进程站住脚再退出自己
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    let running = NSWorkspace.shared.runningApplications.map {
-                        (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier)
-                    }
-                    if UpdateInstall.isRelaunched(ourPID: ourPID, bundleIdentifier: ourBundleID, running: running) {
-                        updateLogger.info("新版本已启动，旧进程退出")
-                        NSApp.terminate(nil)
-                    } else {
-                        updateLogger.error("重启新版本失败：新进程没有起来（可能被 Gatekeeper 拦下）")
-                        Self.showOpenManuallyAlert()
-                    }
-                }
+                // 带 quarantine 时需要等用户过 Gatekeeper（可能去系统设置点「仍要打开」），多给点时间
+                let timeout: TimeInterval = quarantineRemaining > 0 ? 120 : 5
+                let deadline = Date().addingTimeInterval(timeout)
+                self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
             }
+        }
+    }
+
+    /// 轮询等新实例起来；起来了就退出自己（单实例保护兜底），超时再提示手动打开。
+    @MainActor
+    private func waitForNewInstance(ourPID: pid_t, ourBundleID: String?, deadline: Date) {
+        let running = NSWorkspace.shared.runningApplications.map {
+            (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier)
+        }
+        if UpdateInstall.isRelaunched(ourPID: ourPID, bundleIdentifier: ourBundleID, running: running) {
+            updateLogger.info("新版本已启动，旧进程退出")
+            NSApp.terminate(nil)
+            return
+        }
+        if Date() >= deadline {
+            updateLogger.error("重启新版本失败：新进程没有起来（可能被 Gatekeeper 拦下）")
+            Self.showOpenManuallyAlert()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
         }
     }
 

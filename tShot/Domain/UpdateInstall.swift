@@ -127,17 +127,37 @@ enum UpdateInstall {
     /// 清掉解压出来的 App 上的 quarantine（隔离）属性 —— 沙盒里 NSURLSession 下载的 zip 会自动带
     /// `com.apple.quarantine`，`ditto` 解压会把它带到 .app 上，替换安装后启动会被 Gatekeeper 拦成「打不开」。
     /// 包内容已由 appcast.json 的 SHA-256 校验过，可以安全清掉。
-    /// 已实测：沙盒内对容器里的文件 `removexattr` 是允许的。
-    static func stripQuarantine(from appURL: URL, fileManager fm: FileManager = .default) {
+    ///
+    /// ⚠️ App Sandbox 里 `removexattr` 可能被拒（实测 macOS 26/27 沙盒里对本容器文件也返回 EPERM），
+    /// 而且沙盒进程写出的文件还会自动再带一层 quarantine —— 清不掉时**不能假装清掉了**：
+    /// 返回仍带 quarantine 的文件数，调用方要按「系统会弹 Gatekeeper 确认」处理。
+    /// - Returns: 清完后仍带 `com.apple.quarantine` 的路径数（0 = 全清干净）
+    @discardableResult
+    static func stripQuarantine(from appURL: URL, fileManager fm: FileManager = .default) -> Int {
         let keys: [URLResourceKey] = []
         let root = appURL.standardizedFileURL
         var paths: [String] = [root.path]
         if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: keys) {
             for case let url as URL in enumerator { paths.append(url.path) }
         }
+        var remaining = 0
         for path in paths {
-            _ = removexattr(path, "com.apple.quarantine", 0)
+            if removexattr(path, "com.apple.quarantine", 0) != 0,
+               getxattr(path, "com.apple.quarantine", nil, 0, 0, 0) >= 0 {
+                remaining += 1
+            }
         }
+        return remaining
+    }
+
+    /// 单实例守卫：同 bundle id 的其它正在运行的实例 PID（新进程启动时把它们收掉，
+    /// 避免更新后新旧两个版本并存 / 两套热键 / 两套权限状态）
+    static func otherInstancePIDs(ourPID: pid_t, bundleIdentifier: String?,
+                                  running: [(pid: pid_t, bundleIdentifier: String?)]) -> [pid_t] {
+        guard let bundleIdentifier, !bundleIdentifier.isEmpty else { return [] }
+        return running
+            .filter { $0.pid != ourPID && $0.bundleIdentifier == bundleIdentifier }
+            .map(\.pid)
     }
 }
 

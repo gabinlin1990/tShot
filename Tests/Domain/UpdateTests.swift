@@ -234,9 +234,13 @@ func runUpdateTests() -> Int {
     _ = setxattr(qInner, "com.apple.quarantine", qValue, qValue.utf8.count, 0, 0)
     upExpect(getxattr(qRoot, "com.apple.quarantine", nil, 0, 0, 0) > 0, "前置：quarantine 已写上（bundle）")
     upExpect(getxattr(qInner, "com.apple.quarantine", nil, 0, 0, 0) > 0, "前置：quarantine 已写上（内部文件）")
-    UpdateInstall.stripQuarantine(from: qBundle)
+    let qLeft = UpdateInstall.stripQuarantine(from: qBundle)
+    upExpect(qLeft == 0, "stripQuarantine：清干净时返回 0（没有剩余）")
     upExpect(getxattr(qRoot, "com.apple.quarantine", nil, 0, 0, 0) == -1, "stripQuarantine：App 本体 quarantine 已清")
     upExpect(getxattr(qInner, "com.apple.quarantine", nil, 0, 0, 0) == -1, "stripQuarantine：内部文件 quarantine 已清")
+    // 不存在的路径：不崩、返回 0（没有带 quarantine 的文件）
+    upExpect(UpdateInstall.stripQuarantine(from: installRoot.appendingPathComponent("does-not-exist.app")) == 0,
+             "stripQuarantine：不存在的路径返回 0")
 
     try? fm.removeItem(at: installRoot)
 
@@ -305,6 +309,25 @@ func runUpdateTests() -> Int {
     upExpect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: nil,
                                          running: [(pid: 200, bundleIdentifier: bundle)]),
              "自己的 bundle id 为空 → 不算重启成功")
+
+    // 单实例守卫：同 bundle id 的其它实例（不含自己）
+    upExpect(UpdateInstall.otherInstancePIDs(ourPID: 100, bundleIdentifier: bundle,
+                                              running: [(pid: 100, bundleIdentifier: bundle)])
+                .isEmpty,
+             "只有自己 → 没有要收掉的其它实例")
+    upExpect(UpdateInstall.otherInstancePIDs(ourPID: 100, bundleIdentifier: bundle,
+                                              running: [(pid: 100, bundleIdentifier: bundle),
+                                                        (pid: 200, bundleIdentifier: bundle)])
+                == [200],
+             "同 bundle id 的旧实例 → 要收掉它")
+    upExpect(UpdateInstall.otherInstancePIDs(ourPID: 100, bundleIdentifier: bundle,
+                                              running: [(pid: 300, bundleIdentifier: "com.apple.finder")])
+                .isEmpty,
+             "别的 App 不算同实例")
+    upExpect(UpdateInstall.otherInstancePIDs(ourPID: 100, bundleIdentifier: nil,
+                                              running: [(pid: 200, bundleIdentifier: bundle)])
+                .isEmpty,
+             "自己的 bundle id 为空 → 不动别人")
 
     try? fm.removeItem(at: installRoot)
 

@@ -51,6 +51,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let recordingStatusItem = RecordingStatusItemController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        terminateOtherInstances()
         setupMainMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
@@ -189,6 +190,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
+        // 更新完的第一次启动：ad-hoc 签名换 cdhash 后系统会把新版本当成新 App，
+        // 旧的「屏幕录制」授权对不上 → 弹一次说明，告诉用户把开关关掉再打开
+        if PostUpdateScreenPermissionNotice.shouldShow(granted: ScreenPermission.isGranted) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.showPostUpdateScreenPermissionNotice()
+            }
+        }
+
         // 启动后延迟 5 秒检查更新（24h 内只自动查一次，失败静默、不阻塞启动）
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             UpdateController.shared.autoCheckIfDue()
@@ -230,5 +239,47 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 设置 → 状态栏：显示/隐藏主状态栏图标（录制中的红色停止按钮是独立状态项，不受这里影响）
     @objc func statusBarVisibilityDidChange() {
         statusItem.isVisible = StatusBarVisibility.showsIcon
+    }
+
+    // MARK: - 单实例保护 / 更新后重授权说明
+
+    /// 单实例：新实例启动时，把同 bundle id 的旧实例收掉。
+    /// 更新后旧版本可能还没退出（或用户重复打开），两个实例并存会出现两套状态栏 / 两套热键 / 两套权限状态
+    /// （旧实例有授权能出遮罩、新实例被系统问权限，看起来就像「已经授权了还要授权」）。
+    private func terminateOtherInstances() {
+        let running = NSWorkspace.shared.runningApplications.map {
+            (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier)
+        }
+        let others = UpdateInstall.otherInstancePIDs(ourPID: ProcessInfo.processInfo.processIdentifier,
+                                                      bundleIdentifier: Bundle.main.bundleIdentifier,
+                                                      running: running)
+        guard !others.isEmpty else { return }
+        let targets = others.compactMap { NSRunningApplication(processIdentifier: $0) }
+        for app in targets { app.terminate() }
+        // 旧实例卡在弹窗上时 terminate() 可能没反应：1 秒后还没退就强杀
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            for app in targets where !app.isTerminated { app.forceTerminate() }
+        }
+    }
+
+    /// 更新后第一次启动、且屏幕录制还没重新授权：说清楚原因（ad-hoc 签名换了），教用户怎么重新开
+    private func showPostUpdateScreenPermissionNotice() {
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("更新后需要重新开启一次“屏幕录制”", "Re-enable Screen Recording after update")
+        alert.informativeText = L10n.t("""
+            tShot 是本地签名的开源版：每次更新后 macOS 会把新版本当成一个新的 App，之前的「屏幕录制」授权就失效了（系统设置里的开关看起来还亮着，但其实没生效）。
+
+            请到 系统设置 → 隐私与安全性 → 屏幕录制，把 tShot 的开关关掉再打开一次，就能正常截图了。
+            """, """
+            tShot is a locally signed open-source app: after each update macOS treats the new version as a new app, so the previous Screen Recording authorization no longer applies (the toggle in System Settings may still look on, but it is not effective).
+
+            Go to System Settings → Privacy & Security → Screen Recording, switch tShot off and back on, and capturing will work again.
+            """)
+        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
+        alert.addButton(withTitle: L10n.t("知道了", "Got it"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            ScreenPermission.openSettings()
+        }
     }
 }

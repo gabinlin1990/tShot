@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复：更新后「明明已授权还弹屏幕录制授权 + 遮罩照出现」三处
+- 根因不是权限判断逻辑：ad-hoc 签名每次构建 cdhash 都变，更新后 TCC 记录对不上新二进制（`Failed to match existing code requirement ... kTCCServiceScreenCapture`），系统会重新要授权；而此时旧实例（1.0.8）还活着还能出遮罩 —— 两套实例并存
+- **quarantine 清不掉不再假装清掉**：实测 App Sandbox 里 `removexattr` 一律返回 EPERM（连本容器文件也不行），`stripQuarantine` 改为返回「还剩多少个文件带 quarantine」并写日志；`relaunch` 改为轮询等新实例（带 quarantine 等 120 秒、否则 5 秒），不再 1.5 秒就判失败
+- **单实例保护**：`UpdateInstall.otherInstancePIDs(ourPID:bundleIdentifier:running:)`；`AppDelegate.applicationDidFinishLaunching` 启动时把同 bundle id 的旧实例 `terminate()`（1 秒不退再 `forceTerminate()`）
+- **更新后重授权说明**：新增 `PostUpdateScreenPermissionNotice`（Domain，纯逻辑）；更新装完重启前记标记，新版本启动时若屏幕录制未授权就弹一次说明（教用户去系统设置把 tShot 开关关掉再打开）；截图 / 录屏的权限提示补上同样一句
+- `UpdateTests` +7 项、`LaunchGuideDiagnosticsTests` +5 项
+
 ## [1.0.8] - 2026-12-22
 
 ### 修复：自动更新装完后重启被 Gatekeeper 拦下（新进程没起来，旧进程已退出）

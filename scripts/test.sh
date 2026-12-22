@@ -101,6 +101,7 @@ swiftc -O \
   tShot/Domain/LaunchAtLoginStore.swift \
   tShot/Domain/FirstLaunchGuide.swift \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
+  tShot/Domain/PostUpdateScreenPermissionNotice.swift \
   tShot/Domain/DiagnosticsReport.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \

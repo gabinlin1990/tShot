@@ -608,10 +608,12 @@ final class CaptureFlowController {
             tShot 需要屏幕录制权限才能截取屏幕画面。
 
             请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，然后重新打开 tShot。
+            如果刚更新过版本：请把 tShot 的开关关掉再打开一次（新版本的旧授权不生效）。
             """, """
             tShot needs Screen Recording permission to capture the screen.
 
             Please enable tShot in System Settings → Privacy & Security → Screen Recording, then reopen tShot.
+            If you just updated: switch the tShot toggle off and back on (the old grant doesn't apply to the new version).
             """)
         alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
         alert.addButton(withTitle: L10n.t("稍后", "Later"))
