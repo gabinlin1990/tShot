@@ -140,6 +140,37 @@ func runSelectionSnapTests() -> Int {
     sExpectEqual(SelectionSnap.clamped(CGRect(x: -50, y: 880, width: 200, height: 100), in: screen),
                  CGRect(x: 0, y: 800, width: 200, height: 100), "矩形整块夹进 bounds（尺寸不变）")
 
+    // MARK: 9) 单击窗口（iShot 式：点击高亮窗口 → 整个窗口做成选区）
+
+    let smallWindow = CGRect(x: 200, y: 250, width: 200, height: 150)   // 落在 windowA 里的小窗口
+    sExpectEqual(SelectionSnap.topmostWindow(at: CGPoint(x: 300, y: 300), in: [windowA, smallWindow]),
+                 smallWindow, "光标同时在两个窗口里 → 取面积最小的小窗口")
+    sExpectEqual(SelectionSnap.topmostWindow(at: CGPoint(x: 650, y: 550), in: [windowA, smallWindow]),
+                 windowA, "只在大窗口里 → 取大窗口")
+    sExpect(SelectionSnap.topmostWindow(at: CGPoint(x: 10, y: 10), in: [windowA, smallWindow]) == nil,
+            "不在任何窗口里 → nil")
+
+    sExpect(SelectionSnap.isClick(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 100, y: 100)),
+            "原地松手 → 单击")
+    sExpect(SelectionSnap.isClick(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 102, y: 100)),
+            "位移 2pt（容差内）→ 仍算单击")
+    sExpect(!SelectionSnap.isClick(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 104, y: 100)),
+            "位移 4pt（超出容差）→ 算拖拽")
+
+    let clickCandidate = SelectionSnap.Candidates.make(fromRects: [windowA, windowB, screen])
+    sExpectEqual(SelectionSnap.finishedCreating(from: CGPoint(x: 300, y: 400), to: CGPoint(x: 300, y: 400),
+                                                windowFrames: [windowA, windowB], candidates: clickCandidate),
+                 windowA, "单击窗口 → 整个窗口作为选区")
+    sExpectEqual(SelectionSnap.finishedCreating(from: CGPoint(x: 300, y: 400), to: CGPoint(x: 301, y: 401),
+                                                windowFrames: [windowA, windowB], candidates: clickCandidate),
+                 windowA, "手抖 1pt 的单击 → 仍命中窗口整体")
+    sExpect(SelectionSnap.finishedCreating(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 10, y: 10),
+                                           windowFrames: [windowA, windowB], candidates: clickCandidate).isNull,
+            "单击空白桌面 → 没有选区（.null）")
+    sExpectEqual(SelectionSnap.finishedCreating(from: CGPoint(x: 98, y: 202), to: CGPoint(x: 704, y: 604),
+                                                windowFrames: [windowA, windowB], candidates: clickCandidate),
+                 CGRect(x: 100, y: 200, width: 600, height: 400), "拖拽建框 → 仍走起止点吸附")
+
     if snapFailures == 0 {
         print("✅ SelectionSnap \(snapChecks) 项断言全部通过")
     } else {

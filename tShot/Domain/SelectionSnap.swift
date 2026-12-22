@@ -85,6 +85,36 @@ enum SelectionSnap {
         return CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0))
     }
 
+    // MARK: - 单击窗口 / 建框松手判定
+
+    /// 单击容差（点）：松手时相对按下点位移不超过这个值，视为单击而不是拖框
+    static let clickSlop: CGFloat = 3
+
+    /// 位移是否在单击容差内
+    static func isClick(from anchor: CGPoint, to point: CGPoint,
+                        slop: CGFloat = SelectionSnap.clickSlop) -> Bool {
+        hypot(point.x - anchor.x, point.y - anchor.y) <= slop
+    }
+
+    /// 光标下的候选窗口：包含该点且面积最小（落在小窗口里就选小窗口，不越级到大窗口）
+    static func topmostWindow(at point: CGPoint, in frames: [CGRect]) -> CGRect? {
+        frames
+            .filter { $0.contains(point) }
+            .min { $0.width * $0.height < $1.width * $1.height }
+    }
+
+    /// 建框松手结果（iShot 式）：
+    /// - 单击（没拖出框）→ 光标下的窗口整体作为选区；没命中窗口 → .null（清掉选区）
+    /// - 拖拽 → 起止点都吸附后建框
+    static func finishedCreating(from anchor: CGPoint, to point: CGPoint,
+                                 windowFrames: [CGRect], candidates: Candidates,
+                                 clickSlop: CGFloat = SelectionSnap.clickSlop) -> CGRect {
+        if isClick(from: anchor, to: point, slop: clickSlop) {
+            return topmostWindow(at: point, in: windowFrames) ?? .null
+        }
+        return rect(from: anchor, to: point, candidates: candidates)
+    }
+
     // MARK: - 拉伸 / 移动
 
     /// 拉伸时手柄动到的轴：角手柄两个轴都吸，边中点手柄只吸一个轴

@@ -43,9 +43,7 @@ enum WindowCandidateProvider {
 
     /// 光标下最"贴合"的候选窗口：包含该点且面积最小的那个（光标落在小窗口里就高亮小窗口，不越级到大窗口）
     static func topmostFrame(at point: CGPoint, in frames: [CGRect]) -> CGRect? {
-        frames
-            .filter { $0.contains(point) }
-            .min { $0.width * $0.height < $1.width * $1.height }
+        SelectionSnap.topmostWindow(at: point, in: frames)
     }
 
     /// 主屏高度：Cocoa 全局坐标的 y 基准（主屏左下角是原点）

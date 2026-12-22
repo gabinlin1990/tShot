@@ -207,7 +207,10 @@ extension SelectionView {
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
         switch mode {
         case .creating:
-            selection = snappedCreateRect(from: anchor, to: freePoint)
+            // 单击（没拖出框）→ 光标下的窗口整体做选区（iShot 式）；拖拽 → 起止点吸附建框
+            selection = SelectionSnap.finishedCreating(from: anchor, to: freePoint,
+                                                       windowFrames: windowFrames,
+                                                       candidates: snapCandidates())
         case .moving:
             selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset)
         case .resizing(let handle):
