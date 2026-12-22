@@ -1,6 +1,10 @@
 #!/bin/bash
 # 单测：把纯逻辑源码 + 测试文件编成一个命令行程序跑断言。
 # 不需要启动 App，也不需要屏幕录制权限。用法: bash scripts/test.sh
+# 同一批断言也能在 Xcode 里跑（⌘U）或命令行跑：
+#   DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+#   xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
+# （Xcode 侧由 tShotTests target 里的 tShotHarnessTests 包一层 XCTest，断言代码共用 Tests/*.swift）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

@@ -1,0 +1,153 @@
+import XCTest
+
+/// 把仓库里已有的自定义断言包成 XCTest 用例。
+///
+/// `Tests/*.swift` 里每个 `runXxxTests()` 都跑一组断言并返回「失败条数」，
+/// 所以这里每个测试组一个 `func`，内部只断言返回值为 0。
+/// 断言逻辑与 `scripts/test.sh`（swiftc 命令行）完全共用同一份 `Tests/` 代码，不重复实现。
+/// 说明：`Tests/main.swift`（命令行入口，有顶层代码）不参与本 target。
+final class tShotHarnessTests: XCTestCase {
+    func testStatusBarIcon() {
+        XCTAssertEqual(runStatusBarIconTests(), 0, "状态栏图标断言有失败")
+    }
+
+    func testStatusBarVisibility() {
+        XCTAssertEqual(runStatusBarVisibilityTests(), 0, "状态栏显示/隐藏断言有失败")
+    }
+
+    func testGeometry() {
+        XCTAssertEqual(runGeometryTests(), 0, "选区几何断言有失败")
+    }
+
+    func testAnnotationSession() {
+        XCTAssertEqual(runAnnotationSessionTests(), 0, "标注会话断言有失败")
+    }
+
+    func testHistory() {
+        XCTAssertEqual(runHistoryTests(), 0, "撤销/重做历史断言有失败")
+    }
+
+    func testHotKeyConfig() {
+        XCTAssertEqual(runHotKeyConfigTests(), 0, "快捷键配置断言有失败")
+    }
+
+    func testAnnotationTools() {
+        XCTAssertEqual(runAnnotationToolsTests(), 0, "标注工具断言有失败")
+    }
+
+    func testOCR() {
+        XCTAssertEqual(runOCRTests(), 0, "OCR 断言有失败")
+    }
+
+    func testStitch() {
+        XCTAssertEqual(runStitchTests(), 0, "长截图拼接断言有失败")
+    }
+
+    func testLongCaptureSession() {
+        XCTAssertEqual(runLongCaptureSessionTests(), 0, "长截图会话断言有失败")
+    }
+
+    func testLongCaptureCapture() {
+        XCTAssertEqual(runLongCaptureCaptureTests(), 0, "长截图抓帧断言有失败")
+    }
+
+    func testLongCapturePreviewLayout() {
+        XCTAssertEqual(runLongCapturePreviewLayoutTests(), 0, "长截图预览布局断言有失败")
+    }
+
+    func testOCRCrop() {
+        XCTAssertEqual(runOCRCropTests(), 0, "OCR 裁剪断言有失败")
+    }
+
+    func testAnnotationPainter() {
+        XCTAssertEqual(runAnnotationPainterTests(), 0, "AnnotationPainter 断言有失败")
+    }
+
+    func testDocumentModel() {
+        XCTAssertEqual(runDocumentModelTests(), 0, "文档模型断言有失败")
+    }
+
+    func testToolbarLayout() {
+        XCTAssertEqual(runToolbarLayoutTests(), 0, "工具栏布局断言有失败")
+    }
+
+    func testScreenshotOutput() {
+        XCTAssertEqual(runScreenshotOutputTests(), 0, "截图输出断言有失败")
+    }
+
+    func testStylePersistence() {
+        XCTAssertEqual(runStylePersistenceTests(), 0, "工具样式持久化断言有失败")
+    }
+
+    func testSelectionInteraction() {
+        XCTAssertEqual(runSelectionInteractionTests(), 0, "选区交互判定断言有失败")
+    }
+
+    func testSelectionSnap() {
+        XCTAssertEqual(runSelectionSnapTests(), 0, "选区吸附断言有失败")
+    }
+
+    func testColorMagnifier() {
+        XCTAssertEqual(runColorMagnifierTests(), 0, "放大镜断言有失败")
+    }
+
+    func testSelectionCursor() {
+        XCTAssertEqual(runSelectionCursorTests(), 0, "光标断言有失败")
+    }
+
+    func testSelectionOverlayLayout() {
+        XCTAssertEqual(runSelectionOverlayLayoutTests(), 0, "遮罩布局断言有失败")
+    }
+
+    func testL10nTooltip() {
+        XCTAssertEqual(runL10nTooltipTests(), 0, "文案与悬停说明断言有失败")
+    }
+
+    func testRecording() {
+        XCTAssertEqual(runRecordingTests(), 0, "录屏断言有失败")
+    }
+
+    func testRecordingAudio() {
+        XCTAssertEqual(runRecordingAudioTests(), 0, "录音混音断言有失败")
+    }
+
+    func testRecordingTimeline() {
+        XCTAssertEqual(runRecordingTimelineTests(), 0, "录屏时间轴断言有失败")
+    }
+
+    func testShelfStore() {
+        XCTAssertEqual(runShelfStoreTests(), 0, "截图暂存断言有失败")
+    }
+
+    func testCrossScreenCompose() {
+        XCTAssertEqual(runCrossScreenComposeTests(), 0, "跨屏合成断言有失败")
+    }
+
+    func testCrossScreenStitch() {
+        XCTAssertEqual(runCrossScreenStitchTests(), 0, "跨屏拼接断言有失败")
+    }
+
+    func testPinOpacity() {
+        XCTAssertEqual(runPinOpacityTests(), 0, "贴图透明度断言有失败")
+    }
+
+    func testOutputPreferences() {
+        XCTAssertEqual(runOutputPreferencesTests(), 0, "输出偏好断言有失败")
+    }
+
+    func testThumbnailNotification() {
+        XCTAssertEqual(runThumbnailNotificationTests(), 0, "缩略通知断言有失败")
+    }
+
+    func testHotKeyConflict() {
+        XCTAssertEqual(runHotKeyConflictTests(), 0, "快捷键冲突断言有失败")
+    }
+
+    func testConfigRobustness() {
+        XCTAssertEqual(runConfigRobustnessTests(), 0, "配置健壮性断言有失败")
+    }
+
+    func testLaunchGuideDiagnostics() {
+        XCTAssertEqual(runLaunchGuideDiagnosticsTests(), 0, "首次引导/开机自启/诊断信息断言有失败")
+    }
+}
