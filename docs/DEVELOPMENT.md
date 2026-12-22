@@ -20,6 +20,13 @@
 - **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
 - **不要引入第三方依赖**（保持零依赖、完全离线）
 
+## 加一个设置项 / 设置分区
+
+设置窗口是「左侧分区导航 + 右侧表单」：`SettingsPage`（`UI/SettingsWindowController.swift`）决定侧栏分区，`UI/SettingsWindowController+Pages.swift` 里每页由 `SettingsSectionSpec`（标题 + 高度 + 构建闭包）拼装，样式是平铺分区标题 + 细线，不做卡片。
+
+- **给已有分区加一项**：在对应 `xxxSections()` 里追加一个 `SettingsSectionSpec`（或往现有 spec 里加一行），持久化走 `Domain/` 的版本化存储，文案用 `L10n.t`
+- **新增独立分区**（如后续录屏 / 翻译 / 二维码）：`SettingsPage` 加 case 与中英文标题 → `buildPage` 的 `switch` 接一页 → 侧栏自动生成，不用动布局代码
+
 ## 加一个测试组
 
 1. 新建 `Tests/XxxTests.swift`，提供 `func runXxxTests() -> Int`（返回失败断言数，全过时打印 `✅ … 项断言全部通过`）

@@ -1,6 +1,7 @@
 import Cocoa
 
-/// 设置窗口里的分区卡片：圆角底 + 顶部小标题；子控件用卡片内坐标（左下原点）摆放。
+/// 设置页里的一个分区：极简平铺风——顶部小标题 + 细分隔线，不画卡片底。
+/// 子控件用分区内坐标（左下原点）摆放；内容放在分隔线下方。
 final class SettingsSectionView: NSView {
     let title: String
 
@@ -13,21 +14,19 @@ final class SettingsSectionView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// 卡片标题占的顶部高度（子控件从 `bounds.maxY - headerHeight` 往下摆）
-    static let headerHeight: CGFloat = 34
+    /// 分区标题区域高度（顶部 30pt 留给标题 + 分隔线）
+    static let headerHeight: CGFloat = 30
 
     override func draw(_ dirtyRect: NSRect) {
-        let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        NSColor.controlBackgroundColor.setFill()
-        box.fill()
-        NSColor.separatorColor.setStroke()
-        box.lineWidth = 1
-        box.stroke()
-
+        // 标题：小号半粗、次要色，像配置文件里的分区注释
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
             .foregroundColor: NSColor.secondaryLabelColor
         ]
-        (title as NSString).draw(at: CGPoint(x: 14, y: bounds.maxY - 14 - 15), withAttributes: attributes)
+        (title as NSString).draw(at: CGPoint(x: 0, y: bounds.maxY - 20), withAttributes: attributes)
+
+        // 细分级分隔线（比卡片边框更克制）
+        NSColor.separatorColor.setFill()
+        NSRect(x: 0, y: bounds.maxY - Self.headerHeight, width: bounds.width, height: 1).fill()
     }
 }
