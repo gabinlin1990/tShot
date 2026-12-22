@@ -25,7 +25,7 @@
 - Xcode（当前开发环境：macOS 27.3 / Xcode 27.3 / Swift 6.4）；仅跑测试也可用 Command Line Tools + `bash scripts/test.sh`
 - 首次使用需在 系统设置 → 隐私与安全性 → **屏幕录制** 中授权（见 [docs/USAGE.md#首次运行屏幕录制权限](docs/USAGE.md#首次运行屏幕录制权限)）
 
-> ⚠️ 已知待修：工程里的 `MACOSX_DEPLOYMENT_TARGET` 目前是 27.3（README 标称 14+），上架 / 分发前需改回 14.0 并做沙盒、隐私清单等 App Store 合规项。
+工程已包含 `PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults 与文件时间戳按 CA92.1 / C617.1 声明）与中英 `InfoPlist.strings`；最小系统版本 14.0。上架前仍需处理 App Sandbox 与签名身份等事项，见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#状态--发布待办app-store-上架前)。
 
 ## 快速开始
 

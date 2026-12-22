@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 上架通用准备（不上架也受益）
+- 修正最小系统版本：`MACOSX_DEPLOYMENT_TARGET` 27.3 → **14.0**（Xcode 构建 + 测试按 14.0 通过）
+- 新增 `tShot/PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults `CA92.1`、FileTimestamp `C617.1`/`3B52.1`），已随 App 打入 Resources
+- `INFO` 补 `LSApplicationCategoryType=public.app-category.productivity`、`NSHumanReadableCopyright`
+- 新增 `tShot/zh-Hans.lproj/InfoPlist.strings` + `en.lproj/InfoPlist.strings`（显示名、麦克风用途本地化）
+
 ### 工程 / 开源基础
 - 新增 **Apache-2.0** 许可证（LICENSE）
 - 源码按职责分目录：`tShot/App`、`tShot/Domain`、`tShot/UI`、`tShot/Flows`、`tShot/Capabilities`；拆分 5 个超长文件（SettingsWindowController / AppDelegate / RecordingAudioMixer / SelectionView+Interaction / RecordingFlowController）

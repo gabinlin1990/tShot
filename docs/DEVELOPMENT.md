@@ -34,9 +34,11 @@
 
 ## 状态 / 发布待办（App Store 上架前）
 
-- [ ] `MACOSX_DEPLOYMENT_TARGET` 从 27.3 改为 14.0
+- [x] `MACOSX_DEPLOYMENT_TARGET` 改为 14.0（构建 / 测试已按 14.0 验证）
+- [x] 添加 `PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults `CA92.1`、文件时间戳 `C617.1`/`3B52.1`）
+- [x] `LSApplicationCategoryType`（`public.app-category.productivity`）、`NSHumanReadableCopyright`
+- [x] `InfoPlist.strings` 中英本地化（`zh-Hans.lproj` / `en.lproj`：显示名、麦克风用途）
 - [ ] 开启 App Sandbox + entitlements（`user-selected.read-write`、`bookmarks.app-scope`；自动保存目录改 security-scoped bookmark）
-- [ ] 添加 `PrivacyInfo.xcprivacy`（UserDefaults 声明 CA92.1；无追踪 / 不收集数据）
-- [ ] 正式 Bundle ID、`DEVELOPMENT_TEAM`、Hardened Runtime、`LSApplicationCategoryType`、版权文案
-- [ ] `InfoPlist.strings` 中英本地化、App Store 截图 / 预览 / 隐私政策链接 / Review Notes
-- [ ] VoiceOver 无障碍标签（自绘工具栏与面板）
+- [ ] 正式 Bundle ID（当前 `com.github.gabinlin1990.tshot.tShot`，改 ID 会换 UserDefaults 域需迁移）、`DEVELOPMENT_TEAM`、Hardened Runtime、通用二进制（Intel slice）
+- [ ] App Store Connect 物料：截图 / 预览 / 中英描述 / 关键词、隐私政策链接、Review Notes（屏幕录制权限流程 + 不联网）
+- [ ] VoiceOver 无障碍标签（自绘工具栏与面板，进行中）
