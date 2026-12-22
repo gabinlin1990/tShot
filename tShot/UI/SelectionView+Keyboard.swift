@@ -7,25 +7,58 @@ extension SelectionView {
     override func keyDown(with event: NSEvent) {
         // 方向键：平移当前焦点（选中标注优先；否则移动选区）；按住 Shift 一次 10 点
         if let delta = AnnotationGeometry.nudgeDelta(keyCode: event.keyCode) {
+            if isShortcutHelpVisible {
+                hideShortcutHelp()
+                return
+            }
             let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
             nudgeFocused(dx: delta.width * step, dy: delta.height * step)
             return
         }
-        // 工具区快捷键：键位与匹配全部收在 `SelectionShortcuts`（唯一事实源），这里只做分发
-        guard textEditor == nil, let command = SelectionShortcuts.command(for: event) else {
+        // 文本原地编辑中：快捷键全部让给输入框（Esc 由 TextEditorView 同源匹配取消键）
+        guard textEditor == nil else {
             super.keyDown(with: event)
+            return
+        }
+        // 工具区快捷键：键位与匹配全部收在 `SelectionShortcuts`（唯一事实源），这里只做分发
+        guard let command = SelectionShortcuts.command(for: event) else {
+            if isShortcutHelpVisible {
+                hideShortcutHelp()
+                return
+            }
+            super.keyDown(with: event)
+            return
+        }
+        if isShortcutHelpVisible {
+            switch command {
+            case .cancel, .help:
+                hideShortcutHelp()
+            default:
+                // 其它快捷键：先收起速查浮层，再按正常流程执行
+                hideShortcutHelp()
+                performShortcut(command)
+            }
             return
         }
         performShortcut(command)
     }
 
-    /// 工具区快捷键 → 现有操作（与点工具栏按钮 / 点 ✓ / 按方向键走同一批方法，不另起逻辑）
+    /// 工具区快捷键 → 现有操作（与点工具栏按钮 / 点 ✓ / 按方向键走同一批方法，不另起逻辑）。
+    /// 行前先查 `SelectionShortcuts.blockReason`：录制选区只放行确认 / 取消，无有效选区 / 不可撤销等给轻提示。
     func performShortcut(_ command: SelectionShortcuts.Command) {
+        let hasValidSelection = SelectionGeometry.isValid(selection)
+        if let reason = SelectionShortcuts.blockReason(for: command,
+                                                       isRecordingPicker: isRecordingPicker,
+                                                       hasValidSelection: hasValidSelection,
+                                                       canUndo: history.canUndo,
+                                                       canRedo: history.canRedo) {
+            showShortcutFeedback(reason)
+            return
+        }
         switch command {
         case .tool(let tool):
-            // 录制选区模式没有工具栏；选区还没拉出来时也不切工具（与工具栏只在有效选区出现一致）
-            guard !isRecordingPicker, SelectionGeometry.isValid(selection) else { return }
             handleToolbarClick(.tool(tool))
+            announceAccessibility(AccessibilityLabels.toolSelected(tool))
         case .pin:
             pinToScreen()
         case .undo:
@@ -43,7 +76,11 @@ extension SelectionView {
         case .copy:
             copyToClipboard()
         case .copyColor:
-            copyColorHexUnderCursor()
+            if !copyColorHexUnderCursor() {
+                showShortcutFeedback(.noColorUnderCursor)
+            }
+        case .help:
+            showShortcutHelp()
         case .cancel:
             onCancel?()
         }
@@ -90,6 +127,9 @@ extension SelectionView {
                                                 to: CGPoint(x: selection.minX + dx, y: selection.minY + dy),
                                                 grabOffset: .zero, bounds: bounds)
         }
+        if isRecordingPicker, SelectionGeometry.isValid(selection) {
+            onRecordingSelectionChanged?(selection)
+        }
         needsDisplay = true
     }
 
@@ -115,6 +155,7 @@ extension SelectionView {
             NSSound.beep()
             return
         }
+        announceAccessibility(AccessibilityLabels.ocrStarted())
         // 选区 → 全局屏幕坐标：给「正在识别文字…」进度提示定位用（贴选区上方）
         let windowRect = convert(selection, to: nil)
         let screenRect = window?.convertToScreen(windowRect)
@@ -122,14 +163,19 @@ extension SelectionView {
             fullImage: screenshotCG,
             viewSize: bounds.size,
             selection: selection,
-            screenRect: screenRect
-        ) { [weak self] message in
-            self?.showOCRFailure(message)
-        }
+            screenRect: screenRect,
+            onSuccess: { [weak self] in
+                self?.announceAccessibility(AccessibilityLabels.ocrFinished())
+            },
+            onError: { [weak self] message in
+                self?.showOCRFailure(message)
+            }
+        )
     }
 
     /// OCR 失败 / 没识别到文字：弹提示（遮罩是 screenSaver 层级，提示窗要再高一档才看得见）
     private func showOCRFailure(_ message: String) {
+        announceAccessibility(AccessibilityLabels.ocrFailed(message), priority: .high)
         let alert = NSAlert()
         alert.messageText = L10n.t("文字识别失败", "Text recognition failed")
         alert.informativeText = message

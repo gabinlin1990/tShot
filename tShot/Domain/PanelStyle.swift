@@ -34,8 +34,19 @@ enum PanelStyle {
         path.stroke()
     }
 
+    /// 系统开启「减弱动态效果」时把淡入/淡出时长压成 0（跳过动画）；可注入布尔值便于单测
+    static func effectiveDuration(_ duration: TimeInterval,
+                                  reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) -> TimeInterval {
+        (reduceMotion || duration <= 0) ? 0 : duration
+    }
+
     /// 无焦点浮窗的轻微淡入：alpha 0 → 1，不阻塞事件循环（窗口立即可收键盘/鼠标事件）
     static func fadeIn(_ window: NSWindow, duration: TimeInterval = PanelStyle.fadeInDuration) {
+        let duration = effectiveDuration(duration)
+        guard duration > 0 else {
+            window.alphaValue = 1
+            return
+        }
         window.alphaValue = 0
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
@@ -47,6 +58,12 @@ enum PanelStyle {
     /// 淡出（通知消失时用）；`completion` 在动画结束后回调
     static func fadeOut(_ window: NSWindow, duration: TimeInterval = PanelStyle.fadeInDuration,
                         completion: @escaping () -> Void) {
+        let duration = effectiveDuration(duration)
+        guard duration > 0 else {
+            window.alphaValue = 0
+            completion()
+            return
+        }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)

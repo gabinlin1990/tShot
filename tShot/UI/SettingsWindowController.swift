@@ -52,6 +52,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let scrollView = NSScrollView()
     let documentView = NSView()
     var selectedPage: SettingsPage = .general
+    // 标注页：选区快捷键录制控件与单条重置按钮（切页 / 重建时清空）
+    var shortcutRecorders: [SelectionShortcutRecorderView] = []
+    var shortcutResetButtons: [(command: SelectionShortcuts.Command, button: NSButton)] = []
 
     /// 窗口尺寸（内容坐标）：左侧分区栏 + 右侧当前页表单
     static let windowSize = CGSize(width: 640, height: 460)
@@ -223,7 +226,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// 切到某个分区：离开快捷键页时取消录制状态，避免后台还吞按键
     func switchPage(to page: SettingsPage) {
         guard page != selectedPage else { return }
-        if selectedPage == .shortcuts {
+        if selectedPage == .shortcuts || selectedPage == .annotate {
             cancelHotKeyRecording()
         }
         selectedPage = page
@@ -237,6 +240,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         captureRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
         pinRecorder.cancelRecording()
+        shortcutRecorders.forEach { $0.cancelRecording() }
     }
 
     // MARK: - 侧栏数据源 / 代理
@@ -380,6 +384,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         onRecordingConfigChange(config)
     }
 
+    // MARK: - 选区快捷键重置 + 刷新
+
+    /// 刷新标注页所有选区快捷键控件（录制新键 / 重置 / 恢复全部默认后调用）
+    func refreshSelectionShortcutRows() {
+        shortcutRecorders.forEach { $0.refreshAccessibility() }
+        for entry in shortcutResetButtons {
+            entry.button.isEnabled = SelectionShortcuts.binding(for: entry.command)
+                != SelectionShortcuts.defaultBindings[entry.command]
+        }
+    }
+
+    /// 单条恢复默认（若默认键位被别的自定义键占用，那条也会一并恢复默认）
+    @objc func resetSelectionShortcut(_ sender: NSButton) {
+        guard let entry = shortcutResetButtons.first(where: { $0.button === sender }) else { return }
+        shortcutRecorders.forEach { $0.cancelRecording() }
+        SelectionShortcuts.resetBinding(for: entry.command)
+        refreshSelectionShortcutRows()
+    }
+
+    /// 全部选区快捷键恢复默认（清除持久化）
+    @objc func resetAllSelectionShortcuts() {
+        shortcutRecorders.forEach { $0.cancelRecording() }
+        SelectionShortcuts.resetAll()
+        refreshSelectionShortcutRows()
+        AccessibilityAnnouncement.post(L10n.t("已恢复默认选区快捷键", "Tool area shortcuts reset to defaults"))
+    }
+
     /// 恢复默认工具样式：清掉持久化并重置当前遮罩（经 AppDelegate 接线）；按钮短暂变「已恢复默认」
     @objc func resetToolStyles() {
         onResetToolStyles()
@@ -402,6 +433,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     func windowWillClose(_ notification: Notification) {
         cancelHotKeyRecording()
+    }
+}
+
+extension SettingsWindowController: SelectionShortcutRecorderDelegate {
+    func selectionShortcutRecorderWillBeginRecording(_ recorder: SelectionShortcutRecorderView) {
+        // 同一时间只允许一个录制框在等按键
+        shortcutRecorders.forEach { if $0 !== recorder { $0.cancelRecording() } }
+        captureRecorder.cancelRecording()
+        recordingRecorder.cancelRecording()
+        pinRecorder.cancelRecording()
+    }
+
+    func selectionShortcutRecorderDidCommit(_ recorder: SelectionShortcutRecorderView) {
+        refreshSelectionShortcutRows()
     }
 }
 

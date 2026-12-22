@@ -3,13 +3,15 @@ import Cocoa
 
 /// 截图遮罩「工具区」快捷键的唯一事实源。
 ///
-/// 所有按键定义、事件匹配与显示串都在这里：
+/// 所有按键定义、事件匹配、用户自定义持久化与显示串都在这里：
 /// - 键处理（`SelectionView+Keyboard`）只问 `command(for:)`，UI 层不写裸 keyCode；
-/// - 工具栏悬停说明 / VoiceOver 标签 / 设置页快捷键表都从 `title(for:)` + `displayString(for:)` 取；
-/// - 单测直接验证这张表。
+/// - 工具栏悬停说明 / VoiceOver 标签 / 速查浮层 / 设置页快捷键表都从 `title` + `detail` + `displayString` 取；
+/// - 用户可在设置 → 标注页录制新键位：持久化到 UserDefaults（版本化 JSON 快照），冲突/不支持的键拒绝；
+/// - 单测直接验证这张表与持久化。
 ///
-/// 键位对齐 iShot 的标注快捷键：方框 1、箭头 4、画笔 5、马赛克 6、文本 7，
-/// 贴图 T、OCR O、长截图 S、保存 U / ⌘S、确认 ↩、复制 ⌘C、取色 C、撤销 ⌘Z、重做 ⇧⌘Z、取消 ESC。
+/// 默认键位对齐 iShot 的标注快捷键：方框 1、箭头 4、画笔 5、马赛克 6、文本 7，
+/// 贴图 T、OCR O、长截图 S、保存 U、确认 ↩、复制 ⌘C、取色 C、撤销 ⌘Z、重做 ⇧⌘Z、
+/// 快捷键速查 ?、取消 ESC。
 /// 2 / 3 / 8 / 9 留给以后新增的标注工具（椭圆 / 直线 / 步骤 / 高亮），避免将来重排键位。
 enum SelectionShortcuts {
     // MARK: - 修饰键
@@ -38,15 +40,18 @@ enum SelectionShortcuts {
             self = mods
         }
 
-        /// 显示顺序与 `HotKeyConfig` 一致：⌃⌥⇧⌘
-        var symbols: String {
-            var result = ""
-            if contains(.control) { result += "⌃" }
-            if contains(.option) { result += "⌥" }
-            if contains(.shift) { result += "⇧" }
-            if contains(.command) { result += "⌘" }
+        /// 显示顺序与 `HotKeyConfig` 一致：⌃⌥⇧⌘（每个符号一个独立键帽）
+        var keycaps: [String] {
+            var result: [String] = []
+            if contains(.control) { result.append("⌃") }
+            if contains(.option) { result.append("⌥") }
+            if contains(.shift) { result.append("⇧") }
+            if contains(.command) { result.append("⌘") }
             return result
         }
+
+        /// 组合显示串（如 ⌃⌥⇧⌘）
+        var symbols: String { keycaps.joined() }
     }
 
     // MARK: - 按键 / 命令
@@ -56,16 +61,74 @@ enum SelectionShortcuts {
         let modifiers: Modifiers
 
         init(_ keyCode: Int, _ modifiers: Modifiers = []) {
-            self.keyCode = UInt16(keyCode)
-            self.modifiers = modifiers
+            self.keyCode = Self.canonicalKeyCode(UInt16(keyCode))
+            self.modifiers = modifiers.intersection(.relevant)
+        }
+
+        init(keyCode: UInt16, modifiers: Modifiers) {
+            self.init(Int(keyCode), modifiers)
+        }
+
+        /// 小键盘回车与大键盘回车视为同一个键（录哪个都绑定到 ↩，显示也统一）
+        static func canonicalKeyCode(_ keyCode: UInt16) -> UInt16 {
+            keyCode == UInt16(kVK_ANSI_KeypadEnter) ? UInt16(kVK_Return) : keyCode
+        }
+
+        /// 有可读键名才算受支持的快捷键（方向键留给微调，不作为快捷键录制）
+        var isSupported: Bool { Self.keyName(for: keyCode) != nil }
+
+        /// ⇧/ 显示成 ?，不拆成 ⇧ + /（默认快捷键速查键位）
+        var isQuestionMark: Bool {
+            keyCode == UInt16(kVK_ANSI_Slash) && modifiers == .shift
         }
 
         var displayString: String {
-            modifiers.symbols + Self.keyLabel(for: keyCode)
+            isQuestionMark ? "?" : modifiers.symbols + (Self.keyName(for: keyCode) ?? "?")
         }
 
-        private static func keyLabel(for keyCode: UInt16) -> String {
+        /// 设置页键帽：修饰键逐个拆开（⇧ / ⌘ / Z），? 保持单个键帽
+        var keycapLabels: [String] {
+            if isQuestionMark { return ["?"] }
+            return modifiers.keycaps + [Self.keyName(for: keyCode) ?? "?"]
+        }
+
+        /// 从键盘事件提取候选绑定（仅接受受支持的键）
+        static func from(event: NSEvent) -> Binding? {
+            guard event.type == .keyDown else { return nil }
+            let binding = Binding(Int(event.keyCode), Modifiers(eventFlags: event.modifierFlags))
+            return binding.isSupported ? binding : nil
+        }
+
+        /// 键名表（与 `HotKeyConfig` 的键名风格保持一致）
+        static func keyName(for keyCode: UInt16) -> String? {
             switch Int(keyCode) {
+            case kVK_ANSI_A: return "A"
+            case kVK_ANSI_B: return "B"
+            case kVK_ANSI_C: return "C"
+            case kVK_ANSI_D: return "D"
+            case kVK_ANSI_E: return "E"
+            case kVK_ANSI_F: return "F"
+            case kVK_ANSI_G: return "G"
+            case kVK_ANSI_H: return "H"
+            case kVK_ANSI_I: return "I"
+            case kVK_ANSI_J: return "J"
+            case kVK_ANSI_K: return "K"
+            case kVK_ANSI_L: return "L"
+            case kVK_ANSI_M: return "M"
+            case kVK_ANSI_N: return "N"
+            case kVK_ANSI_O: return "O"
+            case kVK_ANSI_P: return "P"
+            case kVK_ANSI_Q: return "Q"
+            case kVK_ANSI_R: return "R"
+            case kVK_ANSI_S: return "S"
+            case kVK_ANSI_T: return "T"
+            case kVK_ANSI_U: return "U"
+            case kVK_ANSI_V: return "V"
+            case kVK_ANSI_W: return "W"
+            case kVK_ANSI_X: return "X"
+            case kVK_ANSI_Y: return "Y"
+            case kVK_ANSI_Z: return "Z"
+            case kVK_ANSI_0: return "0"
             case kVK_ANSI_1: return "1"
             case kVK_ANSI_2: return "2"
             case kVK_ANSI_3: return "3"
@@ -75,15 +138,64 @@ enum SelectionShortcuts {
             case kVK_ANSI_7: return "7"
             case kVK_ANSI_8: return "8"
             case kVK_ANSI_9: return "9"
-            case kVK_ANSI_O: return "O"
-            case kVK_ANSI_T: return "T"
-            case kVK_ANSI_S: return "S"
-            case kVK_ANSI_U: return "U"
-            case kVK_ANSI_C: return "C"
-            case kVK_ANSI_Z: return "Z"
+            case kVK_ANSI_Minus: return "-"
+            case kVK_ANSI_Equal: return "="
+            case kVK_ANSI_LeftBracket: return "["
+            case kVK_ANSI_RightBracket: return "]"
+            case kVK_ANSI_Backslash: return "\\"
+            case kVK_ANSI_Semicolon: return ";"
+            case kVK_ANSI_Quote: return "'"
+            case kVK_ANSI_Grave: return "`"
+            case kVK_ANSI_Comma: return ","
+            case kVK_ANSI_Period: return "."
+            case kVK_ANSI_Slash: return "/"
             case kVK_Return, kVK_ANSI_KeypadEnter: return "↩"
+            case kVK_Tab: return "⇥"
+            case kVK_Space: return "Space"
+            case kVK_Delete: return "⌫"
+            case kVK_ForwardDelete: return "⌦"
             case kVK_Escape: return "ESC"
-            default: return "?"
+            case kVK_Home: return "↖"
+            case kVK_End: return "↘"
+            case kVK_PageUp: return "⇞"
+            case kVK_PageDown: return "⇟"
+            case kVK_ANSI_Keypad0: return "0"
+            case kVK_ANSI_Keypad1: return "1"
+            case kVK_ANSI_Keypad2: return "2"
+            case kVK_ANSI_Keypad3: return "3"
+            case kVK_ANSI_Keypad4: return "4"
+            case kVK_ANSI_Keypad5: return "5"
+            case kVK_ANSI_Keypad6: return "6"
+            case kVK_ANSI_Keypad7: return "7"
+            case kVK_ANSI_Keypad8: return "8"
+            case kVK_ANSI_Keypad9: return "9"
+            case kVK_ANSI_KeypadDecimal: return "."
+            case kVK_ANSI_KeypadPlus: return "+"
+            case kVK_ANSI_KeypadMinus: return "-"
+            case kVK_ANSI_KeypadMultiply: return "*"
+            case kVK_ANSI_KeypadDivide: return "/"
+            case kVK_ANSI_KeypadEquals: return "="
+            case kVK_F1: return "F1"
+            case kVK_F2: return "F2"
+            case kVK_F3: return "F3"
+            case kVK_F4: return "F4"
+            case kVK_F5: return "F5"
+            case kVK_F6: return "F6"
+            case kVK_F7: return "F7"
+            case kVK_F8: return "F8"
+            case kVK_F9: return "F9"
+            case kVK_F10: return "F10"
+            case kVK_F11: return "F11"
+            case kVK_F12: return "F12"
+            case kVK_F13: return "F13"
+            case kVK_F14: return "F14"
+            case kVK_F15: return "F15"
+            case kVK_F16: return "F16"
+            case kVK_F17: return "F17"
+            case kVK_F18: return "F18"
+            case kVK_F19: return "F19"
+            case kVK_F20: return "F20"
+            default: return nil
             }
         }
     }
@@ -100,7 +212,48 @@ enum SelectionShortcuts {
         case confirm
         case copy
         case copyColor
+        case help
         case cancel
+
+        /// 持久化键（跨版本稳定，不用 hashValue）
+        var persistenceKey: String {
+            switch self {
+            case .tool(let tool): return "tool.\(tool.persistenceKey)"
+            case .pin: return "pin"
+            case .undo: return "undo"
+            case .redo: return "redo"
+            case .ocr: return "ocr"
+            case .longCapture: return "longCapture"
+            case .save: return "save"
+            case .confirm: return "confirm"
+            case .copy: return "copy"
+            case .copyColor: return "copyColor"
+            case .help: return "help"
+            case .cancel: return "cancel"
+            }
+        }
+
+        init?(persistenceKey: String) {
+            if persistenceKey.hasPrefix("tool.") {
+                guard let tool = AnnotationTool(persistenceKey: String(persistenceKey.dropFirst(5))) else { return nil }
+                self = .tool(tool)
+                return
+            }
+            switch persistenceKey {
+            case "pin": self = .pin
+            case "undo": self = .undo
+            case "redo": self = .redo
+            case "ocr": self = .ocr
+            case "longCapture": self = .longCapture
+            case "save": self = .save
+            case "confirm": self = .confirm
+            case "copy": self = .copy
+            case "copyColor": self = .copyColor
+            case "help": self = .help
+            case "cancel": self = .cancel
+            default: return nil
+            }
+        }
     }
 
     /// 设置页 / 测试的稳定展示顺序（工具按工具栏从左到右）
@@ -109,66 +262,312 @@ enum SelectionShortcuts {
     ]
 
     static let actionCommands: [Command] = [
-        .pin, .undo, .redo, .ocr, .longCapture, .save, .confirm, .copy, .copyColor, .cancel
+        .pin, .undo, .redo, .ocr, .longCapture, .save, .confirm, .copy, .copyColor, .help, .cancel
     ]
 
     static let allCommands: [Command] = toolCommands + actionCommands
 
-    /// 全部键位（唯一出处）。一条命令可有多个绑定：
-    /// - 保存：`U`（对齐 iShot 的「保存为文件」）+ `⌘S`（macOS 习惯，对应「另存为」）
-    /// - 确认：主键盘回车 + 小键盘回车
-    static let bindings: [Command: [Binding]] = [
-        .tool(.rectangle): [Binding(kVK_ANSI_1)],
-        .tool(.arrow): [Binding(kVK_ANSI_4)],
-        .tool(.brush): [Binding(kVK_ANSI_5)],
-        .tool(.text): [Binding(kVK_ANSI_7)],
-        .tool(.mosaic): [Binding(kVK_ANSI_6)],
-        .pin: [Binding(kVK_ANSI_T)],
-        .undo: [Binding(kVK_ANSI_Z, .command)],
-        .redo: [Binding(kVK_ANSI_Z, [.command, .shift])],
-        .ocr: [Binding(kVK_ANSI_O)],
-        .longCapture: [Binding(kVK_ANSI_S)],
-        .save: [Binding(kVK_ANSI_U), Binding(kVK_ANSI_S, .command)],
-        .confirm: [Binding(kVK_Return), Binding(kVK_ANSI_KeypadEnter)],
-        .copy: [Binding(kVK_ANSI_C, .command)],
-        .copyColor: [Binding(kVK_ANSI_C)],
-        .cancel: [Binding(kVK_Escape)]
+    /// 默认键位（唯一出处，每条命令只保留一个键位；确认键的小键盘回车由 `canonicalKeyCode` 归并）
+    static let defaultBindings: [Command: Binding] = [
+        .tool(.rectangle): Binding(kVK_ANSI_1),
+        .tool(.arrow): Binding(kVK_ANSI_4),
+        .tool(.brush): Binding(kVK_ANSI_5),
+        .tool(.text): Binding(kVK_ANSI_7),
+        .tool(.mosaic): Binding(kVK_ANSI_6),
+        .pin: Binding(kVK_ANSI_T),
+        .undo: Binding(kVK_ANSI_Z, .command),
+        .redo: Binding(kVK_ANSI_Z, [.command, .shift]),
+        .ocr: Binding(kVK_ANSI_O),
+        .longCapture: Binding(kVK_ANSI_S),
+        .save: Binding(kVK_ANSI_U),
+        .confirm: Binding(kVK_Return),
+        .copy: Binding(kVK_ANSI_C, .command),
+        .copyColor: Binding(kVK_ANSI_C),
+        .help: Binding(kVK_ANSI_Slash, .shift),
+        .cancel: Binding(kVK_Escape)
     ]
 
-    // MARK: - 匹配
+    // MARK: - 配置（可持久化，所有查询按当前配置走）
+
+    struct Configuration: Equatable {
+        private let stored: [Command: Binding]
+
+        /// 默认配置
+        static let `default` = Configuration(validated: SelectionShortcuts.defaultBindings)
+
+        /// 用给定键位补齐默认值（不支持/非法键位落回默认）
+        init(bindings: [Command: Binding]) {
+            var merged = SelectionShortcuts.defaultBindings
+            for command in SelectionShortcuts.allCommands {
+                if let binding = bindings[command], binding.isSupported {
+                    merged[command] = binding
+                }
+            }
+            self.stored = merged
+        }
+
+        init(validated: [Command: Binding]) {
+            self.stored = validated
+        }
+
+        func binding(for command: Command) -> Binding {
+            stored[command] ?? SelectionShortcuts.defaultBindings[command] ?? Binding(kVK_ANSI_1)
+        }
+
+        func displayString(for command: Command) -> String {
+            binding(for: command).displayString
+        }
+
+        func keycaps(for command: Command) -> [String] {
+            binding(for: command).keycapLabels
+        }
+
+        func command(forKeyCode keyCode: UInt16, modifiers: Modifiers) -> Command? {
+            let canonical = Binding.canonicalKeyCode(keyCode)
+            let normalized = modifiers.intersection(.relevant)
+            for command in SelectionShortcuts.allCommands {
+                let entry = binding(for: command)
+                if entry.keyCode == canonical && entry.modifiers == normalized {
+                    return command
+                }
+            }
+            return nil
+        }
+
+        func command(for event: NSEvent) -> Command? {
+            command(forKeyCode: event.keyCode, modifiers: Modifiers(eventFlags: event.modifierFlags))
+        }
+
+        func matches(_ command: Command, event: NSEvent) -> Bool {
+            self.command(for: event) == command
+        }
+
+        /// 候选键位是否已被其它命令占用
+        func conflict(for candidate: Binding, excluding command: Command) -> Command? {
+            for other in SelectionShortcuts.allCommands where other != command {
+                let entry = binding(for: other)
+                if entry.keyCode == candidate.keyCode && entry.modifiers == candidate.modifiers {
+                    return other
+                }
+            }
+            return nil
+        }
+
+        func replacing(_ command: Command, with binding: Binding) -> Configuration {
+            var next = stored
+            next[command] = binding
+            return Configuration(validated: next)
+        }
+
+        /// 单条恢复默认；若默认键位被别的自定义命令占用，那条也一并恢复默认（默认键位彼此不冲突）
+        func resetting(_ command: Command) -> Configuration {
+            var next = stored
+            var queue = [command]
+            var visited = Set<Command>()
+            while let current = queue.popLast() {
+                guard visited.insert(current).inserted,
+                      let fallback = SelectionShortcuts.defaultBindings[current],
+                      next[current] != fallback else { continue }
+                next[current] = fallback
+                for other in SelectionShortcuts.allCommands where other != current {
+                    if let entry = next[other],
+                       entry.keyCode == fallback.keyCode && entry.modifiers == fallback.modifiers {
+                        queue.append(other)
+                    }
+                }
+            }
+            return Configuration(validated: next)
+        }
+    }
+
+    // MARK: - 持久化（版本化 JSON 快照，缺失 / 损坏 / 冲突回退默认）
+
+    /// 默认 UserDefaults 键（带版本号，后续格式变更可换新键）
+    static let defaultPersistenceKey = "tShot.selectionShortcuts.v1"
+    static let currentSnapshotVersion = 1
+
+    private struct StoredBinding: Codable {
+        var keyCode: UInt16
+        var modifiers: UInt
+    }
+
+    private struct Snapshot: Codable {
+        var version: Int
+        var bindings: [String: StoredBinding]
+    }
+
+    static func snapshotData(_ configuration: Configuration) -> Data? {
+        var stored: [String: StoredBinding] = [:]
+        for command in allCommands {
+            let entry = configuration.binding(for: command)
+            stored[command.persistenceKey] = StoredBinding(keyCode: entry.keyCode, modifiers: entry.modifiers.rawValue)
+        }
+        return try? JSONEncoder().encode(Snapshot(version: currentSnapshotVersion, bindings: stored))
+    }
+
+    /// 从快照还原：版本不对 / 键位非法 / 有重复键位 → 整体回退默认；未知键忽略、缺失命令补默认
+    static func configuration(from data: Data?) -> Configuration {
+        guard let data,
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
+              snapshot.version == currentSnapshotVersion else {
+            return .default
+        }
+        var merged = defaultBindings
+        for command in allCommands {
+            guard let raw = snapshot.bindings[command.persistenceKey] else { continue }
+            let binding = Binding(keyCode: raw.keyCode, modifiers: Modifiers(rawValue: raw.modifiers))
+            guard binding.isSupported else { return .default }
+            merged[command] = binding
+        }
+        var seen = Set<Binding>()
+        for command in allCommands {
+            guard let binding = merged[command] else { return .default }
+            guard seen.insert(binding).inserted else { return .default }
+        }
+        return Configuration(validated: merged)
+    }
+
+    static func load(defaults: UserDefaults = .standard,
+                     key: String = SelectionShortcuts.defaultPersistenceKey) -> Configuration {
+        configuration(from: defaults.data(forKey: key))
+    }
+
+    static func save(_ configuration: Configuration,
+                     defaults: UserDefaults = .standard,
+                     key: String = SelectionShortcuts.defaultPersistenceKey) {
+        if configuration == .default {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        guard let data = snapshotData(configuration) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    static func clearPersistence(defaults: UserDefaults = .standard,
+                                 key: String = SelectionShortcuts.defaultPersistenceKey) {
+        defaults.removeObject(forKey: key)
+    }
+
+    // MARK: - 当前生效配置（App 运行期缓存）
+
+    private static var cachedActive: Configuration?
+
+    /// 当前生效配置（首次读取从 UserDefaults 载入）
+    static var current: Configuration {
+        if let cachedActive { return cachedActive }
+        let loaded = load()
+        cachedActive = loaded
+        return loaded
+    }
+
+    /// 外部改了 UserDefaults 后强制重读（测试 / 诊断用）
+    static func reloadFromDefaults() {
+        cachedActive = nil
+    }
+
+    enum BindingUpdateResult: Equatable {
+        case updated
+        case unsupportedKey
+        case conflict(Command)
+    }
+
+    /// 校验并保存单条新键位：不支持的键 / 与其它命令冲突都拒绝，原值不变
+    static func update(_ binding: Binding, for command: Command) -> BindingUpdateResult {
+        guard binding.isSupported else { return .unsupportedKey }
+        let configuration = current
+        if let conflicting = configuration.conflict(for: binding, excluding: command) {
+            return .conflict(conflicting)
+        }
+        let next = configuration.replacing(command, with: binding)
+        save(next)
+        cachedActive = next
+        return .updated
+    }
+
+    /// 单条恢复默认（若默认键位与另一条冲突，那条也恢复默认）
+    static func resetBinding(for command: Command) {
+        let next = current.resetting(command)
+        save(next)
+        cachedActive = next
+    }
+
+    /// 全部恢复默认并清除持久化
+    static func resetAll() {
+        clearPersistence()
+        cachedActive = .default
+    }
+
+    static var hasCustomBindings: Bool {
+        current != .default
+    }
+
+    // MARK: - 匹配（转发到当前配置）
 
     /// 按键事件 → 命令（精确匹配修饰键；忽略 capsLock / fn / 小键盘标志等无关位）
     static func command(forKeyCode keyCode: UInt16, modifiers: Modifiers) -> Command? {
-        let normalized = modifiers.intersection(.relevant)
-        for command in allCommands {
-            guard let entries = bindings[command] else { continue }
-            if entries.contains(where: { $0.keyCode == keyCode && $0.modifiers == normalized }) {
-                return command
-            }
-        }
-        return nil
+        current.command(forKeyCode: keyCode, modifiers: modifiers)
     }
 
     static func command(for event: NSEvent) -> Command? {
-        command(forKeyCode: event.keyCode, modifiers: Modifiers(eventFlags: event.modifierFlags))
+        current.command(for: event)
     }
 
     static func matches(_ command: Command, event: NSEvent) -> Bool {
-        self.command(for: event) == command
+        current.matches(command, event: event)
     }
 
-    // MARK: - 显示（悬停说明 / 无障碍 / 设置页共用）
+    /// 快捷键在当前上下文是否可用；返回 nil 表示可以执行
+    enum BlockReason: Equatable {
+        case recordingPickerOnly
+        case noValidSelection
+        case nothingToUndo
+        case nothingToRedo
+        case noColorUnderCursor
+    }
 
-    /// 一条命令的显示串；多条绑定用 " / " 连接，显示相同的别名去重（如两个回车键都显示 ↩）
-    static func displayString(for command: Command) -> String {
-        guard let entries = bindings[command] else { return "" }
-        var seen = Set<String>()
-        var labels: [String] = []
-        for entry in entries {
-            let label = entry.displayString
-            if seen.insert(label).inserted { labels.append(label) }
+    static func blockReason(for command: Command,
+                            isRecordingPicker: Bool,
+                            hasValidSelection: Bool,
+                            canUndo: Bool,
+                            canRedo: Bool) -> BlockReason? {
+        if isRecordingPicker {
+            switch command {
+            case .cancel:
+                return nil
+            case .confirm:
+                return hasValidSelection ? nil : .noValidSelection
+            default:
+                return .recordingPickerOnly
+            }
         }
-        return labels.joined(separator: " / ")
+        switch command {
+        case .cancel, .help:
+            return nil
+        case .copyColor:
+            return nil   // 取色不要求选区；取不到颜色由取色动作给反馈
+        case .undo:
+            return canUndo ? nil : .nothingToUndo
+        case .redo:
+            return canRedo ? nil : .nothingToRedo
+        case .tool, .pin, .ocr, .longCapture, .save, .confirm, .copy:
+            return hasValidSelection ? nil : .noValidSelection
+        }
+    }
+
+    // MARK: - 显示（悬停说明 / 无障碍 / 速查 / 设置页共用）
+
+    static func binding(for command: Command) -> Binding {
+        current.binding(for: command)
+    }
+
+    /// 一条命令的显示串（单键位，无修饰键时就是键名本身）
+    static func displayString(for command: Command) -> String {
+        current.displayString(for: command)
+    }
+
+    /// 键帽拆分（修饰键逐个拆开；设置页 / 速查浮层用）
+    static func keycaps(for command: Command) -> [String] {
+        current.keycaps(for: command)
     }
 
     static func title(for command: Command) -> String {
@@ -190,12 +589,66 @@ enum SelectionShortcuts {
         case .confirm: return L10n.t("确认", "Confirm")
         case .copy: return L10n.t("复制到剪贴板", "Copy to clipboard")
         case .copyColor: return L10n.t("复制光标处颜色", "Copy color under cursor")
+        case .help: return L10n.t("快捷键速查", "Keyboard Shortcuts")
         case .cancel: return L10n.t("取消", "Cancel")
         }
     }
 
-    /// 按钮悬停说明 / VoiceOver 标签：「名称 (快捷键)」
-    static func tip(for command: Command) -> String {
-        "\(title(for: command)) (\(displayString(for: command)))"
+    /// 确认命令的标题跟随「确认动作」设置（tooltip / 无障碍标签用）
+    static func confirmTitle(for action: ConfirmAction) -> String {
+        switch action {
+        case .copy: return L10n.t("确认并复制到剪贴板", "Confirm & Copy to Clipboard")
+        case .save: return L10n.t("确认并保存到文件…", "Confirm & Save to File…")
+        case .pin: return L10n.t("确认并贴到屏幕上", "Confirm & Pin to Screen")
+        }
+    }
+
+    /// 悬停说明里的动作描述（中 / 英）
+    static func detail(for command: Command) -> String {
+        switch command {
+        case .tool(.rectangle):
+            return L10n.t("拖拽绘制矩形标注", "Drag to draw a rectangle")
+        case .tool(.arrow):
+            return L10n.t("拖拽绘制箭头标注", "Drag to draw an arrow")
+        case .tool(.brush):
+            return L10n.t("自由手绘标注", "Draw freehand")
+        case .tool(.text):
+            return L10n.t("点击输入文字", "Click to type text")
+        case .tool(.mosaic):
+            return L10n.t("拖拽遮挡敏感内容", "Drag to blur sensitive content")
+        case .pin:
+            return L10n.t("把选区钉在屏幕上", "Pin the selection on screen")
+        case .undo:
+            return L10n.t("撤销上一步标注", "Undo the last annotation")
+        case .redo:
+            return L10n.t("重做已撤销的标注", "Redo the undone annotation")
+        case .ocr:
+            return L10n.t("识别选区内的文字", "Recognize text in the selection")
+        case .longCapture:
+            return L10n.t("滚动页面并拼接成长图", "Scroll and stitch into a long screenshot")
+        case .save:
+            return L10n.t("把选区保存为 PNG 文件", "Save the selection as a PNG file")
+        case .confirm:
+            return L10n.t("按「截图 → 确认动作」设置执行当前动作", "Runs the action set in Capture → Confirm action")
+        case .copy:
+            return L10n.t("强制复制选区，不受确认动作设置影响", "Force copy the selection regardless of Confirm action")
+        case .copyColor:
+            return L10n.t("把光标下的像素颜色复制为 HEX", "Copy the pixel color under the cursor as HEX")
+        case .help:
+            return L10n.t("打开快捷键速查", "Show the shortcut cheat sheet")
+        case .cancel:
+            return L10n.t("关闭遮罩并退出本次截图", "Close the overlay and cancel this capture")
+        }
+    }
+
+    /// 简洁标签：「标题 (快捷键)」；确认按当前确认动作显示结果（无障碍标签 / 设置页用）
+    static func label(for command: Command, confirmAction: ConfirmAction = .copy) -> String {
+        let heading = command == .confirm ? confirmTitle(for: confirmAction) : title(for: command)
+        return "\(heading) (\(displayString(for: command)))"
+    }
+
+    /// 完整悬停说明：「标题 (快捷键)」换行 + 动作描述
+    static func tip(for command: Command, confirmAction: ConfirmAction = .copy) -> String {
+        "\(label(for: command, confirmAction: confirmAction))\n\(detail(for: command))"
     }
 }

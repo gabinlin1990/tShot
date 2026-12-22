@@ -88,4 +88,28 @@ extension NSView {
     func postAccessibilityLayoutChanged() {
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
+
+    /// 键盘操作反馈播报（切工具 / 取色 / OCR / 不可用原因等）：发 VoiceOver announcement
+    func announceAccessibility(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        AccessibilityAnnouncement.post(message, priority: priority)
+    }
+}
+
+/// VoiceOver 操作反馈的统一出口（不依赖具体视图；应用级公告）
+enum AccessibilityAnnouncement {
+    static func post(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        guard !message.isEmpty else { return }
+        NSAccessibility.post(element: NSApp as Any,
+                             notification: .announcementRequested,
+                             userInfo: [
+                                .announcement: message,
+                                .priority: priority.rawValue
+                             ])
+    }
+
+    /// 测试 / 诊断用：拼出 announcement 的 userInfo（不真正发给系统）
+    static func userInfo(for message: String,
+                         priority: NSAccessibilityPriorityLevel = .medium) -> [NSAccessibility.NotificationUserInfoKey: Any] {
+        [.announcement: message, .priority: priority.rawValue]
+    }
 }

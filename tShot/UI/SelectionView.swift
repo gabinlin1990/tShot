@@ -94,6 +94,11 @@ class SelectionView: NSView {
     /// 放大镜「已复制」提示的失效时刻（按 C 复制颜色后短暂提示）
     var magnifierCopiedUntil: Date?
 
+    // 快捷键反馈：不可用轻提示（顶部小胶囊）与速查浮层
+    var shortcutToastText: String?
+    var shortcutToastWorkItem: DispatchWorkItem?
+    var isShortcutHelpVisible = false
+
     /// 回车确认：把选区（视图坐标）和标注交出去
     var onConfirm: ((CGRect, [Annotation]) -> Void)?
     /// 点「保存」：把选区（视图坐标）和标注交出去（AppDelegate 存 PNG）
@@ -144,6 +149,7 @@ class SelectionView: NSView {
         if styleSavePending {
             styleStore.save()
         }
+        shortcutToastWorkItem?.cancel()
     }
 
     // 悬停追踪区域（光标形状 / 十字线 / 放大镜 / 悬停说明都靠它收 mouseMoved）
@@ -196,7 +202,8 @@ class SelectionView: NSView {
     /// 悬停高亮：命中工具栏按钮就记下来并重画（悬停内容没变就不重画，省电）
     func updateToolbarHover(at point: CGPoint) {
         var hovered: SelectionToolbarItem?
-        if textEditor == nil, case .none = mode, !isRecordingPicker, let layout = toolbarLayout() {
+        if textEditor == nil, case .none = mode, !isRecordingPicker, !isShortcutHelpVisible,
+           let layout = toolbarLayout() {
             hovered = layout.item(at: point, tools: annotationTools)
         }
         if hovered != hoveredToolbarItem {
@@ -207,7 +214,7 @@ class SelectionView: NSView {
 
     /// 悬停工具栏按钮 / 滑块：设置系统 tooltip（中文或英文，随语言设置）；其余清空
     func updateHoverTooltip(at point: CGPoint) {
-        guard textEditor == nil, case .none = mode else {
+        guard textEditor == nil, case .none = mode, !isShortcutHelpVisible else {
             if toolTip != nil { toolTip = nil }
             return
         }
@@ -217,7 +224,9 @@ class SelectionView: NSView {
         }
         var tip: String?
         if let item = layout.item(at: point, tools: annotationTools) {
-            tip = SelectionToolbarTooltip.tip(for: item)
+            // 确认按钮的说明跟随当前「确认动作」设置
+            tip = SelectionToolbarTooltip.tip(for: item,
+                                              confirmAction: OutputPreferencesStore.load().confirmAction)
         } else if let track = layout.sliderTrackRect, layout.sliderHitRect()?.contains(point) == true {
             tip = SelectionToolbarTooltip.sliderTip(kind: styleKind(), value: currentStyle().lineWidth)
             _ = track
@@ -283,6 +292,8 @@ class SelectionView: NSView {
         guard !highlight.isNull, !highlight.isEmpty else {
             if !isPassiveCrossScreen {
                 drawMagnifier()
+                drawShortcutToast()
+                if isShortcutHelpVisible { drawShortcutHelp() }
             }
             return
         }
@@ -330,9 +341,10 @@ class SelectionView: NSView {
         // 7. 实时尺寸角标（像素，深色圆角小标签；拖框/移动/拉伸时跟着变）
         drawSizeBadge()
 
-        // 录制选区模式：只画选区，不画标注工具栏 / 色盘
+        // 录制选区模式：只画选区，不画标注工具栏 / 色盘（但屏蔽无关快捷键的轻提示仍要可见）
         if isRecordingPicker {
             drawMagnifier()
+            drawShortcutToast()
             return
         }
 
@@ -356,6 +368,10 @@ class SelectionView: NSView {
 
         // 9. 放大镜取色（最上层；拖动 / 输入文字 / 色盘 / 悬停工具栏时自己藏起来）
         drawMagnifier()
+
+        // 10. 快捷键反馈：不可用轻提示 / 速查浮层（最上层）
+        drawShortcutToast()
+        if isShortcutHelpVisible { drawShortcutHelp() }
     }
 
     /// 预览的马赛克源：整屏冻结截图 + 「视图坐标 → 源图像素（左上原点）」映射

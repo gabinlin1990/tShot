@@ -59,6 +59,38 @@ func runSelectionOverlayLayoutTests() -> Int {
     let clampedTop = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: topEdge, bounds: bounds)
     bExpect(clampedTop.maxY <= bounds.maxY, "选区贴顶边 → 角标不越出上边界")
 
+    // MARK: 5) 不可用轻提示 toast：顶部居中、宽度随文字、不越界
+
+    let toast = SelectionOverlayLayout.toastFrame(textSize: CGSize(width: 160, height: 14), bounds: bounds)
+    bExpectEqual(toast.width, 160 + SelectionOverlayLayout.toastPaddingH * 2, "toast 宽度 = 文字宽 + 左右内边距")
+    bExpectEqual(toast.height, SelectionOverlayLayout.toastHeight, "toast 高度固定")
+    bExpectEqual(toast.midX, bounds.midX, "toast 水平居中")
+    bExpect(toast.maxY <= bounds.maxY - SelectionOverlayLayout.toastTopGap + 0.001, "toast 距顶部留出间距")
+    let wideToast = SelectionOverlayLayout.toastFrame(textSize: CGSize(width: 2000, height: 14), bounds: bounds)
+    bExpect(wideToast.minX >= bounds.minX && wideToast.maxX <= bounds.maxX, "超宽 toast 夹回屏幕内不越界")
+
+    // MARK: 6) 快捷键速查浮层：两列行都在面板内、不重叠、居中
+
+    let help = ShortcutHelpLayoutBuilder.layout(in: bounds)
+    bExpectEqual(help.panel.midX, bounds.midX, "速查面板水平居中")
+    bExpectEqual(help.panel.midY, bounds.midY, "速查面板垂直居中")
+    bExpect(help.panel.width <= ShortcutHelpLayoutBuilder.panelWidth, "速查面板不超过最大宽度")
+    bExpectEqual(help.rows.count,
+                 ShortcutHelpLayoutBuilder.leftCommands.count + ShortcutHelpLayoutBuilder.rightCommands.count,
+                 "速查行数 = 所有快捷键命令")
+    bExpectEqual(Set(help.rows.map(\.command)).count, help.rows.count, "速查浮层里每个命令只出现一次")
+    for row in help.rows {
+        bExpect(help.panel.contains(row.titleRect), "速查标题在面板内（\(row.command)）")
+        bExpect(help.panel.contains(row.keyRect), "速查键位列在面板内（\(row.command)）")
+        bExpect(!row.titleRect.intersects(row.keyRect), "速查标题与键位列不重叠（\(row.command)）")
+        bExpect(row.keyRect.maxX <= help.panel.maxX, "速查键位列靠右但不越界")
+    }
+    bExpect(help.panel.contains(help.titleRect), "速查标题在面板内")
+    bExpect(help.panel.contains(help.footerRect), "速查底部提示在面板内")
+    let compact = ShortcutHelpLayoutBuilder.layout(in: CGRect(x: 0, y: 0, width: 320, height: 260))
+    bExpect(compact.panel.width <= 320 && compact.panel.height <= 260, "小窗口下速查面板不超出屏幕")
+    bExpect(compact.panel.width > 0 && compact.panel.height > 0, "小窗口下速查面板尺寸仍为正")
+
     if badgeFailures == 0 {
         print("✅ SelectionOverlayLayout \(badgeChecks) 项断言全部通过")
     } else {

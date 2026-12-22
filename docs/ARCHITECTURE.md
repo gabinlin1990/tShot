@@ -17,11 +17,11 @@ tShot/
 │   ├── 跨屏合成：CrossScreenCompose
 │   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
 │   ├── 截图/输出：CaptureGeometry、ScreenCapturer、ScreenshotOutput、ShelfStore、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
-│   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、SelectionShortcuts、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle
+│   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 中英标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
 ├── UI/                 # AppKit 视图与窗口控制器
-│   ├── SelectionView（+Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling）、MaskWindow、SelectionCursor+AppKit
-│   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement）
-│   ├── SettingsWindowController、SettingsSectionView、HotKeyRecorderView
+│   ├── SelectionView（+Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling / +ShortcutHelp）、MaskWindow、SelectionCursor+AppKit
+│   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement + VoiceOver announcement 统一出口）
+│   ├── SettingsWindowController、SettingsSectionView、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
 │   └── ThumbnailNotificationController
@@ -40,7 +40,7 @@ scripts/                # test.sh（typecheck + 断言）、install-git-hooks.sh
 docs/                   # 文档（本目录）
 ```
 
-> 拆分说明：`SettingsWindowController` 拆出 `HotKeyRecorderView` / `SettingsSectionView`；`AppDelegate` 按职责拆成 `+Menu` / `+Pins` / `+Settings` / `+Capture`；`SelectionView+Interaction` 拆出 `+AnnotationEditing` / `+Keyboard`；`RecordingFlowController` 拆出 `+Preview` / `+Alerts`；`RecordingAudioMixer` 拆出 `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` 三个文件。
+> 拆分说明：`SettingsWindowController` 拆出 `HotKeyRecorderView` / `SelectionShortcutRecorderView` / `SettingsSectionView`；`AppDelegate` 按职责拆成 `+Menu` / `+Pins` / `+Settings` / `+Capture`；`SelectionView+Interaction` 拆出 `+AnnotationEditing` / `+Keyboard` / `+ShortcutHelp`；`RecordingFlowController` 拆出 `+Preview` / `+Alerts`；`RecordingAudioMixer` 拆出 `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` 三个文件。
 
 ## 能力层一览
 

@@ -53,12 +53,43 @@ func runAccessibilityItemsTests() -> Int {
                  "中文：选区尺寸标签")
     aExpectContains(AccessibilityLabels.selectionHelp(), "↩ 确认", "中文：选区帮助提示提到 ↩ 确认")
     aExpectContains(AccessibilityLabels.selectionHelp(), "ESC 取消", "中文：选区帮助提示提到 ESC 取消")
+    aExpectContains(AccessibilityLabels.selectionHelp(), "? 查看快捷键", "中文：选区帮助提示提到 ? 速查")
+    aExpectContains(AccessibilityLabels.selectionHelp(), "O 识别文字", "中文：选区帮助提示提到 O 识别文字")
+    aExpectEqual(AccessibilityLabels.toolSelected(.rectangle), "已切换到方框工具", "中文：切工具播报")
+    aExpectEqual(AccessibilityLabels.colorCopied("#FF0000"), "已复制颜色 #FF0000", "中文：取色播报")
+    aExpectEqual(AccessibilityLabels.ocrStarted(), "正在识别选区文字", "中文：OCR 开始播报")
+    aExpectEqual(AccessibilityLabels.ocrFinished(), "文字识别完成", "中文：OCR 完成播报")
+    aExpectEqual(AccessibilityLabels.ocrFailed("没有识别到文字"), "文字识别失败：没有识别到文字", "中文：OCR 失败播报")
+    aExpectEqual(AccessibilityLabels.shortcutBlockReason(.recordingPickerOnly),
+                 "录制选区时仅支持确认、取消和方向键", "中文：录制选区屏蔽提示")
+    aExpectEqual(AccessibilityLabels.shortcutBlockReason(.noValidSelection), "请先拖出有效选区", "中文：无选区提示")
+    aExpectEqual(AccessibilityLabels.shortcutBlockReason(.nothingToUndo), "没有可撤销的操作", "中文：无撤销提示")
+    aExpectEqual(AccessibilityLabels.shortcutBlockReason(.nothingToRedo), "没有可重做的操作", "中文：无重做提示")
+    aExpectEqual(AccessibilityLabels.shortcutBlockReason(.noColorUnderCursor), "光标下没有可取的颜色", "中文：无颜色提示")
+    aExpectEqual(AccessibilityLabels.shortcutHelpOpened(), "快捷键速查已打开，按 ESC 关闭", "中文：速查打开播报")
 
     L10n.language = .english
     aExpectEqual(AccessibilityLabels.selectionGroup(), "Screenshot selection", "英文：选区组标签")
     aExpectEqual(AccessibilityLabels.selectionSize(pixelWidth: 800, pixelHeight: 500),
                  "Selection 800 × 500 pixels", "英文：选区尺寸标签")
     aExpectContains(AccessibilityLabels.selectionHelp(), "↩ confirms", "英文：选区帮助提示")
+    aExpectContains(AccessibilityLabels.selectionHelp(), "? shows shortcuts", "英文：选区帮助提示提到 ? 速查")
+    aExpectEqual(AccessibilityLabels.toolSelected(.rectangle), "Rectangle tool selected", "英文：切工具播报")
+    aExpectEqual(AccessibilityLabels.colorCopied("#FF0000"), "Copied color #FF0000", "英文：取色播报")
+    aExpectEqual(AccessibilityLabels.ocrStarted(), "Recognizing text in the selection", "英文：OCR 开始播报")
+    aExpectEqual(AccessibilityLabels.ocrFinished(), "Text recognition complete", "英文：OCR 完成播报")
+    aExpectEqual(AccessibilityLabels.ocrFailed("No text recognized"), "Text recognition failed: No text recognized",
+                 "英文：OCR 失败播报")
+    aExpectEqual(AccessibilityLabels.shortcutBlockReason(.noValidSelection), "Drag a valid selection first",
+                 "英文：无选区提示")
+    aExpectEqual(AccessibilityLabels.shortcutHelpOpened(), "Keyboard shortcuts opened, press ESC to close",
+                 "英文：速查打开播报（关闭键来自唯一事实源）")
+    for reason in [SelectionShortcuts.BlockReason.recordingPickerOnly, .noValidSelection,
+                   .nothingToUndo, .nothingToRedo, .noColorUnderCursor] {
+        let english = AccessibilityLabels.shortcutBlockReason(reason)
+        let leaked = english.unicodeScalars.contains { (0x3400...0x4DBF).contains($0.value) || (0x4E00...0x9FFF).contains($0.value) }
+        aExpect(!leaked, "英文：不可用提示无中文残留（\(english)）")
+    }
 
     // MARK: 2) 工具栏元素清单：属性区没展开时只有工具 + 右侧按钮
 
@@ -77,9 +108,25 @@ func runAccessibilityItemsTests() -> Int {
     aExpect(aItem(collapsedItems, id: "toolbar.slider") == nil, "属性区收起时没有滑块元素")
     aExpect(aItem(collapsedItems, id: "toolbar.color.0") == nil, "属性区收起时没有颜色圆点元素")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.label, "方框 (1)", "中文：第一个工具标签 = 方框 (1)")
+    aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.help, "拖拽绘制矩形标注", "中文：工具元素带本地化工具说明")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.4")?.label, "马赛克 (6)", "中文：第五个工具标签 = 马赛克 (6)")
-    aExpectEqual(aItem(collapsedItems, id: "toolbar.confirm")?.label, "确认 (↩)", "中文：确认按钮标签")
-    aExpectEqual(aItem(collapsedItems, id: "toolbar.save")?.label, "保存为文件 (U / ⌘S)", "中文：保存按钮标签")
+    aExpectEqual(aItem(collapsedItems, id: "toolbar.confirm")?.label, "确认并复制到剪贴板 (↩)",
+                 "中文：确认按钮标签跟随确认动作（复制）")
+    aExpectEqual(aItem(collapsedItems, id: "toolbar.save")?.label, "保存为文件 (U)", "中文：保存按钮标签单键 U")
+
+    // 确认按钮标签跟随确认动作设置
+    let saveConfirmItems = AccessibilityItems.toolbarItems(
+        layout: collapsed, tools: tools, styleKind: .rectangle, lineWidth: 4,
+        canUndo: false, canRedo: false, activeTool: nil, selectedColorIndex: nil, isPickerOpen: false,
+        confirmAction: .save)
+    aExpectEqual(aItem(saveConfirmItems, id: "toolbar.confirm")?.label, "确认并保存到文件… (↩)",
+                 "中文：确认动作 = 保存时标签跟着变")
+    let pinConfirmItems = AccessibilityItems.toolbarItems(
+        layout: collapsed, tools: tools, styleKind: .rectangle, lineWidth: 4,
+        canUndo: false, canRedo: false, activeTool: nil, selectedColorIndex: nil, isPickerOpen: false,
+        confirmAction: .pin)
+    aExpectEqual(aItem(pinConfirmItems, id: "toolbar.confirm")?.label, "确认并贴到屏幕上 (↩)",
+                 "中文：确认动作 = 贴图时标签跟着变")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.frame, collapsed.toolRects[0],
                  "工具元素 frame = 布局里的工具矩形")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.confirm")?.frame, collapsed.confirmRect,
@@ -176,6 +223,9 @@ func runAccessibilityItemsTests() -> Int {
         layout: expanded, tools: tools, styleKind: .rectangle, lineWidth: 4,
         canUndo: false, canRedo: false, activeTool: .rectangle, selectedColorIndex: nil, isPickerOpen: false)
     aExpectEqual(aItem(englishItems, id: "toolbar.tool.0")?.label, "Rectangle (1)", "英文：方框 → Rectangle (1)")
+    aExpectEqual(aItem(englishItems, id: "toolbar.tool.0")?.help, "Drag to draw a rectangle", "英文：工具元素带英文说明")
+    aExpectEqual(aItem(englishItems, id: "toolbar.confirm")?.label, "Confirm & Copy to Clipboard (↩)",
+                 "英文：确认按钮标签跟随确认动作")
     aExpectEqual(aItem(englishItems, id: "toolbar.tool.4")?.label, "Mosaic (6)", "英文：马赛克 → Mosaic (6)")
     aExpectEqual(aItem(englishItems, id: "toolbar.color.3")?.label, "Color: Blue", "英文：颜色圆点标签")
     aExpectEqual(aItem(englishItems, id: "toolbar.undo")?.label, "Undo (⌘Z)", "英文：撤销标签")

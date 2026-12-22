@@ -14,11 +14,14 @@ private struct SettingsSectionSpec {
 extension SettingsWindowController {
     /// 重建当前分区的表单（切换分区 / 切换语言共用）
     func buildPage(_ page: SettingsPage) {
+        cancelHotKeyRecording()
         documentView.subviews.forEach { $0.removeFromSuperview() }
         styleResetButton = nil
         autoSavePathLabel = nil
         autoSaveResetButton = nil
         launchAtLoginHint = nil
+        shortcutRecorders.removeAll()
+        shortcutResetButtons.removeAll()
 
         switch page {
         case .general:
@@ -279,45 +282,68 @@ extension SettingsWindowController {
                 section.addSubview(resetButton)
                 self.styleResetButton = resetButton
             },
-            shortcutListSection(title: L10n.t("工具区快捷键 · 工具", "Tool Area Shortcuts · Tools"),
-                                commands: SelectionShortcuts.toolCommands),
-            shortcutListSection(
+            shortcutEditorSection(title: L10n.t("工具区快捷键 · 工具", "Tool Area Shortcuts · Tools"),
+                                  commands: SelectionShortcuts.toolCommands),
+            shortcutEditorSection(
                 title: L10n.t("工具区快捷键 · 操作", "Tool Area Shortcuts · Actions"),
                 commands: SelectionShortcuts.actionCommands,
-                footer: L10n.t("固定键位（对齐 iShot）；全局热键可在「快捷键」页录制。",
-                               "Fixed keys (aligned with iShot); global hotkeys are recorded on the Shortcuts page.")
+                footer: L10n.t("点击键位后按下新快捷键（可无修饰键），Esc 取消；与其它命令冲突会拒绝保存。全局热键请在「快捷键」页录制。",
+                               "Click a key to record a new shortcut (modifier optional); Esc cancels. Conflicts are rejected. Record global hotkeys on the Shortcuts page.")
             )
         ]
     }
 
-    /// 只读快捷键表（键位来自 `SelectionShortcuts` 唯一事实源；改键位只改 Domain，不在这里写死）
-    private func shortcutListSection(title: String,
-                                     commands: [SelectionShortcuts.Command],
-                                     footer: String? = nil) -> SettingsSectionSpec {
-        let rowHeight: CGFloat = 26
+    /// 可编辑快捷键表：键位来自 `SelectionShortcuts` 唯一事实源，这里只画键帽录制控件 + 重置按钮
+    private func shortcutEditorSection(title: String,
+                                       commands: [SelectionShortcuts.Command],
+                                       footer: String? = nil) -> SettingsSectionSpec {
+        let rowHeight: CGFloat = 32
         let topPadding: CGFloat = 10
         let bottomPadding: CGFloat = 10
-        let footerHeight: CGFloat = footer == nil ? 0 : 22
+        let footerHeight: CGFloat = footer == nil ? 0 : 40
         let height = SettingsSectionView.headerHeight + topPadding
             + CGFloat(commands.count) * rowHeight + bottomPadding + footerHeight
         return SettingsSectionSpec(title: title, height: height) { section, width in
             let contentTop = height - SettingsSectionView.headerHeight - topPadding
+            let resetWidth: CGFloat = 64
+            let recorderWidth: CGFloat = 160
+            let titleWidth = max(width - resetWidth - recorderWidth - 16, 100)
+            let resetX = width - resetWidth
+            let recorderX = resetX - 8 - recorderWidth
             for (index, command) in commands.enumerated() {
-                let y = contentTop - CGFloat(index + 1) * rowHeight + 4
+                let rowY = contentTop - CGFloat(index + 1) * rowHeight + 3
                 let titleLabel = self.makeLabel(SelectionShortcuts.title(for: command))
-                titleLabel.frame = NSRect(x: 0, y: y, width: 220, height: 18)
+                titleLabel.lineBreakMode = .byTruncatingTail
+                titleLabel.frame = NSRect(x: 0, y: rowY + 4, width: titleWidth, height: 18)
                 section.addSubview(titleLabel)
 
-                let keyLabel = NSTextField(labelWithString: SelectionShortcuts.displayString(for: command))
-                keyLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
-                keyLabel.textColor = .labelColor
-                keyLabel.frame = NSRect(x: 226, y: y, width: 160, height: 18)
-                section.addSubview(keyLabel)
+                let recorder = SelectionShortcutRecorderView(command: command)
+                recorder.frame = NSRect(x: recorderX, y: rowY, width: recorderWidth, height: 26)
+                recorder.delegate = self
+                section.addSubview(recorder)
+                self.shortcutRecorders.append(recorder)
+
+                let reset = self.makeResetButton(title: L10n.t("重置", "Reset"),
+                                                 action: #selector(self.resetSelectionShortcut(_:)))
+                reset.controlSize = .small
+                reset.font = NSFont.systemFont(ofSize: 11)
+                reset.frame = NSRect(x: resetX, y: rowY + 1, width: resetWidth, height: 24)
+                reset.isEnabled = SelectionShortcuts.binding(for: command)
+                    != SelectionShortcuts.defaultBindings[command]
+                section.addSubview(reset)
+                self.shortcutResetButtons.append((command, reset))
             }
             if let footer {
                 let hint = self.makeHint(footer)
-                hint.frame = NSRect(x: 0, y: 8, width: width, height: 16)
+                hint.frame = NSRect(x: 0, y: 8, width: width - 124, height: 32)
                 section.addSubview(hint)
+
+                let resetAll = self.makeResetButton(title: L10n.t("全部恢复默认", "Reset All"),
+                                                    action: #selector(self.resetAllSelectionShortcuts))
+                resetAll.controlSize = .small
+                resetAll.font = NSFont.systemFont(ofSize: 11)
+                resetAll.frame = NSRect(x: width - 116, y: 10, width: 116, height: 24)
+                section.addSubview(resetAll)
             }
         }
     }

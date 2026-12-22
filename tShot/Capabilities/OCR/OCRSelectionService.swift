@@ -22,6 +22,7 @@ final class OCRSelectionService {
                    viewSize: CGSize,
                    selection: CGRect,
                    screenRect: CGRect? = nil,
+                   onSuccess: (() -> Void)? = nil,
                    onError: @escaping (String) -> Void) {
         guard !isRunning else { return }
         guard let cropped = OCRCrop.crop(from: fullImage, viewSize: viewSize, selection: selection) else {
@@ -41,6 +42,7 @@ final class OCRSelectionService {
                     onError(L10n.t("没有识别到文字", "No text recognized"))
                 } else {
                     self.present(text: text, level: options.level)
+                    onSuccess?()
                 }
             } catch {
                 OCRProgressHUD.shared.hide()

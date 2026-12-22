@@ -6,13 +6,13 @@ enum SelectionToolbarTooltip {
         ("红", "Red"), ("黄", "Yellow"), ("绿", "Green"), ("蓝", "Blue"), ("白", "White")
     ]
 
-    /// 工具栏按钮的悬停说明（带快捷键的按钮统一从 `SelectionShortcuts` 取，避免键位文案两处漂移）
-    static func tip(for item: SelectionToolbarItem) -> String {
+    /// 工具栏按钮的完整悬停说明（带快捷键的按钮统一从 `SelectionShortcuts` 取：
+    /// 标题 + 当前快捷键 + 国际化动作描述；确认按钮跟随当前「确认动作」设置）
+    static func tip(for item: SelectionToolbarItem, confirmAction: ConfirmAction = .copy) -> String {
         switch item {
         case .tool(let tool): return SelectionShortcuts.tip(for: .tool(tool))
         case .color(let index):
-            let name = colorNames.indices.contains(index) ? colorNames[index] : colorNames[0]
-            return L10n.t("颜色：\(name.zh)", "Color: \(name.en)")
+            return L10n.t("颜色：\(colorName(index).zh)", "Color: \(colorName(index).en)")
         case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
         case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
         case .mosaicType: return L10n.t("马赛克类型", "Mosaic type")
@@ -22,8 +22,31 @@ enum SelectionToolbarTooltip {
         case .ocr: return SelectionShortcuts.tip(for: .ocr)
         case .longCapture: return SelectionShortcuts.tip(for: .longCapture)
         case .save: return SelectionShortcuts.tip(for: .save)
-        case .confirm: return SelectionShortcuts.tip(for: .confirm)
+        case .confirm: return SelectionShortcuts.tip(for: .confirm, confirmAction: confirmAction)
         }
+    }
+
+    /// 无障碍标签用的简洁版：「标题 (快捷键)」，不带动作描述
+    static func label(for item: SelectionToolbarItem, confirmAction: ConfirmAction = .copy) -> String {
+        switch item {
+        case .tool(let tool): return SelectionShortcuts.label(for: .tool(tool))
+        case .color(let index):
+            return L10n.t("颜色：\(colorName(index).zh)", "Color: \(colorName(index).en)")
+        case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
+        case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
+        case .mosaicType: return L10n.t("马赛克类型", "Mosaic type")
+        case .undo: return SelectionShortcuts.label(for: .undo)
+        case .redo: return SelectionShortcuts.label(for: .redo)
+        case .pin: return SelectionShortcuts.label(for: .pin)
+        case .ocr: return SelectionShortcuts.label(for: .ocr)
+        case .longCapture: return SelectionShortcuts.label(for: .longCapture)
+        case .save: return SelectionShortcuts.label(for: .save)
+        case .confirm: return SelectionShortcuts.label(for: .confirm, confirmAction: confirmAction)
+        }
+    }
+
+    private static func colorName(_ index: Int) -> (zh: String, en: String) {
+        colorNames.indices.contains(index) ? colorNames[index] : colorNames[0]
     }
 
     /// 属性区大小滑块的悬停说明（按工具区分线宽 / 字号 / 格子大小，带当前值）
