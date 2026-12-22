@@ -6,6 +6,11 @@
 
 ## [1.0.4] - 2026-12-22
 
+### 修复：工具栏悬停时整条工具栏「飘动 / 变形」
+- 悬停气泡改走独立图层 `tooltipLayer`，不再计入工具栏那块叠加层位图的包围盒：换悬停按钮只重画气泡自己那一小块，工具栏位图的 frame 不再跟着变
+- `syncSelectionLayers()` 用 `CATransaction.setDisableActions(true)` 关掉隐式动画：叠加层 frame / contents 更新即时生效，不再做过渡动画把工具栏「滑」走
+- 离屏位图绘制抽成 `renderBitmap(box:scale:draw:)`，叠加层与气泡层共用
+
 ### 修复：更新后启动「打不开」（quarantine 隔离属性）
 - 沙盒里 `URLSession` 下载的 zip 会被系统打上 `com.apple.quarantine`，`ditto` 解压后 `.app` 也带着它 → 替换安装（或从 Finder 拖进「应用程序」）后一启动就被 Gatekeeper 拦成「打不开」；手动从 Chrome 下载再覆盖之所以能开，是因为出现了「仍要打开」的放行弹窗
 - 新增 `UpdateInstall.stripQuarantine(from:)`：解压校验完立刻递归清掉新 App（含内部文件）的 `com.apple.quarantine`（已实测沙盒内可移除）；`unzipAndValidate` 里调用

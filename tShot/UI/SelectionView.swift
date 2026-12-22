@@ -42,6 +42,8 @@ class SelectionView: NSView {
     let handlesStrokeLayer = CAShapeLayer()
     let passiveBorderLayer = CAShapeLayer()
     let overlayLayer = CALayer()
+    /// 工具栏悬停气泡独立一层：气泡尺寸随悬停按钮变化，单独渲染才不会撑动工具栏那块叠加层位图
+    let tooltipLayer = CALayer()
     var layerTreeReady = false
 
     var mode: DragMode = .none

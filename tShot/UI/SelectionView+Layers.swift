@@ -4,8 +4,9 @@ import QuartzCore
 // 选区视图的分层渲染（低内存核心）：
 // - 底图（冻结屏预览）直接进 CALayer.contents，不占整屏窗口位图 backing；
 // - 暗化蒙层 / 选区边框 / 手柄 / 十字线 / 窗口高亮 / 参考线 / 被动跨屏边框 全部是矢量 CAShapeLayer（WindowServer 直接合成，无位图）；
-// - 只有标注、工具栏、色盘、放大镜、角标、气泡、toast、速查面板这些「局部内容」画进一块
-//   按内容包围盒裁剪的离屏 2x 位图，作为 overlayLayer.contents 叠在最上层。
+// - 只有标注、工具栏、色盘、放大镜、角标、toast、速查面板这些「局部内容」画进一块
+//   按内容包围盒裁剪的离屏 2x 位图，作为 overlayLayer.contents 叠在最上层；
+//   工具栏悬停气泡尺寸随按钮变化，单独走 tooltipLayer，不参与 overlayLayer 的包围盒（避免悬停时工具栏跟着变形）。
 // 之前整屏窗口 backing 在 4K Retina 屏上是 32 MB；现在一块屏通常只剩几 MB 的局部叠加位图。
 extension SelectionView {
     // MARK: - 图层树
@@ -52,9 +53,13 @@ extension SelectionView {
             overlayLayer.masksToBounds = true
             overlayLayer.isHidden = true
 
+            tooltipLayer.contentsGravity = .resize
+            tooltipLayer.masksToBounds = true
+            tooltipLayer.isHidden = true
+
             for sub in [baseLayer, dimLayer, windowHighlightLayer, crosshairLayer, guidesLayer,
                         selectionBorderLayer, handlesFillLayer, handlesStrokeLayer,
-                        passiveBorderLayer, overlayLayer] {
+                        passiveBorderLayer, overlayLayer, tooltipLayer] {
                 host.addSublayer(sub)
             }
             layerTreeReady = true
@@ -80,6 +85,11 @@ extension SelectionView {
     func syncSelectionLayers() {
         guard bounds.width > 0, bounds.height > 0 else { return }
         ensureLayerTree()
+        // 关掉隐式动画：叠加层 frame / contents 每次重画都会变，不关的话 CALayer 会做过渡动画，
+        // 悬停时整个工具栏会跟着位图包围盒一起飘 / 拉伸
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         layer?.contentsScale = window?.backingScaleFactor ?? 2
         let boundsRect = bounds
         let highlight = crossScreenHighlight ?? selection
@@ -166,9 +176,9 @@ extension SelectionView {
             passiveBorderLayer.path = nil
         }
 
-        // 6) 局部叠加层：只渲染内容包围盒（标注 / 工具栏 / 色盘 / 放大镜 / 角标 / 气泡 / toast / 速查）
+        // 6) 局部叠加层：只渲染内容包围盒（标注 / 工具栏 / 色盘 / 放大镜 / 角标 / toast / 速查）
+        let scale = window?.backingScaleFactor ?? 2
         if let box = overlayContentBounds(hasHighlight: hasHighlight, passive: passive) {
-            let scale = window?.backingScaleFactor ?? 2
             if let image = renderOverlay(bounds: box, scale: scale,
                                          hasHighlight: hasHighlight, passive: passive) {
                 overlayLayer.isHidden = false
@@ -181,6 +191,22 @@ extension SelectionView {
         } else {
             overlayLayer.isHidden = true
             overlayLayer.contents = nil
+        }
+
+        // 7) 悬停气泡独立一层：只覆盖气泡自己的 frame，悬停切换时不动上面的工具栏位图
+        if hasHighlight, !passive, !isRecordingPicker, let payload = hoverTooltipPayload() {
+            let box = payload.frame.insetBy(dx: -2, dy: -2).intersection(bounds)
+            if !box.isEmpty, let image = renderBitmap(box: box, scale: scale, draw: drawHoverTooltip) {
+                tooltipLayer.isHidden = false
+                tooltipLayer.frame = box
+                tooltipLayer.contents = image
+            } else {
+                tooltipLayer.isHidden = true
+                tooltipLayer.contents = nil
+            }
+        } else {
+            tooltipLayer.isHidden = true
+            tooltipLayer.contents = nil
         }
     }
 
@@ -266,9 +292,8 @@ extension SelectionView {
                 if let picker = pickerLayout() { add(picker.frame) }
             }
             add(magnifierRender()?.panel)
-            if !isRecordingPicker {
-                add(hoverTooltipPayload()?.frame)
-            }
+            // 悬停气泡不进这块包围盒：它单独走 tooltipLayer，否则换一个悬停按钮就会改变
+            // 整块位图的 frame 尺寸，工具栏跟着一起被 resize
             add(shortcutToastPayload()?.frame)
             if isShortcutHelpVisible && !isRecordingPicker {
                 add(ShortcutHelpLayoutBuilder.layout(in: bounds).panel)
@@ -282,6 +307,49 @@ extension SelectionView {
 
     func renderOverlay(bounds box: CGRect, scale: CGFloat,
                        hasHighlight: Bool, passive: Bool) -> CGImage? {
+        renderBitmap(box: box, scale: scale) {
+            if !hasHighlight {
+                drawMagnifier()
+                drawShortcutToast()
+                if isShortcutHelpVisible { drawShortcutHelp() }
+                return
+            }
+
+            if !isRecordingPicker {
+                drawAnnotationsOverlay()
+            }
+            drawSizeBadge()
+
+            if isRecordingPicker {
+                drawMagnifier()
+                drawShortcutToast()
+                return
+            }
+
+            if let layout = toolbarLayout() {
+                let state = SelectionToolbarRenderState(
+                    activeTool: session.activeTool,
+                    canUndo: history.canUndo,
+                    canRedo: history.canRedo,
+                    style: currentStyle(),
+                    styleKind: styleKind(),
+                    isPickerOpen: session.isPickerOpen,
+                    textFontFamily: styleStore.textFontFamily,
+                    hoveredItem: hoveredToolbarItem
+                )
+                SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
+            }
+            if let picker = pickerLayout() {
+                SelectionToolbarPainter.drawPicker(picker, hue: pickerHue, saturation: pickerSaturation, value: pickerValue)
+            }
+            drawMagnifier()
+            drawShortcutToast()
+            if isShortcutHelpVisible { drawShortcutHelp() }
+        }
+    }
+
+    /// 把局部内容画进一块按 box 裁剪的离屏位图（box 为视图坐标，scale 为 backing scale）
+    func renderBitmap(box: CGRect, scale: CGFloat, draw: () -> Void) -> CGImage? {
         let pixelWidth = max(Int((box.width * scale).rounded(.up)), 1)
         let pixelHeight = max(Int((box.height * scale).rounded(.up)), 1)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -298,49 +366,10 @@ extension SelectionView {
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: -box.minX, y: -box.minY)
 
-        let nsContext = NSGraphicsContext(cgContext: ctx, flipped: false)
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = nsContext
-        defer { NSGraphicsContext.restoreGraphicsState() }
-
-        if !hasHighlight {
-            drawMagnifier()
-            drawShortcutToast()
-            if isShortcutHelpVisible { drawShortcutHelp() }
-            return ctx.makeImage()
-        }
-
-        if !isRecordingPicker {
-            drawAnnotationsOverlay()
-        }
-        drawSizeBadge()
-
-        if isRecordingPicker {
-            drawMagnifier()
-            drawShortcutToast()
-            return ctx.makeImage()
-        }
-
-        if let layout = toolbarLayout() {
-            let state = SelectionToolbarRenderState(
-                activeTool: session.activeTool,
-                canUndo: history.canUndo,
-                canRedo: history.canRedo,
-                style: currentStyle(),
-                styleKind: styleKind(),
-                isPickerOpen: session.isPickerOpen,
-                textFontFamily: styleStore.textFontFamily,
-                hoveredItem: hoveredToolbarItem
-            )
-            SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
-        }
-        if let picker = pickerLayout() {
-            SelectionToolbarPainter.drawPicker(picker, hue: pickerHue, saturation: pickerSaturation, value: pickerValue)
-        }
-        drawMagnifier()
-        drawHoverTooltip()
-        drawShortcutToast()
-        if isShortcutHelpVisible { drawShortcutHelp() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        draw()
+        NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
     }
 
