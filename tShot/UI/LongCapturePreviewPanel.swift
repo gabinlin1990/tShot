@@ -37,7 +37,18 @@ final class LongCapturePreviewView: NSView {
 
     var state = State(canvas: nil, direction: nil, statusText: L10n.t("等待画面…", "Waiting for frames…"),
                       warningText: nil, canFinish: false) {
-        didSet { needsDisplay = true }
+        didSet {
+            needsDisplay = true
+            // 按钮可用状态变了 → 元素清单变了（让 VoiceOver 重新读）；只是文字变了 → 值变了
+            let hadWarning = !(oldValue.warningText ?? "").isEmpty
+            let hasWarning = !(state.warningText ?? "").isEmpty
+            if oldValue.canFinish != state.canFinish || hadWarning != hasWarning
+                || oldValue.direction != state.direction {
+                postAccessibilityLayoutChanged()
+            } else if oldValue.statusText != state.statusText {
+                NSAccessibility.post(element: self, notification: .valueChanged)
+            }
+        }
     }
 
     var onFinish: (() -> Void)?
@@ -51,6 +62,27 @@ final class LongCapturePreviewView: NSView {
     /// App 不在前台时（焦点还给底层 App 了）第一下点击也直接响应
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // MARK: - 无障碍（VoiceOver）
+
+    /// 面板是个容器（group），子元素 = 方向 / 状态 / 警告文本 + 完成·贴图·保存·取消 四个按钮
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
+    override func accessibilityLabel() -> String? { AccessibilityLabels.previewTitle() }
+
+    override func accessibilityChildren() -> [Any]? {
+        let items = AccessibilityItems.previewItems(bounds: bounds,
+                                                    canFinish: state.canFinish,
+                                                    statusText: state.statusText,
+                                                    warningText: state.warningText,
+                                                    direction: state.direction)
+        return AccessibilityElementFactory.make(items, in: self) { [weak self] action, _ in
+            guard case .preview(let button) = action else { return }
+            self?.press(button)
+        }
+    }
+
     // MARK: - 绘制
 
     override func draw(_ dirtyRect: NSRect) {
@@ -60,20 +92,12 @@ final class LongCapturePreviewView: NSView {
         PanelStyle.fillPanel(in: bounds)
 
         // 标题
-        drawText(L10n.t("长截图", "Long Screenshot"), in: rects.title,
+        drawText(AccessibilityLabels.previewTitle(), in: rects.title,
                  font: .systemFont(ofSize: 13, weight: .semibold),
                  color: .white)
 
-        // 滚动方向
-        let directionText: String
-        switch state.direction {
-        case .down: directionText = L10n.t("滚动方向：↓ 向下", "Direction: ↓ Down")
-        case .up: directionText = L10n.t("滚动方向：↑ 向上", "Direction: ↑ Up")
-        case .right: directionText = L10n.t("滚动方向：→ 向右", "Direction: → Right")
-        case .left: directionText = L10n.t("滚动方向：← 向左", "Direction: ← Left")
-        case nil: directionText = L10n.t("滚动方向：检测中…", "Direction: detecting…")
-        }
-        drawText(directionText, in: rects.direction,
+        // 滚动方向（文案与无障碍标签同一份：AccessibilityLabels）
+        drawText(AccessibilityLabels.previewDirection(state.direction), in: rects.direction,
                  font: .systemFont(ofSize: 11, weight: .regular),
                  color: NSColor(calibratedWhite: 1, alpha: 0.6))
 
@@ -109,10 +133,14 @@ final class LongCapturePreviewView: NSView {
         }
 
         // 按钮
-        drawButton(rects.finishButton, title: L10n.t("完成", "Done"), primary: true, enabled: state.canFinish)
-        drawButton(rects.pinButton, title: L10n.t("贴图", "Pin"), primary: false, enabled: state.canFinish)
-        drawButton(rects.saveButton, title: L10n.t("保存…", "Save…"), primary: false, enabled: state.canFinish)
-        drawButton(rects.cancelButton, title: L10n.t("取消", "Cancel"), primary: false, enabled: true)
+        drawButton(rects.finishButton, title: AccessibilityLabels.previewButton(.finish),
+                   primary: true, enabled: state.canFinish)
+        drawButton(rects.pinButton, title: AccessibilityLabels.previewButton(.pin),
+                   primary: false, enabled: state.canFinish)
+        drawButton(rects.saveButton, title: AccessibilityLabels.previewButton(.save),
+                   primary: false, enabled: state.canFinish)
+        drawButton(rects.cancelButton, title: AccessibilityLabels.previewButton(.cancel),
+                   primary: false, enabled: true)
     }
 
     // MARK: - 点击
@@ -121,13 +149,23 @@ final class LongCapturePreviewView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         let rects = LongCapturePreviewLayout.rects(in: bounds)
         if rects.finishButton.contains(point) {
-            if state.canFinish { onFinish?() }
+            press(.finish)
         } else if rects.pinButton.contains(point) {
-            if state.canFinish { onPin?() }
+            press(.pin)
         } else if rects.saveButton.contains(point) {
-            if state.canFinish { onSave?() }
+            press(.save)
         } else if rects.cancelButton.contains(point) {
-            onCancel?()
+            press(.cancel)
+        }
+    }
+
+    /// 按钮动作（鼠标点击与 VoiceOver 按下走同一份）：还没拼出图时完成 / 贴图 / 保存不可用
+    func press(_ button: PreviewButton) {
+        switch button {
+        case .finish: if state.canFinish { onFinish?() }
+        case .pin: if state.canFinish { onPin?() }
+        case .save: if state.canFinish { onSave?() }
+        case .cancel: onCancel?()
         }
     }
 

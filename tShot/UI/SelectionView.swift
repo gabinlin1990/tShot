@@ -235,6 +235,20 @@ class SelectionView: NSView {
     /// App 还没激活时，第一下点击也直接交给这个视图当拖动起点（不用先点一下"进入"遮罩）
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // MARK: - 无障碍（VoiceOver）
+    // 自绘工具栏 / 选区 / 标注全是画出来的，要把它们暴露成虚拟 accessibility children：
+    // 本视图是个「容器」（group），子元素清单在 `accessibilityChildren()` 里**现算**（见 SelectionView+Accessibility.swift）
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
+    override func accessibilityLabel() -> String? { accessibilityLabelText() }
+
+    override func accessibilityHelp() -> String? { AccessibilityLabels.selectionHelp() }
+
+    override func accessibilityChildren() -> [Any]? { accessibilityElementChildren() }
+
     // MARK: - 绘制
 
     override func draw(_ dirtyRect: NSRect) {

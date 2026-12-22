@@ -14,8 +14,8 @@ final class RecordingControlPanel {
     }
 
     /// 就绪态尺寸（含帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标选项控件）；录制态尺寸
-    static let readySize = CGSize(width: 572, height: 36)
-    static let recordingSize = CGSize(width: 176, height: 36)
+    static let readySize = RecordingControlLayout.readySize
+    static let recordingSize = RecordingControlLayout.recordingSize
 
     var onStart: (() -> Void)?
     var onStop: (() -> Void)?
@@ -64,6 +64,7 @@ final class RecordingControlPanel {
         resize(to: Self.readySize)
         place(near: screenRect, in: screen)
         panel.orderFrontRegardless()
+        controlView.postAccessibilityLayoutChanged()
     }
 
     /// 倒计时：显示「N 秒后开始录制」+ ✕ 取消（点开始后先倒数再真正开录）
@@ -72,8 +73,9 @@ final class RecordingControlPanel {
         controlView.mode = .countdown
         controlView.elapsedText = L10n.t("\(seconds) 秒后开始录制", "Starting in \(seconds)s")
         controlView.needsDisplay = true
-        resize(to: CGSize(width: 176, height: 36))   // 倒计时/录制态都是窄条，✕ / 停止 贴右
+        resize(to: Self.recordingSize)   // 倒计时/录制态都是窄条，✕ / 停止 贴右
         panel.orderFrontRegardless()
+        controlView.postAccessibilityLayoutChanged()
     }
 
     func updateCountdown(seconds: Int) {
@@ -93,6 +95,7 @@ final class RecordingControlPanel {
         }
         resize(to: Self.recordingSize)
         panel.orderFrontRegardless()
+        controlView.postAccessibilityLayoutChanged()
     }
 
     func close() {
@@ -150,17 +153,47 @@ final class RecordingControlPanel {
         override var acceptsFirstResponder: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+        // MARK: - 几何（与无障碍元素共用 RecordingControlLayout 这一份，绘制 / 命中 / AX 不会对不上）
+
         // 就绪态：宽 572 → [开始录制 122][帧率 62][清晰度 64][倒计时 64][声音 58][麦克风 58][光标 54][✕ 32]，间距 6，左右边距 8
-        private var startRect: CGRect { CGRect(x: 8, y: 6, width: 122, height: 24) }
-        private var frameRateRect: CGRect { CGRect(x: 136, y: 6, width: 62, height: 24) }
-        private var qualityRect: CGRect { CGRect(x: 204, y: 6, width: 64, height: 24) }
-        private var countdownRect: CGRect { CGRect(x: 274, y: 6, width: 64, height: 24) }
-        private var soundRect: CGRect { CGRect(x: 344, y: 6, width: 58, height: 24) }
-        private var microphoneRect: CGRect { CGRect(x: 408, y: 6, width: 58, height: 24) }
-        private var cursorRect: CGRect { CGRect(x: 472, y: 6, width: 54, height: 24) }
-        private var cancelRect: CGRect { CGRect(x: bounds.width - 8 - 32, y: 6, width: 32, height: 24) }
+        private var startRect: CGRect { RecordingControlLayout.startRect(in: bounds.size) }
+        private var frameRateRect: CGRect { RecordingControlLayout.frameRateRect(in: bounds.size) }
+        private var qualityRect: CGRect { RecordingControlLayout.qualityRect(in: bounds.size) }
+        private var countdownRect: CGRect { RecordingControlLayout.countdownRect(in: bounds.size) }
+        private var soundRect: CGRect { RecordingControlLayout.soundRect(in: bounds.size) }
+        private var microphoneRect: CGRect { RecordingControlLayout.microphoneRect(in: bounds.size) }
+        private var cursorRect: CGRect { RecordingControlLayout.cursorRect(in: bounds.size) }
+        private var cancelRect: CGRect { RecordingControlLayout.cancelRect(in: bounds.size) }
         // 录制态：宽 176 → [计时][停止 60]
-        private var stopRect: CGRect { CGRect(x: 108, y: 6, width: 60, height: 24) }
+        private var stopRect: CGRect { RecordingControlLayout.stopRect(in: bounds.size) }
+
+        // MARK: - 无障碍（VoiceOver）
+
+        /// 当前状态映射到 Domain（无障碍元素清单用）
+        var phase: RecordingControlPhase {
+            switch mode {
+            case .ready: return .ready
+            case .countdown: return .countdown
+            case .recording: return .recording
+            }
+        }
+
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
+        override func accessibilityLabel() -> String? { AccessibilityLabels.recordingGroup() }
+
+        override func accessibilityChildren() -> [Any]? {
+            let items = AccessibilityItems.recordingItems(phase: phase,
+                                                          size: bounds.size,
+                                                          options: options,
+                                                          elapsedText: elapsedText)
+            return AccessibilityElementFactory.make(items, in: self) { [weak self] action, _ in
+                guard case .recording(let button) = action else { return }
+                self?.perform(button)
+            }
+        }
 
         override func draw(_ dirtyRect: NSRect) {
             // 底板：统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
@@ -299,36 +332,70 @@ final class RecordingControlPanel {
             switch mode {
             case .ready:
                 if startRect.contains(point) {
-                    onStart?()
+                    perform(.start)
                 } else if frameRateRect.contains(point) {
-                    showFrameRateMenu(from: frameRateRect)
+                    perform(.frameRate)
                 } else if qualityRect.contains(point) {
-                    showQualityMenu(from: qualityRect)
+                    perform(.quality)
                 } else if countdownRect.contains(point) {
-                    showCountdownMenu(from: countdownRect)
+                    perform(.countdown)
                 } else if soundRect.contains(point) {
-                    options.capturesSystemAudio.toggle()
-                    onOptionsChange?(options)
-                    needsDisplay = true
+                    perform(.sound)
                 } else if microphoneRect.contains(point) {
-                    options.capturesMicrophone.toggle()
-                    onOptionsChange?(options)
-                    needsDisplay = true
+                    perform(.microphone)
                 } else if cursorRect.contains(point) {
-                    options.showsCursor.toggle()
-                    onOptionsChange?(options)
-                    needsDisplay = true
+                    perform(.cursor)
                 } else if cancelRect.contains(point) {
-                    onCancel?()
+                    perform(.cancel)
                 }
             case .countdown:
                 if cancelRect.contains(point) {
-                    onCancel?()
+                    perform(.cancel)
                 }
             case .recording:
                 if stopRect.contains(point) {
-                    onStop?()
+                    perform(.stop)
                 }
+            }
+        }
+
+        /// 按钮 / 开关动作（鼠标点击与 VoiceOver 按下走同一份）
+        func perform(_ button: RecordButton) {
+            switch mode {
+            case .ready:
+                switch button {
+                case .start:
+                    onStart?()
+                case .frameRate:
+                    showFrameRateMenu(from: frameRateRect)
+                case .quality:
+                    showQualityMenu(from: qualityRect)
+                case .countdown:
+                    showCountdownMenu(from: countdownRect)
+                case .sound:
+                    options.capturesSystemAudio.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
+                    postAccessibilityLayoutChanged()
+                case .microphone:
+                    options.capturesMicrophone.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
+                    postAccessibilityLayoutChanged()
+                case .cursor:
+                    options.showsCursor.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
+                    postAccessibilityLayoutChanged()
+                case .cancel:
+                    onCancel?()
+                case .stop:
+                    break     // 就绪态没有停止
+                }
+            case .countdown:
+                if button == .cancel { onCancel?() }
+            case .recording:
+                if button == .stop { onStop?() }
             }
         }
 
@@ -352,6 +419,7 @@ final class RecordingControlPanel {
             options.frameRate = rate
             onOptionsChange?(options)
             needsDisplay = true
+            postAccessibilityLayoutChanged()   // 标签里的帧率变了
         }
 
         /// 清晰度下拉：原画 / 高清 1080p / 标清 720p（当前档打勾）
@@ -375,6 +443,7 @@ final class RecordingControlPanel {
             options.quality = quality
             onOptionsChange?(options)
             needsDisplay = true
+            postAccessibilityLayoutChanged()   // 标签里的清晰度变了
         }
 
         /// 倒计时下拉：不定时 / 3 秒 / 5 秒（当前档打勾）
@@ -397,6 +466,7 @@ final class RecordingControlPanel {
             options.countdownSeconds = seconds
             onOptionsChange?(options)
             needsDisplay = true
+            postAccessibilityLayoutChanged()   // 标签里的倒计时变了
         }
     }
 }

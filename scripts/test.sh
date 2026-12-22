@@ -38,6 +38,8 @@ swiftc -O \
   tShot/Domain/ToolStyleStore.swift \
   tShot/Domain/L10n.swift \
   tShot/Domain/SelectionToolbarTooltip.swift \
+  tShot/Domain/AccessibilityItems.swift \
+  tShot/Domain/RecordingControlLayout.swift \
   tShot/Domain/SelectionToolbarPainter.swift \
   tShot/Domain/ScreenshotOutput.swift \
   tShot/Domain/ShelfStore.swift \
@@ -112,6 +114,7 @@ swiftc -O \
   Tests/SelectionCursorTests.swift \
   Tests/SelectionOverlayLayoutTests.swift \
   Tests/L10nTooltipTests.swift \
+  Tests/AccessibilityItemsTests.swift \
   Tests/RecordingTests.swift \
   Tests/RecordingAudioTests.swift \
   Tests/RecordingTimelineTests.swift \
