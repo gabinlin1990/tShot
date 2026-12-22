@@ -159,6 +159,9 @@ class SelectionView: NSView {
     var hoverTrackingArea: NSTrackingArea?
     /// 鼠标当前悬停的工具栏按钮：只用来给按钮加一层高亮底色（不参与点击命中 / tooltip）
     var hoveredToolbarItem: SelectionToolbarItem?
+    /// 自绘的工具栏悬停说明（系统 toolTip 在 screenSaver 层级遮罩下会被压住看不见）
+    var hoverTooltipText: String?
+    var hoverTooltipAnchor: CGRect?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -194,7 +197,7 @@ class SelectionView: NSView {
         highlightedWindow = nil
         clearSnapGuides()
         NSCursor.arrow.set()
-        toolTip = nil
+        clearHoverTooltip()
         needsDisplay = true
         if hoveredToolbarItem != nil {
             hoveredToolbarItem = nil
@@ -215,26 +218,41 @@ class SelectionView: NSView {
         }
     }
 
-    /// 悬停工具栏按钮 / 滑块：设置系统 tooltip（中文或英文，随语言设置）；其余清空
+    /// 悬停工具栏按钮 / 滑块：记录自绘气泡文案与锚点（中文或英文，随语言设置）；其余清空
     func updateHoverTooltip(at point: CGPoint) {
-        guard textEditor == nil, case .none = mode, !isShortcutHelpVisible else {
-            if toolTip != nil { toolTip = nil }
-            return
-        }
-        guard let layout = toolbarLayout(), layout.frame.contains(point) else {
-            if toolTip != nil { toolTip = nil }
+        guard textEditor == nil, case .none = mode, !isRecordingPicker, !isShortcutHelpVisible,
+              let layout = toolbarLayout(), layout.frame.contains(point) else {
+            clearHoverTooltip()
             return
         }
         var tip: String?
+        var anchor: CGRect?
         if let item = layout.item(at: point, tools: annotationTools) {
             // 确认按钮的说明跟随当前「确认动作」设置
             tip = SelectionToolbarTooltip.tip(for: item,
                                               confirmAction: OutputPreferencesStore.load().confirmAction)
-        } else if let track = layout.sliderTrackRect, layout.sliderHitRect()?.contains(point) == true {
+            anchor = layout.rect(for: item, tools: annotationTools)
+        } else if let hit = layout.sliderHitRect(), hit.contains(point) {
             tip = SelectionToolbarTooltip.sliderTip(kind: styleKind(), value: currentStyle().lineWidth)
-            _ = track
+            anchor = layout.sliderTrackRect ?? hit
         }
-        if toolTip != tip { toolTip = tip }
+        if let tip, let anchor {
+            if hoverTooltipText != tip || hoverTooltipAnchor != anchor {
+                hoverTooltipText = tip
+                hoverTooltipAnchor = anchor
+            }
+        } else {
+            clearHoverTooltip()
+        }
+    }
+
+    /// 收起悬停说明（系统 toolTip 也一并清掉，避免残留）
+    func clearHoverTooltip() {
+        if hoverTooltipText != nil || hoverTooltipAnchor != nil {
+            hoverTooltipText = nil
+            hoverTooltipAnchor = nil
+        }
+        if toolTip != nil { toolTip = nil }
     }
 
     /// 悬停光标（形状判定在 `SelectionCursor`，见 SelectionView+Overlay）：
@@ -372,7 +390,8 @@ class SelectionView: NSView {
         // 9. 放大镜取色（最上层；拖动 / 输入文字 / 色盘 / 悬停工具栏时自己藏起来）
         drawMagnifier()
 
-        // 10. 快捷键反馈：不可用轻提示 / 速查浮层（最上层）
+        // 10. 工具栏悬停说明 / 快捷键反馈（不可用轻提示 / 速查浮层，最上层）
+        drawHoverTooltip()
         drawShortcutToast()
         if isShortcutHelpVisible { drawShortcutHelp() }
     }

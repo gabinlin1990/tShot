@@ -9,7 +9,7 @@ extension SelectionView {
         let point = clamped(convert(event.locationInWindow, from: nil))
         cursorPoint = point                       // 十字线 / 放大镜跟着光标
         if !windowCandidatesLoaded { refreshWindowCandidates() }
-        toolTip = nil                             // 按下后收起悬停说明
+        clearHoverTooltip()                       // 按下后收起悬停说明
 
         // 快捷键速查浮层打开时：点任意处只关闭浮层
         if isShortcutHelpVisible {

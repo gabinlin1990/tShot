@@ -245,6 +245,26 @@ struct SelectionToolbarLayout {
         return nil
     }
 
+    /// 交互项对应的命中矩形（悬停说明气泡定位用；越界下标 / 当前未显示项返回 nil）
+    func rect(for item: SelectionToolbarItem, tools: [AnnotationTool]) -> CGRect? {
+        switch item {
+        case .tool(let tool):
+            guard let index = tools.firstIndex(of: tool), toolRects.indices.contains(index) else { return nil }
+            return toolRects[index]
+        case .font: return fontButtonRect
+        case .mosaicType: return typeButtonRect
+        case .color(let index): return colorRects.indices.contains(index) ? colorRects[index] : nil
+        case .customColor: return customColorRect
+        case .undo: return undoRect
+        case .redo: return redoRect
+        case .pin: return pinRect
+        case .ocr: return ocrRect
+        case .longCapture: return longCaptureRect
+        case .save: return saveRect
+        case .confirm: return confirmRect
+        }
+    }
+
     /// 粗细滑块的命中区（轨道加宽，好拖）
     func sliderHitRect() -> CGRect? {
         sliderTrackRect?.insetBy(dx: -6, dy: -12)

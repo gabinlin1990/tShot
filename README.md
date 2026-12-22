@@ -41,7 +41,7 @@ bash scripts/test.sh
 
 ## 测试
 
-- 命令行：`bash scripts/test.sh` —— 先 `swiftc -typecheck` 全部源码，再编译纯逻辑与 `Tests/*.swift` 执行断言（当前 39 组、3004 项）
+- 命令行：`bash scripts/test.sh` —— 先 `swiftc -typecheck` 全部源码，再编译纯逻辑与 `Tests/*.swift` 执行断言（当前 40 组、3087 项）
 - Xcode：打开工程按 **⌘U**，或 `xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test`（`tShotTests` 与脚本共用同一份断言代码）
 - 可启用仓库自带 git 钩子：`bash scripts/install-git-hooks.sh`（push 前自动跑测试）
 

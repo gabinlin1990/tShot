@@ -91,6 +91,46 @@ func runSelectionOverlayLayoutTests() -> Int {
     bExpect(compact.panel.width <= 320 && compact.panel.height <= 260, "小窗口下速查面板不超出屏幕")
     bExpect(compact.panel.width > 0 && compact.panel.height > 0, "小窗口下速查面板尺寸仍为正")
 
+    // MARK: 7) 工具栏悬停说明气泡：默认贴按钮上方、放不下翻下方、左右 / 上下夹在屏幕内
+
+    let anchor = CGRect(x: 400, y: 300, width: 44, height: 24)
+    let bubble = SelectionToolbarHoverLayout.bubbleFrame(
+        textSize: CGSize(width: 120, height: 30), anchor: anchor, bounds: bounds)
+    bExpectEqual(bubble.width, 120 + SelectionToolbarHoverLayout.paddingH * 2,
+                 "气泡宽度 = 文本宽 + 左右内边距")
+    bExpectEqual(bubble.height, 30 + SelectionToolbarHoverLayout.paddingV * 2,
+                 "气泡高度 = 文本高 + 上下内边距")
+    bExpect(abs(bubble.midX - anchor.midX) < 0.001, "气泡水平居中于悬停按钮")
+    bExpect(bubble.minY >= anchor.maxY + SelectionToolbarHoverLayout.gap - 0.001,
+            "默认贴在按钮上方（留 gap）")
+    bExpect(bubble.minY >= bounds.minY + SelectionToolbarHoverLayout.edge - 0.001
+            && bubble.maxY <= bounds.maxY - SelectionToolbarHoverLayout.edge + 0.001,
+            "气泡在屏幕上下边缘内")
+
+    let topAnchor = CGRect(x: 400, y: 876, width: 44, height: 24)
+    let topBubble = SelectionToolbarHoverLayout.bubbleFrame(
+        textSize: CGSize(width: 120, height: 30), anchor: topAnchor, bounds: bounds)
+    bExpect(topBubble.maxY <= topAnchor.minY - SelectionToolbarHoverLayout.gap + 0.001,
+            "上方放不下 → 翻到按钮下方")
+    bExpect(topBubble.maxY <= bounds.maxY - SelectionToolbarHoverLayout.edge + 0.001,
+            "翻到下方后不越出上边界")
+
+    let leftAnchor = CGRect(x: 2, y: 300, width: 44, height: 24)
+    let leftBubble = SelectionToolbarHoverLayout.bubbleFrame(
+        textSize: CGSize(width: 120, height: 30), anchor: leftAnchor, bounds: bounds)
+    bExpect(leftBubble.minX >= bounds.minX + SelectionToolbarHoverLayout.edge - 0.001,
+            "锚点贴左 → 气泡夹回屏幕内")
+    let rightAnchor = CGRect(x: 1420, y: 300, width: 16, height: 24)
+    let rightBubble = SelectionToolbarHoverLayout.bubbleFrame(
+        textSize: CGSize(width: 120, height: 30), anchor: rightAnchor, bounds: bounds)
+    bExpect(rightBubble.maxX <= bounds.maxX - SelectionToolbarHoverLayout.edge + 0.001,
+            "锚点贴右 → 气泡夹回屏幕内")
+    let wideBubble = SelectionToolbarHoverLayout.bubbleFrame(
+        textSize: CGSize(width: 2000, height: 30), anchor: anchor, bounds: bounds)
+    bExpect(wideBubble.width <= bounds.width - SelectionToolbarHoverLayout.edge * 2,
+            "超宽文本气泡被夹在屏幕内")
+    bExpect(wideBubble.minX >= bounds.minX && wideBubble.maxX <= bounds.maxX, "超宽气泡不越界")
+
     if badgeFailures == 0 {
         print("✅ SelectionOverlayLayout \(badgeChecks) 项断言全部通过")
     } else {

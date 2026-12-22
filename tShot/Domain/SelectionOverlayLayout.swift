@@ -59,6 +59,41 @@ enum SelectionOverlayLayout {
     }
 }
 
+/// 工具栏悬停说明气泡的布局（纯几何，可单测）：
+/// 贴在悬停按钮上方居中；上方放不下翻到下方；左右 / 上下都夹在屏幕内。
+/// 遮罩是 screenSaver 层级，系统 NSView.toolTip 会被压在下面看不见，所以改由遮罩自绘气泡。
+enum SelectionToolbarHoverLayout {
+    static let paddingH: CGFloat = 8
+    static let paddingV: CGFloat = 6
+    static let gap: CGFloat = 6
+    static let edge: CGFloat = 8
+    /// 文本最大排版宽度（超出自动换行，气泡宽度不超过此值 + 内边距）
+    static let maxTextWidth: CGFloat = 260
+    static let maxLines: Int = 3
+
+    static func bubbleFrame(textSize: CGSize, anchor: CGRect, bounds: CGRect) -> CGRect {
+        let maxWidth = max(bounds.width - edge * 2, 0)
+        let width = min(max(textSize.width, 0) + paddingH * 2, maxWidth)
+        let height = max(textSize.height, 0) + paddingV * 2
+        let centeredX = anchor.midX - width / 2
+        let x = min(max(centeredX, bounds.minX + edge),
+                    max(bounds.maxX - edge - width, bounds.minX + edge))
+
+        let above = anchor.maxY + gap
+        let below = anchor.minY - gap - height
+        let y: CGFloat
+        if above + height <= bounds.maxY - edge {
+            y = above
+        } else if below >= bounds.minY + edge {
+            y = below
+        } else {
+            y = min(max(above, bounds.minY + edge),
+                    max(bounds.maxY - edge - height, bounds.minY + edge))
+        }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
 /// 快捷键速查浮层布局（纯几何，可单测）：居中两列（左工具 / 右操作）+ 标题 + 底部关闭提示。
 struct ShortcutHelpLayout {
     struct Row {

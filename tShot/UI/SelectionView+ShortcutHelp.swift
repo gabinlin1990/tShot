@@ -17,7 +17,7 @@ extension SelectionView {
     func showShortcutHelp() {
         guard !isShortcutHelpVisible else { return }
         isShortcutHelpVisible = true
-        toolTip = nil
+        clearHoverTooltip()
         needsDisplay = true
         announceAccessibility(AccessibilityLabels.shortcutHelpOpened())
     }
@@ -55,6 +55,47 @@ extension SelectionView {
     }
 
     // MARK: - 绘制（遮罩自绘，层级最上）
+
+    /// 工具栏按钮 / 滑块悬停说明：标题（当前快捷键）+ 本地化工具说明，画在遮罩最上层
+    func drawHoverTooltip() {
+        guard let text = hoverTooltipText, let anchor = hoverTooltipAnchor, !text.isEmpty else { return }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.lineSpacing = 2
+        let lines = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        let composed = NSMutableAttributedString()
+        composed.append(NSAttributedString(string: String(lines[0]), attributes: [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            .foregroundColor: NSColor.white,
+            .paragraphStyle: paragraph
+        ]))
+        if lines.count > 1 {
+            composed.append(NSAttributedString(string: "\n" + String(lines[1]), attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+                .foregroundColor: NSColor(white: 1, alpha: 0.82),
+                .paragraphStyle: paragraph
+            ]))
+        }
+        let measured = composed.boundingRect(
+            with: CGSize(width: SelectionToolbarHoverLayout.maxTextWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        let textSize = CGSize(width: ceil(measured.width), height: ceil(measured.height))
+        let frame = SelectionToolbarHoverLayout.bubbleFrame(textSize: textSize, anchor: anchor, bounds: bounds)
+        let path = NSBezierPath(roundedRect: frame, xRadius: 7, yRadius: 7)
+        NSColor(white: 0.08, alpha: 0.96).setFill()
+        path.fill()
+        NSColor(white: 1, alpha: 0.22).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        let textRect = CGRect(
+            x: frame.minX + SelectionToolbarHoverLayout.paddingH,
+            y: frame.minY + SelectionToolbarHoverLayout.paddingV,
+            width: max(frame.width - SelectionToolbarHoverLayout.paddingH * 2, 0),
+            height: max(frame.height - SelectionToolbarHoverLayout.paddingV * 2, 0)
+        )
+        composed.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+    }
 
     func drawShortcutToast() {
         guard let text = shortcutToastText, !text.isEmpty else { return }

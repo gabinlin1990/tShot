@@ -141,6 +141,17 @@ func runToolbarLayoutTests() -> Int {
     lExpect(!t.sliderHitRect()!.contains(CGPoint(x: track.midX, y: track.midY + 20)), "离轨道太远（20 点）不算命中")
     lExpect(layout.sliderHitRect() == nil, "没有滑块 → 没有命中区")
 
+    // MARK: 5.5) 交互项 → 命中矩形（悬停说明气泡定位用）
+
+    lExpectEqual(layout.rect(for: .tool(.brush), tools: tools), layout.toolRects[2],
+                 "第 3 个工具命中矩形 = toolRects[2]")
+    lExpectEqual(layout.rect(for: .confirm, tools: tools), layout.confirmRect, "确认按钮命中矩形")
+    lExpect(layout.rect(for: .font, tools: tools) == nil, "属性区收起时字体按钮没有矩形")
+    lExpectEqual(t.rect(for: .font, tools: tools), t.fontButtonRect, "文本工具：字体按钮矩形")
+    lExpectEqual(t.rect(for: .color(1), tools: tools), t.colorRects[1], "预设色点命中矩形")
+    lExpect(t.rect(for: .color(99), tools: tools) == nil, "越界色点 → nil")
+    lExpectEqual(m.rect(for: .mosaicType, tools: tools), m.typeButtonRect, "马赛克工具：类型按钮矩形")
+
     // MARK: 6) 色盘布局：贴在工具栏下方；放不下翻到上方
 
     let picker = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40), bounds: bounds)
