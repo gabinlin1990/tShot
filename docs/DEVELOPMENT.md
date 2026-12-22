@@ -30,8 +30,8 @@
 ## 加一个测试组
 
 1. 新建 `Tests/XxxTests.swift`，提供 `func runXxxTests() -> Int`（返回失败断言数，全过时打印 `✅ … 项断言全部通过`）
-2. 在 `Tests/main.swift` 的 `failedCount` 表达式里加上 `runXxxTests()`
-3. 在 `tShotTests/tShotHarnessTests.swift` 加一个对应 `func testXxx()`（`XCTAssertEqual(runXxxTests(), 0)`）
+2. 在 `Tests/Support/main.swift` 的 `failedCount` 表达式里加上 `runXxxTests()`
+3. 在 `Tests/Support/tShotHarnessTests.swift` 加一个对应 `func testXxx()`（`XCTAssertEqual(runXxxTests(), 0)`）
 4. 若测试用到的纯逻辑文件不在 `tShot/Domain/`，把它加进 `scripts/test.sh` 和 `project.xcproj` 的 `tShotTests` 文件表
 
 ## 提交与本地护栏

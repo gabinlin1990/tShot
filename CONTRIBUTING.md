@@ -11,7 +11,7 @@
 
 1. Fork 并基于 `main` 开分支（`feat/xxx`、`fix/xxx`）
 2. 先读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（纯逻辑放 `tShot/Domain/`、界面文案用 L10n、持久化用版本化快照、不引入第三方依赖）
-3. 跑测试：`bash scripts/test.sh`（或 `bash scripts/install-git-hooks.sh` 后由 pre-push 自动跑）；改了测试组请同步 `Tests/main.swift` 与 `tShotTests/tShotHarnessTests.swift`
+3. 跑测试：`bash scripts/test.sh`（或 `bash scripts/install-git-hooks.sh` 后由 pre-push 自动跑）；改了测试组请同步 `Tests/Support/main.swift` 与 `Tests/Support/tShotHarnessTests.swift`
 4. 提交信息说明「改了什么 / 为什么」；涉及界面改动的请附截图或说明手动验证步骤
 5. 一次 PR 聚焦一件事，方便 review
 

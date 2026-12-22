@@ -35,8 +35,10 @@ tShot/
 │   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
 │   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏
 ├── Assets.xcassets / Base.lproj
-tShotTests/             # XCTest 入口（tShotHarnessTests.swift，39 个 func 对应 39 组断言）
-Tests/                  # 断言代码（39 个 *Tests.swift）+ main.swift（CLI 入口）
+Tests/                  # 所有测试代码（单个根目录，按模块分好）
+├── Domain/             # 纯逻辑层断言（大部分 *Tests.swift 在这）
+├── Capabilities/       # 能力层断言：OCR/ · Recording/ · LongCapture/
+└── Support/            # main.swift（scripts/test.sh 的 CLI 入口）+ tShotHarnessTests.swift（Xcode 的 XCTest 壳）
 scripts/                # test.sh（typecheck + 断言）、install-git-hooks.sh
 docs/                   # 文档（本目录）
 ```

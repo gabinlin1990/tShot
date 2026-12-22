@@ -34,7 +34,7 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 - 发现新版：弹窗显示更新说明 →「下载并安装」→ 下载 zip → SHA-256 校验 → `ditto` 解压 → bundle id 校验 →
   在 Finder 中显示新 App，用户拖进「应用程序」覆盖（**App Sandbox 下不做自替换**）
 - 任何失败都提供「打开发布页」降级入口
-- 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/UpdateTests.swift`
+- 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/Domain/UpdateTests.swift`
 
 ### 本地调试更新器
 

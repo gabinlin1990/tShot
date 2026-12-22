@@ -4,7 +4,7 @@
 # 同一批断言也能在 Xcode 里跑（⌘U）或命令行跑：
 #   DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 #   xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
-# （Xcode 侧由 tShotTests target 里的 tShotHarnessTests 包一层 XCTest，断言代码共用 Tests/*.swift）
+# （Xcode 侧由 tShotTests target 里的 tShotHarnessTests 包一层 XCTest，断言代码共用 Tests/ 下的断言文件）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -99,47 +99,47 @@ swiftc -O \
   tShot/Domain/LaunchAtLoginStore.swift \
   tShot/Domain/FirstLaunchGuide.swift \
   tShot/Domain/DiagnosticsReport.swift \
-  Tests/GeometryTests.swift \
-  Tests/AnnotationSessionTests.swift \
-  Tests/HistoryTests.swift \
-  Tests/HotKeyConfigTests.swift \
-  Tests/SelectionShortcutsTests.swift \
-  Tests/AnnotationToolsTests.swift \
-  Tests/OCRTests.swift \
-  Tests/OCRCropTests.swift \
-  Tests/StitchTests.swift \
-  Tests/LongCaptureSessionTests.swift \
-  Tests/LongCaptureCaptureTests.swift \
-  Tests/LongCapturePreviewLayoutTests.swift \
-  Tests/AnnotationPainterTests.swift \
-  Tests/DocumentModelTests.swift \
-  Tests/ToolbarLayoutTests.swift \
-  Tests/OutputTests.swift \
-  Tests/StylePersistenceTests.swift \
-  Tests/SelectionInteractionTests.swift \
-  Tests/SelectionSnapTests.swift \
-  Tests/ColorMagnifierTests.swift \
-  Tests/SelectionCursorTests.swift \
-  Tests/SelectionOverlayLayoutTests.swift \
-  Tests/L10nTooltipTests.swift \
-  Tests/AccessibilityItemsTests.swift \
-  Tests/RecordingTests.swift \
-  Tests/RecordingAudioTests.swift \
-  Tests/RecordingTimelineTests.swift \
-  Tests/ShelfStoreTests.swift \
-  Tests/OutputPreferencesTests.swift \
-  Tests/OutputFormatTests.swift \
-  Tests/ThumbnailNotificationTests.swift \
-  Tests/HotKeyConflictTests.swift \
-  Tests/ConfigRobustnessTests.swift \
-  Tests/LaunchGuideDiagnosticsTests.swift \
-  Tests/StatusBarVisibilityTests.swift \
-  Tests/StatusBarIconTests.swift \
-  Tests/CrossScreenComposeTests.swift \
-  Tests/CrossScreenStitchTests.swift \
-  Tests/PinOpacityTests.swift \
-  Tests/UpdateTests.swift \
-  Tests/main.swift \
+  Tests/Domain/GeometryTests.swift \
+  Tests/Domain/AnnotationSessionTests.swift \
+  Tests/Domain/HistoryTests.swift \
+  Tests/Domain/HotKeyConfigTests.swift \
+  Tests/Domain/SelectionShortcutsTests.swift \
+  Tests/Domain/AnnotationToolsTests.swift \
+  Tests/Capabilities/OCR/OCRTests.swift \
+  Tests/Capabilities/OCR/OCRCropTests.swift \
+  Tests/Capabilities/LongCapture/StitchTests.swift \
+  Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \
+  Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
+  Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
+  Tests/Domain/AnnotationPainterTests.swift \
+  Tests/Domain/DocumentModelTests.swift \
+  Tests/Domain/ToolbarLayoutTests.swift \
+  Tests/Domain/OutputTests.swift \
+  Tests/Domain/StylePersistenceTests.swift \
+  Tests/Domain/SelectionInteractionTests.swift \
+  Tests/Domain/SelectionSnapTests.swift \
+  Tests/Domain/ColorMagnifierTests.swift \
+  Tests/Domain/SelectionCursorTests.swift \
+  Tests/Domain/SelectionOverlayLayoutTests.swift \
+  Tests/Domain/L10nTooltipTests.swift \
+  Tests/Domain/AccessibilityItemsTests.swift \
+  Tests/Capabilities/Recording/RecordingTests.swift \
+  Tests/Capabilities/Recording/RecordingAudioTests.swift \
+  Tests/Capabilities/Recording/RecordingTimelineTests.swift \
+  Tests/Domain/ShelfStoreTests.swift \
+  Tests/Domain/OutputPreferencesTests.swift \
+  Tests/Domain/OutputFormatTests.swift \
+  Tests/Domain/ThumbnailNotificationTests.swift \
+  Tests/Domain/HotKeyConflictTests.swift \
+  Tests/Domain/ConfigRobustnessTests.swift \
+  Tests/Domain/LaunchGuideDiagnosticsTests.swift \
+  Tests/Domain/StatusBarVisibilityTests.swift \
+  Tests/Domain/StatusBarIconTests.swift \
+  Tests/Domain/CrossScreenComposeTests.swift \
+  Tests/Domain/CrossScreenStitchTests.swift \
+  Tests/Domain/PinOpacityTests.swift \
+  Tests/Domain/UpdateTests.swift \
+  Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 
 echo "==> 运行测试"
