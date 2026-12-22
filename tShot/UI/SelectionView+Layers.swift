@@ -1,0 +1,363 @@
+import Cocoa
+import QuartzCore
+
+// 选区视图的分层渲染（低内存核心）：
+// - 底图（冻结屏预览）直接进 CALayer.contents，不占整屏窗口位图 backing；
+// - 暗化蒙层 / 选区边框 / 手柄 / 十字线 / 窗口高亮 / 参考线 / 被动跨屏边框 全部是矢量 CAShapeLayer（WindowServer 直接合成，无位图）；
+// - 只有标注、工具栏、色盘、放大镜、角标、气泡、toast、速查面板这些「局部内容」画进一块
+//   按内容包围盒裁剪的离屏 2x 位图，作为 overlayLayer.contents 叠在最上层。
+// 之前整屏窗口 backing 在 4K Retina 屏上是 32 MB；现在一块屏通常只剩几 MB 的局部叠加位图。
+extension SelectionView {
+    // MARK: - 图层树
+
+    func setupLayerTree() {
+        guard let host = layer else { return }
+        if !layerTreeReady {
+            baseLayer.contentsGravity = .resize
+            baseLayer.masksToBounds = true
+            baseLayer.contents = snapshot.previewImage
+
+            dimLayer.fillColor = NSColor(white: 0, alpha: 0.45).cgColor
+
+            windowHighlightLayer.fillColor = nil
+            windowHighlightLayer.strokeColor = Self.windowHighlightColor.cgColor
+            windowHighlightLayer.lineWidth = 1.5
+            windowHighlightLayer.shadowColor = Self.windowHighlightColor.cgColor
+            windowHighlightLayer.shadowOpacity = 0.55
+            windowHighlightLayer.shadowRadius = 4
+            windowHighlightLayer.shadowOffset = .zero
+
+            crosshairLayer.fillColor = nil
+            crosshairLayer.strokeColor = Self.crosshairColor.cgColor
+            crosshairLayer.lineWidth = 1
+
+            guidesLayer.fillColor = nil
+            guidesLayer.strokeColor = Self.snapGuideColor.cgColor
+            guidesLayer.lineWidth = 1
+
+            selectionBorderLayer.fillColor = nil
+            selectionBorderLayer.strokeColor = NSColor.white.cgColor
+            selectionBorderLayer.lineWidth = 1
+
+            handlesFillLayer.fillColor = NSColor.white.cgColor
+            handlesStrokeLayer.fillColor = nil
+            handlesStrokeLayer.strokeColor = NSColor(calibratedWhite: 0, alpha: 0.6).cgColor
+            handlesStrokeLayer.lineWidth = 1
+
+            passiveBorderLayer.fillColor = nil
+            passiveBorderLayer.strokeColor = NSColor.white.cgColor
+            passiveBorderLayer.lineWidth = 1
+
+            overlayLayer.contentsGravity = .resize
+            overlayLayer.masksToBounds = true
+            overlayLayer.isHidden = true
+
+            for sub in [baseLayer, dimLayer, windowHighlightLayer, crosshairLayer, guidesLayer,
+                        selectionBorderLayer, handlesFillLayer, handlesStrokeLayer,
+                        passiveBorderLayer, overlayLayer] {
+                host.addSublayer(sub)
+            }
+            layerTreeReady = true
+        }
+        let frame = bounds
+        baseLayer.frame = frame
+        for shape in [dimLayer, windowHighlightLayer, crosshairLayer, guidesLayer,
+                      selectionBorderLayer, handlesFillLayer, handlesStrokeLayer, passiveBorderLayer] {
+            shape.frame = frame
+        }
+        host.contentsScale = window?.backingScaleFactor ?? 2
+    }
+
+    private func ensureLayerTree() {
+        if !layerTreeReady || baseLayer.superlayer !== layer {
+            layerTreeReady = false
+            setupLayerTree()
+        }
+    }
+
+    // MARK: - 同步全部图层
+
+    func syncSelectionLayers() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        ensureLayerTree()
+        layer?.contentsScale = window?.backingScaleFactor ?? 2
+        let boundsRect = bounds
+        let highlight = crossScreenHighlight ?? selection
+        let hasHighlight = !highlight.isNull && !highlight.isEmpty
+        let passive = isPassiveCrossScreen
+
+        // 1) 底图（降采样预览，1x；CA 直接合成，不分配 4K 窗口 backing）
+        baseLayer.contents = snapshot.previewImage
+
+        // 2) 暗化蒙层（偶奇规则：大矩形 + 选区 → 选区保持原亮度）
+        let dimPath = CGMutablePath()
+        dimPath.addRect(boundsRect)
+        if hasHighlight { dimPath.addRect(highlight) }
+        dimLayer.path = dimPath
+        dimLayer.fillRule = hasHighlight ? .evenOdd : .nonZero
+
+        // 3) 光标跟随装饰（压在选区/标注之下；被动跨屏视图不画）
+        if !passive, let frame = highlightedWindow, frame.width > 1, frame.height > 1 {
+            windowHighlightLayer.isHidden = false
+            windowHighlightLayer.path = CGPath(rect: frame, transform: nil)
+        } else {
+            windowHighlightLayer.isHidden = true
+            windowHighlightLayer.path = nil
+        }
+        if !passive, let cursor = cursorPoint {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: boundsRect.minX, y: cursor.y))
+            path.addLine(to: CGPoint(x: boundsRect.maxX, y: cursor.y))
+            path.move(to: CGPoint(x: cursor.x, y: boundsRect.minY))
+            path.addLine(to: CGPoint(x: cursor.x, y: boundsRect.maxY))
+            crosshairLayer.isHidden = false
+            crosshairLayer.path = path
+        } else {
+            crosshairLayer.isHidden = true
+            crosshairLayer.path = nil
+        }
+
+        // 4) 吸附参考线
+        if !passive, hasHighlight, snapGuideX != nil || snapGuideY != nil {
+            let path = CGMutablePath()
+            if let x = snapGuideX {
+                path.move(to: CGPoint(x: x, y: boundsRect.minY))
+                path.addLine(to: CGPoint(x: x, y: boundsRect.maxY))
+            }
+            if let y = snapGuideY {
+                path.move(to: CGPoint(x: boundsRect.minX, y: y))
+                path.addLine(to: CGPoint(x: boundsRect.maxX, y: y))
+            }
+            guidesLayer.isHidden = false
+            guidesLayer.path = path
+        } else {
+            guidesLayer.isHidden = true
+            guidesLayer.path = nil
+        }
+
+        // 5) 选区边框 + 八个小手柄（矢量）；被动跨屏只画高亮边框
+        if !passive, hasHighlight {
+            selectionBorderLayer.isHidden = false
+            selectionBorderLayer.path = CGPath(rect: selection, transform: nil)
+            let handles = Self.handlesPath(for: selection)
+            handlesFillLayer.isHidden = false
+            handlesStrokeLayer.isHidden = false
+            handlesFillLayer.path = handles
+            handlesStrokeLayer.path = handles
+            passiveBorderLayer.isHidden = true
+            passiveBorderLayer.path = nil
+        } else if passive, hasHighlight {
+            selectionBorderLayer.isHidden = true
+            selectionBorderLayer.path = nil
+            handlesFillLayer.isHidden = true
+            handlesStrokeLayer.isHidden = true
+            handlesFillLayer.path = nil
+            handlesStrokeLayer.path = nil
+            passiveBorderLayer.isHidden = false
+            passiveBorderLayer.path = CGPath(rect: highlight, transform: nil)
+        } else {
+            selectionBorderLayer.isHidden = true
+            selectionBorderLayer.path = nil
+            handlesFillLayer.isHidden = true
+            handlesStrokeLayer.isHidden = true
+            handlesFillLayer.path = nil
+            handlesStrokeLayer.path = nil
+            passiveBorderLayer.isHidden = true
+            passiveBorderLayer.path = nil
+        }
+
+        // 6) 局部叠加层：只渲染内容包围盒（标注 / 工具栏 / 色盘 / 放大镜 / 角标 / 气泡 / toast / 速查）
+        if let box = overlayContentBounds(hasHighlight: hasHighlight, passive: passive) {
+            let scale = window?.backingScaleFactor ?? 2
+            if let image = renderOverlay(bounds: box, scale: scale,
+                                         hasHighlight: hasHighlight, passive: passive) {
+                overlayLayer.isHidden = false
+                overlayLayer.frame = box
+                overlayLayer.contents = image
+            } else {
+                overlayLayer.isHidden = true
+                overlayLayer.contents = nil
+            }
+        } else {
+            overlayLayer.isHidden = true
+            overlayLayer.contents = nil
+        }
+    }
+
+    // MARK: - 矢量路径
+
+    /// 选区八个小手柄（6pt 方块）的合并路径
+    static func handlesPath(for rect: CGRect) -> CGPath {
+        let side: CGFloat = 6
+        let path = CGMutablePath()
+        for point in SelectionGeometry.handlePoints(for: rect) {
+            path.addRect(CGRect(x: point.x - side / 2, y: point.y - side / 2,
+                                width: side, height: side))
+        }
+        return path
+    }
+
+    // MARK: - 叠加层内容包围盒
+
+    /// 标注在叠加层里占的矩形（含线宽 / 箭头头部 / 手柄余量）
+    func annotationOverlayBounds(_ annotation: Annotation, includeHandles: Bool = false) -> CGRect? {
+        var rect = CGRect.null
+        switch annotation.shape {
+        case .rectangle(let r), .mosaic(let r):
+            rect = r
+        case .text(let r, _, _):
+            rect = r
+        case .arrow(let tail, let tip):
+            rect = CGRect(x: min(tail.x, tip.x), y: min(tail.y, tip.y),
+                          width: abs(tip.x - tail.x), height: abs(tip.y - tail.y))
+            if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip,
+                                                             lineWidth: annotation.lineWidth) {
+                for point in [head.left, head.right] {
+                    rect = rect.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
+                }
+            }
+        case .brush(let points):
+            guard let first = points.first else { return nil }
+            var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+            for point in points.dropFirst() {
+                minX = min(minX, point.x); maxX = max(maxX, point.x)
+                minY = min(minY, point.y); maxY = max(maxY, point.y)
+            }
+            rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        }
+        guard !rect.isNull else { return nil }
+        let pad = max(annotation.lineWidth / 2, 6) + (includeHandles ? 12 : 6)
+        return rect.insetBy(dx: -pad, dy: -pad)
+    }
+
+    /// 叠加层要渲染的包围盒（nil = 不需要叠加层）
+    func overlayContentBounds(hasHighlight: Bool, passive: Bool) -> CGRect? {
+        guard !passive else { return nil }
+        var union: CGRect?
+        func add(_ rect: CGRect?) {
+            guard let rect, !rect.isNull, rect.width > 0, rect.height > 0 else { return }
+            union = union.map { $0.union(rect) } ?? rect
+        }
+
+        if !hasHighlight {
+            add(magnifierRender()?.panel)
+            add(shortcutToastPayload()?.frame)
+            if isShortcutHelpVisible {
+                add(ShortcutHelpLayoutBuilder.layout(in: bounds).panel)
+            }
+        } else {
+            if !isRecordingPicker {
+                let visible = editingTextAnnotationID == nil
+                    ? annotations
+                    : annotations.filter { $0.id != editingTextAnnotationID }
+                for annotation in visible {
+                    add(annotationOverlayBounds(annotation))
+                }
+                if let draft = draftAnnotation {
+                    add(annotationOverlayBounds(draft))
+                }
+                if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
+                    add(annotationOverlayBounds(annotations[index], includeHandles: true))
+                }
+            }
+            add(sizeBadgePayload()?.frame)
+            if !isRecordingPicker {
+                if let layout = toolbarLayout() { add(layout.frame) }
+                if let picker = pickerLayout() { add(picker.frame) }
+            }
+            add(magnifierRender()?.panel)
+            if !isRecordingPicker {
+                add(hoverTooltipPayload()?.frame)
+            }
+            add(shortcutToastPayload()?.frame)
+            if isShortcutHelpVisible && !isRecordingPicker {
+                add(ShortcutHelpLayoutBuilder.layout(in: bounds).panel)
+            }
+        }
+        guard let result = union else { return nil }
+        return result.insetBy(dx: -2, dy: -2).intersection(bounds)
+    }
+
+    // MARK: - 叠加层离屏渲染（局部 2x 位图）
+
+    func renderOverlay(bounds box: CGRect, scale: CGFloat,
+                       hasHighlight: Bool, passive: Bool) -> CGImage? {
+        let pixelWidth = max(Int((box.width * scale).rounded(.up)), 1)
+        let pixelHeight = max(Int((box.height * scale).rounded(.up)), 1)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: pixelWidth,
+                height: pixelHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        ctx.clear(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -box.minX, y: -box.minY)
+
+        let nsContext = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsContext
+        defer { NSGraphicsContext.restoreGraphicsState() }
+
+        if !hasHighlight {
+            drawMagnifier()
+            drawShortcutToast()
+            if isShortcutHelpVisible { drawShortcutHelp() }
+            return ctx.makeImage()
+        }
+
+        if !isRecordingPicker {
+            drawAnnotationsOverlay()
+        }
+        drawSizeBadge()
+
+        if isRecordingPicker {
+            drawMagnifier()
+            drawShortcutToast()
+            return ctx.makeImage()
+        }
+
+        if let layout = toolbarLayout() {
+            let state = SelectionToolbarRenderState(
+                activeTool: session.activeTool,
+                canUndo: history.canUndo,
+                canRedo: history.canRedo,
+                style: currentStyle(),
+                styleKind: styleKind(),
+                isPickerOpen: session.isPickerOpen,
+                textFontFamily: styleStore.textFontFamily,
+                hoveredItem: hoveredToolbarItem
+            )
+            SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
+        }
+        if let picker = pickerLayout() {
+            SelectionToolbarPainter.drawPicker(picker, hue: pickerHue, saturation: pickerSaturation, value: pickerValue)
+        }
+        drawMagnifier()
+        drawHoverTooltip()
+        drawShortcutToast()
+        if isShortcutHelpVisible { drawShortcutHelp() }
+        return ctx.makeImage()
+    }
+
+    /// 标注（已落 + 草稿）与选中标注手柄：走统一画笔，和导出同一份实现
+    func drawAnnotationsOverlay() {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let mosaic = previewMosaicSource()
+        // 正在原位重编辑的文本先不画（下面盖着 NSTextView，免得旧字透出来）
+        let visible = editingTextAnnotationID == nil
+            ? annotations
+            : annotations.filter { $0.id != editingTextAnnotationID }
+        AnnotationPainter.draw(visible, mosaic: mosaic, in: context)
+        if let draft = draftAnnotation {
+            AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
+        }
+        if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
+            drawAnnotationHandles(for: annotations[index])
+        }
+    }
+}

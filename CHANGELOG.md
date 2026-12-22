@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 遮罩窗口分层渲染（去掉 32 MB/屏窗口 backing）
+- `SelectionView` 改为 `wantsUpdateLayer` 的 CALayer 分层渲染：冻结屏预览进 `baseLayer.contents`、暗化蒙层 / 选区边框 / 手柄 / 十字线 / 窗口高亮 / 参考线 / 被动跨屏边框全部走矢量 `CAShapeLayer`，不再让整屏窗口分配 4K 位图 backing（原 32 MB/4K 屏）
+- 标注、选中手柄、尺寸角标、工具栏、色盘、放大镜、悬停气泡、toast、速查面板画进一块「按内容包围盒裁剪」的局部离屏 2x 位图（`overlayLayer.contents`），保持 2x 清晰；绝大多数情况只有几百 KB～几 MB
+- `MaskWindow` 改透明窗口（`isOpaque = false` + clear）配合分层合成；实测 4K 单屏遮罩打开 + 选区 + 标注时进程 footprint ≈18 MB（此前 sRGB backing 方案约 58 MB），整屏 4K 窗口像素缓冲不再出现在进程内存
+- 新增 `tShot/UI/SelectionView+Layers.swift`（分层树 / 矢量路径 / 叠加层包围盒与离屏渲染）；`SelectionView+Overlay` / `SelectionView+ShortcutHelp` 抽出尺寸角标、悬停气泡、toast 的布局 helper 供绘制与包围盒共用
+
 ### 低内存冻结快照（极致降内存）
 - 新增 `ScreenSnapshot`（Domain）：整屏冻结图压成「降采样预览（最长边 ≤1920，约 8 MB/4K 屏）+ 512×512 分块 PNG 压缩数据（桌面场景典型几百 KB/屏）」；按需解码命中方块（LRU 4 块）、按像素取色、按矩形跨块裁剪（左上原点方向 / 像素颜色与原图一致），不把 4K 原图常驻内存
 - `MaskWindow.colorSpace = .sRGB`：全屏遮罩窗口 backing 从 16-bit RGhA（63 MB/4K 屏）降到 8-bit BGRA（32 MB/4K 屏）；仅影响遮罩预览色彩转换，最终导出仍使用快照方块的原图颜色空间与像素

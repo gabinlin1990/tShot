@@ -224,59 +224,18 @@ extension SelectionView {
         return true
     }
 
-    // MARK: - 绘制（全部画在遮罩这一层上：光标跟随元素不能让工具栏 hover / tooltip 失效）
+    // MARK: - 绘制（矢量装饰走 CALayer；这里只剩离屏叠加层里的小部件）
 
-    /// 光标所在窗口的候选高亮：蓝色细框 + 轻微外发光
-    func drawWindowHighlight() {
-        guard let frame = highlightedWindow, frame.width > 1, frame.height > 1 else { return }
-        let blue = NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 1)
-        let path = NSBezierPath(rect: frame)
-        // 外发光：描边越宽越淡地叠三层（描边居中，一半落在框外就是发光）
-        for (width, alpha) in [(CGFloat(8), CGFloat(0.07)), (CGFloat(5), CGFloat(0.11)), (CGFloat(3), CGFloat(0.16))] {
-            path.lineWidth = width
-            blue.withAlphaComponent(alpha).setStroke()
-            path.stroke()
-        }
-        path.lineWidth = 1.5
-        blue.setStroke()
-        path.stroke()
-    }
+    /// 光标所在窗口的候选高亮：蓝色细框 + 轻微外发光（矢量层，见 SelectionView+Layers）
+    static let windowHighlightColor = NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 1)
 
-    /// 十字线：贯穿全屏的半透明白色细线（画在工具栏 / 色盘之前，被面板盖住，不干扰按钮）
-    func drawCrosshair(at point: CGPoint) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.saveGState()
-        context.setLineWidth(1)
-        context.setShouldAntialias(false)
-        NSColor(white: 1, alpha: 0.42).setStroke()
-        context.move(to: CGPoint(x: bounds.minX, y: point.y))
-        context.addLine(to: CGPoint(x: bounds.maxX, y: point.y))
-        context.move(to: CGPoint(x: point.x, y: bounds.minY))
-        context.addLine(to: CGPoint(x: point.x, y: bounds.maxY))
-        context.strokePath()
-        context.restoreGState()
-    }
+    /// 十字线 / 吸附参考线颜色（矢量层用）
+    static let crosshairColor = NSColor(white: 1, alpha: 0.42)
+    static let snapGuideColor = NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 0.7)
 
-    /// 吸附参考线：选区贴住窗口边 / 屏幕边时，把那条候选边用淡蓝细线标出来
-    func drawSnapGuides() {
-        guard snapGuideX != nil || snapGuideY != nil, let context = NSGraphicsContext.current?.cgContext else { return }
-        context.saveGState()
-        context.setLineWidth(1)
-        NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 0.7).setStroke()
-        if let x = snapGuideX {
-            context.move(to: CGPoint(x: x, y: bounds.minY))
-            context.addLine(to: CGPoint(x: x, y: bounds.maxY))
-        }
-        if let y = snapGuideY {
-            context.move(to: CGPoint(x: bounds.minX, y: y))
-            context.addLine(to: CGPoint(x: bounds.maxX, y: y))
-        }
-        context.strokePath()
-        context.restoreGState()
-    }
-
-    /// 实时尺寸角标：深色圆角小标签「W × H」（像素），拖框 / 移动 / 拉伸时实时更新
-    func drawSizeBadge() {
+    /// 尺寸角标的文案与位置（绘制与叠加层包围盒共用，避免两处口径漂移）
+    func sizeBadgePayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+        guard SelectionGeometry.isValid(selection) else { return nil }
         let scale = window?.backingScaleFactor ?? 2
         let sizeText = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
         let text: String
@@ -296,10 +255,19 @@ extension SelectionView {
         let avoiding = isRecordingPicker ? nil : toolbarLayout()?.frame
         let frame = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: selection,
                                                         bounds: bounds, avoiding: avoiding)
+        return (attributed, frame)
+    }
+
+    /// 实时尺寸角标：深色圆角小标签「W × H」（像素），拖框 / 移动 / 拉伸时实时更新
+    func drawSizeBadge() {
+        guard let payload = sizeBadgePayload() else { return }
+        let frame = payload.frame
+        let textSize = payload.attributed.size()
         let path = NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4)
         NSColor(white: 0, alpha: 0.74).setFill()
         path.fill()
-        attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2, y: frame.midY - textSize.height / 2))
+        payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
+                                            y: frame.midY - textSize.height / 2))
     }
 
     /// 放大镜：冻结截图的像素块最近邻放大 + 网格线 + 坐标 / hex 一行

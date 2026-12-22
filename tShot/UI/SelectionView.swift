@@ -30,7 +30,19 @@ class SelectionView: NSView {
 
     /// 冻结屏低内存快照：显示用降采样预览，取色 / 放大镜 / 裁剪按需解码原图方块
     let snapshot: ScreenSnapshot
-    let screenshotImage: NSImage
+
+    // 分层渲染的图层（见 SelectionView+Layers.swift）：底图 / 暗化蒙层 / 选区与装饰 / 局部离屏叠加层
+    let baseLayer = CALayer()
+    let dimLayer = CAShapeLayer()
+    let windowHighlightLayer = CAShapeLayer()
+    let crosshairLayer = CAShapeLayer()
+    let guidesLayer = CAShapeLayer()
+    let selectionBorderLayer = CAShapeLayer()
+    let handlesFillLayer = CAShapeLayer()
+    let handlesStrokeLayer = CAShapeLayer()
+    let passiveBorderLayer = CAShapeLayer()
+    let overlayLayer = CALayer()
+    var layerTreeReady = false
 
     var mode: DragMode = .none
 
@@ -138,9 +150,11 @@ class SelectionView: NSView {
 
     init(frame frameRect: NSRect, snapshot: ScreenSnapshot) {
         self.snapshot = snapshot
-        screenshotImage = NSImage(cgImage: snapshot.previewImage, size: frameRect.size)
         styleStore = ToolStyleStore(persistingTo: .standard)
         super.init(frame: frameRect)
+        wantsLayer = true
+        setupLayerTree()
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) {
@@ -282,119 +296,15 @@ class SelectionView: NSView {
 
     override func accessibilityChildren() -> [Any]? { accessibilityElementChildren() }
 
-    // MARK: - 绘制
+    // MARK: - 绘制（分层渲染，见 SelectionView+Layers.swift）
 
-    override func draw(_ dirtyRect: NSRect) {
-        // 1. 先铺满冻结的屏幕截图（原始亮度）
-        screenshotImage.draw(in: bounds)
+    /// 用 CALayer 分层渲染：底图进 CALayer.contents、遮罩/选区/装饰走矢量 CAShapeLayer，
+    /// 只有标注 / 工具栏 / 放大镜等局部内容画进一块「按内容包围盒裁剪」的离屏叠加层。
+    /// 这样全屏窗口不再需要 4K 位图 backing（每块 4K 屏省 ~32 MB），同时叠加层仍按 2x 渲染保持清晰。
+    override var wantsUpdateLayer: Bool { true }
 
-        // 高亮区域：自己的选区；或者「别的屏正在跨屏拖框、落在本屏的那一块」（被动显示）
-        let highlight = crossScreenHighlight ?? selection
-
-        // 2. 除选区外蒙一层半透明黑（偶奇规则：大矩形 + 选区 → 选区保持原亮度）
-        let dim = NSColor(white: 0, alpha: 0.45)
-        let mask = NSBezierPath(rect: bounds)
-        if !highlight.isNull {
-            mask.appendRect(highlight)
-        }
-        mask.windingRule = .evenOdd
-        dim.setFill()
-        mask.fill()
-
-        // 2.5 光标跟随装饰（压在选区/标注之下）：光标所在窗口的候选高亮 + 贯穿全屏的十字线
-        //     被动显示（跨屏选区的另一半）不画这些，免得两块屏出现双份十字线/放大镜
-        if !isPassiveCrossScreen {
-            drawWindowHighlight()
-            if let cursor = cursorPoint {
-                drawCrosshair(at: cursor)
-            }
-        }
-
-        // 还没拖出选区就只画暗色 + 光标装饰（放大镜照常可用：选区外也能取色）
-        guard !highlight.isNull, !highlight.isEmpty else {
-            if !isPassiveCrossScreen {
-                drawMagnifier()
-                drawShortcutToast()
-                if isShortcutHelpVisible { drawShortcutHelp() }
-            }
-            return
-        }
-
-        // 被动显示（跨屏选区的另一半）：只画高亮边框，标注 / 工具栏 / 手柄 / 尺寸文字都由起始屏那个视图负责
-        if isPassiveCrossScreen {
-            let passiveBorder = NSBezierPath(rect: highlight)
-            passiveBorder.lineWidth = 1
-            NSColor.white.setStroke()
-            passiveBorder.stroke()
-            return
-        }
-
-        // 3. 标注（已落的 + 正在拖的）走统一画笔（和导出同一份实现）+ 选中标注的手柄
-        //    录制选区模式没有标注，跳过
-        if !isRecordingPicker {
-            if let context = NSGraphicsContext.current?.cgContext {
-                let mosaic = previewMosaicSource()
-                // 正在原位重编辑的文本先不画（下面盖着 NSTextView，免得旧字透出来）
-                let visible = editingTextAnnotationID == nil
-                    ? annotations
-                    : annotations.filter { $0.id != editingTextAnnotationID }
-                AnnotationPainter.draw(visible, mosaic: mosaic, in: context)
-                if let draft = draftAnnotation {
-                    AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
-                }
-            }
-            if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
-                drawAnnotationHandles(for: annotations[index])
-            }
-        }
-
-        // 4. 吸附参考线（拖框/移动/拉伸贴住窗口边或屏幕边时）
-        drawSnapGuides()
-
-        // 5. 选区边框
-        let border = NSBezierPath(rect: selection)
-        border.lineWidth = 1
-        NSColor.white.setStroke()
-        border.stroke()
-
-        // 6. 八个小手柄（四角 + 四边中点），提示可以拉伸选区
-        drawSelectionHandles()
-
-        // 7. 实时尺寸角标（像素，深色圆角小标签；拖框/移动/拉伸时跟着变）
-        drawSizeBadge()
-
-        // 录制选区模式：只画选区，不画标注工具栏 / 色盘（但屏蔽无关快捷键的轻提示仍要可见）
-        if isRecordingPicker {
-            drawMagnifier()
-            drawShortcutToast()
-            return
-        }
-
-        // 8. 工具栏 + 色盘（绘制交给 SelectionToolbarPainter，纯 UI 装饰、不进导出图）
-        if let layout = toolbarLayout() {
-            let state = SelectionToolbarRenderState(
-                activeTool: session.activeTool,
-                canUndo: history.canUndo,
-                canRedo: history.canRedo,
-                style: currentStyle(),
-                styleKind: styleKind(),
-                isPickerOpen: session.isPickerOpen,
-                textFontFamily: styleStore.textFontFamily,
-                hoveredItem: hoveredToolbarItem
-            )
-            SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
-        }
-        if let picker = pickerLayout() {
-            SelectionToolbarPainter.drawPicker(picker, hue: pickerHue, saturation: pickerSaturation, value: pickerValue)
-        }
-
-        // 9. 放大镜取色（最上层；拖动 / 输入文字 / 色盘 / 悬停工具栏时自己藏起来）
-        drawMagnifier()
-
-        // 10. 工具栏悬停说明 / 快捷键反馈（不可用轻提示 / 速查浮层，最上层）
-        drawHoverTooltip()
-        drawShortcutToast()
-        if isShortcutHelpVisible { drawShortcutHelp() }
+    override func updateLayer() {
+        syncSelectionLayers()
     }
 
     /// 预览的马赛克源：降采样预览图 + 「视图坐标 → 源图像素（左上原点）」映射
@@ -449,18 +359,6 @@ class SelectionView: NSView {
         }
     }
 
-    func drawSelectionHandles() {
-        let side: CGFloat = 6
-        NSColor.white.setFill()
-        NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
-        for point in SelectionGeometry.handlePoints(for: selection) {
-            let square = CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
-            let path = NSBezierPath(rect: square)
-            path.fill()
-            path.lineWidth = 1
-            path.stroke()
-        }
-    }
 
     // MARK: - 几何辅助
 

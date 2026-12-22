@@ -56,9 +56,9 @@ extension SelectionView {
 
     // MARK: - 绘制（遮罩自绘，层级最上）
 
-    /// 工具栏按钮 / 滑块悬停说明：标题（当前快捷键）+ 本地化工具说明，画在遮罩最上层
-    func drawHoverTooltip() {
-        guard let text = hoverTooltipText, let anchor = hoverTooltipAnchor, !text.isEmpty else { return }
+    /// 工具栏悬停气泡的排版结果（绘制与叠加层包围盒共用）
+    func hoverTooltipPayload() -> (text: NSAttributedString, frame: CGRect)? {
+        guard let text = hoverTooltipText, let anchor = hoverTooltipAnchor, !text.isEmpty else { return nil }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineSpacing = 2
@@ -82,6 +82,13 @@ extension SelectionView {
         )
         let textSize = CGSize(width: ceil(measured.width), height: ceil(measured.height))
         let frame = SelectionToolbarHoverLayout.bubbleFrame(textSize: textSize, anchor: anchor, bounds: bounds)
+        return (composed, frame)
+    }
+
+    /// 工具栏按钮 / 滑块悬停说明：标题（当前快捷键）+ 本地化工具说明，画在遮罩最上层
+    func drawHoverTooltip() {
+        guard let payload = hoverTooltipPayload() else { return }
+        let frame = payload.frame
         let path = NSBezierPath(roundedRect: frame, xRadius: 7, yRadius: 7)
         NSColor(white: 0.08, alpha: 0.96).setFill()
         path.fill()
@@ -94,25 +101,33 @@ extension SelectionView {
             width: max(frame.width - SelectionToolbarHoverLayout.paddingH * 2, 0),
             height: max(frame.height - SelectionToolbarHoverLayout.paddingV * 2, 0)
         )
-        composed.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+        payload.text.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
     }
 
-    func drawShortcutToast() {
-        guard let text = shortcutToastText, !text.isEmpty else { return }
+    /// 不可用轻提示的文案与位置（绘制与叠加层包围盒共用）
+    func shortcutToastPayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+        guard let text = shortcutToastText, !text.isEmpty else { return nil }
         let attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white
         ])
         let textSize = attributed.size()
         let frame = SelectionOverlayLayout.toastFrame(textSize: textSize, bounds: bounds)
+        return (attributed, frame)
+    }
+
+    func drawShortcutToast() {
+        guard let payload = shortcutToastPayload() else { return }
+        let frame = payload.frame
+        let textSize = payload.attributed.size()
         let path = NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8)
         NSColor(white: 0.08, alpha: 0.92).setFill()
         path.fill()
         NSColor(white: 1, alpha: 0.22).setStroke()
         path.lineWidth = 1
         path.stroke()
-        attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
-                                    y: frame.midY - textSize.height / 2))
+        payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
+                                            y: frame.midY - textSize.height / 2))
     }
 
     func drawShortcutHelp() {

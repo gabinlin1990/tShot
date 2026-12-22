@@ -19,10 +19,10 @@ class MaskWindow: NSWindow {
         )
 
         level = .screenSaver
-        // 不透明窗口：整块屏幕都是我们画的一张图，底下没有任何别的窗口可以点到
-        isOpaque = true
-        backgroundColor = .black
-        // 8-bit sRGB backing（32 MB/4K 屏）；不指定会走 16-bit RGhA（63 MB/4K 屏）
+        // 透明窗口 + CALayer 分层合成（底图 CALayer.contents + 矢量遮罩/选区层）：
+        // 窗口本身不再分配整屏 4K 位图 backing（原来 32 MB/4K 屏），画面由底图铺满仍完全遮住底下窗口
+        isOpaque = false
+        backgroundColor = .clear
         colorSpace = .sRGB
         hasShadow = false
         isMovable = false

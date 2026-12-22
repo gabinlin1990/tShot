@@ -20,7 +20,7 @@ tShot/
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
 │   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 中英标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
 ├── UI/                 # AppKit 视图与窗口控制器
-│   ├── SelectionView（+Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling / +ShortcutHelp）、MaskWindow、SelectionCursor+AppKit
+│   ├── SelectionView（+Layers 分层渲染 / +Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling / +ShortcutHelp）、MaskWindow、SelectionCursor+AppKit
 │   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement + VoiceOver announcement 统一出口）
 │   ├── SettingsWindowController、SettingsSectionView、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
@@ -58,7 +58,7 @@ docs/                   # 文档（本目录）
   → 权限检查（无权限则引导去系统设置）
   → ScreenCapturer.captureFullScreen：逐屏抓一张冻结截图（此时还没弹遮罩）
   → 每屏立即压成 ScreenSnapshot（降采样预览 + 512 分块 PNG）并释放整屏原图
-  → 激活 App，presentMask：每块屏建一个 MaskWindow（sRGB 8-bit backing），contentView = SelectionView(快照)
+  → 激活 App，presentMask：每块屏建一个透明 MaskWindow（CALayer 分层合成：底图 contents + 矢量遮罩/选区层 + 局部 2x 叠加位图），contentView = SelectionView(快照)
   → 用户拖选 / 移动 / 拉伸 → 回车
   → 视图坐标 → 窗口坐标 → 全局屏幕坐标（convert → convertToScreen）
   → ScreenCapturer.crop：CaptureGeometry.pixelRect 把屏幕坐标换算成像素矩形，从冻结图裁出
