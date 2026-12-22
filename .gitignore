@@ -2,3 +2,7 @@
 .build-tests/
 xcuserdata/
 *.xcuserstate
+# Xcode / SwiftPM
+DerivedData/
+build/
+.swiftpm/

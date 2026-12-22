@@ -1,0 +1,4 @@
+#!/bin/bash
+# 本地提交前的护栏：push 前先跑 unit test + typecheck（等同于 CI）
+echo "==> pre-push：运行 scripts/test.sh"
+bash "$(git rev-parse --show-toplevel)/scripts/test.sh"
