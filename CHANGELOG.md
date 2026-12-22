@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复：截图遮罩窗口内存泄漏
+- 修复 `CaptureFlowController` 的 `onLongCapture` 闭包强引用 `window` / 整屏冻结图导致的循环引用：`MaskWindow → contentView(SelectionView) → 闭包 → MaskWindow` 使每次截图的整屏遮罩窗口（含 4K 截图 + 两张 CA 位图）关闭后仍留在内存，占用随截图次数线性上涨（实测 3 次截图约 560 MB）
+- 闭包改为只弱引用 `window` 并只捕获 `ownerScreen`；`closeMaskWindows()` 关闭后立刻把 `contentView` 置 nil，及时释放整屏截图与遮罩位图
+
 ### 历史截图实时刷新
 - `ShelfStore` 新增 `didChangeNotification`：新增截图、删除单条、清空暂存成功后发通知（删除不存在的 id 不发）；历史截图窗口监听通知并在主队列实时刷新网格
 - `HistoryWindowController` 刷新时保留仍然存在的选中项（被淘汰 / 清空则回退最新一张），缩略图按 id 复用缓存、只为新截图解码；关闭状态下不刷新，再次打开仍自动选中最新一张

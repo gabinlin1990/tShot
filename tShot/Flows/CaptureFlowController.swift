@@ -152,18 +152,22 @@ final class CaptureFlowController {
                     self.showError(error)
                 }
             }
-            view.onLongCapture = { [weak self, weak view] viewRect in
-                guard let self, let view else { return }
+            // 注意：这里只弱引用 window，不要捕获整屏冻结图（item / image）；
+            // 否则 MaskWindow → contentView(SelectionView) → 闭包 → MaskWindow 形成环，
+            // 每次截图都会把整屏遮罩窗口和 4K 截图留在内存里（内存随截图次数一路涨）。
+            let ownerScreen = item.screen
+            view.onLongCapture = { [weak self, weak view, weak window] viewRect in
+                guard let self, let view, let window else { return }
                 // 视图坐标 → 窗口坐标 → 屏幕（全局）坐标；交给长截图模式
                 let windowRect = view.convert(viewRect, to: nil)
                 let screenRect = window.convertToScreen(windowRect)
                 // 长截图只跟着**一块屏**滚动：跨屏选区时取落在起始屏内的那部分
-                let onOwnerScreen = screenRect.intersection(item.screen.frame)
+                let onOwnerScreen = screenRect.intersection(ownerScreen.frame)
                 guard SelectionGeometry.isValid(onOwnerScreen) else {
                     NSSound.beep()
                     return
                 }
-                self.beginLongCapture(screen: item.screen, screenRect: onOwnerScreen)
+                self.beginLongCapture(screen: ownerScreen, screenRect: onOwnerScreen)
             }
 
             if index == 0 {
@@ -395,6 +399,8 @@ final class CaptureFlowController {
     private func closeMaskWindows() {
         for target in maskTargets {
             target.window.close()
+            // 立刻断开窗口对 SelectionView（整屏截图 + 遮罩位图）的引用，不等 AppKit 释放窗口
+            target.window.contentView = nil
         }
         maskTargets.removeAll()
     }
