@@ -18,10 +18,10 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/main.swift`、`tShotTests/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 38 个测试组、2373 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 38 个测试组、2437 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，29 项）：截图默认 ⌥⌘A、录屏默认 ⌥⌘R（两个槽位独立及默认值）、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
-- **`SelectionShortcuts`**（`Tests/SelectionShortcutsTests.swift`，110 项）：工具区快捷键唯一事实源——15 条命令（5 工具 + 10 操作）均有绑定且无重复键位；默认键位对齐 iShot（1/4/5/6/7、T/O/S/U/⌘S/↩/⌘C/C/⌘Z/⇧⌘Z/ESC）；2/3/8/9 预留不触发；修饰键精确匹配与 capsLock / fn / numericPad 忽略；NSEvent 匹配路径；显示串（双绑定 `U / ⌘S`、两个回车去重为 `↩`、修饰键顺序）；中英文标题 / 悬停说明。
+- **`SelectionShortcuts`**（`Tests/SelectionShortcutsTests.swift`，172 项）：工具区快捷键唯一事实源——15 条命令（5 工具 + 10 操作）均有绑定且无重复键位；默认键位对齐 iShot（1/4/5/6/7、T/O/S/U/⌘S/↩/⌘C/C/⌘Z/⇧⌘Z/ESC）；2/3/8/9 预留不触发；修饰键精确匹配与 capsLock / fn / numericPad 忽略；NSEvent 匹配路径；显示串（双绑定 `U / ⌘S`、两个回车去重为 `↩`、修饰键顺序）；中英文标题 / 悬停说明，且逐条校验英文标题无中文残留、全部命令中英已翻译。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
 - **`AnnotationSession` 状态机**（`Tests/AnnotationSessionTests.swift`，51 项）：属性区显隐规则与粘性展开（点工具后常驻、resetAll 才清）、点工具同键取消/换键清选中并收色盘、画完自动选中且工具保持选中（不退出）、按稳定 id 选中/取消选中（重复点幂等）、色盘开关与「＋」只收起不重开、`resetAll`。
 - **数据模型**（`Tests/DocumentModelTests.swift`，62 项）：Annotation 稳定 id（拷贝不变、改属性不变、新建不同）与 `==` 忽略 id、AnnotationDocument 按 id 查找同名标注与删除后下标变化、HistoryStack 撤销/重做后 `contains(id:)`、ToolStyleStore 默认值/各工具互不共用/滑块范围夹取/adopt/styleKind 优先级。；默认字体按系统语言挑（zh-Hans→PingFang SC、zh-Hant→PingFang TC、ja/ko/其它）。
@@ -48,7 +48,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - **工具栏布局** 新增长截图按钮断言（在撤销左边、点击命中 → `.longCapture`）。
 - **状态栏图标开关**（`Tests/StatusBarVisibilityTests.swift`，7 项）：默认隐藏、打开/关闭读回一致、值变化才发通知、UserDefaults 键名固定。
 - **状态栏 logo 图标**（`Tests/StatusBarIconTests.swift`，8 项）：尺寸 18×18、template（随菜单栏深浅色灰色着色）、2x 位图验证中央圆点/取景角有像素且中间留白、`makeImage(size:)` 自定义尺寸仍为 template。
-- **本地化 & 悬停说明**（`Tests/L10nTooltipTests.swift`，47 项）：语言解析（跟随系统 zh*/en、显式中文/英文覆盖）、取文案、工具栏各按钮与滑块悬停说明（中/英、带快捷键、色点越界回退、滑块带当前值）、语言选项名。
+- **本地化 & 悬停说明**（`Tests/L10nTooltipTests.swift`，49 项）：语言解析（跟随系统 zh*/en、显式中文/英文覆盖）、取文案、工具栏各按钮与滑块悬停说明（中/英、带快捷键、色点越界回退、滑块带当前值）、语言选项名。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
 
 改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。

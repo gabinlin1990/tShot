@@ -186,7 +186,7 @@ enum SelectionShortcuts {
         case .redo: return L10n.t("重做", "Redo")
         case .ocr: return L10n.t("识别选区内文字", "Recognize text in selection")
         case .longCapture: return L10n.t("长截图（滚动拼接）", "Scrolling capture (scroll & stitch)")
-        case .save: return L10n.t("保存为 PNG…", "Save as PNG…")
+        case .save: return L10n.t("保存为文件", "Save to File")
         case .confirm: return L10n.t("确认", "Confirm")
         case .copy: return L10n.t("复制到剪贴板", "Copy to clipboard")
         case .copyColor: return L10n.t("复制光标处颜色", "Copy color under cursor")

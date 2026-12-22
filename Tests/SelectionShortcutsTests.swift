@@ -20,6 +20,13 @@ private func scExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: 
 
 private typealias SC = SelectionShortcuts
 
+/// 英文文案里不应残留中文（用来兜底漏翻译）
+private func scContainsCJK(_ text: String) -> Bool {
+    text.unicodeScalars.contains { scalar in
+        (0x3400...0x4DBF).contains(scalar.value) || (0x4E00...0x9FFF).contains(scalar.value)
+    }
+}
+
 func runSelectionShortcutsTests() -> Int {
     shortcutFailures = 0
     shortcutChecks = 0
@@ -140,11 +147,18 @@ func runSelectionShortcutsTests() -> Int {
     }
 
     L10n.language = .simplifiedChinese
+    var chineseTitles: [SC.Command: String] = [:]
+    for command in SC.allCommands {
+        let title = SC.title(for: command)
+        chineseTitles[command] = title
+        scExpect(!title.isEmpty, "中文：命令 \(command) 有标题")
+    }
     scExpectEqual(SC.title(for: .tool(.rectangle)), "方框", "中文：方框标题")
+    scExpectEqual(SC.title(for: .save), "保存为文件", "中文：保存标题 = 保存为文件")
     scExpectEqual(SC.title(for: .copy), "复制到剪贴板", "中文：复制标题")
     scExpectEqual(SC.title(for: .copyColor), "复制光标处颜色", "中文：取色标题")
     scExpectEqual(SC.tip(for: .tool(.rectangle)), "方框 (1)", "中文：方框悬停说明带键位")
-    scExpectEqual(SC.tip(for: .save), "保存为 PNG… (U / ⌘S)", "中文：保存悬停说明带双键位")
+    scExpectEqual(SC.tip(for: .save), "保存为文件 (U / ⌘S)", "中文：保存悬停说明带双键位")
     scExpectEqual(SC.tip(for: .confirm), "确认 (↩)", "中文：确认悬停说明")
     scExpectEqual(SC.tip(for: .copy), "复制到剪贴板 (⌘C)", "中文：复制悬停说明")
     scExpectEqual(SC.tip(for: .copyColor), "复制光标处颜色 (C)", "中文：取色悬停说明")
@@ -153,10 +167,17 @@ func runSelectionShortcutsTests() -> Int {
     scExpectEqual(SC.tip(for: .cancel), "取消 (ESC)", "中文：取消悬停说明")
 
     L10n.language = .english
+    for command in SC.allCommands {
+        let title = SC.title(for: command)
+        scExpect(!title.isEmpty, "英文：命令 \(command) 有标题")
+        scExpect(title != chineseTitles[command], "英文：命令 \(command) 标题已本地化")
+        scExpect(!scContainsCJK(title), "英文：命令 \(command) 标题无中文残留（\(title)）")
+    }
     scExpectEqual(SC.title(for: .tool(.rectangle)), "Rectangle", "英文：Rectangle 标题")
+    scExpectEqual(SC.title(for: .save), "Save to File", "英文：Save 标题 = Save to File")
     scExpectEqual(SC.title(for: .pin), "Pin to screen", "英文：Pin 标题")
     scExpectEqual(SC.tip(for: .tool(.rectangle)), "Rectangle (1)", "英文：方框悬停说明带键位")
-    scExpectEqual(SC.tip(for: .save), "Save as PNG… (U / ⌘S)", "英文：保存悬停说明带双键位")
+    scExpectEqual(SC.tip(for: .save), "Save to File (U / ⌘S)", "英文：保存悬停说明带双键位")
     scExpectEqual(SC.tip(for: .confirm), "Confirm (↩)", "英文：确认悬停说明")
     scExpectEqual(SC.tip(for: .ocr), "Recognize text in selection (O)", "英文：OCR 悬停说明带 O")
     scExpectEqual(SC.tip(for: .longCapture), "Scrolling capture (scroll & stitch) (S)", "英文：长截图悬停说明带 S")

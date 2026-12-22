@@ -59,6 +59,7 @@ func runL10nTooltipTests() -> Int {
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(0)), "Color: Red", "英文：红色 → Color: Red")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(99)), "Color: Red", "英文：色点下标越界回退红")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm), "Confirm (↩)", "英文：确认 → Confirm (↩)")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .save), "Save to File (U / ⌘S)", "英文：保存 → Save to File (U / ⌘S)")
     lExpectContains(SelectionToolbarTooltip.tip(for: .ocr), "Recognize", "英文：OCR 按钮说明")
     lExpectContains(SelectionToolbarTooltip.tip(for: .ocr), "(O)", "英文：OCR 按钮说明带键位 O")
     lExpectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
@@ -70,7 +71,8 @@ func runL10nTooltipTests() -> Int {
     lExpectEqual(L10n.effectiveLanguage, "zh-Hans", "切到简体中文后生效语言 = zh-Hans")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)), "方框 (1)", "中文：方框 (1)")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(2)), "颜色：绿", "中文：绿色 → 颜色：绿")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .save), "保存为 PNG… (U / ⌘S)", "中文：保存 (U / ⌘S)")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .save), "保存为文件 (U / ⌘S)", "中文：保存 (U / ⌘S)")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm), "确认 (↩)", "中文：确认 (↩)")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
 

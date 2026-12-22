@@ -79,7 +79,7 @@ func runAccessibilityItemsTests() -> Int {
     aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.label, "方框 (1)", "中文：第一个工具标签 = 方框 (1)")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.4")?.label, "马赛克 (6)", "中文：第五个工具标签 = 马赛克 (6)")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.confirm")?.label, "确认 (↩)", "中文：确认按钮标签")
-    aExpectEqual(aItem(collapsedItems, id: "toolbar.save")?.label, "保存为 PNG… (U / ⌘S)", "中文：保存按钮标签")
+    aExpectEqual(aItem(collapsedItems, id: "toolbar.save")?.label, "保存为文件 (U / ⌘S)", "中文：保存按钮标签")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.frame, collapsed.toolRects[0],
                  "工具元素 frame = 布局里的工具矩形")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.confirm")?.frame, collapsed.confirmRect,

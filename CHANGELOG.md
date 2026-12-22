@@ -5,10 +5,10 @@
 ## [Unreleased]
 
 ### 选区工具区快捷键
-- 对齐 iShot 的选区快捷键，统一收口到 `SelectionShortcuts`（Domain 唯一事实源）：方框 **1**、箭头 **4**、画笔 **5**、马赛克 **6**、文本 **7**（2 / 3 / 8 / 9 预留给椭圆 / 直线 / 步骤 / 高亮）；贴图 **T**、OCR **O**、长截图 **S**、保存 **U / ⌘S**、确认 **↩**、复制 **⌘C**、取色 **C**、撤销 **⌘Z**、重做 **⇧⌘Z**、取消 **ESC**
-- `SelectionView+Keyboard` 只做「事件 → 命令 → 现有方法」分发；文本编辑框 Esc 同源匹配；悬停说明 / VoiceOver 标签 / OCR 提示 / 设置页「标注」只读快捷键表共用同一份键位与显示串
-- 新增 **⌘C** 强制复制（无视确认动作设置）、**U / ⌘S** 保存；OCR 键位由 `t` 改为 **O**、**T** 改为贴图（文本编辑中与录制选区模式不触发工具快捷键）
-- 新增 `SelectionShortcutsTests` 110 项断言（总计 38 组 2373 项）
+- 对齐 iShot 的选区快捷键，统一收口到 `SelectionShortcuts`（Domain 唯一事实源）：方框 **1**、箭头 **4**、画笔 **5**、马赛克 **6**、文本 **7**（2 / 3 / 8 / 9 预留给椭圆 / 直线 / 步骤 / 高亮）；贴图 **T**、OCR **O**、长截图 **S**、保存为文件 **U / ⌘S**、确认 **↩**、复制 **⌘C**、取色 **C**、撤销 **⌘Z**、重做 **⇧⌘Z**、取消 **ESC**
+- `SelectionView+Keyboard` 只做「事件 → 命令 → 现有方法」分发；文本编辑框 Esc 同源匹配；悬停说明 / VoiceOver 标签 / OCR 提示 / 设置页「标注」只读快捷键表共用同一份键位与显示串；全部快捷键名称与提示走 `L10n.t` 中 / 英国际化（英文单测兜底无中文残留）
+- 新增 **⌘C** 强制复制（无视确认动作设置）、**U / ⌘S** 保存为文件；OCR 键位由 `t` 改为 **O**、**T** 改为贴图（文本编辑中与录制选区模式不触发工具快捷键）
+- 新增 `SelectionShortcutsTests` 172 项断言（总计 38 组 2437 项）
 
 ### App Sandbox 适配
 - 开启 App Sandbox（`tShot.entitlements`：app-sandbox / files.user-selected.read-write / files.bookmarks.app-scope / device.audio-input）
