@@ -21,12 +21,12 @@ tShot/
 ├── UI/                 # AppKit 视图与窗口控制器
 │   ├── SelectionView（+Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling）、MaskWindow、SelectionCursor+AppKit
 │   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement）
-│   ├── SettingsWindowController、SettingsSectionView、HotKeyRecorderView
+│   ├── SettingsWindowController、SettingsSectionView、HotKeyRecorderView、HistoryWindowController
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
 │   └── ThumbnailNotificationController
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
-│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知）
+│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知；`start(ocr:)` 全局 OCR 选区自动识别）
 │   ├── RecordingFlowController.swift（+Preview / +Alerts）
 │   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接）
 ├── Capabilities/       # 能力层（可替换、不依赖界面）
@@ -34,8 +34,8 @@ tShot/
 │   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
 │   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏
 ├── Assets.xcassets / Base.lproj
-tShotTests/             # XCTest 入口（tShotHarnessTests.swift，36 个 func 对应 36 组断言）
-Tests/                  # 断言代码（36 个 *Tests.swift）+ main.swift（CLI 入口）
+tShotTests/             # XCTest 入口（tShotHarnessTests.swift，37 个 func 对应 37 组断言）
+Tests/                  # 断言代码（37 个 *Tests.swift）+ main.swift（CLI 入口）
 scripts/                # test.sh（typecheck + 断言）、install-git-hooks.sh
 docs/                   # 文档（本目录）
 ```
@@ -44,7 +44,7 @@ docs/                   # 文档（本目录）
 
 ## 能力层一览
 
-- **OCR**（`Capabilities/OCR/`）：`OCRModels` / `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService` / `OCRCrop` / `OCROptionsStore` / `OCRProgressHUD` / `OCRResultPanelController` / `OCRSelectionService`
+- **OCR**（`Capabilities/OCR/`）：`OCRModels`（含 `OCRDependency` 依赖库 / 最低版本）/ `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService`（调用前依赖校验）/ `OCRCrop` / `OCROptionsStore` / `OCRProgressHUD` / `OCRResultPanelController` / `OCRSelectionService`
 - **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture` / `MicrophonePolicy` / `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`
 - **LongCapture**（`Capabilities/LongCapture/`）：`LongCaptureModels` / `PixelBuffer` / `ScrollStitch` / `LongImageStitcher` / `LongCaptureSession` / `FixedBand` / `CapturePacing`
 

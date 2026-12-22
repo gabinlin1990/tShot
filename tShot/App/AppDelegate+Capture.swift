@@ -19,6 +19,12 @@ extension AppDelegate {
         }
     }
 
+    @objc func menuOCR() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startOCR()
+        }
+    }
+
     func startCapture() {
         guard !recordingFlow.isBusy else { return }
         captureFlow.start()
@@ -27,6 +33,32 @@ extension AppDelegate {
     func startRecording() {
         guard !captureFlow.isBusy else { return }
         recordingFlow.start()
+    }
+
+    /// 全局 OCR 入口（快捷键 / 菜单「文字识别…」）：先检查依赖版本，不满足直接提示升级；
+    /// 满足则进入截图选区，框选松手后自动识别（无需再按 t）。
+    func startOCR() {
+        guard !recordingFlow.isBusy else { return }
+        let service = OCRService.live
+        if let message = service.dependencyFailure() {
+            showOCRUnavailableAlert(message)
+            return
+        }
+        guard service.recognizer.isAvailable else {
+            let fallback = OCRError.engineUnavailable(service.recognizer.name).errorDescription
+                ?? L10n.t("文字识别引擎不可用。", "Text recognition engine is unavailable.")
+            showOCRUnavailableAlert(fallback)
+            return
+        }
+        guard !captureFlow.isBusy else { return }
+        captureFlow.start(ocr: true)
+    }
+
+    private func showOCRUnavailableAlert(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("文字识别不可用", "Text recognition unavailable")
+        alert.informativeText = message
+        alert.runModal()
     }
 
     // MARK: - 录制中的红色停止按钮（独立状态项）+ 暂停 / 继续

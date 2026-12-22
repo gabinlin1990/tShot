@@ -13,6 +13,8 @@ enum DiagnosticsReport {
         var capture: HotKeyConfig = .defaultValue
         var recording: HotKeyConfig = .recordingDefaultValue
         var pin: HotKeyConfig = .pinDefaultValue
+        var history: HotKeyConfig = .historyDefaultValue
+        var ocr: HotKeyConfig = .ocrDefaultValue
         var ocrAccuracy: String = ""
         var shelfCount: Int = 0
         var shelfMaxCount: Int = ShelfStore.defaultMaxCount
@@ -36,7 +38,9 @@ enum DiagnosticsReport {
         lines.append("\(L10n.t("快捷键", "Shortcuts")): "
                      + "\(L10n.t("截图", "Capture")) \(input.capture.displayString)"
                      + " / \(L10n.t("录屏", "Recording")) \(input.recording.displayString)"
-                     + " / \(L10n.t("贴图", "Pin")) \(input.pin.displayString)")
+                     + " / \(L10n.t("贴图", "Pin")) \(input.pin.displayString)"
+                     + " / \(L10n.t("历史截图", "History")) \(input.history.displayString)"
+                     + " / \(L10n.t("文字识别", "OCR")) \(input.ocr.displayString)")
         lines.append("\(L10n.t("确认动作", "Confirm action")): \(input.confirmAction.shortTitle)")
         let autoSave = input.autoSaveEnabled ? L10n.t("开", "on") : L10n.t("关", "off")
         let directory = input.autoSaveDirectory.isEmpty ? "-" : input.autoSaveDirectory

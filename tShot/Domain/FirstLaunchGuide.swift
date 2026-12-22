@@ -31,18 +31,22 @@ enum FirstLaunchGuide {
     /// 引导窗标题 / 副标题
     static func title() -> String { L10n.t("欢迎使用 tShot", "Welcome to tShot") }
     static func subtitle() -> String {
-        L10n.t("三个全局快捷键，任何界面按下都能用（可在 设置… 里改）：",
-               "Three global shortcuts that work anywhere (change them in Settings…):")
+        L10n.t("五个全局快捷键，任何界面按下都能用（可在 设置… 里改）：",
+               "Five global shortcuts that work anywhere (change them in Settings…):")
     }
 
-    /// 三个热键行（截图 / 录屏 / 贴图）
+    /// 五个热键行（截图 / 录屏 / 贴图 / 历史截图 / 文字识别）
     static func hotkeyRows(capture: HotKeyConfig,
                            recording: HotKeyConfig,
-                           pin: HotKeyConfig) -> [Row] {
+                           pin: HotKeyConfig,
+                           history: HotKeyConfig = .historyDefaultValue,
+                           ocr: HotKeyConfig = .ocrDefaultValue) -> [Row] {
         [
             Row(title: L10n.t("截图", "Capture"), value: capture.displayString),
             Row(title: L10n.t("录屏", "Record screen"), value: recording.displayString),
-            Row(title: L10n.t("贴图", "Pin latest"), value: pin.displayString)
+            Row(title: L10n.t("贴图", "Pin latest"), value: pin.displayString),
+            Row(title: L10n.t("历史截图", "History"), value: history.displayString),
+            Row(title: L10n.t("文字识别", "OCR"), value: ocr.displayString)
         ]
     }
 
@@ -55,7 +59,7 @@ enum FirstLaunchGuide {
 
     /// 底部说明
     static func footer() -> String {
-        L10n.t("设置里还能改确认动作、自动保存目录、OCR 精度、暂存张数与开机自启。",
-               "Settings also covers the confirm action, auto-save folder, OCR accuracy, shelf limit and launch at login.")
+        L10n.t("设置里还能改确认动作、自动保存目录、OCR 精度与依赖、暂存张数与开机自启。",
+               "Settings also covers the confirm action, auto-save folder, OCR accuracy & dependencies, shelf limit and launch at login.")
     }
 }

@@ -1,0 +1,365 @@
+import Cocoa
+import ImageIO
+
+/// 历史截图窗口：网格展示截图暂存（`ShelfStore`）里的截图，选中后复制到剪贴板或贴到屏幕。
+/// 每次打开都重新读暂存并自动选中最新一张；关闭后控制器保留，再次打开复用。
+final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
+    private let store = ShelfStore()
+    private var entries: [ShelfEntry] = []
+    private var thumbnails: [String: NSImage] = [:]
+    private var selectedID: String?
+
+    private let collectionView = NSCollectionView()
+    private let scrollView = NSScrollView()
+    private let emptyContainer = NSView()
+    private let emptyTitle = NSTextField(labelWithString: "")
+    private let emptyHint = NSTextField(labelWithString: "")
+    private let copyButton = NSButton(title: "", target: nil, action: nil)
+    private let pinButton = NSButton(title: "", target: nil, action: nil)
+    private let closeButton = NSButton(title: "", target: nil, action: nil)
+
+    static let windowSize = CGSize(width: 760, height: 540)
+    private static let bottomBarHeight: CGFloat = 56
+    private static let horizontalMargin: CGFloat = 16
+    private static let itemIdentifier = NSUserInterfaceItemIdentifier("HistoryThumbnailItem")
+
+    init() {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: Self.windowSize),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = L10n.t("历史截图", "Screenshot History")
+        window.isReleasedWhenClosed = false
+        window.minSize = CGSize(width: 560, height: 400)
+        window.center()
+
+        super.init(window: window)
+        window.delegate = self
+        buildContent()
+        localize()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - 界面
+
+    private func buildContent() {
+        guard let content = window?.contentView else { return }
+        let bounds = content.bounds
+
+        // 网格：3 列缩略图（每项 220×150），可单选
+        let layout = NSCollectionViewFlowLayout()
+        layout.itemSize = CGSize(width: 220, height: 150)
+        layout.minimumInteritemSpacing = 12
+        layout.minimumLineSpacing = 12
+        layout.sectionInset = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        collectionView.collectionViewLayout = layout
+        collectionView.isSelectable = true
+        collectionView.allowsMultipleSelection = false
+        collectionView.backgroundColors = [.clear]
+        collectionView.register(HistoryThumbnailItem.self, forItemWithIdentifier: Self.itemIdentifier)
+        collectionView.dataSource = self
+        collectionView.delegate = self
+
+        scrollView.frame = NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width,
+                                  height: bounds.height - Self.bottomBarHeight)
+        scrollView.autoresizingMask = [.width, .height]
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.scrollerStyle = .overlay
+        collectionView.frame = scrollView.bounds
+        collectionView.autoresizingMask = [.width]
+        scrollView.documentView = collectionView
+        content.addSubview(scrollView)
+
+        // 空态：暂无历史截图
+        emptyContainer.frame = scrollView.frame
+        emptyContainer.autoresizingMask = [.width, .height]
+        emptyContainer.isHidden = true
+        emptyTitle.alignment = .center
+        emptyTitle.font = NSFont.systemFont(ofSize: 14, weight: .medium)
+        emptyTitle.textColor = .labelColor
+        emptyContainer.addSubview(emptyTitle)
+        emptyHint.alignment = .center
+        emptyHint.font = NSFont.systemFont(ofSize: 11)
+        emptyHint.textColor = .secondaryLabelColor
+        emptyHint.maximumNumberOfLines = 2
+        emptyHint.lineBreakMode = .byWordWrapping
+        emptyContainer.addSubview(emptyHint)
+        content.addSubview(emptyContainer)
+
+        // 底部分隔线 + 操作栏
+        let separator = NSBox(frame: NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width, height: 1))
+        separator.boxType = .custom
+        separator.borderWidth = 0
+        separator.fillColor = .separatorColor
+        separator.contentViewMargins = .zero
+        separator.autoresizingMask = [.width, .minYMargin]
+        content.addSubview(separator)
+
+        copyButton.bezelStyle = .rounded
+        copyButton.target = self
+        copyButton.action = #selector(copySelected)
+        copyButton.keyEquivalent = "\r"
+        content.addSubview(copyButton)
+
+        pinButton.bezelStyle = .rounded
+        pinButton.target = self
+        pinButton.action = #selector(pinSelected)
+        content.addSubview(pinButton)
+
+        closeButton.bezelStyle = .rounded
+        closeButton.target = self
+        closeButton.action = #selector(closeWindow)
+        closeButton.keyEquivalent = "\u{1b}"
+        content.addSubview(closeButton)
+
+        layoutChrome(in: content.bounds)
+    }
+
+    /// 底栏按钮 / 空态文案布局（窗口尺寸变化时重算）
+    private func layoutChrome(in bounds: CGRect) {
+        let buttonY: CGFloat = 14
+        let buttonHeight: CGFloat = 28
+        closeButton.frame = NSRect(x: bounds.width - Self.horizontalMargin - 70, y: buttonY, width: 70, height: buttonHeight)
+        pinButton.frame = NSRect(x: closeButton.frame.minX - 8 - 104, y: buttonY, width: 104, height: buttonHeight)
+        copyButton.frame = NSRect(x: pinButton.frame.minX - 8 - 132, y: buttonY, width: 132, height: buttonHeight)
+
+        let emptyHeight = bounds.height - Self.bottomBarHeight
+        let centerY = emptyHeight / 2
+        let labelWidth = max(bounds.width - 80, 200)
+        let labelX = (bounds.width - labelWidth) / 2
+        emptyTitle.frame = NSRect(x: labelX, y: centerY + 4, width: labelWidth, height: 20)
+        emptyHint.frame = NSRect(x: labelX, y: centerY - 38, width: labelWidth, height: 36)
+    }
+
+    private func localize() {
+        window?.title = L10n.t("历史截图", "Screenshot History")
+        copyButton.title = L10n.t("复制到剪贴板", "Copy to Clipboard")
+        pinButton.title = L10n.t("贴到屏幕", "Pin to Screen")
+        closeButton.title = L10n.t("关闭", "Close")
+        emptyTitle.stringValue = L10n.t("暂无历史截图", "No screenshot history yet")
+        emptyHint.stringValue = L10n.t(
+            "截图成功后会自动存入这里（最多 \(ShelfStore.loadMaxCount()) 张，可在 设置 → 截图 里调整）。",
+            "Successful captures are stored here automatically (up to \(ShelfStore.loadMaxCount()); adjust in Settings → Capture)."
+        )
+    }
+
+    // MARK: - 数据
+
+    private func reload() {
+        let all = store.entries()
+        entries = []
+        thumbnails = [:]
+        for entry in all {
+            guard let thumbnail = makeThumbnail(for: entry) else { continue }
+            entries.append(entry)
+            thumbnails[entry.id] = thumbnail
+        }
+
+        collectionView.reloadData()
+        collectionView.layoutSubtreeIfNeeded()
+        selectedID = entries.first?.id
+        if !entries.isEmpty {
+            let first = IndexPath(item: 0, section: 0)
+            collectionView.selectItems(at: [first], scrollPosition: [])
+        }
+        updateEmptyState()
+        updateActionButtons()
+    }
+
+    private var selectedEntry: ShelfEntry? {
+        guard let selectedID else { return nil }
+        return entries.first { $0.id == selectedID }
+    }
+
+    private func updateEmptyState() {
+        let isEmpty = entries.isEmpty
+        scrollView.isHidden = isEmpty
+        emptyContainer.isHidden = !isEmpty
+        if let content = window?.contentView {
+            layoutChrome(in: content.bounds)
+        }
+    }
+
+    private func updateActionButtons() {
+        let hasSelection = selectedEntry != nil
+        copyButton.isEnabled = hasSelection
+        pinButton.isEnabled = hasSelection
+    }
+
+    /// 缩略图：用 ImageIO 按最长边缩到 480px，避免把几十张整屏大图同时解码进内存
+    private func makeThumbnail(for entry: ShelfEntry) -> NSImage? {
+        let url = store.directory.appendingPathComponent(entry.fileName)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 480
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cgImage, size: CGSize(width: cgImage.width, height: cgImage.height))
+    }
+
+    // MARK: - 展示
+
+    func present() {
+        localize()
+        reload()
+        NSApp.activate(ignoringOtherApps: true)
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 设置里切换语言时刷新窗口文案
+    func refreshForLanguage() {
+        localize()
+        updateEmptyState()
+        updateActionButtons()
+    }
+
+    // MARK: - 操作
+
+    @objc private func copySelected() {
+        guard let entry = selectedEntry, let image = store.image(for: entry) else {
+            NSSound.beep()
+            reload()
+            return
+        }
+        do {
+            try ScreenshotOutput.copyToPasteboard(image)
+            close()
+        } catch {
+            showError(error)
+        }
+    }
+
+    @objc private func pinSelected() {
+        guard let entry = selectedEntry, let image = store.image(for: entry) else {
+            NSSound.beep()
+            reload()
+            return
+        }
+        PinManager.shared.pin(image: image, pointSize: entry.pointSize)
+        close()
+    }
+
+    @objc private func closeWindow() {
+        close()
+    }
+
+    private func showError(_ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("操作失败", "Action failed")
+        alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        alert.runModal()
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowDidResize(_ notification: Notification) {
+        if let content = window?.contentView {
+            layoutChrome(in: content.bounds)
+        }
+    }
+
+    // MARK: - NSCollectionViewDataSource / Delegate
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        entries.count
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let item = collectionView.makeItem(withIdentifier: Self.itemIdentifier, for: indexPath)
+        guard let thumbnailItem = item as? HistoryThumbnailItem,
+              entries.indices.contains(indexPath.item) else { return item }
+        let entry = entries[indexPath.item]
+        thumbnailItem.configure(entry: entry, thumbnail: thumbnails[entry.id])
+        return thumbnailItem
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        if let indexPath = indexPaths.first, entries.indices.contains(indexPath.item) {
+            selectedID = entries[indexPath.item].id
+        }
+        updateActionButtons()
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
+        if collectionView.selectionIndexPaths.isEmpty {
+            selectedID = nil
+        }
+        updateActionButtons()
+    }
+}
+
+/// 历史截图网格里的单项：缩略图 + 一行时间 / 像素尺寸，选中时用强调色描边。
+private final class HistoryThumbnailItem: NSCollectionViewItem {
+    private let thumbView = NSImageView()
+    private let captionLabel = NSTextField(labelWithString: "")
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    override func loadView() {
+        let root = NSView()
+        root.wantsLayer = true
+        root.layer?.cornerRadius = 6
+        view = root
+
+        thumbView.imageScaling = .scaleProportionallyUpOrDown
+        thumbView.imageAlignment = .alignCenter
+        thumbView.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(thumbView)
+
+        captionLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        captionLabel.textColor = .secondaryLabelColor
+        captionLabel.alignment = .center
+        captionLabel.lineBreakMode = .byTruncatingMiddle
+        captionLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(captionLabel)
+
+        NSLayoutConstraint.activate([
+            thumbView.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
+            thumbView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            thumbView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            thumbView.bottomAnchor.constraint(equalTo: captionLabel.topAnchor, constant: -4),
+            captionLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            captionLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            captionLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),
+            captionLabel.heightAnchor.constraint(equalToConstant: 16)
+        ])
+        updateAppearance()
+    }
+
+    override var isSelected: Bool {
+        didSet { updateAppearance() }
+    }
+
+    func configure(entry: ShelfEntry, thumbnail: NSImage?) {
+        thumbView.image = thumbnail
+        let time = Self.timeFormatter.string(from: entry.createdAt)
+        captionLabel.stringValue = "\(time) · \(entry.pixelWidth)×\(entry.pixelHeight)"
+    }
+
+    private func updateAppearance() {
+        view.layer?.borderWidth = isSelected ? 2 : 1
+        view.layer?.borderColor = (isSelected ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor
+        view.layer?.backgroundColor = (isSelected
+            ? NSColor.controlAccentColor.withAlphaComponent(0.10)
+            : NSColor.controlBackgroundColor).cgColor
+    }
+}

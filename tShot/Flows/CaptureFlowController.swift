@@ -33,6 +33,8 @@ final class CaptureFlowController {
     private var maskTargets: [MaskTarget] = []
     private var isPreparing = false
     private var isSaving = false
+    /// 下一次铺好的遮罩是否走「全局 OCR 选区模式」（框选松手自动识别）
+    private var autoOCRNextCapture = false
     /// 正在进行的「长截图」模式（nil = 不在长截图里）
     private var longCapture: LongCaptureController?
 
@@ -43,13 +45,16 @@ final class CaptureFlowController {
     /// 打开遮罩之前的前台 App：进入长截图、遮罩退场后要把焦点还给它
     private var previousApp: NSRunningApplication?
 
-    /// 开始一次截图（热键 / 菜单都走这里）；已有遮罩在屏上、或正在准备/保存时忽略
-    func start() {
+    /// 开始一次截图（热键 / 菜单都走这里）；已有遮罩在屏上、或正在准备/保存时忽略。
+    /// - Parameter ocr: true = 全局 OCR 选区模式：框选松手后自动识别，不再等回车 / t
+    func start(ocr: Bool = false) {
         maskTargets.removeAll { !$0.window.isVisible }
         guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        autoOCRNextCapture = ocr
         previousApp = NSWorkspace.shared.frontmostApplication
 
         guard ScreenPermission.isGranted else {
+            autoOCRNextCapture = false
             if !NSApp.isActive {
                 NSApp.activate(ignoringOtherApps: true)
             }
@@ -75,6 +80,7 @@ final class CaptureFlowController {
                 // 2. 再用这张图铺遮罩
                 self.presentMask(frozen: frozen)
             } catch {
+                self.autoOCRNextCapture = false
                 self.showError(error)
             }
         }
@@ -89,12 +95,21 @@ final class CaptureFlowController {
             NSApp.activate(ignoringOtherApps: true)
         }
 
+        let autoOCR = autoOCRNextCapture
+        autoOCRNextCapture = false
         var targets: [MaskTarget] = []
         for (index, item) in frozen.enumerated() {
             let window = MaskWindow(screen: item.screen, screenshot: item.image)
             guard let view = window.contentView as? SelectionView else { continue }
             // 跨屏选区：允许选区越过本屏边缘，拖到相邻屏继续拉框
             view.allowsCrossScreenSelection = true
+            // 全局 OCR 入口：框选松手自动识别（不再等回车 / t）
+            view.autoOCROnRelease = autoOCR
+            view.onAutoOCRSelection = { [weak self] viewRect in
+                MainActor.assumeIsolated {
+                    self?.performOCR(ownerIndex: index, viewRect: viewRect)
+                }
+            }
 
             view.onCancel = { [weak self] in
                 self?.closeMaskWindows()
@@ -274,6 +289,40 @@ final class CaptureFlowController {
         )
         ThumbnailNotificationPresenter.shared.show(image: image, notice: notice,
                                                    fileURL: savedURL ?? autoSavedURL)
+    }
+
+    // MARK: - 全局 OCR 选区
+
+    /// OCR 选区模式：框选松手 → 先记下要用的冻结整屏图 / 选区 / 屏幕，立刻收遮罩，
+    /// 再交给 `OCRSelectionService` 裁剪识别（结果浮窗 / 失败提示都显示在真实桌面上）。
+    @MainActor
+    private func performOCR(ownerIndex: Int, viewRect: CGRect) {
+        guard maskTargets.indices.contains(ownerIndex) else { return }
+        let owner = maskTargets[ownerIndex]
+        let screenRect = owner.window.convertToScreen(owner.view.convert(viewRect, to: nil))
+        let fullImage = owner.image
+        let viewSize = owner.view.bounds.size
+        let screen = owner.screen
+        closeMaskWindows()
+        OCRSelectionService.shared.recognize(
+            fullImage: fullImage,
+            viewSize: viewSize,
+            selection: viewRect,
+            screenRect: screenRect,
+            screen: screen
+        ) { [weak self] message in
+            self?.showOCRError(message)
+        }
+    }
+
+    private func showOCRError(_ message: String) {
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("文字识别失败", "Text recognition failed")
+        alert.informativeText = message
+        alert.runModal()
     }
 
     /// 从遮罩切到长截图模式：遮罩退场 → 还焦点给原 App → 选区滚动监测 + 左侧预览 + 实时拼接

@@ -52,6 +52,20 @@ func runHotKeyConfigTests() -> Int {
     hkExpect(pinDefault != HotKeyConfig.defaultValue && pinDefault != HotKeyConfig.recordingDefaultValue, "贴图默认与截图/录屏默认不同")
     hkExpectEqual(HotKeySlot.pin.defaultConfig, HotKeyConfig.pinDefaultValue, "slot.pin 默认值")
 
+    // 历史截图热键默认 ⌥⌘H、OCR 热键默认 ⌥⌘O，与其它槽位独立
+    let historyDefault = HotKeyConfig.historyDefaultValue
+    hkExpectEqual(historyDefault.displayString, "⌥⌘H", "历史截图默认显示 ⌥⌘H")
+    hkExpect(historyDefault.isValid, "历史截图默认配置有效")
+    hkExpectEqual(historyDefault.menuKeyEquivalent, "h", "历史截图默认菜单 keyEquivalent = h")
+    hkExpectEqual(HotKeySlot.history.defaultConfig, HotKeyConfig.historyDefaultValue, "slot.history 默认值")
+    let ocrDefault = HotKeyConfig.ocrDefaultValue
+    hkExpectEqual(ocrDefault.displayString, "⌥⌘O", "OCR 默认显示 ⌥⌘O")
+    hkExpect(ocrDefault.isValid, "OCR 默认配置有效")
+    hkExpectEqual(ocrDefault.menuKeyEquivalent, "o", "OCR 默认菜单 keyEquivalent = o")
+    hkExpectEqual(HotKeySlot.ocr.defaultConfig, HotKeyConfig.ocrDefaultValue, "slot.ocr 默认值")
+    hkExpectEqual(HotKeySlot.allCases.count, 5, "共 5 个快捷键槽位")
+    hkExpect(historyDefault != ocrDefault, "历史截图与 OCR 默认不同")
+
     let cmdShiftS = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey))
     hkExpectEqual(cmdShiftS.displayString, "⇧⌘S", "⇧⌘S 显示")
 

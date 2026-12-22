@@ -267,6 +267,12 @@ extension SelectionView {
             }
         }
 
+        // 全局 OCR 选区模式：框选松手且选区有效 → 交给控制器收遮罩并自动识别（一次性）
+        if autoOCROnRelease, case .creating = finishedMode, SelectionGeometry.isValid(selection) {
+            onAutoOCRSelection?(selection)
+            return
+        }
+
         // 录制选区模式：选区变化（拖选 / 移动 / 拉伸完）通知外部更新录制区域与控制条
         if isRecordingPicker, SelectionGeometry.isValid(selection) {
             onRecordingSelectionChanged?(selection)

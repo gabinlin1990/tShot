@@ -29,9 +29,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let captureRecorder: HotKeyRecorderView
     let recordingRecorder: HotKeyRecorderView
     let pinRecorder: HotKeyRecorderView
+    let historyRecorder: HotKeyRecorderView
+    let ocrRecorder: HotKeyRecorderView
     let onCaptureConfigChange: (HotKeyConfig) -> Void
     let onRecordingConfigChange: (HotKeyConfig) -> Void
     let onPinConfigChange: (HotKeyConfig) -> Void
+    let onHistoryConfigChange: (HotKeyConfig) -> Void
+    let onOCRConfigChange: (HotKeyConfig) -> Void
     let onResetToolStyles: () -> Void
     var styleResetButton: NSButton?
     let ocrLevelPopup = NSPopUpButton()
@@ -64,17 +68,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
          currentRecordingConfig: @escaping () -> HotKeyConfig,
          currentPinConfig: @escaping () -> HotKeyConfig,
+         currentHistoryConfig: @escaping () -> HotKeyConfig,
+         currentOCRConfig: @escaping () -> HotKeyConfig,
          onRecordingStateChange: @escaping (Bool) -> Void,
          onCaptureConfigChange: @escaping (HotKeyConfig) -> Void,
          onRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
          onPinConfigChange: @escaping (HotKeyConfig) -> Void,
+         onHistoryConfigChange: @escaping (HotKeyConfig) -> Void,
+         onOCRConfigChange: @escaping (HotKeyConfig) -> Void,
          onResetToolStyles: @escaping () -> Void) {
         self.captureRecorder = HotKeyRecorderView(config: currentCaptureConfig())
         self.recordingRecorder = HotKeyRecorderView(config: currentRecordingConfig())
         self.pinRecorder = HotKeyRecorderView(config: currentPinConfig())
+        self.historyRecorder = HotKeyRecorderView(config: currentHistoryConfig())
+        self.ocrRecorder = HotKeyRecorderView(config: currentOCRConfig())
         self.onCaptureConfigChange = onCaptureConfigChange
         self.onRecordingConfigChange = onRecordingConfigChange
         self.onPinConfigChange = onPinConfigChange
+        self.onHistoryConfigChange = onHistoryConfigChange
+        self.onOCRConfigChange = onOCRConfigChange
         self.onResetToolStyles = onResetToolStyles
 
         let window = NSWindow(
@@ -90,7 +102,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         super.init(window: window)
         window.delegate = self
 
-        for recorder in [captureRecorder, recordingRecorder, pinRecorder] {
+        for recorder in [captureRecorder, recordingRecorder, pinRecorder, historyRecorder, ocrRecorder] {
             recorder.onRecordingStateChange = onRecordingStateChange
         }
         captureRecorder.onRecorded = { [weak self] config in
@@ -102,7 +114,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         pinRecorder.onRecorded = { [weak self] config in
             self?.onPinConfigChange(config)
         }
-        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 录屏 / 贴图）撞车 → 拒绝保存、红边提示
+        historyRecorder.onRecorded = { [weak self] config in
+            self?.onHistoryConfigChange(config)
+        }
+        ocrRecorder.onRecorded = { [weak self] config in
+            self?.onOCRConfigChange(config)
+        }
+        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 录屏 / 贴图 / 历史截图 / 文字识别）撞车 → 拒绝保存、红边提示
         captureRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .capture)
         }
@@ -111,6 +129,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
         pinRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .pin)
+        }
+        historyRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .history)
+        }
+        ocrRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .ocr)
         }
         buildContent()
     }
@@ -121,7 +145,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let all: [HotKeySlot: HotKeyConfig] = [
             .capture: captureRecorder.config,
             .recording: recordingRecorder.config,
-            .pin: pinRecorder.config
+            .pin: pinRecorder.config,
+            .history: historyRecorder.config,
+            .ocr: ocrRecorder.config
         ]
         guard let conflicting = HotKeyConflict.check(candidate: candidate, slot: slot, all: all) else {
             return nil
@@ -237,6 +263,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         captureRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
         pinRecorder.cancelRecording()
+        historyRecorder.cancelRecording()
+        ocrRecorder.cancelRecording()
     }
 
     // MARK: - 侧栏数据源 / 代理
@@ -378,6 +406,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let config = HotKeyConfig.recordingDefaultValue
         recordingRecorder.config = config
         onRecordingConfigChange(config)
+    }
+
+    @objc func resetHistoryToDefault() {
+        historyRecorder.cancelRecording()
+        let config = HotKeyConfig.historyDefaultValue
+        historyRecorder.config = config
+        onHistoryConfigChange(config)
+    }
+
+    @objc func resetOCRToDefault() {
+        ocrRecorder.cancelRecording()
+        let config = HotKeyConfig.ocrDefaultValue
+        ocrRecorder.config = config
+        onOCRConfigChange(config)
     }
 
     /// 恢复默认工具样式：清掉持久化并重置当前遮罩（经 AppDelegate 接线）；按钮短暂变「已恢复默认」

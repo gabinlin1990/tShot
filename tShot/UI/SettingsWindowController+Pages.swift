@@ -135,18 +135,20 @@ extension SettingsWindowController {
         ]
     }
 
-    // MARK: - 快捷键：截图 / 录屏 / 贴图
+    // MARK: - 快捷键：截图 / 录屏 / 贴图 / 历史截图 / 文字识别
 
     private func shortcutSections() -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("全局快捷键", "Global Shortcuts"), height: 188) { section, width in
+            SettingsSectionSpec(title: L10n.t("全局快捷键", "Global Shortcuts"), height: 260) { section, width in
                 let rows: [(title: String, recorder: HotKeyRecorderView, resetAction: Selector, resetTitle: String)] = [
                     (L10n.t("截图", "Capture"), self.captureRecorder, #selector(self.resetCaptureToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("录屏", "Recording"), self.recordingRecorder, #selector(self.resetRecordingToDefault), L10n.t("恢复默认", "Default")),
-                    (L10n.t("贴图", "Pin"), self.pinRecorder, #selector(self.resetPinToDefault), L10n.t("恢复默认", "Default"))
+                    (L10n.t("贴图", "Pin"), self.pinRecorder, #selector(self.resetPinToDefault), L10n.t("恢复默认", "Default")),
+                    (L10n.t("历史截图", "History"), self.historyRecorder, #selector(self.resetHistoryToDefault), L10n.t("恢复默认", "Default")),
+                    (L10n.t("文字识别", "OCR"), self.ocrRecorder, #selector(self.resetOCRToDefault), L10n.t("恢复默认", "Default"))
                 ]
                 for (index, row) in rows.enumerated() {
-                    let y = 124 - CGFloat(index) * 36
+                    let y = 196 - CGFloat(index) * 36
                     let label = self.makeLabel(row.title)
                     label.frame = NSRect(x: 0, y: y + 6, width: 110, height: 18)
                     section.addSubview(label)
@@ -282,7 +284,7 @@ extension SettingsWindowController {
         ]
     }
 
-    // MARK: - OCR：识别精度
+    // MARK: - OCR：识别精度 / 运行依赖
 
     private func ocrSections() -> [SettingsSectionSpec] {
         [
@@ -305,10 +307,48 @@ extension SettingsWindowController {
                 section.addSubview(self.ocrLevelPopup)
 
                 let hint = self.makeHint(L10n.t(
-                    "截图选区后按 t 或点工具栏 OCR 按钮识别；结果浮窗可复制。",
-                    "In a capture selection press t or click the OCR toolbar button; copy from the result panel."
+                    "截图选区后按 t 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。结果浮窗可复制。",
+                    "Press t or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step."
                 ))
                 hint.frame = NSRect(x: 0, y: 10, width: width, height: 30)
+                section.addSubview(hint)
+            },
+            SettingsSectionSpec(title: L10n.t("运行依赖", "Runtime Dependency"), height: 176) { section, width in
+                let current = ProcessInfo.processInfo.operatingSystemVersion
+                let supported = OCRDependency.isSupported(current: current)
+                let rows: [(label: String, value: String)] = [
+                    (L10n.t("依赖库", "Library"), OCRDependency.libraryName),
+                    (L10n.t("最低系统版本", "Minimum macOS"), "macOS \(OCRDependency.minimumOSVersionText)"),
+                    (L10n.t("当前系统", "Current macOS"), "macOS \(OCRDependency.versionText(current))")
+                ]
+                for (index, row) in rows.enumerated() {
+                    let y = 120 - CGFloat(index) * 24
+                    let label = self.makeLabel(row.label)
+                    label.frame = NSRect(x: 0, y: y, width: 110, height: 18)
+                    section.addSubview(label)
+
+                    let value = self.makeLabel(row.value)
+                    value.frame = NSRect(x: 118, y: y, width: width - 118, height: 18)
+                    section.addSubview(value)
+                }
+
+                let statusLabel = self.makeLabel(L10n.t("状态", "Status"))
+                statusLabel.frame = NSRect(x: 0, y: 48, width: 110, height: 18)
+                section.addSubview(statusLabel)
+
+                let statusValue = self.makeLabel(
+                    supported ? L10n.t("已满足", "Satisfied") : L10n.t("未满足：请升级 macOS", "Not satisfied: upgrade macOS"),
+                    weight: .medium
+                )
+                statusValue.frame = NSRect(x: 118, y: 48, width: width - 118, height: 18)
+                statusValue.textColor = supported ? .systemGreen : .systemOrange
+                section.addSubview(statusValue)
+
+                let hint = self.makeHint(L10n.t(
+                    "使用系统自带 Vision.framework（本地离线，无需额外安装）。系统版本低于最低要求时，调用 OCR 会弹出升级提示。",
+                    "Uses built-in Vision.framework (offline, no extra install). If macOS is older than the minimum, calling OCR shows an upgrade prompt."
+                ))
+                hint.frame = NSRect(x: 0, y: 4, width: width, height: 36)
                 section.addSubview(hint)
             }
         ]

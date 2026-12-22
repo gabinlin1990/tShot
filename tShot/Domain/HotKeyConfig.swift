@@ -3,17 +3,22 @@ import Carbon.HIToolbox
 
 /// 全局热键配置：Carbon 键码 + 修饰键（cmdKey/optionKey/controlKey/shiftKey）。
 /// 负责：默认值、UserDefaults 持久化、显示字符串（⌥⌘A）、菜单 keyEquivalent 换算、从 NSEvent 录制。
-/// 快捷键槽位：截图（默认 ⌥⌘A）、录屏（默认 ⌥⌘R）、贴图（默认 ⌥⌘P）各自独立、各自持久化
+/// 快捷键槽位各自独立、各自持久化：
+/// 截图（⌥⌘A）、录屏（⌥⌘R）、贴图（⌥⌘P）、历史截图（⌥⌘H）、文字识别 OCR（⌥⌘O）
 enum HotKeySlot: String, CaseIterable {
     case capture
     case recording
     case pin
+    case history
+    case ocr
 
     var defaultConfig: HotKeyConfig {
         switch self {
         case .capture: return .defaultValue
         case .recording: return .recordingDefaultValue
         case .pin: return .pinDefaultValue
+        case .history: return .historyDefaultValue
+        case .ocr: return .ocrDefaultValue
         }
     }
 }
@@ -28,6 +33,10 @@ struct HotKeyConfig: Equatable {
     static let recordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey | cmdKey))
     /// 贴图默认 ⌥⌘P（把最近一张暂存截图贴到屏幕上）
     static let pinDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey | cmdKey))
+    /// 历史截图默认 ⌥⌘H（打开历史截图选择窗口）
+    static let historyDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(optionKey | cmdKey))
+    /// 文字识别默认 ⌥⌘O（进入选区并自动识别）
+    static let ocrDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(optionKey | cmdKey))
 
     private static func defaultsKeys(for slot: HotKeySlot) -> (keyCode: String, modifiers: String) {
         switch slot {
@@ -37,6 +46,10 @@ struct HotKeyConfig: Equatable {
             return ("tShot.hotKey.recording.keyCode", "tShot.hotKey.recording.modifiers")
         case .pin:
             return ("tShot.hotKey.pin.keyCode", "tShot.hotKey.pin.modifiers")
+        case .history:
+            return ("tShot.hotKey.history.keyCode", "tShot.hotKey.history.modifiers")
+        case .ocr:
+            return ("tShot.hotKey.ocr.keyCode", "tShot.hotKey.ocr.modifiers")
         }
     }
 

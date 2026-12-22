@@ -1,14 +1,17 @@
 import CoreGraphics
+import Foundation
 import Vision
 
-/// Vision 引擎（VNRecognizeTextRequest）：本地离线、无需额外权限，macOS 14+ 都能用。
+/// Vision 引擎（VNRecognizeTextRequest）：本地离线、无需额外权限。
+/// 依赖库：Vision.framework（系统自带）；最低系统版本：macOS 14.0（见 `OCRDependency`）。
+/// 版本不够时 `OCRService` 在调用前抛 `OCRError.dependencyRequirementUnmet`，由界面提示用户升级。
 /// Vision 的 recognize 是同步阻塞调用，这里丢到后台队列再桥回 async；
 /// 以后换成 macOS 15+ 原生 async 的 `RecognizeTextRequest` 只需改这个文件。
 struct VisionOCRRecognizer: OCRRecognizing {
     let name = "vision"
 
-    /// VNRecognizeTextRequest 从 macOS 10.15 起就有，部署目标是 macOS 14+，恒可用
-    var isAvailable: Bool { true }
+    /// VNRecognizeTextRequest 从 macOS 10.15 起就有；当前实现依赖 macOS 14.0+ 部署能力
+    var isAvailable: Bool { OCRDependency.isSupported() }
 
     func recognizeText(in image: CGImage, options: OCROptions) async throws -> OCRResult {
         try Task.checkCancellation()

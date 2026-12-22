@@ -54,10 +54,54 @@ struct OCROptions: Equatable, Sendable {
     static let `default` = OCROptions()
 }
 
+/// OCR 运行依赖（设置页展示 + 调用前校验）。
+/// 当前本地引擎依赖系统自带的 Vision.framework；最低系统版本与工程部署目标一致（macOS 14.0）。
+/// 低于最低版本时调用 OCR 会返回明确的升级提示，不做静默降级。
+enum OCRDependency {
+    /// 依赖库名（设置页展示用）
+    static let libraryName = "Vision.framework"
+    /// 最低系统版本
+    static let minimumOSVersion = OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)
+    /// 最低版本显示串
+    static var minimumOSVersionText: String { versionText(minimumOSVersion) }
+
+    /// 版本显示：有修订号才带第三段（14.0 / 14.2.1）
+    static func versionText(_ version: OperatingSystemVersion) -> String {
+        if version.patchVersion > 0 {
+            return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+        }
+        return "\(version.majorVersion).\(version.minorVersion)"
+    }
+
+    /// 系统版本是否达到最低要求（逐段比较）
+    static func meetsMinimum(_ version: OperatingSystemVersion,
+                             minimum: OperatingSystemVersion = OCRDependency.minimumOSVersion) -> Bool {
+        if version.majorVersion != minimum.majorVersion { return version.majorVersion > minimum.majorVersion }
+        if version.minorVersion != minimum.minorVersion { return version.minorVersion > minimum.minorVersion }
+        return version.patchVersion >= minimum.patchVersion
+    }
+
+    /// 当前系统版本是否满足 OCR 依赖
+    static func isSupported(current: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Bool {
+        meetsMinimum(current)
+    }
+
+    /// 调用 OCR 前的依赖检查：满足返回 nil；不满足返回给用户看的提示文案（含依赖库、最低版本、当前版本）
+    static func unsupportedMessage(current: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String? {
+        guard !meetsMinimum(current) else { return nil }
+        return L10n.t(
+            "文字识别依赖 \(libraryName) 需要 macOS \(minimumOSVersionText) 或更高版本，当前系统为 macOS \(versionText(current))。请升级 macOS 后再使用。",
+            "Text recognition depends on \(libraryName), which requires macOS \(minimumOSVersionText) or later (current: macOS \(versionText(current))). Please upgrade macOS and try again."
+        )
+    }
+}
+
 /// OCR 能力层错误（面向用户的中文描述）
 enum OCRError: LocalizedError, Equatable {
     /// 当前引擎在这台机器/系统上不可用
     case engineUnavailable(String)
+    /// 系统依赖（OCR 库 / 最低系统版本）不满足：关联值为面向用户的提示文案
+    case dependencyRequirementUnmet(String)
     /// 传进来的图不合法（宽或高为 0）
     case invalidImage
     /// 引擎识别过程报错
@@ -67,6 +111,8 @@ enum OCRError: LocalizedError, Equatable {
         switch self {
         case .engineUnavailable(let engine):
             return L10n.t("当前系统上文字识别引擎（\(engine)）不可用。", "Text recognition engine (\(engine)) is unavailable on this system.")
+        case .dependencyRequirementUnmet(let message):
+            return message
         case .invalidImage:
             return L10n.t("没有可识别的图像。", "No image to recognize.")
         case .recognitionFailed(let message):

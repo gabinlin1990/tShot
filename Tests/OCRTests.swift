@@ -192,6 +192,57 @@ func runOCRTests() -> Int {
     // OCR 错误描述不空
     oExpect(OCRError.engineUnavailable("mask").errorDescription?.contains("mask") == true, "错误描述含引擎名")
     oExpect(OCRError.recognitionFailed("boom").errorDescription?.contains("boom") == true, "错误描述含原因")
+    oExpectEqual(OCRError.dependencyRequirementUnmet("请升级").errorDescription, "请升级", "依赖不满足的错误描述原样透出提示")
+
+    // ============================================================
+    // MARK: - 依赖库 / 最低系统版本（OCRDependency）
+    // ============================================================
+
+    oExpectEqual(OCRDependency.libraryName, "Vision.framework", "依赖库名")
+    oExpectEqual(OCRDependency.minimumOSVersionText, "14.0", "最低系统版本显示 14.0")
+    oExpectEqual(OCRDependency.versionText(OperatingSystemVersion(majorVersion: 14, minorVersion: 2, patchVersion: 1)),
+                 "14.2.1", "带修订号的版本显示三段")
+    oExpectEqual(OCRDependency.versionText(OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)),
+                 "14.0", "无修订号只显示两段")
+    oExpect(OCRDependency.meetsMinimum(OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)),
+            "14.0 恰好满足最低版本")
+    oExpect(OCRDependency.meetsMinimum(OperatingSystemVersion(majorVersion: 14, minorVersion: 2, patchVersion: 0)),
+            "14.2 满足最低版本")
+    oExpect(OCRDependency.meetsMinimum(OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0)),
+            "15.0 满足最低版本")
+    oExpect(!OCRDependency.meetsMinimum(OperatingSystemVersion(majorVersion: 13, minorVersion: 9, patchVersion: 0)),
+            "13.9 低于最低版本")
+    oExpect(!OCRDependency.meetsMinimum(OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0),
+                                        minimum: OperatingSystemVersion(majorVersion: 14, minorVersion: 1, patchVersion: 0)),
+            "同主版本比较次版本")
+    oExpect(OCRDependency.isSupported(current: OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)),
+            "当前 14.0 → 支持")
+    oExpect(!OCRDependency.isSupported(current: OperatingSystemVersion(majorVersion: 13, minorVersion: 6, patchVersion: 0)),
+            "当前 13.6 → 不支持")
+
+    // 版本不足时给用户的提示：带依赖库、最低版本、当前版本；满足时无提示
+    let unsupportedMessage = OCRDependency.unsupportedMessage(
+        current: OperatingSystemVersion(majorVersion: 13, minorVersion: 6, patchVersion: 0)
+    )
+    oExpect(unsupportedMessage?.contains(OCRDependency.libraryName) == true, "提示含依赖库名")
+    oExpect(unsupportedMessage?.contains(OCRDependency.minimumOSVersionText) == true, "提示含最低版本")
+    oExpect(unsupportedMessage?.contains("13.6") == true, "提示含当前版本")
+    oExpect(OCRDependency.unsupportedMessage(
+        current: OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)) == nil,
+        "版本满足时无提示文案")
+
+    // OCRService：依赖不满足时调用前直接抛 dependencyRequirementUnmet（带升级提示），不调用引擎
+    let blocked = OCRService(recognizer: MockOCRRecognizer(lines: expectedLines),
+                             dependencyFailure: { "请先升级 macOS" })
+    oExpect(!blocked.isAvailable, "依赖不满足 → isAvailable 为 false")
+    oExpect(service.isAvailable, "依赖满足且引擎可用 → isAvailable 为 true")
+    switch oAwait({ try await blocked.recognizeText(in: image) }) {
+    case .success:
+        oExpect(false, "依赖不满足不该返回成功")
+    case .failure(let error):
+        oExpectEqual(error as? OCRError, .dependencyRequirementUnmet("请先升级 macOS"),
+                     "依赖不满足抛 dependencyRequirementUnmet")
+    }
 
     // ============================================================
     // MARK: - 进度提示浮窗位置（progressHUDFrame）

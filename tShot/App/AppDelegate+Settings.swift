@@ -10,17 +10,23 @@ extension AppDelegate {
                 currentCaptureConfig: { [weak self] in self?.hotKeyCenter.config ?? .defaultValue },
                 currentRecordingConfig: { [weak self] in self?.recordingHotKeyCenter.config ?? .recordingDefaultValue },
                 currentPinConfig: { [weak self] in self?.pinHotKeyCenter.config ?? .pinDefaultValue },
+                currentHistoryConfig: { [weak self] in self?.historyHotKeyCenter.config ?? .historyDefaultValue },
+                currentOCRConfig: { [weak self] in self?.ocrHotKeyCenter.config ?? .ocrDefaultValue },
                 onRecordingStateChange: { [weak self] recording in
                     guard let self else { return }
                     if recording {
-                        // 录新快捷键时三个热键都先停用，避免按到旧组合直接弹截图/录屏/贴图
+                        // 录新快捷键时所有热键都先停用，避免按到旧组合直接触发截图/录屏/贴图/历史/OCR
                         self.hotKeyCenter.suspend()
                         self.recordingHotKeyCenter.suspend()
                         self.pinHotKeyCenter.suspend()
+                        self.historyHotKeyCenter.suspend()
+                        self.ocrHotKeyCenter.suspend()
                     } else {
                         self.hotKeyCenter.register()
                         self.recordingHotKeyCenter.register()
                         self.pinHotKeyCenter.register()
+                        self.historyHotKeyCenter.register()
+                        self.ocrHotKeyCenter.register()
                     }
                 },
                 onCaptureConfigChange: { [weak self] config in
@@ -31,6 +37,12 @@ extension AppDelegate {
                 },
                 onPinConfigChange: { [weak self] config in
                     self?.applyPinHotKey(config)
+                },
+                onHistoryConfigChange: { [weak self] config in
+                    self?.applyHistoryHotKey(config)
+                },
+                onOCRConfigChange: { [weak self] config in
+                    self?.applyOCRHotKey(config)
                 },
                 onResetToolStyles: { [weak self] in
                     self?.resetToolStyles()
@@ -63,6 +75,20 @@ extension AppDelegate {
         updatePinMenuShortcut()
     }
 
+    /// 应用新历史截图快捷键
+    func applyHistoryHotKey(_ config: HotKeyConfig) {
+        historyHotKeyCenter.update(config)
+        config.save(slot: .history)
+        updateHistoryMenuShortcut()
+    }
+
+    /// 应用新 OCR 快捷键
+    func applyOCRHotKey(_ config: HotKeyConfig) {
+        ocrHotKeyCenter.update(config)
+        config.save(slot: .ocr)
+        updateOCRMenuShortcut()
+    }
+
     /// 恢复默认工具样式：清掉持久化，并让当前还开着的截图遮罩立即用回默认样式
     func resetToolStyles() {
         ToolStyleStore.clearPersistence()
@@ -78,6 +104,8 @@ extension AppDelegate {
                 capture: hotKeyCenter.config,
                 recording: recordingHotKeyCenter.config,
                 pin: pinHotKeyCenter.config,
+                history: historyHotKeyCenter.config,
+                ocr: ocrHotKeyCenter.config,
                 onClose: { [weak self] in self?.guideController = nil }
             )
             guideController = controller
@@ -111,6 +139,8 @@ extension AppDelegate {
         input.capture = hotKeyCenter.config
         input.recording = recordingHotKeyCenter.config
         input.pin = pinHotKeyCenter.config
+        input.history = historyHotKeyCenter.config
+        input.ocr = ocrHotKeyCenter.config
         input.ocrAccuracy = OCROptionsStore.title(for: OCROptionsStore.load())
         input.shelfCount = ShelfStore().entries().count
         input.shelfMaxCount = ShelfStore.loadMaxCount()

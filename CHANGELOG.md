@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 历史截图与全局 OCR 快捷键
+- 新增历史截图窗口 `HistoryWindowController`（菜单「历史截图…」/ 快捷键 **⌥⌘H**，可在设置里改）：基于 `ShelfStore` 暂存网格展示缩略图，打开自动选中最新一张，支持复制到剪贴板 / 贴到屏幕 / 关闭（回车复制、Esc 关闭），暂存为空有提示
+- 新增全局 OCR 入口（菜单「文字识别…」/ 快捷键 **⌥⌘O**，可在设置里改）：直接进入截图选区，框选松手自动识别并弹结果浮窗（一次性，无需再按 `t`）；复用 `OCRSelectionService`，结果浮窗改为显式携带屏幕避免关遮罩后定位丢失
+- 新增 OCR 运行依赖模型 `OCRDependency`：`Vision.framework`、最低系统版本 `macOS 14.0`，版本比较 / 展示文案 / 不满足提示；`OCRService` 调用前校验并抛 `OCRError.dependencyRequirementUnmet`；系统版本不足时 `AppDelegate.startOCR()` 直接弹升级提示不进入选区
+- 设置窗口：快捷键分区扩为 5 个录制框（截图 / 录屏 / 贴图 / 历史截图 / 文字识别）并做 5 槽位冲突检测；OCR 页新增「运行依赖」分区（依赖库 / 最低版本 / 当前系统 / 状态与提示）
+- 首次启动引导、诊断信息快捷键行同步扩展到 5 个；新增 / 更新单测（`HotKeyConfig` 44 / `HotKeyConflict` 42 / `OCR` 77 / `LaunchGuideDiagnostics` 66，总计 37 组 2304 项）
+
 ### App Sandbox 适配
 - 开启 App Sandbox（`tShot.entitlements`：app-sandbox / files.user-selected.read-write / files.bookmarks.app-scope / device.audio-input）
 - 自动保存目录改 security-scoped bookmark（选目录时同时保存；写前 startAccessing、写完 stopAccessing；过期自动重造；沙盒默认目录改为容器 Documents，非沙盒仍桌面）

@@ -106,6 +106,9 @@ class SelectionView: NSView {
     var isRecordingPicker = false
     /// 录制选区模式下：选区变化（拖选/移动/拉伸松手）后回调当前选区（视图坐标）
     var onRecordingSelectionChanged: ((CGRect) -> Void)?
+    /// 全局 OCR 选区模式：框选（或单击选窗口）松手后回调当前选区，控制器随即收遮罩并识别
+    var autoOCROnRelease = false
+    var onAutoOCRSelection: ((CGRect) -> Void)?
     /// ESC / 右键取消
     var onCancel: (() -> Void)?
 

@@ -15,7 +15,9 @@ extension AppDelegate {
         pauseRecordingItem.title = recordingFlow.isRecordingPaused
             ? L10n.t("继续录制", "Resume Recording")
             : L10n.t("暂停录制", "Pause Recording")
+        ocrItem.title = L10n.t("文字识别…", "OCR…")
         pinItem.title = L10n.t("贴图最近一张", "Pin Latest Screenshot")
+        historyItem.title = L10n.t("历史截图…", "Screenshot History…")
         recentItem.title = L10n.t("最近截图", "Recent Screenshots")
         pinsItem.title = L10n.t("贴图", "Pinned Images")
         settingsItem.title = L10n.t("设置…", "Settings…")
@@ -25,6 +27,7 @@ extension AppDelegate {
         mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")
         rebuildRecentMenu()
         rebuildPinMenu()
+        historyController?.refreshForLanguage()
     }
 
     // MARK: - 菜单里显示的快捷键
@@ -46,6 +49,33 @@ extension AppDelegate {
         let config = pinHotKeyCenter.config
         pinItem.keyEquivalent = config.menuKeyEquivalent
         pinItem.keyEquivalentModifierMask = config.menuModifierFlags
+    }
+
+    func updateHistoryMenuShortcut() {
+        let config = historyHotKeyCenter.config
+        historyItem.keyEquivalent = config.menuKeyEquivalent
+        historyItem.keyEquivalentModifierMask = config.menuModifierFlags
+    }
+
+    func updateOCRMenuShortcut() {
+        let config = ocrHotKeyCenter.config
+        ocrItem.keyEquivalent = config.menuKeyEquivalent
+        ocrItem.keyEquivalentModifierMask = config.menuModifierFlags
+    }
+
+    // MARK: - 历史截图窗口
+
+    @objc func menuHistory() {
+        DispatchQueue.main.async { [weak self] in
+            self?.openHistoryWindow()
+        }
+    }
+
+    func openHistoryWindow() {
+        if historyController == nil {
+            historyController = HistoryWindowController()
+        }
+        historyController?.present()
     }
 
     // MARK: - 菜单子项刷新

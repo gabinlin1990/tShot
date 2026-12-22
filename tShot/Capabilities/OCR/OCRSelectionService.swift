@@ -22,6 +22,7 @@ final class OCRSelectionService {
                    viewSize: CGSize,
                    selection: CGRect,
                    screenRect: CGRect? = nil,
+                   screen: NSScreen? = nil,
                    onError: @escaping (String) -> Void) {
         guard !isRunning else { return }
         guard let cropped = OCRCrop.crop(from: fullImage, viewSize: viewSize, selection: selection) else {
@@ -40,7 +41,7 @@ final class OCRSelectionService {
                 if text.isEmpty {
                     onError(L10n.t("没有识别到文字", "No text recognized"))
                 } else {
-                    self.present(text: text, level: options.level)
+                    self.present(text: text, level: options.level, screen: screen)
                 }
             } catch {
                 OCRProgressHUD.shared.hide()
@@ -51,10 +52,10 @@ final class OCRSelectionService {
 
     // MARK: - 浮窗
 
-    private func present(text: String, level: OCRRecognitionLevel) {
+    private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?) {
         // 记住遮罩窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 t 才能继续用）
         let maskWindow = NSApp.keyWindow
-        let controller = OCRResultPanelController(text: text, screen: maskWindow?.screen ?? NSScreen.main, level: level)
+        let controller = OCRResultPanelController(text: text, screen: screen ?? maskWindow?.screen ?? NSScreen.main, level: level)
         controller.onClose = { [weak self, weak maskWindow] in
             Self.restoreKeyWindow(maskWindow)
             self?.panelController = nil

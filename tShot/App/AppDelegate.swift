@@ -17,13 +17,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let recordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .recording), id: 2)
     /// 贴图热键（默认 ⌥⌘P）：把最近一张暂存截图贴到屏幕上
     let pinHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .pin), id: 3)
+    /// 历史截图热键（默认 ⌥⌘H）：打开历史截图选择窗口
+    let historyHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .history), id: 4)
+    /// 文字识别热键（默认 ⌥⌘O）：进入截图选区并自动识别
+    let ocrHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .ocr), id: 5)
     let captureFlow = CaptureFlowController()
     let recordingFlow = RecordingFlowController()
     var captureItem: NSMenuItem!
     var recordingItem: NSMenuItem!
     /// 录制中的「暂停 / 继续录制」（录制时才启用，标题跟着状态变）
     var pauseRecordingItem: NSMenuItem!
+    var ocrItem: NSMenuItem!
     var pinItem: NSMenuItem!
+    var historyItem: NSMenuItem!
     var recentItem: NSMenuItem!
     let recentMenu = NSMenu()
     /// 状态栏主菜单（打开时刷新「贴图」子菜单的显示/隐藏）
@@ -38,6 +44,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
     var mainMenuQuitItem: NSMenuItem?
     var settingsController: SettingsWindowController?
+    var historyController: HistoryWindowController?
     var guideController: FirstLaunchGuideWindowController?
     /// 录制中的红色停止按钮：独立状态栏项（不挂在主状态栏图标上）
     let recordingStatusItem = RecordingStatusItemController()
@@ -68,9 +75,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pauseRecordingItem.isEnabled = false
         menu.addItem(pauseRecordingItem)
 
+        ocrItem = NSMenuItem(title: "", action: #selector(menuOCR), keyEquivalent: "")
+        ocrItem.target = self
+        menu.addItem(ocrItem)
+
         pinItem = NSMenuItem(title: "", action: #selector(menuPinLatest), keyEquivalent: "")
         pinItem.target = self
         menu.addItem(pinItem)
+
+        historyItem = NSMenuItem(title: "", action: #selector(menuHistory), keyEquivalent: "")
+        historyItem.target = self
+        menu.addItem(historyItem)
 
         recentMenu.delegate = self
         recentItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -130,6 +145,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         pinHotKeyCenter.register()
         updatePinMenuShortcut()
+
+        // 历史截图热键：打开历史截图选择窗口（默认 ⌥⌘H，可在设置里改）
+        historyHotKeyCenter.onPressed = { [weak self] in
+            self?.openHistoryWindow()
+        }
+        historyHotKeyCenter.register()
+        updateHistoryMenuShortcut()
+
+        // OCR 热键：进入截图选区并自动识别（默认 ⌥⌘O，可在设置里改）
+        ocrHotKeyCenter.onPressed = { [weak self] in
+            self?.startOCR()
+        }
+        ocrHotKeyCenter.register()
+        updateOCRMenuShortcut()
 
         // 录制开始 / 结束：独立的红色停止按钮出现 / 收起（主状态栏图标不动）
         recordingStatusItem.onStop = { [weak self] in

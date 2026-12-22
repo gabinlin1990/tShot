@@ -40,12 +40,14 @@ enum HotKeyConflict {
         return result
     }
 
-    /// 槽位名字（截图 / 录屏 / 贴图）
+    /// 槽位名字（截图 / 录屏 / 贴图 / 历史截图 / 文字识别）
     static func name(of slot: HotKeySlot) -> String {
         switch slot {
         case .capture: return L10n.t("截图", "Capture")
         case .recording: return L10n.t("录屏", "Recording")
         case .pin: return L10n.t("贴图", "Pin")
+        case .history: return L10n.t("历史截图", "History")
+        case .ocr: return L10n.t("文字识别", "OCR")
         }
     }
 
