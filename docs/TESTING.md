@@ -14,11 +14,11 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 也可以在 Xcode 打开工程按 ⌘U。测试入口有两处、共享同一份断言代码：
 - `scripts/test.sh` → `Tests/main.swift`（命令行）
-- `tShotTests/tShotHarnessTests.swift`（XCTest，每个测试组一个 `func`，内部断言 `runXxxTests() == 0`）
+- `tShotTests/tShotHarnessTests.swift`（XCTest，37 个 `func`，内部断言 `runXxxTests() == 0`）
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/main.swift`、`tShotTests/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 2047 项断言（36 个测试组）。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 37 个测试组、2242 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，29 项）：截图默认 ⌥⌘A、录屏默认 ⌥⌘R（两个槽位独立及默认值）、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。

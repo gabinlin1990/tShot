@@ -41,4 +41,5 @@
 - [ ] 开启 App Sandbox + entitlements（`user-selected.read-write`、`bookmarks.app-scope`；自动保存目录改 security-scoped bookmark）
 - [ ] 正式 Bundle ID（当前 `com.github.gabinlin1990.tshot.tShot`，改 ID 会换 UserDefaults 域需迁移）、`DEVELOPMENT_TEAM`、Hardened Runtime、通用二进制（Intel slice）
 - [ ] App Store Connect 物料：截图 / 预览 / 中英描述 / 关键词、隐私政策链接、Review Notes（屏幕录制权限流程 + 不联网）
-- [ ] VoiceOver 无障碍标签（自绘工具栏与面板，进行中）
+- [ ] 无障碍后续（非阻塞）：选区八向拉伸手柄、标注的选中/移动操作、`setAccessibilityValue` 反向写入
+- [x] VoiceOver 无障碍支持（工具栏 / 长截图预览面板 / 录制控制条 / 贴图窗口：容器 group + 现算的虚拟 NSAccessibilityElement，滑块/色盘用 increment/decrement，纯逻辑在 `Domain/AccessibilityItems.swift`）

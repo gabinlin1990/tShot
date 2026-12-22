@@ -15,6 +15,7 @@
 - **录屏**：选区录屏（⌥⌘R）；控制条现选帧率 / 清晰度 / 倒计时 / 光标 / 系统声音 / 麦克风；录制中状态栏计时 + 暂停 / 继续 + 停止；点击光圈；VCR 式四角角标每 5 秒闪一下；录后预览再保存
 - **OCR**：按 `t` 或工具栏按钮识别选区文字（本地 Vision，离线免费），进度提示 + 结果浮窗，精度可配（精确 / 快速）
 - **输出行为**：确认动作可配（复制 / 保存 / 贴图）、自动保存目录、缩略通知浮窗；导出 PNG（剪贴板附 TIFF）
+- **无障碍**：自绘工具栏 / 长截图面板 / 录制控制条 / 贴图窗口支持 VoiceOver（按钮标签中英随语言、可用辅助技术触发，滑块可增减）
 - **体验**：中 / 英界面切换、快捷键（截图 / 录屏 / 贴图）可录制并检测冲突、开机自启、首次启动引导、设置分区卡片、面板风格统一与淡入、悬停说明、拷贝诊断信息
 
 更细的功能列表与已知限制见 [docs/FEATURES.md](docs/FEATURES.md)，完整操作表见 [docs/USAGE.md](docs/USAGE.md)。
@@ -39,7 +40,7 @@ bash scripts/test.sh
 
 ## 测试
 
-- 命令行：`bash scripts/test.sh` —— 先 `swiftc -typecheck` 全部源码，再编译纯逻辑与 `Tests/*.swift` 执行断言（当前 36 组、2047 项）
+- 命令行：`bash scripts/test.sh` —— 先 `swiftc -typecheck` 全部源码，再编译纯逻辑与 `Tests/*.swift` 执行断言（当前 37 组、2242 项）
 - Xcode：打开工程按 **⌘U**，或 `xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test`（`tShotTests` 与脚本共用同一份断言代码）
 - 可启用仓库自带 git 钩子：`bash scripts/install-git-hooks.sh`（push 前自动跑测试）
 

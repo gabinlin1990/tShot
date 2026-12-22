@@ -20,6 +20,7 @@ tShot/
 │   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle
 ├── UI/                 # AppKit 视图与窗口控制器
 │   ├── SelectionView（+Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling）、MaskWindow、SelectionCursor+AppKit
+│   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement）
 │   ├── SettingsWindowController、SettingsSectionView、HotKeyRecorderView
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController

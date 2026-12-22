@@ -10,6 +10,8 @@
 - `INFO` 补 `LSApplicationCategoryType=public.app-category.productivity`、`NSHumanReadableCopyright`
 - 新增 `tShot/zh-Hans.lproj/InfoPlist.strings` + `en.lproj/InfoPlist.strings`（显示名、麦克风用途本地化）
 
+- 无障碍（VoiceOver）：自绘工具栏（5 工具 / 贴图 / OCR / 长截图 / 撤销重做 / 保存 / 确认 / 色点 / 字体 / 类型 / 滑块 / 色盘）、长截图预览面板、录制控制条、贴图窗口全部接入 NSAccessibility；新增 `AccessibilityItems` / `RecordingControlLayout` 纯逻辑与 185 项断言（总计 37 组 2242 项）
+
 ### 工程 / 开源基础
 - 新增 **Apache-2.0** 许可证（LICENSE）
 - 源码按职责分目录：`tShot/App`、`tShot/Domain`、`tShot/UI`、`tShot/Flows`、`tShot/Capabilities`；拆分 5 个超长文件（SettingsWindowController / AppDelegate / RecordingAudioMixer / SelectionView+Interaction / RecordingFlowController）
