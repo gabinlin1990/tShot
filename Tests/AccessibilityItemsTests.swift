@@ -51,14 +51,14 @@ func runAccessibilityItemsTests() -> Int {
     aExpectEqual(AccessibilityLabels.selectionGroup(), "截图选区", "中文：选区组标签")
     aExpectEqual(AccessibilityLabels.selectionSize(pixelWidth: 800, pixelHeight: 500), "选区 800 × 500 像素",
                  "中文：选区尺寸标签")
-    aExpectContains(AccessibilityLabels.selectionHelp(), "回车确认", "中文：选区帮助提示提到回车确认")
+    aExpectContains(AccessibilityLabels.selectionHelp(), "↩ 确认", "中文：选区帮助提示提到 ↩ 确认")
     aExpectContains(AccessibilityLabels.selectionHelp(), "ESC 取消", "中文：选区帮助提示提到 ESC 取消")
 
     L10n.language = .english
     aExpectEqual(AccessibilityLabels.selectionGroup(), "Screenshot selection", "英文：选区组标签")
     aExpectEqual(AccessibilityLabels.selectionSize(pixelWidth: 800, pixelHeight: 500),
                  "Selection 800 × 500 pixels", "英文：选区尺寸标签")
-    aExpectContains(AccessibilityLabels.selectionHelp(), "Return confirms", "英文：选区帮助提示")
+    aExpectContains(AccessibilityLabels.selectionHelp(), "↩ confirms", "英文：选区帮助提示")
 
     // MARK: 2) 工具栏元素清单：属性区没展开时只有工具 + 右侧按钮
 
@@ -76,10 +76,10 @@ func runAccessibilityItemsTests() -> Int {
     aExpectEqual(collapsedItems.count, 12, "属性区收起：5 个工具 + 7 个右侧按钮 = 12 个元素")
     aExpect(aItem(collapsedItems, id: "toolbar.slider") == nil, "属性区收起时没有滑块元素")
     aExpect(aItem(collapsedItems, id: "toolbar.color.0") == nil, "属性区收起时没有颜色圆点元素")
-    aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.label, "方框", "中文：第一个工具标签 = 方框")
-    aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.4")?.label, "马赛克", "中文：第五个工具标签 = 马赛克")
-    aExpectEqual(aItem(collapsedItems, id: "toolbar.confirm")?.label, "确认（回车）", "中文：确认按钮标签")
-    aExpectEqual(aItem(collapsedItems, id: "toolbar.save")?.label, "保存为 PNG…", "中文：保存按钮标签")
+    aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.label, "方框 (1)", "中文：第一个工具标签 = 方框 (1)")
+    aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.4")?.label, "马赛克 (6)", "中文：第五个工具标签 = 马赛克 (6)")
+    aExpectEqual(aItem(collapsedItems, id: "toolbar.confirm")?.label, "确认 (↩)", "中文：确认按钮标签")
+    aExpectEqual(aItem(collapsedItems, id: "toolbar.save")?.label, "保存为 PNG… (U / ⌘S)", "中文：保存按钮标签")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.frame, collapsed.toolRects[0],
                  "工具元素 frame = 布局里的工具矩形")
     aExpectEqual(aItem(collapsedItems, id: "toolbar.confirm")?.frame, collapsed.confirmRect,
@@ -175,8 +175,8 @@ func runAccessibilityItemsTests() -> Int {
     let englishItems = AccessibilityItems.toolbarItems(
         layout: expanded, tools: tools, styleKind: .rectangle, lineWidth: 4,
         canUndo: false, canRedo: false, activeTool: .rectangle, selectedColorIndex: nil, isPickerOpen: false)
-    aExpectEqual(aItem(englishItems, id: "toolbar.tool.0")?.label, "Rectangle", "英文：方框 → Rectangle")
-    aExpectEqual(aItem(englishItems, id: "toolbar.tool.4")?.label, "Mosaic", "英文：马赛克 → Mosaic")
+    aExpectEqual(aItem(englishItems, id: "toolbar.tool.0")?.label, "Rectangle (1)", "英文：方框 → Rectangle (1)")
+    aExpectEqual(aItem(englishItems, id: "toolbar.tool.4")?.label, "Mosaic (6)", "英文：马赛克 → Mosaic (6)")
     aExpectEqual(aItem(englishItems, id: "toolbar.color.3")?.label, "Color: Blue", "英文：颜色圆点标签")
     aExpectEqual(aItem(englishItems, id: "toolbar.undo")?.label, "Undo (⌘Z)", "英文：撤销标签")
     aExpectEqual(aItem(englishItems, id: "toolbar.slider")?.label, "Line width: 4 (drag)", "英文：滑块标签")

@@ -120,6 +120,11 @@ final class CaptureFlowController {
                     self.showError(error)
                 }
             }
+            // ⌘C：强制复制到剪贴板（不受「确认动作」设置影响），复制后关遮罩
+            view.onCopy = { [weak self] viewRect, annotations in
+                guard let self else { return }
+                self.performCopy(ownerIndex: index, viewRect: viewRect, annotations: annotations)
+            }
             // 保存：保存面板要能在取消后回到遮罩继续编辑，所以只合成、不关遮罩
             view.onSave = { [weak self] viewRect, annotations in
                 guard let self, let globalRect = self.globalRect(ownerIndex: index, viewRect: viewRect) else { return }
@@ -208,15 +213,30 @@ final class CaptureFlowController {
         }
     }
 
-    /// 回车 / 工具栏 ✓ 的出口：按设置里的「确认动作」执行（默认复制到剪贴板）。
+    /// ⌘C 强制复制：合成后关遮罩，固定走「复制到剪贴板」（其余自动保存 / 暂存 / 通知照旧）
+    private func performCopy(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation]) {
+        do {
+            let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
+                                             annotations: annotations)
+            captureLogger.info("复制截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+            performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                 screenRect: result.globalRect, forcedAction: .copy)
+        } catch {
+            showError(error)
+        }
+    }
+
+    /// 回车 / 工具栏 ✓ 的出口：按设置里的「确认动作」执行（默认复制到剪贴板）；
+    /// 传 `forcedAction` 时无视设置（⌘C 强制复制）。顺序：先读设置再按动作走。
     /// - 复制：写剪贴板 + 存暂存
     /// - 贴图：原位贴到屏幕上 + 存暂存
     /// - 保存：走 NSSavePanel 手动选位置（这种手动保存不再额外自动保存）
     /// 「自动保存」开着且这次不是手动保存动作 → 再往自动保存目录存一份 PNG。
-    private func performConfirmAction(image: CGImage, pointSize: CGSize, screenRect: CGRect) {
+    private func performConfirmAction(image: CGImage, pointSize: CGSize, screenRect: CGRect,
+                                      forcedAction: ConfirmAction? = nil) {
         let preferences = OutputPreferencesStore.load()
 
-        switch preferences.confirmAction {
+        switch forcedAction ?? preferences.confirmAction {
         case .copy:
             do {
                 try ScreenshotOutput.copyToPasteboard(image)

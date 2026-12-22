@@ -54,12 +54,13 @@ func runL10nTooltipTests() -> Int {
 
     L10n.language = .english
     lExpectEqual(L10n.effectiveLanguage, "en", "切到 English 后生效语言 = en")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)), "Rectangle", "英文：方框 → Rectangle")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.text)), "Text", "英文：文本 → Text")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)), "Rectangle (1)", "英文：方框 → Rectangle (1)")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.text)), "Text (7)", "英文：文本 → Text (7)")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(0)), "Color: Red", "英文：红色 → Color: Red")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(99)), "Color: Red", "英文：色点下标越界回退红")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm), "Confirm (Return)", "英文：确认 → Confirm (Return)")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .confirm), "Confirm (↩)", "英文：确认 → Confirm (↩)")
     lExpectContains(SelectionToolbarTooltip.tip(for: .ocr), "Recognize", "英文：OCR 按钮说明")
+    lExpectContains(SelectionToolbarTooltip.tip(for: .ocr), "(O)", "英文：OCR 按钮说明带键位 O")
     lExpectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "Font size: 24 (drag)", "英文：文本滑块说明带字号")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "Mosaic block size: 12 (drag)", "英文：马赛克滑块说明带格子大小")
@@ -67,9 +68,9 @@ func runL10nTooltipTests() -> Int {
 
     L10n.language = .simplifiedChinese
     lExpectEqual(L10n.effectiveLanguage, "zh-Hans", "切到简体中文后生效语言 = zh-Hans")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)), "方框", "中文：方框")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)), "方框 (1)", "中文：方框 (1)")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(2)), "颜色：绿", "中文：绿色 → 颜色：绿")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .save), "保存为 PNG…", "中文：保存")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .save), "保存为 PNG… (U / ⌘S)", "中文：保存 (U / ⌘S)")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
 

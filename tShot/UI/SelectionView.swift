@@ -91,7 +91,7 @@ class SelectionView: NSView {
     /// 拖动时命中的吸附参考线（贴住窗口边 / 屏幕边的那条候选边）
     var snapGuideX: CGFloat?
     var snapGuideY: CGFloat?
-    /// 放大镜「已复制」提示的失效时刻（按 c 复制颜色后短暂提示）
+    /// 放大镜「已复制」提示的失效时刻（按 C 复制颜色后短暂提示）
     var magnifierCopiedUntil: Date?
 
     /// 回车确认：把选区（视图坐标）和标注交出去
@@ -102,6 +102,8 @@ class SelectionView: NSView {
     var onLongCapture: ((CGRect) -> Void)?
     /// 点工具栏「贴图」：把选区（视图坐标）和标注交出去（控制台合成后钉在屏幕上）
     var onPin: ((CGRect, [Annotation]) -> Void)?
+    /// ⌘C 复制到剪贴板：把选区（视图坐标）和标注交出去（控制器合成后强制复制）
+    var onCopy: ((CGRect, [Annotation]) -> Void)?
     /// 录制选区模式：只选区域（不画标注、不显示标注工具栏/色盘）
     var isRecordingPicker = false
     /// 录制选区模式下：选区变化（拖选/移动/拉伸松手）后回调当前选区（视图坐标）

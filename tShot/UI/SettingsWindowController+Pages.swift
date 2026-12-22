@@ -246,7 +246,7 @@ extension SettingsWindowController {
         ]
     }
 
-    // MARK: - 标注：工具样式
+    // MARK: - 标注：工具样式 + 工具区快捷键
 
     private func annotationSections() -> [SettingsSectionSpec] {
         [
@@ -278,8 +278,48 @@ extension SettingsWindowController {
                 resetButton.frame = NSRect(x: 0, y: 10, width: 150, height: 28)
                 section.addSubview(resetButton)
                 self.styleResetButton = resetButton
-            }
+            },
+            shortcutListSection(title: L10n.t("工具区快捷键 · 工具", "Tool Area Shortcuts · Tools"),
+                                commands: SelectionShortcuts.toolCommands),
+            shortcutListSection(
+                title: L10n.t("工具区快捷键 · 操作", "Tool Area Shortcuts · Actions"),
+                commands: SelectionShortcuts.actionCommands,
+                footer: L10n.t("固定键位（对齐 iShot）；全局热键可在「快捷键」页录制。",
+                               "Fixed keys (aligned with iShot); global hotkeys are recorded on the Shortcuts page.")
+            )
         ]
+    }
+
+    /// 只读快捷键表（键位来自 `SelectionShortcuts` 唯一事实源；改键位只改 Domain，不在这里写死）
+    private func shortcutListSection(title: String,
+                                     commands: [SelectionShortcuts.Command],
+                                     footer: String? = nil) -> SettingsSectionSpec {
+        let rowHeight: CGFloat = 26
+        let topPadding: CGFloat = 10
+        let bottomPadding: CGFloat = 10
+        let footerHeight: CGFloat = footer == nil ? 0 : 22
+        let height = SettingsSectionView.headerHeight + topPadding
+            + CGFloat(commands.count) * rowHeight + bottomPadding + footerHeight
+        return SettingsSectionSpec(title: title, height: height) { section, width in
+            let contentTop = height - SettingsSectionView.headerHeight - topPadding
+            for (index, command) in commands.enumerated() {
+                let y = contentTop - CGFloat(index + 1) * rowHeight + 4
+                let titleLabel = self.makeLabel(SelectionShortcuts.title(for: command))
+                titleLabel.frame = NSRect(x: 0, y: y, width: 220, height: 18)
+                section.addSubview(titleLabel)
+
+                let keyLabel = NSTextField(labelWithString: SelectionShortcuts.displayString(for: command))
+                keyLabel.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+                keyLabel.textColor = .labelColor
+                keyLabel.frame = NSRect(x: 226, y: y, width: 160, height: 18)
+                section.addSubview(keyLabel)
+            }
+            if let footer {
+                let hint = self.makeHint(footer)
+                hint.frame = NSRect(x: 0, y: 8, width: width, height: 16)
+                section.addSubview(hint)
+            }
+        }
     }
 
     // MARK: - OCR：识别精度
@@ -304,9 +344,10 @@ extension SettingsWindowController {
                 self.ocrLevelPopup.action = #selector(self.ocrLevelChanged)
                 section.addSubview(self.ocrLevelPopup)
 
+                let ocrKey = SelectionShortcuts.displayString(for: .ocr)
                 let hint = self.makeHint(L10n.t(
-                    "截图选区后按 t 或点工具栏 OCR 按钮识别；结果浮窗可复制。",
-                    "In a capture selection press t or click the OCR toolbar button; copy from the result panel."
+                    "截图选区后按 \(ocrKey) 或点工具栏 OCR 按钮识别；结果浮窗可复制。",
+                    "In a capture selection press \(ocrKey) or click the OCR toolbar button; copy from the result panel."
                 ))
                 hint.frame = NSRect(x: 0, y: 10, width: width, height: 30)
                 section.addSubview(hint)

@@ -195,7 +195,7 @@ extension SelectionView {
         )
     }
 
-    /// 当前光标位置：优先用追踪到的，没有就现问窗口（`c` 键在第一次鼠标移动之前也能用）
+    /// 当前光标位置：优先用追踪到的，没有就现问窗口（`C` 键在第一次鼠标移动之前也能用）
     func currentCursorPoint() -> CGPoint? {
         if let cursorPoint { return cursorPoint }
         guard let window else { return nil }
@@ -203,7 +203,7 @@ extension SelectionView {
         return bounds.contains(point) ? point : nil
     }
 
-    /// 按 `c`：把光标下那个像素的颜色 hex 复制到剪贴板，并让放大镜闪一下
+    /// 按 `C`：把光标下那个像素的颜色 hex 复制到剪贴板，并让放大镜闪一下
     func copyColorHexUnderCursor() {
         guard let cursor = currentCursorPoint(), let picked = colorSample(atViewPoint: cursor) else {
             NSSound.beep()

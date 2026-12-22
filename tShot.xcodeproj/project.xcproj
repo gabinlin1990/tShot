@@ -68,6 +68,7 @@
     { "kind": "file-reference", "path": "Tests/SelectionCursorTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/SelectionInteractionTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/SelectionOverlayLayoutTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "kind": "file-reference", "path": "Tests/SelectionShortcutsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/SelectionSnapTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/ShelfStoreTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/StatusBarIconTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

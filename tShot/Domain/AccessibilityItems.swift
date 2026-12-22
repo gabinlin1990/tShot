@@ -125,8 +125,13 @@ enum AccessibilityLabels {
     }
 
     static func selectionHelp() -> String {
-        L10n.t("拖拽建立选区，方向键微调，回车确认，ESC 取消，T 识别文字，C 复制光标处颜色",
-               "Drag to select, arrow keys nudge, Return confirms, Esc cancels, T recognizes text, C copies the color under the cursor")
+        // 键位从唯一事实源取，改键位时帮助文案自动跟着变
+        let confirm = SelectionShortcuts.displayString(for: .confirm)
+        let cancel = SelectionShortcuts.displayString(for: .cancel)
+        let ocr = SelectionShortcuts.displayString(for: .ocr)
+        let copyColor = SelectionShortcuts.displayString(for: .copyColor)
+        return L10n.t("拖拽建立选区，方向键微调，\(confirm) 确认，\(cancel) 取消，\(ocr) 识别文字，\(copyColor) 复制光标处颜色",
+                      "Drag to select, arrow keys nudge, \(confirm) confirms, \(cancel) cancels, \(ocr) recognizes text, \(copyColor) copies the color under the cursor")
     }
 
     /// 选区尺寸（像素）

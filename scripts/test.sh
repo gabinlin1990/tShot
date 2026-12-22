@@ -54,6 +54,7 @@ swiftc -O \
   tShot/Domain/SelectionOverlayLayout.swift \
   tShot/Domain/HistoryStack.swift \
   tShot/Domain/HotKeyConfig.swift \
+  tShot/Domain/SelectionShortcuts.swift \
   tShot/Domain/StatusBarVisibility.swift \
   tShot/Domain/StatusBarIcon.swift \
   tShot/Domain/TextBoxRenderer.swift \
@@ -96,6 +97,7 @@ swiftc -O \
   Tests/AnnotationSessionTests.swift \
   Tests/HistoryTests.swift \
   Tests/HotKeyConfigTests.swift \
+  Tests/SelectionShortcutsTests.swift \
   Tests/AnnotationToolsTests.swift \
   Tests/OCRTests.swift \
   Tests/OCRCropTests.swift \

@@ -6,27 +6,23 @@ enum SelectionToolbarTooltip {
         ("红", "Red"), ("黄", "Yellow"), ("绿", "Green"), ("蓝", "Blue"), ("白", "White")
     ]
 
-    /// 工具栏按钮的悬停说明
+    /// 工具栏按钮的悬停说明（带快捷键的按钮统一从 `SelectionShortcuts` 取，避免键位文案两处漂移）
     static func tip(for item: SelectionToolbarItem) -> String {
         switch item {
-        case .tool(.rectangle): return L10n.t("方框", "Rectangle")
-        case .tool(.arrow): return L10n.t("箭头", "Arrow")
-        case .tool(.brush): return L10n.t("画笔", "Brush")
-        case .tool(.text): return L10n.t("文本", "Text")
-        case .tool(.mosaic): return L10n.t("马赛克", "Mosaic")
+        case .tool(let tool): return SelectionShortcuts.tip(for: .tool(tool))
         case .color(let index):
             let name = colorNames.indices.contains(index) ? colorNames[index] : colorNames[0]
             return L10n.t("颜色：\(name.zh)", "Color: \(name.en)")
         case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
         case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
         case .mosaicType: return L10n.t("马赛克类型", "Mosaic type")
-        case .undo: return L10n.t("撤销 (⌘Z)", "Undo (⌘Z)")
-        case .redo: return L10n.t("重做 (⇧⌘Z)", "Redo (⇧⌘Z)")
-        case .pin: return L10n.t("贴图（钉在屏幕上）", "Pin to screen")
-        case .ocr: return L10n.t("识别选区内文字 (t)", "Recognize text in selection (t)")
-        case .longCapture: return L10n.t("长截图（滚动拼接）", "Scrolling capture (scroll & stitch)")
-        case .save: return L10n.t("保存为 PNG…", "Save as PNG…")
-        case .confirm: return L10n.t("确认（回车）", "Confirm (Return)")
+        case .undo: return SelectionShortcuts.tip(for: .undo)
+        case .redo: return SelectionShortcuts.tip(for: .redo)
+        case .pin: return SelectionShortcuts.tip(for: .pin)
+        case .ocr: return SelectionShortcuts.tip(for: .ocr)
+        case .longCapture: return SelectionShortcuts.tip(for: .longCapture)
+        case .save: return SelectionShortcuts.tip(for: .save)
+        case .confirm: return SelectionShortcuts.tip(for: .confirm)
         }
     }
 
