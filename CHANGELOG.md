@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-22
+
+### 一键更新：自动安装并重启（不再手动拖 Finder）
+- 新增 `UpdateInstall`（Domain，纯 FileManager 可单测）：新 App 先拷到目标同目录的隐藏暂存 → 旧 App 挪进备份目录 → 新 App 挪回原位（失败回滚，不会「旧的没了新的也没装上」）；`cleanupStaleBackups` 启动时清理 60 秒前的旧备份
+- `UpdateController`：下载 / 校验 / 解压完直接安装并 `NSWorkspace.openApplication`（`createsNewApplicationInstance`）重启、退出旧进程；抛错或用户取消授权时退回原来的手动流程（Finder 显示新 App + 提示拖动）
+- 沙盒下写不了 App 所在目录：首次更新弹一次 `NSOpenPanel` 选 App 所在文件夹，授权存 security-scoped bookmark（`tShot.update.installFolderBookmark`），之后一键更新不再询问
+- `UpdateTests` +9 项（假 App bundle 实测：正常替换 / 旧版进备份 / 暂存目录不残留 / bundle id 不一致不动旧 App / 旧备份清理）
+
 ## [1.0.2] - 2026-12-22
 
 ### 选区定下来后退出测量态、释放副屏遮罩

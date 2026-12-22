@@ -32,7 +32,12 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 - 更新源：`https://github.com/gabinlin1990/tShot/releases/latest/download/appcast.json`（`UpdateController.appcastURL`）
 - 启动后延迟 5 秒自动检查（24 小时内只查一次、失败静默）；状态栏菜单「检查更新…」强制检查
 - 发现新版：弹窗显示更新说明 →「下载并安装」→ 下载 zip → SHA-256 校验 → `ditto` 解压 → bundle id 校验 →
-  在 Finder 中显示新 App，用户拖进「应用程序」覆盖（**App Sandbox 下不做自替换**）
+  **自动安装**（`UpdateInstall` 把新 App 换到当前 App 位置、旧 App 备份进临时目录）→ 重启新版本
+  - 沙盒下写不了 App 所在目录：**第一次**更新会弹一次 `NSOpenPanel` 请用户选一下 App 所在文件夹（通常是「应用程序」），
+    授权存成 security-scoped bookmark（`tShot.update.installFolderBookmark`），之后更新直接一键装完重启，不再问
+  - 用户取消授权 / 目录不可写 / 替换失败 → 退回手动流程：Finder 里显示新 App，用户拖进「应用程序」覆盖
+  - 旧 App 备份（`tShot-update-backup-*`）下次启动时清理（早于 60 秒的）
+  - 相关代码：`tShot/Domain/UpdateInstall.swift`、单测 `Tests/Domain/UpdateTests.swift`（假 App bundle 实测替换 / 暂存清理 / 备份清理）
 - 任何失败都提供「打开发布页」降级入口；沙盒下需要 `com.apple.security.network.client`（已加在 `tShot.entitlements`，只用于更新检查 / 下载）
 - 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/Domain/UpdateTests.swift`
 

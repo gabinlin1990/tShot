@@ -8,7 +8,9 @@ private let updateLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tS
 /// - 更新源：`releases/latest/download/appcast.json`（version / zipURL / sha256 / notes / minOS）
 /// - 启动后延迟自动检查（24h 一次，失败静默、不阻塞启动）+ 状态栏菜单「检查更新…」强制检查
 /// - 发现新版：弹窗显示更新说明 → 下载 zip → SHA-256 校验 → ditto 解压 → bundle id 校验 →
-///   在 Finder 中显示新 App，用户拖到「应用程序」覆盖（App Sandbox 下不做自替换）
+///   自动安装（替换当前 App，见 `UpdateInstall`）→ 重启新版本。
+///   沙盒下写不了 App 所在目录，所以第一次会弹一次目录授权（NSOpenPanel，存 security-scoped bookmark），之后直接一键更新；
+///   用户不授权 / 失败 → 退回旧的手动安装：Finder 里显示新 App，自己拖到「应用程序」覆盖
 /// - 任何失败 / 无新版 / 手动检查 → 都能降级到「打开发布页」
 final class UpdateController {
     static let shared = UpdateController()
@@ -20,6 +22,8 @@ final class UpdateController {
     /// 24 小时内自动检查过就不再查（手动「检查更新…」不受限）
     let lastCheckedKey = "tShot.update.lastCheckedAt"
     let autoCheckInterval: TimeInterval = 24 * 3600
+    /// 自动安装所需的「App 所在目录」访问授权（沙盒）：用户选过一次目录就存下来，之后更新不用再问
+    let installFolderBookmarkKey = "tShot.update.installFolderBookmark"
     /// 当前版本 / 系统版本（可注入便于调试）
     var currentVersionProvider: () -> String = {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.0"
@@ -51,6 +55,8 @@ final class UpdateController {
     /// 启动后延迟调用：距上次检查超过 24h 才自动查（没新版 / 失败都静默）
     @MainActor
     func autoCheckIfDue() {
+        // 顺手清掉上次更新留下的旧 App 备份（沙盒容器临时目录里）
+        UpdateInstall.cleanupStaleBackups(in: FileManager.default.temporaryDirectory)
         if let last = UserDefaults.standard.object(forKey: lastCheckedKey) as? Date,
            Date().timeIntervalSince(last) < autoCheckInterval {
             return
@@ -224,13 +230,7 @@ final class UpdateController {
                 updateLogger.info("开始下载更新 \(feed.version, privacy: .public)")
                 let newApp = try await downloadAndPrepare(feed: feed)
                 updateLogger.info("更新下载并解压完成: \(newApp.lastPathComponent, privacy: .public)")
-                NSWorkspace.shared.activateFileViewerSelecting([newApp])
-                showAlert(
-                    title: L10n.t("新版本已下载", "New Version Downloaded"),
-                    message: L10n.t("请把 Finder 里的 tShot 拖到「应用程序」文件夹覆盖旧版（系统会询问一次是否替换），然后重新打开 tShot。",
-                                    "Drag the new tShot from Finder into the Applications folder to replace the old version (macOS will ask once), then reopen tShot."),
-                    buttons: [L10n.t("好", "OK")]
-                )
+                installAndRelaunch(newApp: newApp)
             } catch {
                 updateLogger.info("下载更新失败: \(error.localizedDescription, privacy: .public)")
                 showAlert(
@@ -241,6 +241,106 @@ final class UpdateController {
                 )
             }
         }
+    }
+
+    // MARK: - 自动安装 + 重启
+
+    /// 下载校验完 → 直接替换当前 App 并重启新版本。
+    /// 替换的是 `Bundle.main.bundleURL`（App 自己所在位置，通常是 /Applications/tShot.app）。
+    /// 沙盒下写不了 App 所在目录：先看有没有存过的目录授权，没有就弹一次 NSOpenPanel 请用户选一下该目录。
+    @MainActor
+    private func installAndRelaunch(newApp: URL) {
+        let target = Bundle.main.bundleURL.standardizedFileURL
+        let parent = target.deletingLastPathComponent()
+
+        guard hasInstallFolderAccess(to: parent) else {
+            // 用户没授权（取消）或选的不是当前目录 → 退回手动安装
+            fallbackToManualInstall(newApp: newApp,
+                                    reason: L10n.t("需要授权访问 tShot 所在文件夹才能自动安装（选「应用程序」文件夹即可，之后更新就不用再授权了）。",
+                                                   "Access to the folder containing tShot is needed to install automatically (choose the Applications folder; you'll only be asked once)."))
+            return
+        }
+
+        do {
+            let result = try UpdateInstall.install(newApp: newApp, replacing: target,
+                                                   backupDirectory: FileManager.default.temporaryDirectory)
+            updateLogger.info("更新已安装: \(result.appURL.path, privacy: .public)（旧版备份 \(result.backupURL.lastPathComponent, privacy: .public)）")
+            relaunch(at: result.appURL)
+        } catch {
+            updateLogger.error("自动安装更新失败: \(error.localizedDescription, privacy: .public)")
+            fallbackToManualInstall(newApp: newApp,
+                                    reason: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    /// 拿到「App 所在目录」的写权限：存过的 bookmark 还能用就直接用；没有就弹一次 NSOpenPanel（沙盒要求用户选目录）。
+    @MainActor
+    private func hasInstallFolderAccess(to parent: URL) -> Bool {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: installFolderBookmarkKey),
+           let resolved = OutputPreferencesStore.resolveBookmark(data),
+           resolved.url.startAccessingSecurityScopedResource() {
+            return true
+        }
+
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.directoryURL = parent
+        panel.prompt = L10n.t("授权更新", "Allow Update")
+        panel.message = L10n.t("选择 tShot 所在的文件夹，授权它自动安装新版本（只需授权一次）",
+                               "Choose the folder that contains tShot to let it install updates automatically (only asked once).")
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+
+        // 必须就是当前 App 所在目录（选别处换不到原位）
+        let chosen = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let expected = parent.standardizedFileURL.resolvingSymlinksInPath().path
+        guard chosen == expected else {
+            updateLogger.error("授权目录不对：选的是 \(chosen, privacy: .public)，应为 \(expected, privacy: .public)")
+            return false
+        }
+        if let data = try? url.bookmarkData(options: [.withSecurityScope],
+                                            includingResourceValuesForKeys: nil, relativeTo: nil) {
+            defaults.set(data, forKey: installFolderBookmarkKey)
+        }
+        return url.startAccessingSecurityScopedResource()
+    }
+
+    /// 启动新版本，成功后退出当前进程
+    @MainActor
+    private func relaunch(at appURL: URL) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, error in
+            DispatchQueue.main.async {
+                if error == nil {
+                    NSApp.terminate(nil)
+                    return
+                }
+                updateLogger.error("重启新版本失败: \(error?.localizedDescription ?? "?", privacy: .public)")
+                let alert = NSAlert()
+                alert.messageText = L10n.t("新版本已安装", "Update Installed")
+                alert.informativeText = L10n.t("请手动打开 tShot 完成更新。",
+                                               "Please open tShot manually to finish updating.")
+                alert.addButton(withTitle: L10n.t("好", "OK"))
+                alert.runModal()
+            }
+        }
+    }
+
+    /// 自动安装走不通时的退路：Finder 里显示新 App，让用户自己拖（旧的手动流程）
+    @MainActor
+    private func fallbackToManualInstall(newApp: URL, reason: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([newApp])
+        showAlert(
+            title: L10n.t("新版本已下载", "New Version Downloaded"),
+            message: reason + "\n\n" + L10n.t("请把 Finder 里的 tShot 拖到「应用程序」文件夹覆盖旧版（系统会询问一次是否替换），然后重新打开 tShot。",
+                                              "Drag the new tShot from Finder into the Applications folder to replace the old version (macOS will ask once), then reopen tShot."),
+            buttons: [L10n.t("好", "OK")]
+        )
     }
 
     @MainActor

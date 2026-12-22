@@ -35,6 +35,30 @@ func runUpdateTests() -> Int {
     upChecks = 0
 
     // ============================================================
+    // MARK: - 0) 测试用假 App bundle 工具（UpdateInstall 用）
+    // ============================================================
+
+    func upMarker(in app: URL) -> String {
+        (try? String(contentsOf: app.appendingPathComponent("Contents/MacOS/marker.txt"), encoding: .utf8)) ?? ""
+    }
+    func upMakeTestBundle(at app: URL, bundleID: String, marker: String) {
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        let macOS = contents.appendingPathComponent("MacOS", isDirectory: true)
+        try? FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>\(bundleID)</string>
+        <key>CFBundleName</key><string>tShot</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        </dict></plist>
+        """
+        try? plist.write(to: contents.appendingPathComponent("Info.plist"), atomically: true, encoding: .utf8)
+        try? marker.write(to: macOS.appendingPathComponent("marker.txt"), atomically: true, encoding: .utf8)
+    }
+
+    // ============================================================
     // MARK: - 1) SemVer 解析
     // ============================================================
 
@@ -146,6 +170,61 @@ func runUpdateTests() -> Int {
     upExpect(UpdateError.checksumMismatch.errorDescription?.isEmpty == false, "校验失败有描述")
     upExpect(UpdateError.unzipFailed.errorDescription?.isEmpty == false, "解压失败有描述")
     upExpect(UpdateError.bundleMismatch.errorDescription?.isEmpty == false, "bundle 不匹配有描述")
+
+    // ============================================================
+    // MARK: - 6) 自动安装（UpdateInstall）：换掉旧 App、失败不动旧 App、清理旧备份
+    // ============================================================
+
+    let fm = FileManager.default
+    let installRoot = fm.temporaryDirectory.appendingPathComponent("tShot-install-test-\(UUID().uuidString)",
+                                                                   isDirectory: true)
+    let appsDir = installRoot.appendingPathComponent("apps", isDirectory: true)
+    let backupDir = installRoot.appendingPathComponent("backup", isDirectory: true)
+    try? fm.createDirectory(at: appsDir, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+
+    let oldApp = appsDir.appendingPathComponent("tShot.app", isDirectory: true)
+    upMakeTestBundle(at: oldApp, bundleID: "io.test.tshot", marker: "old")
+    let newApp = installRoot.appendingPathComponent("new/tShot.app", isDirectory: true)
+    upMakeTestBundle(at: newApp, bundleID: "io.test.tshot", marker: "new")
+
+    // 正常安装：旧 App 被换成新的，旧 App 进备份目录，暂存目录不残留
+    do {
+        let result = try UpdateInstall.install(newApp: newApp, replacing: oldApp, backupDirectory: backupDir)
+        upExpectEqual(result.appURL.standardizedFileURL.path, oldApp.standardizedFileURL.path, "装回原位")
+        upExpectEqual(upMarker(in: oldApp), "new", "原位已是新版本")
+        upExpectEqual(upMarker(in: result.backupURL.appendingPathComponent("tShot.app")), "old", "旧版本进了备份")
+        let leftovers = (try? fm.contentsOfDirectory(atPath: appsDir.path)) ?? []
+        upExpect(leftovers == ["tShot.app"], "目标目录只剩 tShot.app（暂存目录已清）实际 \(leftovers)")
+    } catch {
+        upExpect(false, "正常安装不应抛错：\(error)")
+    }
+
+    // bundle id 不一致 → 不装，旧 App 原样保留
+    let wrongApp = installRoot.appendingPathComponent("wrong/tShot.app", isDirectory: true)
+    upMakeTestBundle(at: wrongApp, bundleID: "io.test.other", marker: "wrong")
+    do {
+        _ = try UpdateInstall.install(newApp: wrongApp, replacing: oldApp, backupDirectory: backupDir)
+        upExpect(false, "bundle id 不一致应抛 bundleIDMismatch")
+    } catch let error as UpdateInstallError {
+        upExpectEqual(error, .bundleIDMismatch, "抛 bundleIDMismatch")
+        upExpectEqual(upMarker(in: oldApp), "new", "旧 App 未被改动")
+    } catch {
+        upExpect(false, "抛了别的错：\(error)")
+    }
+
+    // 清理旧备份：够旧的删、刚建的留
+    let staleBackup = backupDir.appendingPathComponent(UpdateInstall.backupPrefix + "stale", isDirectory: true)
+    let freshBackup = backupDir.appendingPathComponent(UpdateInstall.backupPrefix + "fresh", isDirectory: true)
+    try? fm.createDirectory(at: staleBackup, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: freshBackup, withIntermediateDirectories: true)
+    try? fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: staleBackup.path)
+    UpdateInstall.cleanupStaleBackups(in: backupDir, olderThan: 60)
+    upExpect(!fm.fileExists(atPath: staleBackup.path), "超过 60 秒的旧备份被清掉")
+    upExpect(fm.fileExists(atPath: freshBackup.path), "刚建的备份先留着")
+    upExpect(UpdateInstallError.bundleIDMismatch.errorDescription?.isEmpty == false, "安装失败有描述")
+
+    try? fm.removeItem(at: installRoot)
 
     // ============================================================
     // MARK: - 结果

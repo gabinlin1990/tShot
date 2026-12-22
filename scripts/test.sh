@@ -90,6 +90,7 @@ swiftc -O \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/SemVer.swift \
   tShot/Domain/UpdateFeed.swift \
+  tShot/Domain/UpdateInstall.swift \
   tShot/Domain/OutputFormat.swift \
   tShot/Domain/RecordingOutputPreferencesStore.swift \
   tShot/Domain/RecordingOutput.swift \
