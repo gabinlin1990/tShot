@@ -18,9 +18,11 @@ extension SelectionView {
         return SelectionSnap.Candidates.make(fromRects: rects)
     }
 
-    /// 光标下的候选窗口 → 高亮框（只在没在拖动时高亮，避免和吸附参考线打架）
+    /// 光标下的候选窗口 → 高亮框。
+    /// 只在「没在拖动、且还没定下选区」时高亮：单击窗口 / 拖框一旦定下选区，
+    /// 就退出选窗口的吸附预览（否则蓝框会和选区边框叠在一起，看起来还停在吸附态）。
     func updateHighlightedWindow(at point: CGPoint?) {
-        guard case .none = mode, let point else {
+        guard case .none = mode, selection.isNull, let point else {
             if highlightedWindow != nil { highlightedWindow = nil }
             return
         }
