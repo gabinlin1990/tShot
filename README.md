@@ -22,7 +22,7 @@
 
 ## 环境要求
 
-- macOS 14+
+- macOS 14+（Intel 与 Apple Silicon 均支持；Release 默认编通用二进制 arm64 + x86_64）
 - Xcode（当前开发环境：macOS 27.3 / Xcode 27.3 / Swift 6.4）；仅跑测试也可用 Command Line Tools + `bash scripts/test.sh`
 - 首次使用需在 系统设置 → 隐私与安全性 → **屏幕录制** 中授权（见 [docs/USAGE.md#首次运行屏幕录制权限](docs/USAGE.md#首次运行屏幕录制权限)）
 
