@@ -1,0 +1,58 @@
+# 测试
+
+> 返回 [README](../README.md) · 其他文档：[功能详情](FEATURES.md) · [开发指南](DEVELOPMENT.md)
+
+```bash
+bash scripts/test.sh          # CLI：typecheck 全部源码 + 编译纯逻辑与 Tests/*.swift 跑断言
+```
+
+或直接用 Xcode 跑同一套断言（`tShotTests` 是独立的逻辑测试 bundle，不启动 App，与 `scripts/test.sh` 同构）：
+
+```bash
+xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
+```
+
+也可以在 Xcode 打开工程按 ⌘U。测试入口有两处、共享同一份断言代码：
+- `scripts/test.sh` → `Tests/main.swift`（命令行）
+- `tShotTests/tShotHarnessTests.swift`（XCTest，每个测试组一个 `func`，内部断言 `runXxxTests() == 0`）
+
+新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/main.swift`、`tShotTests/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
+
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 2047 项断言（36 个测试组）。
+- 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
+- **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，29 项）：截图默认 ⌥⌘A、录屏默认 ⌥⌘R（两个槽位独立及默认值）、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
+- **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
+- **`AnnotationSession` 状态机**（`Tests/AnnotationSessionTests.swift`，51 项）：属性区显隐规则与粘性展开（点工具后常驻、resetAll 才清）、点工具同键取消/换键清选中并收色盘、画完自动选中且工具保持选中（不退出）、按稳定 id 选中/取消选中（重复点幂等）、色盘开关与「＋」只收起不重开、`resetAll`。
+- **数据模型**（`Tests/DocumentModelTests.swift`，62 项）：Annotation 稳定 id（拷贝不变、改属性不变、新建不同）与 `==` 忽略 id、AnnotationDocument 按 id 查找同名标注与删除后下标变化、HistoryStack 撤销/重做后 `contains(id:)`、ToolStyleStore 默认值/各工具互不共用/滑块范围夹取/adopt/styleKind 优先级。；默认字体按系统语言挑（zh-Hans→PingFang SC、zh-Hant→PingFang TC、ja/ko/其它）。
+- **统一渲染**（`Tests/AnnotationPainterTests.swift`，8 项）：预览与导出逐像素一致（方框/箭头/画笔/文本/马赛克）、2x 导出 CTM 位置与线宽、马赛克按块取样。
+- **工具栏布局**（`Tests/ToolbarLayoutTests.swift`，63 项）：尺寸/两行布局、选区贴底翻到上方、贴右夹回视图、各工具专属按钮（颜色/字体/类型/滑块）、点击命中、滑块加宽命中区、色盘布局。
+- **截图输出**（`Tests/OutputTests.swift`，8 项）：默认文件名（固定时区）、PNG 魔数、原子写文件、写入失败抛 writeFailed、剪贴板 PNG+TIFF。
+- **`AnnotationTools`**（`Tests/AnnotationToolsTests.swift`，31 项）：画笔逐段命中（横/竖/单点/空点集/超距）、画笔整体平移与越界夹取、文本 iShot 式逐行（按 \n 拆行/空行、不自动换行、越长越宽、多行宽=最长行、两行更高）、`boundingRect` 左上锚点固定向右下扩（空文本占位框）、新形态 `Annotation` Equatable（文本字体不同、画笔点不同、马赛克大小不同）。
+- **截图暂存**（`Tests/ShelfStoreTests.swift`，42 项）：上限夹取（0→1、31→30）/ 默认 10 / 存取与默认值；空目录 / 缺索引 / 索引损坏回退空；存入写 PNG、元数据（像素/点/时间）、按条目与按 id 读回、pointSize 为 0 兜底像素/2、最新在前；超上限淘汰最旧并删文件（上限 2 / 上限 1）；删除单条与清空同时删文件；默认目录以 `/tShot/shelf` 结尾。
+- **录屏音频**（`Tests/RecordingAudioTests.swift`，281 项）：限幅（正负/边界/NaN/无穷）、线性重采样（同采样率原样、空数组、24k→48k 插值、48k→24k 降采样、44.1k 441 帧 → 480 帧常量保持）；`RecordingAudioChunk` 单声道复制双声道、`mix` 等长/不等长补零/正负硬限幅/空块；LPCM 解析（规范 Float32 立体声往返、单声道复制、Int16 立体声/单声道、Float64、非交错 planar、4 声道取前两声道、44.1k 重采样、AAC 非 LPCM 返回 nil、非法 PTS 返回 nil）、封装（空块/非法 PTS 拒绝）；`RecordingAudioMixer`（systemOnly 直通不改样本且忽略麦克风、microphoneOnly 单声道转立体声且忽略系统声、mixed 同 PTS 相加/到达顺序无关/不同 timescale 对齐、双路限幅、长度不等分块补齐、PTS 错位只输出重叠并缓存余下、乱序旧块丢弃、重叠块去重、小间隔补零、大间隔重开、兜底单路输出后与迟到一路混音、完全错开丢落后段、缓存上限丢弃最旧、reset、非法输入丢弃后仍可混音）；`RecordingOptionsStore`（默认关、缺失键/旧数据沿用默认、保存后字面键 `tShot.recording.capturesMicrophone` 读写、全字段往返、关闭回读、独立 suite 隔离与清理）；麦克风权限决策（选项关全部 skip、已授权 capture、未询问 requestAccess、拒绝/受限 skipWithAlert、生效值）、麦克风错误文案；`ScreenRecorder` 麦克风接线（mock 流/麦克风/写入器：全关不创建麦克风、只开麦克风启动+直写+停、双路混音成 1 块并校验样本和与 PTS、麦克风启动失败降级继续录、失败但有系统声音照常直通、未接线降级、流/写入器启动失败回滚并停麦克风、cancel 清理、双路只有系统声音等待不写、非法麦克风样本忽略）。
+- **录屏能力层**（`Tests/RecordingTests.swift`，98 项）：系统声音（默认关 / 开启时写入器收到 includesAudio / 音频帧经队列写入并计入结果 / 关闭时 includesAudio=false）、清晰度上限（原画不缩 / 高清 ≤1080 / 标清 ≤720 / 不放大 / 宽度取偶 / 默认值）、计时显示 mm:ss（0/小数/超 99 分/负数）、帧率归一化（0/负/120→60）、选区合法性、sourceRect 相对副屏 + 翻 Y、像素尺寸 ×scale 取偶（奇数/最小值 2×2）、帧间隔与时长（0 帧/时间戳倒退）、默认文件名与输出路径（固定时区确定性）、错误中文文案；`ScreenRecorder` 注入 mock 流 + mock 写入器验证生命周期：正常 start→来帧→stop（帧经队列写入、先停流再 finish）、重复 start/stop 与未录制 stop 报错、无效 region 不碰依赖、写入器/流启动失败回滚状态与清半成品、cancel 清理、options 帧率归一化传递、finish 错误上抛。
+- **选区体验**（`SelectionSnapTests` 45 / `ColorMagnifierTests` 41 / `SelectionCursorTests` 27 / `SelectionOverlayLayoutTests` 11）：吸附候选边/阈值/点与矩形吸附/拉伸移动夹取；放大镜坐标翻 Y、hex 换算、11×11 取样贴边、面板与信息行布局、靠边翻转；光标形状判定与手柄方向映射；角标避让工具栏。
+- **跨屏合成**（`CrossScreenComposeTests` 102 / `CrossScreenStitchTests` 32）：单屏不变、两屏水平/垂直拼接、三屏与偏移屏、负坐标副屏、1x/2x 混合、部分相交/完全在副屏、无缝取整、标注变换映射；真实像素级拼接验证（Y 方向、接缝、透明缺口）。
+- **贴图透明度 / 摘要**（`PinOpacityTests` 40）：步进夹取（20–100%）、档位标题、UserDefaults 记忆；多贴图摘要与关闭/穿透状态。
+- **长截图抓帧**（`LongCaptureCaptureTests` 49）：自适应间隔、固定条带检测（吸顶/底栏/侧栏、没在滚/尺寸变化）、固定条带下配准不重影；**预览布局** 64 项（含贴图按钮）。
+- **录屏时间轴 / 暂停**（`RecordingTimelineTests` 58）：暂停跨度扣减、恢复帧 PTS 平移、mock 生命周期（暂停丢帧丢音频、cancel）；**录屏音频** `RecordingAudioTests` 280 项（混音、麦克风策略、PCM 编解码）。
+- **输出偏好 / 通知 / 快捷键冲突 / 配置健壮性 / 引导诊断**（`OutputPreferencesTests` 60 / `ThumbnailNotificationTests` 56 / `HotKeyConflictTests` 33 / `ConfigRobustnessTests` 76 / `LaunchGuideDiagnosticsTests` 62）：确认动作与自动保存重名后缀、通知布局与面板样式、冲突检测与提示文案、三处版本化快照损坏/未知版本/越界回退、自启 store、首次引导标记、诊断文本。
+- **OCR 能力层**（`Tests/OCRTests.swift`，58 项）：归一化框 → 选区视图坐标（左下同原点只缩放平移）、归一化框 → 像素矩形（翻 Y）、阅读顺序（两行两列 / 同行左右 / 换行上下 / 空与单行）、结果拼文本、默认选项、`OCRService` 注入 mock 引擎（成功 / 引擎不可用 / 识别失败透传）、错误描述、进度提示浮窗位置（贴选区上方居中 / 上方放不下翻下方 / 左右夹在屏幕内 / 占满屏尺寸不变）、精度选项存储（默认精确 / 保存快速读回 / 未知值回退精确 / 字符串键互转 / 中文名）。
+- **样式持久化**（`Tests/StylePersistenceTests.swift`，180 项）：默认载入=默认值、改颜色/线宽/字体/lastTool 保存后重载一致且其它工具不受影响、快照 JSON 与稳定字符串键、损坏/缺字段/类型错/未知版本回退默认、clearPersistence、缺失工具补默认与越界夹取。
+- **交互 reducer**（`Tests/SelectionInteractionTests.swift`，64 项）：按下判定优先级（选中标注手柄 > 标注边缘命中（iShot 式：方框/文本/马赛克=边框带，箭头/画笔=线身）> 无工具时点框内主体 > 激活工具 + 选区内（空白或框内）叠加画新的 > 有标注锁定选区 > 选区手柄/内部 > 重新框选）、边框带/线身/主体命中与手柄命中、工具激活时描边选中切换箭头、框内叠加（马赛克上写文本等）、越界选中下标忽略、双击文本标注的命中（只认文本、重叠取上层、框边容差）、悬停光标语义（可抓位置 → 抓手，框内工具激活时 → 箭头）。
+- **OCR 选区裁剪**（`Tests/OCRCropTests.swift`，28 项）：1x / 2x / 非零原点选区 → 图像像素矩形、Y 翻转（视图底边 = 图像最下面几行）、越界夹取、完全在图外 / 宽高不足 1 像素 / 零尺寸 / 空选区 / 视图或图像尺寸为 0 → nil、小数像素取整（1.5x）、`crop` 尺寸与位置（右下角涂绿验证没把 Y 搞反）。
+- **长图拼接**（`Tests/StitchTests.swift`，46 项）：合成内容 + 确定性噪声 → 帧间配准算真实位移（发给滚动多少无关）、向下单步/多步累加、向上从顶部拼、水平向右/向左拼、画面没动（unchanged）、滚过头 lowConfidence、帧太小 insufficientOverlap、不相关画面 lowConfidence、尺寸不一致 sizeMismatch、噪声容忍、最大长度上限 limitReached、`PixelBuffer` ⇄ `CGImage` 往返与顶行方向。1440x900 帧拼一次 ≈ 32ms，2880x1800 ≈ 92ms。
+- **长截图会话**（`Tests/LongCaptureSessionTests.swift`，35 项）：首帧建画布、同帧忽略、自动识别并锁定方向（向下/向上/向右）、锁定后继续拼、拼不上的失败计数与成功后清零、锁定方向后失败、非法帧 sizeMismatch、最大长度 limitReached。
+- **长截图预览布局**（`Tests/LongCapturePreviewLayoutTests.swift`，57 项）：面板优先放选区左侧、左边放不下放右侧、两侧都不行夹回屏幕、垂直夹紧、第二块屏坐标、预览图等比缩放/贴顶/贴底/非法输入、面板内部区域不重叠与按钮顺序（完成→保存→取消）。
+- **工具栏布局** 新增长截图按钮断言（在撤销左边、点击命中 → `.longCapture`）。
+- **状态栏图标开关**（`Tests/StatusBarVisibilityTests.swift`，7 项）：默认隐藏、打开/关闭读回一致、值变化才发通知、UserDefaults 键名固定。
+- **状态栏 logo 图标**（`Tests/StatusBarIconTests.swift`，8 项）：尺寸 18×18、template（随菜单栏深浅色灰色着色）、2x 位图验证中央圆点/取景角有像素且中间留白、`makeImage(size:)` 自定义尺寸仍为 template。
+- **本地化 & 悬停说明**（`Tests/L10nTooltipTests.swift`，46 项）：语言解析（跟随系统 zh*/en、显式中文/英文覆盖）、取文案、工具栏各按钮与滑块悬停说明（中/英、色点越界回退、滑块带当前值）、语言选项名。
+- 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
+
+改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。
+
+## 开发时建议
+
+- 提交 / push 前可以启用仓库自带的钩子：`bash scripts/install-git-hooks.sh`（启用后 `git push` 前自动跑 `scripts/test.sh`）
+- 纯逻辑改动请先补单测；AppKit 界面部分至少保证 `swiftc -typecheck` 通过

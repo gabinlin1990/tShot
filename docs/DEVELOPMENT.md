@@ -1,0 +1,42 @@
+# 开发指南
+
+> 返回 [README](../README.md) · 其他文档：[架构设计](ARCHITECTURE.md) · [测试](TESTING.md)
+
+## 环境与构建
+
+- macOS 14+，Xcode 27（开发环境：macOS 27.3 / Xcode 27.3 / Swift 6.4）
+- 打开 `tShot.xcodeproj` 按 ⌘R 运行；命令行跑断言 `bash scripts/test.sh` 或
+  `xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test`
+- 工程使用 Xcode 新格式 `project.xcproj`（JSON）+ 同步文件夹引用：`tShot/` 下新增 `.swift` 文件**无需改工程**；但被单测用到的 `tShot/Capabilities/` 纯逻辑文件需要同时加入：
+  1. `scripts/test.sh` 编译列表
+  2. `tShot.xcodeproj/project.xcproj` 里 `tShotTests` target 的 `file-reference` 列表（`kind: "file-reference"`，membership 形如 `"tShotTests/compile-sources"`）
+  （`tShot/Domain/` 整个文件夹已并入测试 target，新增文件自动生效）
+
+## 代码组织约定
+
+- **纯逻辑放 `tShot/Domain/`**：不依赖窗口/全局状态，能写单测的都放这里；AppKit 视图放 `tShot/UI/`，流程编排放 `tShot/Flows/`，能力层放 `tShot/Capabilities/<能力>/`（对外只暴露窄协议 + 纯数据模型，界面侧不直接 import 引擎框架）
+- **文案**：界面文案一律 `L10n.t("中文", "English")`（见 `tShot/Domain/L10n.swift`）；日志可用中文或英文
+- **持久化**：UserDefaults 用带 `version` 的 Codable 快照（参考 `OutputPreferencesStore` / `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
+- **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
+- **不要引入第三方依赖**（保持零依赖、完全离线）
+
+## 加一个测试组
+
+1. 新建 `Tests/XxxTests.swift`，提供 `func runXxxTests() -> Int`（返回失败断言数，全过时打印 `✅ … 项断言全部通过`）
+2. 在 `Tests/main.swift` 的 `failedCount` 表达式里加上 `runXxxTests()`
+3. 在 `tShotTests/tShotHarnessTests.swift` 加一个对应 `func testXxx()`（`XCTAssertEqual(runXxxTests(), 0)`）
+4. 若测试用到的纯逻辑文件不在 `tShot/Domain/`，把它加进 `scripts/test.sh` 和 `project.xcproj` 的 `tShotTests` 文件表
+
+## 提交与本地护栏
+
+- 启用仓库自带钩子：`bash scripts/install-git-hooks.sh`（`git push` 前自动执行 `scripts/test.sh`）
+- 引号风格、命名尽量跟随现有文件；改动较大时同步更新对应 `docs/*.md`
+
+## 状态 / 发布待办（App Store 上架前）
+
+- [ ] `MACOSX_DEPLOYMENT_TARGET` 从 27.3 改为 14.0
+- [ ] 开启 App Sandbox + entitlements（`user-selected.read-write`、`bookmarks.app-scope`；自动保存目录改 security-scoped bookmark）
+- [ ] 添加 `PrivacyInfo.xcprivacy`（UserDefaults 声明 CA92.1；无追踪 / 不收集数据）
+- [ ] 正式 Bundle ID、`DEVELOPMENT_TEAM`、Hardened Runtime、`LSApplicationCategoryType`、版权文案
+- [ ] `InfoPlist.strings` 中英本地化、App Store 截图 / 预览 / 隐私政策链接 / Review Notes
+- [ ] VoiceOver 无障碍标签（自绘工具栏与面板）

@@ -1,0 +1,71 @@
+# 架构与设计
+
+> 返回 [README](../README.md) · 其他文档：[功能详情](FEATURES.md) · [使用指南](USAGE.md) · [测试](TESTING.md)
+
+## 目录结构（按职责分层）
+
+源码按「可单测逻辑 / 界面 / 流程编排 / 能力层」分层，纯逻辑全部在 `tShot/Domain/`（与 `scripts/test.sh` 编译进测试二进制的文件一一对应）：
+
+```
+tShot/
+├── App/                # 应用入口与 App 级基础设施
+│   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture）
+│   ├── HotKeyCenter.swift、ScreenPermission.swift
+│   └── LaunchAtLoginService.swift、FirstLaunchGuideWindowController.swift
+├── Domain/             # 纯逻辑层（40 个文件，全部有/可写单测）
+│   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
+│   ├── 跨屏合成：CrossScreenCompose
+│   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
+│   ├── 截图/输出：CaptureGeometry、ScreenCapturer、ScreenshotOutput、ShelfStore、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
+│   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle
+├── UI/                 # AppKit 视图与窗口控制器
+│   ├── SelectionView（+Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling）、MaskWindow、SelectionCursor+AppKit
+│   ├── SettingsWindowController、SettingsSectionView、HotKeyRecorderView
+│   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
+│   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
+│   └── ThumbnailNotificationController
+├── Flows/              # 流程编排（把能力层 + 界面串起来）
+│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知）
+│   ├── RecordingFlowController.swift（+Preview / +Alerts）
+│   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接）
+├── Capabilities/       # 能力层（可替换、不依赖界面）
+│   ├── OCR/            # Vision 识别 + 裁剪 + 选项存储 + 进度 HUD + 结果浮窗
+│   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
+│   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏
+├── Assets.xcassets / Base.lproj
+tShotTests/             # XCTest 入口（tShotHarnessTests.swift，36 个 func 对应 36 组断言）
+Tests/                  # 断言代码（36 个 *Tests.swift）+ main.swift（CLI 入口）
+scripts/                # test.sh（typecheck + 断言）、install-git-hooks.sh
+docs/                   # 文档（本目录）
+```
+
+> 拆分说明：`SettingsWindowController` 拆出 `HotKeyRecorderView` / `SettingsSectionView`；`AppDelegate` 按职责拆成 `+Menu` / `+Pins` / `+Settings` / `+Capture`；`SelectionView+Interaction` 拆出 `+AnnotationEditing` / `+Keyboard`；`RecordingFlowController` 拆出 `+Preview` / `+Alerts`；`RecordingAudioMixer` 拆出 `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` 三个文件。
+
+## 能力层一览
+
+- **OCR**（`Capabilities/OCR/`）：`OCRModels` / `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService` / `OCRCrop` / `OCROptionsStore` / `OCRProgressHUD` / `OCRResultPanelController` / `OCRSelectionService`
+- **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture` / `MicrophonePolicy` / `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`
+- **LongCapture**（`Capabilities/LongCapture/`）：`LongCaptureModels` / `PixelBuffer` / `ScrollStitch` / `LongImageStitcher` / `LongCaptureSession` / `FixedBand` / `CapturePacing`
+
+## 截图流程
+
+```
+⌥⌘A / 菜单「截图」
+  → 权限检查（无权限则引导去系统设置）
+  → ScreenCapturer.captureFullScreen：逐屏抓一张冻结截图（此时还没弹遮罩）
+  → 激活 App，presentMask：每块屏建一个 MaskWindow，contentView = SelectionView(截图)
+  → 用户拖选 / 移动 / 拉伸 → 回车
+  → 视图坐标 → 窗口坐标 → 全局屏幕坐标（convert → convertToScreen）
+  → ScreenCapturer.crop：CaptureGeometry.pixelRect 把屏幕坐标换算成像素矩形，从冻结图裁出
+  → AnnotationRenderer.render：把标注（方框 / 箭头，AnnotationGeometry 换算到裁剪图像素）画进裁剪图
+  → 写剪贴板（NSPasteboard：PNG + TIFF）
+```
+
+## 设计要点（踩过的坑）
+
+- **为什么「先截图、后遮罩」**：遮罩窗口是不透明的，里面画的是一张冻结截图。底下没有任何真实窗口，鼠标点哪儿都只会落到自己的 SelectionView 上，物理上不可能点到下层 App；同时也避免了「隐藏遮罩→等 90ms→再抓屏」这种把遮罩拍进去/时机不稳的问题。
+- **遮罩为什么能盖住菜单栏和 Dock**：`NSWindow.level = .screenSaver`（1000），高于菜单栏(24)、Dock(20)；`collectionBehavior` 加上 `.canJoinAllSpaces / .fullScreenAuxiliary`。
+- **无边框窗口怎么收键盘**：`canBecomeKey` 重写为 `true`；视图 `acceptsFirstResponder` + `acceptsFirstMouse`；`makeFirstResponder(view)`。否则 ESC/回车收不到，第一下点击也会被吞。
+- **为什么还要 `NSApp.activate(ignoringOtherApps: true)`**：macOS 14+ 新的 `NSApp.activate()` 在热键唤起这种后台时机**不生效**（实测 `isActive` 仍为 false），键盘事件还会发给原来的 App；旧 API 实测有效。只在前台才激活，避免对系统玻璃窗口（`_NSGlassEffectWindow`）调 makeKeyWindow 刷警告。
+- **两套坐标系**：选区是 Cocoa 屏幕坐标（主屏左下为原点、单位点）；`CGImage.cropping` 是左上原点、像素。`CaptureGeometry` 负责翻转 Y 并乘「图像像素 ÷ 屏幕点」的比例。
+- **偶奇填充**：`NSBezierPath` 偶奇规则（大矩形 + 选区小矩形）＝选区外压暗、选区保持原亮度，不需要透明洞。
