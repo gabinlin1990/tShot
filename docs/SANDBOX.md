@@ -1,0 +1,60 @@
+# App Sandbox 适配与手动验证清单
+
+> 返回 [README](../README.md) · 其他文档：[开发指南](DEVELOPMENT.md) · [功能详情](FEATURES.md)
+
+## 已经做了什么
+
+- 工程开启 App Sandbox：`ENABLE_APP_SANDBOX = YES` + `CODE_SIGN_ENTITLEMENTS = tShot.entitlements`
+- `tShot.entitlements` 声明：
+  - `com.apple.security.app-sandbox`
+  - `com.apple.security.files.user-selected.read-write`（保存面板 / 选目录）
+  - `com.apple.security.files.bookmarks.app-scope`（记住用户选的自动保存目录）
+  - `com.apple.security.device.audio-input`（录屏麦克风）
+- **自动保存目录改用 security-scoped bookmark**：
+  - 选目录时同时存路径 + bookmark（`OutputPreferencesStore.makeDirectoryBookmark`）
+  - 自动保存前 `startAccessingSecurityScopedResource` → 写完 `stopAccessing…`；bookmark 过期自动重造
+  - 沙盒下默认目录改为容器内 `Documents`（沙盒不能直接写桌面）；非沙盒仍为桌面
+  - 读取顺序：bookmark → 路径 → 默认目录
+- 截图暂存（`Application Support/tShot/shelf`）、录屏临时文件随沙盒自动落在容器内，无需改代码
+- 屏幕录制权限继续走系统 TCC（`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`），不依赖额外 entitlement
+
+## 开启沙盒后的一次性变化（自用用户）
+
+- UserDefaults 换域（容器内）：热键 / 工具样式 / OCR 精度 / 暂存上限 / 输出偏好 / 首次引导标记回默认，**首次引导会再弹一次**
+- 截图暂存目录迁入容器：之前暂存的图看不见（旧文件留在原处可手动删）
+- 屏幕录制权限需重新授权一次
+- 只发生一次；之后升级（含 App Store 更新）保留容器内配置与暂存
+
+## 手动验证清单（真机点一遍）
+
+> 用 Xcode 跑（会按 entitlements 签名）；或者在命令行：
+> `xcodebuild -project tShot.xcodeproj -scheme tShot -configuration Debug -destination 'platform=macOS' -derivedDataPath /tmp/tshot-dd build`
+
+- [ ] **首次启动 / 权限**：首次引导弹出；「去系统设置」能打开 屏幕录制 设置页；授权后截图正常
+- [ ] **截图全链路**：⌥⌘A → 选区内拖动/吸附/放大镜 → 标注 → ✓ 复制到剪贴板 → 粘贴到备忘录正常；暂存新增一张
+- [ ] **保存面板**（⤓）：能保存到桌面/下载/自选目录；保存后暂存与缩略通知正常
+- [ ] **自动保存到自选目录**：
+  - 设置 → 输出 → 选一个**容器外**目录（如 `~/Pictures/tShotAuto`）→ 开自动保存
+  - 截一张图确认写入成功
+  - **退出 App 重开**再截一张（验证 security-scoped bookmark 跨重启有效）
+  - 取消自动保存 / 「恢复默认目录」后落到容器 `Documents`
+- [ ] **录屏（系统声音）**：选区录屏 → 开「声音」→ 录几秒 → 预览/保存 mp4 有声
+- [ ] **录屏（麦克风）**：开「麦克风」→ 首次会弹麦克风权限 → 录几秒有旁白；拒绝权限时降级为不带麦克风继续录
+- [ ] **录屏暂停/继续**：状态栏菜单暂停 → 计时冻结 → 继续 → 成片时长扣掉暂停
+- [ ] **全局热键**：截图 ⌥⌘A / 录屏 ⌥⌘R / 贴图 ⌥⌘P 在别的 App 前台时都生效
+- [ ] **贴图**：工具栏 pin 原位贴出；⌥⌘P 贴暂存最新一张；二次截图能把贴图一起框进去
+- [ ] **OCR**（`t`）：进度浮窗 → 结果窗 → 复制正常
+- [ ] **开机自启**：设置 → 启动 → 打开开关 → 注销/重启后自动运行（或系统设置 → 通用 → 登录项里能看到）
+- [ ] **点击光圈**（录屏点击高亮）：录屏时点击鼠标，录屏区出现扩散光圈且不入画
+  - ⚠️ 沙盒下全局鼠标监听可能被系统限制（要求「输入监控」授权或静默失败）；如果完全不出光圈，记录现象 → 考虑降级/关闭该功能
+- [ ] **长截图**：滚动监测 + 拼接 + 预览面板「贴图」出口正常
+- [ ] **暂存目录**：`~/Library/Containers/<bundle-id>/Data/Library/Application Support/tShot/shelf` 有 PNG + index.json
+- [ ] **诊断信息**：状态栏菜单「拷贝诊断信息」能拷贝；文本里屏幕录制权限显示正确
+- [ ] **从旧版（非沙盒）升级**：首次会提示引导/重置默认；旧 `~/Library/Application Support/tShot/shelf` 文件不影响新容器
+
+## 上架前仍待办
+
+- 正式 Bundle ID（改 ID 会再重置一次 UserDefaults 域，需要迁移策略）、`DEVELOPMENT_TEAM` 与发布证书
+- Hardened Runtime、通用二进制（Intel slice）决定
+- App Store Connect 物料：截图 / 预览 / 描述 / 关键词 / 隐私政策链接 / Review Notes
+- TestFlight 内测

@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### App Sandbox 适配
+- 开启 App Sandbox（`tShot.entitlements`：app-sandbox / files.user-selected.read-write / files.bookmarks.app-scope / device.audio-input）
+- 自动保存目录改 security-scoped bookmark（选目录时同时保存；写前 startAccessing、写完 stopAccessing；过期自动重造；沙盒默认目录改为容器 Documents，非沙盒仍桌面）
+- 新增沙盒单测（沙盒检测、默认目录、bookmark 快照往返、坏 bookmark 回退、空 bookmark 当没设过等）与 `docs/SANDBOX.md` 手动验证清单
+
 ### 上架通用准备（不上架也受益）
 - 修正最小系统版本：`MACOSX_DEPLOYMENT_TARGET` 27.3 → **14.0**（Xcode 构建 + 测试按 14.0 通过）
 - 新增 `tShot/PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults `CA92.1`、FileTimestamp `C617.1`/`3B52.1`），已随 App 打入 Resources

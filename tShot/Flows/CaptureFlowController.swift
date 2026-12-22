@@ -245,7 +245,13 @@ final class CaptureFlowController {
     /// 没开开关就返回 nil；失败只记日志（不影响已经复制/贴好的图）。
     private func autoSave(image: CGImage, preferences: OutputPreferences) -> URL? {
         guard preferences.autoSaveEnabled else { return nil }
-        let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
+        // 沙盒下用户选的目录靠 security-scoped bookmark 授权：写之前 startAccessing，写完 stopAccessing
+        if let refreshed = OutputPreferencesStore.refreshedPreferencesIfBookmarkStale(preferences) {
+            OutputPreferencesStore.save(refreshed)   // 目录被移动/重命名过：顺手更新 bookmark
+        }
+        let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(OutputPreferencesStore.load())
+        let didAccess = directory.startAccessingSecurityScopedResource()
+        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
         do {
             let url = try ScreenshotOutput.autoSave(image, in: directory)
             captureLogger.info("已自动保存到: \(url.path, privacy: .public)")

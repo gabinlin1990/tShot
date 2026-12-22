@@ -18,7 +18,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/main.swift`、`tShotTests/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 37 个测试组、2242 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 37 个测试组、2262 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **`HotKeyConfig`**（`Tests/HotKeyConfigTests.swift`，29 项）：截图默认 ⌥⌘A、录屏默认 ⌥⌘R（两个槽位独立及默认值）、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
 - **`HistoryStack`**（`Tests/HistoryTests.swift`，27 项）：commit 忽略无变化、多步撤销/重做、撤销后新操作清空 redo、撤到底/重做到底、reset、结构化文档快照。
@@ -36,7 +36,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - **贴图透明度 / 摘要**（`PinOpacityTests` 40）：步进夹取（20–100%）、档位标题、UserDefaults 记忆；多贴图摘要与关闭/穿透状态。
 - **长截图抓帧**（`LongCaptureCaptureTests` 49）：自适应间隔、固定条带检测（吸顶/底栏/侧栏、没在滚/尺寸变化）、固定条带下配准不重影；**预览布局** 64 项（含贴图按钮）。
 - **录屏时间轴 / 暂停**（`RecordingTimelineTests` 58）：暂停跨度扣减、恢复帧 PTS 平移、mock 生命周期（暂停丢帧丢音频、cancel）；**录屏音频** `RecordingAudioTests` 280 项（混音、麦克风策略、PCM 编解码）。
-- **输出偏好 / 通知 / 快捷键冲突 / 配置健壮性 / 引导诊断**（`OutputPreferencesTests` 60 / `ThumbnailNotificationTests` 56 / `HotKeyConflictTests` 33 / `ConfigRobustnessTests` 76 / `LaunchGuideDiagnosticsTests` 62）：确认动作与自动保存重名后缀、通知布局与面板样式、冲突检测与提示文案、三处版本化快照损坏/未知版本/越界回退、自启 store、首次引导标记、诊断文本。
+- **输出偏好 / 通知 / 快捷键冲突 / 配置健壮性 / 引导诊断**（`OutputPreferencesTests` 80 / `ThumbnailNotificationTests` 56 / `HotKeyConflictTests` 33 / `ConfigRobustnessTests` 76 / `LaunchGuideDiagnosticsTests` 62）：确认动作与自动保存重名后缀、通知布局与面板样式、冲突检测与提示文案、三处版本化快照损坏/未知版本/越界回退、自启 store、首次引导标记、诊断文本。
 - **OCR 能力层**（`Tests/OCRTests.swift`，58 项）：归一化框 → 选区视图坐标（左下同原点只缩放平移）、归一化框 → 像素矩形（翻 Y）、阅读顺序（两行两列 / 同行左右 / 换行上下 / 空与单行）、结果拼文本、默认选项、`OCRService` 注入 mock 引擎（成功 / 引擎不可用 / 识别失败透传）、错误描述、进度提示浮窗位置（贴选区上方居中 / 上方放不下翻下方 / 左右夹在屏幕内 / 占满屏尺寸不变）、精度选项存储（默认精确 / 保存快速读回 / 未知值回退精确 / 字符串键互转 / 中文名）。
 - **样式持久化**（`Tests/StylePersistenceTests.swift`，180 项）：默认载入=默认值、改颜色/线宽/字体/lastTool 保存后重载一致且其它工具不受影响、快照 JSON 与稳定字符串键、损坏/缺字段/类型错/未知版本回退默认、clearPersistence、缺失工具补默认与越界夹取。
 - **交互 reducer**（`Tests/SelectionInteractionTests.swift`，64 项）：按下判定优先级（选中标注手柄 > 标注边缘命中（iShot 式：方框/文本/马赛克=边框带，箭头/画笔=线身）> 无工具时点框内主体 > 激活工具 + 选区内（空白或框内）叠加画新的 > 有标注锁定选区 > 选区手柄/内部 > 重新框选）、边框带/线身/主体命中与手柄命中、工具激活时描边选中切换箭头、框内叠加（马赛克上写文本等）、越界选中下标忽略、双击文本标注的命中（只认文本、重叠取上层、框边容差）、悬停光标语义（可抓位置 → 抓手，框内工具激活时 → 箭头）。

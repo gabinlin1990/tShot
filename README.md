@@ -26,7 +26,7 @@
 - Xcode（当前开发环境：macOS 27.3 / Xcode 27.3 / Swift 6.4）；仅跑测试也可用 Command Line Tools + `bash scripts/test.sh`
 - 首次使用需在 系统设置 → 隐私与安全性 → **屏幕录制** 中授权（见 [docs/USAGE.md#首次运行屏幕录制权限](docs/USAGE.md#首次运行屏幕录制权限)）
 
-工程已包含 `PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults 与文件时间戳按 CA92.1 / C617.1 声明）与中英 `InfoPlist.strings`；最小系统版本 14.0。上架前仍需处理 App Sandbox 与签名身份等事项，见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#状态--发布待办app-store-上架前)。
+工程已开启 **App Sandbox**（`tShot.entitlements`），包含 `PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults 与文件时间戳按 CA92.1 / C617.1 声明）、中英 `InfoPlist.strings`，最小系统版本 14.0；自动保存目录用 security-scoped bookmark 适配沙盒。上架前仍需正式 Bundle ID / 签名身份 / App Store Connect 物料，见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#状态--发布待办app-store-上架前) 与 [docs/SANDBOX.md](docs/SANDBOX.md)。
 
 ## 快速开始
 
@@ -40,7 +40,7 @@ bash scripts/test.sh
 
 ## 测试
 
-- 命令行：`bash scripts/test.sh` —— 先 `swiftc -typecheck` 全部源码，再编译纯逻辑与 `Tests/*.swift` 执行断言（当前 37 组、2242 项）
+- 命令行：`bash scripts/test.sh` —— 先 `swiftc -typecheck` 全部源码，再编译纯逻辑与 `Tests/*.swift` 执行断言（当前 37 组、2262 项）
 - Xcode：打开工程按 **⌘U**，或 `xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test`（`tShotTests` 与脚本共用同一份断言代码）
 - 可启用仓库自带 git 钩子：`bash scripts/install-git-hooks.sh`（push 前自动跑测试）
 
@@ -68,6 +68,7 @@ tShotTests/      XCTest 入口；Tests/  断言代码；scripts/  测试与钩�
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 目录结构、能力层一览、截图流程、设计取舍 |
 | [docs/TESTING.md](docs/TESTING.md) | 测试方式、断言分组、如何加测试 |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 构建运行、代码约定、扩展指南、上架/发布待办 |
+| [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox 适配说明与真机手动验证清单 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 参与贡献指南 |
 | [SECURITY.md](SECURITY.md) | 安全与隐私说明 |

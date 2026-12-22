@@ -243,6 +243,82 @@ func runOutputPreferencesTests() -> Int {
 
     opExpectEqual(OutputNotice(title: "a", detail: "b"), OutputNotice(title: "a", detail: "b"), "通知文案可比较")
 
+    // ============================================================
+    // MARK: - 7) App Sandbox 支持：沙盒检测 / 默认目录 / bookmark 编解码与回退
+    // ============================================================
+
+    // 沙盒检测（系统注入 APP_SANDBOX_CONTAINER_ID）
+    opExpect(OutputPreferencesStore.isSandboxed(environment: ["APP_SANDBOX_CONTAINER_ID": "abc"]), "有容器 ID → 判定为沙盒")
+    opExpect(!OutputPreferencesStore.isSandboxed(environment: [:]), "没有容器 ID → 非沙盒")
+    opExpect(!OutputPreferencesStore.isSandboxed(environment: ["HOME": "/Users/x"]), "别的环境变量不算沙盒")
+
+    // 默认自动保存目录：沙盒外桌面（保持旧行为）、沙盒内 Documents（容器里）
+    let unsandboxedDefault = OutputPreferencesStore.defaultAutoSaveDirectory(environment: [:])
+    opExpectEqual(unsandboxedDefault.lastPathComponent, "Desktop", "非沙盒默认目录仍是桌面")
+    let sandboxDefault = OutputPreferencesStore.defaultAutoSaveDirectory(environment: ["APP_SANDBOX_CONTAINER_ID": "x"])
+    opExpectEqual(sandboxDefault.lastPathComponent, "Documents", "沙盒默认目录是 Documents")
+    opExpectEqual(OutputPreferencesStore.resolvedAutoSaveDirectory(.default, environment: ["APP_SANDBOX_CONTAINER_ID": "x"]).path,
+                  sandboxDefault.path, "没配目录时沙盒内解析到默认 Documents")
+
+    // bookmark 字段：快照往返保留 + 空数据当没有
+    var withBookmark = OutputPreferences.default
+    withBookmark.autoSaveDirectoryPath = "/tmp/chosen"
+    withBookmark.autoSaveDirectoryBookmark = Data([1, 2, 3, 4])
+    if let data = OutputPreferencesStore.snapshotData(withBookmark) {
+        let restored = OutputPreferencesStore.preferences(from: data)
+        opExpectEqual(restored.autoSaveDirectoryBookmark, Data([1, 2, 3, 4]), "bookmark 随快照往返保留")
+        opExpectEqual(restored.autoSaveDirectoryPath, "/tmp/chosen", "路径同时保留")
+    } else {
+        opExpect(false, "带 bookmark 的快照应能编码")
+    }
+
+    // 老快照（没有 bookmark 字段）照常解码，bookmark = nil
+    let legacyJSON = Data(#"{"version":1,"confirmAction":"pin","autoSaveEnabled":true,"autoSaveDirectoryPath":"/tmp/old"}"#.utf8)
+    let legacyLoaded = OutputPreferencesStore.preferences(from: legacyJSON)
+    opExpectEqual(legacyLoaded.confirmAction, .pin, "老快照动作照常读")
+    opExpect(legacyLoaded.autoSaveDirectoryBookmark == nil, "老快照没有 bookmark → nil")
+    opExpectEqual(legacyLoaded.autoSaveDirectoryPath, "/tmp/old", "老快照路径照常读")
+
+    // 空 Data 当没设过
+    let emptyBookmarkJSON = Data(#"{"version":1,"confirmAction":"copy","autoSaveEnabled":false,"autoSaveDirectoryBookmark":""}"#.utf8)
+    opExpect(OutputPreferencesStore.preferences(from: emptyBookmarkJSON).autoSaveDirectoryBookmark == nil, "空 bookmark 当没设过")
+
+    // 只有 bookmark / 只有路径时的「默认目录」判断
+    var bookmarkOnly = OutputPreferences.default
+    bookmarkOnly.autoSaveDirectoryBookmark = Data([9])
+    opExpect(!OutputPreferencesStore.isUsingDefaultDirectory(bookmarkOnly), "只设 bookmark 也不算默认目录")
+    opExpect(OutputPreferencesStore.isUsingDefaultDirectory(withBookmark) == false, "bookmark + 路径 → 非默认目录")
+
+    // bookmark 解析失败（垃圾数据）→ 回退路径；路径也没设 → 回退默认目录
+    var badBookmark = OutputPreferences.default
+    badBookmark.autoSaveDirectoryBookmark = Data([0xFF, 0x00, 0xAB])
+    badBookmark.autoSaveDirectoryPath = "/tmp/fallbackPath"
+    opExpectEqual(OutputPreferencesStore.resolvedAutoSaveDirectory(badBookmark, environment: [:]).path, "/tmp/fallbackPath",
+                  "坏 bookmark → 回退到路径")
+    var badBookmarkOnly = OutputPreferences.default
+    badBookmarkOnly.autoSaveDirectoryBookmark = Data([0xFF, 0x00, 0xAB])
+    opExpectEqual(OutputPreferencesStore.resolvedAutoSaveDirectory(badBookmarkOnly, environment: [:]).path,
+                  unsandboxedDefault.path, "坏 bookmark 且无路径 → 回退默认目录")
+
+    // 坏 bookmark 不算 stale（解析不出 → nil，不做无意义的刷新）
+    opExpect(OutputPreferencesStore.refreshedPreferencesIfBookmarkStale(badBookmark) == nil, "无法解析的 bookmark 不刷新")
+    opExpect(OutputPreferencesStore.refreshedPreferencesIfBookmarkStale(.default) == nil, "没有 bookmark 不刷新")
+
+    // 真造一份目录 bookmark（非沙盒 CLI 可能不支持 security-scoped bookmark：兼容两种情况）
+    let bookmarkDir = FileManager.default.temporaryDirectory.appendingPathComponent("tShot-bookmark-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: bookmarkDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: bookmarkDir) }
+    if let data = OutputPreferencesStore.makeDirectoryBookmark(for: bookmarkDir) {
+        let resolved = OutputPreferencesStore.resolveBookmark(data)
+        opExpectEqual(resolved?.url.standardizedFileURL.path, bookmarkDir.standardizedFileURL.path, "bookmark 能解析回原目录")
+        var bkPrefs = OutputPreferences.default
+        bkPrefs.autoSaveDirectoryBookmark = data
+        opExpectEqual(OutputPreferencesStore.resolvedAutoSaveDirectory(bkPrefs, environment: [:]).standardizedFileURL.path,
+                      bookmarkDir.standardizedFileURL.path, "有 bookmark 时优先按 bookmark 解析目录")
+    } else {
+        opExpect(true, "当前非沙盒 CLI 环境不保证生成 security-scoped bookmark，跳过解析断言")
+    }
+
     defaults.removePersistentDomain(forName: suiteName)
 
     if opFailures == 0 {

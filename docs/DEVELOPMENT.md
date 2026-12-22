@@ -16,7 +16,7 @@
 
 - **纯逻辑放 `tShot/Domain/`**：不依赖窗口/全局状态，能写单测的都放这里；AppKit 视图放 `tShot/UI/`，流程编排放 `tShot/Flows/`，能力层放 `tShot/Capabilities/<能力>/`（对外只暴露窄协议 + 纯数据模型，界面侧不直接 import 引擎框架）
 - **文案**：界面文案一律 `L10n.t("中文", "English")`（见 `tShot/Domain/L10n.swift`）；日志可用中文或英文
-- **持久化**：UserDefaults 用带 `version` 的 Codable 快照（参考 `OutputPreferencesStore` / `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
+- **持久化**：UserDefaults 用带 `version` 的 Codable 快照（参考 `OutputPreferencesStore`（含沙盒 security-scoped bookmark）/ `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
 - **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
 - **不要引入第三方依赖**（保持零依赖、完全离线）
 
@@ -38,7 +38,7 @@
 - [x] 添加 `PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults `CA92.1`、文件时间戳 `C617.1`/`3B52.1`）
 - [x] `LSApplicationCategoryType`（`public.app-category.productivity`）、`NSHumanReadableCopyright`
 - [x] `InfoPlist.strings` 中英本地化（`zh-Hans.lproj` / `en.lproj`：显示名、麦克风用途）
-- [ ] 开启 App Sandbox + entitlements（`user-selected.read-write`、`bookmarks.app-scope`；自动保存目录改 security-scoped bookmark）
+- [x] 开启 App Sandbox + entitlements（`tShot.entitlements`：app-sandbox / files.user-selected.read-write / files.bookmarks.app-scope / device.audio-input）；自动保存目录改 security-scoped bookmark、沙盒默认目录改容器 Documents、bookmark 过期自刷新（见 [SANDBOX.md](SANDBOX.md) 手动验证清单）
 - [ ] 正式 Bundle ID（当前 `com.github.gabinlin1990.tshot.tShot`，改 ID 会换 UserDefaults 域需迁移）、`DEVELOPMENT_TEAM`、Hardened Runtime、通用二进制（Intel slice）
 - [ ] App Store Connect 物料：截图 / 预览 / 中英描述 / 关键词、隐私政策链接、Review Notes（屏幕录制权限流程 + 不联网）
 - [ ] 无障碍后续（非阻塞）：选区八向拉伸手柄、标注的选中/移动操作、`setAccessibilityValue` 反向写入

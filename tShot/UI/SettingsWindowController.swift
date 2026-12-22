@@ -429,6 +429,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         preferences.autoSaveDirectoryPath = url.path
+        // 沙盒下重启后仍要能写这个目录：同时存一份 security-scoped bookmark
+        preferences.autoSaveDirectoryBookmark = OutputPreferencesStore.makeDirectoryBookmark(for: url)
         OutputPreferencesStore.save(preferences)
         refreshAutoSavePathLabel()
     }
@@ -436,6 +438,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func resetAutoSaveDirectory() {
         var preferences = OutputPreferencesStore.load()
         preferences.autoSaveDirectoryPath = nil
+        preferences.autoSaveDirectoryBookmark = nil
         OutputPreferencesStore.save(preferences)
         refreshAutoSavePathLabel()
     }
