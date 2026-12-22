@@ -412,6 +412,8 @@ final class RecordingFlowController {
     private func closeMaskWindows() {
         for window in maskWindows {
             window.close()
+            // 立刻断开窗口对 SelectionView（快照）的引用，不等 AppKit 释放窗口（与截图流程一致）
+            window.contentView = nil
         }
         maskWindows.removeAll()
     }

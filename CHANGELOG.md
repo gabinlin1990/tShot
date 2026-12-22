@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 优化：设置窗口加「检查更新」入口；遮罩窗口收尾统一
+
+- 设置 → 通用 新增「更新」分区：显示当前版本（如 `1.0.5 (6)`）+「检查更新…」按钮（与状态栏菜单同一入口，强制检查）
+- `RecordingFlowController.closeMaskWindows()` 关闭遮罩后补 `contentView = nil`（与截图流程一致）；`LongCaptureController.finish()` 长截图收尾从 `orderOut` 改为 `close()` + 断开 `contentView`
+
 ### 优化：OCR 引擎启动后台预热，砍掉首次「精确」识别的约 29 秒冷启动
 - 根因：Vision 精确识别首次会触发系统一次性的 ANE 模型编译（缓存在 `~/Library/Caches/com.apple.e5rt.e5bundlecache`，按系统 build 存放），新系统上第一次实测 ~29 秒；编译完之后同进程热识别 ~100ms
 - `OCRRecognizing` 增加 `warmUp(options:)`（默认空操作）；`VisionOCRRecognizer` 实现：用 CoreGraphics/CoreText 画一张 320×96 中英文小图跑一次精确识别，提前加载模型

@@ -374,9 +374,12 @@ final class LongCaptureController: @unchecked Sendable {
         isFinished = true
         monitorTask?.cancel()
         monitorTask = nil
-        overlayWindow?.orderOut(nil)
+        // 与截图遮罩一致：close() + 断开 contentView，立刻释放视图 / 快照引用（不等 AppKit 回收窗口）
+        overlayWindow?.close()
+        overlayWindow?.contentView = nil
         overlayWindow = nil
-        previewPanel?.orderOut(nil)
+        previewPanel?.close()
+        previewPanel?.contentView = nil
         previewPanel = nil
         onFinish?()
     }

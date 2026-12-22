@@ -152,6 +152,24 @@ extension SettingsWindowController {
                 section.addSubview(hint)
                 self.launchAtLoginHint = hint
                 self.refreshLaunchAtLogin()
+            },
+            SettingsSectionSpec(title: L10n.t("更新", "Updates"), height: 94) { section, width in
+                let versionLabel = self.makeLabel(L10n.t("当前版本 \(self.appVersionText)",
+                                                         "Current version \(self.appVersionText)"))
+                versionLabel.frame = NSRect(x: 0, y: 34, width: 220, height: 18)
+                section.addSubview(versionLabel)
+
+                let checkButton = self.makeResetButton(title: L10n.t("检查更新…", "Check for Updates…"),
+                                                       action: #selector(self.checkForUpdatesFromSettings))
+                checkButton.frame = NSRect(x: 230, y: 30, width: 130, height: 26)
+                section.addSubview(checkButton)
+
+                let hint = self.makeHint(L10n.t(
+                    "启动后 24 小时内最多自动检查一次；也可以随时在这里手动检查。",
+                    "Checks automatically at most once every 24 hours after launch; you can also check manually here."
+                ))
+                hint.frame = NSRect(x: 0, y: 4, width: width, height: 20)
+                section.addSubview(hint)
             }
         ]
     }

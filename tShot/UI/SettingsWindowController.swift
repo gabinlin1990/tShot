@@ -531,6 +531,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         StatusBarVisibility.showsIcon = (statusBarCheckbox.state == .on)
     }
 
+    /// 「1.0.5 (6)」：当前版本号（设置 → 通用 → 更新里显示）
+    var appVersionText: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? version : "\(version) (\(build))"
+    }
+
+    /// 设置 → 通用 → 更新 → 「检查更新…」：与状态栏菜单同一入口（强制检查：已是最新 / 失败都会提示）
+    @objc func checkForUpdatesFromSettings() {
+        DispatchQueue.main.async {
+            UpdateController.shared.check(force: true)
+        }
+    }
+
     @objc func ocrLevelChanged() {
         let index = ocrLevelPopup.indexOfSelectedItem
         guard OCROptionsStore.selectableLevels.indices.contains(index) else { return }
