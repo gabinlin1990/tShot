@@ -161,6 +161,9 @@ final class UpdateController {
               bundle.bundleIdentifier == expectedBundleID else {
             throw UpdateError.bundleMismatch
         }
+        // 沙盒里 URLSession 下的 zip 带 com.apple.quarantine，解压后 .app 也带着 —— 不清掉的话
+        // 替换安装（或拖进「应用程序」）后一启动就被 Gatekeeper 拦成「打不开」
+        UpdateInstall.stripQuarantine(from: appURL)
         return appURL
     }
 
@@ -265,6 +268,8 @@ final class UpdateController {
             let result = try UpdateInstall.install(newApp: newApp, replacing: target,
                                                    backupDirectory: FileManager.default.temporaryDirectory)
             updateLogger.info("更新已安装: \(result.appURL.path, privacy: .public)（旧版备份 \(result.backupURL.lastPathComponent, privacy: .public)）")
+            // 装完把解压临时目录（tShot-update-<uuid>）删掉，别留在容器 tmp 里占地方
+            try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
             relaunch(at: result.appURL)
         } catch {
             updateLogger.error("自动安装更新失败: \(error.localizedDescription, privacy: .public)")

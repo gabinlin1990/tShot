@@ -224,6 +224,20 @@ func runUpdateTests() -> Int {
     upExpect(fm.fileExists(atPath: freshBackup.path), "刚建的备份先留着")
     upExpect(UpdateInstallError.bundleIDMismatch.errorDescription?.isEmpty == false, "安装失败有描述")
 
+    // quarantine 清理：解压出来的 App（含内部文件）上的 com.apple.quarantine 要清干净
+    let qBundle = installRoot.appendingPathComponent("quarantine/tShot.app", isDirectory: true)
+    upMakeTestBundle(at: qBundle, bundleID: "io.test.tshot", marker: "q")
+    let qValue = "0086;00000000;tShot;"
+    let qRoot = qBundle.path
+    let qInner = qBundle.appendingPathComponent("Contents/MacOS/marker.txt").path
+    _ = setxattr(qRoot, "com.apple.quarantine", qValue, qValue.utf8.count, 0, 0)
+    _ = setxattr(qInner, "com.apple.quarantine", qValue, qValue.utf8.count, 0, 0)
+    upExpect(getxattr(qRoot, "com.apple.quarantine", nil, 0, 0, 0) > 0, "前置：quarantine 已写上（bundle）")
+    upExpect(getxattr(qInner, "com.apple.quarantine", nil, 0, 0, 0) > 0, "前置：quarantine 已写上（内部文件）")
+    UpdateInstall.stripQuarantine(from: qBundle)
+    upExpect(getxattr(qRoot, "com.apple.quarantine", nil, 0, 0, 0) == -1, "stripQuarantine：App 本体 quarantine 已清")
+    upExpect(getxattr(qInner, "com.apple.quarantine", nil, 0, 0, 0) == -1, "stripQuarantine：内部文件 quarantine 已清")
+
     try? fm.removeItem(at: installRoot)
 
     // ============================================================

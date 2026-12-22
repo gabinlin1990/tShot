@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-22
+
+### 修复：更新后启动「打不开」（quarantine 隔离属性）
+- 沙盒里 `URLSession` 下载的 zip 会被系统打上 `com.apple.quarantine`，`ditto` 解压后 `.app` 也带着它 → 替换安装（或从 Finder 拖进「应用程序」）后一启动就被 Gatekeeper 拦成「打不开」；手动从 Chrome 下载再覆盖之所以能开，是因为出现了「仍要打开」的放行弹窗
+- 新增 `UpdateInstall.stripQuarantine(from:)`：解压校验完立刻递归清掉新 App（含内部文件）的 `com.apple.quarantine`（已实测沙盒内可移除）；`unzipAndValidate` 里调用
+- 自动安装成功后删掉解压临时目录 `tShot-update-<uuid>`；启动时顺手清掉 60 秒前的 `tShot-update-*` 残留
+- `UpdateTests` +4 项（bundle 本体与内部文件的 quarantine 都被清掉）
+
 ## [1.0.3] - 2026-12-22
 
 ### 一键更新：自动安装并重启（不再手动拖 Finder）

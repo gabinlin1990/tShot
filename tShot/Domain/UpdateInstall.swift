@@ -70,14 +70,37 @@ enum UpdateInstall {
     /// 清理上次更新留下的旧 App 备份（只删早于 `olderThan` 秒的：旧进程可能还没退干净）
     static func cleanupStaleBackups(in backupDirectory: URL, olderThan: TimeInterval = 60,
                                     now: Date = Date(), fileManager fm: FileManager = .default) {
+        cleanupStale(in: backupDirectory, prefix: backupPrefix, olderThan: olderThan, now: now, fileManager: fm)
+        // 解压出来的临时目录（tShot-update-<uuid>）也一起清：正常装完会立刻删，进程异常退出时会残留
+        cleanupStale(in: backupDirectory, prefix: "tShot-update-", olderThan: olderThan, now: now, fileManager: fm)
+    }
+
+    private static func cleanupStale(in directory: URL, prefix: String, olderThan: TimeInterval,
+                                     now: Date, fileManager fm: FileManager) {
         guard let items = try? fm.contentsOfDirectory(
-            at: backupDirectory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        for item in items where item.lastPathComponent.hasPrefix(backupPrefix) {
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        for item in items where item.lastPathComponent.hasPrefix(prefix) {
             let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey])
                 .contentModificationDate) ?? .distantPast
             if now.timeIntervalSince(modified) >= olderThan {
                 try? fm.removeItem(at: item)
             }
+        }
+    }
+
+    /// 清掉解压出来的 App 上的 quarantine（隔离）属性 —— 沙盒里 NSURLSession 下载的 zip 会自动带
+    /// `com.apple.quarantine`，`ditto` 解压会把它带到 .app 上，替换安装后启动会被 Gatekeeper 拦成「打不开」。
+    /// 包内容已由 appcast.json 的 SHA-256 校验过，可以安全清掉。
+    /// 已实测：沙盒内对容器里的文件 `removexattr` 是允许的。
+    static func stripQuarantine(from appURL: URL, fileManager fm: FileManager = .default) {
+        let keys: [URLResourceKey] = []
+        let root = appURL.standardizedFileURL
+        var paths: [String] = [root.path]
+        if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: keys) {
+            for case let url as URL in enumerator { paths.append(url.path) }
+        }
+        for path in paths {
+            _ = removexattr(path, "com.apple.quarantine", 0)
         }
     }
 }
