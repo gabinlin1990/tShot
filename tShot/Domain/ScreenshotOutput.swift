@@ -124,9 +124,25 @@ enum ScreenshotOutput {
         pasteboard.clearContents()
         pasteboard.setData(png, forType: .png)
 
-        let nsImage = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
-        if let tiff = nsImage.tiffRepresentation {
+        // 注意：不要用 `NSImage.tiffRepresentation`——它编码的是未压缩 TIFF（4K 屏 ~33MB/张），
+        // 且实测每张会在 ImageIO 里泄漏约 33MB（每截图一次常驻内存就涨一截）。
+        // 改用 ImageIO + LZW 压缩的 TIFF：体积小一个量级，也没有这个泄漏。
+        if let tiff = tiffData(image) {
             pasteboard.setData(tiff, forType: .tiff)
         }
+    }
+
+    /// LZW 压缩的 TIFF（给只认 TIFF 的 App 用；ImageIO 直接产出，不走 NSImage）
+    static func tiffData(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, UTType.tiff.identifier as CFString, 1, nil
+        ) else {
+            return nil
+        }
+        let properties: [CFString: Any] = [kCGImagePropertyTIFFCompression: 5] // 5 = LZW
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
     }
 }
