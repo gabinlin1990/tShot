@@ -271,6 +271,8 @@ extension SelectionView {
         // 松手后按当前落点恢复光标（闭合抓手 → 张开 / 箭头 / 十字准星）
         updateHoverCursor(at: point)
         updateHighlightedWindow(at: point)
+        // 选区 / 工具栏显隐 / 标注列表可能都变了：让 VoiceOver 重新读一遍
+        postAccessibilityLayoutChanged()
     }
 
     override func rightMouseDown(with event: NSEvent) {

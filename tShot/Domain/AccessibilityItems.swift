@@ -1,0 +1,652 @@
+import CoreGraphics
+import Foundation
+
+/// 长截图预览面板上的按钮（无障碍元素的动作目标）
+enum PreviewButton: Equatable, CaseIterable {
+    case finish
+    case pin
+    case save
+    case cancel
+}
+
+/// 录制控制条上的按钮 / 开关（无障碍元素的动作目标）
+enum RecordButton: Equatable, CaseIterable {
+    case start
+    case stop
+    case cancel
+    case frameRate
+    case quality
+    case countdown
+    case sound
+    case microphone
+    case cursor
+}
+
+/// 录制控制条当前状态（UI 侧的 `RecordingControlPanel.Mode` 映射到这里，Domain 不依赖 UI 类型）
+enum RecordingControlPhase: Equatable {
+    case ready
+    case countdown
+    case recording
+}
+
+/// 贴图窗口的自定义操作（右键菜单 / 快捷键 / VoiceOver 自定义操作共用一套）
+enum PinAction: Equatable, CaseIterable {
+    case copy
+    case saveAs
+    case actualSize
+    case close
+}
+
+/// 色盘（属性区「自定义颜色」打开的面板）里可调的三个通道
+enum PickerChannel: Equatable, CaseIterable {
+    case hue
+    case saturation
+    case brightness
+}
+
+/// 自绘控件的**无障碍元素数据模型**（纯逻辑，可单测）。
+///
+/// AppKit 侧只做一件事：把每一项转成 `NSAccessibilityElement`（见 `UI/AccessibilitySupport.swift`）。
+/// 元素清单随状态变化、标签中英拼装、滑块步进、视图坐标 → 屏幕坐标换算都在这里，单测覆盖。
+struct AccessibilityItem: Equatable {
+    /// 元素角色（映射到 `NSAccessibility.Role`）
+    enum Role: Equatable {
+        case button
+        case slider
+        case staticText
+        case image
+        case group
+    }
+
+    /// 元素被辅助技术触发时要做的事（纯数据，UI 侧映射回现有处理方法）
+    enum Action: Equatable {
+        /// 工具栏按钮：等同鼠标点击该项（`handleToolbarClick(item)`）
+        case toolbar(SelectionToolbarItem)
+        /// 工具栏属性区滑块：增减一档（数值由当前样式 + 滑块范围算）
+        case sliderAdjust
+        /// 色盘通道（色相 / 饱和度 / 明度）：增减一档
+        case pickerAdjust(PickerChannel)
+        /// 长截图预览面板按钮
+        case preview(PreviewButton)
+        /// 录制控制条按钮 / 开关
+        case recording(RecordButton)
+        /// 贴图窗口操作（自定义 action）
+        case pin(PinAction)
+    }
+
+    /// 辅助技术这次请求的动作形态：按下 / 滑块加一档 / 滑块减一档
+    enum Invocation: Equatable {
+        case press
+        case increment
+        case decrement
+    }
+
+    /// 稳定标识（AX 调试 / 单测定位；不参与 VoiceOver 朗读）
+    var id: String
+    var role: Role
+    /// VoiceOver 朗读的标签（按钮 / 滑块 / 文本 / 图片）
+    var label: String
+    /// 帮助文本（VoiceOver 停留时朗读的详细说明）
+    var help: String?
+    /// 当前值（滑块数值 / 状态文本 / 按钮的选中说明）
+    var value: String?
+    /// 视图坐标（左下原点）；UI 侧再换算成屏幕坐标
+    var frame: CGRect
+    /// 不可用（灰掉）时设 false：VoiceOver 会报「变暗 / dimmed」并且不能按
+    var isEnabled: Bool
+    /// nil = 只读元素（staticText / image / group）
+    var action: Action?
+
+    init(id: String,
+         role: Role,
+         label: String,
+         help: String? = nil,
+         value: String? = nil,
+         frame: CGRect = .zero,
+         isEnabled: Bool = true,
+         action: Action? = nil) {
+        self.id = id
+        self.role = role
+        self.label = label
+        self.help = help
+        self.value = value
+        self.frame = frame
+        self.isEnabled = isEnabled
+        self.action = action
+    }
+}
+
+/// 无障碍元素的文案（中/英，随 `L10n.effectiveLanguage`）
+enum AccessibilityLabels {
+    // MARK: 选区视图 / 遮罩
+
+    static func selectionGroup() -> String {
+        L10n.t("截图选区", "Screenshot selection")
+    }
+
+    static func selectionHelp() -> String {
+        L10n.t("拖拽建立选区，方向键微调，回车确认，ESC 取消，T 识别文字，C 复制光标处颜色",
+               "Drag to select, arrow keys nudge, Return confirms, Esc cancels, T recognizes text, C copies the color under the cursor")
+    }
+
+    /// 选区尺寸（像素）
+    static func selectionSize(pixelWidth: Int, pixelHeight: Int) -> String {
+        L10n.t("选区 \(pixelWidth) × \(pixelHeight) 像素", "Selection \(pixelWidth) × \(pixelHeight) pixels")
+    }
+
+    /// 单个标注的只读描述（方框 / 箭头 / 画笔 / 文本 / 马赛克）
+    static func annotation(_ annotation: Annotation, ordinal: Int, scale: CGFloat) -> String {
+        switch annotation.shape {
+        case .rectangle(let rect):
+            let size = pixelSize(rect, scale: scale)
+            return L10n.t("方框 \(ordinal)，\(size.width) × \(size.height) 像素",
+                          "Rectangle \(ordinal), \(size.width) × \(size.height) pixels")
+        case .mosaic(let rect):
+            let size = pixelSize(rect, scale: scale)
+            return L10n.t("马赛克 \(ordinal)，\(size.width) × \(size.height) 像素",
+                          "Mosaic \(ordinal), \(size.width) × \(size.height) pixels")
+        case .arrow:
+            return L10n.t("箭头 \(ordinal)", "Arrow \(ordinal)")
+        case .brush(let points):
+            return L10n.t("画笔 \(ordinal)，\(points.count) 个点", "Brush \(ordinal), \(points.count) points")
+        case .text(_, let text, _):
+            return L10n.t("文本 \(ordinal)：\(text)", "Text \(ordinal): \(text)")
+        }
+    }
+
+    // MARK: 长截图预览面板
+
+    static func previewTitle() -> String {
+        L10n.t("长截图", "Long Screenshot")
+    }
+
+    static func previewDirection(_ direction: ScrollDirection?) -> String {
+        switch direction {
+        case .down: return L10n.t("滚动方向：↓ 向下", "Direction: ↓ Down")
+        case .up: return L10n.t("滚动方向：↑ 向上", "Direction: ↑ Up")
+        case .right: return L10n.t("滚动方向：→ 向右", "Direction: → Right")
+        case .left: return L10n.t("滚动方向：← 向左", "Direction: ← Left")
+        case nil: return L10n.t("滚动方向：检测中…", "Direction: detecting…")
+        }
+    }
+
+    static func previewButton(_ button: PreviewButton) -> String {
+        switch button {
+        case .finish: return L10n.t("完成", "Done")
+        case .pin: return L10n.t("贴图", "Pin")
+        case .save: return L10n.t("保存…", "Save…")
+        case .cancel: return L10n.t("取消", "Cancel")
+        }
+    }
+
+    // MARK: 录制控制条
+
+    static func recordingGroup() -> String {
+        L10n.t("录制控制条", "Recording controls")
+    }
+
+    /// 录制控制条上的按钮 / 开关标签（含当前值：帧率、清晰度、倒计时、各开关的开/关）
+    static func recordingButton(_ button: RecordButton, options: RecordingOptions) -> String {
+        switch button {
+        case .start: return L10n.t("开始录制", "Start Recording")
+        case .stop: return L10n.t("停止", "Stop")
+        case .cancel: return L10n.t("取消", "Cancel")
+        case .frameRate:
+            return L10n.t("帧率：\(options.normalizedFrameRate) fps", "Frame rate: \(options.normalizedFrameRate) fps")
+        case .quality:
+            return L10n.t("清晰度：\(options.quality.displayName)", "Quality: \(options.quality.displayName)")
+        case .countdown:
+            let seconds = options.countdownSeconds
+            return seconds == 0
+                ? L10n.t("倒计时：不定时", "Countdown: off")
+                : L10n.t("倒计时：\(seconds) 秒", "Countdown: \(seconds)s")
+        case .sound:
+            return options.capturesSystemAudio ? L10n.t("声音：开", "Sound: on") : L10n.t("声音：关", "Sound: off")
+        case .microphone:
+            return options.capturesMicrophone ? L10n.t("麦克风：开", "Microphone: on") : L10n.t("麦克风：关", "Microphone: off")
+        case .cursor:
+            return options.showsCursor ? L10n.t("光标：开", "Cursor: on") : L10n.t("光标：关", "Cursor: off")
+        }
+    }
+
+    /// 录制控制条上的计时 / 倒计时文本的帮助说明
+    static func recordingElapsedHelp(_ phase: RecordingControlPhase) -> String {
+        phase == .countdown
+            ? L10n.t("倒计时，即将开始录制", "Countdown before recording starts")
+            : L10n.t("已录制时长", "Elapsed recording time")
+    }
+
+    // MARK: 贴图窗口
+
+    static func pin(pixelWidth: Int, pixelHeight: Int) -> String {
+        L10n.t("贴图：\(pixelWidth)×\(pixelHeight) 像素", "Pinned image: \(pixelWidth)×\(pixelHeight) pixels")
+    }
+
+    static func pinHelp() -> String {
+        L10n.t("拖动移动，四角拖拽缩放，滚轮缩放；Esc 关闭、⌘C 复制、⌘S 保存为…、方向键微调（Shift 10 点）、[ / ] 调不透明度",
+               "Drag to move, drag a corner to resize, scroll to zoom; Esc closes, ⌘C copies, ⌘S saves, arrow keys nudge (Shift = 10pt), [ / ] adjust opacity")
+    }
+
+    static func pinAction(_ action: PinAction) -> String {
+        switch action {
+        case .copy: return L10n.t("复制", "Copy")
+        case .saveAs: return L10n.t("保存为…", "Save As…")
+        case .actualSize: return L10n.t("实际大小（100%）", "Actual Size (100%)")
+        case .close: return L10n.t("关闭", "Close")
+        }
+    }
+
+    // MARK: 色盘（自定义颜色）
+
+    /// 色相角度（0...360）
+    static func hueDegrees(_ hue: CGFloat) -> Int {
+        Int((min(max(hue, 0), 1) * 360).rounded())
+    }
+
+    /// 0...1 的通道值 → 百分比（0...100）
+    static func percent(_ value: CGFloat) -> Int {
+        Int((min(max(value, 0), 1) * 100).rounded())
+    }
+
+    /// 色盘通道的标签（带当前值）
+    static func pickerChannel(_ channel: PickerChannel, value: CGFloat) -> String {
+        switch channel {
+        case .hue: return L10n.t("色相：\(hueDegrees(value))°", "Hue: \(hueDegrees(value))°")
+        case .saturation: return L10n.t("饱和度：\(percent(value))%", "Saturation: \(percent(value))%")
+        case .brightness: return L10n.t("明度：\(percent(value))%", "Brightness: \(percent(value))%")
+        }
+    }
+
+    /// 色盘通道的数值文本
+    static func pickerValue(_ channel: PickerChannel, value: CGFloat) -> String {
+        switch channel {
+        case .hue: return "\(hueDegrees(value))°"
+        case .saturation, .brightness: return "\(percent(value))%"
+        }
+    }
+
+    /// 视图坐标的尺寸 → 像素尺寸（四舍五入，至少 0）
+    private static func pixelSize(_ rect: CGRect, scale: CGFloat) -> (width: Int, height: Int) {
+        (
+            width: max(Int((rect.width * scale).rounded()), 0),
+            height: max(Int((rect.height * scale).rounded()), 0)
+        )
+    }
+}
+
+/// 各控件的无障碍元素清单（纯函数：输入当前状态，输出元素列表——**每次现算，不缓存**）
+enum AccessibilityItems {
+    // MARK: - 工具栏（选区视图里的自绘工具栏）
+
+    /// 工具栏按钮 / 颜色圆点 / 颜色盘 / 字体 / 马赛克类型 / 大小滑块。
+    /// 清单随 `layout` 变化：属性区没展开时 `layout.colorRects` 为空、`layout.sliderTrackRect` 为 nil，
+    /// 于是不会冒出颜色 / 滑块元素；撤销 / 重做不可用时 `isEnabled = false`。
+    static func toolbarItems(layout: SelectionToolbarLayout,
+                             tools: [AnnotationTool],
+                             styleKind: AnnotationTool,
+                             lineWidth: CGFloat,
+                             canUndo: Bool,
+                             canRedo: Bool,
+                             activeTool: AnnotationTool?,
+                             selectedColorIndex: Int?,
+                             isPickerOpen: Bool) -> [AccessibilityItem] {
+        var items: [AccessibilityItem] = []
+
+        // 第一行：5 个工具
+        for (index, rect) in layout.toolRects.enumerated() {
+            guard tools.indices.contains(index) else { continue }
+            let tool = tools[index]
+            items.append(AccessibilityItem(
+                id: "toolbar.tool.\(index)",
+                role: .button,
+                label: SelectionToolbarTooltip.tip(for: .tool(tool)),
+                value: tool == activeTool ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.tool(tool))
+            ))
+        }
+
+        // 第一行右侧：贴图 / OCR / 长截图 / 撤销 / 重做 / 保存 / 确认
+        let rightButtons: [(SelectionToolbarItem, CGRect, Bool)] = [
+            (.pin, layout.pinRect, true),
+            (.ocr, layout.ocrRect, true),
+            (.longCapture, layout.longCaptureRect, true),
+            (.undo, layout.undoRect, canUndo),
+            (.redo, layout.redoRect, canRedo),
+            (.save, layout.saveRect, true),
+            (.confirm, layout.confirmRect, true)
+        ]
+        for (item, rect, enabled) in rightButtons {
+            items.append(AccessibilityItem(
+                id: "toolbar.\(identifier(for: item))",
+                role: .button,
+                label: SelectionToolbarTooltip.tip(for: item),
+                frame: rect,
+                isEnabled: enabled,
+                action: .toolbar(item)
+            ))
+        }
+
+        // 第二行（属性区）：预设颜色圆点
+        for (index, rect) in layout.colorRects.enumerated() {
+            items.append(AccessibilityItem(
+                id: "toolbar.color.\(index)",
+                role: .button,
+                label: SelectionToolbarTooltip.tip(for: .color(index)),
+                value: index == selectedColorIndex ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.color(index))
+            ))
+        }
+        if let rect = layout.customColorRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.customColor",
+                role: .button,
+                label: SelectionToolbarTooltip.tip(for: .customColor),
+                value: isPickerOpen ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.customColor)
+            ))
+        }
+        if let rect = layout.fontButtonRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.font",
+                role: .button,
+                label: SelectionToolbarTooltip.tip(for: .font),
+                frame: rect,
+                action: .toolbar(.font)
+            ))
+        }
+        if let rect = layout.typeButtonRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.mosaicType",
+                role: .button,
+                label: SelectionToolbarTooltip.tip(for: .mosaicType),
+                frame: rect,
+                action: .toolbar(.mosaicType)
+            ))
+        }
+        if let track = layout.sliderTrackRect {
+            // 滑块热区比轨道宽一点（好拖），无障碍元素用同一个命中区
+            let frame = layout.sliderHitRect() ?? track
+            items.append(AccessibilityItem(
+                id: "toolbar.slider",
+                role: .slider,
+                label: SelectionToolbarTooltip.sliderTip(kind: styleKind, value: lineWidth),
+                value: SelectionToolbarPainter.formatLineWidth(lineWidth),
+                frame: frame,
+                action: .sliderAdjust
+            ))
+        }
+
+        return items
+    }
+
+    /// 选中态（VoiceOver 会在按钮后补一句「已选中 / selected」）
+    static func selectedValue() -> String {
+        L10n.t("已选中", "selected")
+    }
+
+    private static func identifier(for item: SelectionToolbarItem) -> String {
+        switch item {
+        case .tool(let tool): return "tool.\(tool.persistenceKey)"
+        case .font: return "font"
+        case .mosaicType: return "mosaicType"
+        case .color(let index): return "color.\(index)"
+        case .customColor: return "customColor"
+        case .undo: return "undo"
+        case .redo: return "redo"
+        case .pin: return "pin"
+        case .ocr: return "ocr"
+        case .longCapture: return "longCapture"
+        case .save: return "save"
+        case .confirm: return "confirm"
+        }
+    }
+
+    // MARK: - 长截图预览面板
+
+    /// 面板里的只读文本（方向 / 状态 / 警告）+ 四个按钮（完成 / 贴图 / 保存 / 取消）
+    static func previewItems(bounds: CGRect,
+                             canFinish: Bool,
+                             statusText: String,
+                             warningText: String?,
+                             direction: ScrollDirection?) -> [AccessibilityItem] {
+        let rects = LongCapturePreviewLayout.rects(in: bounds)
+        var items: [AccessibilityItem] = [
+            AccessibilityItem(id: "preview.title",
+                              role: .staticText,
+                              label: AccessibilityLabels.previewTitle(),
+                              frame: rects.title),
+            AccessibilityItem(id: "preview.direction",
+                              role: .staticText,
+                              label: AccessibilityLabels.previewDirection(direction),
+                              frame: rects.direction),
+            AccessibilityItem(id: "preview.status",
+                              role: .staticText,
+                              label: statusText,
+                              frame: rects.status)
+        ]
+        if let warningText, !warningText.isEmpty {
+            items.append(AccessibilityItem(id: "preview.warning",
+                                           role: .staticText,
+                                           label: warningText,
+                                           frame: rects.warning))
+        }
+
+        let buttons: [(PreviewButton, CGRect, Bool)] = [
+            (.finish, rects.finishButton, canFinish),
+            (.pin, rects.pinButton, canFinish),
+            (.save, rects.saveButton, canFinish),
+            (.cancel, rects.cancelButton, true)
+        ]
+        for (button, rect, enabled) in buttons {
+            items.append(AccessibilityItem(
+                id: "preview.\(buttonIdentifier(button))",
+                role: .button,
+                label: AccessibilityLabels.previewButton(button),
+                frame: rect,
+                isEnabled: enabled,
+                action: .preview(button)
+            ))
+        }
+        return items
+    }
+
+    private static func buttonIdentifier(_ button: PreviewButton) -> String {
+        switch button {
+        case .finish: return "finish"
+        case .pin: return "pin"
+        case .save: return "save"
+        case .cancel: return "cancel"
+        }
+    }
+
+    // MARK: - 录制控制条
+
+    /// 就绪态：开始录制 / 帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 取消；
+    /// 录制态：计时文本 + 停止；倒计时态：倒计时文本 + 取消。
+    static func recordingItems(phase: RecordingControlPhase,
+                               size: CGSize,
+                               options: RecordingOptions,
+                               elapsedText: String) -> [AccessibilityItem] {
+        switch phase {
+        case .ready:
+            let buttons: [(RecordButton, CGRect)] = [
+                (.start, RecordingControlLayout.startRect(in: size)),
+                (.frameRate, RecordingControlLayout.frameRateRect(in: size)),
+                (.quality, RecordingControlLayout.qualityRect(in: size)),
+                (.countdown, RecordingControlLayout.countdownRect(in: size)),
+                (.sound, RecordingControlLayout.soundRect(in: size)),
+                (.microphone, RecordingControlLayout.microphoneRect(in: size)),
+                (.cursor, RecordingControlLayout.cursorRect(in: size)),
+                (.cancel, RecordingControlLayout.cancelRect(in: size))
+            ]
+            return buttons.map { button, rect in
+                AccessibilityItem(
+                    id: "recording.\(recordingIdentifier(button))",
+                    role: .button,
+                    label: AccessibilityLabels.recordingButton(button, options: options),
+                    frame: rect,
+                    action: .recording(button)
+                )
+            }
+
+        case .countdown:
+            return [
+                AccessibilityItem(id: "recording.elapsed",
+                                  role: .staticText,
+                                  label: elapsedText,
+                                  help: AccessibilityLabels.recordingElapsedHelp(.countdown),
+                                  value: elapsedText,
+                                  frame: RecordingControlLayout.countdownLabelRect(in: size)),
+                AccessibilityItem(id: "recording.cancel",
+                                  role: .button,
+                                  label: AccessibilityLabels.recordingButton(.cancel, options: options),
+                                  frame: RecordingControlLayout.cancelRect(in: size),
+                                  action: .recording(.cancel))
+            ]
+
+        case .recording:
+            return [
+                AccessibilityItem(id: "recording.elapsed",
+                                  role: .staticText,
+                                  label: elapsedText,
+                                  help: AccessibilityLabels.recordingElapsedHelp(.recording),
+                                  value: elapsedText,
+                                  frame: RecordingControlLayout.elapsedLabelRect(in: size)),
+                AccessibilityItem(id: "recording.stop",
+                                  role: .button,
+                                  label: AccessibilityLabels.recordingButton(.stop, options: options),
+                                  frame: RecordingControlLayout.stopRect(in: size),
+                                  action: .recording(.stop))
+            ]
+        }
+    }
+
+    private static func recordingIdentifier(_ button: RecordButton) -> String {
+        switch button {
+        case .start: return "start"
+        case .stop: return "stop"
+        case .cancel: return "cancel"
+        case .frameRate: return "frameRate"
+        case .quality: return "quality"
+        case .countdown: return "countdown"
+        case .sound: return "sound"
+        case .microphone: return "microphone"
+        case .cursor: return "cursor"
+        }
+    }
+
+    // MARK: - 遮罩里的标注（只读描述）
+
+    /// 每个已落标注一条只读描述（方框 / 箭头 / 画笔 / 文本 / 马赛克）
+    static func annotationItems(annotations: [Annotation], scale: CGFloat) -> [AccessibilityItem] {
+        annotations.enumerated().map { index, annotation in
+            AccessibilityItem(
+                id: "annotation.\(index)",
+                role: .staticText,
+                label: AccessibilityLabels.annotation(annotation, ordinal: index + 1, scale: scale),
+                frame: annotationFrame(annotation)
+            )
+        }
+    }
+
+    /// 标注的包围盒（视图坐标）：方框 / 马赛克 / 文本是自身矩形，箭头 / 画笔按点集算
+    static func annotationFrame(_ annotation: Annotation) -> CGRect {
+        switch annotation.shape {
+        case .rectangle(let rect), .mosaic(let rect), .text(let rect, _, _):
+            return rect
+        case .arrow(let from, let to):
+            return CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
+                          width: abs(to.x - from.x), height: abs(to.y - from.y))
+        case .brush(let points):
+            guard let first = points.first else { return .zero }
+            var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+            for point in points.dropFirst() {
+                minX = min(minX, point.x)
+                maxX = max(maxX, point.x)
+                minY = min(minY, point.y)
+                maxY = max(maxY, point.y)
+            }
+            return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        }
+    }
+
+    // MARK: - 色盘（属性区「自定义颜色」打开的面板）
+
+    /// 色盘面板：色相 / 饱和度 / 明度三个可调滑块。
+    /// 色轮与明度条是自绘的（鼠标拖），键盘 / VoiceOver 用这三个滑块调色。
+    static func pickerItems(layout: SelectionPickerLayout,
+                            hue: CGFloat,
+                            saturation: CGFloat,
+                            value: CGFloat) -> [AccessibilityItem] {
+        let channels: [(PickerChannel, CGFloat, CGRect)] = [
+            (.hue, hue, layout.wheelRect),
+            (.saturation, saturation, layout.wheelRect),
+            (.brightness, value, layout.valueRect)
+        ]
+        return channels.map { channel, current, rect in
+            AccessibilityItem(
+                id: "picker.\(pickerIdentifier(channel))",
+                role: .slider,
+                label: AccessibilityLabels.pickerChannel(channel, value: current),
+                value: AccessibilityLabels.pickerValue(channel, value: current),
+                frame: rect,
+                action: .pickerAdjust(channel)
+            )
+        }
+    }
+
+    private static func pickerIdentifier(_ channel: PickerChannel) -> String {
+        switch channel {
+        case .hue: return "hue"
+        case .saturation: return "saturation"
+        case .brightness: return "brightness"
+        }
+    }
+
+    // MARK: - 贴图窗口
+
+    /// 贴图窗口的自定义操作（VoiceOver 可以在图片上直接选这些操作）
+    static func pinActions() -> [PinAction] {
+        [.copy, .saveAs, .actualSize, .close]
+    }
+
+    // MARK: - 数值 / 坐标换算
+
+    /// 滑块步进（VoiceOver 增减一档）：整段范围分成 20 档，按 0.5 取整，夹在范围内。
+    /// `steps` = 1 加一档，-1 减一档。
+    static func steppedSliderValue(current: CGFloat, range: ClosedRange<CGFloat>, steps: Int) -> CGFloat {
+        let span = range.upperBound - range.lowerBound
+        let step = max(span / 20, 0.5)
+        let raw = current + CGFloat(steps) * step
+        let rounded = (raw * 2).rounded() / 2
+        return min(max(rounded, range.lowerBound), range.upperBound)
+    }
+
+    /// 色盘通道步进（VoiceOver 增减一档）：一档 5%，夹在 0...1，按 0.01 取整
+    static func steppedChannelValue(current: CGFloat, steps: Int) -> CGFloat {
+        let raw = min(max(current, 0), 1) + CGFloat(steps) * 0.05
+        let rounded = (raw * 100).rounded() / 100
+        return min(max(rounded, 0), 1)
+    }
+
+    /// 视图坐标 → 屏幕坐标（NSAccessibilityElement 的 `accessibilityFrame` 要屏幕坐标）。
+    /// `windowRect` 是已经用 `convert(_:to: nil)` 换成窗口坐标的矩形；
+    /// `windowOriginOnScreen` 是窗口坐标系原点在屏幕上的位置（`window.convertToScreen` 得到）。
+    static func screenRect(windowRect: CGRect, windowOriginOnScreen: CGPoint) -> CGRect {
+        CGRect(x: windowRect.minX + windowOriginOnScreen.x,
+               y: windowRect.minY + windowOriginOnScreen.y,
+               width: windowRect.width,
+               height: windowRect.height)
+    }
+
+    /// 视图像素尺寸：视图坐标的尺寸 × backingScale，四舍五入
+    static func pixelSize(_ size: CGSize, scale: CGFloat) -> (width: Int, height: Int) {
+        (
+            width: max(Int((size.width * scale).rounded()), 0),
+            height: max(Int((size.height * scale).rounded()), 0)
+        )
+    }
+}

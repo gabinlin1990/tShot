@@ -258,5 +258,7 @@ extension SelectionView {
             confirm()
         }
         needsDisplay = true
+        // 工具 / 属性区展开 / 颜色选中态 / 撤销重做可用状态可能都变了：让 VoiceOver 重新读一遍
+        postAccessibilityLayoutChanged()
     }
 }

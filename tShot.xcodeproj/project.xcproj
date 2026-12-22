@@ -45,6 +45,7 @@
     { "kind": "file-reference", "path": "Tests/ColorMagnifierTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/ConfigRobustnessTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/CrossScreenComposeTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "kind": "file-reference", "path": "Tests/AccessibilityItemsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/CrossScreenStitchTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/DocumentModelTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "kind": "file-reference", "path": "Tests/GeometryTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

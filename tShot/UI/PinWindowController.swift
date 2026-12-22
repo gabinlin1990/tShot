@@ -337,6 +337,40 @@ private final class PinView: NSView {
         window.setFrame(CGRect(origin: origin, size: baseSize), display: true)
     }
 
+    // MARK: - 无障碍（VoiceOver）
+
+    /// 贴图是一张图：本体就是无障碍元素（role = image），标签报像素尺寸，帮助列出快捷键，
+    /// 复制 / 保存为… / 实际大小 / 关闭挂在自定义操作上（VoiceOver 的「操作」菜单里可选）
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .image }
+
+    override func accessibilityLabel() -> String? {
+        guard let image else { return L10n.t("贴图", "Pinned image") }
+        return AccessibilityLabels.pin(pixelWidth: image.width, pixelHeight: image.height)
+    }
+
+    override func accessibilityHelp() -> String? { AccessibilityLabels.pinHelp() }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        AccessibilityItems.pinActions().map { action in
+            NSAccessibilityCustomAction(name: AccessibilityLabels.pinAction(action)) { [weak self] in
+                self?.performPinAction(action)
+                return true
+            }
+        }
+    }
+
+    /// 贴图操作（右键菜单 / 快捷键 / VoiceOver 自定义操作共用同一批方法）
+    func performPinAction(_ action: PinAction) {
+        switch action {
+        case .copy: onCopy?()
+        case .saveAs: onSave?()
+        case .actualSize: resetToActualSize()
+        case .close: onClose?()
+        }
+    }
+
     // MARK: - 右键菜单
 
     override func rightMouseDown(with event: NSEvent) {
