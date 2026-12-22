@@ -103,6 +103,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runSelectionOverlayLayoutTests(), 0, "遮罩布局断言有失败")
     }
 
+    func testScreenSnapshot() {
+        XCTAssertEqual(runScreenSnapshotTests(), 0, "低内存冻结快照断言有失败")
+    }
+
     func testL10nTooltip() {
         XCTAssertEqual(runL10nTooltipTests(), 0, "文案与悬停说明断言有失败")
     }

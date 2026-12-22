@@ -13,10 +13,10 @@ private let captureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "t
 /// 本控制器负责把选区广播给其它屏的遮罩做高亮（`broadcastCrossScreenSelection`），
 /// 并在确认 / 保存 / 贴图时按 `CrossScreenCompose.plan` 逐屏裁剪再拼成一张图。
 final class CaptureFlowController {
-    /// 一块屏的遮罩上下文：屏 + 它的冻结整屏图 + 遮罩窗口/视图
+    /// 一块屏的遮罩上下文：屏 + 它的低内存冻结快照 + 遮罩窗口/视图
     private struct MaskTarget {
         let screen: NSScreen
-        let image: CGImage
+        let snapshot: ScreenSnapshot
         let window: MaskWindow
         let view: SelectionView
     }
@@ -67,17 +67,21 @@ final class CaptureFlowController {
         Task { @MainActor in
             defer { self.isPreparing = false }
             do {
-                // 1. 先把每块屏截成一张"冻结画面"（此时还没弹遮罩，画面就是用户正看到的样子）
-                var frozen: [(screen: NSScreen, image: CGImage)] = []
+                // 1. 逐屏截成"冻结画面"并立刻压成低内存快照（预览图 + 分块 PNG）；
+                //    每屏处理完就释放整屏原图，避免把所有屏的原图同时留在内存里
+                var frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)] = []
                 for screen in NSScreen.screens {
                     // 贴图窗口算进画面：二次截图能把贴在屏幕上的图一起框进去
                     let image = try await ScreenCapturer.captureFullScreen(
                         screen,
                         includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
                     )
-                    frozen.append((screen, image))
+                    guard let snapshot = ScreenSnapshot(image: image) else {
+                        throw CaptureError.encodeFailed
+                    }
+                    frozen.append((screen: screen, snapshot: snapshot))
                 }
-                // 2. 再用这张图铺遮罩
+                // 2. 再用快照铺遮罩
                 self.presentMask(frozen: frozen)
             } catch {
                 self.autoOCRNextCapture = false
@@ -86,8 +90,8 @@ final class CaptureFlowController {
         }
     }
 
-    /// 用冻结的截图铺遮罩：窗口不透明，画的就是刚才截到的图，底下没有真实窗口可点
-    private func presentMask(frozen: [(screen: NSScreen, image: CGImage)]) {
+    /// 用冻结快照铺遮罩：窗口不透明，画的就是刚才截到的降采样预览，底下没有真实窗口可点
+    private func presentMask(frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)]) {
         // 把 App 真正顶到前台，遮罩窗口才能成为 key window 接到 ESC / 回车。
         // 注意：macOS 14 新的 NSApp.activate() 在热键唤起这种后台时机不生效（实测 isActive 仍 false），
         // 只有 activate(ignoringOtherApps:) 能把 App 激活。
@@ -99,7 +103,7 @@ final class CaptureFlowController {
         autoOCRNextCapture = false
         var targets: [MaskTarget] = []
         for (index, item) in frozen.enumerated() {
-            let window = MaskWindow(screen: item.screen, screenshot: item.image)
+            let window = MaskWindow(screen: item.screen, snapshot: item.snapshot)
             guard let view = window.contentView as? SelectionView else { continue }
             // 跨屏选区：允许选区越过本屏边缘，拖到相邻屏继续拉框
             view.allowsCrossScreenSelection = true
@@ -178,7 +182,7 @@ final class CaptureFlowController {
             }
             // 轻微淡入（0.12s）：窗口此时已经是 key window，回车 / ESC / 拖动立刻可用，不拖慢手感
             window.fadeIn()
-            targets.append(MaskTarget(screen: item.screen, image: item.image, window: window, view: view))
+            targets.append(MaskTarget(screen: item.screen, snapshot: item.snapshot, window: window, view: view))
         }
         maskTargets = targets
     }
@@ -347,21 +351,20 @@ final class CaptureFlowController {
 
     // MARK: - 全局 OCR 选区
 
-    /// OCR 选区模式：框选松手 → 先记下要用的冻结整屏图 / 选区 / 屏幕，立刻收遮罩，
-    /// 再交给 `OCRSelectionService` 裁剪识别（结果浮窗 / 失败提示都显示在真实桌面上）。
+    /// OCR 选区模式：框选松手 → 按选区从快照方块解码出裁剪图，立刻收遮罩，
+    /// 再交给 `OCRSelectionService` 识别（结果浮窗 / 失败提示都显示在真实桌面上）。
     @MainActor
     private func performOCR(ownerIndex: Int, viewRect: CGRect) {
         guard maskTargets.indices.contains(ownerIndex) else { return }
         let owner = maskTargets[ownerIndex]
         let screenRect = owner.window.convertToScreen(owner.view.convert(viewRect, to: nil))
-        let fullImage = owner.image
-        let viewSize = owner.view.bounds.size
+        let pixelRect = OCRCrop.pixelRect(selection: viewRect, viewSize: owner.view.bounds.size,
+                                          imageSize: owner.snapshot.pixelSize)
+        let cropped = pixelRect.flatMap { owner.snapshot.croppedImage(pixelRect: $0) }
         let screen = owner.screen
         closeMaskWindows()
         OCRSelectionService.shared.recognize(
-            fullImage: fullImage,
-            viewSize: viewSize,
-            selection: viewRect,
+            croppedImage: cropped,
             screenRect: screenRect,
             screen: screen
         ) { [weak self] message in
@@ -453,7 +456,7 @@ final class CaptureFlowController {
         let specs = targets.map {
             CrossScreenCompose.ScreenSpec(
                 frame: $0.screen.frame,
-                pixelSize: CGSize(width: $0.image.width, height: $0.image.height)
+                pixelSize: $0.snapshot.pixelSize
             )
         }
         guard let plan = CrossScreenCompose.plan(selection: globalRect, screens: specs) else {
@@ -463,16 +466,22 @@ final class CaptureFlowController {
         // ① 单屏且选区完全落在起始屏里：沿用原来的裁剪 + 标注渲染（输出与旧版逐像素一致）
         if plan.pieces.count == 1, let piece = plan.pieces.first,
            piece.screenIndex == ownerIndex, plan.selection == globalRect {
-            let cropped = try ScreenCapturer.crop(owner.image, screen: owner.screen, globalRect: globalRect)
+            guard let cropRect = CaptureGeometry.pixelRect(
+                for: globalRect,
+                screenFrame: owner.screen.frame,
+                imageSize: owner.snapshot.pixelSize
+            ), let cropped = owner.snapshot.croppedImage(pixelRect: cropRect) else {
+                throw CaptureError.cropFailed
+            }
             let image = AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
             return ComposedImage(image: image, pointSize: plan.selection.size, globalRect: plan.selection)
         }
 
-        // ② 跨屏（或多屏里只有一块被选中）：逐屏裁剪 → 按方案拼接
+        // ② 跨屏（或多屏里只有一块被选中）：逐屏从快照方块裁剪 → 按方案拼接
         var pieces: [CGImage] = []
         for piece in plan.pieces {
             guard targets.indices.contains(piece.screenIndex),
-                  let cropped = targets[piece.screenIndex].image.cropping(to: piece.crop) else {
+                  let cropped = targets[piece.screenIndex].snapshot.croppedImage(pixelRect: piece.crop) else {
                 throw CaptureError.cropFailed
             }
             pieces.append(cropped)

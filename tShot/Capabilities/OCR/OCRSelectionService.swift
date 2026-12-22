@@ -26,7 +26,19 @@ final class OCRSelectionService {
                    onSuccess: (() -> Void)? = nil,
                    onError: @escaping (String) -> Void) {
         guard !isRunning else { return }
-        guard let cropped = OCRCrop.crop(from: fullImage, viewSize: viewSize, selection: selection) else {
+        let cropped = OCRCrop.crop(from: fullImage, viewSize: viewSize, selection: selection)
+        recognize(croppedImage: cropped, screenRect: screenRect, screen: screen,
+                  onSuccess: onSuccess, onError: onError)
+    }
+
+    /// 直接识别已裁剪好的选区图（低内存快照按选区解码后传入，不必把整屏原图解码进内存）
+    func recognize(croppedImage: CGImage?,
+                   screenRect: CGRect? = nil,
+                   screen: NSScreen? = nil,
+                   onSuccess: (() -> Void)? = nil,
+                   onError: @escaping (String) -> Void) {
+        guard !isRunning else { return }
+        guard let cropped = croppedImage else {
             onError(L10n.t("选区里没有可识别的画面（选区太小或超出屏幕）。", "The selection has nothing recognizable (too small or off-screen)."))
             return
         }

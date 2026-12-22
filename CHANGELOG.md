@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 低内存冻结快照（极致降内存）
+- 新增 `ScreenSnapshot`（Domain）：整屏冻结图压成「降采样预览（最长边 ≤1920，约 8 MB/4K 屏）+ 512×512 分块 PNG 压缩数据（桌面场景典型几百 KB/屏）」；按需解码命中方块（LRU 4 块）、按像素取色、按矩形跨块裁剪（左上原点方向 / 像素颜色与原图一致），不把 4K 原图常驻内存
+- `MaskWindow.colorSpace = .sRGB`：全屏遮罩窗口 backing 从 16-bit RGhA（63 MB/4K 屏）降到 8-bit BGRA（32 MB/4K 屏）；仅影响遮罩预览色彩转换，最终导出仍使用快照方块的原图颜色空间与像素
+- 截图 / 录屏选区：逐屏抓屏后立刻生成 `ScreenSnapshot` 并释放整屏原图；遮罩显示降采样预览，放大镜/取色按需解码方块、选区 OCR 只解码选区、确认/保存/贴图/跨屏合成只从方块裁剪选区图；预览马赛克用预览图，最终导出用原分辨率方块重渲染
+- 每块 4K Retina 屏遮罩期内存相关开销由 ~95 MB（原图 32 + backing 63）降到 ~40–45 MB（预览 8 + sRGB backing 32 + 分块压缩 + 少量缓存）；双屏由 ~190 MB 降到 ~85–95 MB；`ScreenSnapshotTests` 新增 46 项（总计 41 组 3141 项）
+
 ### 修复：截图遮罩窗口内存泄漏
 - 修复 `CaptureFlowController` 的 `onLongCapture` 闭包强引用 `window` / 整屏冻结图导致的循环引用：`MaskWindow → contentView(SelectionView) → 闭包 → MaskWindow` 使每次截图的整屏遮罩窗口（含 4K 截图 + 两张 CA 位图）关闭后仍留在内存，占用随截图次数线性上涨（实测 3 次截图约 560 MB）
 - 闭包改为只弱引用 `window` 并只捕获 `ownerScreen`；`closeMaskWindows()` 关闭后立刻把 `contentView` 置 nil，及时释放整屏截图与遮罩位图

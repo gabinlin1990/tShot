@@ -28,8 +28,9 @@ class SelectionView: NSView {
         NSColor(srgbRed: 1.00, green: 1.00, blue: 1.00, alpha: 1)    // 白
     ]
 
+    /// 冻结屏低内存快照：显示用降采样预览，取色 / 放大镜 / 裁剪按需解码原图方块
+    let snapshot: ScreenSnapshot
     let screenshotImage: NSImage
-    let screenshotCG: CGImage
 
     var mode: DragMode = .none
 
@@ -135,9 +136,9 @@ class SelectionView: NSView {
     /// 正在为别的屏做「跨屏选区」的被动高亮显示（自己不接交互、不画标注/工具栏）
     var isPassiveCrossScreen: Bool { crossScreenHighlight != nil }
 
-    init(frame frameRect: NSRect, screenshot: CGImage) {
-        screenshotImage = NSImage(cgImage: screenshot, size: frameRect.size)
-        screenshotCG = screenshot
+    init(frame frameRect: NSRect, snapshot: ScreenSnapshot) {
+        self.snapshot = snapshot
+        screenshotImage = NSImage(cgImage: snapshot.previewImage, size: frameRect.size)
         styleStore = ToolStyleStore(persistingTo: .standard)
         super.init(frame: frameRect)
     }
@@ -396,13 +397,15 @@ class SelectionView: NSView {
         if isShortcutHelpVisible { drawShortcutHelp() }
     }
 
-    /// 预览的马赛克源：整屏冻结截图 + 「视图坐标 → 源图像素（左上原点）」映射
+    /// 预览的马赛克源：降采样预览图 + 「视图坐标 → 源图像素（左上原点）」映射
+    /// （最终导出仍用原分辨率裁剪图重新渲染，预览只看位置/风格）
     func previewMosaicSource() -> AnnotationPainter.MosaicSource? {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
-        let sx = CGFloat(screenshotCG.width) / bounds.width
-        let sy = CGFloat(screenshotCG.height) / bounds.height
+        let preview = snapshot.previewImage
+        let sx = CGFloat(preview.width) / bounds.width
+        let sy = CGFloat(preview.height) / bounds.height
         return AnnotationPainter.MosaicSource(
-            image: screenshotCG,
+            image: preview,
             viewToImage: CGAffineTransform(a: sx, b: 0, c: 0, d: -sy,
                                            tx: 0, ty: bounds.height * sy)
         )

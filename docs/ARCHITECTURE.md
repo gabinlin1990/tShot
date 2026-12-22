@@ -12,11 +12,11 @@ tShot/
 │   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture）
 │   ├── HotKeyCenter.swift、ScreenPermission.swift
 │   └── LaunchAtLoginService.swift、FirstLaunchGuideWindowController.swift
-├── Domain/             # 纯逻辑层（46 个文件，全部有/可写单测）
+├── Domain/             # 纯逻辑层（49 个文件，全部有/可写单测）
 │   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
 │   ├── 跨屏合成：CrossScreenCompose
 │   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
-│   ├── 截图/输出：CaptureGeometry、ScreenCapturer、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
+│   ├── 截图/输出：CaptureGeometry、ScreenCapturer、ScreenSnapshot（低内存冻结快照：降采样预览 + 512 分块 PNG + 按需解码方块）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
 │   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 中英标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
 ├── UI/                 # AppKit 视图与窗口控制器
@@ -57,7 +57,8 @@ docs/                   # 文档（本目录）
 ⌥⌘A / 菜单「截图」
   → 权限检查（无权限则引导去系统设置）
   → ScreenCapturer.captureFullScreen：逐屏抓一张冻结截图（此时还没弹遮罩）
-  → 激活 App，presentMask：每块屏建一个 MaskWindow，contentView = SelectionView(截图)
+  → 每屏立即压成 ScreenSnapshot（降采样预览 + 512 分块 PNG）并释放整屏原图
+  → 激活 App，presentMask：每块屏建一个 MaskWindow（sRGB 8-bit backing），contentView = SelectionView(快照)
   → 用户拖选 / 移动 / 拉伸 → 回车
   → 视图坐标 → 窗口坐标 → 全局屏幕坐标（convert → convertToScreen）
   → ScreenCapturer.crop：CaptureGeometry.pixelRect 把屏幕坐标换算成像素矩形，从冻结图裁出

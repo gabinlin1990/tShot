@@ -159,11 +159,14 @@ extension SelectionView {
         // 选区 → 全局屏幕坐标：给「正在识别文字…」进度提示定位用（贴选区上方）
         let windowRect = convert(selection, to: nil)
         let screenRect = window?.convertToScreen(windowRect)
+        // 只按选区解码快照方块，不把整屏原图解码进内存
+        let pixelRect = OCRCrop.pixelRect(selection: selection, viewSize: bounds.size,
+                                          imageSize: snapshot.pixelSize)
+        let cropped = pixelRect.flatMap { snapshot.croppedImage(pixelRect: $0) }
         OCRSelectionService.shared.recognize(
-            fullImage: screenshotCG,
-            viewSize: bounds.size,
-            selection: selection,
+            croppedImage: cropped,
             screenRect: screenRect,
+            screen: window?.screen,
             onSuccess: { [weak self] in
                 self?.announceAccessibility(AccessibilityLabels.ocrFinished())
             },

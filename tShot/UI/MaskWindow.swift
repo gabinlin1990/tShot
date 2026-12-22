@@ -9,8 +9,8 @@ class MaskWindow: NSWindow {
 
     /// - Parameters:
     ///   - screen: 这块遮罩盖哪块屏
-    ///   - screenshot: 触发时抓到的"冻结画面"，遮罩里画的不是真实窗口而是这张图
-    init(screen: NSScreen, screenshot: CGImage) {
+    ///   - snapshot: 触发时抓到的"冻结画面"低内存快照（预览图显示 + 分块原图按需解码）
+    init(screen: NSScreen, snapshot: ScreenSnapshot) {
         super.init(
             contentRect: screen.frame,
             styleMask: [.borderless],
@@ -22,6 +22,8 @@ class MaskWindow: NSWindow {
         // 不透明窗口：整块屏幕都是我们画的一张图，底下没有任何别的窗口可以点到
         isOpaque = true
         backgroundColor = .black
+        // 8-bit sRGB backing（32 MB/4K 屏）；不指定会走 16-bit RGhA（63 MB/4K 屏）
+        colorSpace = .sRGB
         hasShadow = false
         isMovable = false
         isReleasedWhenClosed = false
@@ -33,7 +35,7 @@ class MaskWindow: NSWindow {
         setFrame(screen.frame, display: true)
         contentView = SelectionView(
             frame: CGRect(origin: .zero, size: screen.frame.size),
-            screenshot: screenshot
+            snapshot: snapshot
         )
     }
 

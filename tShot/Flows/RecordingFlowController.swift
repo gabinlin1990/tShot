@@ -65,11 +65,14 @@ final class RecordingFlowController {
         Task { @MainActor in
             defer { self.isPreparing = false }
             do {
-                // 先把每块屏截成冻结画面（铺遮罩前，用户看到的原始画面）
-                var frozen: [(screen: NSScreen, image: CGImage)] = []
+                // 先把每块屏截成冻结画面（铺遮罩前，用户看到的原始画面），并立刻压成低内存快照
+                var frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)] = []
                 for screen in NSScreen.screens {
                     let image = try await ScreenCapturer.captureFullScreen(screen)
-                    frozen.append((screen: screen, image: image))
+                    guard let snapshot = ScreenSnapshot(image: image) else {
+                        throw CaptureError.encodeFailed
+                    }
+                    frozen.append((screen: screen, snapshot: snapshot))
                 }
                 self.presentMask(frozen: frozen)
             } catch {
@@ -78,14 +81,14 @@ final class RecordingFlowController {
         }
     }
 
-    /// 用冻结的截图铺遮罩，SelectionView 进入「录制选区」模式（不画标注、没有工具栏）
-    private func presentMask(frozen: [(screen: NSScreen, image: CGImage)]) {
+    /// 用冻结快照铺遮罩，SelectionView 进入「录制选区」模式（不画标注、没有工具栏）
+    private func presentMask(frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)]) {
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
 
         for (index, item) in frozen.enumerated() {
-            let window = MaskWindow(screen: item.screen, screenshot: item.image)
+            let window = MaskWindow(screen: item.screen, snapshot: item.snapshot)
             guard let view = window.contentView as? SelectionView else { continue }
             view.isRecordingPicker = true
 

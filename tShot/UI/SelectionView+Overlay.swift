@@ -128,9 +128,9 @@ extension SelectionView {
 
     /// 光标下的像素颜色（放大镜与 `c` 键共用）
     func colorSample(atViewPoint point: CGPoint) -> (pixel: (x: Int, y: Int), sample: ColorMagnifier.Sample)? {
-        let imageSize = CGSize(width: screenshotCG.width, height: screenshotCG.height)
-        let pixel = ColorMagnifier.pixelCoordinate(viewPoint: point, viewSize: bounds.size, imageSize: imageSize)
-        guard let sample = ColorMagnifier.sample(from: screenshotCG, pixel: pixel) else { return nil }
+        let pixel = ColorMagnifier.pixelCoordinate(viewPoint: point, viewSize: bounds.size,
+                                                   imageSize: snapshot.pixelSize)
+        guard let sample = snapshot.sample(atPixel: pixel) else { return nil }
         return (pixel: pixel, sample: sample)
     }
 
@@ -181,12 +181,11 @@ extension SelectionView {
         let infoWidth = max(plain.size().width, flash.size().width) + SelectionView.magnifierSwatchWidth
         let size = ColorMagnifier.panelSize(infoWidth: infoWidth)
         let panel = ColorMagnifier.panelFrame(cursor: cursor, panelSize: size, bounds: bounds)
-        let imageSize = CGSize(width: screenshotCG.width, height: screenshotCG.height)
         return MagnifierRender(
             panel: panel,
             lens: ColorMagnifier.lensRect(in: panel),
             info: ColorMagnifier.infoRect(in: panel),
-            region: ColorMagnifier.zoomRegion(imageSize: imageSize, center: picked.pixel),
+            region: ColorMagnifier.zoomRegion(imageSize: snapshot.pixelSize, center: picked.pixel),
             pixelX: picked.pixel.x,
             pixelY: picked.pixel.y,
             sample: picked.sample,
@@ -322,7 +321,7 @@ extension SelectionView {
         // （镜片裁成圆角方形，和圆角面板呼应）
         let columns = Int(render.region.width)
         let rows = Int(render.region.height)
-        if columns > 0, rows > 0, let crop = screenshotCG.cropping(to: render.region) {
+        if columns > 0, rows > 0, let crop = snapshot.croppedImage(pixelRect: render.region) {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(roundedRect: render.lens, xRadius: 4, yRadius: 4).addClip()
 
