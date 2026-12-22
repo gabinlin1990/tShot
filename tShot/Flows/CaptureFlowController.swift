@@ -223,11 +223,12 @@ final class CaptureFlowController {
         }
     }
 
-    /// 回车 / 工具栏 ✓ 的出口：按设置里的「确认动作」执行（默认复制到剪贴板）。
+    /// 回车 / 工具栏 ✓ 的出口：按设置里的「默认保存行为」执行（默认复制到剪贴板）。
     /// - 复制：写剪贴板 + 存暂存
     /// - 贴图：原位贴到屏幕上 + 存暂存
+    /// - 直接保存到目录：按图片格式 / 质量存到默认保存目录 + 存暂存
     /// - 保存：走 NSSavePanel 手动选位置（这种手动保存不再额外自动保存）
-    /// 「自动保存」开着且这次不是手动保存动作 → 再往自动保存目录存一份 PNG。
+    /// 「自动保存」开着且这次不是手动保存动作 → 再往默认目录存一份（按图片格式 / 质量）。
     private func performConfirmAction(image: CGImage, pointSize: CGSize, screenRect: CGRect) {
         let preferences = OutputPreferencesStore.load()
 
@@ -251,30 +252,59 @@ final class CaptureFlowController {
             let autoSaved = autoSave(image: image, preferences: preferences)
             notify(image: image, action: .pin, autoSavedURL: autoSaved)
 
+        case .saveToDirectory:
+            saveToDirectory(image: image, pointSize: pointSize, preferences: preferences)
+
         case .save:
             promptSave(image, pointSize: pointSize)
         }
     }
 
-    /// 自动保存：按设置把图额外存一份 PNG 到自动保存目录（重名自动 -2/-3 后缀），返回存到的文件。
-    /// 没开开关就返回 nil；失败只记日志（不影响已经复制/贴好的图）。
-    private func autoSave(image: CGImage, preferences: OutputPreferences) -> URL? {
-        guard preferences.autoSaveEnabled else { return nil }
-        // 沙盒下用户选的目录靠 security-scoped bookmark 授权：写之前 startAccessing，写完 stopAccessing
-        if let refreshed = OutputPreferencesStore.refreshedPreferencesIfBookmarkStale(preferences) {
-            OutputPreferencesStore.save(refreshed)   // 目录被移动/重命名过：顺手更新 bookmark
-        }
-        let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(OutputPreferencesStore.load())
+    /// 直接保存到默认保存目录（按图片格式 / 质量；重名自动 -2/-3 后缀）
+    private func saveToDirectory(image: CGImage, pointSize: CGSize, preferences: OutputPreferences) {
+        let current = prepareDirectoryPreferences(preferences)
+        let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
         let didAccess = directory.startAccessingSecurityScopedResource()
         defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
         do {
-            let url = try ScreenshotOutput.autoSave(image, in: directory)
+            let url = try ScreenshotOutput.autoSave(image, in: directory,
+                                                    format: current.imageFormat,
+                                                    quality: current.imageQuality)
+            captureLogger.info("已保存到默认目录: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
+            addToShelf(image: image, pointSize: pointSize)
+            notify(image: image, action: .saveToDirectory, savedURL: url)
+        } catch {
+            showError(error)
+        }
+    }
+
+    /// 自动保存：按设置把图额外存一份到默认保存目录（重名自动 -2/-3 后缀），返回存到的文件。
+    /// 没开开关就返回 nil；失败只记日志（不影响已经复制/贴好的图）。
+    private func autoSave(image: CGImage, preferences: OutputPreferences) -> URL? {
+        guard preferences.autoSaveEnabled else { return nil }
+        let current = prepareDirectoryPreferences(preferences)
+        let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
+        let didAccess = directory.startAccessingSecurityScopedResource()
+        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
+        do {
+            let url = try ScreenshotOutput.autoSave(image, in: directory,
+                                                    format: current.imageFormat,
+                                                    quality: current.imageQuality)
             captureLogger.info("已自动保存到: \(url.path, privacy: .public)")
             return url
         } catch {
             captureLogger.error("自动保存失败: \(error.localizedDescription, privacy: .public)")
             return nil
         }
+    }
+
+    /// 目录 bookmark 过期时重造并保存（目录被移动/重命名过：顺手更新），返回最新偏好
+    private func prepareDirectoryPreferences(_ preferences: OutputPreferences) -> OutputPreferences {
+        if let refreshed = OutputPreferencesStore.refreshedPreferencesIfBookmarkStale(preferences) {
+            OutputPreferencesStore.save(refreshed)
+            return refreshed
+        }
+        return preferences
     }
 
     /// 缩略通知浮窗（不抢焦点，2.5s 自动消失；有文件时点一下在 Finder 里显示）
@@ -448,19 +478,22 @@ final class CaptureFlowController {
             target.window.orderOut(nil)
         }
 
+        let preferences = OutputPreferencesStore.load()
         let panel = NSSavePanel()
         panel.title = L10n.t("保存截图", "Save Screenshot")
         panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName()
-        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(format: preferences.imageFormat)
+        panel.allowedContentTypes = [preferences.imageFormat.contentType]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        // 起始目录：设置里配过的自动保存目录（没配就是桌面）
-        panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(OutputPreferencesStore.load())
+        // 起始目录：设置里配过的默认保存目录（没配就是默认目录）
+        panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
 
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try ScreenshotOutput.writePNG(image, to: url)
+                try ScreenshotOutput.write(image, to: url,
+                                           format: preferences.imageFormat,
+                                           quality: preferences.imageQuality)
                 closeMaskWindows()
                 captureLogger.info("已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
                 addToShelf(image: image, pointSize: pointSize)

@@ -85,6 +85,9 @@ swiftc -O \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/OutputPreferencesStore.swift \
+  tShot/Domain/OutputFormat.swift \
+  tShot/Domain/RecordingOutputPreferencesStore.swift \
+  tShot/Domain/RecordingOutput.swift \
   tShot/Domain/OutputNotice.swift \
   tShot/Domain/ThumbnailNotificationLayout.swift \
   tShot/Domain/PanelStyle.swift \
@@ -120,6 +123,7 @@ swiftc -O \
   Tests/RecordingTimelineTests.swift \
   Tests/ShelfStoreTests.swift \
   Tests/OutputPreferencesTests.swift \
+  Tests/OutputFormatTests.swift \
   Tests/ThumbnailNotificationTests.swift \
   Tests/HotKeyConflictTests.swift \
   Tests/ConfigRobustnessTests.swift \

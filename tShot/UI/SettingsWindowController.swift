@@ -8,6 +8,7 @@ enum SettingsPage: CaseIterable {
     case general
     case shortcuts
     case capture
+    case recording
     case annotate
     case ocr
 
@@ -16,6 +17,7 @@ enum SettingsPage: CaseIterable {
         case .general: return L10n.t("通用", "General")
         case .shortcuts: return L10n.t("快捷键", "Shortcuts")
         case .capture: return L10n.t("截图", "Capture")
+        case .recording: return L10n.t("录屏", "Recording")
         case .annotate: return L10n.t("标注", "Annotation")
         case .ocr: return L10n.t("OCR", "OCR")
         }
@@ -24,7 +26,8 @@ enum SettingsPage: CaseIterable {
 
 /// 「tShot 设置」窗口：左侧分区导航 + 右侧表单，程序员简洁风（无图标 / 无卡片装饰）。
 /// 分区按功能拆开，后续新配置只加 Page（或加分区），不会把首页越堆越长。
-/// 录屏的帧率 / 光标不在这里配——每次触发录屏时在选区旁的控制条上现选。
+/// 录屏的输出路径 / 保存行为 / 视频格式在「录屏」页配；帧率 / 清晰度 / 光标等采集参数
+/// 不在这里配——每次触发录屏时在选区旁的控制条上现选。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     let captureRecorder: HotKeyRecorderView
     let recordingRecorder: HotKeyRecorderView
@@ -42,11 +45,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let languagePopup = NSPopUpButton()
     let shelfMaxPopup = NSPopUpButton()
     let statusBarCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    // 输出分区
+    // 截图输出分区
     let confirmActionPopup = NSPopUpButton()
     let autoSaveCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     var autoSavePathLabel: NSTextField?
     var autoSaveResetButton: NSButton?
+    let imageFormatPopup = NSPopUpButton()
+    let imageQualityPopup = NSPopUpButton()
+    var imageFormatHelpButton: NSButton?
+    // 录屏输出分区
+    let recordingSaveBehaviorPopup = NSPopUpButton()
+    let videoFormatPopup = NSPopUpButton()
+    var recordingPathLabel: NSTextField?
+    var recordingResetButton: NSButton?
+    var videoFormatHelpButton: NSButton?
     // 启动分区
     let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     var launchAtLoginHint: NSTextField?
@@ -175,6 +187,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         styleResetButton = nil
         autoSavePathLabel = nil
         autoSaveResetButton = nil
+        imageFormatHelpButton = nil
+        recordingPathLabel = nil
+        recordingResetButton = nil
+        videoFormatHelpButton = nil
         launchAtLoginHint = nil
 
         let contentWidth = content.bounds.width
@@ -352,6 +368,102 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let path = OutputPreferencesStore.displayPath(preferences)
         autoSavePathLabel?.stringValue = L10n.t("保存到：\(path)", "Saves to: \(path)")
         autoSaveResetButton?.isEnabled = !OutputPreferencesStore.isUsingDefaultDirectory(preferences)
+    }
+
+    @objc func imageFormatChanged() {
+        let index = imageFormatPopup.indexOfSelectedItem
+        guard ImageFormat.allCases.indices.contains(index) else { return }
+        var preferences = OutputPreferencesStore.load()
+        preferences.imageFormat = ImageFormat.allCases[index]
+        OutputPreferencesStore.save(preferences)
+        refreshImageFormatControls()
+    }
+
+    @objc func imageQualityChanged() {
+        let index = imageQualityPopup.indexOfSelectedItem
+        guard ImageQuality.allCases.indices.contains(index) else { return }
+        var preferences = OutputPreferencesStore.load()
+        preferences.imageQuality = ImageQuality.allCases[index]
+        OutputPreferencesStore.save(preferences)
+    }
+
+    /// 图片格式 / 质量控件状态 + 格式旁 ? 说明跟着当前设置走
+    func refreshImageFormatControls() {
+        let preferences = OutputPreferencesStore.load()
+        if let index = ImageFormat.allCases.firstIndex(of: preferences.imageFormat) {
+            imageFormatPopup.selectItem(at: index)
+        }
+        if let index = ImageQuality.allCases.firstIndex(of: preferences.imageQuality) {
+            imageQualityPopup.selectItem(at: index)
+        }
+        imageQualityPopup.isEnabled = preferences.imageFormat.supportsQuality
+        let helpText = preferences.imageFormat.helpText
+        imageFormatHelpButton?.toolTip = helpText
+        imageFormatHelpButton?.setAccessibilityLabel(helpText)
+        imageFormatHelpButton?.setAccessibilityHelp(helpText)
+    }
+
+    @objc func recordingSaveBehaviorChanged() {
+        let index = recordingSaveBehaviorPopup.indexOfSelectedItem
+        guard RecordingSaveBehavior.allCases.indices.contains(index) else { return }
+        var preferences = RecordingOutputPreferencesStore.load()
+        preferences.saveBehavior = RecordingSaveBehavior.allCases[index]
+        RecordingOutputPreferencesStore.save(preferences)
+    }
+
+    /// 选录屏默认保存目录（NSOpenPanel 选文件夹）
+    @objc func chooseRecordingDirectory() {
+        var preferences = RecordingOutputPreferencesStore.load()
+        let panel = NSOpenPanel()
+        panel.title = L10n.t("选择录屏保存目录", "Choose Recording Folder")
+        panel.prompt = L10n.t("选择", "Choose")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = RecordingOutputPreferencesStore.resolvedDirectory(preferences)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        preferences.directoryPath = url.path
+        // 沙盒下重启后仍要能写这个目录：同时存一份 security-scoped bookmark
+        preferences.directoryBookmark = OutputPreferencesStore.makeDirectoryBookmark(for: url)
+        RecordingOutputPreferencesStore.save(preferences)
+        refreshRecordingPathLabel()
+    }
+
+    @objc func resetRecordingDirectory() {
+        var preferences = RecordingOutputPreferencesStore.load()
+        preferences.directoryPath = nil
+        preferences.directoryBookmark = nil
+        RecordingOutputPreferencesStore.save(preferences)
+        refreshRecordingPathLabel()
+    }
+
+    func refreshRecordingPathLabel() {
+        let preferences = RecordingOutputPreferencesStore.load()
+        let path = RecordingOutputPreferencesStore.displayPath(preferences)
+        recordingPathLabel?.stringValue = L10n.t("保存到：\(path)", "Saves to: \(path)")
+        recordingResetButton?.isEnabled = !RecordingOutputPreferencesStore.isUsingDefaultDirectory(preferences)
+    }
+
+    @objc func videoFormatChanged() {
+        let index = videoFormatPopup.indexOfSelectedItem
+        guard VideoFormat.allCases.indices.contains(index) else { return }
+        var preferences = RecordingOutputPreferencesStore.load()
+        preferences.videoFormat = VideoFormat.allCases[index]
+        RecordingOutputPreferencesStore.save(preferences)
+        refreshVideoFormatControls()
+    }
+
+    /// 视频格式控件 + 格式旁 ? 说明跟着当前设置走
+    func refreshVideoFormatControls() {
+        let preferences = RecordingOutputPreferencesStore.load()
+        if let index = VideoFormat.allCases.firstIndex(of: preferences.videoFormat) {
+            videoFormatPopup.selectItem(at: index)
+        }
+        let helpText = preferences.videoFormat.helpText
+        videoFormatHelpButton?.toolTip = helpText
+        videoFormatHelpButton?.setAccessibilityLabel(helpText)
+        videoFormatHelpButton?.setAccessibilityHelp(helpText)
     }
 
     @objc func launchAtLoginToggled() {

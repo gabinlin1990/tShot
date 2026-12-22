@@ -103,20 +103,25 @@ enum RecordingGeometry {
         return CGFloat(min(max(1 - age / duration, 0), 1))
     }
 
-    /// 默认输出文件名：`tShot yyyy-MM-dd HH.mm.ss.mp4`（与截图的命名规则一致）
-    static func defaultOutputFileName(date: Date = Date(), timeZone: TimeZone = .current) -> String {
+    /// 默认输出文件名：`tShot yyyy-MM-dd HH.mm.ss.<扩展名>`（与截图命名规则一致；默认 mp4）
+    static func defaultOutputFileName(date: Date = Date(),
+                                      timeZone: TimeZone = .current,
+                                      format: VideoFormat = .mp4) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return "tShot \(formatter.string(from: date)).mp4"
+        return "tShot \(formatter.string(from: date)).\(format.fileExtension)"
     }
 
     /// 默认输出路径：桌面（或指定目录）+ 默认文件名
-    static func defaultOutputURL(date: Date = Date(), timeZone: TimeZone = .current, directory: URL? = nil) -> URL {
+    static func defaultOutputURL(date: Date = Date(),
+                                 timeZone: TimeZone = .current,
+                                 directory: URL? = nil,
+                                 format: VideoFormat = .mp4) -> URL {
         let folder = directory
             ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
-        return folder.appendingPathComponent(defaultOutputFileName(date: date, timeZone: timeZone))
+        return folder.appendingPathComponent(defaultOutputFileName(date: date, timeZone: timeZone, format: format))
     }
 }

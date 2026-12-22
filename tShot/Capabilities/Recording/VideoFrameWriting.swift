@@ -13,8 +13,9 @@ protocol VideoFrameWriting: AnyObject {
     var audioFrameCount: Int { get }
 
     /// 准备写文件：创建编码器（includesAudio 时再加一条 AAC 音频输入）、清空可能存在的旧文件。
+    /// `format` 决定容器类型（当前仅 .mp4，后续可扩展）。
     /// 失败抛 RecordingError（.writerFailed 等）。
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws
 
     /// 追加一帧视频（sample buffer 自带 PTS）。不抛错：失败会记下来，在 finish 时抛出。
     func append(_ sampleBuffer: CMSampleBuffer)

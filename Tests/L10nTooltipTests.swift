@@ -69,7 +69,7 @@ func runL10nTooltipTests() -> Int {
     lExpectEqual(L10n.effectiveLanguage, "zh-Hans", "切到简体中文后生效语言 = zh-Hans")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .tool(.rectangle)), "方框", "中文：方框")
     lExpectEqual(SelectionToolbarTooltip.tip(for: .color(2)), "颜色：绿", "中文：绿色 → 颜色：绿")
-    lExpectEqual(SelectionToolbarTooltip.tip(for: .save), "保存为 PNG…", "中文：保存")
+    lExpectEqual(SelectionToolbarTooltip.tip(for: .save), "保存…", "中文：保存")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     lExpectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
 
@@ -78,11 +78,11 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     lExpectEqual(OCRError.invalidImage.errorDescription, "No image to recognize.", "英文：OCR 无图错误")
     lExpectEqual(RecordingError.emptyRecording.errorDescription, "No frames were recorded", "英文：录屏空结果错误")
-    lExpectEqual(ScreenshotOutput.OutputError.encodeFailed.errorDescription, "Could not encode the screenshot to PNG.", "英文：PNG 编码失败")
+    lExpectEqual(ScreenshotOutput.OutputError.encodeFailed.errorDescription, "Could not encode the screenshot.", "英文：图片编码失败")
     L10n.language = .simplifiedChinese
     lExpectEqual(OCRError.invalidImage.errorDescription, "没有可识别的图像。", "中文：OCR 无图错误")
     lExpectEqual(RecordingError.emptyRecording.errorDescription, "没有录到任何画面", "中文：录屏空结果错误")
-    lExpectEqual(ScreenshotOutput.OutputError.encodeFailed.errorDescription, "无法把截图编码成 PNG。", "中文：PNG 编码失败")
+    lExpectEqual(ScreenshotOutput.OutputError.encodeFailed.errorDescription, "无法把截图编码成图片。", "中文：图片编码失败")
 
     // MARK: 3.6) 停止录屏确认框（默认安全项「继续录制」在前，停止按钮下标 1）
 

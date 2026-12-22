@@ -135,6 +135,11 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     input.confirmAction = .pin
     input.autoSaveEnabled = true
     input.autoSaveDirectory = "/Users/x/Desktop"
+    input.imageFormat = "JPEG"
+    input.imageQuality = "Low"
+    input.recordingSaveBehavior = "Folder"
+    input.recordingDirectory = "/Users/x/Movies/tShot"
+    input.recordingVideoFormat = "MP4"
     input.launchAtLogin = .enabled
 
     let text = DiagnosticsReport.text(input)
@@ -152,11 +157,15 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     lgdExpect(text.contains(ConfirmAction.pin.shortTitle), "含确认动作")
     lgdExpect(text.contains(L10n.t("开", "on")), "含自动保存开关状态")
     lgdExpect(text.contains("/Users/x/Desktop"), "含自动保存目录")
+    lgdExpect(text.contains("JPEG"), "含图片格式")
+    lgdExpect(text.contains("Low"), "含图片质量")
+    lgdExpect(text.contains("/Users/x/Movies/tShot"), "含录屏保存目录")
+    lgdExpect(text.contains("MP4"), "含视频格式")
     lgdExpect(text.contains(input.ocrAccuracy), "含 OCR 精度")
     lgdExpect(text.contains("3 / 12"), "含暂存当前 / 上限")
     lgdExpect(text.contains("2"), "含贴图数量")
     lgdExpect(text.contains(DiagnosticsReport.launchAtLoginText(.enabled)), "含开机自启状态")
-    lgdExpectEqual(lines.count, 11, "共 11 行（都是有标签的信息行）")
+    lgdExpectEqual(lines.count, 13, "共 13 行（都是有标签的信息行）")
 
     // 未授权 / 自动保存关 → 文案跟着变
     var offInput = input

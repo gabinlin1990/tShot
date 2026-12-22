@@ -18,6 +18,10 @@ extension SettingsWindowController {
         styleResetButton = nil
         autoSavePathLabel = nil
         autoSaveResetButton = nil
+        imageFormatHelpButton = nil
+        recordingPathLabel = nil
+        recordingResetButton = nil
+        videoFormatHelpButton = nil
         launchAtLoginHint = nil
 
         switch page {
@@ -27,6 +31,8 @@ extension SettingsWindowController {
             renderPage(shortcutSections())
         case .capture:
             renderPage(captureSections())
+        case .recording:
+            renderPage(recordingOutputSections())
         case .annotate:
             renderPage(annotationSections())
         case .ocr:
@@ -78,6 +84,16 @@ extension SettingsWindowController {
     private func makeResetButton(title: String, action: Selector) -> NSButton {
         let button = NSButton(title: title, target: self, action: action)
         button.bezelStyle = .rounded
+        return button
+    }
+
+    /// 文件类型旁的国际化问号说明按钮（悬停显示 tooltip，读屏器也朗读同一段说明）
+    private func makeHelpButton(_ helpText: String) -> NSButton {
+        let button = NSButton(title: "", target: nil, action: nil)
+        button.bezelStyle = .helpButton
+        button.toolTip = helpText
+        button.setAccessibilityLabel(helpText)
+        button.setAccessibilityHelp(helpText)
         return button
     }
 
@@ -171,16 +187,16 @@ extension SettingsWindowController {
         ]
     }
 
-    // MARK: - 截图：输出 / 截图暂存
+    // MARK: - 截图：输出（保存行为 / 目录 / 图片格式与质量） / 截图暂存
 
     private func captureSections() -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("输出", "Output"), height: 150) { section, width in
-                let confirmLabel = self.makeLabel(L10n.t("确认动作", "Confirm action"))
-                confirmLabel.frame = NSRect(x: 0, y: 94, width: 110, height: 18)
+            SettingsSectionSpec(title: L10n.t("输出", "Output"), height: 280) { section, width in
+                let confirmLabel = self.makeLabel(L10n.t("默认保存行为", "Save behavior"))
+                confirmLabel.frame = NSRect(x: 0, y: 220, width: 110, height: 18)
                 section.addSubview(confirmLabel)
 
-                self.confirmActionPopup.frame = NSRect(x: 118, y: 90, width: 200, height: 26)
+                self.confirmActionPopup.frame = NSRect(x: 118, y: 216, width: 230, height: 26)
                 self.confirmActionPopup.removeAllItems()
                 for action in ConfirmAction.allCases {
                     self.confirmActionPopup.addItem(withTitle: action.title)
@@ -194,16 +210,16 @@ extension SettingsWindowController {
                 section.addSubview(self.confirmActionPopup)
 
                 let autoSave = self.autoSaveCheckbox
-                autoSave.title = L10n.t("每次确认（手动保存除外）额外自动保存一份 PNG",
-                                        "Also auto-save a PNG on every confirm (except manual save)")
-                autoSave.frame = NSRect(x: 0, y: 60, width: width, height: 24)
+                autoSave.title = L10n.t("每次确认（手动保存除外）额外自动保存一份到默认目录",
+                                        "Also auto-save a copy to the default folder on every confirm (except manual save)")
+                autoSave.frame = NSRect(x: 0, y: 182, width: width, height: 24)
                 autoSave.state = currentPreferences.autoSaveEnabled ? .on : .off
                 autoSave.target = self
                 autoSave.action = #selector(self.autoSaveToggled)
                 section.addSubview(autoSave)
 
                 let pathLabel = NSTextField(labelWithString: "")
-                pathLabel.frame = NSRect(x: 0, y: 40, width: width, height: 16)
+                pathLabel.frame = NSRect(x: 0, y: 164, width: width, height: 16)
                 pathLabel.font = NSFont.systemFont(ofSize: 11)
                 pathLabel.textColor = .secondaryLabelColor
                 pathLabel.lineBreakMode = .byTruncatingMiddle
@@ -212,15 +228,54 @@ extension SettingsWindowController {
 
                 let chooseDirectory = self.makeResetButton(title: L10n.t("选择目录…", "Choose Folder…"),
                                                           action: #selector(self.chooseAutoSaveDirectory))
-                chooseDirectory.frame = NSRect(x: 0, y: 10, width: 130, height: 26)
+                chooseDirectory.frame = NSRect(x: 0, y: 132, width: 130, height: 26)
                 section.addSubview(chooseDirectory)
 
                 let resetDirectory = self.makeResetButton(title: L10n.t("恢复默认目录", "Reset Folder"),
                                                          action: #selector(self.resetAutoSaveDirectory))
-                resetDirectory.frame = NSRect(x: 138, y: 10, width: 130, height: 26)
+                resetDirectory.frame = NSRect(x: 138, y: 132, width: 130, height: 26)
                 section.addSubview(resetDirectory)
                 self.autoSaveResetButton = resetDirectory
                 self.refreshAutoSavePathLabel()
+
+                let formatLabel = self.makeLabel(L10n.t("图片格式", "Image format"))
+                formatLabel.frame = NSRect(x: 0, y: 90, width: 110, height: 18)
+                section.addSubview(formatLabel)
+
+                self.imageFormatPopup.frame = NSRect(x: 118, y: 86, width: 120, height: 26)
+                self.imageFormatPopup.removeAllItems()
+                for format in ImageFormat.allCases {
+                    self.imageFormatPopup.addItem(withTitle: format.displayName)
+                }
+                self.imageFormatPopup.target = self
+                self.imageFormatPopup.action = #selector(self.imageFormatChanged)
+                section.addSubview(self.imageFormatPopup)
+
+                let helpButton = self.makeHelpButton(currentPreferences.imageFormat.helpText)
+                helpButton.frame = NSRect(x: 246, y: 89, width: 20, height: 20)
+                section.addSubview(helpButton)
+                self.imageFormatHelpButton = helpButton
+
+                let qualityLabel = self.makeLabel(L10n.t("图片质量", "Image quality"))
+                qualityLabel.frame = NSRect(x: 0, y: 52, width: 110, height: 18)
+                section.addSubview(qualityLabel)
+
+                self.imageQualityPopup.frame = NSRect(x: 118, y: 48, width: 200, height: 26)
+                self.imageQualityPopup.removeAllItems()
+                for quality in ImageQuality.allCases {
+                    self.imageQualityPopup.addItem(withTitle: quality.title)
+                }
+                self.imageQualityPopup.target = self
+                self.imageQualityPopup.action = #selector(self.imageQualityChanged)
+                section.addSubview(self.imageQualityPopup)
+                self.refreshImageFormatControls()
+
+                let qualityHint = self.makeHint(L10n.t(
+                    "PNG / TIFF 固定为无损，不需要质量档位；JPEG / HEIC 使用质量档位。",
+                    "PNG / TIFF are always lossless and ignore quality; JPEG / HEIC use the quality level."
+                ))
+                qualityHint.frame = NSRect(x: 0, y: 8, width: width, height: 32)
+                section.addSubview(qualityHint)
             },
             SettingsSectionSpec(title: L10n.t("截图暂存", "Screenshot Shelf"), height: 106) { section, width in
                 let shelfLabel = self.makeLabel(L10n.t("最多保存", "Keep at most"))
@@ -243,6 +298,77 @@ extension SettingsWindowController {
                     "Every successful capture is shelved automatically, newest first; the oldest is dropped past the limit. The pin shortcut pins the newest one."
                 ))
                 hint.frame = NSRect(x: 0, y: 10, width: width, height: 30)
+                section.addSubview(hint)
+            }
+        ]
+    }
+
+    // MARK: - 录屏：输出（保存行为 / 目录 / 视频格式）
+
+    private func recordingOutputSections() -> [SettingsSectionSpec] {
+        [
+            SettingsSectionSpec(title: L10n.t("录屏输出", "Recording Output"), height: 220) { section, width in
+                let currentPreferences = RecordingOutputPreferencesStore.load()
+                let behaviorLabel = self.makeLabel(L10n.t("默认保存行为", "Save behavior"))
+                behaviorLabel.frame = NSRect(x: 0, y: 160, width: 110, height: 18)
+                section.addSubview(behaviorLabel)
+
+                self.recordingSaveBehaviorPopup.frame = NSRect(x: 118, y: 156, width: 230, height: 26)
+                self.recordingSaveBehaviorPopup.removeAllItems()
+                for behavior in RecordingSaveBehavior.allCases {
+                    self.recordingSaveBehaviorPopup.addItem(withTitle: behavior.title)
+                }
+                if let index = RecordingSaveBehavior.allCases.firstIndex(of: currentPreferences.saveBehavior) {
+                    self.recordingSaveBehaviorPopup.selectItem(at: index)
+                }
+                self.recordingSaveBehaviorPopup.target = self
+                self.recordingSaveBehaviorPopup.action = #selector(self.recordingSaveBehaviorChanged)
+                section.addSubview(self.recordingSaveBehaviorPopup)
+
+                let pathLabel = NSTextField(labelWithString: "")
+                pathLabel.frame = NSRect(x: 0, y: 134, width: width, height: 16)
+                pathLabel.font = NSFont.systemFont(ofSize: 11)
+                pathLabel.textColor = .secondaryLabelColor
+                pathLabel.lineBreakMode = .byTruncatingMiddle
+                section.addSubview(pathLabel)
+                self.recordingPathLabel = pathLabel
+
+                let chooseDirectory = self.makeResetButton(title: L10n.t("选择目录…", "Choose Folder…"),
+                                                          action: #selector(self.chooseRecordingDirectory))
+                chooseDirectory.frame = NSRect(x: 0, y: 102, width: 130, height: 26)
+                section.addSubview(chooseDirectory)
+
+                let resetDirectory = self.makeResetButton(title: L10n.t("恢复默认目录", "Reset Folder"),
+                                                         action: #selector(self.resetRecordingDirectory))
+                resetDirectory.frame = NSRect(x: 138, y: 102, width: 130, height: 26)
+                section.addSubview(resetDirectory)
+                self.recordingResetButton = resetDirectory
+                self.refreshRecordingPathLabel()
+
+                let formatLabel = self.makeLabel(L10n.t("视频格式", "Video format"))
+                formatLabel.frame = NSRect(x: 0, y: 58, width: 110, height: 18)
+                section.addSubview(formatLabel)
+
+                self.videoFormatPopup.frame = NSRect(x: 118, y: 54, width: 120, height: 26)
+                self.videoFormatPopup.removeAllItems()
+                for format in VideoFormat.allCases {
+                    self.videoFormatPopup.addItem(withTitle: format.displayName)
+                }
+                self.videoFormatPopup.target = self
+                self.videoFormatPopup.action = #selector(self.videoFormatChanged)
+                section.addSubview(self.videoFormatPopup)
+
+                let helpButton = self.makeHelpButton(currentPreferences.videoFormat.helpText)
+                helpButton.frame = NSRect(x: 246, y: 57, width: 20, height: 20)
+                section.addSubview(helpButton)
+                self.videoFormatHelpButton = helpButton
+                self.refreshVideoFormatControls()
+
+                let hint = self.makeHint(L10n.t(
+                    "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选。",
+                    "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording."
+                ))
+                hint.frame = NSRect(x: 0, y: 10, width: width, height: 32)
                 section.addSubview(hint)
             }
         ]

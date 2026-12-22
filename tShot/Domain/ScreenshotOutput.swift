@@ -1,6 +1,8 @@
 import Cocoa
+import ImageIO
+import UniformTypeIdentifiers
 
-/// 截图输出：PNG 编码、默认文件名、写文件、剪贴板（PNG + TIFF 两份）。
+/// 截图输出：按配置的图片格式 / 质量编码、默认文件名、写文件、剪贴板（PNG + TIFF 两份）。
 /// 纯输出逻辑，与捕获流程 / 遮罩 UI 解耦（可单测）。
 enum ScreenshotOutput {
     enum OutputError: LocalizedError {
@@ -10,24 +12,43 @@ enum ScreenshotOutput {
         var errorDescription: String? {
             switch self {
             case .encodeFailed:
-                return L10n.t("无法把截图编码成 PNG。", "Could not encode the screenshot to PNG.")
+                return L10n.t("无法把截图编码成图片。", "Could not encode the screenshot.")
             case .writeFailed(let message):
                 return L10n.t("保存文件失败：\(message)", "Failed to save file: \(message)")
             }
         }
     }
 
-    /// 默认文件名：`tShot yyyy-MM-dd HH.mm.ss.png`（固定 POSIX 区域，不受系统语言影响）
-    static func defaultSaveName(date: Date = Date(), timeZone: TimeZone = .current) -> String {
+    /// 默认文件名：`tShot yyyy-MM-dd HH.mm.ss.<扩展名>`（固定 POSIX 区域，不受系统语言影响）
+    static func defaultSaveName(date: Date = Date(),
+                                timeZone: TimeZone = .current,
+                                format: ImageFormat = .png) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         formatter.timeZone = timeZone
-        return "tShot \(formatter.string(from: date)).png"
+        return "tShot \(formatter.string(from: date)).\(format.fileExtension)"
+    }
+
+    /// 按指定格式与质量编码（PNG / TIFF 无损，忽略质量；JPEG / HEIC 使用质量档位）
+    static func encode(_ image: CGImage, format: ImageFormat, quality: ImageQuality = .high) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, format.contentType.identifier as CFString, 1, nil
+        ) else {
+            return nil
+        }
+        var properties: [CFString: Any] = [:]
+        if format.supportsQuality {
+            properties[kCGImageDestinationLossyCompressionQuality] = quality.compressionQuality
+        }
+        CGImageDestinationAddImage(destination, image, properties.isEmpty ? nil : properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
     }
 
     static func pngData(_ image: CGImage) -> Data? {
-        NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        encode(image, format: .png)
     }
 
     // MARK: - 不重名的文件名（自动保存用）
@@ -48,11 +69,13 @@ enum ScreenshotOutput {
         return candidate
     }
 
-    /// 自动保存：把图存成目录下的默认文件名（重名自动加 -2/-3 后缀），返回写入的 URL。
-    /// 目录不存在会自动建（用户可能把自动保存目录删了）。
+    /// 自动保存：把图存成目录下的默认文件名（按配置的格式 / 质量，重名自动加 -2/-3 后缀），返回写入的 URL。
+    /// 目录不存在会自动建（用户可能把保存目录删了）。
     @discardableResult
     static func autoSave(_ image: CGImage,
                          in directory: URL,
+                         format: ImageFormat = .png,
+                         quality: ImageQuality = .high,
                          date: Date = Date(),
                          timeZone: TimeZone = .current) throws -> URL {
         let fm = FileManager.default
@@ -61,22 +84,32 @@ enum ScreenshotOutput {
         } catch {
             throw OutputError.writeFailed(error.localizedDescription)
         }
-        let name = uniqueFileName(defaultSaveName(date: date, timeZone: timeZone)) { candidate in
+        let name = uniqueFileName(defaultSaveName(date: date, timeZone: timeZone, format: format)) { candidate in
             fm.fileExists(atPath: directory.appendingPathComponent(candidate).path)
         }
         let url = directory.appendingPathComponent(name)
-        try writePNG(image, to: url)
+        try write(image, to: url, format: format, quality: quality)
         return url
+    }
+
+    /// 编码并按指定图片格式原子写入；编码/写入失败抛 OutputError
+    static func write(_ image: CGImage,
+                      to url: URL,
+                      format: ImageFormat,
+                      quality: ImageQuality = .high) throws {
+        guard let data = encode(image, format: format, quality: quality) else {
+            throw OutputError.encodeFailed
+        }
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            throw OutputError.writeFailed(error.localizedDescription)
+        }
     }
 
     /// 编码并原子写入 PNG；编码/写入失败抛 OutputError
     static func writePNG(_ image: CGImage, to url: URL) throws {
-        guard let png = pngData(image) else { throw OutputError.encodeFailed }
-        do {
-            try png.write(to: url, options: .atomic)
-        } catch {
-            throw OutputError.writeFailed(error.localizedDescription)
-        }
+        try write(image, to: url, format: .png)
     }
 
     /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）

@@ -25,7 +25,7 @@ struct OutputNotice: Equatable {
         let title: String
         switch action {
         case .copy: title = L10n.t("已复制", "Copied")
-        case .save: title = L10n.t("已保存", "Saved")
+        case .save, .saveToDirectory: title = L10n.t("已保存", "Saved")
         case .pin: title = L10n.t("已贴图", "Pinned")
         }
 

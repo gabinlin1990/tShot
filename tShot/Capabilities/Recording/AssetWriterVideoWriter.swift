@@ -21,8 +21,8 @@ final class AssetWriterVideoWriter: VideoFrameWriting {
     var frameCount: Int { engine.frameCount }
     var audioFrameCount: Int { engine.audioFrameCount }
 
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws {
-        try engine.start(writingTo: url, pixelSize: pixelSize, frameRate: frameRate, includesAudio: includesAudio)
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws {
+        try engine.start(writingTo: url, pixelSize: pixelSize, frameRate: frameRate, includesAudio: includesAudio, format: format)
     }
 
     func append(_ sampleBuffer: CMSampleBuffer) {
@@ -43,6 +43,15 @@ final class AssetWriterVideoWriter: VideoFrameWriting {
 }
 
 // MARK: - 共用小工具
+
+extension VideoFormat {
+    /// 录屏写入容器类型（当前仅 MP4；以后加 MOV / WebM 时在这里映射）
+    var avFileType: AVFileType {
+        switch self {
+        case .mp4: return .mp4
+        }
+    }
+}
 
 /// 两个引擎共用的收尾结果计算 / 输出参数
 private enum AssetWriterSupport {
@@ -115,14 +124,14 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
     /// 新接口没有 fetch 式的 ready 属性：appendImmediately 自己返回是否收下
     var isReadyForMoreMediaData: Bool { true }
 
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws {
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws {
         cancel()
         self.pixelSize = pixelSize
         self.frameRate = RecordingGeometry.normalizedFrameRate(frameRate)
         try AssetWriterSupport.prepareOutputURL(url)
 
         do {
-            let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+            let writer = try AVAssetWriter(outputURL: url, fileType: format.avFileType)
             let videoInput = AVAssetWriterInput(
                 mediaType: .video,
                 outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize)
@@ -273,14 +282,14 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         input?.isReadyForMoreMediaData ?? false
     }
 
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws {
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws {
         cancel()
         self.pixelSize = pixelSize
         self.frameRate = RecordingGeometry.normalizedFrameRate(frameRate)
         try AssetWriterSupport.prepareOutputURL(url)
 
         do {
-            let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+            let writer = try AVAssetWriter(outputURL: url, fileType: format.avFileType)
             let videoInput = AVAssetWriterInput(
                 mediaType: .video,
                 outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize)

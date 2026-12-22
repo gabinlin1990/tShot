@@ -40,15 +40,17 @@ func runOutputPreferencesTests() -> Int {
     // MARK: - 1) 确认动作选项
     // ============================================================
 
-    opExpectEqual(ConfirmAction.allCases, [.copy, .save, .pin], "确认动作三选：复制 / 保存 / 贴图")
+    opExpectEqual(ConfirmAction.allCases, [.saveToDirectory, .copy, .save, .pin],
+                  "确认动作四选：直接存目录 / 复制 / 保存 / 贴图")
+    opExpectEqual(ConfirmAction.saveToDirectory.rawValue, "saveToDirectory", "直接存目录稳定键")
     opExpectEqual(ConfirmAction.copy.rawValue, "copy", "复制稳定键")
     opExpectEqual(ConfirmAction.save.rawValue, "save", "保存稳定键")
     opExpectEqual(ConfirmAction.pin.rawValue, "pin", "贴图稳定键")
     let titles = ConfirmAction.allCases.map(\.title)
     let shortTitles = ConfirmAction.allCases.map(\.shortTitle)
     opExpect(titles.allSatisfy { !$0.isEmpty }, "下拉名字都非空")
-    opExpectEqual(Set(titles).count, 3, "三个下拉名字互不相同")
-    opExpectEqual(Set(shortTitles).count, 3, "三个短名互不相同")
+    opExpectEqual(Set(titles).count, 4, "四个下拉名字互不相同")
+    opExpectEqual(Set(shortTitles).count, 4, "四个短名互不相同")
 
     // ============================================================
     // MARK: - 2) OutputPreferencesStore：默认值 / 读写 / 损坏回退

@@ -82,7 +82,7 @@ struct RecordingPixelSize: Equatable, Sendable {
 
 /// 一次录制的结果
 struct RecordingResult: Equatable, Sendable {
-    /// 视频文件路径（.mp4）
+    /// 视频文件路径（按当前视频格式，默认 .mp4）
     var url: URL
     /// 实际时长（秒）
     var duration: TimeInterval
@@ -143,7 +143,31 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
 /// 第一个按钮是安全项「继续录制」（默认按钮 + Esc），第二个才是「停止并保存」。
 enum RecordingStopConfirmation {
     static var title: String { L10n.t("结束录制？", "Stop recording?") }
-    static var message: String { L10n.t("当前这段录制会停止并弹出保存面板（存为 mp4）。", "The current recording will stop and you'll be asked where to save the MP4.") }
+
+    /// 按当前默认保存行为 / 视频格式拼说明文案
+    static func message(behavior: RecordingSaveBehavior = .chooseSaveLocation,
+                        format: VideoFormat = .mp4) -> String {
+        switch behavior {
+        case .chooseSaveLocation:
+            return L10n.t(
+                "当前这段录制会停止并弹出保存面板（存为 \(format.displayName)）。",
+                "The current recording will stop and you'll be asked where to save the \(format.displayName)."
+            )
+        case .saveToDirectory:
+            return L10n.t(
+                "当前这段录制会停止并直接保存到默认目录（存为 \(format.displayName)）。",
+                "The current recording will stop and be saved directly to the default folder (\(format.displayName))."
+            )
+        case .copyToClipboard:
+            return L10n.t(
+                "当前这段录制会停止并复制到剪贴板（\(format.displayName)）。",
+                "The current recording will stop and be copied to the clipboard (\(format.displayName))."
+            )
+        }
+    }
+
+    /// 默认文案（保持旧调用兼容）
+    static var message: String { message() }
     static var keepTitle: String { L10n.t("继续录制", "Keep Recording") }
     static var stopTitle: String { L10n.t("停止并保存", "Stop & Save") }
     /// 「停止并保存」按钮的下标（0 = 继续录制）

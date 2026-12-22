@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 输出格式与保存行为配置
+- 截图默认保存行为 `ConfirmAction` 扩展为 4 项：直接保存到目录 / 复制到剪贴板 / 自行选择保存路径… / 贴到屏幕上（保留旧 rawValue 与旧 v1 快照可读，未知值回退默认）
+- 新增 `ImageFormat`（PNG / JPEG / HEIC / TIFF，含扩展名、UTType、`supportsQuality`、中英 `helpText`）与通用质量档 `ImageQuality`（低 0.5 / 中 0.75 / 高 0.9；PNG / TIFF 无损忽略质量）；`ScreenshotOutput` 支持多格式编码 / 按格式命名 / 按格式与质量写文件与自动保存；`OutputPreferences` v1 快照新增可选 `imageFormat` / `imageQuality` 字段（老快照回退 PNG + 高质量）
+- 新增录屏输出偏好 `RecordingOutputPreferencesStore`（独立 key `tShot.recordingOutputPreferences.v1`）：默认保存行为 `RecordingSaveBehavior`（直存目录 / 复制到剪贴板 / 自行选择保存路径…，默认沿用弹保存面板）、默认保存目录（复用 security-scoped bookmark 解析与过期刷新）、视频格式 `VideoFormat`（当前仅 MP4，模型 / 写入器已预留 `format` 参数）
+- 新增 `RecordingOutput` 纯逻辑：直存默认目录（默认文件名 / 重名 `-2` / 移动临时文件）与按格式 UTType + `public.movie` 写剪贴板；录屏流程按保存行为分流（自行选路径保留预览小窗，直存 / 剪贴板不弹面板并显示右上角非阻塞轻提示，点提示可在 Finder 显示）
+- 设置窗口：截图页「输出」分区改为默认保存行为 / 自动保存与目录 / 图片格式 / 图片质量；新增「录屏」分区（默认保存行为 / 目录 / 视频格式）；每种文件类型旁加国际化 `?` 说明按钮（tooltip / 无障碍标签随当前格式与界面语言刷新），PNG / TIFF 质量下拉置灰并加提示；设置分区增至 6 个
+- 长截图「保存…」与截图工具栏保存面板按配置的图片格式 / 质量 / 默认目录 / 默认文件名走；诊断信息新增图片格式 / 质量与录屏输出行；停止录屏确认文案按当前保存行为与视频格式生成；工具栏保存悬停说明改为「保存…」
+- 新增 `Tests/OutputFormatTests.swift`（136 项）并同步既有断言（`OutputPreferencesTests` 81 / `L10nTooltipTests` 46 / `AccessibilityItemsTests` 185 / `LaunchGuideDiagnosticsTests` 70）；文档同步（README / FEATURES / USAGE / TESTING / ARCHITECTURE / SANDBOX / CHANGELOG）
+
 ### 历史截图与全局 OCR 快捷键
 - 新增历史截图窗口 `HistoryWindowController`（菜单「历史截图…」/ 快捷键 **⌥⌘H**，可在设置里改）：基于 `ShelfStore` 暂存网格展示缩略图，打开自动选中最新一张，支持复制到剪贴板 / 贴到屏幕 / 关闭（回车复制、Esc 关闭），暂存为空有提示
 - 新增全局 OCR 入口（菜单「文字识别…」/ 快捷键 **⌥⌘O**，可在设置里改）：直接进入截图选区，框选松手自动识别并弹结果浮窗（一次性，无需再按 `t`）；复用 `OCRSelectionService`，结果浮窗改为显式携带屏幕避免关遮罩后定位丢失

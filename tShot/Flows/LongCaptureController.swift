@@ -322,18 +322,21 @@ final class LongCaptureController: @unchecked Sendable {
             NSApp.activate(ignoringOtherApps: true)
         }
 
+        let preferences = OutputPreferencesStore.load()
         let panel = NSSavePanel()
         panel.title = L10n.t("保存长截图", "Save Long Screenshot")
         panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName()
-        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(format: preferences.imageFormat)
+        panel.allowedContentTypes = [preferences.imageFormat.contentType]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
 
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try ScreenshotOutput.writePNG(image, to: url)
+                try ScreenshotOutput.write(image, to: url,
+                                           format: preferences.imageFormat,
+                                           quality: preferences.imageQuality)
                 longCaptureLogger.info("长图已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
                 addToShelf(image: image)
                 finish()

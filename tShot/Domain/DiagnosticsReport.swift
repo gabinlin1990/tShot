@@ -22,6 +22,11 @@ enum DiagnosticsReport {
         var confirmAction: ConfirmAction = .copy
         var autoSaveEnabled: Bool = false
         var autoSaveDirectory: String = ""
+        var imageFormat: String = ""
+        var imageQuality: String = ""
+        var recordingSaveBehavior: String = ""
+        var recordingDirectory: String = ""
+        var recordingVideoFormat: String = ""
         var launchAtLogin: LaunchAtLoginStore.State = .unsupported
     }
 
@@ -45,6 +50,15 @@ enum DiagnosticsReport {
         let autoSave = input.autoSaveEnabled ? L10n.t("开", "on") : L10n.t("关", "off")
         let directory = input.autoSaveDirectory.isEmpty ? "-" : input.autoSaveDirectory
         lines.append("\(L10n.t("自动保存", "Auto-save")): \(autoSave) (\(directory))")
+        if !input.imageFormat.isEmpty {
+            let quality = input.imageQuality.isEmpty ? "-" : input.imageQuality
+            lines.append("\(L10n.t("图片格式", "Image format")): \(input.imageFormat) · \(quality)")
+        }
+        if !input.recordingSaveBehavior.isEmpty {
+            let format = input.recordingVideoFormat.isEmpty ? "-" : input.recordingVideoFormat
+            let recordingDirectory = input.recordingDirectory.isEmpty ? "-" : input.recordingDirectory
+            lines.append("\(L10n.t("录屏输出", "Recording output")): \(input.recordingSaveBehavior) · \(format) (\(recordingDirectory))")
+        }
         if !input.ocrAccuracy.isEmpty {
             lines.append("\(L10n.t("OCR 精度", "OCR accuracy")): \(input.ocrAccuracy)")
         }

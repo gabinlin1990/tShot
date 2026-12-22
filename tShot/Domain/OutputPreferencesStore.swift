@@ -1,8 +1,9 @@
 import Foundation
 
-/// 确认动作：回车 / 工具栏 ✓ 按下之后干什么（默认复制到剪贴板）。
-/// 存 UserDefaults（版本化快照），设置窗口「输出」分区可改。
+/// 截图默认保存行为（确认动作）：回车 / 工具栏 ✓ 按下之后干什么（默认复制到剪贴板）。
+/// 存 UserDefaults（版本化快照），设置窗口「截图 → 输出」分区可改。
 enum ConfirmAction: String, CaseIterable, Codable {
+    case saveToDirectory
     case copy
     case save
     case pin
@@ -10,30 +11,37 @@ enum ConfirmAction: String, CaseIterable, Codable {
     /// 设置窗口下拉里的名字
     var title: String {
         switch self {
-        case .copy: return L10n.t("复制到剪贴板", "Copy to Clipboard")
-        case .save: return L10n.t("保存到文件…", "Save to File…")
-        case .pin: return L10n.t("贴到屏幕上", "Pin to Screen")
+        case .saveToDirectory: return SaveBehaviorText.saveToDirectory
+        case .copy: return SaveBehaviorText.copyToClipboard
+        case .save: return SaveBehaviorText.chooseSaveLocation
+        case .pin: return SaveBehaviorText.pinToScreen
         }
     }
 
     /// 通知 / 诊断信息里用的短名
     var shortTitle: String {
         switch self {
-        case .copy: return L10n.t("复制", "Copy")
-        case .save: return L10n.t("保存", "Save")
-        case .pin: return L10n.t("贴图", "Pin")
+        case .saveToDirectory: return SaveBehaviorText.saveToDirectoryShort
+        case .copy: return SaveBehaviorText.copyShort
+        case .save: return SaveBehaviorText.saveShort
+        case .pin: return SaveBehaviorText.pinShort
         }
     }
 }
 
-/// 输出偏好：确认动作 / 自动保存开关 / 自动保存目录（nil = 默认目录）。
+/// 输出偏好：截图默认保存行为 / 自动保存开关 / 默认保存目录（nil = 默认目录）/ 图片格式与质量。
 struct OutputPreferences: Equatable {
     var confirmAction: ConfirmAction = .copy
     var autoSaveEnabled: Bool = false
-    /// 自动保存目录路径（展示 / 兜底用）；nil / 空串 = 用默认目录
+    /// 默认保存目录路径（展示 / 兜底用）；nil / 空串 = 用默认目录
+    /// （历史字段名沿用 autoSaveDirectory*，同时作为截图默认保存目录）
     var autoSaveDirectoryPath: String?
-    /// 自动保存目录的 security-scoped bookmark：App Sandbox 下重启后仍能读写用户选的目录
+    /// 默认保存目录的 security-scoped bookmark：App Sandbox 下重启后仍能读写用户选的目录
     var autoSaveDirectoryBookmark: Data?
+    /// 图片默认保存格式（默认 PNG，保持旧行为）
+    var imageFormat: ImageFormat = .png
+    /// 有损格式（JPEG / HEIC）使用的质量档位（默认高质量）
+    var imageQuality: ImageQuality = .high
 
     static let `default` = OutputPreferences()
 }
@@ -47,13 +55,15 @@ enum OutputPreferencesStore {
     /// 当前快照格式版本
     static let currentSnapshotVersion = 1
 
-    /// 存放的快照（version = 1；`autoSaveDirectoryBookmark` 是后加的可选字段，老数据解码为 nil）
+    /// 存放的快照（version = 1；后加的字段都是可选的，老数据解码为 nil 后回退默认）
     private struct Snapshot: Codable {
         var version: Int
         var confirmAction: String
         var autoSaveEnabled: Bool
         var autoSaveDirectoryPath: String?
         var autoSaveDirectoryBookmark: Data?
+        var imageFormat: String?
+        var imageQuality: String?
     }
 
     // MARK: - 读 / 写
@@ -86,7 +96,9 @@ enum OutputPreferencesStore {
             confirmAction: preferences.confirmAction.rawValue,
             autoSaveEnabled: preferences.autoSaveEnabled,
             autoSaveDirectoryPath: preferences.autoSaveDirectoryPath,
-            autoSaveDirectoryBookmark: preferences.autoSaveDirectoryBookmark
+            autoSaveDirectoryBookmark: preferences.autoSaveDirectoryBookmark,
+            imageFormat: preferences.imageFormat.rawValue,
+            imageQuality: preferences.imageQuality.rawValue
         )
         return try? JSONEncoder().encode(snapshot)
     }
@@ -106,6 +118,9 @@ enum OutputPreferencesStore {
         let path = snapshot.autoSaveDirectoryPath?.trimmingCharacters(in: .whitespacesAndNewlines)
         preferences.autoSaveDirectoryPath = (path?.isEmpty ?? true) ? nil : path
         preferences.autoSaveDirectoryBookmark = snapshot.autoSaveDirectoryBookmark.flatMap { $0.isEmpty ? nil : $0 }
+        // 新字段逐项回退默认（老快照没有这两个字段 → PNG / 高质量，保持旧行为）
+        preferences.imageFormat = snapshot.imageFormat.flatMap(ImageFormat.init(rawValue:)) ?? .png
+        preferences.imageQuality = snapshot.imageQuality.flatMap(ImageQuality.init(rawValue:)) ?? .high
         return preferences
     }
 
@@ -142,16 +157,40 @@ enum OutputPreferencesStore {
         return (url, stale)
     }
 
-    /// bookmark 过期时重造一份；没变化 / 无法解析返回 nil（调用方保持原偏好）
-    static func refreshedPreferencesIfBookmarkStale(_ preferences: OutputPreferences) -> OutputPreferences? {
-        guard let data = preferences.autoSaveDirectoryBookmark,
-              let resolved = resolveBookmark(data), resolved.isStale,
+    /// 通用目录解析（截图 / 录屏偏好共用）：bookmark 优先 → 路径（支持 `~`）→ 默认目录
+    static func resolvedDirectory(path: String?,
+                                  bookmark: Data?,
+                                  fileManager: FileManager = .default,
+                                  environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let bookmark, let resolved = resolveBookmark(bookmark) {
+            return resolved.url
+        }
+        guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return defaultAutoSaveDirectory(fileManager: fileManager, environment: environment)
+        }
+        return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
+    /// bookmark 过期时重造一份（路径 + bookmark 一起返回）；没变化 / 无法解析返回 nil
+    static func refreshedBookmark(path: String?, bookmark: Data?) -> (path: String, bookmark: Data)? {
+        guard let bookmark,
+              let resolved = resolveBookmark(bookmark), resolved.isStale,
               let fresh = makeDirectoryBookmark(for: resolved.url) else {
             return nil
         }
+        return (resolved.url.path, fresh)
+    }
+
+    /// bookmark 过期时重造一份；没变化 / 无法解析返回 nil（调用方保持原偏好）
+    static func refreshedPreferencesIfBookmarkStale(_ preferences: OutputPreferences) -> OutputPreferences? {
+        guard let refreshed = refreshedBookmark(path: preferences.autoSaveDirectoryPath,
+                                                bookmark: preferences.autoSaveDirectoryBookmark) else {
+            return nil
+        }
         var updated = preferences
-        updated.autoSaveDirectoryBookmark = fresh
-        updated.autoSaveDirectoryPath = resolved.url.path
+        updated.autoSaveDirectoryBookmark = refreshed.bookmark
+        updated.autoSaveDirectoryPath = refreshed.path
         return updated
     }
 
@@ -159,15 +198,10 @@ enum OutputPreferencesStore {
     static func resolvedAutoSaveDirectory(_ preferences: OutputPreferences,
                                           fileManager: FileManager = .default,
                                           environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        if let bookmark = preferences.autoSaveDirectoryBookmark,
-           let resolved = resolveBookmark(bookmark) {
-            return resolved.url
-        }
-        guard let raw = preferences.autoSaveDirectoryPath?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else {
-            return defaultAutoSaveDirectory(fileManager: fileManager, environment: environment)
-        }
-        return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
+        resolvedDirectory(path: preferences.autoSaveDirectoryPath,
+                          bookmark: preferences.autoSaveDirectoryBookmark,
+                          fileManager: fileManager,
+                          environment: environment)
     }
 
     /// 界面上展示的路径（过长由 UI 自己截断）

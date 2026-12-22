@@ -12,11 +12,12 @@ tShot/
 │   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture）
 │   ├── HotKeyCenter.swift、ScreenPermission.swift
 │   └── LaunchAtLoginService.swift、FirstLaunchGuideWindowController.swift
-├── Domain/             # 纯逻辑层（40 个文件，全部有/可写单测）
+├── Domain/             # 纯逻辑层（45 个文件，全部有/可写单测）
 │   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
 │   ├── 跨屏合成：CrossScreenCompose
 │   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
 │   ├── 截图/输出：CaptureGeometry、ScreenCapturer、ScreenshotOutput、ShelfStore、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
+│   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照）、RecordingOutput（直存目录 / 剪贴板）
 │   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle
 ├── UI/                 # AppKit 视图与窗口控制器
 │   ├── SelectionView（+Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling）、MaskWindow、SelectionCursor+AppKit
@@ -34,8 +35,8 @@ tShot/
 │   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
 │   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏
 ├── Assets.xcassets / Base.lproj
-tShotTests/             # XCTest 入口（tShotHarnessTests.swift，37 个 func 对应 37 组断言）
-Tests/                  # 断言代码（37 个 *Tests.swift）+ main.swift（CLI 入口）
+tShotTests/             # XCTest 入口（tShotHarnessTests.swift，38 个 func 对应 38 组断言）
+Tests/                  # 断言代码（38 个 *Tests.swift）+ main.swift（CLI 入口）
 scripts/                # test.sh（typecheck + 断言）、install-git-hooks.sh
 docs/                   # 文档（本目录）
 ```

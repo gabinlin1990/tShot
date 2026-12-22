@@ -148,6 +148,12 @@ extension AppDelegate {
         input.confirmAction = preferences.confirmAction
         input.autoSaveEnabled = preferences.autoSaveEnabled
         input.autoSaveDirectory = OutputPreferencesStore.displayPath(preferences)
+        input.imageFormat = preferences.imageFormat.displayName
+        input.imageQuality = preferences.imageQuality.title
+        let recordingOutput = RecordingOutputPreferencesStore.load()
+        input.recordingSaveBehavior = recordingOutput.saveBehavior.shortTitle
+        input.recordingDirectory = RecordingOutputPreferencesStore.displayPath(recordingOutput)
+        input.recordingVideoFormat = recordingOutput.videoFormat.displayName
         input.launchAtLogin = LaunchAtLoginService.state
         return input
     }

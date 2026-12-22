@@ -40,7 +40,10 @@ final class ScreenRecorder {
     /// - region 不合法 → .invalidRegion
     /// - 麦克风启动失败（没设备 / 会话起不来）→ 不中止录制，降级为不带麦克风继续（原因记在 microphoneStartFailureDescription）
     /// - 写入器/抓屏启动失败 → 对应 RecordingError，状态回到未录制（不留半成品、已起的麦克风会停掉）
-    func start(region: RecordingRegion, outputURL: URL, options: RecordingOptions = .default) async throws {
+    func start(region: RecordingRegion,
+               outputURL: URL,
+               options: RecordingOptions = .default,
+               format: VideoFormat = .mp4) async throws {
         guard !isRecording else { throw RecordingError.alreadyRecording }
         guard RecordingGeometry.isValid(region: region) else { throw RecordingError.invalidRegion }
 
@@ -77,7 +80,7 @@ final class ScreenRecorder {
         let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)
         do {
             try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: options.normalizedFrameRate,
-                             includesAudio: includesAudio)
+                             includesAudio: includesAudio, format: format)
         } catch {
             activeMicrophone?.stop()
             if let error = error as? RecordingError { throw error }

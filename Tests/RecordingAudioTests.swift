@@ -216,7 +216,7 @@ private final class AudioMockWriter: VideoFrameWriting {
     var finished = false
     var cancelled = false
 
-    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool) throws {
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws {
         if let startError { throw startError }
         startedURL = url
         startedIncludesAudio = includesAudio

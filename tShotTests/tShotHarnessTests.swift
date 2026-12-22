@@ -139,6 +139,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runOutputPreferencesTests(), 0, "输出偏好断言有失败")
     }
 
+    func testOutputFormat() {
+        XCTAssertEqual(runOutputFormatTests(), 0, "输出格式与录屏输出断言有失败")
+    }
+
     func testThumbnailNotification() {
         XCTAssertEqual(runThumbnailNotificationTests(), 0, "缩略通知断言有失败")
     }

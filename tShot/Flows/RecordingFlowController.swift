@@ -160,8 +160,9 @@ final class RecordingFlowController {
         guard pendingRegion != nil, recorder == nil, !isFinishing, !isResolvingMicrophone else { return }
         closeMaskWindows()
 
+        let outputPreferences = RecordingOutputPreferencesStore.load()
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tShot-recording-\(UUID().uuidString).mp4")
+            .appendingPathComponent("tShot-recording-\(UUID().uuidString).\(outputPreferences.videoFormat.fileExtension)")
         let options = RecordingOptionsStore.load()
         recordingURL = url
 
@@ -264,7 +265,8 @@ final class RecordingFlowController {
 
         Task { @MainActor in
             do {
-                try await screenRecorder.start(region: region, outputURL: url, options: options)
+                try await screenRecorder.start(region: region, outputURL: url, options: options,
+                                                format: RecordingOutputPreferencesStore.load().videoFormat)
             } catch {
                 self.recorder = nil
                 self.recordingURL = nil
@@ -373,10 +375,12 @@ final class RecordingFlowController {
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
+        let outputPreferences = RecordingOutputPreferencesStore.load()
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = RecordingStopConfirmation.title
-        alert.informativeText = RecordingStopConfirmation.message
+        alert.informativeText = RecordingStopConfirmation.message(behavior: outputPreferences.saveBehavior,
+                                                                   format: outputPreferences.videoFormat)
         alert.addButton(withTitle: RecordingStopConfirmation.keepTitle)
         alert.addButton(withTitle: RecordingStopConfirmation.stopTitle)
         if alert.buttons.count > RecordingStopConfirmation.stopButtonIndex {
