@@ -92,6 +92,15 @@ enum UpdateInstall {
         return candidate
     }
 
+    /// 重启后新版本是否真的起来了：在跑着的进程里找一个同 bundle id、而不是自己的进程。
+    /// `NSWorkspace.openApplication` 的 error 为 nil 不代表新进程真的跑起来了：
+    /// 未公证的 App 首次启动可能被 Gatekeeper 拦下后直接退出，这里靠进程列表兜底识别。
+    static func isRelaunched(ourPID: pid_t, bundleIdentifier: String?,
+                             running: [(pid: pid_t, bundleIdentifier: String?)]) -> Bool {
+        guard let bundleIdentifier, !bundleIdentifier.isEmpty else { return false }
+        return running.contains { $0.pid != ourPID && $0.bundleIdentifier == bundleIdentifier }
+    }
+
     /// 清理上次更新留下的旧 App 备份（只删早于 `olderThan` 秒的：旧进程可能还没退干净）
     static func cleanupStaleBackups(in backupDirectory: URL, olderThan: TimeInterval = 60,
                                     now: Date = Date(), fileManager fm: FileManager = .default) {

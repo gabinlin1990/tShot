@@ -288,6 +288,27 @@ func runUpdateTests() -> Int {
     try? fm.removeItem(at: installRoot)
 
     // ============================================================
+    // MARK: - 8) 重启后是否真的起来了（UpdateInstall.isRelaunched）
+    // ============================================================
+
+    let bundle = "io.github.gabinlin1990.tshot"
+    upExpect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
+                                         running: [(pid: 100, bundleIdentifier: bundle)]),
+             "只有自己这个进程 → 还没重启起来")
+    upExpect(UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
+                                        running: [(pid: 100, bundleIdentifier: bundle),
+                                                  (pid: 200, bundleIdentifier: bundle)]),
+             "有另一个同 bundle id 的进程 → 新版本起来了")
+    upExpect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
+                                         running: [(pid: 200, bundleIdentifier: "com.apple.finder")]),
+             "只有别的 App 在跑 → 没起来")
+    upExpect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: nil,
+                                         running: [(pid: 200, bundleIdentifier: bundle)]),
+             "自己的 bundle id 为空 → 不算重启成功")
+
+    try? fm.removeItem(at: installRoot)
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

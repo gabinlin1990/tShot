@@ -277,6 +277,9 @@ final class UpdateController {
             let result = try UpdateInstall.install(newApp: newApp, replacing: target,
                                                    backupDirectory: FileManager.default.temporaryDirectory)
             updateLogger.info("更新已安装: \(result.appURL.path, privacy: .public)（旧版备份 \(result.backupURL.lastPathComponent, privacy: .public)）")
+            // 装完再清一次 quarantine：App 被替换/修改后系统可能重新打隔离属性（「App 管理」保护），
+            // 带着它重启会被 Gatekeeper 拦下（还要用户输密码放行，甚至被 App Translocation 走只读路径）
+            UpdateInstall.stripQuarantine(from: result.appURL)
             // 装完把解压临时目录（tShot-update-<uuid>）删掉，别留在容器 tmp 里占地方
             try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
             relaunch(at: result.appURL)
@@ -323,26 +326,56 @@ final class UpdateController {
         return url.startAccessingSecurityScopedResource()
     }
 
-    /// 启动新版本，成功后退出当前进程
+    /// 启动新版本，**确认新进程真的起来了**再退出当前进程。
+    /// `openApplication` 报错为 nil 不算数：未公证 App 首次启动会被 Gatekeeper 评估 / 拦下
+    /// （实测新版本被拦后直接退出），所以隔一会儿查一下进程列表，没起来就留在当前版本并提示手动打开。
     @MainActor
     private func relaunch(at appURL: URL) {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
+        let ourPID = ProcessInfo.processInfo.processIdentifier
+        let ourBundleID = Bundle.main.bundleIdentifier
         NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, error in
             DispatchQueue.main.async {
-                if error == nil {
-                    NSApp.terminate(nil)
+                if let error {
+                    updateLogger.error("重启新版本失败: \(error.localizedDescription, privacy: .public)")
+                    Self.showOpenManuallyAlert()
                     return
                 }
-                updateLogger.error("重启新版本失败: \(error?.localizedDescription ?? "?", privacy: .public)")
-                let alert = NSAlert()
-                alert.messageText = L10n.t("新版本已安装", "Update Installed")
-                alert.informativeText = L10n.t("请手动打开 tShot 完成更新。",
-                                               "Please open tShot manually to finish updating.")
-                alert.addButton(withTitle: L10n.t("好", "OK"))
-                alert.runModal()
+                // 等新进程站住脚再退出自己
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    let running = NSWorkspace.shared.runningApplications.map {
+                        (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier)
+                    }
+                    if UpdateInstall.isRelaunched(ourPID: ourPID, bundleIdentifier: ourBundleID, running: running) {
+                        updateLogger.info("新版本已启动，旧进程退出")
+                        NSApp.terminate(nil)
+                    } else {
+                        updateLogger.error("重启新版本失败：新进程没有起来（可能被 Gatekeeper 拦下）")
+                        Self.showOpenManuallyAlert()
+                    }
+                }
             }
         }
+    }
+
+    /// 新版本已装好但没能自动拉起来：留在旧进程里提示用户手动打开（不静默消失）
+    @MainActor
+    private static func showOpenManuallyAlert() {
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("新版本已安装", "Update Installed")
+        alert.informativeText = L10n.t("""
+            macOS 拦下了新版本的第一次启动（未签名 App 首次打开需要确认）。
+
+            请到「应用程序」里打开 tShot 完成更新；如果弹「仍要打开」，点它确认一次即可。
+            """, """
+            macOS blocked the first launch of the new version (unsigned apps need one confirmation).
+
+            Please open tShot from the Applications folder to finish updating; if macOS offers "Open Anyway", confirm it once.
+            """)
+        alert.addButton(withTitle: L10n.t("好", "OK"))
+        alert.runModal()
     }
 
     /// 自动安装走不通时的退路：Finder 里显示新 App，让用户自己拖（旧的手动流程）

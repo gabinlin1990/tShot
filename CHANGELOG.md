@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-22
+
+### 修复：自动更新装完后重启被 Gatekeeper 拦下（新进程没起来，旧进程已退出）
+- 现象：更新装完、旧进程退出，但新版本第一次启动被 Gatekeeper 拦下（未签名 App 替换 bundle 后系统会重新打 quarantine），用户看到「打不开」或又被拉到只读的 App Translocation 路径
+- `installAndRelaunch`：装完新 App 后**再清一次 quarantine**（`UpdateInstall.stripQuarantine(from: result.appURL)`），别让系统重新打的隔离属性带进首次启动
+- `UpdateInstall.isRelaunched(ourPID:bundleIdentifier:running:)`：重启后隔 1.5 秒查进程列表，确认真的有同 bundle id 的新进程起来了才退出旧进程；没起来就留在旧进程里弹「新版本已安装 / 请到应用程序里打开 tShot」提示，不静默消失
+- `UpdateTests` +4 项（只有自己一个进程 → 没起来 / 有另一个同 id 进程 → 起来了 / 只有别的 App → 没起来 / bundle id 为空 → 不算成功）
+
 ## [1.0.7] - 2026-12-22
 
 ### 修复：从下载目录直接打开（App Translocation）时自动更新失败「准备更新文件失败」
