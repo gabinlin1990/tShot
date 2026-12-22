@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import Vision
 
@@ -45,5 +46,44 @@ struct VisionOCRRecognizer: OCRRecognizing {
                 }
             }
         }
+    }
+
+    /// 预热：拿一张画了一行字的小图跑一次「精确」识别。
+    /// Vision 的模型是懒加载的，新系统的第一次精确识别还会触发系统一次性的 ANE 模型编译
+    /// （实测十几到几十秒）；提前在后台跑掉，用户第一次按 OCR 就不用等。
+    /// 用带字的小图而不是空白图：空白图可能走不到完整的语言模型加载路径。
+    func warmUp(options: OCROptions) {
+        guard isAvailable, let image = Self.warmUpImage() else { return }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = options.usesLanguageCorrection
+        request.automaticallyDetectsLanguage = options.automaticallyDetectsLanguage
+        if !options.languages.isEmpty {
+            request.recognitionLanguages = options.languages
+        }
+        request.minimumTextHeight = options.minimumTextHeight
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        try? handler.perform([request])
+    }
+
+    /// 预热用的小图：白底黑字，一行中英文（只走 CoreGraphics / CoreText，不依赖 AppKit）
+    private static func warmUpImage() -> CGImage? {
+        let width = 320, height = 96
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 30, nil)
+        let attributes: [CFString: Any] = [
+            kCTFontAttributeName: font,
+            kCTForegroundColorAttributeName: CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        ]
+        guard let attributed = CFAttributedStringCreate(nil, "tShot warm up 预热 123" as CFString,
+                                                        attributes as CFDictionary) else { return nil }
+        let line = CTLineCreateWithAttributedString(attributed)
+        ctx.textPosition = CGPoint(x: 12, y: 34)
+        CTLineDraw(line, ctx)
+        return ctx.makeImage()
     }
 }

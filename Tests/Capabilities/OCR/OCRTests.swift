@@ -327,6 +327,23 @@ func runOCRTests() -> Int {
     defaults.removePersistentDomain(forName: suiteName)
 
     // ============================================================
+    // MARK: - OCR 预热策略（OCRWarmUpPolicy：按系统 build 只预热一次）
+    // ============================================================
+
+    let warmSuiteName = "tShot.tests.ocrWarmUp"
+    let warmDefaults = UserDefaults(suiteName: warmSuiteName)!
+    warmDefaults.removePersistentDomain(forName: warmSuiteName)
+
+    oExpect(OCRWarmUpPolicy.shouldWarmUp(defaults: warmDefaults, osBuild: "Build-A"), "没预热过 → 要预热")
+    OCRWarmUpPolicy.markWarmedUp(defaults: warmDefaults, osBuild: "Build-A")
+    oExpect(!OCRWarmUpPolicy.shouldWarmUp(defaults: warmDefaults, osBuild: "Build-A"), "同一系统 build 已预热 → 不再预热")
+    oExpect(OCRWarmUpPolicy.shouldWarmUp(defaults: warmDefaults, osBuild: "Build-B"), "换了系统 build → 重新预热")
+    oExpectEqual(warmDefaults.string(forKey: OCRWarmUpPolicy.persistenceKey), "Build-A", "标记存的是预热时的系统 build")
+    oExpect(!OCRWarmUpPolicy.currentOSBuild().isEmpty, "当前系统 build 标识非空")
+
+    warmDefaults.removePersistentDomain(forName: warmSuiteName)
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

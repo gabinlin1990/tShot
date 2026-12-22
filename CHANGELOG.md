@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 优化：OCR 引擎启动后台预热，砍掉首次「精确」识别的约 29 秒冷启动
+- 根因：Vision 精确识别首次会触发系统一次性的 ANE 模型编译（缓存在 `~/Library/Caches/com.apple.e5rt.e5bundlecache`，按系统 build 存放），新系统上第一次实测 ~29 秒；编译完之后同进程热识别 ~100ms
+- `OCRRecognizing` 增加 `warmUp(options:)`（默认空操作）；`VisionOCRRecognizer` 实现：用 CoreGraphics/CoreText 画一张 320×96 中英文小图跑一次精确识别，提前加载模型
+- `OCRWarmUpPolicy`（纯逻辑）：按系统 build 在 UserDefaults（`tShot.ocr.warmUpBuild`）记标记，同一个系统 build 只预热一次；换系统版本才重新预热
+- `OCRService.warmUpIfNeeded()`：App 启动后延迟 3 秒在 `.utility` 后台队列跑，失败静默、不阻塞启动；预热完模型常驻约 +70MB，空闲时不占 CPU
+- `OCRTests` +5 项（预热标记：没预热过要预热 / 同 build 不重复 / 换 build 重新预热 / 存的标记值 / OS build 标识非空）
+
 ## [1.0.4] - 2026-12-22
 
 ### 修复：工具栏悬停时整条工具栏「飘动 / 变形」

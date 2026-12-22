@@ -193,6 +193,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             UpdateController.shared.autoCheckIfDue()
         }
+
+        // OCR 引擎空闲预热：每个系统 build 只做一次，把首次「精确」识别的一次性模型编译
+        // （新系统首次实测约 30 秒）挪到启动后台低优先级跑掉，第一次按 OCR 不用干等
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            OCRService.warmUpIfNeeded()
+        }
     }
 
     /// App 图标被点击/重新打开（例如状态栏图标隐藏时双击 tShot.app）：直接打开设置窗口
