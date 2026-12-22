@@ -29,10 +29,22 @@ final class UpdateController {
         return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
     }
 
+    /// 调试 / 测试用覆盖键：启动参数 `-TSHOTAppcastURL http://127.0.0.1:8000/appcast.json`（也写入 UserDefaults 可读）
+    static let appcastOverrideKey = "TSHOTAppcastURL"
+    static let releasesPageOverrideKey = "TSHOTReleasesPageURL"
+
     private var isChecking = false
     private var isDownloading = false
 
-    private init() {}
+    private init() {
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: Self.appcastOverrideKey), let url = URL(string: raw) {
+            appcastURL = url
+        }
+        if let raw = defaults.string(forKey: Self.releasesPageOverrideKey), let url = URL(string: raw) {
+            releasesPageURL = url
+        }
+    }
 
     // MARK: - 入口
 
@@ -103,7 +115,7 @@ final class UpdateController {
     }
 
     /// 下载 zip 并校验 SHA-256；返回临时文件 URL
-    private func downloadAndVerify(_ feed: UpdateFeed) async throws -> URL {
+    func downloadAndVerify(_ feed: UpdateFeed) async throws -> URL {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 300
@@ -123,7 +135,8 @@ final class UpdateController {
     }
 
     /// ditto 解压到临时目录并校验解出来的 App 的 bundle id；返回新 App 的 URL
-    private func unzipAndValidate(_ zipURL: URL) async throws -> URL {
+    func unzipAndValidate(_ zipURL: URL,
+                          expectedBundleID: String? = Bundle.main.bundleIdentifier) async throws -> URL {
         let fm = FileManager.default
         let directory = fm.temporaryDirectory
             .appendingPathComponent("tShot-update-\(UUID().uuidString)", isDirectory: true)
@@ -139,10 +152,18 @@ final class UpdateController {
         let entries = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         guard let appURL = entries.first(where: { $0.pathExtension == "app" }),
               let bundle = Bundle(url: appURL),
-              bundle.bundleIdentifier == Bundle.main.bundleIdentifier else {
+              bundle.bundleIdentifier == expectedBundleID else {
             throw UpdateError.bundleMismatch
         }
         return appURL
+    }
+
+    /// 无 UI 的完整准备流程：下载 → SHA-256 校验 → 解压 → bundle id 校验；返回新 App 的 URL。
+    /// 供测试 / 命令行复用（界面流程在 `startDownload` 里调用它）。
+    func downloadAndPrepare(feed: UpdateFeed,
+                            expectedBundleID: String? = Bundle.main.bundleIdentifier) async throws -> URL {
+        let zipURL = try await downloadAndVerify(feed)
+        return try await unzipAndValidate(zipURL, expectedBundleID: expectedBundleID)
     }
 
     // MARK: - UI 弹窗（MainActor）
@@ -201,8 +222,7 @@ final class UpdateController {
             defer { self.isDownloading = false }
             do {
                 updateLogger.info("开始下载更新 \(feed.version, privacy: .public)")
-                let zipURL = try await downloadAndVerify(feed)
-                let newApp = try await unzipAndValidate(zipURL)
+                let newApp = try await downloadAndPrepare(feed: feed)
                 updateLogger.info("更新下载并解压完成: \(newApp.lastPathComponent, privacy: .public)")
                 NSWorkspace.shared.activateFileViewerSelecting([newApp])
                 showAlert(

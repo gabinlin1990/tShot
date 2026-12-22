@@ -33,14 +33,16 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 - 启动后延迟 5 秒自动检查（24 小时内只查一次、失败静默）；状态栏菜单「检查更新…」强制检查
 - 发现新版：弹窗显示更新说明 →「下载并安装」→ 下载 zip → SHA-256 校验 → `ditto` 解压 → bundle id 校验 →
   在 Finder 中显示新 App，用户拖进「应用程序」覆盖（**App Sandbox 下不做自替换**）
-- 任何失败都提供「打开发布页」降级入口
+- 任何失败都提供「打开发布页」降级入口；沙盒下需要 `com.apple.security.network.client`（已加在 `tShot.entitlements`，只用于更新检查 / 下载）
 - 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/Domain/UpdateTests.swift`
 
 ### 本地调试更新器
 
 1. 在 `build/release/` 里放一个假的新版本 `appcast.json`（version 大于当前版本，`zipURL` 指向本地 HTTP 服务上的 zip，`sha256` 用 `shasum -a 256` 算），
 2. `cd build/release && python3 -m http.server 8000`，
-3. 临时把 `UpdateController.appcastURL` 改成 `http://127.0.0.1:8000/appcast.json` 跑 Debug 版（测完记得改回）。
+3. 启动 Debug 版时用覆盖参数指向本地源（不用改代码）：
+   `tShot.app/Contents/MacOS/tShot -TSHOTAppcastURL http://127.0.0.1:8000/appcast.json`
+   （`TSHOTReleasesPageURL` 可覆盖「打开发布页」的地址；生产环境不传就走 GitHub Releases）
 
 ## 4) 用户安装（未签名直装包）
 

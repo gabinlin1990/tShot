@@ -49,7 +49,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - **长截图预览布局**（`Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift`，57 项）：面板优先放选区左侧、左边放不下放右侧、两侧都不行夹回屏幕、垂直夹紧、第二块屏坐标、预览图等比缩放/贴顶/贴底/非法输入、面板内部区域不重叠与按钮顺序（完成→保存→取消）。
 - **工具栏布局** 新增长截图按钮断言（在撤销左边、点击命中 → `.longCapture`）。
 - **状态栏图标开关**（`Tests/Domain/StatusBarVisibilityTests.swift`，7 项）：默认隐藏、打开/关闭读回一致、值变化才发通知、UserDefaults 键名固定。
-- **状态栏 logo 图标**（`Tests/Domain/StatusBarIconTests.swift`，8 项）：尺寸 18×18、template（随菜单栏深浅色灰色着色）、2x 位图验证中央圆点/取景角有像素且中间留白、`makeImage(size:)` 自定义尺寸仍为 template。
+- **状态栏 logo 图标**（`Tests/Domain/StatusBarIconTests.swift`，9 项）：尺寸 18×18、template（随菜单栏深浅色灰色着色）、2x 位图验证「水」「丁」两处有墨且中间留白、`makeImage(size:)` 自定义尺寸仍为 template。
 - **本地化 & 悬停说明**（`Tests/Domain/L10nTooltipTests.swift`，53 项）：语言解析（跟随系统 zh*/en、显式中文/英文覆盖）、取文案、工具栏各按钮与滑块悬停说明（中/英、标题 + 当前快捷键 + 本地化工具说明、确认按钮跟随确认动作、色点越界回退、滑块带当前值）、简洁无障碍标签、语言选项名。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
 

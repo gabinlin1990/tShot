@@ -1,6 +1,6 @@
 import Cocoa
 
-// 状态栏 logo 图标单测：尺寸 18×18、template（自适应灰色版）、实际有绘制内容（取景角 + 中央圆点）
+// 状态栏 logo 图标单测：尺寸 18×18、template（自适应灰色版）、实际有绘制内容（小篆「汀」字形）
 private var iconFailures = 0
 private var iconChecks = 0
 
@@ -41,13 +41,14 @@ func runStatusBarIconTests() -> Int {
     iExpect(opaqueCount > 40, "图标有绘制内容（不透明像素 \(opaqueCount) 个）")
     iExpect(opaqueCount < 36 * 36 / 2, "图标镂空为主、不是一整块（不透明像素 \(opaqueCount) 个）")
 
-    // 中央圆点：位图中心 2×2 区域应有像素
-    let centerAlpha = (rep.colorAt(x: 18, y: 18)?.alphaComponent ?? 0)
-        + (rep.colorAt(x: 17, y: 17)?.alphaComponent ?? 0)
-    iExpect(centerAlpha > 0.2, "中央圆点有像素（alpha 和 \(centerAlpha)）")
-    // 取景角中间空白：中心与角之间的 (9, 9) 附近应基本透明（留白让图标不糊）
-    let gapAlpha = (rep.colorAt(x: 10, y: 26)?.alphaComponent ?? 0) + (rep.colorAt(x: 25, y: 10)?.alphaComponent ?? 0)
-    iExpect(gapAlpha < 0.2, "取景角与圆点之间是留白（alpha 和 \(gapAlpha)）")
+    // 字形有墨：左边「水」与右边「丁」的竖笔各取一处不透明像素
+    let waterAlpha = rep.colorAt(x: 11, y: 25)?.alphaComponent ?? 0
+    iExpect(waterAlpha > 0.2, "左侧「水」有墨（alpha \(waterAlpha)）")
+    let dingAlpha = rep.colorAt(x: 23, y: 20)?.alphaComponent ?? 0
+    iExpect(dingAlpha > 0.2, "右侧「丁」竖笔有墨（alpha \(dingAlpha)）")
+    // 水与丁之间的空隙是留白（留白让图标不糊）
+    let gapAlpha = rep.colorAt(x: 18, y: 18)?.alphaComponent ?? 0
+    iExpect(gapAlpha < 0.2, "水与丁之间是留白（alpha \(gapAlpha)）")
 
     // 尺寸可变：按 22pt 生成也应是 22×22 且仍为 template
     let large = StatusBarIcon.makeImage(size: NSSize(width: 22, height: 22))

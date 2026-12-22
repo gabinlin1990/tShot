@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 新图标（小篆「汀」）
+- App 图标换成《说文》小篆「汀」字形（开源字库 Shuowen Seal，OFL-1.1）：深灰圆角底 + 珊瑚色「水」 + 白色「丁」 + 顶部取景角，`AppIcon.appiconset` 16–1024 全尺寸重出
+- 状态栏主图标改为同一小篆「汀」字形的单色 template 版（`Domain/StatusBarIcon.swift` 内嵌字形轮廓矢量重画，18 pt 下略描边加粗保形）；`StatusBarIconTests` 断言改为「水」「丁」两处有墨 + 中间留白
+- 文档：README 精简为使用说明（细节归 docs/）；新增 `AGENTS.md`；FEATURES / TESTING 同步状态栏图标描述
+
 ### 录屏 GIF 与采样率
 - `VideoFormat` 新增 `.gif`（扩展名 `gif`、UTType `gif`、`supportsAudio = false`、`supportsSamplingRate = true`、中英 `helpText` / `samplingRateHelpText`）；`RecordingOutputPreferences` v1 快照新增可选 `gifSampleRate`（默认 15，归一化范围 1...30，旧快照回退 15），新增诊断格式摘要 `formatSummary`（如 `GIF 15 fps`）
 - 新增 `GIFVideoWriter`（ImageIO `CGImageDestination` 增量写 256 色动图：无限循环、按 PTS 以采样率抽帧、帧延迟按累计时间量化到 0.01s 防漂移、忽略音频帧）；`ScreenRecorder` 写入器工厂改为 `(VideoFormat) -> VideoFrameWriting`，GIF 不启动麦克风 / 系统声音采集、不写音轨；`VideoFormat.avFileType` 对 GIF 返回 nil，与 `AVAssetWriter` 路径隔离
