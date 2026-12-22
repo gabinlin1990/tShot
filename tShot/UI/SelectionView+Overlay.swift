@@ -163,10 +163,20 @@ extension SelectionView {
         let text = copied
             ? L10n.t("已复制 \(hex)", "Copied \(hex)")
             : "\(pixelX), \(pixelY)   \(hex)"
-        return NSAttributedString(string: text, attributes: [
+        let result = NSMutableAttributedString(string: text, attributes: [
             .font: SelectionView.magnifierInfoFont,
             .foregroundColor: color
         ])
+        // 取色时给个操作提示：按「复制颜色」快捷键把当前像素 hex 拷到剪贴板（录制选区时该键被屏蔽，不提示）
+        if !copied && !isRecordingPicker {
+            let key = SelectionShortcuts.displayString(for: .copyColor)
+            result.append(NSAttributedString(string: "   " + L10n.t("按 \(key) 复制", "Press \(key) to copy"),
+                                             attributes: [
+                .font: SelectionView.magnifierInfoFont,
+                .foregroundColor: NSColor(white: 1, alpha: 0.55)
+            ]))
+        }
+        return result
     }
 
     func magnifierRender() -> MagnifierRender? {
