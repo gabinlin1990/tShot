@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-22
+
 ### 修复：拒绝屏幕录制权限后，每次按热键都重复弹系统授权弹窗
 - 根因：`CaptureFlowController` / `RecordingFlowController` 每次入口都无条件调 `CGRequestScreenCaptureAccess()`；macOS 15+ 下用户点过「拒绝」后再调它还会重新弹系统弹窗，于是拒绝后每按一次截图 / 录屏热键就弹一次
 - 新增 `ScreenPermissionPromptPolicy`（Domain，纯逻辑）：`tShot.screenPermission.requested.v1` 记「已经请求过系统授权」，同一状态下只允许弹一次系统弹窗；授权成功后清标记（权限被关掉还能再弹一次）
