@@ -33,6 +33,7 @@ else
   STYLE=Automatic; EXTRA_SIGN=""
   echo "==> 编译 Release（通用二进制 arm64 + x86_64，Apple Development 签名，Team ${SIGN_TEAM}）"
 fi
+mkdir -p build
 rm -rf build/dd build/release
 DEVELOPER_DIR="$XCODE_DEV" xcodebuild \
   -project tShot.xcodeproj -scheme tShot -configuration Release \
@@ -41,7 +42,7 @@ DEVELOPER_DIR="$XCODE_DEV" xcodebuild \
   CODE_SIGN_IDENTITY="$SIGN_IDENTITY" CODE_SIGN_STYLE="$STYLE" DEVELOPMENT_TEAM="$SIGN_TEAM" $EXTRA_SIGN \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   -allowProvisioningUpdates \
-  build > build-release.log 2>&1 || { tail -30 build-release.log; exit 1; }
+  build > build/build-release.log 2>&1 || { tail -30 build/build-release.log; exit 1; }
 
 APP="build/dd/Build/Products/Release/tShot.app"
 [ -d "$APP" ] || { echo "找不到构建产物 $APP" >&2; exit 1; }

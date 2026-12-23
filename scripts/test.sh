@@ -9,7 +9,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-OUT_DIR=".build-tests"
+OUT_DIR="build/.build-tests"
 mkdir -p "$OUT_DIR"
 
 echo "==> 类型检查 App 全部源码（防止“单测全绿但 App 编不过”）"
@@ -80,6 +80,7 @@ swiftc -O \
   tShot/Capabilities/Recording/ScreenRecorder.swift \
   tShot/Capabilities/LongCapture/LongCaptureModels.swift \
   tShot/Capabilities/LongCapture/PixelBuffer.swift \
+  tShot/Capabilities/LongCapture/CanvasBuffer.swift \
   tShot/Capabilities/LongCapture/ScrollStitch.swift \
   tShot/Capabilities/LongCapture/BlockRegistration.swift \
   tShot/Capabilities/LongCapture/DHash.swift \
