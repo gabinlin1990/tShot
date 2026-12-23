@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.34] - 2026-12-24
 
 ### 重构：分层归位与手势状态收拢
 - **分层归位（纯搬迁，逻辑零改动）**：`OCRProgressHUD` / `OCRResultPanelController` 从 `Capabilities/OCR/` 移到 `UI/`，`OCRSelectionService` 移到 `Flows/`，`ScreenCapturer` 从 `Domain/` 移到 `Capabilities/Capture/`；`scripts/test.sh` 编译路径、`tShot.xcodeproj/project.xcproj` 的 `tShotTests/compile-sources` 文件表、`docs/ARCHITECTURE.md` 目录树同步
