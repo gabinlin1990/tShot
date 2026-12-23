@@ -34,6 +34,8 @@ struct LongCaptureSession {
     private(set) var isAtLimit = false
     /// 检测出来的固定元素条带（吸顶栏 / 底部工具栏）高度，0 = 没有
     private(set) var fixedBandLines = 0
+    /// 最近一次对齐全靠兜底或出现歧义：画布保留原样，UI 可提示对齐风险
+    private(set) var hasAlignmentRisk = false
 
     let config: StitchConfig
     /// 还没锁定方向时，逐个尝试的方向（默认先竖后横：下、上、右、左）
@@ -76,6 +78,7 @@ struct LongCaptureSession {
 
         // 方向未定：逐个候选方向试配准，第一个能算出正位移的就锁它
         var firstFailure: StitchFailure?
+        var ambiguous = false
         var sawStill = false
         for candidate in candidateDirections {
             let stitched = config.withFixedBand(band(for: candidate))
@@ -89,11 +92,16 @@ struct LongCaptureSession {
             case .success:
                 sawStill = true
             case .failure(let failure):
+                if failure == .ambiguous { ambiguous = true }
                 if firstFailure == nil { firstFailure = failure }
             }
         }
         if sawStill { return .ignored }
         consecutiveFailures += 1
+        if ambiguous {
+            hasAlignmentRisk = true
+            return .failed(.ambiguous)
+        }
         return .failed(firstFailure ?? .lowConfidence(bestCost: .infinity))
     }
 
@@ -137,6 +145,7 @@ struct LongCaptureSession {
         case .appended(let newLines):
             canvas = newCanvas
             consecutiveFailures = 0
+            hasAlignmentRisk = false
             return .appended(direction: direction, newLines: newLines)
         case .unchanged:
             return .ignored
@@ -145,6 +154,7 @@ struct LongCaptureSession {
             return .limitReached
         case .failed(let failure):
             consecutiveFailures += 1
+            if failure == .ambiguous { hasAlignmentRisk = true }
             return .failed(failure)
         }
     }

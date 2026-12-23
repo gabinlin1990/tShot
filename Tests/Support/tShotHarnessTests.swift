@@ -47,6 +47,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runStitchTests(), 0, "长截图拼接断言有失败")
     }
 
+    func testBlockRegistration() {
+        XCTAssertEqual(runBlockRegistrationTests(), 0, "块级 ZNCC 配准断言有失败")
+    }
+
     func testLongCaptureSession() {
         XCTAssertEqual(runLongCaptureSessionTests(), 0, "长截图会话断言有失败")
     }

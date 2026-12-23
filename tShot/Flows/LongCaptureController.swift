@@ -37,6 +37,8 @@ final class LongCaptureController: @unchecked Sendable {
     private var capturer: ScreenRegionCapturer?
     /// 上一次处理过的原始画面（相同就不再喂给会话，省重复配准）——只在 workQueue 上读写
     private var lastSeenFrame: PixelBuffer?
+    /// 上一帧的 dHash：只用于把「近似没动」的帧当空闲处理（光标闪烁等），绝不触发自动结束
+    private var lastSeenHash: UInt64?
     /// 抓帧节奏（只在抓帧循环里改）
     private var pacer = CapturePacer()
     /// 上一次抓帧的时刻（只在抓帧循环里读写）：算「快速对比」的速度用
@@ -65,6 +67,7 @@ final class LongCaptureController: @unchecked Sendable {
         var direction: ScrollDirection?
         var isAtLimit = false
         var consecutiveFailures = 0
+        var hasAlignmentRisk = false
         var version = 0
     }
 
@@ -244,6 +247,19 @@ final class LongCaptureController: @unchecked Sendable {
         guard !isPaused, !isFinished else { return skipped }
         guard let buffer = PixelBuffer(cgImage: image) else { return skipped }
         if let last = lastSeenFrame, last == buffer { return skipped }
+        // dHash 近似静止（例如只有光标闪烁）：当空闲帧跳过，交给 CapturePacer 放慢采样
+        let frameHash = DHash.hash(buffer)
+        if let lastHash = lastSeenHash, DHash.isNearlyStatic(lastHash, frameHash) {
+            lastSeenFrame = buffer
+            lastSeenHash = frameHash
+            return FrameOutcome(result: .ignored,
+                                snapshot: CanvasSnapshot(canvas: session.canvas,
+                                                         direction: session.direction,
+                                                         isAtLimit: session.isAtLimit,
+                                                         consecutiveFailures: session.consecutiveFailures,
+                                                         hasAlignmentRisk: session.hasAlignmentRisk,
+                                                         version: canvasVersion))
+        }
         // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔
         var shiftFraction: Double?
         if let last = lastSeenFrame {
@@ -255,6 +271,7 @@ final class LongCaptureController: @unchecked Sendable {
             }
         }
         lastSeenFrame = buffer
+        lastSeenHash = frameHash
 
         let result = session.add(buffer)
         switch result {
@@ -271,6 +288,7 @@ final class LongCaptureController: @unchecked Sendable {
                                                      direction: session.direction,
                                                      isAtLimit: session.isAtLimit,
                                                      consecutiveFailures: session.consecutiveFailures,
+                                                     hasAlignmentRisk: session.hasAlignmentRisk,
                                                      version: canvasVersion),
                             shiftFraction: shiftFraction)
     }
@@ -307,6 +325,9 @@ final class LongCaptureController: @unchecked Sendable {
             warning = captureErrorText
         } else if snapshot.isAtLimit {
             warning = L10n.t("已达最大长度上限，可以完成或保存了", "Reached the maximum length — you can finish or save now")
+        } else if snapshot.hasAlignmentRisk {
+            warning = L10n.t("对齐存在风险：已保留当前画面，滚慢一点重试",
+                             "Alignment risk — current canvas kept; scroll slower and retry")
         } else if snapshot.consecutiveFailures >= 2 {
             warning = L10n.t("这一下没拼上：滚慢一点试试", "This step didn't stitch — try scrolling a bit slower")
         } else {

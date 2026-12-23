@@ -33,13 +33,11 @@ enum ScrollStitch {
         // 新内容从哪一侧进来：down / right = 尾侧（画布尾端是上一帧），up / left = 首侧
         let trailing = (direction == .down || direction == .right)
 
-        // 固定元素条带（检测出来的吸顶栏 / 底部工具栏）高度：比对的每一处都要跳过它 ——
-        // 它每帧都一样，跟画布上的滚动内容对不上，算进去只会把真实匹配也判失败
+        // 固定元素条带（检测出来的吸顶栏 / 底部工具栏）高度：比对的每一处都要跳过它
         let band = max(0, config.fixedBandLines)
 
-        // 0. 画面完全没动：整帧和「上一帧区域」（画布重叠侧）一致（固定条带那几行不比）
-        //    判定用「最差一行 / 没对上的行数」而不是整块平均差 —— 页面大片空白时平均差会被稀释，
-        //    内容明明滚了却判成「没动」（这一帧就被丢掉，后面也就拼不上了）
+        // 0. 画面完全没动：整帧和「上一帧区域」（画布重叠侧）一致（固定条带那几行不比）。
+        //    允许最多 1 行差异（光标闪烁之类的微小变化），避免停着阅读时被误判成失败。
         let edgeStart = trailing ? canvasLines - frameLines : 0
         let sameFrameStart = trailing ? band : 0
         let sameCanvasStart = edgeStart + (trailing ? band : 0)
@@ -48,80 +46,148 @@ enum ScrollStitch {
             let sameCost = regionCost(frame: frame, frameStart: sameFrameStart,
                                       canvas: canvas, canvasStart: sameCanvasStart,
                                       lineCount: sameLineCount, horizontal: horizontal, config: config)
-            if sameCost.badLines == 0, sameCost.mean <= config.maxMeanDiff {
+            if sameCost.badLines <= 1, sameCost.mean <= config.maxMeanDiff {
                 return .success(StitchAlignment(newLines: 0, cost: sameCost.mean))
             }
         }
 
-        // 1. 候选重叠行数 k：帧尾/帧首 k 条线 vs 画布首/尾 k 条线
-        //    k 最大是帧长-1（帧长 = 没动，上面已排除），最小是 minOverlap
+        // 1. 候选重叠行数范围
         let maxK = min(frameLines - 1, canvasLines)
         let minK = max(1, config.minOverlap)
         guard maxK >= minK else { return .failure(.insufficientOverlap) }
 
-        var best: StitchAlignment?
-        var bestCost = Double.infinity
-        var bestProbeCost = Double.infinity
-
-        // 位移不能大到把固定条带又拼进长图：k <= band 时重叠区整个落在固定条带里，
-        // 量不出真实位移（探针没内容可比），而且拼进去就是重影
-        let probeBudget = max(config.probeLines, 1)
-
-        for k in stride(from: maxK, through: minK, by: -1) {
-            // k 是递减的：一旦重叠区全落到固定条带里，后面更小的 k 也一样，直接停
-            guard k > band else { break }
-
-            // 重叠区起点：尾侧从画布尾部倒推 k 行；首侧从帧尾倒推 k 行
-            let frameStart: Int
-            let canvasStart: Int
-            if trailing {
-                frameStart = 0
-                canvasStart = canvasLines - k
-            } else {
-                frameStart = frameLines - k
-                canvasStart = 0
-            }
-
-            // 粗筛：只比重叠区里的一小段（probeLines 条线）。
-            // 探针取「紧挨新内容」的那一段重叠：尾侧（down / right）取重叠区的最后几条线，
-            // 首侧（up / left）取最前几条线。因为固定元素永远在新帧的另一头（顶栏在帧首、
-            // 底栏在帧尾），拿它去画布上找位置只会全盘失配 —— 这正是「有吸顶栏就拼不上」的原因。
-            let probeFrameStart: Int
-            let probeCanvasStart: Int
-            let probeCount: Int
-            if trailing {
-                probeFrameStart = max(k - probeBudget, band)          // 帧首的 band 条线是固定元素，跳过
-                probeCount = min(probeBudget, k - probeFrameStart)
-                probeCanvasStart = canvasStart + (probeFrameStart - frameStart)
-            } else {
-                probeFrameStart = frameStart
-                probeCount = min(probeBudget, k - band)               // 帧尾的 band 条线同理
-                probeCanvasStart = canvasStart
-            }
-            guard probeCount >= 1 else { continue }
-            let probeCost = meanDiff(frame: frame, frameStart: probeFrameStart,
-                                     canvas: canvas, canvasStart: probeCanvasStart,
-                                     lineCount: probeCount, horizontal: horizontal, config: config)
-            bestProbeCost = min(bestProbeCost, probeCost)
-            guard probeCost <= config.maxMeanDiff else { continue }
-
-            // 精算：整个重叠区比一遍（固定条带那 band 行不算：它们本来就和画布对不上，
-            // 算进去会把大位移的正确匹配也判失败 —— 这正是「滚快一点、露出更多内容就拼不上」的原因）。
-            // 判定不能只看整块平均差：大片空白会把平均差稀释，错位的候选也能混过去（拼歪）
-            let detail = regionCost(frame: frame, frameStart: frameStart + (trailing ? band : 0),
-                                    canvas: canvas, canvasStart: canvasStart + (trailing ? band : 0),
-                                    lineCount: k - band, horizontal: horizontal, config: config)
-            let allowedBad = max(1, Int(Double(max(k - band, 1)) * config.badLineRatioLimit))
-            guard detail.badLines <= allowedBad, detail.mean <= config.maxMeanDiff else { continue }
-            // 多个候选都达标时取色差最小的；完全并列时保留先遇到的（k 更大 = 位移更小）
-            if detail.mean < bestCost {
-                bestCost = detail.mean
-                best = StitchAlignment(newLines: frameLines - k, cost: detail.mean)
-            }
+        guard let context = BlockRegistration.Context(frame: frame, canvas: canvas,
+                                                      direction: direction, config: config) else {
+            return .failure(.lowConfidence(bestCost: .infinity))
         }
 
-        if let best { return .success(best) }
-        return .failure(.lowConfidence(bestCost: bestProbeCost.isFinite ? bestProbeCost : bestCost))
+        // 2. 顶部窄带 ZNCC 预检 + 投票；可信则全分辨率精修 + 逐行色差复核
+        if case .matched(let approx, let radius, let crossShift) = context.search(mode: .narrow),
+           let alignment = refineAndValidate(frame: frame, canvas: canvas, direction: direction,
+                                             config: config, approxNewLines: approx,
+                                             radius: radius, crossShift: crossShift,
+                                             trailing: trailing, band: band,
+                                             frameLines: frameLines, canvasLines: canvasLines,
+                                             maxK: maxK, minK: minK) {
+            return .success(alignment)
+        }
+
+        // 3. 预检存疑 / 失败：取消顶部限制，整帧多模板兜底匹配，再做同一套全分辨率复核
+        switch context.search(mode: .full) {
+        case .matched(let approx, let radius, let crossShift):
+            if let alignment = refineAndValidate(frame: frame, canvas: canvas, direction: direction,
+                                                 config: config, approxNewLines: approx,
+                                                 radius: radius, crossShift: crossShift,
+                                                 trailing: trailing, band: band,
+                                                 frameLines: frameLines, canvasLines: canvasLines,
+                                                 maxK: maxK, minK: minK) {
+                return .success(alignment)
+            }
+            return .failure(.lowConfidence(bestCost: .infinity))
+        case .ambiguous:
+            return .failure(.ambiguous)
+        case .none:
+            return .failure(.lowConfidence(bestCost: .infinity))
+        }
+    }
+
+    /// 全分辨率精修：在块级粗定位 ±radius 内找真正让「逐行色差 + 坏行占比」达标的位移。
+    /// 降采样只用来定位，真正落地前必须过这道关（防止 1 像素量化误差拼重 / 吞行）。
+    private static func refineAndValidate(frame: PixelBuffer, canvas: PixelBuffer,
+                                          direction: ScrollDirection, config: StitchConfig,
+                                          approxNewLines: Int, radius: Int, crossShift: Int,
+                                          trailing: Bool, band: Int,
+                                          frameLines: Int, canvasLines: Int,
+                                          maxK: Int, minK: Int) -> StitchAlignment? {
+        let lower = max(1, approxNewLines - radius)
+        let upper = min(frameLines - 1, approxNewLines + radius,
+                        frameLines - max(minK, band + 1))
+        guard lower <= upper else { return nil }
+
+        var ranked: [(newLines: Int, sampledMean: Double)] = []
+        ranked.reserveCapacity(upper - lower + 1)
+        for newLines in lower...upper {
+            let k = frameLines - newLines
+            guard k >= minK, k <= maxK, k > band else { continue }
+            let contentCount = k - band
+            guard contentCount > 0 else { continue }
+            let frameStart = trailing ? band : frameLines - k
+            let canvasStart = trailing ? canvasLines - k + band : 0
+            let mean = sampledMeanDiff(frame: frame, canvas: canvas,
+                                       frameStart: frameStart, canvasStart: canvasStart,
+                                       lineCount: contentCount, horizontal: direction.isHorizontal,
+                                       config: config, crossShift: crossShift)
+            ranked.append((newLines, mean))
+        }
+        guard !ranked.isEmpty else { return nil }
+        ranked.sort { lhs, rhs in
+            if lhs.sampledMean != rhs.sampledMean { return lhs.sampledMean < rhs.sampledMean }
+            return lhs.newLines < rhs.newLines
+        }
+
+        var best: StitchAlignment?
+        for candidate in ranked.prefix(5) {
+            let k = frameLines - candidate.newLines
+            let frameStart = trailing ? band : frameLines - k
+            let canvasStart = trailing ? canvasLines - k + band : 0
+            let contentCount = k - band
+            guard contentCount > 0 else { continue }
+            let detail = regionCost(frame: frame, frameStart: frameStart,
+                                    canvas: canvas, canvasStart: canvasStart,
+                                    lineCount: contentCount,
+                                    horizontal: direction.isHorizontal, config: config,
+                                    crossShift: crossShift)
+            let allowedBad = max(1, Int(Double(contentCount) * config.badLineRatioLimit))
+            guard detail.badLines <= allowedBad, detail.mean <= config.maxMeanDiff else { continue }
+            let alignment = StitchAlignment(newLines: candidate.newLines, cost: detail.mean,
+                                            crossShift: crossShift)
+            if best == nil || detail.mean < (best?.cost ?? .infinity) {
+                best = alignment
+            }
+            if detail.mean <= 0.01 { break }   // 已经逐像素完全对齐，不用再试其它候选
+        }
+        return best
+    }
+
+    /// 精修排序用的快速抽查：最多均匀抽 128 条线算平均色差（全分辨率、不降采样）
+    private static func sampledMeanDiff(frame: PixelBuffer, canvas: PixelBuffer,
+                                        frameStart: Int, canvasStart: Int,
+                                        lineCount: Int, horizontal: Bool,
+                                        config: StitchConfig, crossShift: Int = 0) -> Double {
+        guard lineCount > 0 else { return 0 }
+        let step = max(1, config.sampleStep)
+        let lineLength = horizontal ? frame.height : frame.width
+        let framePosStride = horizontal ? frame.width * 4 : 4
+        let frameLineStride = horizontal ? 4 : frame.width * 4
+        let canvasPosStride = horizontal ? canvas.width * 4 : 4
+        let canvasLineStride = horizontal ? 4 : canvas.width * 4
+        let posStart = crossShift < 0 ? -crossShift : 0
+        let posEnd = crossShift > 0 ? lineLength - crossShift : lineLength
+        guard posEnd > posStart else { return .infinity }
+        let lineStep = max(1, lineCount / 128)
+        var total = 0
+        var samples = 0
+        frame.pixels.withUnsafeBufferPointer { fp in
+            canvas.pixels.withUnsafeBufferPointer { cp in
+                var i = 0
+                while i < lineCount {
+                    var fIndex = (frameStart + i) * frameLineStride + (posStart + crossShift) * framePosStride
+                    var cIndex = (canvasStart + i) * canvasLineStride + posStart * canvasPosStride
+                    var pos = posStart
+                    while pos < posEnd {
+                        total += abs(Int(fp[fIndex]) - Int(cp[cIndex]))
+                        total += abs(Int(fp[fIndex + 1]) - Int(cp[cIndex + 1]))
+                        total += abs(Int(fp[fIndex + 2]) - Int(cp[cIndex + 2]))
+                        samples += 3
+                        pos += step
+                        fIndex += step * framePosStride
+                        cIndex += step * canvasPosStride
+                    }
+                    i += lineStep
+                }
+            }
+        }
+        return samples == 0 ? .infinity : Double(total) / Double(samples)
     }
 
     /// 把新帧拼进画布：配准 → 把不重叠部分拼到对应侧 → 返回新画布。
@@ -142,7 +208,8 @@ enum ScrollStitch {
                 return (.limitReached, canvas)
             }
             let mergedCanvas = merged(frame: frame, canvas: canvas,
-                                      direction: direction, newLines: alignment.newLines)
+                                      direction: direction, newLines: alignment.newLines,
+                                      crossShift: alignment.crossShift)
             return (.appended(newLines: alignment.newLines), mergedCanvas)
         }
     }
@@ -164,7 +231,8 @@ enum ScrollStitch {
     /// 于是拼歪了也不知道。这里逐条线算，错位时那一块文字行会明显超标。
     private static func regionCost(frame: PixelBuffer, frameStart: Int,
                                    canvas: PixelBuffer, canvasStart: Int,
-                                   lineCount: Int, horizontal: Bool, config: StitchConfig) -> RegionCost {
+                                   lineCount: Int, horizontal: Bool, config: StitchConfig,
+                                   crossShift: Int = 0) -> RegionCost {
         guard lineCount > 0 else { return RegionCost() }
         let step = max(1, config.sampleStep)
         let lineLength = horizontal ? frame.height : frame.width
@@ -175,6 +243,10 @@ enum ScrollStitch {
         let frameLineStride = horizontal ? 4 : frame.width * 4
         let canvasPosStride = horizontal ? canvas.width * 4 : 4
         let canvasLineStride = horizontal ? 4 : canvas.width * 4
+        // 横向小偏移：只比两块都覆盖到的列（/行）
+        let posStart = crossShift < 0 ? -crossShift : 0
+        let posEnd = crossShift > 0 ? lineLength - crossShift : lineLength
+        guard posEnd > posStart else { return RegionCost() }
 
         var total = 0
         var samples = 0
@@ -184,10 +256,10 @@ enum ScrollStitch {
                 for i in 0..<lineCount {
                     var lineTotal = 0
                     var lineSamples = 0
-                    var fIndex = (frameStart + i) * frameLineStride
-                    var cIndex = (canvasStart + i) * canvasLineStride
-                    var pos = 0
-                    while pos < lineLength {
+                    var fIndex = (frameStart + i) * frameLineStride + (posStart + crossShift) * framePosStride
+                    var cIndex = (canvasStart + i) * canvasLineStride + posStart * canvasPosStride
+                    var pos = posStart
+                    while pos < posEnd {
                         lineTotal += abs(Int(fp[fIndex]) - Int(cp[cIndex]))
                         lineTotal += abs(Int(fp[fIndex + 1]) - Int(cp[cIndex + 1]))
                         lineTotal += abs(Int(fp[fIndex + 2]) - Int(cp[cIndex + 2]))
@@ -208,68 +280,61 @@ enum ScrollStitch {
         return result
     }
 
-    /// 比较 frame 的 [frameStart, frameStart+lineCount) 条线 与 canvas 的 [canvasStart, ...) 条线，
-    /// 返回逐通道平均绝对差（0-255，忽略 alpha）。
-    private static func meanDiff(frame: PixelBuffer, frameStart: Int,
-                                 canvas: PixelBuffer, canvasStart: Int,
-                                 lineCount: Int, horizontal: Bool, config: StitchConfig) -> Double {
-        guard lineCount > 0 else { return 0 }
-        let step = max(1, config.sampleStep)
-        let lineLength = horizontal ? frame.height : frame.width
-
-        // 内存布局：垂直时“线”是行（换行 +width*4，沿行 +4）；水平时“线”是列（换列 +4，沿列 +width*4）
-        // 帧和画布宽度可能不同（水平拼接后画布更宽），所以两边的跨度要分开算
-        let framePosStride = horizontal ? frame.width * 4 : 4
-        let frameLineStride = horizontal ? 4 : frame.width * 4
-        let canvasPosStride = horizontal ? canvas.width * 4 : 4
-        let canvasLineStride = horizontal ? 4 : canvas.width * 4
-
-        var total = 0
-        var samples = 0
-        frame.pixels.withUnsafeBufferPointer { fp in
-            canvas.pixels.withUnsafeBufferPointer { cp in
-                for i in 0..<lineCount {
-                    var fIndex = (frameStart + i) * frameLineStride
-                    var cIndex = (canvasStart + i) * canvasLineStride
-                    var pos = 0
-                    while pos < lineLength {
-                        total += abs(Int(fp[fIndex]) - Int(cp[cIndex]))
-                        total += abs(Int(fp[fIndex + 1]) - Int(cp[cIndex + 1]))
-                        total += abs(Int(fp[fIndex + 2]) - Int(cp[cIndex + 2]))
-                        samples += 3
-                        pos += step
-                        fIndex += step * framePosStride
-                        cIndex += step * canvasPosStride
-                    }
-                }
-            }
-        }
-        return samples == 0 ? 0 : Double(total) / Double(samples)
-    }
-
     // MARK: - 拼接
 
     /// 只取新帧里不重叠的部分，拼到画布的对应侧。
     /// 调用前保证：尺寸匹配、1 <= newLines < 帧长。
     private static func merged(frame: PixelBuffer, canvas: PixelBuffer,
-                               direction: ScrollDirection, newLines: Int) -> PixelBuffer {
+                               direction: ScrollDirection, newLines: Int,
+                               crossShift: Int = 0) -> PixelBuffer {
         if !direction.isHorizontal {
             // 垂直：整块字节层面拼接，行是连续的
-            let rowBytes = canvas.width * 4
+            let width = canvas.width
+            let rowBytes = width * 4
             let newBytes = newLines * rowBytes
             var pixels: [UInt8] = []
             pixels.reserveCapacity((canvas.height + newLines) * rowBytes)
-            switch direction {
-            case .down:
-                // 画布在上，新帧底部 newLines 行接在下面
-                pixels.append(contentsOf: canvas.pixels)
-                pixels.append(contentsOf: frame.pixels.suffix(newBytes))
-            default: // .up
-                // 新帧顶部 newLines 行接在上面，画布在下
-                pixels.append(contentsOf: frame.pixels.prefix(newBytes))
-                pixels.append(contentsOf: canvas.pixels)
+            if crossShift == 0 {
+                switch direction {
+                case .down:
+                    // 画布在上，新帧底部 newLines 行接在下面
+                    pixels.append(contentsOf: canvas.pixels)
+                    pixels.append(contentsOf: frame.pixels.suffix(newBytes))
+                default: // .up
+                    // 新帧顶部 newLines 行接在上面，画布在下
+                    pixels.append(contentsOf: frame.pixels.prefix(newBytes))
+                    pixels.append(contentsOf: canvas.pixels)
+                }
+            } else {
+                // 有横向小偏移：把新行按 canvas 的列对齐后再接上（输出列 x 取新帧列 x + crossShift）
+                var newRows = [UInt8](repeating: 0, count: newBytes)
+                let firstFrameRow = direction == .down ? frame.height - newLines : 0
+                frame.pixels.withUnsafeBufferPointer { fp in
+                    newRows.withUnsafeMutableBufferPointer { np in
+                        for r in 0..<newLines {
+                            let srcRow = (firstFrameRow + r) * rowBytes
+                            let dstRow = r * rowBytes
+                            for x in 0..<width {
+                                let sx = max(0, min(width - 1, x + crossShift))
+                                let si = srcRow + sx * 4
+                                let di = dstRow + x * 4
+                                np[di] = fp[si]
+                                np[di + 1] = fp[si + 1]
+                                np[di + 2] = fp[si + 2]
+                                np[di + 3] = fp[si + 3]
+                            }
+                        }
+                    }
+                }
+                if direction == .down {
+                    pixels.append(contentsOf: canvas.pixels)
+                    pixels.append(contentsOf: newRows)
+                } else {
+                    pixels.append(contentsOf: newRows)
+                    pixels.append(contentsOf: canvas.pixels)
+                }
             }
-            return PixelBuffer(width: canvas.width, height: canvas.height + newLines, pixels: pixels)
+            return PixelBuffer(width: width, height: canvas.height + newLines, pixels: pixels)
         }
 
         // 水平：逐行拼列
@@ -280,7 +345,8 @@ enum ScrollStitch {
         let newRowBytes = newLines * 4
         for y in 0..<height {
             let canvasRow = y * canvas.width * 4
-            let frameRow = y * frame.width * 4
+            let frameRowY = crossShift == 0 ? y : max(0, min(height - 1, y + crossShift))
+            let frameRow = frameRowY * frame.width * 4
             let outRow = y * newWidth * 4
             switch direction {
             case .right:

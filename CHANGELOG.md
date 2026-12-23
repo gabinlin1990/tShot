@@ -2,6 +2,22 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [1.0.14] - 2026-12-23
+
+### 长截图配准升级：块级 ZNCC 预检 + 全图兜底 + 全分辨率逐行复核
+- 新增 `BlockRegistration`（`Capabilities/LongCapture/BlockRegistration.swift`，纯逻辑）：
+  - 候选块几何校验（整块必须完全落在候选带内、不跨界/不碰底边）+ 梯度纹理筛选（纯色/无特征块直接剔除）
+  - 顶部窄带 ZNCC 预检：`deltaBottom = frameLines - baseBlockTop`，`seamY = nextBlockTop + deltaBottom`；过滤置信不足、横向偏移超 `StitchConfig.maxCrossAxisShiftPx`、存在接近双峰
+  - 接缝按位移投票（允许 ±1 像素量化误差）：有效块数不足、票数分散、成员离散或双峰 → 存疑
+  - 存疑/预检失败 → 取消顶部范围限制，整帧多模板兜底匹配，再做同一套复核
+  - 滚动方向 1:1 全分辨率、只沿横向灰度块平均，暗色细文字行不会因沿滚动方向降采样跨格丢失
+- `ScrollStitch` 接入块级配准：预检/兜底结果都必须经过全分辨率逐行色差 + 坏行占比复核（`regionCost`，`maxMeanDiff` / `lineTolerance` / `badLineRatioLimit`）才落入画布；支持横向小偏移 `crossShift` 的复核与拼接补偿
+- 新增 `StitchFailure.ambiguous`：双峰/多解时画布保持原样，`LongCaptureSession.hasAlignmentRisk` 标记风险并在预览提示「对齐存在风险」；不自动结束，破掉周期后下一帧可正常恢复拼接
+- 新增 `DHash`（9×8 差分哈希 + 汉明距离）：仅用于近似静止帧（光标闪烁等）的空闲跳过与放慢抓帧，不触发长截图自动结束
+- 保留 v1.0.13 的固定条带检测、四向自动识别、失败不破坏画布、蓝线/浮窗排除与首帧一致性修复
+- 新增 `BlockRegistrationTests` 57 项（`ds=2` 量化精修、暗色稀疏页、全图兜底、dx 过滤、吸顶栏、周期内容歧义与恢复）；`StitchTests` 46 → 51；全量 42 组 / 3301 项断言
+- 版本 1.0.13 → 1.0.14（build 15）
+
 ## [1.0.13] - 2026-12-23
 
 ### 修复：长截图重复拼接 / 文字被拦腰截断（回滚 v1.0.12 模板匹配方案）

@@ -36,6 +36,8 @@ struct StitchConfig: Equatable, Sendable {
     /// 探针会避开这条带；位移大到会把这条带又拼一遍时直接判失败（宁可不拼，也不能出现重影 / 吞内容）。
     /// 0 = 没检测到固定元素（默认，行为与检测前完全一致）
     var fixedBandLines: Int = 0
+    /// 块级预检允许的横向（垂直滚动时）偏移上限（像素）：超过就认为不是同一行内容
+    var maxCrossAxisShiftPx: Int = 4
 
     static let `default` = StitchConfig()
 
@@ -53,6 +55,8 @@ struct StitchAlignment: Equatable, Sendable {
     let newLines: Int
     /// 重叠区平均色差（越小越可信）
     let cost: Double
+    /// 横向（垂直滚动时）/ 纵向（水平滚动时）的小偏移（像素）；0 = 完全对齐
+    var crossShift: Int = 0
 }
 
 /// 拼接失败原因
@@ -63,6 +67,8 @@ enum StitchFailure: Error, Equatable, Sendable {
     case insufficientOverlap
     /// 找到了候选位置但匹配度不达标（可能是动态内容、吸顶栏等固定元素干扰）
     case lowConfidence(bestCost: Double)
+    /// 存在多个同样可信的对齐位置 / 接缝投票分散，宁可不拼也不猜
+    case ambiguous
 }
 
 /// 每次喂一帧的结果

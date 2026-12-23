@@ -81,6 +81,8 @@ swiftc -O \
   tShot/Capabilities/LongCapture/LongCaptureModels.swift \
   tShot/Capabilities/LongCapture/PixelBuffer.swift \
   tShot/Capabilities/LongCapture/ScrollStitch.swift \
+  tShot/Capabilities/LongCapture/BlockRegistration.swift \
+  tShot/Capabilities/LongCapture/DHash.swift \
   tShot/Capabilities/LongCapture/LongImageStitcher.swift \
   tShot/Capabilities/LongCapture/LongCaptureSession.swift \
   tShot/Capabilities/LongCapture/FixedBand.swift \
@@ -113,6 +115,7 @@ swiftc -O \
   Tests/Capabilities/OCR/OCRTests.swift \
   Tests/Capabilities/OCR/OCRCropTests.swift \
   Tests/Capabilities/LongCapture/StitchTests.swift \
+  Tests/Capabilities/LongCapture/BlockRegistrationTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
