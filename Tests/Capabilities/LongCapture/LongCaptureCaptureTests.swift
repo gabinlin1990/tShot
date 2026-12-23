@@ -264,6 +264,23 @@ func runLongCaptureCaptureTests() -> Int {
     capExpectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), sticky(y: 24)], horizontal: false, maxLines: 10),
                    10, "固定条带被 maxLines 截到 10")
 
+    // 纯色空白顶部：逐帧一致但没有内容可比对 → 不算固定条带
+    let blankHeader = PixelBuffer(width: W, height: BAND, pixels: [UInt8](repeating: 255, count: W * BAND * 4))
+    func stickyBlank(y: Int) -> PixelBuffer { capStickyFrame(content: content, header: blankHeader, y: y, height: H, band: BAND) }
+    capExpectEqual(FixedBandDetector.leadingBand(frames: [stickyBlank(y: 0), stickyBlank(y: 24)],
+                                                 horizontal: false, maxLines: H / 2),
+                   0, "纯色空白顶部逐帧一致 → 不算固定条带")
+    // 空白 + 有内容混在一起 → 仍按固定条带算
+    var mixedData = [UInt8](repeating: 255, count: W * BAND * 4)
+    let mixedRowBytes = W * 4
+    mixedData.replaceSubrange((20 * mixedRowBytes)..<(BAND * mixedRowBytes),
+                              with: header.pixels[(20 * mixedRowBytes)..<(BAND * mixedRowBytes)])
+    let mixedHeader = PixelBuffer(width: W, height: BAND, pixels: mixedData)
+    func stickyMixed(y: Int) -> PixelBuffer { capStickyFrame(content: content, header: mixedHeader, y: y, height: H, band: BAND) }
+    capExpectEqual(FixedBandDetector.leadingBand(frames: [stickyMixed(y: 0), stickyMixed(y: 24)],
+                                                 horizontal: false, maxLines: H / 2),
+                   40, "空白 + 有内容混在一起的固定条带 → 仍检测 40")
+
     // 底部固定工具栏（向上滚时新内容从顶部进来）
     func stickyBottom(y: Int) -> PixelBuffer {
         // 底部 band 行固定，上面是内容 [y, y + H - band)
@@ -412,6 +429,34 @@ func runLongCaptureCaptureTests() -> Int {
     naive.add(sticky(y: 0))
     capExpectEqual(naive.add(sticky(y: 24)), .appended(direction: .down, newLines: 24), "老配置下小位移照样拼得上")
     capExpectEqual(naive.fixedBandLines, 40, "会话自己检测出了吸顶栏（配置里没写）")
+
+    // 画面停住（重复帧）多帧不误清固定条带
+    for _ in 0..<5 {
+        _ = session.add(sticky(y: 72))
+        capExpectEqual(session.fixedBandLines, 40, "重复帧（没在滚）不误清固定条带")
+    }
+
+    // 固定条带消失（滚到没有吸顶栏的段落）：滚动中连续 3 帧检测不到 → 清零，不再一直沿用旧高度
+    var forgetting = LongCaptureSession()
+    forgetting.add(sticky(y: 0))
+    capExpectEqual(forgetting.add(sticky(y: 24)), .appended(direction: .down, newLines: 24), "带条带正常拼入")
+    capExpectEqual(forgetting.fixedBandLines, 40, "先检测出 40")
+    _ = forgetting.add(plain(y: 200))
+    capExpectEqual(forgetting.fixedBandLines, 40, "第 1 帧检测不到（可能没滚/过渡）→ 暂沿用")
+    _ = forgetting.add(plain(y: 224))
+    capExpectEqual(forgetting.fixedBandLines, 40, "第 2 帧仍沿用")
+    _ = forgetting.add(plain(y: 248))
+    capExpectEqual(forgetting.fixedBandLines, 0, "滚动中连续 3 帧检测不到 → 固定条带清零")
+
+    // 固定条带变矮：检测到更小的新高度就跟着更新
+    let header20 = capContent(width: W, height: 20, seed: 777)
+    func sticky20(y: Int) -> PixelBuffer { capStickyFrame(content: content, header: header20, y: y, height: H, band: 20) }
+    var shrinking = LongCaptureSession()
+    shrinking.add(sticky(y: 0))
+    _ = shrinking.add(sticky(y: 24))
+    capExpectEqual(shrinking.fixedBandLines, 40, "先检测出 40")
+    for i in 0..<4 { _ = shrinking.add(sticky20(y: 120 + i * 24)) }
+    capExpectEqual(shrinking.fixedBandLines, 20, "条带变矮（20 行）→ 更新到 20")
 
     // ============================================================
     // MARK: - 暗色稀疏文字页（v1.0.12 回归：整块平均差被背景稀释 → 错位/重复拼接）

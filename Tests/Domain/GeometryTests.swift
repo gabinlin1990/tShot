@@ -57,6 +57,25 @@ func runGeometryTests() -> Int {
     expectEqual(SelectionGeometry.hitTest(CGPoint(x: 650, y: 700), in: sel), .handle(.top), "上边中点")
     expectEqual(SelectionGeometry.hitTest(CGPoint(x: 420, y: 500), in: sel), .inside, "离边 20 点 → 内部（不是手柄）")
 
+    // 小 / 细长选区：手柄容差按短边缩到 1/4，内部还能拖动移动（不再整条都落在手柄带里）
+    let thinBar = CGRect(x: 100, y: 100, width: 300, height: 12)        // 短边 12 → 容差 3
+    expectEqual(SelectionGeometry.hitTest(CGPoint(x: 250, y: 106), in: thinBar), .inside,
+                "300×12 细长条中点 → 内部（可拖动移动）")
+    expectEqual(SelectionGeometry.hitTest(CGPoint(x: 250, y: 101), in: thinBar), .handle(.bottom),
+                "细长条离下边 1 点 → 仍可拉伸下边")
+    expectEqual(SelectionGeometry.hitTest(CGPoint(x: 102, y: 106), in: thinBar), .handle(.left),
+                "细长条左端 2 点内 → 左端手柄")
+    let tinyBox = CGRect(x: 100, y: 100, width: 12, height: 12)         // 容差 3
+    expectEqual(SelectionGeometry.hitTest(CGPoint(x: 106, y: 106), in: tinyBox), .inside,
+                "12×12 小方块中心 → 内部（可拖动移动）")
+    expectEqual(SelectionGeometry.hitTest(CGPoint(x: 101, y: 101), in: tinyBox), .handle(.bottomLeft),
+                "12×12 角落 1 点内 → 角手柄")
+    let mediumBox = CGRect(x: 100, y: 100, width: 20, height: 20)       // 容差 5
+    expectEqual(SelectionGeometry.hitTest(CGPoint(x: 110, y: 110), in: mediumBox), .inside,
+                "20×20 中心 → 内部（容差从 8 收到 5）")
+    expectEqual(SelectionGeometry.hitTest(CGPoint(x: 104, y: 104), in: mediumBox), .handle(.bottomLeft),
+                "20×20 角落 4 点内 → 角手柄")
+
     // --- 移动：尺寸不变、坐标平移、夹在 bounds 内 ---
     let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
 
@@ -171,6 +190,11 @@ func runGeometryTests() -> Int {
     expectEqual(AnnotationGeometry.rectHandle(at: CGPoint(x: 620, y: 470), in: editRect), .rectTopRight, "右上角命中")
     expectEqual(AnnotationGeometry.rectHandle(at: CGPoint(x: 454, y: 354), in: editRect), .rectBottomLeft, "角 8 点容差内")
     expectEqual(AnnotationGeometry.rectHandle(at: CGPoint(x: 535, y: 350), in: editRect), nil, "边中点不算手柄")
+    let smallBox = CGRect(x: 100, y: 100, width: 12, height: 12)        // 容差收到 3
+    expectEqual(AnnotationGeometry.rectHandle(at: CGPoint(x: 106, y: 106), in: smallBox), nil,
+                "12×12 小框中心不算手柄（留出拖动主体的区域）")
+    expectEqual(AnnotationGeometry.rectHandle(at: CGPoint(x: 102, y: 102), in: smallBox), .rectBottomLeft,
+                "12×12 小框角落 2 点内仍是角手柄")
     expectEqual(AnnotationGeometry.resizedRect(editRect, handle: .rectTopRight, to: CGPoint(x: 700, y: 500)),
                 CGRect(x: 450, y: 350, width: 250, height: 150), "拖右上角拉大")
     expectEqual(AnnotationGeometry.resizedRect(editRect, handle: .rectBottomLeft, to: CGPoint(x: 500, y: 400)),

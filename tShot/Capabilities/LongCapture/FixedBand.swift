@@ -9,8 +9,12 @@ struct FrameLineSignature: Equatable {
     let height: Int
     /// 每行指纹（垂直滚动检测用）
     let rowHashes: [UInt64]
+    /// 每行整行是否同一颜色（纯色空白行：逐帧一致但不算固定条带内容）
+    let rowUniform: [Bool]
     /// 每列指纹（水平滚动检测用）；不需要水平方向时传 nil，不计算也不占内存
     let columnHashes: [UInt64]?
+    /// 每列整列是否同一颜色（纯色空白列）
+    let columnUniform: [Bool]?
 
     init?(frame: PixelBuffer, includeColumns: Bool) {
         let w = frame.width
@@ -18,14 +22,21 @@ struct FrameLineSignature: Equatable {
         guard w > 0, h > 0, frame.pixels.count == w * h * 4 else { return nil }
         self.width = w
         self.height = h
-        self.rowHashes = frame.pixels.withUnsafeBufferPointer { buf in
-            Self.rowHashes(base: buf.baseAddress!, width: w, height: h)
+        let rows = frame.pixels.withUnsafeBufferPointer { buf in
+            Self.rowLines(base: buf.baseAddress!, width: w, height: h)
         }
-        self.columnHashes = includeColumns
-            ? frame.pixels.withUnsafeBufferPointer { buf in
-                Self.columnHashes(base: buf.baseAddress!, width: w, height: h)
+        self.rowHashes = rows.hashes
+        self.rowUniform = rows.uniform
+        if includeColumns {
+            let columns = frame.pixels.withUnsafeBufferPointer { buf in
+                Self.columnLines(base: buf.baseAddress!, width: w, height: h)
             }
-            : nil
+            self.columnHashes = columns.hashes
+            self.columnUniform = columns.uniform
+        } else {
+            self.columnHashes = nil
+            self.columnUniform = nil
+        }
     }
 
     /// 帧视图入口（长截图抓帧用 mmap 帧缓冲时走这里，不拷像素）
@@ -35,8 +46,17 @@ struct FrameLineSignature: Equatable {
         guard w > 0, h > 0 else { return nil }
         self.width = w
         self.height = h
-        self.rowHashes = Self.rowHashes(base: view.base, width: w, height: h)
-        self.columnHashes = includeColumns ? Self.columnHashes(base: view.base, width: w, height: h) : nil
+        let rows = Self.rowLines(base: view.base, width: w, height: h)
+        self.rowHashes = rows.hashes
+        self.rowUniform = rows.uniform
+        if includeColumns {
+            let columns = Self.columnLines(base: view.base, width: w, height: h)
+            self.columnHashes = columns.hashes
+            self.columnUniform = columns.uniform
+        } else {
+            self.columnHashes = nil
+            self.columnUniform = nil
+        }
     }
 
     // MARK: - 指纹计算（FNV-1a 变体：每个像素把 R,G,B 三个字节并成一个数参与混合，忽略 alpha）
@@ -45,42 +65,63 @@ struct FrameLineSignature: Equatable {
     private static let prime: UInt64 = 0x100000001b3
 
     @inline(__always)
-    private static func mix(_ hash: UInt64, _ base: UnsafePointer<UInt8>, _ index: Int) -> UInt64 {
-        let rgb = UInt64(base[index])
-            | (UInt64(base[index + 1]) << 8)
-            | (UInt64(base[index + 2]) << 16)
-        return (hash ^ rgb) &* prime
+    private static func rgb(_ base: UnsafePointer<UInt8>, _ index: Int) -> UInt32 {
+        UInt32(base[index])
+            | (UInt32(base[index + 1]) << 8)
+            | (UInt32(base[index + 2]) << 16)
     }
 
-    private static func rowHashes(base: UnsafePointer<UInt8>, width: Int, height: Int) -> [UInt64] {
+    private static func rowLines(base: UnsafePointer<UInt8>, width: Int, height: Int)
+        -> (hashes: [UInt64], uniform: [Bool]) {
         var out = [UInt64](repeating: 0, count: height)
+        var uniform = [Bool](repeating: true, count: height)
         let rowBytes = width * 4
         for y in 0..<height {
             var hash = basis
+            var firstRGB: UInt32 = 0
+            var constant = true
             let rowStart = y * rowBytes
             var offset = 0
             while offset < rowBytes {
-                hash = mix(hash, base, rowStart + offset)
+                let value = rgb(base, rowStart + offset)
+                if offset == 0 {
+                    firstRGB = value
+                } else if value != firstRGB {
+                    constant = false
+                }
+                hash = (hash ^ UInt64(value)) &* prime
                 offset += 4
             }
             out[y] = hash
+            uniform[y] = constant
         }
-        return out
+        return (out, uniform)
     }
 
-    private static func columnHashes(base: UnsafePointer<UInt8>, width: Int, height: Int) -> [UInt64] {
+    private static func columnLines(base: UnsafePointer<UInt8>, width: Int, height: Int)
+        -> (hashes: [UInt64], uniform: [Bool]) {
         var out = [UInt64](repeating: 0, count: width)
+        var uniform = [Bool](repeating: true, count: width)
         let rowBytes = width * 4
         for x in 0..<width {
             var hash = basis
+            var firstRGB: UInt32 = 0
+            var constant = true
             var row = base + x * 4
-            for _ in 0..<height {
-                hash = mix(hash, row, 0)
+            for y in 0..<height {
+                let value = rgb(row, 0)
+                if y == 0 {
+                    firstRGB = value
+                } else if value != firstRGB {
+                    constant = false
+                }
+                hash = (hash ^ UInt64(value)) &* prime
                 row += rowBytes
             }
             out[x] = hash
+            uniform[x] = constant
         }
-        return out
+        return (out, uniform)
     }
 }
 
@@ -92,7 +133,9 @@ struct FrameLineSignature: Equatable {
 /// 判定规则（只看连续几帧的像素，不需要知道页面结构）：
 /// 1. 从首侧（或尾侧）往中间数，数出「在所有帧里逐像素一致」的连续条带高度 h；
 /// 2. h 之后的下一行在某一帧里不一样 → 说明内容确实在滚动（整屏都没动的情况返回 0）；
-/// 3. h 达到整帧高度（所有帧完全一样）→ 没在滚，返回 0；h 超过 maxLines → 截到 maxLines。
+/// 3. h 达到整帧高度（所有帧完全一样）→ 没在滚，返回 0；h 超过 maxLines → 截到 maxLines；
+/// 4. 条带里至少得有一条「有内容」的线（不是纯色空白）：整段纯色页边距 / 空白背景逐帧一致，
+///    但没有可比对的纹理，不算固定条带。空白 + 真内容混在一起的条带按有内容算。
 enum FixedBandDetector {
 
     /// 首侧固定条带的高度（线数）：垂直滚动时是顶部条带（吸顶栏），水平滚动时是最左侧条带
@@ -151,6 +194,12 @@ enum FixedBandDetector {
         }
         // 所有帧完全一样（没在滚动）/ 没数到任何固定行 → 没有可用的固定条带
         guard band > 0, band < lines else { return 0 }
-        return min(band, maxLines)
+        let effective = min(band, maxLines)
+        // 条带范围内至少一条线在参考帧里不是纯色（有真实内容可比对）；整段纯空白不算固定条带
+        let uniform = horizontal ? (first.columnUniform ?? []) : first.rowUniform
+        guard uniform.count == lines else { return effective }
+        let range = fromTail ? (lines - effective)..<lines : 0..<effective
+        guard range.contains(where: { !uniform[$0] }) else { return 0 }
+        return effective
     }
 }

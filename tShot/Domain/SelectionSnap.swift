@@ -175,11 +175,10 @@ enum SelectionSnap {
         hypot(point.x - anchor.x, point.y - anchor.y) <= slop
     }
 
-    /// 光标下的候选窗口：包含该点且面积最小（落在小窗口里就选小窗口，不越级到大窗口）
+    /// 光标下的候选窗口：按前后顺序（front → back，`visibleWindows` 的输出）第一个包含该点的窗口。
+    /// 前面的窗口优先（大窗盖住小窗时不会越级选到后面被盖住的），部分遮挡也按可见先后判定。
     static func topmostWindow(at point: CGPoint, in frames: [CGRect]) -> CGRect? {
-        frames
-            .filter { $0.contains(point) }
-            .min { $0.width * $0.height < $1.width * $1.height }
+        frames.first { $0.contains(point) }
     }
 
     /// 建框松手结果（iShot 式）：

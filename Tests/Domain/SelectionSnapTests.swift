@@ -210,8 +210,11 @@ func runSelectionSnapTests() -> Int {
     // MARK: 10) 单击窗口（iShot 式：点击高亮窗口 → 整个窗口做成选区）
 
     let smallWindow = CGRect(x: 200, y: 250, width: 200, height: 150)   // 落在 windowA 里的小窗口
+    // 输入按前后顺序（front → back，就是 visibleWindows 的输出顺序）
+    sExpectEqual(SelectionSnap.topmostWindow(at: CGPoint(x: 300, y: 300), in: [smallWindow, windowA]),
+                 smallWindow, "小窗在前（大窗在后）→ 取前面的小窗口")
     sExpectEqual(SelectionSnap.topmostWindow(at: CGPoint(x: 300, y: 300), in: [windowA, smallWindow]),
-                 smallWindow, "光标同时在两个窗口里 → 取面积最小的小窗口")
+                 windowA, "大窗在前盖住小窗 → 取前面的大窗（不再按面积最小越级选到后面的小窗）")
     sExpectEqual(SelectionSnap.topmostWindow(at: CGPoint(x: 650, y: 550), in: [windowA, smallWindow]),
                  windowA, "只在大窗口里 → 取大窗口")
     sExpect(SelectionSnap.topmostWindow(at: CGPoint(x: 10, y: 10), in: [windowA, smallWindow]) == nil,

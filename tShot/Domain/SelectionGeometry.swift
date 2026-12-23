@@ -32,9 +32,11 @@ enum SelectionGeometry {
 
     /// 判定一个点在选区的手柄上 / 内部 / 外部。
     /// 手柄优先，四角优先于四边；带 `handleHitRadius` 的容差。
+    /// 小 / 细长选区按短边缩小容差（短边 1/4），保证内部还留得出能拖动移动的区域
+    /// （否则宽或高 ≤16pt 的选区内部每一点都落在手柄带里，永远拖不动）。
     static func hitTest(_ point: CGPoint, in rect: CGRect?) -> Hit {
         guard let r = rect, !r.isNull else { return .outside }
-        let tolerance = handleHitRadius
+        let tolerance = min(handleHitRadius, min(r.width, r.height) / 4)
 
         let corners: [(Handle, CGPoint)] = [
             (.bottomLeft, CGPoint(x: r.minX, y: r.minY)),

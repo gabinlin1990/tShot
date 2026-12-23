@@ -2,6 +2,17 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [1.0.27] - 2026-12-23
+
+### 修复：几处判定误判（选窗顺序 / 小选区拖不动 / 长截图固定条带）
+- **单击选窗改按窗口前后顺序**：`SelectionSnap.topmostWindow` 取「front → back 第一个包含该点的窗口」（不再按面积最小）——前面大窗盖住小窗时，点在大窗上不会再选中后面被遮住的小窗；悬停高亮 / 单击整窗同步生效
+- **小 / 细长选区能拖动移动了**：`SelectionGeometry.hitTest` 手柄容差从固定 8pt 改为 `min(8, 短边 / 4)`（`AnnotationGeometry.rectHandle` 小标注方框同样处理）——宽或高 ≤16pt 的选区 / 小标注中心不再全被手柄带吃掉，内部可拖动、角落仍可拉伸
+- **长截图固定条带**：
+  - 纯色空白行（整行同一 RGB）不再算固定条带内容（`FrameLineSignature` 新增 `rowUniform` / `columnUniform`）：整段纯空白页边距返回 0；空白 + 真内容混在一起的条带仍按条带算
+  - `LongCaptureSession.band(for:)`：滚动中连续 3 帧检测不到固定条带 → 清零旧高度（条带消失 / 滚到没有吸顶栏的段落不再一直跳过顶部）；条带变矮跟着更新；没在滚（重复帧）不误清
+  - 固定条带一帧只检测一次（`append` 接已算好的 `bandLines`，不再一次未命中被记两次）
+- 测试：`SelectionSnapTests` 70 项（选窗前后顺序）；`GeometryTests` 补细长 / 小选区与小标注手柄；`LongCaptureCaptureTests` 95 项（纯空白条带 / 混合条带 / 停住不误清 / 消失清零 / 变矮更新）
+
 ## [1.0.26] - 2026-12-23
 
 ### 修复：窗口吸附误吸（远处窗口的边 / 被遮挡的窗口 / 建框起点被拽走）

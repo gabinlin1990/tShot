@@ -52,8 +52,12 @@ struct LongCaptureSession {
     private var recentSignatures: [FrameLineSignature] = []
     /// 最近一次检测到的首侧（顶部）固定条带高度：没在滚的帧看不出固定元素，保留上次结果
     private var leadingBand = 0
+    /// 画面在滚动却连续检测不到固定条带的次数：够数就清零（条带消失 / 滚到了没有吸顶栏的段落）
+    private var bandMisses = 0
     /// 检测固定元素时最多回看几帧
     private static let detectionWindow = 4
+    /// 滚动中连续几帧检测不到固定条带 → 认为条带已消失，清零旧高度
+    private static let bandForgetAfter = 3
 
     init(config: StitchConfig = .default,
          candidateDirections: [ScrollDirection] = [.down]) {
@@ -90,7 +94,8 @@ struct LongCaptureSession {
 
         // 方向已锁定（恒为向下）：只按向下拼
         if direction != nil {
-            return append(frame: frame, direction: .down, hintNewLines: hintNewLines)
+            return append(frame: frame, direction: .down, hintNewLines: hintNewLines,
+                          bandLines: band(for: .down))
         }
 
         // 方向未定：只支持向下滚动，其它方向不再尝试
@@ -99,12 +104,13 @@ struct LongCaptureSession {
             registrationScratch.noteCanvasUnchanged()
             return .failed(.lowConfidence(bestCost: .infinity))
         }
-        let stitched = config.withFixedBand(band(for: .down))
+        let bandLines = band(for: .down)
+        let stitched = config.withFixedBand(bandLines)
         switch ScrollStitch.align(frame: frame, canvas: canvas!.view, direction: .down, config: stitched,
                                   scratch: registrationScratch, hintNewLines: hintNewLines) {
         case .success(let alignment) where alignment.newLines > 0:
             direction = .down
-            return append(frame: frame, direction: .down, hintNewLines: hintNewLines)
+            return append(frame: frame, direction: .down, hintNewLines: hintNewLines, bandLines: bandLines)
         case .success:
             registrationScratch.noteCanvasUnchanged()
             return .ignored
@@ -117,10 +123,11 @@ struct LongCaptureSession {
     }
 
     /// 配准 + 拼接：向下滚直接往 `CanvasBuffer` 尾部追加新行（mmap/内存，零整幅拷贝、零整帧拷贝）。
+    /// `bandLines`：本帧已算过的固定条带高度（一帧只检测一次，避免重复累计 miss）
     private mutating func append(frame: CanvasView, direction: ScrollDirection,
-                                 hintNewLines: Int? = nil) -> FrameResult {
+                                 hintNewLines: Int? = nil, bandLines: Int? = nil) -> FrameResult {
         guard direction == .down else { return .ignored }
-        let stitched = config.withFixedBand(band(for: .down))
+        let stitched = config.withFixedBand(bandLines ?? band(for: .down))
         guard let buffer = canvas else { return .ignored }
         let alignment: StitchAlignment
         switch ScrollStitch.align(frame: frame, canvas: buffer.view, direction: .down, config: stitched,
@@ -172,7 +179,10 @@ struct LongCaptureSession {
         }
     }
 
-    /// 顶部固定条带高度：从最近几帧的指纹里检测，检测到就记住（没在滚的时候检测不出来，沿用上次结果）
+    /// 顶部固定条带高度：从最近几帧的指纹里检测。
+    /// - 检测到（> 0）→ 记下新高度（变矮 / 变高都跟着更新）
+    /// - 检测不到但最近帧画面没动（没在滚）→ 看不出条带是正常的，沿用上次结果
+    /// - 检测不到且画面确实在滚 → 条带可能已消失 / 缩没了；连续 `bandForgetAfter` 帧后清零
     private mutating func band(for direction: ScrollDirection) -> Int {
         let stored = leadingBand
         guard recentSignatures.count >= 2 else { return stored }
@@ -182,9 +192,21 @@ struct LongCaptureSession {
         guard maxLines > 0 else { return stored }
         let detected = FixedBandDetector.leadingBand(signatures: recentSignatures,
                                                      horizontal: false, maxLines: maxLines)
-        guard detected > 0 else { return stored }
-        leadingBand = detected
-        fixedBandLines = leadingBand
-        return detected
+        if detected > 0 {
+            bandMisses = 0
+            leadingBand = detected
+            fixedBandLines = leadingBand
+            return detected
+        }
+        // 画面没动（所有帧一样）→ 检测不出来不算「条带消失」
+        let firstRows = recentSignatures[0].rowHashes
+        let scrolling = recentSignatures.dropFirst().contains { $0.rowHashes != firstRows }
+        guard scrolling else { return stored }
+        bandMisses += 1
+        guard bandMisses >= Self.bandForgetAfter else { return stored }
+        bandMisses = 0
+        leadingBand = 0
+        fixedBandLines = 0
+        return 0
     }
 }

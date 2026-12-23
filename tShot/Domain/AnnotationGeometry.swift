@@ -41,8 +41,9 @@ enum AnnotationGeometry {
 
     // MARK: - 标注编辑命中 / 变形
 
-    /// 方框四角手柄命中（容差 8 点）
+    /// 方框四角手柄命中（容差 8 点；小框按短边 1/4 缩小，中心留出能拖动主体的区域）
     static func rectHandle(at point: CGPoint, in rect: CGRect, tolerance: CGFloat = 8) -> AnnotationHandle? {
+        let tolerance = min(tolerance, min(rect.width, rect.height) / 4)
         let corners: [(AnnotationHandle, CGPoint)] = [
             (.rectBottomLeft, CGPoint(x: rect.minX, y: rect.minY)),
             (.rectBottomRight, CGPoint(x: rect.maxX, y: rect.minY)),
