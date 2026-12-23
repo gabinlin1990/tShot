@@ -1,0 +1,126 @@
+import Foundation
+
+/// 模板匹配结果：模板左上角在「被搜图」里的坐标 + 相似度分数（1 = 完全一致）
+struct TemplateMatch: Equatable, Sendable {
+    let x: Int
+    let y: Int
+    let score: Double
+}
+
+/// macOS 原生模板匹配（纯逻辑、无第三方依赖）：在 image 里找 template 最可能的位置。
+/// 输出 (x, y) + 分数 —— 长截图向下滚动，y 就是拼接要用的位移依据。
+///
+/// 实现：亮度化（0.299/0.587/0.114）→ 抽样粗搜（大范围、步长大、取样点少）→
+/// 在粗搜最优附近细搜（步长 1）→ 取相似度最高的位置。
+/// 分数 = 1 − 平均绝对亮度差 / 255（完全相同 = 1，完全不相关 ≈ 0.5 上下）。
+enum TemplateMatcher {
+
+    /// 在 image 里找 template。
+    /// - Parameters:
+    ///   - searchX: 允许的候选左上角 x 范围（nil = 整幅宽）
+    ///   - searchY: 允许的候选左上角 y 范围（nil = 整幅高）
+    ///   - minScore: 低于它的结果直接当作没找到
+    static func find(template: PixelBuffer, in image: PixelBuffer,
+                     searchX: Range<Int>? = nil, searchY: Range<Int>? = nil,
+                     minScore: Double = 0) -> TemplateMatch? {
+        let tw = template.width, th = template.height
+        let W = image.width, H = image.height
+        guard tw > 0, th > 0, tw <= W, th <= H else { return nil }
+
+        let xLo = max(0, searchX?.lowerBound ?? 0)
+        let xHi = min(W - tw, (searchX?.upperBound ?? W) - 1)
+        let yLo = max(0, searchY?.lowerBound ?? 0)
+        let yHi = min(H - th, (searchY?.upperBound ?? H) - 1)
+        guard xLo <= xHi, yLo <= yHi else { return nil }
+
+        let tLuma = luma(of: template)
+        let iLuma = luma(of: image)
+
+        // 取样步长（模板内最多约 24×24 个点，够区分且便宜）
+        let sx = max(1, tw / 24)
+        let sy = max(1, th / 24)
+        // 粗搜候选步长
+        let coarse = max(1, min(tw, th) / 10)
+
+        func score(at x: Int, _ y: Int) -> Double {
+            meanAbsDiff(template: tLuma, tw: tw, th: th, sx: sx, sy: sy,
+                        image: iLuma, W: W, at: x, y: y)
+        }
+
+        var xs = Array(stride(from: xLo, through: xHi, by: coarse))
+        if xs.last != xHi { xs.append(xHi) }
+        var ys = Array(stride(from: yLo, through: yHi, by: coarse))
+        if ys.last != yHi { ys.append(yHi) }
+
+        var bestX = xs[0], bestY = ys[0]
+        var bestScore = -Double.infinity
+        for y in ys {
+            for x in xs {
+                let s = score(at: x, y)
+                if s > bestScore { bestScore = s; bestX = x; bestY = y }
+            }
+        }
+
+        // 细搜：在粗搜最优附近 ±coarse 范围内步长 1（边界内）
+        let rxLo = max(xLo, bestX - coarse), rxHi = min(xHi, bestX + coarse)
+        let ryLo = max(yLo, bestY - coarse), ryHi = min(yHi, bestY + coarse)
+        for y in ryLo...ryHi {
+            for x in rxLo...rxHi {
+                let s = score(at: x, y)
+                if s > bestScore { bestScore = s; bestX = x; bestY = y }
+            }
+        }
+
+        guard bestScore >= minScore else { return nil }
+        return TemplateMatch(x: bestX, y: bestY, score: bestScore)
+    }
+
+    /// 亮度数组（行优先）
+    static func luma(of buffer: PixelBuffer) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: buffer.width * buffer.height)
+        let p = buffer.pixels
+        let count = buffer.width * buffer.height
+        for i in 0..<count {
+            let b = i * 4
+            out[i] = UInt8((Int(p[b]) * 299 + Int(p[b + 1]) * 587 + Int(p[b + 2]) * 114) / 1000)
+        }
+        return out
+    }
+
+    /// 模板在 (x, y) 处与图的相似度（1 - 平均绝对差 / 255）
+    private static func meanAbsDiff(template: [UInt8], tw: Int, th: Int, sx: Int, sy: Int,
+                                    image: [UInt8], W: Int, at x: Int, y: Int) -> Double {
+        var total = 0
+        var samples = 0
+        var ty = 0
+        while ty < th {
+            let tRow = ty * tw
+            let iRow = (y + ty) * W + x
+            var tx = 0
+            while tx < tw {
+                total += abs(Int(template[tRow + tx]) - Int(image[iRow + tx]))
+                samples += 1
+                tx += sx
+            }
+            ty += sy
+        }
+        guard samples > 0 else { return 0 }
+        return 1.0 - Double(total) / Double(samples) / 255.0
+    }
+}
+
+/// 从 PixelBuffer 里裁一块（长截图采样/拼接用的小工具）
+enum LongCaptureCrop {
+    static func crop(_ buffer: PixelBuffer, x: Int, y: Int, width: Int, height: Int) -> PixelBuffer {
+        let w = max(0, min(width, buffer.width - x))
+        let h = max(0, min(height, buffer.height - y))
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let rowBytes = w * 4
+        for row in 0..<h {
+            let src = ((y + row) * buffer.width + x) * 4
+            data.replaceSubrange(row * rowBytes..<(row + 1) * rowBytes,
+                                 with: buffer.pixels[src..<src + rowBytes])
+        }
+        return PixelBuffer(width: w, height: h, pixels: data)
+    }
+}
