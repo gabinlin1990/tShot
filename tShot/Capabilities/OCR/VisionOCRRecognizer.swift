@@ -26,19 +26,28 @@ struct VisionOCRRecognizer: OCRRecognizing {
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: workDir) }
 
-        let inputURL = workDir.appendingPathComponent("input.png")
-        guard let destination = CGImageDestinationCreateWithURL(
-            inputURL as CFURL, UTType.png.identifier as CFString, 1, nil
-        ) else {
-            throw OCRError.recognitionFailed(L10n.t("无法准备待识别的图像。", "Could not prepare the image for recognition."))
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            throw OCRError.recognitionFailed(L10n.t("无法写入待识别的图像。", "Could not write the image for recognition."))
+        // 优先写原始 RGBA 字节：helper 直接按字节建 CGImage 给 Vision，省掉主进程 PNG 编码 + 子进程 PNG 解码
+        let request: OCRHelper.Request
+        if let raw = Self.writeRawInput(image, into: workDir) {
+            request = OCRHelper.makeRawRequest(inputPath: raw.path, options: options,
+                                               width: image.width, height: image.height,
+                                               bytesPerRow: image.width * 4)
+        } else {
+            // 兜底：位图上下文创建失败时退回原来的 PNG 路径
+            let inputURL = workDir.appendingPathComponent("input.png")
+            guard let destination = CGImageDestinationCreateWithURL(
+                inputURL as CFURL, UTType.png.identifier as CFString, 1, nil
+            ) else {
+                throw OCRError.recognitionFailed(L10n.t("无法准备待识别的图像。", "Could not prepare the image for recognition."))
+            }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else {
+                throw OCRError.recognitionFailed(L10n.t("无法写入待识别的图像。", "Could not write the image for recognition."))
+            }
+            request = OCRHelper.makeRequest(inputPath: inputURL.path, options: options)
         }
 
         let requestURL = workDir.appendingPathComponent("request.json")
-        let request = OCRHelper.makeRequest(inputPath: inputURL.path, options: options)
         try JSONEncoder().encode(request).write(to: requestURL)
 
         let data = try await Self.runHelper(requestPath: requestURL.path)
@@ -47,6 +56,31 @@ struct VisionOCRRecognizer: OCRRecognizing {
             return OCRResult(lines: decoded.lines, engine: name, barcodes: decoded.barcodes)
         case .failure(let error):
             throw error
+        }
+    }
+
+    /// 把 CGImage 画成 sRGB RGBA8（预乘 last、32 位大端字节序）写进临时文件；
+    /// 位图上下文创建/写入失败返回 nil（调用方回退 PNG）。用 bytesNoCopy 避免大图再多拷一份。
+    private static func writeRawInput(_ image: CGImage, into workDir: URL) -> URL? {
+        let width = image.width
+        let height = image.height
+        let bytesPerRow = width * 4
+        let bitmapInfo = OCRHelper.rawBitmapInfoValue
+        guard width > 0, height > 0,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: space,
+                                      bitmapInfo: bitmapInfo),
+              let base = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let rawURL = workDir.appendingPathComponent("input.rgba")
+        // bytesNoCopy 只借用上下文内存，context 仍活到函数结束，这里同步写完即可
+        let data = Data(bytesNoCopy: base, count: bytesPerRow * height, deallocator: .none)
+        do {
+            try data.write(to: rawURL, options: [])
+            return rawURL
+        } catch {
+            return nil
         }
     }
 

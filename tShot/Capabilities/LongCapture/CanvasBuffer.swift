@@ -334,20 +334,18 @@ final class CanvasBuffer {
             ? 0
             : max(0, Double(height) - Double(outH) * Double(height) / Double(fullOutH))
         var out = [UInt8](repeating: 0, count: outW * outH * 4)
-        let src = UnsafePointer(base)
-        out.withUnsafeMutableBufferPointer { dst in
+        // 最近邻采样：列偏移只算一次，内层用原始指针 4 字节整像素搬运（无数组边界检查）
+        let srcColumns = (0..<outW).map { min(width - 1, $0 * width / outW) * 4 }
+        let srcBase = UnsafeRawPointer(base)
+        out.withUnsafeMutableBytes { dstRaw in
+            guard let dstBase = dstRaw.baseAddress else { return }
             for y in 0..<outH {
                 let sy = min(height - 1, max(0, Int(srcTop + Double(y) * Double(height) / Double(fullOutH))))
-                let srcRow = sy * rowBytes
-                let dstRow = y * outW * 4
+                let srcRow = srcBase + sy * rowBytes
+                let dstRow = dstBase + y * outW * 4
                 for x in 0..<outW {
-                    let sx = min(width - 1, x * width / outW)
-                    let si = srcRow + sx * 4
-                    let di = dstRow + x * 4
-                    dst[di] = src[si]
-                    dst[di + 1] = src[si + 1]
-                    dst[di + 2] = src[si + 2]
-                    dst[di + 3] = src[si + 3]
+                    let pixel = srcRow.loadUnaligned(fromByteOffset: srcColumns[x], as: UInt32.self)
+                    dstRow.storeBytes(of: pixel, toByteOffset: x * 4, as: UInt32.self)
                 }
             }
         }

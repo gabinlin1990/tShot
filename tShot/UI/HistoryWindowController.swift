@@ -8,6 +8,10 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     private var entries: [ShelfEntry] = []
     private var thumbnails: [String: NSImage] = [:]
     private var selectedID: String?
+    /// 缩略图后台解码队列（串行，避免打开窗口时主线程一次性解码几十张卡住）
+    private let thumbnailQueue = DispatchQueue(label: "tShot.history.thumbnails", qos: .userInitiated)
+    /// 每次 reload / 关窗递增：旧的异步解码结果回来时直接丢弃
+    private var thumbnailLoadToken = 0
     /// 暂存变化通知（新截图入库 / 删除 / 清空）→ 窗口打开时实时刷新网格
     private var shelfObserver: NSObjectProtocol?
 
@@ -201,20 +205,12 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     private func reload(preservingSelection: Bool = false) {
         let previousID = preservingSelection ? selectedID : nil
         let all = store.entries()
-        var nextEntries: [ShelfEntry] = []
-        var nextThumbnails: [String: NSImage] = [:]
-        for entry in all {
-            // 同一 id 的缩略图复用缓存，新截图只解码新增那张
-            if let cached = thumbnails[entry.id] {
-                nextEntries.append(entry)
-                nextThumbnails[entry.id] = cached
-            } else if let thumbnail = makeThumbnail(for: entry) {
-                nextEntries.append(entry)
-                nextThumbnails[entry.id] = thumbnail
-            }
-        }
-        entries = nextEntries
-        thumbnails = nextThumbnails
+        entries = all
+        // 同一 id 的缩略图缓存复用；已从暂存删掉的顺手从缓存剔除
+        let validIDs = Set(all.map(\.id))
+        thumbnails = thumbnails.filter { validIDs.contains($0.key) }
+        thumbnailLoadToken &+= 1
+        let token = thumbnailLoadToken
 
         collectionView.reloadData()
         collectionView.layoutSubtreeIfNeeded()
@@ -228,6 +224,24 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         selectedID = targetID
         updateEmptyState()
         updateActionButtons()
+
+        // 缺缩略图的条目后台渐进解码（新截图 / 首次打开只解码新增的那些）；先显示占位图标
+        let store = self.store
+        for entry in all where thumbnails[entry.id] == nil {
+            thumbnailQueue.async { [weak self] in
+                guard let cgImage = store.thumbnail(for: entry, maxPixel: 480) else { return }
+                let image = NSImage(cgImage: cgImage,
+                                    size: CGSize(width: cgImage.width, height: cgImage.height))
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.thumbnailLoadToken == token, self.window?.isVisible == true else { return }
+                    guard let index = self.entries.firstIndex(where: { $0.id == entry.id }) else { return }
+                    self.thumbnails[entry.id] = image
+                    if let item = self.collectionView.item(at: IndexPath(item: index, section: 0)) as? HistoryThumbnailItem {
+                        item.configure(entry: entry, thumbnail: image)
+                    }
+                }
+            }
+        }
     }
 
     private var selectedEntry: ShelfEntry? {
@@ -252,12 +266,6 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         let hasSelection = selectedEntry != nil
         copyButton.isEnabled = hasSelection
         pinButton.isEnabled = hasSelection
-    }
-
-    /// 缩略图：ImageIO 按最长边缩到 480px（`ShelfStore.thumbnail`），避免把几十张整屏大图同时解码进内存
-    private func makeThumbnail(for entry: ShelfEntry) -> NSImage? {
-        guard let cgImage = store.thumbnail(for: entry, maxPixel: 480) else { return nil }
-        return NSImage(cgImage: cgImage, size: CGSize(width: cgImage.width, height: cgImage.height))
     }
 
     // MARK: - 展示
@@ -385,6 +393,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     /// 窗口关闭后控制器会被保留复用，缩略图缓存（最多 30 张 480px）不能一直占着内存
     func windowWillClose(_ notification: Notification) {
+        thumbnailLoadToken &+= 1   // 丢弃还在路上的解码结果
         thumbnails.removeAll()
         entries.removeAll()
         selectedID = nil
@@ -470,6 +479,7 @@ private final class HistoryCollectionView: NSCollectionView {
 /// 历史截图网格里的单项：缩略图 + 一行时间 / 像素尺寸，选中时用强调色描边。
 private final class HistoryThumbnailItem: NSCollectionViewItem {
     private let thumbView = NSImageView()
+    private let placeholderView = NSImageView()
     private let captionLabel = NSTextField(labelWithString: "")
 
     private static let timeFormatter: DateFormatter = {
@@ -495,6 +505,13 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
         thumbView.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(thumbView)
 
+        placeholderView.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+        placeholderView.symbolConfiguration = .init(pointSize: 28, weight: .regular)
+        placeholderView.contentTintColor = .tertiaryLabelColor
+        placeholderView.imageScaling = .scaleProportionallyUpOrDown
+        placeholderView.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(placeholderView)
+
         captionLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         captionLabel.textColor = .secondaryLabelColor
         captionLabel.alignment = .center
@@ -510,7 +527,11 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
             captionLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
             captionLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
             captionLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),
-            captionLabel.heightAnchor.constraint(equalToConstant: 16)
+            captionLabel.heightAnchor.constraint(equalToConstant: 16),
+            placeholderView.centerXAnchor.constraint(equalTo: thumbView.centerXAnchor),
+            placeholderView.centerYAnchor.constraint(equalTo: thumbView.centerYAnchor),
+            placeholderView.widthAnchor.constraint(equalToConstant: 34),
+            placeholderView.heightAnchor.constraint(equalToConstant: 30)
         ])
         updateAppearance()
     }
@@ -521,6 +542,8 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
 
     func configure(entry: ShelfEntry, thumbnail: NSImage?) {
         thumbView.image = thumbnail
+        thumbView.isHidden = thumbnail == nil
+        placeholderView.isHidden = thumbnail != nil
         let time = Self.timeFormatter.string(from: entry.createdAt)
         captionLabel.stringValue = "\(time) · \(entry.pixelWidth)×\(entry.pixelHeight)"
     }
