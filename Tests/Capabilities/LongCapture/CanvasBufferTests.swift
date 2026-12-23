@@ -96,11 +96,29 @@ func runCanvasBufferTests() -> Int {
         cbExpect(false, "makeCGImage 失败")
     }
 
-    if let preview = buffer.makePreviewCGImage(maxSide: 5) {
-        cbExpect(max(preview.width, preview.height) <= 5, "缩略预览最长边 ≤ maxSide")
-        cbExpect(preview.width > 0 && preview.height > 0, "缩略预览尺寸有效")
+    if let preview = buffer.makePreviewCGImage(pixelWidth: 6, viewportAspect: 1) {
+        cbExpect(preview.width == 6, "缩略预览宽度 = 视口像素宽（不再被最长边压窄）")
+        cbExpect(preview.height == 6, "缩略预览高度按视口比例封顶")
     } else {
         cbExpect(false, "makePreviewCGImage 失败")
+    }
+    // 细长画布：只输出底部视口大小的切片（裁掉顶部，保留最新拼上的内容）
+    let tallPreviewBuffer = CanvasBuffer(width: 4, maxRows: 16)
+    _ = tallPreviewBuffer.append(cbContent(width: 4, height: 8, seed: 2))
+    let tallSrc = tallPreviewBuffer.toPixelBuffer()
+    if let tallPreview = tallPreviewBuffer.makePreviewCGImage(pixelWidth: 4, viewportAspect: 1),
+       let tallOut = PixelBuffer(cgImage: tallPreview) {
+        cbExpect(tallPreview.width == 4 && tallPreview.height == 4, "长画布预览 = 视口大小（不生成整条长缩略）")
+        let lastOutRow = Array(tallOut.pixels[(3 * 4 * 4)..<(4 * 4 * 4)])
+        let lastSrcRow = Array(tallSrc.pixels[(7 * 4 * 4)..<(8 * 4 * 4)])
+        cbExpect(lastOutRow == lastSrcRow, "预览取的是画布最底部（最新拼上的内容）")
+    } else {
+        cbExpect(false, "长画布 makePreviewCGImage 失败")
+    }
+    if let shortPreview = tallPreviewBuffer.makePreviewCGImage(pixelWidth: 4, viewportAspect: 4) {
+        cbExpect(shortPreview.width == 4 && shortPreview.height == 8, "矮画布不裁：输出整张比例缩略")
+    } else {
+        cbExpect(false, "矮画布 makePreviewCGImage 失败")
     }
 
     // 零拷贝 CGImage 的生命周期：画布对象释放后，图像仍可读（provider 持有画布）

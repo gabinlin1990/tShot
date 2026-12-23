@@ -57,6 +57,10 @@ final class LongCaptureController: @unchecked Sendable {
     private var finishedFlag = false
     /// 抓帧 / 拼接的串行工作队列
     private let workQueue = DispatchQueue(label: "tShot.longcapture.work", qos: .userInitiated)
+    /// 预览缩略图输出尺寸：面板视口宽 × 屏幕缩放（像素）与视口高宽比（在 init 主线程先算好，
+    /// workQueue 刷预览时不再碰 NSScreen）
+    private let previewPixelWidth: Int
+    private let previewViewportAspect: CGFloat
 
     /// 结束（完成 / 保存成功 / 取消）后回调，让上层清掉引用
     var onFinish: (() -> Void)?
@@ -101,6 +105,12 @@ final class LongCaptureController: @unchecked Sendable {
         self.previousApp = previousApp
         self.config = config
         self.session = LongCaptureSession(config: config)
+        let previewRect = LongCapturePreviewLayout.rects(
+            in: CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize)
+        ).preview
+        let backingScale = max(1, screen.backingScaleFactor)
+        self.previewPixelWidth = max(1, Int((previewRect.width * backingScale).rounded()))
+        self.previewViewportAspect = previewRect.width > 0 ? previewRect.height / previewRect.width : 1
     }
 
     func start() {
@@ -275,8 +285,10 @@ final class LongCaptureController: @unchecked Sendable {
         switch result {
         case .started, .appended:
             canvasVersion += 1
-            // 预览只生成缩小版（几百 KB），别把整幅画布再拷一份当预览
-            previewCache = session.canvas?.makePreviewCGImage(maxSide: 512)
+            // 预览按面板视口像素尺寸输出（只取底部可见那段，约 1MB），别把整幅画布再拷一份当预览；
+            // 也不能按「最长边」压成小图，否则细长画布拉满视口会糊掉
+            previewCache = session.canvas?.makePreviewCGImage(pixelWidth: previewPixelWidth,
+                                                               viewportAspect: previewViewportAspect)
         default:
             break
         }

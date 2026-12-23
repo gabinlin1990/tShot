@@ -265,19 +265,28 @@ final class CanvasBuffer {
         )
     }
 
-    /// 缩略预览图（长截图左侧预览面板用）：最长边不超过 `maxSide`，最近邻抽样；不拷整幅。
-    func makePreviewCGImage(maxSide: Int = 512) -> CGImage? {
-        guard width > 0, height > 0, maxSide > 0, let base = writableBase else { return nil }
-        let longest = max(width, height)
-        guard longest > maxSide else { return makeCGImage() }
-        let scale = Double(maxSide) / Double(longest)
-        let outW = max(1, Int((Double(width) * scale).rounded()))
-        let outH = max(1, Int((Double(height) * scale).rounded()))
+    /// 缩略预览图（长截图左侧预览面板用）：按面板视口实际像素尺寸出图，清晰度对齐视口。
+    /// - 宽固定 `pixelWidth`（面板视口宽 × 屏幕缩放），不再按「最长边」压 —— 细长画布之前会被压成
+    ///   几十像素宽再拉满 240pt 视口，糊成一片；
+    /// - 高度最多 `pixelWidth * viewportAspect`（视口高）：画布比视口高时**只输出最底部这一段**
+    ///   （预览贴底显示最新拼上的内容），画布比视口矮时输出整张缩略；
+    /// - 最近邻抽样，不拷整幅画布，内存 ≈ 一块视口（约 1MB）。
+    func makePreviewCGImage(pixelWidth: Int = 480, viewportAspect: CGFloat = 1) -> CGImage? {
+        guard width > 0, height > 0, pixelWidth > 0, viewportAspect > 0, let base = writableBase else { return nil }
+        let outW = pixelWidth
+        let scale = Double(outW) / Double(width)
+        let fullOutH = max(1, Int((Double(height) * scale).rounded()))
+        let maxOutH = max(1, Int((Double(outW) * Double(viewportAspect)).rounded()))
+        let outH = min(fullOutH, maxOutH)
+        // 画布比视口高：输出的是整张缩略图的底部 outH 行（源像素起始位置按比例倒推）
+        let srcTop: Double = outH == fullOutH
+            ? 0
+            : max(0, Double(height) - Double(outH) * Double(height) / Double(fullOutH))
         var out = [UInt8](repeating: 0, count: outW * outH * 4)
         let src = UnsafePointer(base)
         out.withUnsafeMutableBufferPointer { dst in
             for y in 0..<outH {
-                let sy = min(height - 1, y * height / outH)
+                let sy = min(height - 1, max(0, Int(srcTop + Double(y) * Double(height) / Double(fullOutH))))
                 let srcRow = sy * rowBytes
                 let dstRow = y * outW * 4
                 for x in 0..<outW {
