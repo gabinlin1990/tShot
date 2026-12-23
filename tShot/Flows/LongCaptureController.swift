@@ -472,11 +472,12 @@ final class LongCaptureController: @unchecked Sendable {
         previewPanel?.close()
         previewPanel?.contentView = nil
         previewPanel = nil
-        // 主动清掉大缓冲（画布 / 上一帧 / 预览）：长截图结束内存立刻回落，不等 ARC / 分配器慢慢回收
+        // 主动清掉大缓冲（画布 / 上一帧 / 预览）：长截图结束内存立刻回落，不等 ARC / 分配器慢慢回收。
+        // 这里同步在 workQueue 上清（finish 只在主线程调；当前没有别的任务时马上执行，
+        // 正在跑的一次抓帧处理也会在它前面排完），避免 async 清理还没跑控制器先释放导致跳过 / 延迟。
         capturer = nil
         snapshot = CanvasSnapshot()
-        workQueue.async { [weak self] in
-            guard let self else { return }
+        workQueue.sync {
             self.lastSeenFrame = nil
             self.lastSeenHash = nil
             self.previewCache = nil

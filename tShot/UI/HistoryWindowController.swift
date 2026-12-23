@@ -305,6 +305,14 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         }
     }
 
+    /// 窗口关闭后控制器会被保留复用，缩略图缓存（最多 30 张 480px）不能一直占着内存
+    func windowWillClose(_ notification: Notification) {
+        thumbnails.removeAll()
+        entries.removeAll()
+        selectedID = nil
+        collectionView.reloadData()
+    }
+
     // MARK: - NSCollectionViewDataSource / Delegate
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {

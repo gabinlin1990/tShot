@@ -184,7 +184,9 @@ final class ThumbnailNotificationPresenter {
 
         let index = controllers.count
         let frame = ThumbnailNotificationLayout.frame(index: index, visibleFrame: visible)
-        let controller = ThumbnailNotificationController(frame: frame, image: image,
+        // 通知里只画一个很小的缩略图：先缩小，别让通知窗把整张 4K 截图 / 长图按住 2.5 秒不放
+        let thumbnail = Self.thumbnail(from: image) ?? image
+        let controller = ThumbnailNotificationController(frame: frame, image: thumbnail,
                                                          notice: notice, fileURL: fileURL)
         controller.onDismiss = { [weak self, weak controller] in
             guard let self, let controller else { return }
@@ -193,6 +195,22 @@ final class ThumbnailNotificationPresenter {
         }
         controllers.append(controller)
         controller.present()
+    }
+
+    /// 把原图缩成通知用的小缩略图（最长边 ≤ 320px）：通知窗只持有这张小图，原图可以立刻释放
+    private static func thumbnail(from image: CGImage, maxSide: Int = 320) -> CGImage? {
+        let w = image.width, h = image.height
+        guard w > 0, h > 0, max(w, h) > maxSide else { return image }
+        let scale = Double(maxSide) / Double(max(w, h))
+        let outW = max(1, Int((Double(w) * scale).rounded()))
+        let outH = max(1, Int((Double(h) * scale).rounded()))
+        guard let ctx = CGContext(data: nil, width: outW, height: outH,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+        return ctx.makeImage()
     }
 
     /// 收起全部通知（退出 / 关贴图时用）

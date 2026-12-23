@@ -159,6 +159,8 @@ final class OCRSelectionService {
                                                             "Accurate OCR found no text; keeping the fast result"))
                 } else {
                     controller.applyAccurateResult(result.text)
+                    self.fallbackCropped = nil
+                    self.fallbackOptions = nil
                 }
             } catch {
                 guard self.panelController === controller else { return }
