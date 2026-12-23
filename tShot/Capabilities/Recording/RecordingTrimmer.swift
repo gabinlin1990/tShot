@@ -113,7 +113,9 @@ enum RecordingTrimmer {
             throw RecordingError.trimFailed(L10n.t("GIF 里没有帧", "The GIF has no frames"))
         }
 
-        var frames: [(image: CGImage, delayCentiseconds: Int)] = []
+        // 第一遍只留帧序号 + 延迟（不持有 CGImage）；第二遍再逐帧解码、写入、立刻释放，
+        // 长 GIF 不再把整段帧同时攒在内存里
+        var framePlan: [(index: Int, delayCentiseconds: Int)] = []
         var cursor = 0.0        // 原 GIF 的时间轴（秒）
         var written = 0         // 已写入的累计厘秒（保证总时长不漂移）
         for index in 0..<count {
@@ -124,13 +126,12 @@ enum RecordingTrimmer {
             let overlapStart = max(frameStart, start)
             let overlapEnd = min(frameEnd, end)
             guard overlapEnd - overlapStart > 0.0005 else { continue }
-            guard let image = CGImageSourceCreateImageAtIndex(imageSource, index, nil) else { continue }
             let target = Int(((overlapEnd - start) * 100.0).rounded())
             let delayCentiseconds = max(1, target - written)
             written += delayCentiseconds
-            frames.append((image, delayCentiseconds))
+            framePlan.append((index, delayCentiseconds))
         }
-        guard !frames.isEmpty else {
+        guard !framePlan.isEmpty else {
             throw RecordingError.trimFailed(L10n.t("裁剪区间里没有 GIF 帧", "No GIF frames in the trim range"))
         }
 
@@ -138,7 +139,7 @@ enum RecordingTrimmer {
             try FileManager.default.removeItem(at: destination)
         }
         guard let imageDestination = CGImageDestinationCreateWithURL(
-            destination as CFURL, UTType.gif.identifier as CFString, frames.count, nil
+            destination as CFURL, UTType.gif.identifier as CFString, framePlan.count, nil
         ) else {
             throw RecordingError.trimFailed(L10n.t("无法创建 GIF 写入器", "Could not create the GIF writer"))
         }
@@ -147,15 +148,18 @@ enum RecordingTrimmer {
         CGImageDestinationSetProperties(imageDestination, [
             kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: loopCount] as [CFString: Any]
         ] as CFDictionary)
-        for frame in frames {
-            let delay = Double(frame.delayCentiseconds) / 100.0
-            let properties: [CFString: Any] = [
-                kCGImagePropertyGIFDictionary: [
-                    kCGImagePropertyGIFDelayTime: delay,
-                    kCGImagePropertyGIFUnclampedDelayTime: delay
-                ] as [CFString: Any]
-            ]
-            CGImageDestinationAddImage(imageDestination, frame.image, properties as CFDictionary)
+        for frame in framePlan {
+            autoreleasepool {
+                guard let image = CGImageSourceCreateImageAtIndex(imageSource, frame.index, nil) else { return }
+                let delay = Double(frame.delayCentiseconds) / 100.0
+                let properties: [CFString: Any] = [
+                    kCGImagePropertyGIFDictionary: [
+                        kCGImagePropertyGIFDelayTime: delay,
+                        kCGImagePropertyGIFUnclampedDelayTime: delay
+                    ] as [CFString: Any]
+                ]
+                CGImageDestinationAddImage(imageDestination, image, properties as CFDictionary)
+            }
         }
         guard CGImageDestinationFinalize(imageDestination) else {
             throw RecordingError.trimFailed(L10n.t("GIF 收尾失败", "Failed to finish the GIF"))
