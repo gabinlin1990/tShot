@@ -166,6 +166,7 @@ extension SelectionView {
             selection = CGRect(origin: point, size: .zero)
             annotations.removeAll()
             draftAnnotation = nil
+            outputTransform = .identity      // 重新框选：整图变换（旋转 / 翻转）退回默认
             session.resetAll()
             needsDisplay = true
         }
@@ -269,6 +270,7 @@ extension SelectionView {
         if !selection.isNull, !SelectionGeometry.isValid(selection) {
             selection = .null
             annotations.removeAll()
+            outputTransform = .identity      // 选区作废：整图变换一起重置
             session.resetAll()
             history.reset()
             changeStartState = nil

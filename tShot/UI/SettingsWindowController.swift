@@ -52,7 +52,7 @@ enum SettingsPage: CaseIterable {
 /// 分区按功能拆开，后续新配置只加 Page（或加分区），不会把首页越堆越长。
 /// 录屏的输出路径 / 保存行为 / 视频格式在「录屏」页配；帧率 / 清晰度 / 光标等采集参数
 /// 不在这里配——每次触发录屏时在选区旁的控制条上现选。
-final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     let captureRecorder: HotKeyRecorderView
     let fullScreenRecorder: HotKeyRecorderView
     let windowRecorder: HotKeyRecorderView
@@ -76,6 +76,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     // 截图输出分区
     let confirmActionPopup = NSPopUpButton()
     let captureDelayPopup = NSPopUpButton()
+    let showsCursorCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let fileNameTemplateField = NSTextField()
     let autoSaveCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     var autoSavePathLabel: NSTextField?
     var autoSaveResetButton: NSButton?
@@ -410,6 +412,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         refreshAutoSavePathLabel()
     }
 
+    /// 「截图包含鼠标指针」开关（默认关）
+    @objc func showsCursorToggled() {
+        var preferences = OutputPreferencesStore.load()
+        preferences.showsCursorInCapture = (showsCursorCheckbox.state == .on)
+        OutputPreferencesStore.save(preferences)
+    }
+
+    /// 文件名模板落盘（结束编辑时存；空 / 纯空白 → 回退默认模板）
+    func saveFileNameTemplate() {
+        var preferences = OutputPreferencesStore.load()
+        let normalized = FileNameTemplate.normalized(fileNameTemplateField.stringValue)
+        let stored = OutputPreferencesStore.load().fileNameTemplate
+        guard normalized != stored else { return }
+        preferences.fileNameTemplate = normalized
+        OutputPreferencesStore.save(preferences)
+    }
+
     /// 选自动保存目录（NSOpenPanel 选文件夹）
     @objc func chooseAutoSaveDirectory() {
         var preferences = OutputPreferencesStore.load()
@@ -739,6 +758,15 @@ extension SettingsWindowController: SelectionShortcutRecorderDelegate {
 
     func selectionShortcutRecorderDidCommit(_ recorder: SelectionShortcutRecorderView) {
         refreshSelectionShortcutRows()
+    }
+
+    // MARK: - 文件名模板（NSTextFieldDelegate）
+
+    /// 结束编辑（回车 / 点到别处 / 切页）：模板落盘，并回写规范化后的文本（空 = 用默认模板）
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField, field === fileNameTemplateField else { return }
+        saveFileNameTemplate()
+        field.stringValue = OutputPreferencesStore.load().fileNameTemplate ?? ""
     }
 }
 

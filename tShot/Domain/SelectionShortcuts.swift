@@ -10,8 +10,8 @@ import Cocoa
 /// - 单测直接验证这张表与持久化。
 ///
 /// 默认键位对齐 iShot 的标注快捷键：方框 1、箭头 4、画笔 5、马赛克 6、文本 7，
-/// 贴图 T、OCR O、长截图 S、保存 U、确认 ↩、复制 ⌘C、取色 C、撤销 ⌘Z、重做 ⇧⌘Z、
-/// 快捷键速查 ?、取消 ESC。
+/// 贴图 T、OCR O、长截图 S、整图旋转 R、水平翻转 H、垂直翻转 V、保存 U、确认 ↩、
+/// 复制 ⌘C、取色 C、撤销 ⌘Z、重做 ⇧⌘Z、快捷键速查 ?、取消 ESC。
 /// 2 / 3 / 8 / 9 留给以后新增的标注工具（椭圆 / 直线 / 步骤 / 高亮），避免将来重排键位。
 enum SelectionShortcuts {
     // MARK: - 修饰键
@@ -208,6 +208,9 @@ enum SelectionShortcuts {
         case redo
         case ocr
         case longCapture
+        case rotateClockwise
+        case flipHorizontal
+        case flipVertical
         case save
         case confirm
         case copy
@@ -224,6 +227,9 @@ enum SelectionShortcuts {
             case .redo: return "redo"
             case .ocr: return "ocr"
             case .longCapture: return "longCapture"
+            case .rotateClockwise: return "rotateClockwise"
+            case .flipHorizontal: return "flipHorizontal"
+            case .flipVertical: return "flipVertical"
             case .save: return "save"
             case .confirm: return "confirm"
             case .copy: return "copy"
@@ -245,6 +251,9 @@ enum SelectionShortcuts {
             case "redo": self = .redo
             case "ocr": self = .ocr
             case "longCapture": self = .longCapture
+            case "rotateClockwise": self = .rotateClockwise
+            case "flipHorizontal": self = .flipHorizontal
+            case "flipVertical": self = .flipVertical
             case "save": self = .save
             case "confirm": self = .confirm
             case "copy": self = .copy
@@ -262,7 +271,9 @@ enum SelectionShortcuts {
     ]
 
     static let actionCommands: [Command] = [
-        .pin, .undo, .redo, .ocr, .longCapture, .save, .confirm, .copy, .copyColor, .help, .cancel
+        .pin, .undo, .redo, .ocr, .longCapture,
+        .rotateClockwise, .flipHorizontal, .flipVertical,
+        .save, .confirm, .copy, .copyColor, .help, .cancel
     ]
 
     static let allCommands: [Command] = toolCommands + actionCommands
@@ -281,6 +292,9 @@ enum SelectionShortcuts {
         .redo: Binding(kVK_ANSI_Z, [.command, .shift]),
         .ocr: Binding(kVK_ANSI_O),
         .longCapture: Binding(kVK_ANSI_S),
+        .rotateClockwise: Binding(kVK_ANSI_R),
+        .flipHorizontal: Binding(kVK_ANSI_H),
+        .flipVertical: Binding(kVK_ANSI_V),
         .save: Binding(kVK_ANSI_U),
         .confirm: Binding(kVK_Return),
         .copy: Binding(kVK_ANSI_C, .command),
@@ -551,7 +565,8 @@ enum SelectionShortcuts {
             return canUndo ? nil : .nothingToUndo
         case .redo:
             return canRedo ? nil : .nothingToRedo
-        case .tool, .pin, .ocr, .longCapture, .save, .confirm, .copy:
+        case .tool, .pin, .ocr, .longCapture, .save, .confirm, .copy,
+             .rotateClockwise, .flipHorizontal, .flipVertical:
             return hasValidSelection ? nil : .noValidSelection
         }
     }
@@ -589,6 +604,9 @@ enum SelectionShortcuts {
         case .redo: return L10n.t("重做", "Redo")
         case .ocr: return L10n.t("识别选区内文字", "Recognize text in selection")
         case .longCapture: return L10n.t("长截图（滚动拼接）", "Scrolling capture (scroll & stitch)")
+        case .rotateClockwise: return L10n.t("顺时针旋转 90°", "Rotate 90° clockwise")
+        case .flipHorizontal: return L10n.t("水平翻转", "Flip horizontally")
+        case .flipVertical: return L10n.t("垂直翻转", "Flip vertically")
         case .save: return L10n.t("保存为文件", "Save to File")
         case .confirm: return L10n.t("确认", "Confirm")
         case .copy: return L10n.t("复制到剪贴板", "Copy to clipboard")
@@ -635,6 +653,13 @@ enum SelectionShortcuts {
             return L10n.t("识别选区内的文字", "Recognize text in the selection")
         case .longCapture:
             return L10n.t("滚动页面并拼接成长图", "Scroll and stitch into a long screenshot")
+        case .rotateClockwise:
+            return L10n.t("把整张截图（含标注）顺时针转 90°，再按继续转（4 次回原样）",
+                          "Rotate the whole screenshot (annotations included) 90° clockwise; press again to keep going (4 presses return to the original)")
+        case .flipHorizontal:
+            return L10n.t("把整张截图（含标注）左右镜像", "Mirror the whole screenshot (annotations included) left to right")
+        case .flipVertical:
+            return L10n.t("把整张截图（含标注）上下镜像", "Mirror the whole screenshot (annotations included) top to bottom")
         case .save:
             return L10n.t("把选区保存为 PNG 文件", "Save the selection as a PNG file")
         case .confirm:

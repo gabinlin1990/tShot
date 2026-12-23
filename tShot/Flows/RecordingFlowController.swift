@@ -99,7 +99,7 @@ final class RecordingFlowController {
             view.onCancel = { [weak self] in
                 self?.cancelAll()
             }
-            view.onConfirm = { [weak self, weak view, weak window] viewRect, _ in
+            view.onConfirm = { [weak self, weak view, weak window] viewRect, _, _ in
                 guard let self, let view, let window else { return }
                 let screenRect = Self.screenRect(for: viewRect, view: view, window: window)
                 self.updatePendingRegion(screenRect: screenRect, screen: item.screen)

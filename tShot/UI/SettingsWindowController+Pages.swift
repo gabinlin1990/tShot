@@ -242,6 +242,40 @@ extension SettingsWindowController {
 
     private func captureSections() -> [SettingsSectionSpec] {
         [
+            SettingsSectionSpec(title: L10n.t("截图内容", "Capture Content"), height: 102) { section, width in
+                let checkbox = self.showsCursorCheckbox
+                checkbox.title = L10n.t("截图时把鼠标指针画进画面",
+                                        "Include the mouse pointer in screenshots")
+                checkbox.frame = NSRect(x: 0, y: 44, width: width, height: 24)
+                checkbox.state = OutputPreferencesStore.load().showsCursorInCapture ? .on : .off
+                checkbox.target = self
+                checkbox.action = #selector(self.showsCursorToggled)
+                section.addSubview(checkbox)
+
+                let hint = self.makeHint(L10n.t(
+                    "默认不拍光标（与旧版一致）。开启后选区 / 跨屏 / 全屏 / 窗口 / 延时 / 重复上次选区都会带上系统光标；长截图滚动拼接期间仍不拍（光标会被当成画面变化）。录屏的光标开关是独立设置。",
+                    "Off by default (same as before). When on, selection, cross-screen, full screen, window, delayed and repeat-last captures include the system cursor; long scrolling captures still leave it out (the cursor would count as content change). The recording cursor toggle is separate."
+                ))
+                hint.frame = NSRect(x: 0, y: 8, width: width, height: 34)
+                section.addSubview(hint)
+            },
+            SettingsSectionSpec(title: L10n.t("文件名模板", "File Name Template"), height: 122) { section, width in
+                let templateLabel = self.makeLabel(L10n.t("模板", "Template"))
+                templateLabel.frame = NSRect(x: 0, y: 78, width: 110, height: 18)
+                section.addSubview(templateLabel)
+
+                self.fileNameTemplateField.frame = NSRect(x: 118, y: 74, width: width - 118, height: 24)
+                self.fileNameTemplateField.font = NSFont.systemFont(ofSize: 12)
+                self.fileNameTemplateField.placeholderString = FileNameTemplate.defaultTemplate
+                self.fileNameTemplateField.stringValue = OutputPreferencesStore.load().fileNameTemplate ?? ""
+                self.fileNameTemplateField.delegate = self
+                section.addSubview(self.fileNameTemplateField)
+
+                let hint = self.makeHint(FileNameTemplate.placeholdersHint())
+                hint.maximumNumberOfLines = 3
+                hint.frame = NSRect(x: 0, y: 8, width: width, height: 56)
+                section.addSubview(hint)
+            },
             SettingsSectionSpec(title: L10n.t("输出", "Output"), height: 280) { section, width in
                 let confirmLabel = self.makeLabel(L10n.t("默认保存行为", "Save behavior"))
                 confirmLabel.frame = NSRect(x: 0, y: 220, width: 110, height: 18)

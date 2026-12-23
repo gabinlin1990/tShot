@@ -65,8 +65,11 @@ enum ScreenCapturer {
     /// 遮罩显示前先调这个；之后遮罩窗口里画的就是这张不透明图片，底下没有任何真实窗口。
     /// - Parameter includingOwnWindowNumbers: 自家窗口里要算进画面的那些（贴图窗口）：
     ///   默认排除全部自家窗口（遮罩/控制条/提示等不入画），贴图窗口要能被二次截图框进去就传它们的 windowNumber。
+    /// - Parameter showsCursor: 是否把系统光标画进画面（设置 → 截图「截图包含鼠标指针」，默认关 = 与旧版一致）。
+    ///   走 SCStreamConfiguration.showsCursor，不需要额外权限；录屏的光标开关是独立设置，互不影响。
     static func captureFullScreen(_ screen: NSScreen,
-                                  includingOwnWindowNumbers: Set<CGWindowID> = []) async throws -> CGImage {
+                                  includingOwnWindowNumbers: Set<CGWindowID> = [],
+                                  showsCursor: Bool = false) async throws -> CGImage {
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -96,7 +99,7 @@ enum ScreenCapturer {
         config.width = display.width      // SCDisplay 的宽高就是像素
         config.height = display.height
         config.captureResolution = .best  // Retina 不降采样
-        config.showsCursor = false        // 不拍鼠标
+        config.showsCursor = showsCursor  // 默认不拍鼠标；设置里开了「截图包含鼠标指针」才拍
 
         do {
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
@@ -207,16 +210,22 @@ final class ScreenRegionCapturer {
     private let includingOwnWindowNumbers: Set<CGWindowID>
     /// 额外必须排除的自家窗口号（比如刚创建、CGWindowList 还没同步的选区边框遮罩/预览面板）
     private let excludingOwnWindowNumbers: Set<CGWindowID>
+    /// 是否拍鼠标指针。长截图**始终不拍**（默认关）：滚动拼接靠逐帧比对，
+    /// 每帧位置相对画面乱跑的光标会被当成「新内容」，留下重影 / 错位；
+    /// 参数留着是为了口径统一（与 `captureFullScreen` 同签名），别在长截图里打开。
+    private let showsCursor: Bool
     private var prepared: Prepared?
 
     init(screen: NSScreen,
          selection: CGRect,
          includingOwnWindowNumbers: Set<CGWindowID> = [],
-         excludingOwnWindowNumbers: Set<CGWindowID> = []) {
+         excludingOwnWindowNumbers: Set<CGWindowID> = [],
+         showsCursor: Bool = false) {
         self.screen = screen
         self.selection = selection
         self.includingOwnWindowNumbers = includingOwnWindowNumbers
         self.excludingOwnWindowNumbers = excludingOwnWindowNumbers
+        self.showsCursor = showsCursor
     }
 
     /// 首帧边框自检是否已做过（每会话一次）
@@ -330,7 +339,7 @@ final class ScreenRegionCapturer {
         configuration.width = pixelSize.width
         configuration.height = pixelSize.height
         configuration.captureResolution = .best   // Retina 不降采样
-        configuration.showsCursor = false         // 不拍鼠标（跟着光标移动会出现大块无效变化）
+        configuration.showsCursor = showsCursor   // 默认不拍鼠标（跟着光标移动会出现大块无效变化）
 
         let ready = Prepared(filter: filter, configuration: configuration,
                              pixelSize: CGSize(width: pixelSize.width, height: pixelSize.height))

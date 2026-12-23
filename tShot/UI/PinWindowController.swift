@@ -92,7 +92,9 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         let panel = NSSavePanel()
         panel.title = L10n.t("保存贴图", "Save Pinned Image")
         panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName()
+        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(
+            template: OutputPreferencesStore.load().fileNameTemplate
+        )
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false

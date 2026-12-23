@@ -63,7 +63,7 @@ func runSelectionShortcutsTests() -> Int {
     // MARK: 1) 表完整性：每个命令都有唯一个默认绑定，没有重复键位
 
     let commands = SC.allCommands
-    scExpectEqual(commands.count, 18, "工具 7 + 操作 11（含速查）= 18 条命令")
+    scExpectEqual(commands.count, 21, "工具 7 + 操作 14（含速查/旋转/翻转）= 21 条命令")
     scExpectEqual(SC.defaultBindings.count, commands.count, "每个命令都有默认绑定")
     var seenDefaults: Set<SC.Binding> = []
     for command in commands {
@@ -116,7 +116,10 @@ func runSelectionShortcutsTests() -> Int {
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_Z), modifiers: [.command, .option]), nil, "⌥⌘Z 不撤销")
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_C), modifiers: .shift), nil, "⇧C 不是取色")
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_U), modifiers: .command), nil, "⌘U 不是保存")
-    scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_R), modifiers: []), nil, "未绑定字母不触发")
+    scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_R), modifiers: []), .rotateClockwise, "R = 顺时针旋转 90°")
+    scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_H), modifiers: []), .flipHorizontal, "H = 水平翻转")
+    scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_V), modifiers: []), .flipVertical, "V = 垂直翻转")
+    scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_K), modifiers: []), nil, "未绑定字母不触发")
 
     // 无关修饰位（capsLock / fn / numericPad）忽略：小键盘回车带 numericPad 仍算确认
     let enterWithFlags = SC.Modifiers(eventFlags: [.capsLock, .function])
@@ -154,6 +157,9 @@ func runSelectionShortcutsTests() -> Int {
     scExpectEqual(SC.displayString(for: .pin), "T", "贴图显示 T")
     scExpectEqual(SC.displayString(for: .ocr), "O", "OCR 显示 O")
     scExpectEqual(SC.displayString(for: .longCapture), "S", "长截图显示 S")
+    scExpectEqual(SC.displayString(for: .rotateClockwise), "R", "旋转显示 R")
+    scExpectEqual(SC.displayString(for: .flipHorizontal), "H", "水平翻转显示 H")
+    scExpectEqual(SC.displayString(for: .flipVertical), "V", "垂直翻转显示 V")
     scExpectEqual(SC.displayString(for: .save), "U", "保存只显示单键 U")
     scExpectEqual(SC.displayString(for: .confirm), "↩", "确认显示 ↩（两个回车键去重）")
     scExpectEqual(SC.displayString(for: .copy), "⌘C", "复制显示 ⌘C")
@@ -331,7 +337,8 @@ func runSelectionShortcutsTests() -> Int {
                                  hasValidSelection: false, canUndo: false, canRedo: false), .noValidSelection,
                   "录制选区：无有效选区时确认被拦")
 
-    for command in [SC.Command.tool(.rectangle), .pin, .ocr, .longCapture, .save, .confirm, .copy] {
+    for command in [SC.Command.tool(.rectangle), .pin, .ocr, .longCapture, .save, .confirm, .copy,
+                    .rotateClockwise, .flipHorizontal, .flipVertical] {
         scExpectEqual(SC.blockReason(for: command, isRecordingPicker: false,
                                      hasValidSelection: false, canUndo: true, canRedo: true),
                       .noValidSelection, "无有效选区：\(command) 给轻提示而不是静默")

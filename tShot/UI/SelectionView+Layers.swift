@@ -289,6 +289,7 @@ extension SelectionView {
                 }
             }
             add(sizeBadgePayload()?.frame)
+            add(transformBadgePayload()?.frame)
             if !isRecordingPicker {
                 if let layout = toolbarLayout() { add(layout.frame) }
                 if let picker = pickerLayout() { add(picker.frame) }
@@ -321,6 +322,7 @@ extension SelectionView {
                 drawAnnotationsOverlay()
             }
             drawSizeBadge()
+            drawTransformBadge()
 
             if isRecordingPicker {
                 drawMagnifier()
