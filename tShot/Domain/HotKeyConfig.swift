@@ -4,9 +4,12 @@ import Carbon.HIToolbox
 /// 全局热键配置：Carbon 键码 + 修饰键（cmdKey/optionKey/controlKey/shiftKey）。
 /// 负责：默认值、UserDefaults 持久化、显示字符串（⌥⌘A）、菜单 keyEquivalent 换算、从 NSEvent 录制。
 /// 快捷键槽位各自独立、各自持久化：
-/// 截图（⌥⌘A）、录屏（⌥⌘R）、贴图（⌥⌘P）、历史截图（⌥⌘H）、文字识别 OCR（⌥⌘O）
+/// 截图（⌥⌘A）、全屏截图（⌥⌘F）、窗口截图（⌥⌘W）、录屏（⌥⌘R）、贴图（⌥⌘P）、
+/// 历史截图（⌥⌘H）、文字识别 OCR（⌥⌘O）
 enum HotKeySlot: String, CaseIterable {
     case capture
+    case fullScreen
+    case window
     case recording
     case pin
     case history
@@ -15,6 +18,8 @@ enum HotKeySlot: String, CaseIterable {
     var defaultConfig: HotKeyConfig {
         switch self {
         case .capture: return .defaultValue
+        case .fullScreen: return .fullScreenDefaultValue
+        case .window: return .windowDefaultValue
         case .recording: return .recordingDefaultValue
         case .pin: return .pinDefaultValue
         case .history: return .historyDefaultValue
@@ -29,6 +34,10 @@ struct HotKeyConfig: Equatable {
 
     /// 截图默认 ⌥⌘A
     static let defaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(optionKey | cmdKey))
+    /// 全屏截图默认 ⌥⌘F（截鼠标所在屏幕整屏）
+    static let fullScreenDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey | cmdKey))
+    /// 窗口截图默认 ⌥⌘W（截鼠标下最前面的普通窗口）
+    static let windowDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey | cmdKey))
     /// 录屏默认 ⌥⌘R
     static let recordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey | cmdKey))
     /// 贴图默认 ⌥⌘P（把最近一张暂存截图贴到屏幕上）
@@ -42,6 +51,10 @@ struct HotKeyConfig: Equatable {
         switch slot {
         case .capture:
             return ("tShot.hotKey.keyCode", "tShot.hotKey.modifiers")      // 沿用旧 key，老配置不丢
+        case .fullScreen:
+            return ("tShot.hotKey.fullScreen.keyCode", "tShot.hotKey.fullScreen.modifiers")
+        case .window:
+            return ("tShot.hotKey.window.keyCode", "tShot.hotKey.window.modifiers")
         case .recording:
             return ("tShot.hotKey.recording.keyCode", "tShot.hotKey.recording.modifiers")
         case .pin:

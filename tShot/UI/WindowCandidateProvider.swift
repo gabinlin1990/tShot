@@ -49,6 +49,35 @@ enum WindowCandidateProvider {
         SelectionSnap.topmostWindow(at: point, in: frames)
     }
 
+    /// 光标下最前面的可见普通窗口（窗口截图入口用）：窗口号 + 全局 frame（Cocoa 坐标、点）。
+    /// 过滤与遮挡剔除的纯逻辑在 `WindowCapturePicker`（有单测），这里只负责读窗口列表 / 屏信息。
+    static func topmostWindow(at point: CGPoint) -> WindowCapturePicker.Candidate? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+
+        // 本 App 的所有进程（主进程 + 同 bundle id 的进程，XPC 等）都不算候选
+        var ownPIDs: Set<Int32> = [ProcessInfo.processInfo.processIdentifier]
+        if let ownBundle = Bundle.main.bundleIdentifier {
+            for app in NSWorkspace.shared.runningApplications where app.bundleIdentifier == ownBundle {
+                ownPIDs.insert(app.processIdentifier)
+            }
+        }
+        let candidates = WindowCapturePicker.candidates(
+            from: list,
+            ownPIDs: ownPIDs,
+            ownOwnerName: NSRunningApplication.current.localizedName ?? ProcessInfo.processInfo.processName,
+            primaryScreenHeight: primaryScreenHeight()
+        )
+        let screenFrames = NSScreen.screens.map(\.frame)
+        let screenFrame: CGRect
+        if let index = WindowCapturePicker.screenIndex(containing: point, in: screenFrames) {
+            screenFrame = screenFrames[index]
+        } else {
+            screenFrame = NSScreen.main?.frame ?? screenFrames.first ?? .zero
+        }
+        return WindowCapturePicker.topmostWindow(at: point, in: candidates, on: screenFrame)
+    }
+
     /// 主屏高度：Cocoa 全局坐标的 y 基准（主屏左下角是原点）
     private static func primaryScreenHeight() -> CGFloat {
         let primary = NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.screens.first

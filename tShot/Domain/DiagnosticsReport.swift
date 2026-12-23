@@ -11,6 +11,8 @@ enum DiagnosticsReport {
         var language: String = ""
         var screenRecordingGranted: Bool = false
         var capture: HotKeyConfig = .defaultValue
+        var fullScreen: HotKeyConfig = .fullScreenDefaultValue
+        var window: HotKeyConfig = .windowDefaultValue
         var recording: HotKeyConfig = .recordingDefaultValue
         var pin: HotKeyConfig = .pinDefaultValue
         var history: HotKeyConfig = .historyDefaultValue
@@ -42,6 +44,8 @@ enum DiagnosticsReport {
                      + (input.screenRecordingGranted ? L10n.t("已授权", "granted") : L10n.t("未授权", "not granted")))
         lines.append("\(L10n.t("快捷键", "Shortcuts")): "
                      + "\(L10n.t("截图", "Capture")) \(input.capture.displayString)"
+                     + " / \(L10n.t("全屏截图", "Full screen")) \(input.fullScreen.displayString)"
+                     + " / \(L10n.t("窗口截图", "Window")) \(input.window.displayString)"
                      + " / \(L10n.t("录屏", "Recording")) \(input.recording.displayString)"
                      + " / \(L10n.t("贴图", "Pin")) \(input.pin.displayString)"
                      + " / \(L10n.t("历史截图", "History")) \(input.history.displayString)"

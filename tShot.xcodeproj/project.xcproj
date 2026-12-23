@@ -88,6 +88,7 @@
     { "path": "Tests/Domain/StylePersistenceTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/ThumbnailNotificationTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/ToolbarLayoutTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/WindowCapturePickerTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     {
       "kind": "group",
       "name": "Products",

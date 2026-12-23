@@ -30,8 +30,8 @@ enum SettingsPage: CaseIterable {
             return L10n.t("界面语言、状态栏图标、登录时自动启动与更新",
                           "Language, menu-bar icon, launch at login and updates")
         case .shortcuts:
-            return L10n.t("五个全局快捷键：截图、录屏、贴图、历史截图与文字识别",
-                          "Five global shortcuts: capture, recording, pin, history and OCR")
+            return L10n.t("七个全局快捷键：截图、全屏截图、窗口截图、录屏、贴图、历史截图与文字识别",
+                          "Seven global shortcuts: capture, full screen, window, recording, pin, history and OCR")
         case .capture:
             return L10n.t("默认保存行为、自动保存目录、图片格式与截图暂存",
                           "Save behavior, auto-save folder, image format and screenshot shelf")
@@ -54,11 +54,15 @@ enum SettingsPage: CaseIterable {
 /// 不在这里配——每次触发录屏时在选区旁的控制条上现选。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     let captureRecorder: HotKeyRecorderView
+    let fullScreenRecorder: HotKeyRecorderView
+    let windowRecorder: HotKeyRecorderView
     let recordingRecorder: HotKeyRecorderView
     let pinRecorder: HotKeyRecorderView
     let historyRecorder: HotKeyRecorderView
     let ocrRecorder: HotKeyRecorderView
     let onCaptureConfigChange: (HotKeyConfig) -> Void
+    let onFullScreenConfigChange: (HotKeyConfig) -> Void
+    let onWindowConfigChange: (HotKeyConfig) -> Void
     let onRecordingConfigChange: (HotKeyConfig) -> Void
     let onPinConfigChange: (HotKeyConfig) -> Void
     let onHistoryConfigChange: (HotKeyConfig) -> Void
@@ -109,23 +113,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     static let bottomMargin: CGFloat = 16
 
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
+         currentFullScreenConfig: @escaping () -> HotKeyConfig,
+         currentWindowConfig: @escaping () -> HotKeyConfig,
          currentRecordingConfig: @escaping () -> HotKeyConfig,
          currentPinConfig: @escaping () -> HotKeyConfig,
          currentHistoryConfig: @escaping () -> HotKeyConfig,
          currentOCRConfig: @escaping () -> HotKeyConfig,
          onRecordingStateChange: @escaping (Bool) -> Void,
          onCaptureConfigChange: @escaping (HotKeyConfig) -> Void,
+         onFullScreenConfigChange: @escaping (HotKeyConfig) -> Void,
+         onWindowConfigChange: @escaping (HotKeyConfig) -> Void,
          onRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
          onPinConfigChange: @escaping (HotKeyConfig) -> Void,
          onHistoryConfigChange: @escaping (HotKeyConfig) -> Void,
          onOCRConfigChange: @escaping (HotKeyConfig) -> Void,
          onResetToolStyles: @escaping () -> Void) {
         self.captureRecorder = HotKeyRecorderView(config: currentCaptureConfig())
+        self.fullScreenRecorder = HotKeyRecorderView(config: currentFullScreenConfig())
+        self.windowRecorder = HotKeyRecorderView(config: currentWindowConfig())
         self.recordingRecorder = HotKeyRecorderView(config: currentRecordingConfig())
         self.pinRecorder = HotKeyRecorderView(config: currentPinConfig())
         self.historyRecorder = HotKeyRecorderView(config: currentHistoryConfig())
         self.ocrRecorder = HotKeyRecorderView(config: currentOCRConfig())
         self.onCaptureConfigChange = onCaptureConfigChange
+        self.onFullScreenConfigChange = onFullScreenConfigChange
+        self.onWindowConfigChange = onWindowConfigChange
         self.onRecordingConfigChange = onRecordingConfigChange
         self.onPinConfigChange = onPinConfigChange
         self.onHistoryConfigChange = onHistoryConfigChange
@@ -145,11 +157,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         super.init(window: window)
         window.delegate = self
 
-        for recorder in [captureRecorder, recordingRecorder, pinRecorder, historyRecorder, ocrRecorder] {
+        for recorder in [captureRecorder, fullScreenRecorder, windowRecorder,
+                         recordingRecorder, pinRecorder, historyRecorder, ocrRecorder] {
             recorder.onRecordingStateChange = onRecordingStateChange
         }
         captureRecorder.onRecorded = { [weak self] config in
             self?.onCaptureConfigChange(config)
+        }
+        fullScreenRecorder.onRecorded = { [weak self] config in
+            self?.onFullScreenConfigChange(config)
+        }
+        windowRecorder.onRecorded = { [weak self] config in
+            self?.onWindowConfigChange(config)
         }
         recordingRecorder.onRecorded = { [weak self] config in
             self?.onRecordingConfigChange(config)
@@ -163,9 +182,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         ocrRecorder.onRecorded = { [weak self] config in
             self?.onOCRConfigChange(config)
         }
-        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 录屏 / 贴图 / 历史截图 / 文字识别）撞车 → 拒绝保存、红边提示
+        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 全屏 / 窗口 / 录屏 / 贴图 / 历史截图 / 文字识别）撞车 → 拒绝保存、红边提示
         captureRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .capture)
+        }
+        fullScreenRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .fullScreen)
+        }
+        windowRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .window)
         }
         recordingRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .recording)
@@ -187,6 +212,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private func conflictMessage(candidate: HotKeyConfig, slot: HotKeySlot) -> String? {
         let all: [HotKeySlot: HotKeyConfig] = [
             .capture: captureRecorder.config,
+            .fullScreen: fullScreenRecorder.config,
+            .window: windowRecorder.config,
             .recording: recordingRecorder.config,
             .pin: pinRecorder.config,
             .history: historyRecorder.config,
@@ -310,6 +337,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     func cancelHotKeyRecording() {
         captureRecorder.cancelRecording()
+        fullScreenRecorder.cancelRecording()
+        windowRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
         pinRecorder.cancelRecording()
         historyRecorder.cancelRecording()
@@ -609,6 +638,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         onCaptureConfigChange(config)
     }
 
+    @objc func resetFullScreenToDefault() {
+        fullScreenRecorder.cancelRecording()
+        let config = HotKeyConfig.fullScreenDefaultValue
+        fullScreenRecorder.config = config
+        onFullScreenConfigChange(config)
+    }
+
+    @objc func resetWindowToDefault() {
+        windowRecorder.cancelRecording()
+        let config = HotKeyConfig.windowDefaultValue
+        windowRecorder.config = config
+        onWindowConfigChange(config)
+    }
+
     @objc func resetRecordingToDefault() {
         recordingRecorder.cancelRecording()
         let config = HotKeyConfig.recordingDefaultValue
@@ -687,6 +730,8 @@ extension SettingsWindowController: SelectionShortcutRecorderDelegate {
         // 同一时间只允许一个录制框在等按键
         shortcutRecorders.forEach { if $0 !== recorder { $0.cancelRecording() } }
         captureRecorder.cancelRecording()
+        fullScreenRecorder.cancelRecording()
+        windowRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
         pinRecorder.cancelRecording()
     }

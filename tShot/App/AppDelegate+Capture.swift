@@ -12,6 +12,19 @@ extension AppDelegate {
         }
     }
 
+    /// 状态栏菜单点「全屏截图」：同 menuCapture，等这一轮菜单收掉再开始
+    @objc func menuFullScreenCapture() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startFullScreenCapture()
+        }
+    }
+
+    @objc func menuWindowCapture() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startWindowCapture()
+        }
+    }
+
     @objc func menuRecording() {
         // 同 menuCapture：等菜单/气泡这一轮收掉再开始，避免激活时刷系统玻璃窗警告
         DispatchQueue.main.async { [weak self] in
@@ -49,6 +62,19 @@ extension AppDelegate {
         if captureFlow.cancelPendingCountdownIfNeeded() { return }
         guard !recordingFlow.isBusy else { return }
         captureFlow.start()
+    }
+
+    /// 全屏截图直达入口（热键 / 菜单）：截鼠标所在屏幕整屏，不进选区遮罩。
+    /// 录屏中忽略；截图流程是否忙 / 屏幕录制权限由 `CaptureFlowController` 再检查一次。
+    func startFullScreenCapture() {
+        guard !recordingFlow.isBusy else { return }
+        captureFlow.startFullScreenCapture()
+    }
+
+    /// 窗口截图直达入口（热键 / 菜单）：截鼠标下最前面的可见普通窗口，不进选区遮罩。
+    func startWindowCapture() {
+        guard !recordingFlow.isBusy else { return }
+        captureFlow.startWindowCapture()
     }
 
     func startRecording() {

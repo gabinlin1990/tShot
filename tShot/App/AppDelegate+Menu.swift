@@ -11,6 +11,8 @@ extension AppDelegate {
 
     func localizeMenu() {
         captureItem.title = L10n.t("截图", "Capture")
+        fullScreenItem?.title = L10n.t("全屏截图", "Capture Full Screen")
+        windowItem?.title = L10n.t("窗口截图", "Capture Window")
         delayItem?.title = L10n.t("延时截图", "Capture Delay")
         rebuildDelayMenu()
         repeatLastItem?.title = L10n.t("重复上次选区", "Repeat Last Selection")
@@ -41,6 +43,18 @@ extension AppDelegate {
         let config = hotKeyCenter.config
         captureItem.keyEquivalent = config.menuKeyEquivalent
         captureItem.keyEquivalentModifierMask = config.menuModifierFlags
+    }
+
+    func updateFullScreenMenuShortcut() {
+        let config = fullScreenHotKeyCenter.config
+        fullScreenItem?.keyEquivalent = config.menuKeyEquivalent
+        fullScreenItem?.keyEquivalentModifierMask = config.menuModifierFlags
+    }
+
+    func updateWindowMenuShortcut() {
+        let config = windowHotKeyCenter.config
+        windowItem?.keyEquivalent = config.menuKeyEquivalent
+        windowItem?.keyEquivalentModifierMask = config.menuModifierFlags
     }
 
     func updateRecordingMenuShortcut() {

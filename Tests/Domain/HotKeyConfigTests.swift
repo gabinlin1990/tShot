@@ -63,7 +63,23 @@ func runHotKeyConfigTests() -> Int {
     hkExpect(ocrDefault.isValid, "OCR 默认配置有效")
     hkExpectEqual(ocrDefault.menuKeyEquivalent, "o", "OCR 默认菜单 keyEquivalent = o")
     hkExpectEqual(HotKeySlot.ocr.defaultConfig, HotKeyConfig.ocrDefaultValue, "slot.ocr 默认值")
-    hkExpectEqual(HotKeySlot.allCases.count, 5, "共 5 个快捷键槽位")
+
+    // 全屏截图 ⌥⌘F / 窗口截图 ⌥⌘W：与现有默认不冲突
+    let fullScreenDefault = HotKeyConfig.fullScreenDefaultValue
+    hkExpectEqual(fullScreenDefault.displayString, "⌥⌘F", "全屏截图默认显示 ⌥⌘F")
+    hkExpect(fullScreenDefault.isValid, "全屏截图默认配置有效")
+    hkExpectEqual(fullScreenDefault.menuKeyEquivalent, "f", "全屏截图默认菜单 keyEquivalent = f")
+    hkExpectEqual(HotKeySlot.fullScreen.defaultConfig, HotKeyConfig.fullScreenDefaultValue, "slot.fullScreen 默认值")
+    let windowDefault = HotKeyConfig.windowDefaultValue
+    hkExpectEqual(windowDefault.displayString, "⌥⌘W", "窗口截图默认显示 ⌥⌘W")
+    hkExpect(windowDefault.isValid, "窗口截图默认配置有效")
+    hkExpectEqual(windowDefault.menuKeyEquivalent, "w", "窗口截图默认菜单 keyEquivalent = w")
+    hkExpectEqual(HotKeySlot.window.defaultConfig, HotKeyConfig.windowDefaultValue, "slot.window 默认值")
+    hkExpectEqual(Set(HotKeySlot.allCases.map { $0.defaultConfig.displayString }).count, 7,
+                  "七个槽位的默认组合互不相同")
+    hkExpect(fullScreenDefault != windowDefault && windowDefault != recordingDefault
+                && fullScreenDefault != def, "全屏 / 窗口默认与截图、录屏默认不同")
+    hkExpectEqual(HotKeySlot.allCases.count, 7, "共 7 个快捷键槽位")
     hkExpect(historyDefault != ocrDefault, "历史截图与 OCR 默认不同")
 
     let cmdShiftS = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey))

@@ -174,4 +174,8 @@ final class tShotHarnessTests: XCTestCase {
     func testUpdate() {
         XCTAssertEqual(runUpdateTests(), 0, "自建更新器断言有失败")
     }
+
+    func testWindowCapturePicker() {
+        XCTAssertEqual(runWindowCapturePickerTests(), 0, "窗口截图选取断言有失败")
+    }
 }

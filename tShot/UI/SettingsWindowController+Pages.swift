@@ -184,20 +184,22 @@ extension SettingsWindowController {
         ]
     }
 
-    // MARK: - 快捷键：截图 / 录屏 / 贴图 / 历史截图 / 文字识别
+    // MARK: - 快捷键：截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别
 
     private func shortcutSections() -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("全局快捷键", "Global Shortcuts"), height: 260) { section, width in
+            SettingsSectionSpec(title: L10n.t("全局快捷键", "Global Shortcuts"), height: 332) { section, width in
                 let rows: [(title: String, recorder: HotKeyRecorderView, resetAction: Selector, resetTitle: String)] = [
                     (L10n.t("截图", "Capture"), self.captureRecorder, #selector(self.resetCaptureToDefault), L10n.t("恢复默认", "Default")),
+                    (L10n.t("全屏截图", "Full Screen"), self.fullScreenRecorder, #selector(self.resetFullScreenToDefault), L10n.t("恢复默认", "Default")),
+                    (L10n.t("窗口截图", "Window"), self.windowRecorder, #selector(self.resetWindowToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("录屏", "Recording"), self.recordingRecorder, #selector(self.resetRecordingToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("贴图", "Pin"), self.pinRecorder, #selector(self.resetPinToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("历史截图", "History"), self.historyRecorder, #selector(self.resetHistoryToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("文字识别", "OCR"), self.ocrRecorder, #selector(self.resetOCRToDefault), L10n.t("恢复默认", "Default"))
                 ]
                 for (index, row) in rows.enumerated() {
-                    let y = 196 - CGFloat(index) * 36
+                    let y = 268 - CGFloat(index) * 36
                     let label = self.makeLabel(row.title)
                     label.frame = NSRect(x: 0, y: y + 6, width: 110, height: 18)
                     section.addSubview(label)
