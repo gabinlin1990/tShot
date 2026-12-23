@@ -174,4 +174,8 @@ final class tShotHarnessTests: XCTestCase {
     func testUpdate() {
         XCTAssertEqual(runUpdateTests(), 0, "自建更新器断言有失败")
     }
+
+    func testBeautify() {
+        XCTAssertEqual(runBeautifyTests(), 0, "美化导出断言有失败")
+    }
 }
