@@ -33,8 +33,8 @@ enum SettingsPage: CaseIterable {
             return L10n.t("七个全局快捷键：截图、全屏截图、窗口截图、录屏、贴图、历史截图与文字识别",
                           "Seven global shortcuts: capture, full screen, window, recording, pin, history and OCR")
         case .capture:
-            return L10n.t("默认保存行为、自动保存目录、图片格式与截图暂存",
-                          "Save behavior, auto-save folder, image format and screenshot shelf")
+            return L10n.t("默认保存行为、自动保存目录、图片格式、截图暂存与美化导出",
+                          "Save behavior, auto-save folder, image format, screenshot shelf and beautify export")
         case .recording:
             return L10n.t("录屏默认保存行为、保存目录与视频格式",
                           "Recording save behavior, folder and video format")
@@ -82,6 +82,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let imageFormatPopup = NSPopUpButton()
     let imageQualityPopup = NSPopUpButton()
     var imageFormatHelpButton: NSButton?
+    // 截图美化导出分区
+    let beautifyCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let beautifyStylePopup = NSPopUpButton()
     // 录屏输出分区
     let recordingSaveBehaviorPopup = NSPopUpButton()
     let videoFormatPopup = NSPopUpButton()
@@ -459,6 +462,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         var preferences = OutputPreferencesStore.load()
         preferences.imageQuality = ImageQuality.allCases[index]
         OutputPreferencesStore.save(preferences)
+    }
+
+    /// 美化导出开关：改后立即持久化；关闭时背景风格下拉置灰
+    @objc func beautifyToggled() {
+        var options = BeautifyOptionsStore.load()
+        options.enabled = (beautifyCheckbox.state == .on)
+        BeautifyOptionsStore.save(options)
+        beautifyStylePopup.isEnabled = options.enabled
+    }
+
+    @objc func beautifyStyleChanged() {
+        let index = beautifyStylePopup.indexOfSelectedItem
+        guard BeautifyBackgroundStyle.allCases.indices.contains(index) else { return }
+        var options = BeautifyOptionsStore.load()
+        options.backgroundStyle = BeautifyBackgroundStyle.allCases[index]
+        BeautifyOptionsStore.save(options)
     }
 
     /// 图片格式 / 质量控件状态 + 格式旁 ? 说明跟着当前设置走

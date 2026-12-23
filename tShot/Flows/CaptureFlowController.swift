@@ -522,20 +522,30 @@ final class CaptureFlowController {
     private func performConfirmAction(image: CGImage, pointSize: CGSize, screenRect: CGRect,
                                       forcedAction: ConfirmAction? = nil) {
         let preferences = OutputPreferencesStore.load()
+        let action = forcedAction ?? preferences.confirmAction
+        // 美化导出：只作用于「复制 / 直接保存到目录」（保存面板路径在 promptSave 里统一套）；
+        // 贴图不美化（避免贴到屏幕上的图突然变大），保存面板也在这里先不重复套。
+        let output: (image: CGImage, pointSize: CGSize)
+        switch action {
+        case .copy, .saveToDirectory:
+            output = beautifyIfEnabled(image: image, pointSize: pointSize)
+        case .pin, .save:
+            output = (image, pointSize)
+        }
 
-        switch forcedAction ?? preferences.confirmAction {
+        switch action {
         case .copy:
             let pngForShelf: Data?
             do {
-                pngForShelf = try ScreenshotOutput.copyToPasteboard(image)
-                captureLogger.info("已复制到剪贴板: \(image.width)×\(image.height)")
+                pngForShelf = try ScreenshotOutput.copyToPasteboard(output.image)
+                captureLogger.info("已复制到剪贴板: \(output.image.width)×\(output.image.height)")
             } catch {
                 showError(error)
                 return
             }
-            addToShelf(image: image, pointSize: pointSize, pngData: pngForShelf)
-            let autoSaved = autoSave(image: image, preferences: preferences)
-            notify(image: image, action: .copy, autoSavedURL: autoSaved)
+            addToShelf(image: output.image, pointSize: output.pointSize, pngData: pngForShelf)
+            let autoSaved = autoSave(image: output.image, preferences: preferences)
+            notify(image: output.image, action: .copy, autoSavedURL: autoSaved)
 
         case .pin:
             PinManager.shared.pin(image: image, pointSize: pointSize, near: screenRect)
@@ -545,7 +555,7 @@ final class CaptureFlowController {
             notify(image: image, action: .pin, autoSavedURL: autoSaved)
 
         case .saveToDirectory:
-            saveToDirectory(image: image, pointSize: pointSize, preferences: preferences)
+            saveToDirectory(image: output.image, pointSize: output.pointSize, preferences: preferences)
 
         case .save:
             promptSave(image, pointSize: pointSize)
@@ -793,11 +803,31 @@ final class CaptureFlowController {
         }
     }
 
+    /// 美化导出：设置里开启时把最终图套上留白 / 圆角 / 投影 / 背景，
+    /// 并把屏幕占用尺寸（点）按画布比例同步放大（每点像素密度不变，暂存 / 缩略通知不别扭）。
+    /// 默认关闭时原样返回（输出逐字节不变）；渲染失败也退回原图。
+    private func beautifyIfEnabled(image: CGImage, pointSize: CGSize) -> (image: CGImage, pointSize: CGSize) {
+        let options = BeautifyOptionsStore.load()
+        guard options.enabled,
+              let beautified = ScreenshotBeautifier.beautify(image, options: options) else {
+            return (image, pointSize)
+        }
+        let sourcePixelSize = CGSize(width: image.width, height: image.height)
+        let scaled = ScreenshotBeautifier.scaledPointSize(pointSize, sourcePixelSize: sourcePixelSize)
+        captureLogger.info("已应用美化导出: \(image.width)×\(image.height) → \(beautified.width)×\(beautified.height)")
+        return (beautified, scaled)
+    }
+
     /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑
+    /// 走保存面板的图（回车确认 / 工具栏 ⤓ / 默认保存行为=保存）都在这里套美化
     private func promptSave(_ image: CGImage, pointSize: CGSize,
                             recordSelection: (screen: NSScreen, rect: CGRect)? = nil) {
         isSaving = true
         defer { isSaving = false }
+
+        let output = beautifyIfEnabled(image: image, pointSize: pointSize)
+        let finalImage = output.image
+        let finalPointSize = output.pointSize
 
         // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消后再恢复
         for target in maskTargets {
@@ -817,16 +847,16 @@ final class CaptureFlowController {
 
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try ScreenshotOutput.write(image, to: url,
+                try ScreenshotOutput.write(finalImage, to: url,
                                            format: preferences.imageFormat,
                                            quality: preferences.imageQuality)
                 closeMaskWindows()
                 if let recordSelection {
                     recordLastSelection(screen: recordSelection.screen, rect: recordSelection.rect)
                 }
-                captureLogger.info("已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
-                addToShelf(image: image, pointSize: pointSize)
-                notify(image: image, action: .save, savedURL: url)
+                captureLogger.info("已保存到: \(url.path, privacy: .public)（\(finalImage.width)×\(finalImage.height)）")
+                addToShelf(image: finalImage, pointSize: finalPointSize)
+                notify(image: finalImage, action: .save, savedURL: url)
             } catch {
                 closeMaskWindows()
                 showError(error)
