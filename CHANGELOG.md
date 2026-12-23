@@ -2,6 +2,26 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [1.0.17] - 2026-12-23
+
+### 优化：长截图内存占用
+- 向下滚动改为就地追加画布（不再每帧重拷整幅）+ 预览改 512 缩略图 + 结束立即释放大缓冲
+- CGImage 零拷贝（不再 Data(pixels) 整幅复制）、抓帧缓冲免清零
+- 移除实测无效的 `malloc_zone_pressure_relief` 调用（基准返回 0MB、footprint 不降）
+
+### 新增：精确档首次响应超时自动降级（先出快速结果 +「精确识别」按钮）
+- 精确档等了 3 秒还没结果（首次识别要等系统一次性模型编译，实测几十秒）→ 自动先用快速档出结果：浮窗标题标「识别结果（快速档）」，按钮条上方提示「已使用快速识别；需要更精准可点「精确识别」」
+- 复制按钮左边新增「精确识别」按钮：点击复用后台继续跑的精确档任务（失败过则重新发起），完成后替换文本、标题去掉「快速档」、收起提示与按钮；失败保留快速结果并提示原因（可再点重试）
+- 新增 `OCRFirstResponsePolicy`（纯逻辑）：`fallbackDelay = 3` 秒、只有精确档走降级；`OCRTests` +3 项
+
+### 修复：OCR「正在识别文字…」进度提示被截图遮罩盖住
+- 根因：`OCRProgressHUD` 先设了 `level = screenSaver + 1`，随后又设 `isFloatingPanel = true`——后者会把 window level 改写回 `floating(3)`，反而掉到遮罩（`screenSaver=1000`）下面
+- 调整为先设 `isFloatingPanel`、最后设 `level`；同类顺序问题一并修正：长截图预览面板（`LongCapturePreviewPanel`）、缩略通知面板（`ThumbnailNotificationPanel`）、录屏输出提示面板（`RecordingOutputToastPanel`）
+
+### 移除：OCR 引擎启动后台预热
+- 实测启动预热后，第一次按 OCR 仍然很慢（预热没带来可感知的收益，还白占启动后台 CPU / 内存）
+- 删除 `OCRService.warmUp` / `warmUpIfNeeded` / `OCRWarmUpPolicy`、`OCRRecognizing.warmUp`、`VisionOCRRecognizer` 预热实现与 `AppDelegate` 启动延迟调用；`OCRTests` 去掉预热策略 6 项断言
+
 ## [1.0.16] - 2026-12-23
 
 ### 测试版：验证证书签名后「屏幕录制」授权跨更新保留
