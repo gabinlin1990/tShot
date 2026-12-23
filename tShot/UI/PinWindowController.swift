@@ -289,7 +289,8 @@ private final class PinView: NSView {
     }
 
     private func corner(at point: CGPoint) -> Corner? {
-        let s = cornerHitSize
+        // 小贴图按短边 1/4 缩小角命中区（32pt 最小贴图四角各 8pt，中间留出 16pt 拖动移动）
+        let s = min(cornerHitSize, min(bounds.width, bounds.height) / 4)
         let candidates: [(Corner, CGRect)] = [
             (.bottomLeft, CGRect(x: 0, y: 0, width: s, height: s)),
             (.bottomRight, CGRect(x: bounds.width - s, y: 0, width: s, height: s)),

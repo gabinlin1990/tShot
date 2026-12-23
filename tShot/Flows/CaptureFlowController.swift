@@ -95,9 +95,14 @@ final class CaptureFlowController {
                 }
                 hud.close()
                 self.countdownHUD = nil
+                // 等倒计时窗彻底下屏再抓屏，避免把提示窗截进去；
+                // 这 80ms 里再按截图热键仍算取消（isCountingDown 还是 true，sleep 被取消就真的不抓了）
+                do {
+                    try await Task.sleep(nanoseconds: 80_000_000)
+                } catch {
+                    return
+                }
                 self.isCountingDown = false
-                // 等倒计时窗彻底下屏再抓屏，避免把提示窗截进去
-                try? await Task.sleep(nanoseconds: 80_000_000)
             }
             do {
                 // 1. 逐屏截成"冻结画面"并立刻压成低内存快照（预览图 + 分块 PNG）；
@@ -136,7 +141,9 @@ final class CaptureFlowController {
         LastCaptureSelectionStore.save(displayID: id, rect: rect)
     }
 
-    /// 重复上次选区：按上次的位置/大小直接截一次（不进遮罩），走当前确认动作（复制/保存/贴图…）
+    /// 重复上次选区：按上次的位置/大小直接截一次（不进遮罩），走当前确认动作（复制/保存/贴图…）。
+    /// 选区可能跨屏：与选区相交的每块屏各自整屏抓取，再按 `CrossScreenCompose` 拼回一张图
+    /// （单屏时输出与旧版逐像素一致）。
     func startRepeatLastSelection() {
         maskTargets.removeAll { !$0.window.isVisible }
         guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
@@ -153,15 +160,17 @@ final class CaptureFlowController {
             return
         }
         ScreenPermission.noteGranted()
-        let screens = NSScreen.screens
-        guard let screen = screens.first(where: { $0.displayID == record.displayID })
-            ?? screens.first(where: { $0.frame.intersects(record.rect) })
-            ?? NSScreen.main ?? screens.first else {
+        let wanted = record.rect.standardized
+        guard SelectionGeometry.isValid(wanted) else {
             NSSound.beep()
             return
         }
-        let rect = record.rect.intersection(screen.frame)
-        guard SelectionGeometry.isValid(rect) else {
+        // 与选区有 ≥1pt 交集的屏都要抓（跨屏选区）；顺序沿用 NSScreen.screens
+        let targetScreens = NSScreen.screens.filter { screen in
+            let portion = wanted.intersection(screen.frame)
+            return !portion.isNull && portion.width >= 1 && portion.height >= 1
+        }
+        guard !targetScreens.isEmpty else {
             NSSound.beep()
             return
         }
@@ -169,19 +178,42 @@ final class CaptureFlowController {
         Task { @MainActor in
             defer { self.isPreparing = false }
             do {
-                let image = try await ScreenCapturer.captureFullScreen(
-                    screen,
-                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
-                )
-                let imageSize = CGSize(width: image.width, height: image.height)
-                guard let pixelRect = CaptureGeometry.pixelRect(for: rect, screenFrame: screen.frame,
-                                                                 imageSize: imageSize),
-                      let cropped = image.cropping(to: pixelRect) else {
+                var images: [CGImage] = []
+                var specs: [CrossScreenCompose.ScreenSpec] = []
+                for screen in targetScreens {
+                    let image = try await ScreenCapturer.captureFullScreen(
+                        screen,
+                        includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+                    )
+                    images.append(image)
+                    specs.append(CrossScreenCompose.ScreenSpec(
+                        frame: screen.frame,
+                        pixelSize: CGSize(width: image.width, height: image.height)
+                    ))
+                }
+                guard let plan = CrossScreenCompose.plan(selection: wanted, screens: specs) else {
                     throw CaptureError.cropFailed
                 }
-                self.recordLastSelection(screen: screen, rect: rect)
-                captureLogger.info("重复上次选区: \(cropped.width)×\(cropped.height)px @ (\(Int(rect.minX)), \(Int(rect.minY)))")
-                self.performConfirmAction(image: cropped, pointSize: rect.size, screenRect: rect)
+                var pieces: [CGImage] = []
+                for piece in plan.pieces {
+                    guard images.indices.contains(piece.screenIndex),
+                          let cropped = images[piece.screenIndex].cropping(to: piece.crop) else {
+                        throw CaptureError.cropFailed
+                    }
+                    pieces.append(cropped)
+                }
+                let image: CGImage
+                if plan.pieces.count == 1, let only = pieces.first {
+                    image = only        // 单屏：直接裁片，与旧版逐像素一致
+                } else {
+                    guard let stitched = ScreenCapturer.stitch(plan: plan, images: pieces) else {
+                        throw CaptureError.cropFailed
+                    }
+                    image = stitched
+                }
+                self.recordLastSelection(screen: targetScreens[0], rect: plan.selection)
+                captureLogger.info("重复上次选区: \(image.width)×\(image.height)px @ (\(Int(plan.selection.minX)), \(Int(plan.selection.minY)))（\(plan.pieces.count) 块屏）")
+                self.performConfirmAction(image: image, pointSize: plan.selection.size, screenRect: plan.selection)
             } catch {
                 self.showError(error)
             }

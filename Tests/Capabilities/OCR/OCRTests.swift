@@ -138,6 +138,36 @@ func runOCRTests() -> Int {
     oExpectEqual(OCRGeometry.readingOrder([]).count, 0, "空列表")
     oExpectEqual(OCRGeometry.readingOrder([lineA]), [lineA], "单行原样")
 
+    // 多栏文章（两栏各 ≥4 行、行宽参差、中间有宽栏缝）→ 先读完左栏再读右栏，不再左右交错
+    let colL1 = oLine("左1", x: 0.08, y: 0.80, w: 0.38, h: 0.05)
+    let colL2 = oLine("左2", x: 0.08, y: 0.70, w: 0.40, h: 0.05)
+    let colL3 = oLine("左3", x: 0.08, y: 0.60, w: 0.33, h: 0.05)
+    let colL4 = oLine("左4", x: 0.08, y: 0.50, w: 0.22, h: 0.05)
+    let colR1 = oLine("右1", x: 0.55, y: 0.80, w: 0.40, h: 0.05)
+    let colR2 = oLine("右2", x: 0.55, y: 0.70, w: 0.36, h: 0.05)
+    let colR3 = oLine("右3", x: 0.55, y: 0.60, w: 0.41, h: 0.05)
+    let colR4 = oLine("右4", x: 0.55, y: 0.50, w: 0.25, h: 0.05)
+    let columns = OCRGeometry.readingOrder([colR3, colL2, colR1, colL4, colL1, colR4, colL3, colR2])
+    oExpectEqual(columns.map(\.text), ["左1", "左2", "左3", "左4", "右1", "右2", "右3", "右4"],
+                 "两栏文章 → 按栏读（左栏读完再右栏）")
+
+    // 表格（左列标签宽度参差、右列单元格等宽）→ 不拆栏，仍按行读
+    let tblL1 = oLine("标签一", x: 0.05, y: 0.80, w: 0.25, h: 0.05)
+    let tblL2 = oLine("标签二", x: 0.05, y: 0.70, w: 0.15, h: 0.05)
+    let tblL3 = oLine("标签三", x: 0.05, y: 0.60, w: 0.20, h: 0.05)
+    let tblL4 = oLine("标签四", x: 0.05, y: 0.50, w: 0.18, h: 0.05)
+    let tblR1 = oLine("值1", x: 0.60, y: 0.80, w: 0.20, h: 0.05)
+    let tblR2 = oLine("值2", x: 0.60, y: 0.70, w: 0.20, h: 0.05)
+    let tblR3 = oLine("值3", x: 0.60, y: 0.60, w: 0.20, h: 0.05)
+    let tblR4 = oLine("值4", x: 0.60, y: 0.50, w: 0.20, h: 0.05)
+    let table = OCRGeometry.readingOrder([tblR1, tblL1, tblR2, tblL2, tblR3, tblL3, tblR4, tblL4])
+    oExpectEqual(table.map(\.text), ["标签一", "值1", "标签二", "值2", "标签三", "值3", "标签四", "值4"],
+                 "表格（一侧行宽整齐）→ 仍按行读")
+
+    // 行数太少（每栏不到 4 行）不拆栏
+    let shortCol = OCRGeometry.readingOrder([lineA, lineB, lineC, lineD])
+    oExpectEqual(shortCol.map(\.text), ["左上", "右上", "左下", "右下"], "每栏 2 行的小片段 → 按行读")
+
     // ============================================================
     // MARK: - OCRResult.text（按阅读顺序拼行）
     // ============================================================
