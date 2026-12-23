@@ -147,8 +147,7 @@ extension SelectionView {
     /// 放大镜显示条件：拖动 / 输入文本 / 色盘打开 / 悬停工具栏时都不显示
     func magnifierVisibility() -> ColorMagnifier.Visibility {
         guard let cursor = cursorPoint else { return ColorMagnifier.Visibility(isCursorInside: false) }
-        var dragging = false
-        if case .none = drag.mode {} else { dragging = true }
+        let dragging = drag.mode != .none
         return ColorMagnifier.Visibility(
             isCursorInside: bounds.contains(cursor),
             isDragging: dragging,

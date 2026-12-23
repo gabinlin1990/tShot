@@ -71,6 +71,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runLongCapturePreviewLayoutTests(), 0, "长截图预览布局断言有失败")
     }
 
+    func testCanvasBuffer() {
+        XCTAssertEqual(runCanvasBufferTests(), 0, "画布存储断言有失败")
+    }
+
     func testAutoScrollPlan() {
         XCTAssertEqual(runAutoScrollPlanTests(), 0, "自动滚动决策断言有失败")
     }

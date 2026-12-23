@@ -14,7 +14,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 也可以在 Xcode 打开工程按 ⌘U。测试入口有两处、共享同一份断言代码：
 - `scripts/test.sh` → `Tests/Support/main.swift`（命令行）
-- `Tests/Support/tShotHarnessTests.swift`（XCTest，51 个 `func`，内部断言 `runXxxTests() == 0`）
+- `Tests/Support/tShotHarnessTests.swift`（XCTest，52 个 `func`，内部断言 `runXxxTests() == 0`）
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
