@@ -153,6 +153,40 @@ final class RecordingControlPanel {
         override var acceptsFirstResponder: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+        /// 悬停位置（鼠标不动不重绘；进出/移动时更新高亮）
+        private var hoveredPoint: CGPoint?
+        private var hoverTrackingArea: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+            let area = NSTrackingArea(rect: .zero,
+                                      options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            hoverTrackingArea = area
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            if hoveredPoint != point {
+                hoveredPoint = point
+                needsDisplay = true
+            }
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            if hoveredPoint != nil {
+                hoveredPoint = nil
+                needsDisplay = true
+            }
+        }
+
+        private func isHovered(_ rect: CGRect) -> Bool {
+            guard let hoveredPoint else { return false }
+            return rect.contains(hoveredPoint)
+        }
+
         // MARK: - 几何（与无障碍元素共用 RecordingControlLayout 这一份，绘制 / 命中 / AX 不会对不上）
 
         // 就绪态：宽 572 → [开始录制 122][帧率 62][清晰度 64][倒计时 64][声音 58][麦克风 58][光标 54][✕ 32]，间距 6，左右边距 8
@@ -214,7 +248,7 @@ final class RecordingControlPanel {
                      in: CGRect(x: 12, y: 0, width: 118, height: bounds.height),
                      color: .white, size: 12, weight: .medium, align: .left)
             let cancel = NSBezierPath(roundedRect: cancelRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            NSColor(calibratedWhite: 1, alpha: isHovered(cancelRect) ? 0.26 : 0.14).setFill()
             cancel.fill()
             drawText("✕", in: cancelRect, color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 12, weight: .medium)
         }
@@ -222,7 +256,11 @@ final class RecordingControlPanel {
         private func drawReady() {
             // [● 开始录制]
             let button = NSBezierPath(roundedRect: startRect, xRadius: 6, yRadius: 6)
-            NSColor(srgbRed: 0.90, green: 0.26, blue: 0.22, alpha: 1).setFill()
+            if isHovered(startRect) {
+                NSColor(srgbRed: 0.98, green: 0.33, blue: 0.28, alpha: 1).setFill()
+            } else {
+                NSColor(srgbRed: 0.90, green: 0.26, blue: 0.22, alpha: 1).setFill()
+            }
             button.fill()
             let dot = NSBezierPath(ovalIn: CGRect(x: startRect.minX + 9, y: startRect.midY - 4, width: 8, height: 8))
             NSColor.white.setFill()
@@ -233,21 +271,21 @@ final class RecordingControlPanel {
 
             // [15 fps ▾]
             let fpsPill = NSBezierPath(roundedRect: frameRateRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            NSColor(calibratedWhite: 1, alpha: isHovered(frameRateRect) ? 0.26 : 0.14).setFill()
             fpsPill.fill()
             drawText("\(options.normalizedFrameRate) fps ▾", in: frameRateRect,
                      color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
 
             // [原画 ▾]
             let qualityPill = NSBezierPath(roundedRect: qualityRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            NSColor(calibratedWhite: 1, alpha: isHovered(qualityRect) ? 0.26 : 0.14).setFill()
             qualityPill.fill()
             drawText("\(options.quality.shortDisplayName) ▾", in: qualityRect,
                      color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
 
             // [3 秒 ▾ / 不定时 ▾]
             let countdownPill = NSBezierPath(roundedRect: countdownRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            NSColor(calibratedWhite: 1, alpha: isHovered(countdownRect) ? 0.26 : 0.14).setFill()
             countdownPill.fill()
             let countdownTitle = options.countdownSeconds == 0
                 ? L10n.t("不定时 ▾", "Off ▾")
@@ -257,7 +295,10 @@ final class RecordingControlPanel {
 
             // [✓ 声音 / 声音]（系统声音开关：关掉时暗一点，不带勾）
             let soundPill = NSBezierPath(roundedRect: soundRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: options.capturesSystemAudio ? 0.18 : 0.06).setFill()
+            let soundAlpha: CGFloat = options.capturesSystemAudio
+                ? (isHovered(soundRect) ? 0.26 : 0.18)
+                : (isHovered(soundRect) ? 0.14 : 0.06)
+            NSColor(calibratedWhite: 1, alpha: soundAlpha).setFill()
             soundPill.fill()
             drawText(options.capturesSystemAudio ? L10n.t("✓ 声音", "✓ Sound") : L10n.t("声音", "Sound"),
                      in: soundRect,
@@ -266,7 +307,10 @@ final class RecordingControlPanel {
 
             // [✓ 麦克风 / 麦克风]（麦克风旁白开关：关掉时暗一点，不带勾）
             let microphonePill = NSBezierPath(roundedRect: microphoneRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: options.capturesMicrophone ? 0.18 : 0.06).setFill()
+            let micAlpha: CGFloat = options.capturesMicrophone
+                ? (isHovered(microphoneRect) ? 0.26 : 0.18)
+                : (isHovered(microphoneRect) ? 0.14 : 0.06)
+            NSColor(calibratedWhite: 1, alpha: micAlpha).setFill()
             microphonePill.fill()
             drawText(options.capturesMicrophone ? L10n.t("✓ 麦克风", "✓ Mic") : L10n.t("麦克风", "Mic"),
                      in: microphoneRect,
@@ -275,7 +319,10 @@ final class RecordingControlPanel {
 
             // [✓ 光标]（关掉时暗一点，不带勾）
             let cursorPill = NSBezierPath(roundedRect: cursorRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: options.showsCursor ? 0.18 : 0.06).setFill()
+            let cursorAlpha: CGFloat = options.showsCursor
+                ? (isHovered(cursorRect) ? 0.26 : 0.18)
+                : (isHovered(cursorRect) ? 0.14 : 0.06)
+            NSColor(calibratedWhite: 1, alpha: cursorAlpha).setFill()
             cursorPill.fill()
             drawText(options.showsCursor ? L10n.t("✓ 光标", "✓ Cursor") : L10n.t("光标", "Cursor"), in: cursorRect,
                      color: options.showsCursor ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
@@ -283,7 +330,7 @@ final class RecordingControlPanel {
 
             // [✕]
             let cancel = NSBezierPath(roundedRect: cancelRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: 0.14).setFill()
+            NSColor(calibratedWhite: 1, alpha: isHovered(cancelRect) ? 0.26 : 0.14).setFill()
             cancel.fill()
             drawText("✕", in: cancelRect, color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 12, weight: .medium)
         }
@@ -299,7 +346,7 @@ final class RecordingControlPanel {
                      color: .white, size: 13, weight: .semibold, align: .left, monospaced: true)
             // [■ 停止]
             let stop = NSBezierPath(roundedRect: stopRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: 0.16).setFill()
+            NSColor(calibratedWhite: 1, alpha: isHovered(stopRect) ? 0.28 : 0.16).setFill()
             stop.fill()
             let square = NSBezierPath(rect: CGRect(x: stopRect.minX + 9, y: stopRect.midY - 4.5, width: 9, height: 9))
             NSColor.white.setFill()

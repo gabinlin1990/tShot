@@ -136,15 +136,57 @@ final class LongCapturePreviewView: NSView {
                      color: .systemOrange)
         }
 
-        // 按钮
+        // 按钮（悬停高亮）
         drawButton(rects.finishButton, title: AccessibilityLabels.previewButton(.finish),
-                   primary: true, enabled: state.canFinish)
+                   primary: true, enabled: state.canFinish, hovered: hoveredButton == .finish)
         drawButton(rects.pinButton, title: AccessibilityLabels.previewButton(.pin),
-                   primary: false, enabled: state.canFinish)
+                   primary: false, enabled: state.canFinish, hovered: hoveredButton == .pin)
         drawButton(rects.saveButton, title: AccessibilityLabels.previewButton(.save),
-                   primary: false, enabled: state.canFinish)
+                   primary: false, enabled: state.canFinish, hovered: hoveredButton == .save)
         drawButton(rects.cancelButton, title: AccessibilityLabels.previewButton(.cancel),
-                   primary: false, enabled: true)
+                   primary: false, enabled: true, hovered: hoveredButton == .cancel)
+    }
+
+    // MARK: - 悬停
+
+    private var hoveredButton: PreviewButton?
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let button = button(at: point)
+        if hoveredButton != button {
+            hoveredButton = button
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredButton != nil {
+            hoveredButton = nil
+            needsDisplay = true
+        }
+    }
+
+    private func button(at point: CGPoint) -> PreviewButton? {
+        let rects = LongCapturePreviewLayout.rects(in: bounds)
+        if state.canFinish {
+            if rects.finishButton.contains(point) { return .finish }
+            if rects.pinButton.contains(point) { return .pin }
+            if rects.saveButton.contains(point) { return .save }
+        }
+        if rects.cancelButton.contains(point) { return .cancel }
+        return nil
     }
 
     // MARK: - 点击
@@ -193,12 +235,13 @@ final class LongCapturePreviewView: NSView {
                                 withAttributes: attributes)
     }
 
-    private func drawButton(_ rect: CGRect, title: String, primary: Bool, enabled: Bool) {
+    private func drawButton(_ rect: CGRect, title: String, primary: Bool, enabled: Bool, hovered: Bool) {
         let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
         if primary {
-            NSColor.white.withAlphaComponent(enabled ? 1 : 0.25).setFill()
+            NSColor.white.withAlphaComponent(enabled ? (hovered ? 1.0 : 0.92) : 0.25).setFill()
         } else {
-            NSColor(calibratedWhite: 1, alpha: enabled ? 0.15 : 0.06).setFill()
+            let alpha: CGFloat = enabled ? (hovered ? 0.28 : 0.15) : 0.06
+            NSColor(calibratedWhite: 1, alpha: alpha).setFill()
         }
         path.fill()
 

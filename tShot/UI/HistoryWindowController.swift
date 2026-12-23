@@ -11,7 +11,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     /// 暂存变化通知（新截图入库 / 删除 / 清空）→ 窗口打开时实时刷新网格
     private var shelfObserver: NSObjectProtocol?
 
-    private let collectionView = NSCollectionView()
+    private let collectionView = HistoryCollectionView()
     private let scrollView = NSScrollView()
     private let emptyContainer = NSView()
     private let emptyIcon = NSImageView()
@@ -79,6 +79,10 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         collectionView.register(HistoryThumbnailItem.self, forItemWithIdentifier: Self.itemIdentifier)
         collectionView.dataSource = self
         collectionView.delegate = self
+        // 可把缩略图拖到 Finder / 其它 App（拖出的是暂存里的原 PNG 文件）
+        collectionView.setDraggingSourceOperationMask(.copy, forLocal: false)
+        collectionView.onMenuForEvent = { [weak self] event in self?.contextMenu(for: event) }
+        collectionView.onDoubleClick = { [weak self] indexPath in self?.doubleClicked(indexPath) }
 
         scrollView.frame = NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width,
                                   height: bounds.height - Self.bottomBarHeight)
@@ -235,8 +239,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         emptyContainer.isHidden = !isEmpty
         summaryLabel.stringValue = isEmpty
             ? ""
-            : L10n.t("共 \(entries.count) 张 · 选中后按回车复制 / Esc 关闭",
-                     "\(entries.count) stored · Enter copies / Esc closes")
+            : L10n.t("共 \(entries.count) 张 · 双击复制 · 可拖到 Finder",
+                     "\(entries.count) stored · double-click to copy · drag to Finder")
         if let content = window?.contentView {
             layoutChrome(in: content.bounds)
         }
@@ -297,6 +301,54 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         close()
     }
 
+    /// 右键菜单：在 Finder 中显示暂存文件
+    @objc private func revealSelected() {
+        guard let entry = selectedEntry else { NSSound.beep(); return }
+        let url = store.directory.appendingPathComponent(entry.fileName)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    /// 右键菜单：删除选中的暂存（`ShelfStore.remove` 会发变更通知刷新列表）
+    @objc private func deleteSelected() {
+        guard let entry = selectedEntry else { NSSound.beep(); return }
+        _ = store.remove(id: entry.id)
+    }
+
+    /// 右键点到某张缩略图：先选中它再弹菜单（菜单动作作用于选中项）
+    private func contextMenu(for event: NSEvent) -> NSMenu? {
+        let point = collectionView.convert(event.locationInWindow, from: nil)
+        guard let indexPath = collectionView.indexPathForItem(at: point),
+              entries.indices.contains(indexPath.item) else { return nil }
+        if !collectionView.selectionIndexPaths.contains(indexPath) {
+            collectionView.selectItems(at: [indexPath], scrollPosition: [])
+            selectedID = entries[indexPath.item].id
+            updateActionButtons()
+        }
+        let menu = NSMenu()
+        let items: [(String, Selector)] = [
+            (L10n.t("复制到剪贴板", "Copy to Clipboard"), #selector(copySelected)),
+            (L10n.t("贴到屏幕", "Pin to Screen"), #selector(pinSelected)),
+            (L10n.t("在 Finder 中显示", "Reveal in Finder"), #selector(revealSelected)),
+            (L10n.t("删除", "Delete"), #selector(deleteSelected))
+        ]
+        for (index, item) in items.enumerated() {
+            if index == items.count - 1 { menu.addItem(.separator()) }
+            let menuItem = NSMenuItem(title: item.0, action: item.1, keyEquivalent: "")
+            menuItem.target = self
+            menu.addItem(menuItem)
+        }
+        return menu
+    }
+
+    /// 双击缩略图：复制到剪贴板并关闭（和回车一致）
+    private func doubleClicked(_ indexPath: IndexPath) {
+        guard entries.indices.contains(indexPath.item) else { return }
+        collectionView.selectItems(at: [indexPath], scrollPosition: [])
+        selectedID = entries[indexPath.item].id
+        updateActionButtons()
+        copySelected()
+    }
+
     @objc private func closeWindow() {
         close()
     }
@@ -339,6 +391,13 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         return thumbnailItem
     }
 
+    /// 拖出缩略图：把暂存里的原 PNG 文件 URL 交给拖拽会话
+    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+        guard entries.indices.contains(indexPath.item) else { return nil }
+        let url = store.directory.appendingPathComponent(entries[indexPath.item].fileName)
+        return url as NSURL
+    }
+
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
         if let indexPath = indexPaths.first, entries.indices.contains(indexPath.item) {
             selectedID = entries[indexPath.item].id
@@ -351,6 +410,27 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
             selectedID = nil
         }
         updateActionButtons()
+    }
+}
+
+/// 历史网格：接管右键菜单（按点击位置选中）与双击（复制并关闭）
+private final class HistoryCollectionView: NSCollectionView {
+    var onMenuForEvent: ((NSEvent) -> NSMenu?)?
+    var onDoubleClick: ((IndexPath) -> Void)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        onMenuForEvent?(event) ?? super.menu(for: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            let point = convert(event.locationInWindow, from: nil)
+            if let indexPath = indexPathForItem(at: point) {
+                onDoubleClick?(indexPath)
+                return
+            }
+        }
+        super.mouseDown(with: event)
     }
 }
 
