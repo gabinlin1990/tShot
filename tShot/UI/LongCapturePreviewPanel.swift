@@ -132,10 +132,23 @@ final class LongCapturePreviewView: NSView {
         viewportPath.lineWidth = 1
         viewportPath.stroke()
 
-        // 状态 + 警告
-        drawText(state.statusText, in: rects.status,
-                 font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-                 color: NSColor(calibratedWhite: 1, alpha: 0.85))
+        // 状态 + 警告（自动滚动中：前面加一颗绿点，一眼看出滚动器在运行）
+        if state.isAutoScrolling {
+            let dot = NSBezierPath(ovalIn: CGRect(x: rects.status.minX + 2, y: rects.status.midY - 3,
+                                                  width: 6, height: 6))
+            NSColor(srgbRed: 0.35, green: 0.86, blue: 0.45, alpha: 1).setFill()
+            dot.fill()
+            var textRect = rects.status
+            textRect.origin.x += 12
+            textRect.size.width = max(0, textRect.width - 12)
+            drawText(state.statusText, in: textRect,
+                     font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+                     color: NSColor(calibratedWhite: 1, alpha: 0.92))
+        } else {
+            drawText(state.statusText, in: rects.status,
+                     font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+                     color: NSColor(calibratedWhite: 1, alpha: 0.85))
+        }
         if let warning = state.warningText {
             drawText(warning, in: rects.warning,
                      font: .systemFont(ofSize: 11, weight: .medium),

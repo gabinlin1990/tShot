@@ -10,16 +10,17 @@ class SelectionView: NSView {
         case creating                   // 从空白处/选区外按下：重新拉选区
         case moving                     // 按住选区内部：整体移动
         case resizing(SelectionGeometry.Handle)   // 按住选区边/角手柄：拉伸
-        case drawingAnnotation          // 标注模式下：正在画新方框 / 新箭头
+        case drawingAnnotation          // 标注模式下：正在画新标注（方框 / 椭圆 / 箭头 / 直线 / …）
         case movingAnnotation           // 拖已选中的标注：整体平移
-        case resizingAnnotation(AnnotationHandle) // 拖标注的手柄：改坐标（方框角 / 箭头两端）
+        case resizingAnnotation(AnnotationHandle) // 拖标注的手柄：改坐标（方框/椭圆四角 / 箭头、直线两端）
         case pickerWheel                // 色盘滚轮里拖
         case pickerValue                // 色盘明度条里拖
         case widthSlider                // 拖粗细滑块
     }
 
-    // 标注工具的可选项
-    let annotationTools: [AnnotationTool] = [.rectangle, .arrow, .brush, .highlighter, .text, .step, .mosaic]
+    // 标注工具的可选项（顺序 = 工具栏从左到右）
+    let annotationTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
+                                             .brush, .highlighter, .text, .step, .mosaic]
     let annotationColors: [NSColor] = [
         NSColor(srgbRed: 1.00, green: 0.23, blue: 0.19, alpha: 1),   // 红
         NSColor(srgbRed: 1.00, green: 0.80, blue: 0.00, alpha: 1),   // 黄
@@ -373,10 +374,10 @@ class SelectionView: NSView {
         )
     }
 
-    /// 选中标注的编辑手柄：方框四角小方块 / 箭头两端的圆点（拖尖端 = 像钟针一样转指向）
+    /// 选中标注的编辑手柄：方框/椭圆/马赛克四角小方块 / 箭头两端的圆点 / 直线两端端点
     func drawAnnotationHandles(for annotation: Annotation) {
         switch annotation.shape {
-        case .rectangle(let rect), .mosaic(let rect):
+        case .rectangle(let rect), .ellipse(let rect), .mosaic(let rect):
             let side: CGFloat = 7
             NSColor.white.setFill()
             NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
@@ -397,6 +398,18 @@ class SelectionView: NSView {
         case .arrow(let tail, let tip):
             for (index, point) in [tail, tip].enumerated() {
                 let radius: CGFloat = index == 1 ? 6 : 5   // 尖端圆点略大，提示可拖动调指向
+                let circle = NSBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius,
+                                                         width: radius * 2, height: radius * 2))
+                NSColor.white.setFill()
+                circle.fill()
+                NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
+                circle.lineWidth = 1.5
+                circle.stroke()
+            }
+
+        case .line(let start, let end):
+            for point in [start, end] {
+                let radius: CGFloat = 5
                 let circle = NSBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius,
                                                          width: radius * 2, height: radius * 2))
                 NSColor.white.setFill()

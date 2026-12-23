@@ -442,6 +442,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let preferences = OutputPreferencesStore.load()
         let path = OutputPreferencesStore.displayPath(preferences)
         autoSavePathLabel?.stringValue = L10n.t("保存到：\(path)", "Saves to: \(path)")
+        (autoSavePathLabel as? PathTextField)?.fullPath = path
         autoSaveResetButton?.isEnabled = !OutputPreferencesStore.isUsingDefaultDirectory(preferences)
     }
 
@@ -517,6 +518,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let preferences = RecordingOutputPreferencesStore.load()
         let path = RecordingOutputPreferencesStore.displayPath(preferences)
         recordingPathLabel?.stringValue = L10n.t("保存到：\(path)", "Saves to: \(path)")
+        (recordingPathLabel as? PathTextField)?.fullPath = path
         recordingResetButton?.isEnabled = !RecordingOutputPreferencesStore.isUsingDefaultDirectory(preferences)
     }
 
@@ -807,5 +809,32 @@ private final class SettingsSidebarRowView: NSTableRowView {
         NSColor.controlAccentColor.withAlphaComponent(0.32).setStroke()
         path.lineWidth = 1
         path.stroke()
+    }
+}
+
+
+/// 设置页的保存目录标签：长路径会被截断，悬停显示完整路径，右键可复制路径
+final class PathTextField: NSTextField {
+    var fullPath: String = "" {
+        didSet {
+            toolTip = fullPath.isEmpty ? nil : fullPath
+            setAccessibilityLabel(fullPath)
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard !fullPath.isEmpty else { return super.menu(for: event) }
+        let menu = NSMenu()
+        let item = NSMenuItem(title: L10n.t("复制路径", "Copy Path"),
+                              action: #selector(copyPathToPasteboard), keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc private func copyPathToPasteboard() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(fullPath, forType: .string)
     }
 }
