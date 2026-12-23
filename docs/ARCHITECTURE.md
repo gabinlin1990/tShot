@@ -16,7 +16,7 @@ tShot/
 │   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
 │   ├── 跨屏合成：CrossScreenCompose
 │   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
-│   ├── 截图/输出：CaptureGeometry、ScreenCapturer、ScreenSnapshot（低内存冻结快照：降采样预览 + 512 分块 PNG + 按需解码方块）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
+│   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（低内存冻结快照：降采样预览 + 512 分块 PNG + 按需解码方块）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
 │   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 中英标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
 ├── UI/                 # AppKit 视图与窗口控制器
@@ -25,13 +25,16 @@ tShot/
 │   ├── SettingsWindowController、SettingsSectionView、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
+│   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗）
 │   └── ThumbnailNotificationController
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
 │   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知；`start(ocr:)` 全局 OCR 选区自动识别）
+│   ├── OCRSelectionService.swift（选区裁剪 → OCR 识别 → 结果浮窗 / 错误文案）
 │   ├── RecordingFlowController.swift（+Preview / +Alerts）
 │   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接）
 ├── Capabilities/       # 能力层（可替换、不依赖界面）
-│   ├── OCR/            # Vision 识别 + 裁剪 + 选项存储 + 进度 HUD + 结果浮窗
+│   ├── OCR/            # Vision 识别 + 裁剪 + 选项存储
+│   ├── Capture/        # ScreenCapturer（冻结整屏抓取 + 按屏裁剪 + 自家窗口排除白名单）
 │   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
 │   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏
 ├── Assets.xcassets / Base.lproj
@@ -47,7 +50,9 @@ docs/                   # 文档（本目录）
 
 ## 能力层一览
 
-- **OCR**（`Capabilities/OCR/`）：`OCRModels`（含 `OCRDependency` 依赖库 / 最低版本）/ `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService`（调用前依赖校验）/ `OCRCrop` / `OCROptionsStore` / `OCRProgressHUD` / `OCRResultPanelController` / `OCRSelectionService`
+- **OCR**（`Capabilities/OCR/`）：`OCRModels`（含 `OCRDependency` 依赖库 / 最低版本）/ `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService`（调用前依赖校验）/ `OCRCrop` / `OCROptionsStore`
+- **Capture**（`Capabilities/Capture/`）：`ScreenCapturer`（逐屏冻结截图 / 按像素矩形裁剪 / 自家窗口排除白名单）
+- **OCR 界面与编排**（不在能力层）：`OCRProgressHUD`、`OCRResultPanelController`（`UI/`）、`OCRSelectionService`（`Flows/`）
 - **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `GIFVideoWriter`（ImageIO 增量 GIF，按采样率抽帧）/ `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture` / `MicrophonePolicy` / `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`
 - **LongCapture**（`Capabilities/LongCapture/`）：`LongCaptureModels` / `PixelBuffer` / `ScrollStitch` / `LongImageStitcher` / `LongCaptureSession` / `FixedBand` / `CapturePacing`
 

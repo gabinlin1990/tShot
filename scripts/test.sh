@@ -34,7 +34,7 @@ swiftc -O \
   tShot/Domain/PinOpacity.swift \
   tShot/Domain/PinSummary.swift \
   tShot/Domain/NSScreen+Display.swift \
-  tShot/Domain/ScreenCapturer.swift \
+  tShot/Capabilities/Capture/ScreenCapturer.swift \
   tShot/Domain/Annotation.swift \
   tShot/Domain/AnnotationDocument.swift \
   tShot/Domain/ToolStyleStore.swift \

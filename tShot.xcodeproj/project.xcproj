@@ -14,6 +14,7 @@
   "files": [
     { "kind": "folder", "path": "tShot", "target-membership": [ "tShot" ] },
     { "kind": "folder", "path": "tShot/Domain", "target-membership": [ "tShotTests" ] },
+    { "path": "tShot/Capabilities/Capture/ScreenCapturer.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/OCR/OCRModels.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/OCR/OCRGeometry.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/OCR/OCRRecognizing.swift", "target-membership": [ "tShotTests/compile-sources" ] },
