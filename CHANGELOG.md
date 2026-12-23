@@ -2,7 +2,14 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.30] - 2026-12-24
+
+### 新增：窗口/全屏直达截图、美化导出、录屏后期裁剪、长截图自动滚动
+- **全屏截图 / 窗口截图直达**：状态栏菜单「全屏截图」「窗口截图」+ 全局热键（默认 ⌥⌘F / ⌥⌘W，可在 设置 → 快捷键 改）；不进选区遮罩，直接捕获鼠标所在屏整屏 / 鼠标下最前面的可见窗口（SCK 独立窗口抓取），之后走现有确认动作链路（复制 / 保存 / 贴图 / 暂存 / 通知 / 上次选区记录一致）；窗口选目标纯逻辑 `WindowCapturePicker`，遮挡剔除复用 `SelectionSnap.visibleWindows`（`WindowCandidateProvider` 新增 `topmostWindow(at:)`）
+- **美化导出**（默认关闭）：设置 → 截图 → 美化导出：开启后复制 / 保存输出的截图加留白（长边 5%，24–160px）、圆角、柔和投影、渐变 / 纯色背景（渐变蓝紫 / 渐变暖橙 / 纯深色）；纯函数 `ScreenshotBeautifier` + 版本化 `BeautifyOptionsStore`；关闭时输出与原图完全一致；贴图与长截图不做美化
+- **录屏后期裁剪**：录后预览窗（自行选择保存路径模式）加双把手裁剪条（保留中段，最短 0.5 秒，实时显示区间 / 保留时长、「恢复全程」）；预览在区间内循环；保存时按区间导出（MP4 AVFoundation 重编码保留音轨 / GIF 按原帧延迟重写）后再进保存面板；未裁剪时行为与原来完全一致
+- **长截图自动滚动**：长截图预览面板新增「▼ 自动滚动 / ■ 停止滚动」开关 —— 定时向选区中心发送向下滚轮 CGEvent（每 0.07s 8 行、一轮后停 0.5s 让配准追上；拼不上时自适应减速暂停，连续失败 / 到长度上限 / 对齐歧义自动停止）；**抓帧与拼接仍完全走原有抓帧循环 + `LongCaptureSession` / `ScrollStitch`，不另起一套**；点开关 / 完成 / 保存 / 取消 / 贴图立即停发；需要「辅助功能」权限，未授权只提示并引导系统设置、不发送事件（纯逻辑 `AutoScrollPlan`）
+- 测试：`WindowCapturePickerTests` 23、`BeautifyTests` 80、`RecordingTrimTests` 47、`RecordingTrimExportTests` 41（真实 mp4/gif 导出校验含音轨）、`AutoScrollPlanTests` 178；快捷键槽位 7 个（HotKeyConfig / HotKeyConflict / 首次引导 / 诊断 / 设置页同步）
 
 ### UI 打磨
 - **更新说明面板**：正文改圆角卡片底（去旧式 bezel 边框）、滚动条改 overlay、内边距加大；按钮区上方加分隔线
