@@ -300,6 +300,30 @@ extension SettingsWindowController {
                 qualityHint.frame = NSRect(x: 0, y: 8, width: width, height: 32)
                 section.addSubview(qualityHint)
             },
+            SettingsSectionSpec(title: L10n.t("延时截图", "Capture Delay"), height: 96) { section, width in
+                let delayLabel = self.makeLabel(L10n.t("按下后等待", "Wait before capture"))
+                delayLabel.frame = NSRect(x: 0, y: 50, width: 110, height: 18)
+                section.addSubview(delayLabel)
+
+                self.captureDelayPopup.frame = NSRect(x: 118, y: 46, width: 150, height: 26)
+                self.captureDelayPopup.removeAllItems()
+                for option in CaptureDelay.allCases {
+                    self.captureDelayPopup.addItem(withTitle: option.menuTitle)
+                }
+                if let index = CaptureDelay.allCases.firstIndex(of: CaptureDelay.load()) {
+                    self.captureDelayPopup.selectItem(at: index)
+                }
+                self.captureDelayPopup.target = self
+                self.captureDelayPopup.action = #selector(self.captureDelayChanged)
+                section.addSubview(self.captureDelayPopup)
+
+                let delayHint = self.makeHint(L10n.t(
+                    "用于截 hover 菜单、下拉框等；倒计时浮窗期间再按一次截图热键可取消。",
+                    "Useful for hover menus and popovers; press the capture hotkey again during the countdown to cancel."
+                ))
+                delayHint.frame = NSRect(x: 0, y: 8, width: width, height: 34)
+                section.addSubview(delayHint)
+            },
             SettingsSectionSpec(title: L10n.t("截图暂存", "Screenshot Shelf"), height: 106) { section, width in
                 let shelfLabel = self.makeLabel(L10n.t("最多保存", "Keep at most"))
                 shelfLabel.frame = NSRect(x: 0, y: 50, width: 110, height: 18)

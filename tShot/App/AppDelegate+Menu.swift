@@ -11,6 +11,9 @@ extension AppDelegate {
 
     func localizeMenu() {
         captureItem.title = L10n.t("截图", "Capture")
+        delayItem?.title = L10n.t("延时截图", "Capture Delay")
+        rebuildDelayMenu()
+        repeatLastItem?.title = L10n.t("重复上次选区", "Repeat Last Selection")
         recordingItem.title = L10n.t("录制屏幕…", "Record Screen…")
         pauseRecordingItem.title = recordingFlow.isRecordingPaused
             ? L10n.t("继续录制", "Resume Recording")
@@ -97,7 +100,23 @@ extension AppDelegate {
         } else if menu === pinsMenu {
             rebuildPinMenu()
         } else if menu === statusMenu {
+            rebuildDelayMenu()
+            repeatLastItem?.isEnabled = LastCaptureSelectionStore.load() != nil
             rebuildPinMenu()
+        }
+    }
+
+    /// 重建「延时截图」子菜单（当前选项打勾）
+    func rebuildDelayMenu() {
+        delayMenu.removeAllItems()
+        let current = CaptureDelay.load()
+        for option in CaptureDelay.allCases {
+            let item = NSMenuItem(title: option.menuTitle,
+                                  action: #selector(menuSetCaptureDelay(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = (option == current) ? .on : .off
+            delayMenu.addItem(item)
         }
     }
 

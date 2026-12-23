@@ -15,11 +15,32 @@ struct OCRTextLine: Equatable, Sendable {
     var boundingBox: CGRect
 }
 
+/// 二维码 / 条形码识别结果
+struct OCRBarcode: Equatable, Sendable {
+    /// 条码里的文本内容（网址 / Wi-Fi 配置 / 编号等）
+    var payload: String
+    /// 码制（如 QR、EAN13；Vision 的 symbology rawValue）
+    var symbology: String
+    /// 归一化坐标（0...1），左下原点
+    var boundingBox: CGRect
+
+    /// payload 是可打开的 http/https 链接时返回 URL
+    var url: URL? {
+        guard let url = URL(string: payload),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host?.isEmpty == false else { return nil }
+        return url
+    }
+}
+
 /// 一次 OCR 的完整结果
 struct OCRResult: Equatable, Sendable {
     var lines: [OCRTextLine]
     /// 产出这个结果的引擎名（便于调试 / 以后多引擎切换时区分）
     var engine: String
+    /// 顺带识别出的二维码 / 条形码（没有就是空数组）
+    var barcodes: [OCRBarcode] = []
 
     /// 按阅读顺序（上→下，同一行内左→右）排好的行
     var linesInReadingOrder: [OCRTextLine] {
@@ -29,6 +50,19 @@ struct OCRResult: Equatable, Sendable {
     /// 拼成纯文本：按阅读顺序，行间换行；没识别到文字时为空串
     var text: String {
         linesInReadingOrder.map(\.text).joined(separator: "\n")
+    }
+
+    /// 展示用文本：有二维码/条码时把条码内容放前面，文字接在后面（没有条码就是纯文字）
+    var displayText: String {
+        let barcodeText = barcodes.map(\.payload).joined(separator: "\n")
+        if barcodeText.isEmpty { return text }
+        if text.isEmpty { return barcodeText }
+        return barcodeText + "\n\n" + text
+    }
+
+    /// 第一个可打开的链接（来自二维码/条码）
+    var openableURL: URL? {
+        barcodes.compactMap(\.url).first
     }
 }
 

@@ -22,6 +22,10 @@ private func oExpectClose(_ actual: CGFloat, _ expected: CGFloat, _ message: Str
     oExpect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
 }
 
+private func cfgCheckOCRBarcodeURL(_ code: OCRBarcode) {
+    oExpect(code.url?.absoluteString == code.payload, "http(s) 条码内容 → 可打开链接")
+}
+
 private func oLine(_ text: String, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat,
                    confidence: Float = 0.9) -> OCRTextLine {
     OCRTextLine(text: text, confidence: confidence,
@@ -370,6 +374,37 @@ func runOCRTests() -> Int {
         oExpect(true, "乱码输出判失败")
     } else {
         oExpect(false, "乱码输出应判失败")
+    }
+
+    // ============================================================
+    // MARK: - 二维码 / 条形码识别（OCRHelper 顺带检测 + 结果模型）
+    // ============================================================
+
+    let qr = OCRBarcode(payload: "https://github.com/gabinlin1990/tShot", symbology: "VNBarcodeSymbologyQR",
+                        boundingBox: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.3))
+    cfgCheckOCRBarcodeURL(qr)
+    let wifiCode = OCRBarcode(payload: "WIFI:T:WPA;S:test;;", symbology: "VNBarcodeSymbologyQR",
+                              boundingBox: .zero)
+    oExpect(wifiCode.url == nil, "非 http(s) 条码内容 → 没有可打开链接")
+    let barcodeResult = OCRResult(lines: [oLine("扫码下载", x: 0, y: 0, w: 1, h: 0.1)],
+                                  engine: "vision", barcodes: [qr])
+    oExpect(barcodeResult.displayText.hasPrefix(qr.payload), "展示文本：条码内容放最前")
+    oExpect(barcodeResult.displayText.contains("扫码下载"), "展示文本：文字接在后面")
+    oExpectEqual(barcodeResult.openableURL?.absoluteString, qr.payload, "可打开链接取自二维码")
+    let barcodeOnly = OCRResult(lines: [], engine: "vision", barcodes: [qr])
+    oExpectEqual(barcodeOnly.displayText, qr.payload, "只有二维码没有文字 → 展示条码内容")
+    oExpect(OCRResult(lines: [], engine: "vision").displayText.isEmpty, "都没有 → 空串")
+    oExpect(OCRHelper.makeRequest(inputPath: "/tmp/a.png", options: helperOptions).detectBarcodes,
+             "helper 请求默认顺带检测条码")
+    let barcodeData = OCRHelper.encodeResponse(lines: helperLines, barcodes: [qr, wifiCode])
+    switch OCRHelper.decodePayload(barcodeData) {
+    case .success(let decoded):
+        oExpectEqual(decoded.lines.count, 2, "带条码响应仍能解码文字")
+        oExpectEqual(decoded.barcodes.count, 2, "带条码响应解码条码数量")
+        oExpectEqual(decoded.barcodes.first?.payload, qr.payload, "解码条码内容")
+        oExpectEqual(decoded.barcodes.first?.url?.absoluteString, qr.payload, "解码条码可转链接")
+    case .failure(let error):
+        oExpect(false, "带条码响应应能解码：\(error)")
     }
 
     // ============================================================

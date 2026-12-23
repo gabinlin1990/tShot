@@ -42,9 +42,9 @@ struct VisionOCRRecognizer: OCRRecognizing {
         try JSONEncoder().encode(request).write(to: requestURL)
 
         let data = try await Self.runHelper(requestPath: requestURL.path)
-        switch OCRHelper.decodeResponse(data) {
-        case .success(let lines):
-            return OCRResult(lines: lines, engine: name)
+        switch OCRHelper.decodePayload(data) {
+        case .success(let decoded):
+            return OCRResult(lines: decoded.lines, engine: name, barcodes: decoded.barcodes)
         case .failure(let error):
             throw error
         }

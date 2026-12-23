@@ -75,10 +75,13 @@ final class OCRSelectionService {
             do {
                 let result = try await OCRService.live.recognizeText(in: cropped, options: options)
                 OCRProgressHUD.shared.hide()
-                if result.text.isEmpty {
+                let shown = result.displayText
+                if shown.isEmpty {
                     onError(Self.noTextMessage)
                 } else {
-                    self.present(text: result.text, level: options.level, screen: screen)
+                    self.present(text: shown, level: options.level, screen: screen,
+                                 linkURL: result.openableURL,
+                                 isBarcode: !result.barcodes.isEmpty)
                     onSuccess?()
                 }
             } catch {
@@ -102,10 +105,13 @@ final class OCRSelectionService {
             switch first {
             case .completed(let result):
                 OCRProgressHUD.shared.hide()
-                if result.text.isEmpty {
+                let shown = result.displayText
+                if shown.isEmpty {
                     onError(Self.noTextMessage)
                 } else {
-                    self.present(text: result.text, level: .accurate, screen: screen)
+                    self.present(text: shown, level: .accurate, screen: screen,
+                                 linkURL: result.openableURL,
+                                 isBarcode: !result.barcodes.isEmpty)
                     onSuccess?()
                 }
             case .failed(let message):
@@ -121,7 +127,9 @@ final class OCRSelectionService {
                     self.pendingAccurateTask = accurateTask
                     self.fallbackCropped = cropped
                     self.fallbackOptions = options
-                    self.present(text: fastResult.text, level: .fast, screen: screen, canRefine: true)
+                    self.present(text: fastResult.displayText, level: .fast, screen: screen,
+                                 canRefine: true, linkURL: fastResult.openableURL,
+                                 isBarcode: !fastResult.barcodes.isEmpty)
                     onSuccess?()
                 } catch {
                     OCRProgressHUD.shared.hide()
@@ -154,11 +162,13 @@ final class OCRSelectionService {
                 let result = try await task.value
                 guard self.panelController === controller else { return }
                 self.pendingAccurateTask = nil
-                if result.text.isEmpty {
+                if result.displayText.isEmpty {
                     controller.failRefining(message: L10n.t("精确识别没有识别到文字，仍显示快速结果",
                                                             "Accurate OCR found no text; keeping the fast result"))
                 } else {
-                    controller.applyAccurateResult(result.text)
+                    controller.applyAccurateResult(result.displayText,
+                                                   linkURL: result.openableURL,
+                                                   isBarcode: !result.barcodes.isEmpty)
                     self.fallbackCropped = nil
                     self.fallbackOptions = nil
                 }
@@ -224,13 +234,16 @@ final class OCRSelectionService {
 
     // MARK: - 浮窗
 
-    private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?, canRefine: Bool = false) {
+    private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?,
+                         canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false) {
         // 记住遮罩窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 O 才能继续用）
         let maskWindow = NSApp.keyWindow
         let controller = OCRResultPanelController(text: text,
                                                   screen: screen ?? maskWindow?.screen ?? NSScreen.main,
                                                   level: level,
-                                                  canRefine: canRefine)
+                                                  canRefine: canRefine,
+                                                  linkURL: linkURL,
+                                                  isBarcode: isBarcode)
         controller.onRefine = { [weak self, weak controller] in
             guard let self, let controller else { return }
             self.refine(controller: controller)

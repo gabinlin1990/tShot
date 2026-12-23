@@ -28,6 +28,17 @@ enum OCRHelper {
         var automaticallyDetectsLanguage: Bool
         var languages: [String]
         var minimumTextHeight: Float
+        /// 是否顺带跑一次 Vision 条码检测（默认开）
+        var detectBarcodes: Bool = true
+    }
+
+    struct BarcodePayload: Codable, Equatable {
+        var payload: String
+        var symbology: String
+        var x: Double
+        var y: Double
+        var w: Double
+        var h: Double
     }
 
     struct LinePayload: Codable, Equatable {
@@ -42,7 +53,14 @@ enum OCRHelper {
     struct Response: Codable, Equatable {
         var ok: Bool
         var lines: [LinePayload]?
+        var barcodes: [BarcodePayload]?
         var error: String?
+    }
+
+    /// 解析后的完整识别结果（文字 + 条码）
+    struct Decoded: Equatable {
+        var lines: [OCRTextLine]
+        var barcodes: [OCRBarcode]
     }
 
     /// 是否应作为 OCR helper 子进程启动（`main.swift` 在创建 NSApplication 之前调用）
@@ -52,13 +70,14 @@ enum OCRHelper {
 
     // MARK: - 选项 ↔ 请求
 
-    static func makeRequest(inputPath: String, options: OCROptions) -> Request {
+    static func makeRequest(inputPath: String, options: OCROptions, detectBarcodes: Bool = true) -> Request {
         Request(inputPath: inputPath,
                 level: options.level == .accurate ? "accurate" : "fast",
                 usesLanguageCorrection: options.usesLanguageCorrection,
                 automaticallyDetectsLanguage: options.automaticallyDetectsLanguage,
                 languages: options.languages,
-                minimumTextHeight: options.minimumTextHeight)
+                minimumTextHeight: options.minimumTextHeight,
+                detectBarcodes: detectBarcodes)
     }
 
     static func options(from request: Request) -> OCROptions {
@@ -71,7 +90,7 @@ enum OCRHelper {
 
     // MARK: - 响应编解码
 
-    static func encodeResponse(lines: [OCRTextLine]) -> Data {
+    static func encodeResponse(lines: [OCRTextLine], barcodes: [OCRBarcode] = []) -> Data {
         let payloads = lines.map { line in
             LinePayload(text: line.text,
                         confidence: line.confidence,
@@ -80,16 +99,22 @@ enum OCRHelper {
                         w: Double(line.boundingBox.size.width),
                         h: Double(line.boundingBox.size.height))
         }
-        let response = Response(ok: true, lines: payloads, error: nil)
+        let barcodePayloads = barcodes.map { code in
+            BarcodePayload(payload: code.payload, symbology: code.symbology,
+                           x: Double(code.boundingBox.origin.x), y: Double(code.boundingBox.origin.y),
+                           w: Double(code.boundingBox.size.width), h: Double(code.boundingBox.size.height))
+        }
+        let response = Response(ok: true, lines: payloads,
+                                barcodes: barcodePayloads.isEmpty ? nil : barcodePayloads, error: nil)
         return (try? JSONEncoder().encode(response)) ?? Data()
     }
 
     static func encodeFailure(_ message: String) -> Data {
-        (try? JSONEncoder().encode(Response(ok: false, lines: nil, error: message))) ?? Data()
+        (try? JSONEncoder().encode(Response(ok: false, lines: nil, barcodes: nil, error: message))) ?? Data()
     }
 
-    /// 解析 helper 输出。`ok == false` / 解析失败 → OCRError.recognitionFailed
-    static func decodeResponse(_ data: Data) -> Result<[OCRTextLine], OCRError> {
+    /// 解析 helper 输出（文字 + 条码）。`ok == false` / 解析失败 → OCRError.recognitionFailed
+    static func decodePayload(_ data: Data) -> Result<Decoded, OCRError> {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
             return .failure(.recognitionFailed(L10n.t("文字识别子进程输出无法解析。",
                                                       "Could not parse the OCR helper output.")))
@@ -103,7 +128,17 @@ enum OCRHelper {
                         boundingBox: CGRect(x: payload.x, y: payload.y,
                                             width: payload.w, height: payload.h))
         }
-        return .success(lines)
+        let barcodes = (response.barcodes ?? []).map { payload in
+            OCRBarcode(payload: payload.payload, symbology: payload.symbology,
+                       boundingBox: CGRect(x: payload.x, y: payload.y,
+                                           width: payload.w, height: payload.h))
+        }
+        return .success(Decoded(lines: lines, barcodes: barcodes))
+    }
+
+    /// 兼容旧调用：只要文字行
+    static func decodeResponse(_ data: Data) -> Result<[OCRTextLine], OCRError> {
+        decodePayload(data).map(\.lines)
     }
 
     // MARK: - 子进程入口
@@ -118,8 +153,10 @@ enum OCRHelper {
         do {
             let requestData = try Data(contentsOf: URL(fileURLWithPath: requestPath))
             let request = try JSONDecoder().decode(Request.self, from: requestData)
-            let lines = try recognizeDirectly(inputPath: request.inputPath, options: options(from: request))
-            let data = encodeResponse(lines: lines)
+            let recognized = try recognizeAllDirectly(inputPath: request.inputPath,
+                                                      options: options(from: request),
+                                                      detectBarcodes: request.detectBarcodes)
+            let data = encodeResponse(lines: recognized.lines, barcodes: recognized.barcodes)
             FileHandle.standardOutput.write(data)
             exit(0)
         } catch {
@@ -130,8 +167,14 @@ enum OCRHelper {
         }
     }
 
-    /// 直接在本进程里跑 Vision（**只有 helper 子进程会调**；主进程调会把 OCR 模型常驻在 App 里）
+    /// 直接在本进程里跑 Vision（**只有 helper 子进程会调**；主进程调会把模型常驻在 App 里）
     static func recognizeDirectly(inputPath: String, options: OCROptions) throws -> [OCRTextLine] {
+        try recognizeAllDirectly(inputPath: inputPath, options: options, detectBarcodes: true).lines
+    }
+
+    /// 一次调用识别文字 + 二维码/条码（条码检测失败不影响文字结果）
+    static func recognizeAllDirectly(inputPath: String, options: OCROptions,
+                                     detectBarcodes: Bool) throws -> Decoded {
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: inputPath) as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw OCRError.invalidImage
@@ -148,7 +191,7 @@ enum OCRHelper {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         try handler.perform([request])
 
-        return (request.results ?? []).compactMap { observation in
+        let lines: [OCRTextLine] = (request.results ?? []).compactMap { observation in
             guard let candidate = observation.topCandidates(1).first else { return nil }
             let box = observation.boundingBox
             return OCRTextLine(
@@ -157,5 +200,25 @@ enum OCRHelper {
                 boundingBox: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height)
             )
         }
+
+        var barcodes: [OCRBarcode] = []
+        if detectBarcodes {
+            let barcodeRequest = VNDetectBarcodesRequest()
+            let barcodeHandler = VNImageRequestHandler(cgImage: image, options: [:])
+            if (try? barcodeHandler.perform([barcodeRequest])) != nil {
+                var seen = Set<String>()
+                for observation in barcodeRequest.results ?? [] {
+                    guard let payload = observation.payloadStringValue, !payload.isEmpty,
+                          seen.insert(payload).inserted else { continue }
+                    let box = observation.boundingBox
+                    barcodes.append(OCRBarcode(
+                        payload: payload,
+                        symbology: observation.symbology.rawValue,
+                        boundingBox: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height)
+                    ))
+                }
+            }
+        }
+        return Decoded(lines: lines, barcodes: barcodes)
     }
 }

@@ -283,9 +283,6 @@ final class UpdateController {
             }
             // 装完把解压临时目录（tShot-update-<uuid>）删掉，别留在容器 tmp 里占地方
             try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
-            // 记下「这次是更新完的启动」：ad-hoc 签名每次构建 cdhash 都变，新版本会被系统当成新 App，
-            // 屏幕录制授权要重新勾一次 —— 新版本启动后会弹一次说明
-            PostUpdateScreenPermissionNotice.markPending()
             relaunch(at: result.appURL, quarantineRemaining: quarantineLeft)
         } catch {
             updateLogger.error("自动安装更新失败: \(error.localizedDescription, privacy: .public)")
@@ -408,11 +405,11 @@ final class UpdateController {
         let alert = NSAlert()
         alert.messageText = L10n.t("新版本已安装", "Update Installed")
         alert.informativeText = L10n.t("""
-            macOS 拦下了新版本的第一次启动（未签名 App 首次打开需要确认）。
+            macOS 拦下了新版本的第一次启动（首次打开需要确认一次）。
 
             请到「应用程序」里打开 tShot 完成更新；如果弹「仍要打开」，点它确认一次即可。
             """, """
-            macOS blocked the first launch of the new version (unsigned apps need one confirmation).
+            macOS blocked the first launch of the new version (it needs a one-time confirmation).
 
             Please open tShot from the Applications folder to finish updating; if macOS offers "Open Anyway", confirm it once.
             """)

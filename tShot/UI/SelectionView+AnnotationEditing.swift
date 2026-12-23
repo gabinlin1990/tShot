@@ -114,4 +114,55 @@ extension SelectionView {
             break
         }
     }
+    // MARK: - 删除 / 复制选中标注
+
+    /// 删除当前选中的标注（Delete / Backspace）；可撤销
+    func deleteSelectedAnnotation() {
+        guard let index = selectedAnnotationIndex else { return }
+        performEdit {
+            annotations.remove(at: index)
+            session.setSelectedAnnotation(nil)
+        }
+    }
+
+    /// 复制当前选中的标注（⌘D）：偏移 12pt 放到右下方，选中新复制出来的那个
+    func duplicateSelectedAnnotation() {
+        guard let index = selectedAnnotationIndex, annotations.indices.contains(index) else { return }
+        let source = annotations[index]
+        let copy = Annotation(shape: offsetShape(source.shape), color: source.color, lineWidth: source.lineWidth)
+        performEdit {
+            annotations.append(copy)
+            session.selectAnnotation(id: copy.id)
+        }
+    }
+
+    /// 复制时把形状往右下方挪 12pt（夹在选区内）
+    private func offsetShape(_ shape: Annotation.Shape) -> Annotation.Shape {
+        let dx: CGFloat = 12, dy: CGFloat = -12
+        switch shape {
+        case .rectangle(let rect):
+            return .rectangle(SelectionGeometry.moved(rect: rect,
+                                                      to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                      grabOffset: .zero, bounds: selection))
+        case .mosaic(let rect):
+            return .mosaic(rect: SelectionGeometry.moved(rect: rect,
+                                                   to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                   grabOffset: .zero, bounds: selection))
+        case .text(let rect, let text, let family):
+            return .text(rect: SelectionGeometry.moved(rect: rect,
+                                                       to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                       grabOffset: .zero, bounds: selection),
+                         text: text, fontFamily: family)
+        case .arrow(let from, let to):
+            let moved = AnnotationGeometry.movedArrow(tail: from, tip: to,
+                                                      delta: CGSize(width: dx, height: dy),
+                                                      within: selection)
+            return .arrow(from: moved.tail, to: moved.tip)
+        case .brush(let points):
+            return .brush(points: AnnotationGeometry.movedPoints(points,
+                                                                 delta: CGSize(width: dx, height: dy),
+                                                                 within: selection))
+        }
+    }
+
 }

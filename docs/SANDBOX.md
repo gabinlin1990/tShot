@@ -18,7 +18,7 @@
 - 截图暂存（`Application Support/tShot/shelf`）、录屏临时文件随沙盒自动落在容器内，无需改代码
 - 屏幕录制权限继续走系统 TCC（`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`），不依赖额外 entitlement
 
-## 开启沙盒后的一次性变化（自用用户）
+## 从旧版本升级的一次性变化
 
 - UserDefaults 换域（容器内）：热键 / 工具样式 / OCR 精度 / 暂存上限 / 输出偏好 / 首次引导标记回默认，**首次引导会再弹一次**
 - 截图暂存目录迁入容器：之前暂存的图看不见（旧文件留在原处可手动删）

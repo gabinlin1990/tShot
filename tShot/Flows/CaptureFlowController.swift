@@ -32,6 +32,10 @@ final class CaptureFlowController {
 
     private var maskTargets: [MaskTarget] = []
     private var isPreparing = false
+    /// 延时截图进行中（倒计时窗 + 取消用）
+    private var countdownTask: Task<Void, Never>?
+    private var countdownHUD: CaptureCountdownHUD?
+    private var isCountingDown = false
     private var isSaving = false
     /// 下一次铺好的遮罩是否走「全局 OCR 选区模式」（框选松手自动识别）
     private var autoOCRNextCapture = false
@@ -68,8 +72,33 @@ final class CaptureFlowController {
         ScreenPermission.noteGranted()
 
         isPreparing = true
-        Task { @MainActor in
-            defer { self.isPreparing = false }
+        let delaySeconds = CaptureDelay.load().seconds
+        countdownTask = Task { @MainActor in
+            defer {
+                self.isPreparing = false
+                self.isCountingDown = false
+                self.countdownHUD?.close()
+                self.countdownHUD = nil
+                self.countdownTask = nil
+            }
+            if delaySeconds > 0 {
+                self.isCountingDown = true
+                let hud = CaptureCountdownHUD()
+                self.countdownHUD = hud
+                for remaining in stride(from: delaySeconds, through: 1, by: -1) {
+                    hud.update(seconds: remaining)
+                    do {
+                        try await Task.sleep(nanoseconds: 1_000_000_000)
+                    } catch {
+                        return   // 再次按截图热键取消
+                    }
+                }
+                hud.close()
+                self.countdownHUD = nil
+                self.isCountingDown = false
+                // 等倒计时窗彻底下屏再抓屏，避免把提示窗截进去
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
             do {
                 // 1. 逐屏截成"冻结画面"并立刻压成低内存快照（预览图 + 分块 PNG）；
                 //    每屏处理完就释放整屏原图，避免把所有屏的原图同时留在内存里
@@ -89,6 +118,71 @@ final class CaptureFlowController {
                 self.presentMask(frozen: frozen)
             } catch {
                 self.autoOCRNextCapture = false
+                self.showError(error)
+            }
+        }
+    }
+
+    /// 延时倒计时中再次按截图热键：取消这次待执行的截图；不在倒计时返回 false
+    func cancelPendingCountdownIfNeeded() -> Bool {
+        guard isCountingDown else { return false }
+        countdownTask?.cancel()
+        return true
+    }
+
+    /// 记下这次选区（按屏幕 displayID + 全局坐标），给「重复上次选区」用
+    private func recordLastSelection(screen: NSScreen, rect: CGRect) {
+        guard let id = screen.displayID else { return }
+        LastCaptureSelectionStore.save(displayID: id, rect: rect)
+    }
+
+    /// 重复上次选区：按上次的位置/大小直接截一次（不进遮罩），走当前确认动作（复制/保存/贴图…）
+    func startRepeatLastSelection() {
+        maskTargets.removeAll { !$0.window.isVisible }
+        guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        autoOCRNextCapture = false
+        previousApp = NSWorkspace.shared.frontmostApplication
+        guard let record = LastCaptureSelectionStore.load() else {
+            NSSound.beep()
+            return
+        }
+        guard ScreenPermission.isGranted else {
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+            if ScreenPermission.shouldRequest { ScreenPermission.request() }
+            showPermissionAlert()
+            return
+        }
+        ScreenPermission.noteGranted()
+        let screens = NSScreen.screens
+        guard let screen = screens.first(where: { $0.displayID == record.displayID })
+            ?? screens.first(where: { $0.frame.intersects(record.rect) })
+            ?? NSScreen.main ?? screens.first else {
+            NSSound.beep()
+            return
+        }
+        let rect = record.rect.intersection(screen.frame)
+        guard SelectionGeometry.isValid(rect) else {
+            NSSound.beep()
+            return
+        }
+        isPreparing = true
+        Task { @MainActor in
+            defer { self.isPreparing = false }
+            do {
+                let image = try await ScreenCapturer.captureFullScreen(
+                    screen,
+                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+                )
+                let imageSize = CGSize(width: image.width, height: image.height)
+                guard let pixelRect = CaptureGeometry.pixelRect(for: rect, screenFrame: screen.frame,
+                                                                 imageSize: imageSize),
+                      let cropped = image.cropping(to: pixelRect) else {
+                    throw CaptureError.cropFailed
+                }
+                self.recordLastSelection(screen: screen, rect: rect)
+                captureLogger.info("重复上次选区: \(cropped.width)×\(cropped.height)px @ (\(Int(rect.minX)), \(Int(rect.minY)))")
+                self.performConfirmAction(image: cropped, pointSize: rect.size, screenRect: rect)
+            } catch {
                 self.showError(error)
             }
         }
@@ -264,6 +358,9 @@ final class CaptureFlowController {
                 let result = try composeFinalImage(targets: maskTargets, ownerIndex: ownerIndex,
                                                    globalRect: globalRect, viewRect: viewRect,
                                                    annotations: annotations)
+                if maskTargets.indices.contains(ownerIndex) {
+                    recordLastSelection(screen: maskTargets[ownerIndex].screen, rect: globalRect)
+                }
                 captureLogger.info("确认截图（保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                 promptSave(result.image, pointSize: result.pointSize)
             } else {
@@ -404,6 +501,7 @@ final class CaptureFlowController {
                                           imageSize: owner.snapshot.pixelSize)
         let cropped = pixelRect.flatMap { owner.snapshot.croppedImage(pixelRect: $0) }
         let screen = owner.screen
+        recordLastSelection(screen: screen, rect: screenRect)
         closeMaskWindows()
         OCRSelectionService.shared.recognize(
             croppedImage: cropped,
@@ -484,6 +582,9 @@ final class CaptureFlowController {
             throw CaptureError.cropFailed
         }
         let targets = maskTargets
+        if targets.indices.contains(ownerIndex) {
+            recordLastSelection(screen: targets[ownerIndex].screen, rect: globalRect)
+        }
         closeMaskWindows()
         return try composeFinalImage(targets: targets, ownerIndex: ownerIndex, globalRect: globalRect,
                                      viewRect: viewRect, annotations: annotations)

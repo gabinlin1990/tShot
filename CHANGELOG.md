@@ -2,6 +2,20 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [Unreleased]
+
+### 新增功能
+- **延时截图**：状态栏菜单 / 设置 → 截图可选 关闭 / 3 / 5 / 10 秒；截图前显示不抢焦点的倒计时浮窗，期间再按一次截图热键取消；`CaptureDelay` 版本化 JSON 快照（损坏 / 越界回退关闭）
+- **重复上次选区**：记录上一次确认 / 保存 / OCR 的选区（屏幕 displayID + 全局矩形，`LastCaptureSelectionStore`），菜单「重复上次选区」直接按原位再截一次（不进遮罩，走当前默认保存行为）
+- **二维码 / 条形码识别**：OCR 子进程顺带跑 `VNDetectBarcodesRequest`（本地离线），`OCRBarcode` 结果模型 + helper 响应扩展；结果浮窗把条码内容放最前、标题标「二维码 / 条码」，http(s) 链接显示「打开链接」按钮
+- **标注删除 / 复制**：选中标注后 `Delete / Backspace` 删除、`⌘D` 复制（右下偏移 12pt 并保持选中），都进撤销/重做历史
+- `ConfigRobustnessTests` 补 CaptureDelay / LastCaptureSelectionStore 断言；`OCRTests` 补条码模型与 helper 协议断言
+
+### 清理：去掉自用 / 开发向说明
+- 移除 App 内过时的「更新后重新授权屏幕录制」提示（`PostUpdateScreenPermissionNotice` + markPending + 启动检查 + 测试）——Apple Development 签名后 TCC 授权已跨更新保留
+- 更新失败手动打开提示去掉「未签名 App」措辞
+- `docs/USAGE.md` 去掉环境/ Xcode DerivedData / ad-hoc 调试版自签名说明；`docs/FEATURES.md` 删掉过时「未支持」清单、调试构建 TCC 提示与麦克风 QA 备注；`docs/SANDBOX.md`「自用用户」改「从旧版本升级」；`docs/RELEASE.md` 重写用户安装说明；`README.md` 去掉开发环境行
+
 ## [1.0.22] - 2026-12-23
 
 ### 优化：长截图每帧处理 ~48ms → ~13ms（实测 1920×1024 帧、Swift -O）

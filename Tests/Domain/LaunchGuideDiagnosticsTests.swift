@@ -221,27 +221,6 @@ func runLaunchGuideDiagnosticsTests() -> Int {
 
     permDefaults.removePersistentDomain(forName: permSuite)
 
-    // ============================================================
-    // MARK: - 5) 更新后「重新授权屏幕录制」说明（PostUpdateScreenPermissionNotice）
-    // ============================================================
-
-    let puSuite = "tShot.tests.postUpdateNotice"
-    let puDefaults = UserDefaults(suiteName: puSuite)!
-    puDefaults.removePersistentDomain(forName: puSuite)
-    lgdExpect(!PostUpdateScreenPermissionNotice.shouldShow(granted: false, defaults: puDefaults),
-              "没标记（普通启动）→ 不弹更新后说明")
-    PostUpdateScreenPermissionNotice.markPending(defaults: puDefaults)
-    lgdExpect(PostUpdateScreenPermissionNotice.shouldShow(granted: false, defaults: puDefaults),
-              "刚更新完、未授权 → 弹一次说明")
-    lgdExpect(!PostUpdateScreenPermissionNotice.shouldShow(granted: false, defaults: puDefaults),
-              "说明只弹一次（标记被消费）")
-    PostUpdateScreenPermissionNotice.markPending(defaults: puDefaults)
-    lgdExpect(!PostUpdateScreenPermissionNotice.shouldShow(granted: true, defaults: puDefaults),
-              "刚更新完但已授权 → 不打扰，标记照样清掉")
-    lgdExpect(!PostUpdateScreenPermissionNotice.shouldShow(granted: false, defaults: puDefaults),
-              "已授权那次之后标记已清 → 不再弹")
-    puDefaults.removePersistentDomain(forName: puSuite)
-
     if lgdFailures == 0 {
         print("✅ 首次引导 / 开机自启 / 诊断信息 \(lgdChecks) 项断言全部通过")
     } else {

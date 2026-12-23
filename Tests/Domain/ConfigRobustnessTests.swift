@@ -258,6 +258,48 @@ func runConfigRobustnessTests() -> Int {
 
     defaults.removePersistentDomain(forName: suiteName)
 
+    // ============================================================
+    // MARK: - 5) CaptureDelay（延时截图：版本化快照 + 损坏回退）
+    // ============================================================
+
+    let cdSuite = "tShot.tests.captureDelay"
+    let cdDefaults = UserDefaults(suiteName: cdSuite)!
+    cdDefaults.removePersistentDomain(forName: cdSuite)
+    cfgExpectEqual(CaptureDelay.load(defaults: cdDefaults), .off, "延时截图默认关闭")
+    CaptureDelay.save(.three, defaults: cdDefaults)
+    cfgExpectEqual(CaptureDelay.load(defaults: cdDefaults), .three, "保存 3 秒 → 读回 3 秒")
+    CaptureDelay.save(.ten, defaults: cdDefaults)
+    cfgExpectEqual(CaptureDelay.load(defaults: cdDefaults), .ten, "保存 10 秒 → 读回 10 秒")
+    cdDefaults.set(Data("broken".utf8), forKey: CaptureDelay.persistenceKey)
+    cfgExpectEqual(CaptureDelay.load(defaults: cdDefaults), .off, "损坏快照 → 回退关闭")
+    cdDefaults.set(Data("{\"version\":1,\"seconds\":7}".utf8), forKey: CaptureDelay.persistenceKey)
+    cfgExpectEqual(CaptureDelay.load(defaults: cdDefaults), .off, "非法秒数 → 回退关闭")
+    cdDefaults.set(Data("{\"version\":99,\"seconds\":5}".utf8), forKey: CaptureDelay.persistenceKey)
+    cfgExpectEqual(CaptureDelay.load(defaults: cdDefaults), .off, "未知版本 → 回退关闭")
+    cfgExpectEqual(CaptureDelay.allCases.map(\.seconds), [0, 3, 5, 10], "可选档位 0/3/5/10 秒")
+    cdDefaults.removePersistentDomain(forName: cdSuite)
+
+    // ============================================================
+    // MARK: - 6) LastCaptureSelectionStore（重复上次选区）
+    // ============================================================
+
+    let lsSuite = "tShot.tests.lastSelection"
+    let lsDefaults = UserDefaults(suiteName: lsSuite)!
+    lsDefaults.removePersistentDomain(forName: lsSuite)
+    cfgExpect(LastCaptureSelectionStore.load(defaults: lsDefaults) == nil, "没有记录 → nil")
+    let savedRect = CGRect(x: 10, y: 20, width: 300, height: 200)
+    LastCaptureSelectionStore.save(displayID: 3, rect: savedRect, defaults: lsDefaults)
+    let loadedSelection = LastCaptureSelectionStore.load(defaults: lsDefaults)
+    cfgExpectEqual(loadedSelection?.displayID, 3, "displayID 原样保存")
+    cfgExpectEqual(loadedSelection?.rect, savedRect, "选区矩形原样保存")
+    LastCaptureSelectionStore.save(displayID: 3, rect: CGRect(x: 0, y: 0, width: 1, height: 1), defaults: lsDefaults)
+    cfgExpectEqual(LastCaptureSelectionStore.load(defaults: lsDefaults)?.rect, savedRect, "太小的选区不覆盖旧记录")
+    lsDefaults.set(Data("not json".utf8), forKey: LastCaptureSelectionStore.persistenceKey)
+    cfgExpect(LastCaptureSelectionStore.load(defaults: lsDefaults) == nil, "损坏记录 → nil")
+    LastCaptureSelectionStore.clear(defaults: lsDefaults)
+    cfgExpect(LastCaptureSelectionStore.load(defaults: lsDefaults) == nil, "清空后 nil")
+    lsDefaults.removePersistentDomain(forName: lsSuite)
+
     if cfgFailures == 0 {
         print("✅ 配置健壮性 \(cfgChecks) 项断言全部通过")
     } else {

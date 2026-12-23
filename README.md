@@ -34,7 +34,8 @@
 - **截图**：全局热键、冻结屏遮罩、窗口高亮、跨屏选区、八向拉伸
 - **标注**：方框、箭头、画笔、文本、马赛克，可再编辑、撤销重做
 - **长截图**、**贴图**（钉在屏幕上）、**历史截图**
-- **OCR**：本地 Vision，离线识别
+- **OCR**：本地 Vision，离线识别文字，顺带识别二维码 / 条码
+- **延时截图**（3/5/10 秒倒计时）、**重复上次选区**
 - **录屏**：选区录屏，可录系统声音和麦克风，输出 MP4 或 GIF
 - 输出行为自定（直接保存、复制到剪贴板、或选保存路径）、格式与质量、中英界面、开机自启
 
@@ -49,8 +50,6 @@ open tShot.xcodeproj    # Xcode 里 ⌘R
 bash scripts/test.sh    # 或者不打开 Xcode，命令行跑测试
 ```
 
-开发环境：macOS 27.3 / Xcode 27.3 / Swift 6.4。
-
 ## 文档
 
 | 文档 | 内容 |
@@ -58,7 +57,7 @@ bash scripts/test.sh    # 或者不打开 Xcode，命令行跑测试
 | [docs/USAGE.md](docs/USAGE.md) | 完整操作表、首次授权 |
 | [docs/FEATURES.md](docs/FEATURES.md) | 功能细节与已知限制 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构与截图流程 |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 代码约定、扩展指南、上架待办 |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 代码约定、扩展指南、开发与发布 |
 | [docs/TESTING.md](docs/TESTING.md) | 测试方式 |
 | [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox 适配 |
 | [docs/RELEASE.md](docs/RELEASE.md) | 打包发布与自动更新 |

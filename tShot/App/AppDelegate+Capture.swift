@@ -25,7 +25,28 @@ extension AppDelegate {
         }
     }
 
+    @objc func menuRepeatLastCapture() {
+        DispatchQueue.main.async { [weak self] in
+            self?.repeatLastCapture()
+        }
+    }
+
+    func repeatLastCapture() {
+        if captureFlow.cancelPendingCountdownIfNeeded() { return }
+        guard !recordingFlow.isBusy else { return }
+        captureFlow.startRepeatLastSelection()
+    }
+
+    @objc func menuSetCaptureDelay(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? Int,
+              let option = CaptureDelay(rawValue: raw) else { return }
+        CaptureDelay.save(option)
+        rebuildDelayMenu()
+    }
+
     func startCapture() {
+        // 延时倒计时中再按一次截图热键 = 取消这次待执行截图
+        if captureFlow.cancelPendingCountdownIfNeeded() { return }
         guard !recordingFlow.isBusy else { return }
         captureFlow.start()
     }

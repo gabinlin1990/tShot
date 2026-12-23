@@ -24,6 +24,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let captureFlow = CaptureFlowController()
     let recordingFlow = RecordingFlowController()
     var captureItem: NSMenuItem!
+    /// 「延时截图」子菜单（关闭 / 3 / 5 / 10 秒）
+    var delayItem: NSMenuItem!
+    let delayMenu = NSMenu()
+    /// 重复上次选区截图
+    var repeatLastItem: NSMenuItem!
     var recordingItem: NSMenuItem!
     /// 录制中的「暂停 / 继续录制」（录制时才启用，标题跟着状态变）
     var pauseRecordingItem: NSMenuItem!
@@ -66,6 +71,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         captureItem = NSMenuItem(title: "", action: #selector(menuCapture), keyEquivalent: "")
         captureItem.target = self
         menu.addItem(captureItem)
+
+        delayItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        delayItem.submenu = delayMenu
+        menu.addItem(delayItem)
+
+        repeatLastItem = NSMenuItem(title: "", action: #selector(menuRepeatLastCapture), keyEquivalent: "")
+        repeatLastItem.target = self
+        menu.addItem(repeatLastItem)
 
         recordingItem = NSMenuItem(title: "", action: #selector(menuRecording), keyEquivalent: "")
         recordingItem.target = self
@@ -190,14 +203,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        // 更新完的第一次启动：ad-hoc 签名换 cdhash 后系统会把新版本当成新 App，
-        // 旧的「屏幕录制」授权对不上 → 弹一次说明，告诉用户把开关关掉再打开
-        if PostUpdateScreenPermissionNotice.shouldShow(granted: ScreenPermission.isGranted) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                self?.showPostUpdateScreenPermissionNotice()
-            }
-        }
-
         // 启动后延迟 5 秒检查更新（24h 内只自动查一次，失败静默、不阻塞启动）
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             UpdateController.shared.autoCheckIfDue()
@@ -256,24 +261,4 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// 更新后第一次启动、且屏幕录制还没重新授权：说清楚原因（ad-hoc 签名换了），教用户怎么重新开
-    private func showPostUpdateScreenPermissionNotice() {
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
-        let alert = NSAlert()
-        alert.messageText = L10n.t("更新后需要重新授权一次“屏幕录制”", "Re-authorize Screen Recording after update")
-        alert.informativeText = L10n.t("""
-            tShot 是本地签名的开源版：每次更新后 macOS 会把新版本当成一个新的 App，旧的「屏幕录制」授权就失效了（系统设置里的开关看起来还亮着，但其实没生效）。
-
-            请到 系统设置 → 隐私与安全性 → 屏幕录制，把 tShot 从列表里删掉（选中后点「−」），再点「+」把「应用程序」里的 tShot 重新加进去，就能正常截图了。
-            """, """
-            tShot is a locally signed open-source app: after each update macOS treats the new version as a new app, so the previous Screen Recording authorization no longer applies (the toggle in System Settings may still look on, but it is not effective).
-
-            Go to System Settings → Privacy & Security → Screen Recording, remove tShot from the list (select it, click “−”), then click “+” to add tShot from Applications again — capturing will work again.
-            """)
-        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
-        alert.addButton(withTitle: L10n.t("知道了", "Got it"))
-        if alert.runModal() == .alertFirstButtonReturn {
-            ScreenPermission.openSettings()
-        }
-    }
 }

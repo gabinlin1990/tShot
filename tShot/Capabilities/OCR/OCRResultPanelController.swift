@@ -20,7 +20,12 @@ final class OCRResultPanelController: NSWindowController {
     private let copyButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "", target: nil, action: nil)
     private let refineButton = NSButton(title: "", target: nil, action: nil)
+    private let openLinkButton = NSButton(title: "", target: nil, action: nil)
     private let hintLabel = NSTextField(labelWithString: "")
+    /// 二维码/条码里的链接（有才显示「打开链接」按钮）
+    private var linkURL: URL?
+    /// 是否识别到二维码/条码（决定窗口标题）
+    private var isBarcode: Bool
     private var copyResetWork: DispatchWorkItem?
     private var isRefining = false
 
@@ -37,10 +42,13 @@ final class OCRResultPanelController: NSWindowController {
         static let hintGap: CGFloat = 4
     }
 
-    init(text: String, screen: NSScreen?, level: OCRRecognitionLevel? = nil, canRefine: Bool = false) {
+    init(text: String, screen: NSScreen?, level: OCRRecognitionLevel? = nil,
+         canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false) {
         self.text = text
         self.level = level
         self.canRefine = canRefine
+        self.linkURL = linkURL
+        self.isBarcode = isBarcode
         let panel = OCRResultPanel(
             contentRect: OCRResultPanelController.panelFrame(on: screen),
             styleMask: [.titled, .closable, .resizable],
@@ -81,15 +89,18 @@ final class OCRResultPanelController: NSWindowController {
     }
 
     /// 精确档识别成功：替换文本、标题去掉「快速档」、收起提示与按钮
-    func applyAccurateResult(_ newText: String) {
+    func applyAccurateResult(_ newText: String, linkURL: URL? = nil, isBarcode: Bool = false) {
         text = newText
+        self.linkURL = linkURL
+        self.isBarcode = isBarcode
         textView.string = newText
         textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
-        window?.title = L10n.t("识别结果", "Recognized Text")
+        window?.title = Self.panelTitle(level: .accurate, isBarcode: isBarcode)
         isRefining = false
         refineButton.title = L10n.t("精确识别", "Accurate OCR")
         refineButton.isEnabled = true
         refineButton.isHidden = true
+        openLinkButton.isHidden = (linkURL == nil)
         hintLabel.isHidden = true
         layoutContent()
     }
@@ -107,11 +118,18 @@ final class OCRResultPanelController: NSWindowController {
 
     // MARK: - 搭建
 
+    private static func panelTitle(level: OCRRecognitionLevel?, isBarcode: Bool) -> String {
+        if level == .fast { return L10n.t("识别结果（快速档）", "Recognized Text (Fast)") }
+        if isBarcode { return L10n.t("识别结果（二维码 / 条码）", "Recognized Barcode") }
+        return L10n.t("识别结果", "Recognized Text")
+    }
+
     private func setUp(panel: OCRResultPanel) {
-        panel.title = level == .fast ? L10n.t("识别结果（快速档）", "Recognized Text (Fast)") : L10n.t("识别结果", "Recognized Text")
+        panel.title = Self.panelTitle(level: level, isBarcode: isBarcode)
         copyButton.title = L10n.t("复制", "Copy")
         closeButton.title = L10n.t("关闭", "Close")
         refineButton.title = L10n.t("精确识别", "Accurate OCR")
+        openLinkButton.title = L10n.t("打开链接", "Open Link")
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = false
         panel.becomesKeyOnlyIfNeeded = false
@@ -188,6 +206,13 @@ final class OCRResultPanelController: NSWindowController {
         refineButton.isHidden = !canRefine
         content.addSubview(refineButton)
 
+        openLinkButton.bezelStyle = .rounded
+        openLinkButton.autoresizingMask = [.minXMargin, .maxYMargin]
+        openLinkButton.target = self
+        openLinkButton.action = #selector(openLinkTapped(_:))
+        openLinkButton.isHidden = (linkURL == nil)
+        content.addSubview(openLinkButton)
+
         layoutContent()
 
         NotificationCenter.default.addObserver(
@@ -219,15 +244,19 @@ final class OCRResultPanelController: NSWindowController {
                                   width: bounds.width - m * 2,
                                   height: bounds.height - scrollY - m)
 
+        // 从右往左排：复制（最右）→ 打开链接（可选）→ 精确识别（可选）→ 关闭（最左）
         let copyX = bounds.width - m - w
         copyButton.frame = NSRect(x: copyX, y: buttonY, width: w, height: h)
-        if refineButton.isHidden {
-            closeButton.frame = NSRect(x: copyX - gap - w, y: buttonY, width: w, height: h)
-        } else {
-            let refineX = copyX - gap - w
-            refineButton.frame = NSRect(x: refineX, y: buttonY, width: w, height: h)
-            closeButton.frame = NSRect(x: refineX - gap - w, y: buttonY, width: w, height: h)
+        var nextX = copyX - gap - w
+        if !openLinkButton.isHidden {
+            openLinkButton.frame = NSRect(x: nextX, y: buttonY, width: w, height: h)
+            nextX -= gap + w
         }
+        if !refineButton.isHidden {
+            refineButton.frame = NSRect(x: nextX, y: buttonY, width: w, height: h)
+            nextX -= gap + w
+        }
+        closeButton.frame = NSRect(x: nextX, y: buttonY, width: w, height: h)
     }
 
     /// 浮窗位置：居中在屏（优先传进来的那块屏）上，屏幕装不下就缩小
@@ -267,6 +296,12 @@ final class OCRResultPanelController: NSWindowController {
     @objc private func refineTapped(_ sender: Any?) {
         guard !isRefining else { return }
         onRefine?()
+    }
+
+    /// 「打开链接」：二维码/条码内容是可打开的网址时，用默认浏览器打开
+    @objc private func openLinkTapped(_ sender: Any?) {
+        guard let linkURL else { return }
+        NSWorkspace.shared.open(linkURL)
     }
 
     @objc private func closePanel(_ sender: Any?) {

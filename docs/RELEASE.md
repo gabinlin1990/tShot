@@ -51,9 +51,8 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
    `tShot.app/Contents/MacOS/tShot -TSHOTAppcastURL http://127.0.0.1:8000/appcast.json`
    （`TSHOTReleasesPageURL` 可覆盖「打开发布页」的地址；生产环境不传就走 GitHub Releases）
 
-## 4) 用户安装（未签名直装包）
+## 4) 用户安装
 
-当前没有付费开发者账号，zip 是 ad-hoc 签名：用户解压后首次打开可能被 Gatekeeper 拦，
-需要「右键 → 打开」或在 系统设置 → 隐私与安全性 里点「仍要打开」。README / Release Notes 里注明即可。
-之后如果买了 Apple Developer Program：用 Developer ID 签名 + 公证（notarize + staple），
-或直接改走 App Store（详见 [DEVELOPMENT.md](DEVELOPMENT.md) 待办）。
+发布包使用 Apple Development 证书签名，同一签名身份下的更新会保留「屏幕录制」等 TCC 授权。
+用户从 Releases 下载 zip 解压后，把 `tShot.app` 拖进「应用程序」；首次打开如果被 Gatekeeper 拦下，
+在 Finder 里「右键 → 打开」或在系统设置 → 隐私与安全性里点「仍要打开」确认一次即可。

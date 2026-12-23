@@ -47,6 +47,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let statusBarCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     // 截图输出分区
     let confirmActionPopup = NSPopUpButton()
+    let captureDelayPopup = NSPopUpButton()
     let autoSaveCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     var autoSavePathLabel: NSTextField?
     var autoSaveResetButton: NSButton?
@@ -335,6 +336,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         var preferences = OutputPreferencesStore.load()
         preferences.confirmAction = ConfirmAction.allCases[index]
         OutputPreferencesStore.save(preferences)
+    }
+
+    @objc func captureDelayChanged() {
+        let index = captureDelayPopup.indexOfSelectedItem
+        guard CaptureDelay.allCases.indices.contains(index) else { return }
+        CaptureDelay.save(CaptureDelay.allCases[index])
     }
 
     @objc func autoSaveToggled() {

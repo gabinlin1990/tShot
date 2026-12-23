@@ -20,6 +20,19 @@ extension SelectionView {
             super.keyDown(with: event)
             return
         }
+        // 选中标注的编辑键：Delete / Backspace 删除、⌘D 复制（都可撤销，走同一套历史）
+        if selectedAnnotationIndex != nil {
+            if event.keyCode == 51 || event.keyCode == 117 {
+                deleteSelectedAnnotation()
+                return
+            }
+            if event.modifierFlags.contains(.command),
+               event.modifierFlags.intersection([.option, .control, .shift]).isEmpty,
+               event.charactersIgnoringModifiers?.lowercased() == "d" {
+                duplicateSelectedAnnotation()
+                return
+            }
+        }
         // 工具区快捷键：键位与匹配全部收在 `SelectionShortcuts`（唯一事实源），这里只做分发
         guard let command = SelectionShortcuts.command(for: event) else {
             if isShortcutHelpVisible {
