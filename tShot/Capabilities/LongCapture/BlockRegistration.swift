@@ -13,6 +13,9 @@ final class RegistrationScratch {
     var frameField: [Float] = []
     var integral: [Double] = []
     var integralSq: [Double] = []
+    /// 候选块纹理筛选用（baseField 的横向 / 纵向梯度积分图）
+    var textureH: [Double] = []
+    var textureV: [Double] = []
 }
 
 enum BlockRegistration {
@@ -270,63 +273,77 @@ enum BlockRegistration {
                 crossPositions.append(maxCrossLeft)
             }
 
-            var raw: [CandidateBlock] = []
+            // 候选块纹理：先建 baseField 的梯度积分图（横 |f[x+1]-f[x]| / 纵 |f[y+1]-f[y]|），
+            // 每块纹理分 O(1) 查出来（原来 1700+ 个候选块 × 512 格逐格扫 ≈ 90 万次）
+            var textureH: [Double] = []
+            var textureV: [Double] = []
+            if let scratch {
+                Self.fillTextureIntegrals(baseField, rows: gridLines, cols: gridCols,
+                                          hInt: &scratch.textureH, vInt: &scratch.textureV)
+                textureH = scratch.textureH
+                textureV = scratch.textureV
+            } else {
+                Self.fillTextureIntegrals(baseField, rows: gridLines, cols: gridCols,
+                                          hInt: &textureH, vInt: &textureV)
+            }
+            var textured: [(line: Int, cross: Int, texture: Double)] = []
+            textured.reserveCapacity(linePositions.count * crossPositions.count)
             for bl in linePositions {
                 for bx in crossPositions {
                     guard geometryValid(line: bl, cross: bx, height: blockHeight, width: blockWidth,
                                         contentStart: contentStart, contentEnd: contentEnd, cols: gridCols) else {
                         continue
                     }
-                    let texture = BlockRegistration.textureScore(field: baseField, rows: gridLines, cols: gridCols,
-                                                    line: bl, cross: bx, height: blockHeight, width: blockWidth)
+                    let texture = Self.textureFromIntegrals(h: textureH, v: textureV,
+                                                            cols: gridCols, line: bl, cross: bx,
+                                                            height: blockHeight, width: blockWidth)
                     guard texture >= 1.0 else { continue }
-                    var values = [Float]()
-                    values.reserveCapacity(blockHeight * blockWidth)
-                    var sum = 0.0
-                    for y in 0..<blockHeight {
-                        let rowBase = (bl + y) * gridCols + bx
-                        for x in 0..<blockWidth {
-                            let v = baseField[rowBase + x]
-                            values.append(v)
-                            sum += Double(v)
-                        }
-                    }
-                    let count = Double(values.count)
-                    let mean = sum / count
-                    var variance = 0.0
-                    for v in values {
-                        let d = Double(v) - mean
-                        variance += d * d
-                    }
-                    guard variance / count > 1e-4 else { continue }
-                    let baseBlockTopPx = bl
-                    let deltaBottom = trailing ? max(0, frameLines - baseBlockTopPx) : 0
-                    let deltaTop = trailing ? 0 : baseBlockTopPx
-                    raw.append(CandidateBlock(line: bl, cross: bx, height: blockHeight, width: blockWidth,
-                                              deltaBottom: deltaBottom, deltaTop: deltaTop,
-                                              texture: texture,
-                                              values: values, mean: mean, variance: variance))
+                    textured.append((bl, bx, texture))
                 }
             }
-            guard !raw.isEmpty else { return nil }
+            guard !textured.isEmpty else { return nil }
 
-            // 控制候选块数量（最多 32 个），按滚动方向切成 8 个带，每带保留纹理最强的若干块，
-            // 保证大位移（真正重叠只剩画布尾部很窄一段）时也有块落在重叠区里。
-            let zoneCount = 8
-            let zoneSpan = max(1, contentLines / zoneCount)
-            let maxPerZone = 4
-            let sorted = raw.sorted { lhs, rhs in
+            // values / 均值 / 方差只为最终选中的 ≤32 块算（原来每个候选位置都算一遍 = 白算 1700+ × 512 格）
+            textured.sort { lhs, rhs in
                 if lhs.texture != rhs.texture { return lhs.texture > rhs.texture }
                 if lhs.line != rhs.line { return lhs.line < rhs.line }
                 return lhs.cross < rhs.cross
             }
+            let zoneCount = 8
+            let zoneSpan = max(1, contentLines / zoneCount)
+            let maxPerZone = 4
             var chosen: [CandidateBlock] = []
             var zoneUsed = [Int](repeating: 0, count: zoneCount)
-            for block in sorted {
-                let zone = min(zoneCount - 1, max(0, (block.line - contentStart) / zoneSpan))
+            for item in textured {
+                let zone = min(zoneCount - 1, max(0, (item.line - contentStart) / zoneSpan))
                 guard zoneUsed[zone] < maxPerZone else { continue }
+                var values = [Float]()
+                values.reserveCapacity(blockHeight * blockWidth)
+                var sum = 0.0
+                for y in 0..<blockHeight {
+                    let rowBase = (item.line + y) * gridCols + item.cross
+                    for x in 0..<blockWidth {
+                        let v = baseField[rowBase + x]
+                        values.append(v)
+                        sum += Double(v)
+                    }
+                }
+                let count = Double(values.count)
+                let mean = sum / count
+                var variance = 0.0
+                for v in values {
+                    let d = Double(v) - mean
+                    variance += d * d
+                }
+                guard variance / count > 1e-4 else { continue }
+                let baseBlockTopPx = item.line
+                let deltaBottom = trailing ? max(0, frameLines - baseBlockTopPx) : 0
+                let deltaTop = trailing ? 0 : baseBlockTopPx
+                chosen.append(CandidateBlock(line: item.line, cross: item.cross, height: blockHeight, width: blockWidth,
+                                             deltaBottom: deltaBottom, deltaTop: deltaTop,
+                                             texture: item.texture,
+                                             values: values, mean: mean, variance: variance))
                 zoneUsed[zone] += 1
-                chosen.append(block)
                 if chosen.count >= 32 { break }
             }
             self.blocks = chosen
@@ -604,6 +621,66 @@ enum BlockRegistration {
                     }
                 }
             }
+        }
+
+        /// 建 baseField 的梯度积分图：
+        /// - hInt / vInt 各是 (rows+1)×(cols+1) 的积分图；hInt 累计横向差 |f[x+1]-f[x]|，vInt 累计纵向差 |f[y+1]-f[y]|。
+        /// - 越界的边按 0 处理（和原 textureScore 的 `if x+1 < maxCross` 条件等价）。
+        private static func fillTextureIntegrals(_ field: [Float], rows: Int, cols: Int,
+                                                 hInt: inout [Double], vInt: inout [Double]) {
+            let stride = cols + 1
+            let count = (rows + 1) * stride
+            if hInt.count != count || vInt.count != count {
+                hInt = [Double](repeating: 0, count: count)
+                vInt = [Double](repeating: 0, count: count)
+            }
+            field.withUnsafeBufferPointer { f in
+                hInt.withUnsafeMutableBufferPointer { hp in
+                    vInt.withUnsafeMutableBufferPointer { vp in
+                        let fb = f.baseAddress!
+                        let hb = hp.baseAddress!
+                        let vb = vp.baseAddress!
+                        for y in 0..<rows {
+                            var hRow = 0.0
+                            var vRow = 0.0
+                            let src = y * cols
+                            let dst = (y + 1) * stride
+                            let prev = y * stride
+                            let hasDown = y + 1 < rows
+                            for x in 0..<cols {
+                                if x + 1 < cols {
+                                    hRow += Double(abs(fb[src + x + 1] - fb[src + x]))
+                                }
+                                if hasDown {
+                                    vRow += Double(abs(fb[src + cols + x] - fb[src + x]))
+                                }
+                                hb[dst + x + 1] = hb[prev + x + 1] + hRow
+                                vb[dst + x + 1] = vb[prev + x + 1] + vRow
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// 用积分图 O(1) 算一块的纹理分（= `textureScore` 的解析等价版；候选块保证不越界）
+        private static func textureFromIntegrals(h: [Double], v: [Double], cols: Int,
+                                                 line: Int, cross: Int, height: Int, width: Int) -> Double {
+            let stride = cols + 1
+            let hColsEnd = cross + width - 1      // 横向差只有 width-1 列
+            let vRowsEnd = line + height - 1      // 纵向差只有 height-1 行
+            var hSum = 0.0
+            if hColsEnd > cross {
+                hSum = h[(line + height) * stride + hColsEnd] - h[line * stride + hColsEnd]
+                    - h[(line + height) * stride + cross] + h[line * stride + cross]
+            }
+            var vSum = 0.0
+            if vRowsEnd > line {
+                vSum = v[(line + height - 1) * stride + cross + width] - v[line * stride + cross + width]
+                    - v[(line + height - 1) * stride + cross] + v[line * stride + cross]
+            }
+            let count = height * (width - 1) + (height - 1) * width
+            return count > 0 ? (hSum + vSum) / Double(count) : 0
         }
 
         /// 把画布的一段（或整帧）按「线 × 横向」方向转成降采样灰度（`pixels` 直接给像素基址，零拷贝）。
