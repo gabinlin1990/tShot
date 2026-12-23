@@ -33,10 +33,11 @@ extension SelectionView {
     // MARK: - 吸附（建框 / 移动 / 拉伸都走这里）
 
     /// 建框：当前鼠标点吸附到窗口边 / 屏幕边 / 角；起点保持按下位置（不被边缘拽走）
+    /// `centered` = 按住 Control：以起点为圆心向两侧等量扩展（可和 `constrainSquare` 叠加）
     func snappedCreateRect(from anchor: CGPoint, to point: CGPoint, snapping: Bool = true,
-                           constrainSquare: Bool = false) -> CGRect {
+                           constrainSquare: Bool = false, centered: Bool = false) -> CGRect {
         SelectionSnap.rect(from: anchor, to: point, candidates: snapping ? snapCandidates() : .empty,
-                           constrainSquare: constrainSquare)
+                           constrainSquare: constrainSquare, centered: centered)
     }
 
     /// 移动选区：整块吸附（任一条边贴近候选就对齐）
@@ -92,7 +93,7 @@ extension SelectionView {
 
     /// 悬停光标：选区外十字准星 / 选区内抓手 / 手柄对应方向的拉伸 / 工具栏箭头
     func applyHoverCursor(at point: CGPoint) {
-        guard textEditor == nil, case .none = mode else { return }
+        guard textEditor == nil, numericEditor == nil, case .none = mode else { return }
         let shape = SelectionCursor.shape(at: point, selection: selection, annotations: annotations,
                                           selectedAnnotationIndex: selectedAnnotationIndex,
                                           activeTool: session.activeTool,
@@ -151,7 +152,7 @@ extension SelectionView {
         return ColorMagnifier.Visibility(
             isCursorInside: bounds.contains(cursor),
             isDragging: dragging,
-            isTextEditing: textEditor != nil,
+            isTextEditing: textEditor != nil || numericEditor != nil,
             isPickerOpen: session.isPickerOpen,
             isOverToolbar: (toolbarLayout()?.frame.contains(cursor) ?? false),
             isOverPicker: pickerLayout()?.frame.contains(cursor) ?? false,

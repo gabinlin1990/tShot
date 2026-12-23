@@ -146,12 +146,16 @@ enum SelectionSnap {
 
     /// 建框：只吸附拖动中的点；起点（按下位置）保持原样，不会被边缘"拽走"。
     /// `constrainSquare`（按住 Shift）：吸附后把拖动点按长边拉到正方形角（约束在吸附之后，不破坏吸附）
+    /// `centered`（按住 Control）：以起点为圆心向两侧等量扩展（半宽/半高 = 拖动点到起点的距离）。
+    /// 与 Shift 可叠加：先按长边拉正再以起点为中心 → 与"先中心再正方形"结果一致（都是中心对称的正方形）。
     static func rect(from anchor: CGPoint, to point: CGPoint, candidates: Candidates,
-                     constrainSquare: Bool = false,
+                     constrainSquare: Bool = false, centered: Bool = false,
                      threshold: CGFloat = SelectionSnap.threshold) -> CGRect {
         var b = snapPoint(point, candidates: candidates, threshold: threshold)
         if constrainSquare { b = SelectionGeometry.squarePoint(from: anchor, to: b) }
-        return SelectionGeometry.rect(from: anchor, to: b)
+        return centered
+            ? SelectionGeometry.centeredRect(from: anchor, to: b)
+            : SelectionGeometry.rect(from: anchor, to: b)
     }
 
     /// 矩形四条边各自吸附（左右边按 x 吸、上下边按 y 吸；只考虑与矩形垂向跨度有交叠的候选边，
@@ -189,12 +193,13 @@ enum SelectionSnap {
     /// - 拖拽 → 起点保持按下位置，当前点吸附后建框
     static func finishedCreating(from anchor: CGPoint, to point: CGPoint,
                                  windowFrames: [CGRect], candidates: Candidates,
-                                 constrainSquare: Bool = false,
+                                 constrainSquare: Bool = false, centered: Bool = false,
                                  clickSlop: CGFloat = SelectionSnap.clickSlop) -> CGRect {
         if isClick(from: anchor, to: point, slop: clickSlop) {
             return topmostWindow(at: point, in: windowFrames) ?? .null
         }
-        return rect(from: anchor, to: point, candidates: candidates, constrainSquare: constrainSquare)
+        return rect(from: anchor, to: point, candidates: candidates,
+                    constrainSquare: constrainSquare, centered: centered)
     }
 
     // MARK: - 拉伸 / 移动

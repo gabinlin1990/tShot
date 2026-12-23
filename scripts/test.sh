@@ -26,6 +26,7 @@ echo "==> 编译测试 (swiftc)"
 # 编译列表 = tShot/Domain/*.swift（可单测层，全部纯逻辑/可离屏跑）+ 能力层里的纯逻辑文件 + Tests/*.swift
 swiftc -O \
   tShot/Domain/SelectionGeometry.swift \
+  tShot/Domain/SelectionNumericEdit.swift \
   tShot/Domain/CaptureDelay.swift \
   tShot/Domain/LastCaptureSelectionStore.swift \
   tShot/Domain/SelectionToolbarLayout.swift \
@@ -136,6 +137,7 @@ swiftc -O \
   Tests/Domain/StylePersistenceTests.swift \
   Tests/Domain/SelectionInteractionTests.swift \
   Tests/Domain/SelectionSnapTests.swift \
+  Tests/Domain/SelectionNumericEditTests.swift \
   Tests/Domain/WindowCapturePickerTests.swift \
   Tests/Domain/ColorMagnifierTests.swift \
   Tests/Domain/SelectionCursorTests.swift \

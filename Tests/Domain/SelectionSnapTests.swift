@@ -242,6 +242,64 @@ func runSelectionSnapTests() -> Int {
                                                 windowFrames: [], candidates: .empty, constrainSquare: true),
                  CGRect(x: 100, y: 100, width: 80, height: 80), "finishedCreating 拖拽也支持 Shift 正方形")
 
+    // MARK: 12) 按住 Control 从中心缩放（centered）：对称矩形 + 与 Shift / 吸附 / Option 叠加
+
+    // 纯几何：以按下点为圆心向两侧等量扩展（半宽 / 半高 = 拖动点到按下点的距离）
+    tb.expectEqual(SelectionGeometry.centeredRect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 180, y: 140)),
+                 CGRect(x: 20, y: 60, width: 160, height: 80),
+                 "中心缩放：半宽 80 / 半高 40 的对称矩形")
+    tb.expectEqual(SelectionGeometry.centeredRect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 60, y: 80)),
+                 CGRect(x: 60, y: 80, width: 80, height: 40),
+                 "反向拖（左下）结果同样以按下点为中心")
+    tb.expectEqual(SelectionGeometry.centeredRect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 100, y: 100)),
+                 CGRect(x: 100, y: 100, width: 0, height: 0), "原地不动 → 零面积")
+    // 等价定义：「点 = anchor + (p - anchor) * 2」= 从镜像点到拖动点拉框
+    tb.expectEqual(SelectionGeometry.rect(from: CGPoint(x: 20, y: 60), to: CGPoint(x: 180, y: 140)),
+                 SelectionGeometry.centeredRect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 180, y: 140)),
+                 "中心对称矩形 = 从 anchor 的镜像点到拖动点的矩形")
+
+    // SelectionSnap.rect：吸附后再中心展开
+    tb.expectEqual(SelectionSnap.rect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 180, y: 140),
+                                    candidates: .empty, centered: true),
+                 CGRect(x: 20, y: 60, width: 160, height: 80), "centered 建框（无候选）")
+    tb.expectEqual(SelectionSnap.rect(from: CGPoint(x: 300, y: 300), to: CGPoint(x: 698, y: 400),
+                                    candidates: candidates, centered: true),
+                 CGRect(x: -100, y: 200, width: 800, height: 200),
+                 "吸附（698 → 700）后按半宽 400 / 半高 100 中心展开")
+    tb.expectEqual(SelectionSnap.rect(from: CGPoint(x: 300, y: 300), to: CGPoint(x: 698, y: 400),
+                                    candidates: .empty, centered: true),
+                 CGRect(x: -98, y: 200, width: 796, height: 200),
+                 "按住 Option 关吸附：按原始拖动点 698 中心展开（不吸到 700）")
+
+    // Control + Shift：中心对称正方形（边长 = 2 × 长边距离），两种叠加顺序结果一致
+    let centeredSquare = SelectionSnap.rect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 180, y: 140),
+                                            candidates: .empty, constrainSquare: true, centered: true)
+    tb.expectEqual(centeredSquare, CGRect(x: 20, y: 20, width: 160, height: 160),
+                 "Control + Shift → 中心对称正方形")
+    let centerFirst = SelectionGeometry.centeredRect(from: CGPoint(x: 100, y: 100),
+                                                     to: CGPoint(x: 180, y: 140))
+    let halfSide = max(centerFirst.width, centerFirst.height) / 2
+    tb.expectEqual(CGRect(x: 100 - halfSide, y: 100 - halfSide, width: halfSide * 2, height: halfSide * 2),
+                 centeredSquare, "先中心再正方形 与 先正方形再中心 结果一致")
+    tb.expectEqual(SelectionSnap.rect(from: CGPoint(x: 300, y: 300), to: CGPoint(x: 698, y: 340),
+                                    candidates: candidates, constrainSquare: true, centered: true),
+                 CGRect(x: -100, y: -100, width: 800, height: 800),
+                 "中心 + Shift + 吸附：拖动点先吸到 700 → 边长 800 的中心正方形")
+    tb.expectEqual(SelectionSnap.rect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 60, y: 80),
+                                    candidates: .empty, constrainSquare: true, centered: true),
+                 CGRect(x: 60, y: 60, width: 80, height: 80),
+                 "反向拖 + Shift：边长 80 的中心正方形")
+
+    // finishedCreating：拖拽按中心建框；单击选窗口不受影响
+    tb.expectEqual(SelectionSnap.finishedCreating(from: CGPoint(x: 300, y: 300), to: CGPoint(x: 380, y: 340),
+                                                windowFrames: [windowA, windowB], candidates: .empty,
+                                                centered: true),
+                 CGRect(x: 220, y: 260, width: 160, height: 80), "finishedCreating 支持 centered")
+    tb.expectEqual(SelectionSnap.finishedCreating(from: CGPoint(x: 300, y: 400), to: CGPoint(x: 300, y: 400),
+                                                windowFrames: [windowA, windowB], candidates: .empty,
+                                                centered: true),
+                 windowA, "centered 不改变单击选窗口")
+
     if tb.failures == 0 {
         print("✅ SelectionSnap \(tb.checks) 项断言全部通过")
     } else {

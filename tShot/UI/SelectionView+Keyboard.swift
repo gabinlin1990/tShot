@@ -5,6 +5,15 @@ extension SelectionView {
     // MARK: - 键盘
 
     override func keyDown(with event: NSEvent) {
+        // 数值输入面板打开时：键盘归面板（输入框才是 first responder，这里只是焦点意外回到遮罩的兜底）
+        if let editor = numericEditor {
+            switch SelectionNumericEdit.editKey(charactersIgnoringModifiers: event.charactersIgnoringModifiers) {
+            case .cancel: closeNumericEditor()
+            case .apply: applyNumericEdit(editor.texts())
+            case nil: break
+            }
+            return
+        }
         // 方向键：平移当前焦点（选中标注优先；否则移动选区）；按住 Shift 一次 10 点
         if let delta = AnnotationGeometry.nudgeDelta(keyCode: event.keyCode) {
             if isShortcutHelpVisible {
@@ -19,6 +28,24 @@ extension SelectionView {
         guard textEditor == nil else {
             super.keyDown(with: event)
             return
+        }
+        // Tab：打开选区数值精确输入面板（选区已定下来 + 没有标注；有标注则大选区锁定）。
+        // 键位被用户绑成别的命令时让位给快捷键表（唯一事实源）。
+        if numericEditor == nil,
+           SelectionNumericEdit.isOpenEditorKey(
+               charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+               hasModifiers: !event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty),
+           SelectionShortcuts.command(for: event) == nil {
+            if canOpenNumericEditor() {
+                openNumericEditor()
+                return
+            }
+            if !isPassiveCrossScreen, SelectionGeometry.isValid(selection), !annotations.isEmpty {
+                NSSound.beep()
+                showShortcutToast(L10n.t("已有标注时不能改选区，先撤销或删除标注",
+                                         "Can't edit the selection while annotations exist — undo or delete them first"))
+                return
+            }
         }
         // 选中标注的编辑键：Delete / Backspace 删除、⌘D 复制（都可撤销，走同一套历史）
         if selectedAnnotationIndex != nil {

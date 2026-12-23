@@ -19,8 +19,26 @@ enum SelectionOverlayLayout {
                                selection: CGRect,
                                bounds: CGRect,
                                avoiding: CGRect? = nil) -> CGRect {
-        let width = textSize.width + badgePaddingH * 2
-        let height = badgeHeight
+        let size = CGSize(width: textSize.width + badgePaddingH * 2, height: badgeHeight)
+        return floatingFrame(size: size, selection: selection, bounds: bounds, avoiding: avoiding)
+    }
+
+    /// 选区数值输入面板的定位：与尺寸角标同一套规则（选区下方居中 → 放不下翻上方 → 避开 `avoiding`
+    /// 一般是工具栏 → 最后夹在 bounds 内），所以面板不会盖住选区，也不遮挡工具栏。
+    static func numericPanelFrame(size: CGSize,
+                                  selection: CGRect,
+                                  bounds: CGRect,
+                                  avoiding: CGRect? = nil) -> CGRect {
+        floatingFrame(size: size, selection: selection, bounds: bounds, avoiding: avoiding)
+    }
+
+    /// 贴选区上 / 下方居中的浮层（尺寸角标、数值输入面板共用）
+    private static func floatingFrame(size: CGSize,
+                                      selection: CGRect,
+                                      bounds: CGRect,
+                                      avoiding: CGRect?) -> CGRect {
+        let width = size.width
+        let height = size.height
         let x = min(max(selection.midX - width / 2, bounds.minX + badgeEdge),
                     max(bounds.maxX - badgeEdge - width, bounds.minX + badgeEdge))
 
@@ -56,6 +74,61 @@ enum SelectionOverlayLayout {
         let y = min(max(bounds.maxY - toastTopGap - height, bounds.minY + badgeEdge),
                     max(bounds.maxY - badgeEdge - height, bounds.minY + badgeEdge))
         return CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+/// 选区数值输入面板的布局（纯几何，可单测）：
+/// 一行四个「标签 + 输入框」（宽 / 高 / X / Y），面板复用尺寸角标那套定位（贴选区下方、
+/// 放不下翻上方、避开工具栏、夹在屏幕内）→ 不遮挡选区。
+struct SelectionNumericEditLayout {
+    struct Item: Equatable {
+        let field: SelectionNumericEdit.Field
+        let labelRect: CGRect
+        let fieldRect: CGRect
+    }
+
+    static let paddingH: CGFloat = 8
+    static let paddingV: CGFloat = 5
+    static let labelWidth: CGFloat = 14
+    static let labelFieldGap: CGFloat = 2
+    static let fieldWidth: CGFloat = 52
+    static let fieldHeight: CGFloat = 20
+    static let itemGap: CGFloat = 8
+
+    let panel: CGRect
+    let items: [Item]
+
+    /// 面板首选尺寸（内容刚好放下；位置交给 `SelectionOverlayLayout.numericPanelFrame`）
+    static var preferredSize: CGSize {
+        let count = CGFloat(SelectionNumericEdit.Field.allCases.count)
+        let itemWidth = labelWidth + labelFieldGap + fieldWidth
+        let width = paddingH * 2 + count * itemWidth + max(count - 1, 0) * itemGap
+        return CGSize(width: width, height: paddingV * 2 + fieldHeight)
+    }
+
+    static func make(selection: CGRect,
+                     bounds: CGRect,
+                     avoiding: CGRect? = nil) -> SelectionNumericEditLayout {
+        let panel = SelectionOverlayLayout.numericPanelFrame(size: preferredSize,
+                                                             selection: selection,
+                                                             bounds: bounds,
+                                                             avoiding: avoiding)
+        var items: [Item] = []
+        var x = panel.minX + paddingH
+        let y = panel.minY + paddingV
+        for field in SelectionNumericEdit.Field.allCases {
+            let labelRect = CGRect(x: x, y: y, width: labelWidth, height: fieldHeight)
+            let fieldRect = CGRect(x: labelRect.maxX + labelFieldGap, y: y,
+                                   width: fieldWidth, height: fieldHeight)
+            items.append(Item(field: field, labelRect: labelRect, fieldRect: fieldRect))
+            x = fieldRect.maxX + itemGap
+        }
+        return SelectionNumericEditLayout(panel: panel, items: items)
+    }
+
+    /// 某个字段的输入框（编辑 / 焦点定位用）
+    func item(for field: SelectionNumericEdit.Field) -> Item? {
+        items.first { $0.field == field }
     }
 }
 

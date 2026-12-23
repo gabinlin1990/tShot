@@ -73,6 +73,10 @@ extension SelectionView {
         if let editor = textEditor {
             children.append(editor)
         }
+        // 数值精确输入面板同理（面板里是真实的 NSTextField）
+        if let editor = numericEditor {
+            children.append(editor)
+        }
         return children
     }
 

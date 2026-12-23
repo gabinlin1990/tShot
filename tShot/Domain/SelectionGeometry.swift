@@ -30,6 +30,16 @@ enum SelectionGeometry {
         )
     }
 
+    /// 建框按住 Control（从中心缩放）：以按下点 `anchor` 为圆心向两侧等量扩展。
+    /// 半宽 / 半高 = 拖动点到中心点的距离 → 等价于 `点 = anchor + (p - anchor) * 2` 的对称矩形
+    /// （矩形对角 = anchor 的镜像点 + 拖动点；往哪个方向拖都对称）。
+    static func centeredRect(from anchor: CGPoint, to point: CGPoint) -> CGRect {
+        let halfWidth = abs(point.x - anchor.x)
+        let halfHeight = abs(point.y - anchor.y)
+        return CGRect(x: anchor.x - halfWidth, y: anchor.y - halfHeight,
+                      width: halfWidth * 2, height: halfHeight * 2)
+    }
+
     /// 建框按住 Shift：把拖动点按「长边」拉到正方形角上（方向保持：左/右、上/下跟原点同向）
     static func squarePoint(from anchor: CGPoint, to point: CGPoint) -> CGPoint {
         let dx = point.x - anchor.x
