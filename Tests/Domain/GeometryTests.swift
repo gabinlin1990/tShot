@@ -299,6 +299,28 @@ func runGeometryTests() -> Int {
     expectClose(AnnotationGeometry.brightness(inValueBarAt: CGPoint(x: 527, y: 50), rect: .zero), 0, "零高度 → 0")
 
     // ============================================================
+    // MARK: - Shift 约束正方形 / 序号标注辅助
+    // ============================================================
+
+    expectEqual(SelectionGeometry.squarePoint(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 180, y: 140)),
+                CGPoint(x: 180, y: 180), "Shift 正方形：右下拖按长边 80 拉正（y 也用 80）")
+    expectEqual(SelectionGeometry.squarePoint(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 80, y: 140)),
+                CGPoint(x: 60, y: 140), "Shift 正方形：左下拖 dx=-20、dy=-40 → x 跟 y 一样 40")
+    expectEqual(SelectionGeometry.squarePoint(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 100, y: 100)),
+                CGPoint(x: 100, y: 100), "原地不动 → 还是原点")
+
+    let stepOne = Annotation(shape: .step(center: CGPoint(x: 50, y: 60), number: 1), color: .red, lineWidth: 40)
+    let stepThree = Annotation(shape: .step(center: CGPoint(x: 70, y: 80), number: 3), color: .red, lineWidth: 40)
+    expectClose(AnnotationGeometry.stepRadius(lineWidth: 40), 20, "序号半径 = 直径 / 2")
+    expectClose(AnnotationGeometry.stepRadius(lineWidth: 4), 6, "序号半径最小 6")
+    expectEqual(AnnotationGeometry.nextStepNumber(in: []), 1, "没有序号 → 下一个 1")
+    expectEqual(AnnotationGeometry.nextStepNumber(in: [stepOne, stepThree]), 4, "已有 1、3 → 下一个 4")
+    expect(AnnotationGeometry.hitTestStep(at: CGPoint(x: 58, y: 60), center: CGPoint(x: 50, y: 60), lineWidth: 40),
+           "序号圆内命中")
+    expect(!AnnotationGeometry.hitTestStep(at: CGPoint(x: 90, y: 60), center: CGPoint(x: 50, y: 60), lineWidth: 40),
+           "序号圆外不命中")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

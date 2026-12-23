@@ -163,6 +163,8 @@ final class OCRSelectionService {
                 guard self.panelController === controller else { return }
                 self.pendingAccurateTask = nil
                 if result.displayText.isEmpty {
+                    // 清掉这次的空结果任务，按钮已恢复可点 → 再点「精确识别」能重新发起（否则永远 await 同一个空结果）
+                    self.pendingAccurateTask = nil
                     controller.failRefining(message: L10n.t("精确识别没有识别到文字，仍显示快速结果",
                                                             "Accurate OCR found no text; keeping the fast result"))
                 } else {

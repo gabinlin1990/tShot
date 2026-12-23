@@ -390,11 +390,12 @@ final class CaptureFlowController {
                 let result = try composeFinalImage(targets: maskTargets, ownerIndex: ownerIndex,
                                                    globalRect: globalRect, viewRect: viewRect,
                                                    annotations: annotations)
-                if maskTargets.indices.contains(ownerIndex) {
-                    recordLastSelection(screen: maskTargets[ownerIndex].screen, rect: globalRect)
-                }
                 captureLogger.info("确认截图（保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                promptSave(result.image, pointSize: result.pointSize)
+                // 保存成功后才记「上次选区」（取消保存面板不该把没确认过的选区记进去）
+                let record = maskTargets.indices.contains(ownerIndex)
+                    ? (screen: maskTargets[ownerIndex].screen, rect: result.globalRect)
+                    : nil
+                promptSave(result.image, pointSize: result.pointSize, recordSelection: record)
             } else {
                 let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
                                                  annotations: annotations)
@@ -701,7 +702,8 @@ final class CaptureFlowController {
     }
 
     /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑
-    private func promptSave(_ image: CGImage, pointSize: CGSize) {
+    private func promptSave(_ image: CGImage, pointSize: CGSize,
+                            recordSelection: (screen: NSScreen, rect: CGRect)? = nil) {
         isSaving = true
         defer { isSaving = false }
 
@@ -727,6 +729,9 @@ final class CaptureFlowController {
                                            format: preferences.imageFormat,
                                            quality: preferences.imageQuality)
                 closeMaskWindows()
+                if let recordSelection {
+                    recordLastSelection(screen: recordSelection.screen, rect: recordSelection.rect)
+                }
                 captureLogger.info("已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
                 addToShelf(image: image, pointSize: pointSize)
                 notify(image: image, action: .save, savedURL: url)

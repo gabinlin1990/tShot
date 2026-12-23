@@ -33,8 +33,10 @@ extension SelectionView {
     // MARK: - 吸附（建框 / 移动 / 拉伸都走这里）
 
     /// 建框：当前鼠标点吸附到窗口边 / 屏幕边 / 角；起点保持按下位置（不被边缘拽走）
-    func snappedCreateRect(from anchor: CGPoint, to point: CGPoint, snapping: Bool = true) -> CGRect {
-        SelectionSnap.rect(from: anchor, to: point, candidates: snapping ? snapCandidates() : .empty)
+    func snappedCreateRect(from anchor: CGPoint, to point: CGPoint, snapping: Bool = true,
+                           constrainSquare: Bool = false) -> CGRect {
+        SelectionSnap.rect(from: anchor, to: point, candidates: snapping ? snapCandidates() : .empty,
+                           constrainSquare: constrainSquare)
     }
 
     /// 移动选区：整块吸附（任一条边贴近候选就对齐）

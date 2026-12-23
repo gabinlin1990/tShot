@@ -63,7 +63,7 @@ func runSelectionShortcutsTests() -> Int {
     // MARK: 1) 表完整性：每个命令都有唯一个默认绑定，没有重复键位
 
     let commands = SC.allCommands
-    scExpectEqual(commands.count, 16, "工具 5 + 操作 11（含速查）= 16 条命令")
+    scExpectEqual(commands.count, 18, "工具 7 + 操作 11（含速查）= 18 条命令")
     scExpectEqual(SC.defaultBindings.count, commands.count, "每个命令都有默认绑定")
     var seenDefaults: Set<SC.Binding> = []
     for command in commands {
@@ -83,6 +83,8 @@ func runSelectionShortcutsTests() -> Int {
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_5), modifiers: []), .tool(.brush), "5 = 画笔")
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_6), modifiers: []), .tool(.mosaic), "6 = 马赛克")
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_7), modifiers: []), .tool(.text), "7 = 文本")
+    scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_8), modifiers: []), .tool(.step), "8 = 序号")
+    scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_9), modifiers: []), .tool(.highlighter), "9 = 高亮笔")
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_T), modifiers: []), .pin, "T = 贴图")
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_O), modifiers: []), .ocr, "O = OCR")
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_S), modifiers: []), .longCapture, "S = 长截图")
@@ -98,8 +100,8 @@ func runSelectionShortcutsTests() -> Int {
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_Slash), modifiers: .shift), .help, "⇧/ = 快捷键速查")
     scExpectEqual(SC.command(forKeyCode: UInt16(kVK_Escape), modifiers: []), .cancel, "ESC = 取消")
 
-    // 预留位：iShot 的椭圆 2、直线 3、步骤 8、高亮 9 在 tShot 还没有对应工具 → 不触发
-    for code in [kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_8, kVK_ANSI_9] {
+    // 预留位：iShot 的椭圆 2、直线 3 在 tShot 还没有对应工具 → 不触发（8=序号、9=高亮笔已启用）
+    for code in [kVK_ANSI_2, kVK_ANSI_3] {
         scExpectEqual(SC.command(forKeyCode: UInt16(code), modifiers: []), nil, "未占用数字键 \(code) 不触发命令")
     }
 

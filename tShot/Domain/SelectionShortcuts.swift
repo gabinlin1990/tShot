@@ -258,7 +258,7 @@ enum SelectionShortcuts {
 
     /// 设置页 / 测试的稳定展示顺序（工具按工具栏从左到右）
     static let toolCommands: [Command] = [
-        .tool(.rectangle), .tool(.arrow), .tool(.brush), .tool(.text), .tool(.mosaic)
+        .tool(.rectangle), .tool(.arrow), .tool(.brush), .tool(.highlighter), .tool(.text), .tool(.step), .tool(.mosaic)
     ]
 
     static let actionCommands: [Command] = [
@@ -272,7 +272,9 @@ enum SelectionShortcuts {
         .tool(.rectangle): Binding(kVK_ANSI_1),
         .tool(.arrow): Binding(kVK_ANSI_4),
         .tool(.brush): Binding(kVK_ANSI_5),
+        .tool(.highlighter): Binding(kVK_ANSI_9),
         .tool(.text): Binding(kVK_ANSI_7),
+        .tool(.step): Binding(kVK_ANSI_8),
         .tool(.mosaic): Binding(kVK_ANSI_6),
         .pin: Binding(kVK_ANSI_T),
         .undo: Binding(kVK_ANSI_Z, .command),
@@ -577,7 +579,9 @@ enum SelectionShortcuts {
             case .rectangle: return L10n.t("方框", "Rectangle")
             case .arrow: return L10n.t("箭头", "Arrow")
             case .brush: return L10n.t("画笔", "Brush")
+            case .highlighter: return L10n.t("高亮笔", "Highlighter")
             case .text: return L10n.t("文本", "Text")
+            case .step: return L10n.t("序号", "Numbered Step")
             case .mosaic: return L10n.t("马赛克", "Mosaic")
             }
         case .pin: return L10n.t("贴图（钉在屏幕上）", "Pin to screen")
@@ -613,6 +617,10 @@ enum SelectionShortcuts {
             return L10n.t("拖拽绘制箭头标注", "Drag to draw an arrow")
         case .tool(.brush):
             return L10n.t("自由手绘标注", "Draw freehand")
+        case .tool(.highlighter):
+            return L10n.t("拖拽画半透明高亮", "Drag to highlight")
+        case .tool(.step):
+            return L10n.t("点击放递增序号", "Click to place a numbered step")
         case .tool(.text):
             return L10n.t("点击输入文字", "Click to type text")
         case .tool(.mosaic):

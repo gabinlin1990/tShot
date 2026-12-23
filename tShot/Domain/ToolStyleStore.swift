@@ -33,7 +33,9 @@ struct ToolStyleStore: Equatable {
         .rectangle: ToolStyle(color: defaultColor, lineWidth: 4),
         .arrow: ToolStyle(color: defaultColor, lineWidth: 4),
         .brush: ToolStyle(color: defaultColor, lineWidth: 6),
+        .highlighter: ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.86, blue: 0.12, alpha: 1), lineWidth: 16),
         .text: ToolStyle(color: defaultColor, lineWidth: 24),
+        .step: ToolStyle(color: defaultColor, lineWidth: 32),
         .mosaic: ToolStyle(color: .white, lineWidth: 12)
     ]
 
@@ -65,6 +67,8 @@ struct ToolStyleStore: Equatable {
         switch tool {
         case .text: return 8...72
         case .mosaic: return 4...40
+        case .highlighter: return 6...36
+        case .step: return 16...72
         default: return minLineWidth...maxLineWidth
         }
     }
@@ -75,7 +79,9 @@ struct ToolStyleStore: Equatable {
         case .rectangle: return .rectangle
         case .arrow: return .arrow
         case .brush: return .brush
+        case .highlighter: return .highlighter
         case .text: return .text
+        case .step: return .step
         case .mosaic: return .mosaic
         }
     }
@@ -145,7 +151,9 @@ extension AnnotationTool {
         case .rectangle: return "rectangle"
         case .arrow: return "arrow"
         case .brush: return "brush"
+        case .highlighter: return "highlighter"
         case .text: return "text"
+        case .step: return "step"
         case .mosaic: return "mosaic"
         }
     }
@@ -155,7 +163,9 @@ extension AnnotationTool {
         case "rectangle": self = .rectangle
         case "arrow": self = .arrow
         case "brush": self = .brush
+        case "highlighter": self = .highlighter
         case "text": self = .text
+        case "step": self = .step
         case "mosaic": self = .mosaic
         default: return nil
         }

@@ -242,6 +242,18 @@ func runSelectionSnapTests() -> Int {
                  CGRect(x: 98, y: 202, width: 602, height: 398),
                  "拖拽建框 → 起点保持，拖动点吸附后建框")
 
+    // MARK: 11) Shift 约束正方形（吸附之后按长边拉正）
+
+    sExpectEqual(SelectionSnap.rect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 180, y: 140),
+                                    candidates: .empty, constrainSquare: true),
+                 CGRect(x: 100, y: 100, width: 80, height: 80), "Shift 建框 → 80×80 正方形")
+    sExpectEqual(SelectionSnap.rect(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 80, y: 140),
+                                    candidates: .empty, constrainSquare: true),
+                 CGRect(x: 60, y: 100, width: 40, height: 40), "Shift 向左上拖 → 40×40 正方形")
+    sExpectEqual(SelectionSnap.finishedCreating(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 180, y: 140),
+                                                windowFrames: [], candidates: .empty, constrainSquare: true),
+                 CGRect(x: 100, y: 100, width: 80, height: 80), "finishedCreating 拖拽也支持 Shift 正方形")
+
     if snapFailures == 0 {
         print("✅ SelectionSnap \(snapChecks) 项断言全部通过")
     } else {

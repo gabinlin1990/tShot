@@ -55,6 +55,8 @@ enum SelectionToolbarTooltip {
         switch kind {
         case .text: return L10n.t("字号：\(text)（拖动调整）", "Font size: \(text) (drag)")
         case .mosaic: return L10n.t("马赛克格子大小：\(text)（拖动调整）", "Mosaic block size: \(text) (drag)")
+        case .highlighter: return L10n.t("高亮粗细：\(text)（拖动调整）", "Highlighter width: \(text) (drag)")
+        case .step: return L10n.t("序号大小：\(text)（拖动调整）", "Step size: \(text) (drag)")
         default: return L10n.t("线宽：\(text)（拖动调整）", "Line width: \(text) (drag)")
         }
     }

@@ -144,10 +144,13 @@ enum SelectionSnap {
                 y: snap(point.y, to: candidates.horizontals, span: point.x...point.x, threshold: threshold))
     }
 
-    /// 建框：只吸附拖动中的点；起点（按下位置）保持原样，不会被边缘"拽走"
+    /// 建框：只吸附拖动中的点；起点（按下位置）保持原样，不会被边缘"拽走"。
+    /// `constrainSquare`（按住 Shift）：吸附后把拖动点按长边拉到正方形角（约束在吸附之后，不破坏吸附）
     static func rect(from anchor: CGPoint, to point: CGPoint, candidates: Candidates,
+                     constrainSquare: Bool = false,
                      threshold: CGFloat = SelectionSnap.threshold) -> CGRect {
-        let b = snapPoint(point, candidates: candidates, threshold: threshold)
+        var b = snapPoint(point, candidates: candidates, threshold: threshold)
+        if constrainSquare { b = SelectionGeometry.squarePoint(from: anchor, to: b) }
         return SelectionGeometry.rect(from: anchor, to: b)
     }
 
@@ -186,11 +189,12 @@ enum SelectionSnap {
     /// - 拖拽 → 起点保持按下位置，当前点吸附后建框
     static func finishedCreating(from anchor: CGPoint, to point: CGPoint,
                                  windowFrames: [CGRect], candidates: Candidates,
+                                 constrainSquare: Bool = false,
                                  clickSlop: CGFloat = SelectionSnap.clickSlop) -> CGRect {
         if isClick(from: anchor, to: point, slop: clickSlop) {
             return topmostWindow(at: point, in: windowFrames) ?? .null
         }
-        return rect(from: anchor, to: point, candidates: candidates)
+        return rect(from: anchor, to: point, candidates: candidates, constrainSquare: constrainSquare)
     }
 
     // MARK: - 拉伸 / 移动

@@ -205,6 +205,10 @@ enum AccessibilityLabels {
             return L10n.t("画笔 \(ordinal)，\(points.count) 个点", "Brush \(ordinal), \(points.count) points")
         case .text(_, let text, _):
             return L10n.t("文本 \(ordinal)：\(text)", "Text \(ordinal): \(text)")
+        case .highlighter(let points):
+            return L10n.t("高亮笔 \(ordinal)，\(points.count) 个点", "Highlighter \(ordinal), \(points.count) points")
+        case .step(_, let number):
+            return L10n.t("序号 \(ordinal)：\(number)", "Step \(ordinal): \(number)")
         }
     }
 
@@ -613,10 +617,12 @@ enum AccessibilityItems {
         switch annotation.shape {
         case .rectangle(let rect), .mosaic(let rect), .text(let rect, _, _):
             return rect
+        case .step(let center, _):
+            return AnnotationGeometry.stepRect(center: center, lineWidth: annotation.lineWidth)
         case .arrow(let from, let to):
             return CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
                           width: abs(to.x - from.x), height: abs(to.y - from.y))
-        case .brush(let points):
+        case .brush(let points), .highlighter(let points):
             guard let first = points.first else { return .zero }
             var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
             for point in points.dropFirst() {

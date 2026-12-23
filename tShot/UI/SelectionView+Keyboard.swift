@@ -128,6 +128,14 @@ extension SelectionView {
                     annotations[index].shape = .brush(points: AnnotationGeometry.movedPoints(
                         points, delta: CGSize(width: dx, height: dy), within: selection
                     ))
+                case .highlighter(let points):
+                    annotations[index].shape = .highlighter(points: AnnotationGeometry.movedPoints(
+                        points, delta: CGSize(width: dx, height: dy), within: selection
+                    ))
+                case .step(let center, let number):
+                    let moved = CGPoint(x: min(max(center.x + dx, selection.minX), selection.maxX),
+                                        y: min(max(center.y + dy, selection.minY), selection.maxY))
+                    annotations[index].shape = .step(center: moved, number: number)
                 }
             }
             needsDisplay = true

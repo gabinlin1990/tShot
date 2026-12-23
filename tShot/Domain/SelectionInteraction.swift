@@ -76,7 +76,7 @@ enum SelectionInteraction {
             return AnnotationGeometry.rectHandle(at: point, in: rect)
         case .arrow(let tail, let tip):
             return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
-        case .brush, .text:
+        case .brush, .highlighter, .text, .step:
             return nil
         }
     }
@@ -129,6 +129,10 @@ enum SelectionInteraction {
             return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
         case .brush(let points):
             return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
+        case .highlighter(let points):
+            return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
+        case .step(let center, _):
+            return AnnotationGeometry.hitTestStep(at: point, center: center, lineWidth: annotation.lineWidth)
         }
     }
 
@@ -150,6 +154,10 @@ enum SelectionInteraction {
             return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
         case .brush(let points):
             return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
+        case .highlighter(let points):
+            return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
+        case .step(let center, _):
+            return AnnotationGeometry.hitTestStep(at: point, center: center, lineWidth: annotation.lineWidth)
         }
     }
 

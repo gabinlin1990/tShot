@@ -10,7 +10,9 @@ struct Annotation: Equatable {
         case rectangle(CGRect)                                    // 方框
         case arrow(from: CGPoint, to: CGPoint)                   // 箭头：尾 → 尖
         case brush(points: [CGPoint])                            // 画笔：一串折线点
+        case highlighter(points: [CGPoint])                      // 高亮笔：半透明粗折线
         case text(rect: CGRect, text: String, fontFamily: String) // 文本框（字号用 lineWidth）
+        case step(center: CGPoint, number: Int)                   // 序号：圆形数字标记（直径用 lineWidth）
         case mosaic(rect: CGRect)                                // 马赛克（格子大小用 lineWidth）
     }
 

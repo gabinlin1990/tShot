@@ -19,7 +19,7 @@ class SelectionView: NSView {
     }
 
     // 标注工具的可选项
-    let annotationTools: [AnnotationTool] = [.rectangle, .arrow, .brush, .text, .mosaic]
+    let annotationTools: [AnnotationTool] = [.rectangle, .arrow, .brush, .highlighter, .text, .step, .mosaic]
     let annotationColors: [NSColor] = [
         NSColor(srgbRed: 1.00, green: 0.23, blue: 0.19, alpha: 1),   // 红
         NSColor(srgbRed: 1.00, green: 0.80, blue: 0.00, alpha: 1),   // 黄
@@ -374,8 +374,8 @@ class SelectionView: NSView {
                 circle.stroke()
             }
 
-        case .brush, .text:
-            break   // 画笔没有手柄；文本自动尺寸（随字数长），也没有手柄
+        case .brush, .highlighter, .text, .step:
+            break   // 画笔/高亮笔没有手柄；文本自动尺寸（随字数长）、序号是圆点，也没有手柄
         }
     }
 

@@ -313,6 +313,33 @@ enum SelectionToolbarPainter {
             path.curve(to: CGPoint(x: center.x + 8, y: center.y + 3),
                        controlPoint1: CGPoint(x: center.x + 4, y: center.y + 6),
                        controlPoint2: CGPoint(x: center.x + 5, y: center.y + 4))
+        case .highlighter:
+            // 半透明斜向荧光笔粗划
+            let marker = NSBezierPath()
+            marker.lineWidth = 6
+            marker.lineCapStyle = .round
+            marker.move(to: CGPoint(x: center.x - 7, y: center.y - 3))
+            marker.line(to: CGPoint(x: center.x + 7, y: center.y + 3))
+            color.withAlphaComponent(0.45).setStroke()
+            marker.stroke()
+            return
+        case .step:
+            // 圆圈 + 数字 1
+            let circle = NSBezierPath(ovalIn: CGRect(x: center.x - 7, y: center.y - 7, width: 14, height: 14))
+            circle.lineWidth = 1.8
+            color.setStroke()
+            circle.stroke()
+            let one = NSBezierPath()
+            one.lineWidth = 1.8
+            one.lineCapStyle = .round
+            one.move(to: CGPoint(x: center.x - 1.5, y: center.y + 3))
+            one.line(to: CGPoint(x: center.x, y: center.y + 4.5))
+            one.line(to: CGPoint(x: center.x, y: center.y - 4))
+            one.move(to: CGPoint(x: center.x - 2.5, y: center.y - 4))
+            one.line(to: CGPoint(x: center.x + 2.5, y: center.y - 4))
+            color.setStroke()
+            one.stroke()
+            return
         case .text:
             // 字母 T
             path.move(to: CGPoint(x: center.x - 6, y: center.y + 5.5))

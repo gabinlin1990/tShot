@@ -86,6 +86,19 @@ extension SelectionView {
         case .drawNew(let tool):
             styleStore.noteUsed(tool)
             scheduleStyleSave()
+            if tool == .step {
+                // 序号工具：点一下直接放一个递增序号圆标（不用拖框；号 = 现有最大号 + 1）
+                let style = style(for: tool)
+                let number = AnnotationGeometry.nextStepNumber(in: annotations)
+                let step = Annotation(shape: .step(center: clampedToSelection(point), number: number),
+                                      color: style.color, lineWidth: style.lineWidth)
+                performEdit {
+                    annotations.append(step)
+                    session.didAddAnnotation(id: step.id)
+                }
+                needsDisplay = true
+                return
+            }
             if tool == .text {
                 // 文本工具（iShot 式）：点一下直接出现输入区（不用拖框），随字数向右/向下扩，不自动换行
                 let origin = clampedToSelection(point)
@@ -106,7 +119,9 @@ extension SelectionView {
                 shape = .arrow(from: point, to: point)
             case .brush:
                 shape = .brush(points: [point])
-            case .text, .mosaic:
+            case .highlighter:
+                shape = .highlighter(points: [point])
+            case .step, .text, .mosaic:
                 shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框（马赛克）
             }
             let style = style(for: tool)
@@ -163,10 +178,12 @@ extension SelectionView {
         // 跨屏选区：拖框用「没夹回本屏」的原始点，选区才能越过本屏边缘延伸到相邻屏
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
         let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
+        let square = event.modifierFlags.contains(.shift)       // 按住 Shift 约束正方形
         switch mode {
         case .creating:
             // 建框：拖动点吸附到窗口边 / 屏幕边 / 角（起点保持按下位置；跨屏时允许越过本屏边缘）
-            selection = snappedCreateRect(from: anchor, to: freePoint, snapping: snapping)
+            selection = snappedCreateRect(from: anchor, to: freePoint, snapping: snapping,
+                                          constrainSquare: square)
             updateSnapGuides(for: selection, snapping: snapping)
         case .moving:
             // 移动选区：整块吸附
@@ -213,12 +230,14 @@ extension SelectionView {
         // 跨屏选区：松手时也按未夹取的原始点算，选区才停得住（不回弹到本屏边缘）
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
         let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
+        let square = event.modifierFlags.contains(.shift)       // 按住 Shift 约束正方形
         switch mode {
         case .creating:
             // 单击（没拖出框）→ 光标下的窗口整体做选区（iShot 式）；拖拽 → 拖动点吸附后建框（起点不吸）
             selection = SelectionSnap.finishedCreating(from: anchor, to: freePoint,
                                                        windowFrames: windowFrames,
-                                                       candidates: snapping ? snapCandidates() : .empty)
+                                                       candidates: snapping ? snapCandidates() : .empty,
+                                                       constrainSquare: square)
         case .moving:
             selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset, snapping: snapping)
         case .resizing(let handle):

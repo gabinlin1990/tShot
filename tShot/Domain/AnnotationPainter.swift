@@ -1,4 +1,5 @@
 import Cocoa
+import CoreText
 
 /// 标注的**唯一绘制实现**：屏幕预览（SelectionView）和最终导出（AnnotationRenderer）都调这里，
 /// 保证所见即所得——以前两边各画各的，新加画笔/文本/马赛克之后容易走样。
@@ -44,10 +45,16 @@ enum AnnotationPainter {
         case .brush(let points):
             drawBrush(points, color: annotation.color, lineWidth: lineWidth, in: context)
 
+        case .highlighter(let points):
+            drawHighlighter(points, color: annotation.color, lineWidth: lineWidth, in: context)
+
         case .text(let rect, let text, let family):
             // lineWidth 对文本 = 字号
             TextBoxRenderer.draw(text: text, family: family, size: lineWidth,
                                  color: annotation.color, in: rect, context: context)
+
+        case .step(let center, let number):
+            drawStep(center: center, number: number, color: annotation.color, lineWidth: lineWidth, in: context)
 
         case .mosaic(let rect):
             // lineWidth 对马赛克 = 格子大小（点）
@@ -105,6 +112,55 @@ enum AnnotationPainter {
             context.addLine(to: point)
         }
         context.strokePath()
+    }
+
+    // MARK: - 高亮笔
+
+    /// 半透明粗折线（荧光笔效果）；线宽就是笔粗，alpha 固定 0.35
+    private static func drawHighlighter(_ points: [CGPoint], color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+        guard let first = points.first, points.count >= 2 else { return }
+        context.setStrokeColor(color.withAlphaComponent(0.35).cgColor)
+        context.setLineWidth(lineWidth)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.beginPath()
+        context.move(to: first)
+        for point in points.dropFirst() { context.addLine(to: point) }
+        context.strokePath()
+    }
+
+    // MARK: - 序号
+
+    /// 实心圆 + 居中数字；底色亮时用黑字、暗时用白字
+    private static func drawStep(center: CGPoint, number: Int, color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+        let radius = AnnotationGeometry.stepRadius(lineWidth: lineWidth)
+        let circle = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        context.setFillColor(color.cgColor)
+        context.fillEllipse(in: circle)
+
+        let text = "\(number)"
+        let fontSize = radius * (text.count > 1 ? 0.78 : 1.05)
+        let font = NSFont.boldSystemFont(ofSize: fontSize)
+        let textColor: NSColor = isLight(color) ? .black : .white
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: font,
+            .foregroundColor: textColor
+        ])
+        let line = CTLineCreateWithAttributedString(attributed as CFAttributedString)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        context.saveGState()
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: center.x - width / 2,
+                                       y: center.y - (ascent - descent) / 2)
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+
+    private static func isLight(_ color: NSColor) -> Bool {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return false }
+        return (0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent) > 0.62
     }
 
     // MARK: - 马赛克

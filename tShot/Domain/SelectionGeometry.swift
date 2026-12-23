@@ -30,6 +30,15 @@ enum SelectionGeometry {
         )
     }
 
+    /// 建框按住 Shift：把拖动点按「长边」拉到正方形角上（方向保持：左/右、上/下跟原点同向）
+    static func squarePoint(from anchor: CGPoint, to point: CGPoint) -> CGPoint {
+        let dx = point.x - anchor.x
+        let dy = point.y - anchor.y
+        let side = max(abs(dx), abs(dy))
+        return CGPoint(x: anchor.x + (dx < 0 ? -side : side),
+                       y: anchor.y + (dy < 0 ? -side : side))
+    }
+
     /// 判定一个点在选区的手柄上 / 内部 / 外部。
     /// 手柄优先，四角优先于四边；带 `handleHitRadius` 的容差。
     /// 小 / 细长选区按短边缩小容差（短边 1/4），保证内部还留得出能拖动移动的区域

@@ -5,7 +5,9 @@ enum AnnotationTool: Hashable {
     case rectangle      // 方框
     case arrow          // 箭头
     case brush          // 画笔
+    case highlighter    // 高亮笔（半透明粗笔）
     case text           // 文本框
+    case step           // 序号（点击放置递增数字）
     case mosaic         // 马赛克（模糊）
 }
 

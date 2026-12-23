@@ -225,6 +225,24 @@ func runSelectionInteractionTests() -> Int {
                                                   annotations: [brushAnn], selectedAnnotationIndex: nil, activeTool: .brush),
                  .grab, "画笔工具激活 + 悬停在画笔线身 → 抓手")
 
+    // MARK: 高亮笔 / 序号标注的命中与工具派发
+    let highlightAnn = Annotation(shape: .highlighter(points: [CGPoint(x: 110, y: 110), CGPoint(x: 200, y: 110)]),
+                                  color: red, lineWidth: 16)
+    let stepAnn = Annotation(shape: .step(center: CGPoint(x: 250, y: 220), number: 1), color: red, lineWidth: 32)
+    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 112), annotation: highlightAnn), "高亮笔线身命中")
+    iExpect(SelectionInteraction.bodyHit(at: CGPoint(x: 150, y: 112), annotation: highlightAnn), "高亮笔主体命中")
+    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 258, y: 228), annotation: stepAnn), "序号圆内命中")
+    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 250, y: 150), annotation: stepAnn), "序号圆外不命中")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 150, y: 112), selection: selection,
+                                            annotations: [highlightAnn], selectedAnnotationIndex: nil, activeTool: nil),
+                 .moveAnnotation(index: 0), "高亮笔点中 → 拖动移动")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 170), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: .highlighter),
+                 .drawNew(tool: .highlighter), "高亮笔工具激活、选区内按下 → 画新高亮")
+    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 170), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: .step),
+                 .drawNew(tool: .step), "序号工具激活、选区内按下 → 放序号")
+
     if interFailures == 0 {
         print("✅ SelectionInteraction \(interChecks) 项断言全部通过")
     } else {

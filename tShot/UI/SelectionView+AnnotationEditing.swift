@@ -18,7 +18,13 @@ extension SelectionView {
                 updated.append(inner)
             }
             draft.shape = .brush(points: updated)
-        case .text, .mosaic:
+        case .highlighter(let points):
+            var updated = points
+            if let last = updated.last, hypot(inner.x - last.x, inner.y - last.y) >= 1.5 {
+                updated.append(inner)
+            }
+            draft.shape = .highlighter(points: updated)
+        case .text, .step, .mosaic:
             break
         }
         draftAnnotation = draft
@@ -49,7 +55,7 @@ extension SelectionView {
             return rect.width >= 3 && rect.height >= 3
         case .arrow(let tail, let tip):
             return hypot(tip.x - tail.x, tip.y - tail.y) >= 5
-        case .brush(let points):
+        case .brush(let points), .highlighter(let points):
             guard points.count >= 2 else { return false }
             var length: CGFloat = 0
             for index in 0..<(points.count - 1) {
@@ -58,6 +64,8 @@ extension SelectionView {
             return length >= 3
         case .text(let rect, let text, _):
             return rect.width >= 8 && rect.height >= 8 && !text.isEmpty
+        case .step:
+            return true
         case .mosaic(let rect):
             return rect.width >= 3 && rect.height >= 3
         }
@@ -92,6 +100,14 @@ extension SelectionView {
             annotations[index].shape = .brush(points: AnnotationGeometry.movedPoints(
                 points, delta: CGSize(width: dx, height: dy), within: selection
             ))
+        case .highlighter(let points):
+            annotations[index].shape = .highlighter(points: AnnotationGeometry.movedPoints(
+                points, delta: CGSize(width: dx, height: dy), within: selection
+            ))
+        case .step(let center, let number):
+            let moved = CGPoint(x: min(max(center.x + dx, selection.minX), selection.maxX),
+                                y: min(max(center.y + dy, selection.minY), selection.maxY))
+            annotations[index].shape = .step(center: moved, number: number)
         }
     }
 
@@ -162,6 +178,14 @@ extension SelectionView {
             return .brush(points: AnnotationGeometry.movedPoints(points,
                                                                  delta: CGSize(width: dx, height: dy),
                                                                  within: selection))
+        case .highlighter(let points):
+            return .highlighter(points: AnnotationGeometry.movedPoints(points,
+                                                                       delta: CGSize(width: dx, height: dy),
+                                                                       within: selection))
+        case .step(let center, let number):
+            let moved = CGPoint(x: min(max(center.x + dx, selection.minX), selection.maxX),
+                                y: min(max(center.y + dy, selection.minY), selection.maxY))
+            return .step(center: moved, number: number)
         }
     }
 

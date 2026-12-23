@@ -57,6 +57,35 @@ enum AnnotationGeometry {
         return nil
     }
 
+    // MARK: - 序号标注
+
+    /// 序号圆半径（lineWidth 当作圆的直径）
+    static func stepRadius(lineWidth: CGFloat) -> CGFloat {
+        max(6, lineWidth / 2)
+    }
+
+    /// 序号圆的外接矩形（命中 / 无障碍 frame 用）
+    static func stepRect(center: CGPoint, lineWidth: CGFloat) -> CGRect {
+        let radius = stepRadius(lineWidth: lineWidth)
+        return CGRect(x: center.x - radius, y: center.y - radius,
+                      width: radius * 2, height: radius * 2)
+    }
+
+    /// 点是否落在序号圆内（带容差）
+    static func hitTestStep(at point: CGPoint, center: CGPoint, lineWidth: CGFloat,
+                            tolerance: CGFloat = 4) -> Bool {
+        hypot(point.x - center.x, point.y - center.y) <= stepRadius(lineWidth: lineWidth) + tolerance
+    }
+
+    /// 下一个序号 = 已有里最大的 + 1（没有 → 1；撤销掉最后一个后最大号跟着回退）
+    static func nextStepNumber(in annotations: [Annotation]) -> Int {
+        var maxNumber = 0
+        for annotation in annotations {
+            if case .step(_, let number) = annotation.shape { maxNumber = max(maxNumber, number) }
+        }
+        return maxNumber + 1
+    }
+
     /// 箭头端点手柄命中（先判尖端，容差 8 点）
     static func arrowHandle(at point: CGPoint, from tail: CGPoint, to tip: CGPoint, tolerance: CGFloat = 8) -> AnnotationHandle? {
         if hypot(point.x - tip.x, point.y - tip.y) <= tolerance { return .arrowTip }

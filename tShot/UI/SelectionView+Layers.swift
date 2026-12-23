@@ -242,7 +242,7 @@ extension SelectionView {
                     rect = rect.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
                 }
             }
-        case .brush(let points):
+        case .brush(let points), .highlighter(let points):
             guard let first = points.first else { return nil }
             var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
             for point in points.dropFirst() {
@@ -250,6 +250,8 @@ extension SelectionView {
                 minY = min(minY, point.y); maxY = max(maxY, point.y)
             }
             rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        case .step(let center, _):
+            rect = AnnotationGeometry.stepRect(center: center, lineWidth: annotation.lineWidth)
         }
         guard !rect.isNull else { return nil }
         let pad = max(annotation.lineWidth / 2, 6) + (includeHandles ? 12 : 6)
