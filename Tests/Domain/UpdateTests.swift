@@ -257,6 +257,10 @@ func runUpdateTests() -> Int {
     let translocated = URL(fileURLWithPath: "/private/var/folders/xx/T/AppTranslocation/UUID/d/tShot.app", isDirectory: true)
     upExpect(UpdateInstall.isTranslocated(translocated), "路径带 /AppTranslocation/ → 识别为移植副本")
     upExpect(!UpdateInstall.isTranslocated(URL(fileURLWithPath: "/Applications/tShot.app")), "普通路径不算移植")
+    upExpectEqual(UpdateInstall.relaunchPlan(runningApp: translocated), .delayedOpen,
+                  "当前实例在 AppTranslocation → 延迟 open + 先退出（否则 EBUSY/-47）")
+    upExpectEqual(UpdateInstall.relaunchPlan(runningApp: URL(fileURLWithPath: "/Applications/tShot.app")), .direct,
+                  "当前实例在 /Applications → 直接打开新版本")
 
     // 移植副本在「应用程序」里有同名同 id 的 App → 自动改装到 /Applications/tShot.app
     let transRoot = fm.temporaryDirectory.appendingPathComponent("tShot-transloc-test-\(UUID().uuidString)", isDirectory: true)

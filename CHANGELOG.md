@@ -2,6 +2,13 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [1.0.11] - 2026-12-23
+
+### 修复：更新后弹「应用程序“tShot”无法打开 (-47)」
+- 根因：更新时旧实例是从 AppTranslocation 只读副本跑的（挂载点还被自己占着）；新版本带 quarantine，LaunchServices 启动它时要重新 translocation，会先卸载旧挂载点 → `EBUSY(16)` → `LAUNCH: translocate failed` → -47
+- 新增 `UpdateInstall.relaunchPlan(runningApp:)`：当前实例在 AppTranslocation → 用 `/bin/sh -c "sleep 2; /usr/bin/open …"` 起子进程延迟打开新版本，自己先退出把挂载点腾出来；当前实例在 /Applications → 照旧直接 `NSWorkspace.openApplication`
+- `UpdateTests` +2 项
+
 ## [1.0.10] - 2026-12-22
 
 ### ⚠️ 更新后要重新授权「屏幕录制」

@@ -343,6 +343,12 @@ final class UpdateController {
     ///   需要用户去「系统设置 → 隐私与安全性」点一下「仍要打开」）。这种情况要等用户去点，不能 1.5s 就判失败。
     @MainActor
     private func relaunch(at appURL: URL, quarantineRemaining: Int = 0) {
+        // 当前实例若是 AppTranslocation 只读副本：挂载点还被自己占着，
+        // 直接 open 带 quarantine 的新版本 → LaunchServices 想卸载旧挂载点 → EBUSY(16) →「无法打开 (-47)」
+        if UpdateInstall.relaunchPlan(runningApp: Bundle.main.bundleURL) == .delayedOpen {
+            scheduleDetachedOpen(at: appURL)
+            return
+        }
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         let ourPID = ProcessInfo.processInfo.processIdentifier
@@ -359,6 +365,23 @@ final class UpdateController {
                 let deadline = Date().addingTimeInterval(timeout)
                 Self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
             }
+        }
+    }
+
+    /// 当前实例在 AppTranslocation 里时：用 /bin/sh 起一个「等 2 秒再 open」的子进程，自己先退出。
+    /// 沙盒里实测可以起 /bin/sh、子进程能活到父进程退出之后；挂载点随自己退出释放，新版本才打得开。
+    @MainActor
+    private func scheduleDetachedOpen(at appURL: URL) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 2; /usr/bin/open \"\(appURL.path)\""]
+        do {
+            try process.run()
+            updateLogger.info("当前实例在 AppTranslocation：延迟打开新版本，旧实例先退出腾挂载点")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exit(0) }
+        } catch {
+            updateLogger.error("延迟打开新版本失败: \(error.localizedDescription, privacy: .public)")
+            Self.showOpenManuallyAlert()
         }
     }
 

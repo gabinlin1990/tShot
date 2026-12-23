@@ -74,6 +74,21 @@ enum UpdateInstall {
         appURL.standardizedFileURL.path.contains("/AppTranslocation/")
     }
 
+    /// 更新装好后怎么重启新版本：
+    /// - `.direct`：当前实例在 /Applications 原位 → 直接 `NSWorkspace.openApplication`
+    /// - `.delayedOpen`：当前实例在 AppTranslocation 只读副本里 → 这个挂载点还被自己占着；
+    ///   新版本带 quarantine 时 LaunchServices 要重新 translocation，会试图卸载旧挂载点
+    ///   → EBUSY(16) →「应用程序“tShot”无法打开 (-47)」。得先起一个延迟 open 的子进程、
+    ///   自己先退出（把挂载点腾出来），等 2 秒后再由子进程去打开新版本
+    enum RelaunchPlan: Equatable {
+        case direct
+        case delayedOpen
+    }
+
+    static func relaunchPlan(runningApp: URL) -> RelaunchPlan {
+        isTranslocated(runningApp) ? .delayedOpen : .direct
+    }
+
     /// 自动安装的「目标 App 位置」：
     /// - 正常运行 → 就是当前运行的 App 本身（原位替换）
     /// - 被 App Translocation → 原位只读装不了，改为 `applicationsFolder` 里的同名 App
