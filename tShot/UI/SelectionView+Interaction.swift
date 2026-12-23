@@ -162,21 +162,22 @@ extension SelectionView {
         cursorPoint = point                       // 十字线跟着光标（拖框 / 移动 / 标注时照常显示）
         // 跨屏选区：拖框用「没夹回本屏」的原始点，选区才能越过本屏边缘延伸到相邻屏
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
+        let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
         switch mode {
         case .creating:
-            // 建框：起止点都吸附到窗口边 / 屏幕边 / 角（跨屏时允许越过本屏边缘）
-            selection = snappedCreateRect(from: anchor, to: freePoint)
-            updateSnapGuides(for: selection)
+            // 建框：拖动点吸附到窗口边 / 屏幕边 / 角（起点保持按下位置；跨屏时允许越过本屏边缘）
+            selection = snappedCreateRect(from: anchor, to: freePoint, snapping: snapping)
+            updateSnapGuides(for: selection, snapping: snapping)
         case .moving:
             // 移动选区：整块吸附
-            selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset)
-            updateSnapGuides(for: selection)
+            selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset, snapping: snapping)
+            updateSnapGuides(for: selection, snapping: snapping)
         case .resizing(let handle):
             // 拉伸选区：只吸附被拖的边（跨屏时允许越过本屏边缘）
             selection = allowsCrossScreenSelection
-                ? snappedResizedRectCrossScreen(handle, to: freePoint)
-                : snappedResizedRect(handle, to: point)
-            updateSnapGuides(for: selection)
+                ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping)
+                : snappedResizedRect(handle, to: point, snapping: snapping)
+            updateSnapGuides(for: selection, snapping: snapping)
         case .drawingAnnotation:
             updateDraft(to: point)
         case .movingAnnotation:
@@ -211,18 +212,19 @@ extension SelectionView {
         cursorPoint = point
         // 跨屏选区：松手时也按未夹取的原始点算，选区才停得住（不回弹到本屏边缘）
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
+        let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
         switch mode {
         case .creating:
-            // 单击（没拖出框）→ 光标下的窗口整体做选区（iShot 式）；拖拽 → 起止点吸附建框
+            // 单击（没拖出框）→ 光标下的窗口整体做选区（iShot 式）；拖拽 → 拖动点吸附后建框（起点不吸）
             selection = SelectionSnap.finishedCreating(from: anchor, to: freePoint,
                                                        windowFrames: windowFrames,
-                                                       candidates: snapCandidates())
+                                                       candidates: snapping ? snapCandidates() : .empty)
         case .moving:
-            selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset)
+            selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset, snapping: snapping)
         case .resizing(let handle):
             selection = allowsCrossScreenSelection
-                ? snappedResizedRectCrossScreen(handle, to: freePoint)
-                : snappedResizedRect(handle, to: point)
+                ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping)
+                : snappedResizedRect(handle, to: point, snapping: snapping)
         case .drawingAnnotation:
             updateDraft(to: point)
             finishDraft()

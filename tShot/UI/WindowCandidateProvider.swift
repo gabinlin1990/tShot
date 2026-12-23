@@ -9,6 +9,7 @@ enum WindowCandidateProvider {
     /// - 桌面、Dock、菜单栏等非普通层（`kCGWindowLayer != 0`）
     /// - 不在屏上 / 全透明 / 尺寸无效的窗口
     /// - 与当前屏幕不相交的窗口（其它屏上的）
+    /// - 被前面的不透明窗口完全盖住的窗口（CGWindowList 按前→后返回，交给 `SelectionSnap.visibleWindows` 扣）
     static func candidateFrames(in view: NSView) -> [CGRect] {
         guard let window = view.window else { return [] }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
@@ -18,13 +19,14 @@ enum WindowCandidateProvider {
         let ownBundle = Bundle.main.bundleIdentifier
         let primaryHeight = primaryScreenHeight()
         let viewBounds = view.bounds
-        var frames: [CGRect] = []
+        var ordered: [SelectionSnap.OrderedWindow] = []
 
         for info in list {
             guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
             if let pid = info[kCGWindowOwnerPID as String] as? Int, pid_t(pid) == ownPID { continue }
             if let owner = info[kCGWindowOwnerName as String] as? String, owner == ownBundle { continue }
-            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha <= 0.01 { continue }
+            let alpha = info[kCGWindowAlpha as String] as? Double ?? 1
+            if alpha <= 0.01 { continue }
             if let onScreen = info[kCGWindowIsOnscreen as String] as? Bool, !onScreen { continue }
             guard let boundsDictionary = info[kCGWindowBounds as String] as? [String: Any],
                   let quartz = CGRect(dictionaryRepresentation: boundsDictionary as CFDictionary),
@@ -36,9 +38,10 @@ enum WindowCandidateProvider {
             let viewRect = view.convert(window.convertFromScreen(cocoa), from: nil)
             let clipped = viewRect.intersection(viewBounds)
             guard !clipped.isNull, clipped.width > 1, clipped.height > 1 else { continue }
-            frames.append(clipped)
+            // 只有足够不透明的窗口才算「盖住」后面的窗口（淡出 / 半透明的不算遮挡）
+            ordered.append(SelectionSnap.OrderedWindow(frame: clipped, obscures: alpha >= 0.9))
         }
-        return frames
+        return SelectionSnap.visibleWindows(from: ordered)
     }
 
     /// 光标下最"贴合"的候选窗口：包含该点且面积最小的那个（光标落在小窗口里就高亮小窗口，不越级到大窗口）

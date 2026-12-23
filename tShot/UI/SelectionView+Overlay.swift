@@ -32,37 +32,44 @@ extension SelectionView {
 
     // MARK: - 吸附（建框 / 移动 / 拉伸都走这里）
 
-    /// 建框：起点与当前鼠标点都吸附到窗口边 / 屏幕边 / 角
-    func snappedCreateRect(from anchor: CGPoint, to point: CGPoint) -> CGRect {
-        SelectionSnap.rect(from: anchor, to: point, candidates: snapCandidates())
+    /// 建框：当前鼠标点吸附到窗口边 / 屏幕边 / 角；起点保持按下位置（不被边缘拽走）
+    func snappedCreateRect(from anchor: CGPoint, to point: CGPoint, snapping: Bool = true) -> CGRect {
+        SelectionSnap.rect(from: anchor, to: point, candidates: snapping ? snapCandidates() : .empty)
     }
 
     /// 移动选区：整块吸附（任一条边贴近候选就对齐）
-    func snappedMovedRect(to point: CGPoint, grabOffset: CGPoint) -> CGRect {
+    func snappedMovedRect(to point: CGPoint, grabOffset: CGPoint, snapping: Bool = true) -> CGRect {
         SelectionSnap.moved(rect: selection, to: point, grabOffset: grabOffset,
-                            bounds: bounds, candidates: snapCandidates())
+                            bounds: bounds, candidates: snapping ? snapCandidates() : .empty)
     }
 
     /// 拉伸选区：只吸附被拖动的那些边
-    func snappedResizedRect(_ handle: SelectionGeometry.Handle, to point: CGPoint) -> CGRect {
+    func snappedResizedRect(_ handle: SelectionGeometry.Handle, to point: CGPoint, snapping: Bool = true) -> CGRect {
         SelectionSnap.resized(base: resizeBaseRect, handle: handle, to: point,
-                              candidates: snapCandidates(), bounds: bounds)
+                              candidates: snapping ? snapCandidates() : .empty, bounds: bounds)
     }
 
     /// 跨屏拉伸：只吸附被拖动的边，但不夹回本屏（允许选区越过屏幕边缘伸到相邻屏）
-    func snappedResizedRectCrossScreen(_ handle: SelectionGeometry.Handle, to point: CGPoint) -> CGRect {
-        let snapped = SelectionSnap.snapDraggedPoint(point, handle: handle, candidates: snapCandidates())
+    func snappedResizedRectCrossScreen(_ handle: SelectionGeometry.Handle, to point: CGPoint,
+                                       snapping: Bool = true) -> CGRect {
+        let snapped = SelectionSnap.snapDraggedPoint(point, handle: handle,
+                                                     candidates: snapping ? snapCandidates() : .empty,
+                                                     base: resizeBaseRect)
         return SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: snapped)
     }
 
-    /// 记下当前选区贴住的候选边（拖动时画一条淡蓝参考线，明确"吸到了"）
-    func updateSnapGuides(for rect: CGRect) {
+    /// 记下当前选区贴住的候选边（拖动时画一条淡蓝参考线，明确"吸到了"）。
+    /// 边要同时满足坐标贴住 + 垂向跨度与选区有交叠，被遮挡窗口 / 远处窗口的边不会亮参考线。
+    func updateSnapGuides(for rect: CGRect, snapping: Bool = true) {
+        guard snapping else { clearSnapGuides(); return }
         let candidates = snapCandidates()
+        let ySpan = rect.minY...rect.maxY
+        let xSpan = rect.minX...rect.maxX
         snapGuideX = [rect.minX, rect.maxX].first { edge in
-            candidates.verticals.contains { abs($0 - edge) < 0.5 }
+            candidates.verticals.contains { abs($0.coordinate - edge) < 0.5 && $0.covers(ySpan, tolerance: 0.5) }
         }
         snapGuideY = [rect.minY, rect.maxY].first { edge in
-            candidates.horizontals.contains { abs($0 - edge) < 0.5 }
+            candidates.horizontals.contains { abs($0.coordinate - edge) < 0.5 && $0.covers(xSpan, tolerance: 0.5) }
         }
     }
 
