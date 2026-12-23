@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.32] - 2026-12-24
 
 ### 重构（减法）：长截图能力层单向化 + 测试断言统一
 - **长截图只支持向下滚**：`ScrollStitch` 去掉向上/向左/向右与水平分支、`merged()`/`append()`/`appendInPlace()`/`PixelBuffer` 双入口（471 → ~280 行）；`BlockRegistration` 去掉向上接缝 `seamYLeading`/`deltaTop`、水平维度、`zncc()`/`textureScore()`/`windowStats()` 等只剩测试用/已死的公式（824 → ~700 行）；删除 app 零引用的 `LongImageStitcher` 与 `StitchOutcome`（−47 行）

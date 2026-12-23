@@ -18,7 +18,6 @@ final class CaptureCountdownHUD {
                            y: visible.maxY - size.height - 56,
                            width: size.width, height: size.height)
         contentView = CountdownView(frame: CGRect(origin: .zero, size: size))
-        contentView.onCancel = { [weak self] in self?.onCancel?() }
         panel = NSPanel(contentRect: frame,
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -33,6 +32,7 @@ final class CaptureCountdownHUD {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.contentView = contentView
+        contentView.onCancel = { [weak self] in self?.onCancel?() }
         panel.orderFrontRegardless()
     }
 
