@@ -451,6 +451,10 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
         root.wantsLayer = true
         root.layer?.cornerRadius = 8
         root.onAppearanceChange = { [weak self] in self?.updateAppearance() }
+        root.onHoverChange = { [weak self] hovered in
+            self?.isHovered = hovered
+            self?.updateAppearance()
+        }
         view = root
 
         thumbView.imageScaling = .scaleProportionallyUpOrDown
@@ -488,23 +492,61 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
         captionLabel.stringValue = "\(time) · \(entry.pixelWidth)×\(entry.pixelHeight)"
     }
 
+    private var isHovered = false
+
     private func updateAppearance() {
         view.layer?.cornerRadius = 8
-        view.layer?.borderWidth = isSelected ? 2 : 1
-        view.layer?.borderColor = (isSelected ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor
-        view.layer?.backgroundColor = (isSelected
-            ? NSColor.controlAccentColor.withAlphaComponent(0.10)
-            : NSColor.controlBackgroundColor).cgColor
+        if isSelected {
+            view.layer?.borderWidth = 2
+            view.layer?.borderColor = NSColor.controlAccentColor.cgColor
+            view.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.10).cgColor
+        } else if isHovered {
+            view.layer?.borderWidth = 1
+            view.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.45).cgColor
+            view.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+        } else {
+            view.layer?.borderWidth = 1
+            view.layer?.borderColor = NSColor.separatorColor.cgColor
+            view.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        }
     }
 
 }
 
-/// 缩略图根视图：系统深浅色切换时通知父 item 刷新 layer 颜色（CGColor 不会自动跟随外观）
+/// 缩略图根视图：系统深浅色切换 / 鼠标悬停时通知父 item 刷新 layer 颜色
 private final class HistoryThumbnailRootView: NSView {
     var onAppearanceChange: (() -> Void)?
+    var onHoverChange: ((Bool) -> Void)?
+
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         onAppearanceChange?()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if !isHovered {
+            isHovered = true
+            onHoverChange?(true)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if isHovered {
+            isHovered = false
+            onHoverChange?(false)
+        }
     }
 }

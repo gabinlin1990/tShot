@@ -44,6 +44,22 @@ extension SettingsWindowController {
             renderPage(ocrSections())
         }
         scrollToTop()
+        fadeInPage()
+    }
+
+    /// 切页 / 换语言重建后轻微淡入（换页不再硬切；减弱动态效果时直接显示）
+    private func fadeInPage() {
+        let duration = PanelStyle.effectiveDuration(0.12)
+        guard duration > 0 else {
+            documentView.alphaValue = 1
+            return
+        }
+        documentView.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            documentView.animator().alphaValue = 1
+        }
     }
 
     // MARK: - 排版工具

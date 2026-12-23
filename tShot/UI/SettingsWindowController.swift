@@ -292,6 +292,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.scrollerStyle = .overlay
+        documentView.wantsLayer = true
         scrollView.documentView = documentView
         content.addSubview(scrollView)
 

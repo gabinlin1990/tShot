@@ -426,6 +426,43 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         private var trim = RecordingTrim(start: 0, end: 0)
         private var duration: TimeInterval = 0
         private var draggingHandle: RecordingTrimHandle?
+        private var hoveredHandle: RecordingTrimHandle?
+        private var hoverTrackingArea: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+            let area = NSTrackingArea(rect: .zero,
+                                      options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            hoverTrackingArea = area
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            let handle = nearestHandle(toX: convert(event.locationInWindow, from: nil).x)
+            if hoveredHandle != handle {
+                hoveredHandle = handle
+                needsDisplay = true
+            }
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            if hoveredHandle != nil {
+                hoveredHandle = nil
+                needsDisplay = true
+            }
+        }
+
+        /// 离鼠标最近的把手（超过把手宽度 + 4pt 不算悬停）
+        private func nearestHandle(toX pointX: CGFloat) -> RecordingTrimHandle? {
+            let startX = x(for: trim.start)
+            let endX = x(for: trim.end)
+            let startDistance = abs(pointX - startX)
+            let endDistance = abs(pointX - endX)
+            let nearest = startDistance <= endDistance ? RecordingTrimHandle.start : .end
+            return min(startDistance, endDistance) <= Self.handleWidth / 2 + 4 ? nearest : nil
+        }
 
         func configure(trim: RecordingTrim, duration: TimeInterval) {
             self.trim = trim
@@ -467,13 +504,20 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                                    cornerHeight: Self.trackHeight / 2, transform: nil))
             context.fillPath()
 
-            // 两个把手
-            for handleX in [startX, endX] {
+            // 两个把手（悬停 / 拖动中提亮 + 白描边）
+            for (handle, handleX) in [(RecordingTrimHandle.start, startX), (.end, endX)] {
+                let active = isEnabled && (draggingHandle == handle || hoveredHandle == handle)
                 let handleRect = CGRect(x: handleX - Self.handleWidth / 2, y: 0,
                                         width: Self.handleWidth, height: bounds.height)
-                context.setFillColor(accent.cgColor)
+                let fill = active ? (accent.blended(withFraction: 0.22, of: .white) ?? accent) : accent
+                context.setFillColor(fill.cgColor)
                 context.addPath(CGPath(roundedRect: handleRect, cornerWidth: 4, cornerHeight: 4, transform: nil))
                 context.fillPath()
+                if active {
+                    context.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
+                    context.setLineWidth(1)
+                    context.stroke(handleRect.insetBy(dx: 0.5, dy: 0.5))
+                }
                 // 把手中间的竖线（提示可拖）
                 let grip = CGRect(x: handleRect.midX - 0.5, y: bounds.midY - 5, width: 1, height: 10)
                 context.setFillColor(NSColor.white.withAlphaComponent(0.85).cgColor)
