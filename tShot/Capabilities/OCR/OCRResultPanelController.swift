@@ -17,6 +17,7 @@ final class OCRResultPanelController: NSWindowController {
     private let canRefine: Bool
     private let textView = NSTextView()
     private let scrollView = NSScrollView()
+    private let textCard = OCRTextCardView()
     private let copyButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "", target: nil, action: nil)
     private let refineButton = NSButton(title: "", target: nil, action: nil)
@@ -143,30 +144,40 @@ final class OCRResultPanelController: NSWindowController {
         guard let content = panel.contentView else { return }
         content.autoresizingMask = [.width, .height]
 
-        // 文本区：只读、可选中（NSTextView 放进 NSScrollView，长文本可滚动）；位置由 layoutContent 统一算
+        // 文本区：圆角卡片底 + 透明 NSTextView（只读、可选中、长文本可滚动）；位置由 layoutContent 统一算
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        textView.defaultParagraphStyle = paragraph
+        textView.typingAttributes = [.font: NSFont.systemFont(ofSize: 13, weight: .regular),
+                                     .foregroundColor: NSColor.labelColor]
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = false
         textView.importsGraphics = false
-        textView.drawsBackground = true
-        textView.backgroundColor = .textBackgroundColor
+        textView.drawsBackground = false
+        textView.backgroundColor = .clear
         textView.textColor = .labelColor
         textView.font = .systemFont(ofSize: 13)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
-        textView.textContainerInset = NSSize(width: 6, height: 8)
+        textView.textContainerInset = NSSize(width: 12, height: 10)
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.string = text
+        textView.textStorage?.addAttributes([.font: NSFont.systemFont(ofSize: 13),
+                                             .foregroundColor: NSColor.labelColor,
+                                             .paragraphStyle: paragraph],
+                                            range: NSRange(location: 0, length: textView.string.utf16.count))
 
         scrollView.autoresizingMask = [.width, .height]
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
-        scrollView.borderType = .bezelBorder
-        scrollView.drawsBackground = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
         scrollView.documentView = textView
+        content.addSubview(textCard)
         content.addSubview(scrollView)
 
         // 提示行（只在降级窗口出现，位于按钮条上方）
@@ -240,9 +251,11 @@ final class OCRResultPanelController: NSWindowController {
                                      width: bounds.width - m * 2, height: Metrics.hintHeight)
         }
         let scrollY = buttonY + h + 10 + hintBlock
-        scrollView.frame = NSRect(x: m, y: scrollY,
-                                  width: bounds.width - m * 2,
-                                  height: bounds.height - scrollY - m)
+        let textFrame = NSRect(x: m, y: scrollY,
+                               width: bounds.width - m * 2,
+                               height: bounds.height - scrollY - m)
+        textCard.frame = textFrame
+        scrollView.frame = textFrame
 
         // 从右往左排：复制（最右）→ 打开链接（可选）→ 精确识别（可选）→ 关闭（最左）
         let copyX = bounds.width - m - w
@@ -325,6 +338,18 @@ final class OCRResultPanelController: NSWindowController {
         DispatchQueue.main.async {
             handler()
         }
+    }
+}
+
+/// 结果文本的圆角卡片底（跟随系统深浅色；NSTextView 透明叠在上面）
+private final class OCRTextCardView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        NSColor.controlBackgroundColor.setFill()
+        path.fill()
+        NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+        path.lineWidth = 1
+        path.stroke()
     }
 }
 

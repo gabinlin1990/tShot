@@ -22,6 +22,30 @@ enum SettingsPage: CaseIterable {
         case .ocr: return L10n.t("OCR", "OCR")
         }
     }
+
+    /// 页面副标题（说明这一页管什么）
+    var subtitle: String {
+        switch self {
+        case .general:
+            return L10n.t("界面语言、状态栏图标、登录时自动启动与更新",
+                          "Language, menu-bar icon, launch at login and updates")
+        case .shortcuts:
+            return L10n.t("五个全局快捷键：截图、录屏、贴图、历史截图与文字识别",
+                          "Five global shortcuts: capture, recording, pin, history and OCR")
+        case .capture:
+            return L10n.t("默认保存行为、自动保存目录、图片格式与截图暂存",
+                          "Save behavior, auto-save folder, image format and screenshot shelf")
+        case .recording:
+            return L10n.t("录屏默认保存行为、保存目录与视频格式",
+                          "Recording save behavior, folder and video format")
+        case .annotate:
+            return L10n.t("工具默认样式与选区快捷键（录制与冲突检测）",
+                          "Default tool styles and selection shortcuts")
+        case .ocr:
+            return L10n.t("识别精度与本地 Vision 运行依赖",
+                          "Recognition accuracy and local Vision requirements")
+        }
+    }
 }
 
 /// 「tShot 设置」窗口：左侧分区导航 + 右侧表单，程序员简洁风（无图标 / 无卡片装饰）。
@@ -317,6 +341,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let row = sidebarTable.selectedRow
         guard SettingsPage.allCases.indices.contains(row) else { return }
         switchPage(to: SettingsPage.allCases[row])
+    }
+
+    /// 侧栏选中态改自绘圆角胶囊（默认整行蓝条太重）
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        SettingsSidebarRowView()
     }
 
     // MARK: - 动作
@@ -673,9 +702,9 @@ private final class SettingsSidebarCellView: NSTableCellView {
 
     init(width: CGFloat) {
         super.init(frame: .zero)
-        label.font = NSFont.systemFont(ofSize: 13)
+        label.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         label.textColor = .labelColor
-        label.frame = NSRect(x: 18, y: 7, width: width - 28, height: 18)
+        label.frame = NSRect(x: 20, y: 7, width: width - 32, height: 18)
         label.autoresizingMask = [.width]
         addSubview(label)
         textField = label
@@ -687,7 +716,25 @@ private final class SettingsSidebarCellView: NSTableCellView {
 
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet {
-            label.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor
+            // 选中态由自绘胶囊表示，文字保持 labelColor；选中时加粗一档
+            label.textColor = .labelColor
+            label.font = NSFont.systemFont(ofSize: 13, weight: backgroundStyle == .emphasized ? .semibold : .regular)
         }
+    }
+}
+
+/// 侧栏选中行：内缩圆角胶囊（accent 淡底 + 细边），替代默认整行蓝条
+private final class SettingsSidebarRowView: NSTableRowView {
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let rect = bounds.insetBy(dx: 8, dy: 3)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7)
+        NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
+        path.fill()
+        NSColor.controlAccentColor.withAlphaComponent(0.32).setStroke()
+        path.lineWidth = 1
+        path.stroke()
     }
 }

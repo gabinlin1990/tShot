@@ -52,13 +52,23 @@ extension SettingsWindowController {
         let clipSize = scrollView.contentSize
         let pageWidth = clipSize.width
         let sectionWidth = pageWidth - Self.sideMargin * 2
+        let headerHeight: CGFloat = 44
+        let headerGap: CGFloat = 14
         let sectionsHeight = specs.reduce(0) { $0 + $1.height }
             + Self.cardGap * CGFloat(max(specs.count - 1, 0))
-        let totalHeight = Self.topMargin + sectionsHeight + Self.bottomMargin
+        let totalHeight = Self.topMargin + headerHeight + headerGap + sectionsHeight + Self.bottomMargin
         let documentHeight = max(totalHeight, clipSize.height)
         documentView.frame = NSRect(x: 0, y: 0, width: pageWidth, height: documentHeight)
 
-        var cursorTop = documentHeight - Self.topMargin
+        let header = SettingsPageHeaderView(
+            frame: NSRect(x: Self.sideMargin, y: documentHeight - Self.topMargin - headerHeight,
+                          width: sectionWidth, height: headerHeight),
+            title: selectedPage.title,
+            subtitle: selectedPage.subtitle
+        )
+        documentView.addSubview(header)
+
+        var cursorTop = documentHeight - Self.topMargin - headerHeight - headerGap
         for spec in specs {
             let section = SettingsSectionView(
                 frame: NSRect(x: Self.sideMargin, y: cursorTop - spec.height,
@@ -605,4 +615,41 @@ extension SettingsWindowController {
             }
         ]
     }
+}
+
+
+/// 设置页顶部标题 + 副标题（区分当前分区，页面不再一上来只有分区小标题）
+private final class SettingsPageHeaderView: NSView {
+    private let title: String
+    private let subtitle: String
+
+    init(frame: NSRect, title: String, subtitle: String) {
+        self.title = title
+        self.subtitle = subtitle
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 20, weight: .bold),
+            .foregroundColor: NSColor.labelColor
+        ]
+        let titleSize = (title as NSString).size(withAttributes: titleAttrs)
+        (title as NSString).draw(at: CGPoint(x: 0, y: bounds.maxY - titleSize.height),
+                                 withAttributes: titleAttrs)
+        let subAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12),
+            .foregroundColor: NSColor.secondaryLabelColor
+        ]
+        let subSize = (subtitle as NSString).size(withAttributes: subAttrs)
+        (subtitle as NSString).draw(at: CGPoint(x: 0, y: 2), withAttributes: subAttrs)
+        _ = subSize
+    }
+
+    override func accessibilityLabel() -> String? { title }
+    override func accessibilityHelp() -> String? { subtitle }
 }

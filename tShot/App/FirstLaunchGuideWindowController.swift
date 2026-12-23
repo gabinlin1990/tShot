@@ -13,7 +13,7 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
     private let history: HotKeyConfig
     private let ocr: HotKeyConfig
 
-    static let windowSize = CGSize(width: 420, height: 372)
+    static let windowSize = CGSize(width: 460, height: 470)
 
     init(capture: HotKeyConfig, recording: HotKeyConfig, pin: HotKeyConfig,
          history: HotKeyConfig = .historyDefaultValue,
@@ -51,47 +51,80 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         guard let content = window?.contentView else { return }
         content.subviews.forEach { $0.removeFromSuperview() }
         let width = content.bounds.width
+        let height = content.bounds.height
+
+        // 图标徽标：圆角底 + 单色 logo
+        let badge = GuideBadgeView(frame: NSRect(x: 24, y: height - 72, width: 44, height: 44))
+        content.addSubview(badge)
+        let logo = NSImageView(frame: NSRect(x: 24 + 9, y: height - 72 + 9, width: 26, height: 26))
+        logo.image = StatusBarIcon.image
+        logo.contentTintColor = .labelColor
+        logo.imageScaling = .scaleProportionallyUpOrDown
+        content.addSubview(logo)
 
         let title = NSTextField(labelWithString: FirstLaunchGuide.title())
-        title.frame = NSRect(x: 20, y: 318, width: width - 40, height: 26)
-        title.font = NSFont.systemFont(ofSize: 18, weight: .semibold)
+        title.frame = NSRect(x: 84, y: height - 58, width: width - 108, height: 28)
+        title.font = NSFont.systemFont(ofSize: 20, weight: .bold)
+        title.lineBreakMode = .byTruncatingTail
         content.addSubview(title)
 
         let subtitle = NSTextField(labelWithString: FirstLaunchGuide.subtitle())
-        subtitle.frame = NSRect(x: 20, y: 278, width: width - 40, height: 34)
+        subtitle.frame = NSRect(x: 84, y: height - 98, width: width - 108, height: 34)
         subtitle.font = NSFont.systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
         subtitle.maximumNumberOfLines = 2
         subtitle.lineBreakMode = .byWordWrapping
         content.addSubview(subtitle)
 
-        // 五个热键行：左边名字，右边实际按键（取自当前生效的热键，用户改过就显示改后的）
+        // 快捷键卡片：五行，键位做成键帽胶囊
         let rows = FirstLaunchGuide.hotkeyRows(capture: capture, recording: recording, pin: pin,
                                                history: history, ocr: ocr)
-        for (index, row) in rows.enumerated() {
-            let y = 242 - CGFloat(index) * 26
-            let name = NSTextField(labelWithString: row.title)
-            name.frame = NSRect(x: 20, y: y, width: 200, height: 22)
-            name.font = NSFont.systemFont(ofSize: 13)
-            content.addSubview(name)
+        let rowHeight: CGFloat = 34
+        let cardPadding: CGFloat = 10
+        let cardWidth = width - 48
+        let cardHeight = cardPadding * 2 + rowHeight * CGFloat(rows.count)
+        let cardX: CGFloat = 24
+        let cardY = height - 114 - cardHeight
+        let card = GuideCardView(frame: NSRect(x: cardX, y: cardY, width: cardWidth, height: cardHeight))
+        content.addSubview(card)
 
-            let value = NSTextField(labelWithString: row.value)
-            value.frame = NSRect(x: width - 220, y: y, width: 200, height: 22)
-            value.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
-            value.alignment = .right
-            content.addSubview(value)
+        for (index, row) in rows.enumerated() {
+            let rowBottom = cardHeight - cardPadding - CGFloat(index + 1) * rowHeight
+            let name = NSTextField(labelWithString: row.title)
+            name.frame = NSRect(x: 16, y: rowBottom + 8, width: 180, height: 18)
+            name.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+            card.addSubview(name)
+
+            let keycap = GuideKeycapView(text: row.value)
+            keycap.frame = NSRect(x: cardWidth - 16 - keycap.fittingWidth,
+                                  y: rowBottom + (rowHeight - 24) / 2,
+                                  width: keycap.fittingWidth, height: 24)
+            card.addSubview(keycap)
+
+            if index < rows.count - 1 {
+                let separator = GuideSeparatorView(frame: NSRect(x: 16, y: rowBottom, width: cardWidth - 32, height: 1))
+                card.addSubview(separator)
+            }
         }
 
-        // 屏幕录制权限状态（只查询不弹窗）
+        // 屏幕录制权限卡片（只查询不弹窗）
         let granted = ScreenPermission.isGranted
+        let permissionY = cardY - 14 - 42
+        let permissionCard = GuideCardView(frame: NSRect(x: 24, y: permissionY, width: width - 48, height: 42))
+        content.addSubview(permissionCard)
+
+        let dot = GuideStatusDotView(frame: NSRect(x: 16, y: 14, width: 14, height: 14), granted: granted)
+        permissionCard.addSubview(dot)
+
         let permission = NSTextField(labelWithString: FirstLaunchGuide.permissionText(granted: granted))
-        permission.frame = NSRect(x: 20, y: 100, width: width - 40, height: 20)
+        permission.frame = NSRect(x: 40, y: 11, width: cardWidth - 56, height: 20)
         permission.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         permission.textColor = granted ? .systemGreen : .systemOrange
-        content.addSubview(permission)
+        permission.lineBreakMode = .byTruncatingTail
+        permissionCard.addSubview(permission)
 
         let footer = NSTextField(labelWithString: FirstLaunchGuide.footer())
-        footer.frame = NSRect(x: 20, y: 62, width: width - 40, height: 30)
+        footer.frame = NSRect(x: 24, y: permissionY - 10 - 32, width: width - 48, height: 32)
         footer.font = NSFont.systemFont(ofSize: 11)
         footer.textColor = .secondaryLabelColor
         footer.maximumNumberOfLines = 2
@@ -102,14 +135,14 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         let settingsButton = NSButton(title: L10n.t("打开系统设置", "Open System Settings"),
                                       target: self, action: #selector(openPermissionSettings))
         settingsButton.bezelStyle = .rounded
-        settingsButton.frame = NSRect(x: 20, y: 18, width: 160, height: 30)
+        settingsButton.frame = NSRect(x: 24, y: 20, width: 160, height: 32)
         content.addSubview(settingsButton)
 
         let acknowledge = NSButton(title: L10n.t("知道了", "Got it"),
                                    target: self, action: #selector(acknowledge))
         acknowledge.bezelStyle = .rounded
         acknowledge.keyEquivalent = "\r"
-        acknowledge.frame = NSRect(x: width - 130, y: 18, width: 110, height: 30)
+        acknowledge.frame = NSRect(x: width - 24 - 120, y: 20, width: 120, height: 32)
         content.addSubview(acknowledge)
     }
 
@@ -140,5 +173,98 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         DispatchQueue.main.async {
             handler?()
         }
+    }
+}
+
+// MARK: - 引导窗小部件
+
+/// 圆角卡片底：跟随系统深浅色（controlBackgroundColor + 细边）
+private final class GuideCardView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        NSColor.controlBackgroundColor.setFill()
+        path.fill()
+        NSColor.separatorColor.withAlphaComponent(0.55).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+/// 卡片里的细分隔线
+private final class GuideSeparatorView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.withAlphaComponent(0.45).setFill()
+        bounds.fill()
+    }
+}
+
+/// 顶部圆角徽标：accent 淡底 + tShot 单色 logo
+private final class GuideBadgeView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12)
+        NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
+        path.fill()
+    }
+}
+
+/// 快捷键键帽：圆角胶囊 + 等宽字
+private final class GuideKeycapView: NSView {
+    let text: String
+    let fittingWidth: CGFloat
+
+    init(text: String) {
+        self.text = text
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        ]
+        let textWidth = ceil((text as NSString).size(withAttributes: attributes).width)
+        self.fittingWidth = max(44, textWidth + 20)
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        path.fill()
+        NSColor.separatorColor.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph
+        ]
+        let size = (text as NSString).size(withAttributes: attributes)
+        let rect = NSRect(x: 0, y: (bounds.height - size.height) / 2, width: bounds.width, height: size.height)
+        (text as NSString).draw(in: rect, withAttributes: attributes)
+    }
+}
+
+/// 权限状态圆点：外圈淡色光晕 + 实心点
+private final class GuideStatusDotView: NSView {
+    let granted: Bool
+
+    init(frame: NSRect, granted: Bool) {
+        self.granted = granted
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let color: NSColor = granted ? .systemGreen : .systemOrange
+        color.withAlphaComponent(0.22).setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+        let inner = bounds.insetBy(dx: 4, dy: 4)
+        color.setFill()
+        NSBezierPath(ovalIn: inner).fill()
     }
 }
