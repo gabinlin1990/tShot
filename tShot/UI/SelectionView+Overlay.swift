@@ -22,7 +22,7 @@ extension SelectionView {
     /// 只在「没在拖动、且还没定下选区」时高亮：单击窗口 / 拖框一旦定下选区，
     /// 就退出选窗口的吸附预览（否则蓝框会和选区边框叠在一起，看起来还停在吸附态）。
     func updateHighlightedWindow(at point: CGPoint?) {
-        guard case .none = mode, selection.isNull, let point else {
+        guard case .none = drag.mode, selection.isNull, let point else {
             if highlightedWindow != nil { highlightedWindow = nil }
             return
         }
@@ -48,7 +48,7 @@ extension SelectionView {
 
     /// 拉伸选区：只吸附被拖动的那些边
     func snappedResizedRect(_ handle: SelectionGeometry.Handle, to point: CGPoint, snapping: Bool = true) -> CGRect {
-        SelectionSnap.resized(base: resizeBaseRect, handle: handle, to: point,
+        SelectionSnap.resized(base: drag.resizeBaseRect, handle: handle, to: point,
                               candidates: snapping ? snapCandidates() : .empty, bounds: bounds)
     }
 
@@ -57,8 +57,8 @@ extension SelectionView {
                                        snapping: Bool = true) -> CGRect {
         let snapped = SelectionSnap.snapDraggedPoint(point, handle: handle,
                                                      candidates: snapping ? snapCandidates() : .empty,
-                                                     base: resizeBaseRect)
-        return SelectionGeometry.resized(base: resizeBaseRect, handle: handle, to: snapped)
+                                                     base: drag.resizeBaseRect)
+        return SelectionGeometry.resized(base: drag.resizeBaseRect, handle: handle, to: snapped)
     }
 
     /// 记下当前选区贴住的候选边（拖动时画一条淡蓝参考线，明确"吸到了"）。
@@ -93,7 +93,7 @@ extension SelectionView {
 
     /// 悬停光标：选区外十字准星 / 选区内抓手 / 手柄对应方向的拉伸 / 工具栏箭头
     func applyHoverCursor(at point: CGPoint) {
-        guard textEditor == nil, numericEditor == nil, case .none = mode else { return }
+        guard textEditor == nil, numericEditor == nil, case .none = drag.mode else { return }
         let shape = SelectionCursor.shape(at: point, selection: selection, annotations: annotations,
                                           selectedAnnotationIndex: selectedAnnotationIndex,
                                           activeTool: session.activeTool,
@@ -102,7 +102,7 @@ extension SelectionView {
     }
 
     /// 拖动中的光标：拉框 / 画标注 → 十字；移动 → 闭手；手柄 → 对应方向的拉伸
-    func applyDraggingCursor(for dragMode: DragMode) {
+    func applyDraggingCursor(for dragMode: SelectionDragState.Mode) {
         switch dragMode {
         case .creating, .drawingAnnotation:
             SelectionCursor.apply(.crosshair)
@@ -148,7 +148,7 @@ extension SelectionView {
     func magnifierVisibility() -> ColorMagnifier.Visibility {
         guard let cursor = cursorPoint else { return ColorMagnifier.Visibility(isCursorInside: false) }
         var dragging = false
-        if case .none = mode {} else { dragging = true }
+        if case .none = drag.mode {} else { dragging = true }
         return ColorMagnifier.Visibility(
             isCursorInside: bounds.contains(cursor),
             isDragging: dragging,
