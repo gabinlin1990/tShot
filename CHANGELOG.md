@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 重构：分层归位与手势状态收拢
+- **分层归位（纯搬迁，逻辑零改动）**：`OCRProgressHUD` / `OCRResultPanelController` 从 `Capabilities/OCR/` 移到 `UI/`，`OCRSelectionService` 移到 `Flows/`，`ScreenCapturer` 从 `Domain/` 移到 `Capabilities/Capture/`；`scripts/test.sh` 编译路径、`tShot.xcodeproj/project.xcproj` 的 `tShotTests/compile-sources` 文件表、`docs/ARCHITECTURE.md` 目录树同步
+- **`SelectionView` 手势临时状态收进 `SelectionDragState`**（`tShot/Domain/SelectionDragState.swift`）：`mode`（连同原 `DragMode` 枚举 → `SelectionDragState.Mode`）、`anchor`、`moveGrabOffset`、`resizeBaseRect`、`draftAnnotation`、`annotationDragBase`、`annotationDragStart`、`controlDragAnchor`、`controlDragStarted` 收成值类型，`isAdjustingSelection` 成为它的计算属性；`SelectionView` 存储属性 76 → 68，清理时机与判定顺序原样不变；新增 `SelectionDragStateTests` 30 项（模式分类 / 相等性 / 值语义），测试 52 组 4516 项
+
 ### 性能 / 内存
 - **历史截图窗口缩略图异步解码**：打开 / 新截图入库时先出占位图标，后台串行按 480px 解码并逐张填入；关窗 / 刷新用 token 丢弃过期结果，避免暂存满时主线程一次性解码 30 张卡顿
 - **长截图预览图采样提速**：`CanvasBuffer.makePreviewCGImage` 最近邻缩放改用预计算列偏移 + 原始指针整像素搬运，仍保持逐字节等价的底部视口裁切与约 1MB 内存
