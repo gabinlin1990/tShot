@@ -1,8 +1,9 @@
 import AVFoundation
 import Cocoa
+import ImageIO
 
 /// 录后预览小窗：点「停止录制」之后、弹保存面板之前，先让你看一眼录成什么样。
-/// - MP4 用 AVPlayerLayer 循环播放；GIF 用 NSImageView 播放动图
+/// - MP4 用 AVPlayerLayer 循环播放；GIF 用按需解码的流式逐帧播放（只保留当前帧，不把整段动图读进内存）
 /// - 下面一行显示「时长 · 尺寸 · 文件大小」
 /// - 再下面是裁剪条：两个把手拖出要保留的区间（去头 / 去尾），区间等于全程就是不裁剪
 /// - 「保存…」→ 走现有的 NSSavePanel 逻辑（`onSave`，带上当前裁剪区间）；
@@ -17,6 +18,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     var onDiscard: (() -> Void)?
 
     private var player: AVPlayer?
+    /// GIF 预览：按帧解码只保留当前帧（不再 NSImage(contentsOf:) 整段加载）
+    private let gifPlayer: GIFPreviewPlayer?
     private let previewView: PreviewView
     /// 原片时长（裁剪区间的上限）
     private let duration: TimeInterval
@@ -42,10 +45,19 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
         duration = max(0, result.duration)
         trim = RecordingTrim.full(duration: duration)
-        previewView = PreviewView(frame: CGRect(origin: .zero, size: Self.contentSize),
-                                  summary: RecordingGeometry.previewSummary(duration: result.duration,
-                                                                           pixelSize: result.pixelSize,
-                                                                           fileSize: fileSize))
+        let view = PreviewView(frame: CGRect(origin: .zero, size: Self.contentSize),
+                               summary: RecordingGeometry.previewSummary(duration: result.duration,
+                                                                         pixelSize: result.pixelSize,
+                                                                         fileSize: fileSize))
+        previewView = view
+        if format == .gif {
+            let gif = GIFPreviewPlayer(url: result.url, maxPixelSize: 960,
+                                       rangeStart: 0, rangeEnd: duration)
+            gif?.onFrame = { [weak view] image in view?.attachFrame(image) }
+            gifPlayer = gif
+        } else {
+            gifPlayer = nil
+        }
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: Self.contentSize),
                               styleMask: [.titled, .closable],
                               backing: .buffered,
@@ -75,8 +87,6 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                     self.previewView.setPlayheadTime(seconds.isFinite ? seconds : nil)
                 }
             }
-        } else {
-            previewView.attachImage(NSImage(contentsOf: result.url))
         }
         previewView.onSave = { [weak self] in self?.finish(save: true) }
         previewView.onDiscard = { [weak self] in self?.finish(save: false) }
@@ -102,17 +112,20 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         if let playheadObserver, let player {
             player.removeTimeObserver(playheadObserver)
         }
+        gifPlayer?.stop()
     }
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
         window?.makeKeyAndOrderFront(nil)
         player?.play()
+        gifPlayer?.play()
     }
 
     /// 关闭窗口（红叉）= 丢弃（裁剪导出中关窗不算丢弃，导出会继续走完）
     func windowWillClose(_ notification: Notification) {
         player?.pause()
+        gifPlayer?.stop()
         finish(save: false)
     }
 
@@ -134,6 +147,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         let clamped = newTrim.clamped(to: duration)
         trim = clamped
         previewView.configure(trim: clamped, duration: duration)
+        if committed, let gifPlayer {
+            gifPlayer.setRange(start: clamped.start, end: clamped.end)
+        }
         syncPlaybackRange()
         if committed {
             seekPlayerToTrimStart()
@@ -165,25 +181,33 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
     }
 
-    /// 空格：暂停 / 继续预览（GIF 没有 AVPlayer 时不响应）
+    /// 空格：暂停 / 继续预览（MP4 和 GIF 都响应）
     private func togglePreviewPlayback() {
-        guard let player, !isTrimming, !didFinish else { return }
-        if player.timeControlStatus == .playing {
-            player.pause()
+        guard !isTrimming, !didFinish else { return }
+        if let player {
+            if player.timeControlStatus == .playing {
+                player.pause()
+            } else {
+                player.play()
+            }
         } else {
-            player.play()
+            gifPlayer?.togglePause()
         }
     }
 
     /// 点裁剪条轨道：预览播放头跳到该时刻（裁剪中夹在保留区间内）
     private func seekPreview(to time: TimeInterval) {
-        guard let player, !isTrimming, !didFinish else { return }
+        guard !isTrimming, !didFinish else { return }
         let trimmed = !trim.isFull(duration: duration)
         let lower = trimmed ? trim.start : 0
         let upper = trimmed ? max(trim.start, trim.end - 0.05) : max(0, duration - 0.05)
         let target = min(max(time, lower), upper)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        if let player {
+            player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero)
+        } else {
+            gifPlayer?.seek(to: target)
+        }
     }
 
     /// 把播放头挪到裁剪起点并继续播
@@ -201,6 +225,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     func setTrimming(_ trimming: Bool) {
         guard !didFinish else { return }
         isTrimming = trimming
+        gifPlayer?.setSuspended(trimming)
         previewView.setBusy(trimming)
     }
 
@@ -217,8 +242,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             player.removeTimeObserver(playheadObserver)
         }
         playheadObserver = nil
+        gifPlayer?.stop()
         previewView.attach(nil)
-        previewView.attachImage(nil)
+        previewView.attachFrame(nil)
         onSave = nil
         onDiscard = nil
         window?.delegate = nil
@@ -382,9 +408,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             videoView.isHidden = player == nil
         }
 
-        func attachImage(_ image: NSImage?) {
-            imageView.image = image
-            imageView.animates = image != nil
+        /// GIF 流式预览：每次只换当前帧（NSImageView 不开 animates，避免整段动图解码常驻）
+        func attachFrame(_ image: CGImage?) {
+            imageView.animates = false
+            imageView.image = image.map { NSImage(cgImage: $0, size: CGSize(width: $0.width, height: $0.height)) }
             imageView.isHidden = image == nil
         }
 
@@ -704,5 +731,201 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             playerLayer.frame = bounds
             CATransaction.commit()
         }
+    }
+}
+
+
+/// GIF 流式预览播放器：按 ImageIO 逐帧解码（缩到 maxPixelSize 供预览），只保留当前帧；
+/// 支持裁剪区间循环（setRange）、暂停/继续（togglePause）、点击跳转（seek），不再用 NSImage(contentsOf:) 整段加载。
+private final class GIFPreviewPlayer {
+    var onFrame: ((CGImage?) -> Void)?
+
+    private let source: CGImageSource
+    private let maxPixelSize: Int
+    private let timings: [(index: Int, start: TimeInterval, end: TimeInterval)]
+    private let totalDuration: TimeInterval
+    private var rangeStart: TimeInterval = 0
+    private var rangeEnd: TimeInterval = 0
+    private var currentTime: TimeInterval = 0
+    private var currentIndex = -1
+    private var timer: Timer?
+    private var isActive = false
+    private var isPaused = false
+    private var isSuspended = false
+
+    init?(url: URL, maxPixelSize: Int = 960, rangeStart: TimeInterval, rangeEnd: TimeInterval) {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+        var timings: [(index: Int, start: TimeInterval, end: TimeInterval)] = []
+        var cursor = 0.0
+        for index in 0..<count {
+            let delay = Self.frameDelay(of: source, index: index)
+            timings.append((index, cursor, cursor + delay))
+            cursor += delay
+        }
+        guard cursor > 0 else { return nil }
+        self.source = source
+        self.maxPixelSize = max(64, maxPixelSize)
+        self.timings = timings
+        self.totalDuration = cursor
+        let lower = min(max(rangeStart, 0), cursor)
+        let upper = min(max(rangeEnd, lower), cursor)
+        self.rangeStart = lower
+        self.rangeEnd = upper > lower ? upper : cursor
+        self.currentTime = lower
+    }
+
+    func play() {
+        isActive = true
+        isPaused = false
+        isSuspended = false
+        currentTime = rangeStart
+        currentIndex = -1
+        schedule()
+    }
+
+    func stop() {
+        isActive = false
+        isPaused = false
+        isSuspended = false
+        timer?.invalidate()
+        timer = nil
+        currentIndex = -1
+        onFrame?(nil)
+    }
+
+    func togglePause() {
+        guard isActive, !isSuspended else { return }
+        isPaused.toggle()
+        if isPaused {
+            timer?.invalidate()
+            timer = nil
+        } else {
+            schedule()
+        }
+    }
+
+    /// 导出裁剪中暂停预览，失败恢复时接着播（不改变用户手动暂停状态）
+    func setSuspended(_ suspended: Bool) {
+        guard isSuspended != suspended else { return }
+        isSuspended = suspended
+        if suspended {
+            timer?.invalidate()
+            timer = nil
+        } else if isActive, !isPaused {
+            schedule()
+        }
+    }
+
+    /// 裁剪区间变了：重定位到新区间起点并继续（即使暂停也先显示起点帧）
+    func setRange(start: TimeInterval, end: TimeInterval) {
+        let lower = min(max(start, 0), totalDuration)
+        let upper = min(max(end, lower), totalDuration)
+        rangeStart = lower
+        rangeEnd = upper > lower ? upper : totalDuration
+        currentTime = rangeStart
+        currentIndex = -1
+        timer?.invalidate()
+        timer = nil
+        guard isActive else { return }
+        showFrame(at: currentTime)
+        if !isPaused, !isSuspended {
+            scheduleTimer()
+        }
+    }
+
+    func seek(to time: TimeInterval) {
+        let target = min(max(time, rangeStart), max(rangeStart, rangeEnd - 0.001))
+        currentTime = target
+        currentIndex = -1
+        timer?.invalidate()
+        timer = nil
+        guard isActive else { return }
+        showFrame(at: currentTime)
+        if !isPaused, !isSuspended {
+            scheduleTimer()
+        }
+    }
+
+    private func schedule() {
+        guard isActive, !isPaused, !isSuspended else { return }
+        if currentTime < rangeStart - 0.0005 || currentTime >= rangeEnd - 0.0005 {
+            currentTime = rangeStart
+            currentIndex = -1
+        }
+        showFrame(at: currentTime)
+        scheduleTimer()
+    }
+
+    private func scheduleTimer() {
+        timer?.invalidate()
+        timer = nil
+        guard let timing = timing(at: currentTime) else { return }
+        let frameEnd = min(timing.end, rangeEnd)
+        let wait = max(0.01, frameEnd - currentTime)
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            self?.tick()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func tick() {
+        timer = nil
+        guard isActive, !isPaused, !isSuspended else { return }
+        guard let timing = timing(at: currentTime) else { return }
+        currentTime = min(timing.end, rangeEnd)
+        if currentTime >= rangeEnd - 0.0005 {
+            currentTime = rangeStart
+            currentIndex = -1
+        }
+        schedule()
+    }
+
+    private func showFrame(at time: TimeInterval) {
+        guard let timing = timing(at: time) else { return }
+        guard timing.index != currentIndex else { return }
+        currentIndex = timing.index
+        if let image = frameImage(at: timing.index) {
+            onFrame?(image)
+        }
+    }
+
+    private func timing(at time: TimeInterval) -> (index: Int, start: TimeInterval, end: TimeInterval)? {
+        if let match = timings.first(where: { time >= $0.start && time < $0.end - 0.0005 }) {
+            return match
+        }
+        return timings.last(where: { time >= $0.start }) ?? timings.first
+    }
+
+    /// 解一帧并缩到预览尺寸（原图帧在函数结束即释放，只留当前显示的小帧）
+    private func frameImage(at index: Int) -> CGImage? {
+        guard let full = CGImageSourceCreateImageAtIndex(source, index, nil) else { return nil }
+        let width = full.width
+        let height = full.height
+        let maxSide = max(width, height)
+        guard maxSide > maxPixelSize, maxSide > 0 else { return full }
+        let scale = Double(maxPixelSize) / Double(maxSide)
+        let outW = max(1, Int((Double(width) * scale).rounded()))
+        let outH = max(1, Int((Double(height) * scale).rounded()))
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: outW, height: outH,
+                                  bitsPerComponent: 8, bytesPerRow: outW * 4, space: space,
+                                  bitmapInfo: bitmapInfo) else { return full }
+        ctx.interpolationQuality = .medium
+        ctx.draw(full, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+        return ctx.makeImage() ?? full
+    }
+
+    private static func frameDelay(of source: CGImageSource, index: Int) -> TimeInterval {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+              let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any] else { return 0.1 }
+        let unclamped = (gif[kCGImagePropertyGIFUnclampedDelayTime] as? NSNumber)?.doubleValue
+        let clamped = (gif[kCGImagePropertyGIFDelayTime] as? NSNumber)?.doubleValue
+        let delay = unclamped ?? clamped ?? 0.1
+        return delay > 0 ? delay : 0.1
     }
 }
