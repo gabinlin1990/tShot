@@ -374,9 +374,9 @@ final class LongCaptureController: @unchecked Sendable {
         finish()
         do {
             try autoreleasepool {
-                try ScreenshotOutput.copyToPasteboard(image)
+                let png = try ScreenshotOutput.copyToPasteboard(image)
                 longCaptureLogger.info("长图已复制到剪贴板: \(image.width)×\(image.height)")
-                addToShelf(image: image)
+                addToShelf(image: image, pngData: png)
             }
         } catch {
             showError(error)
@@ -400,6 +400,12 @@ final class LongCaptureController: @unchecked Sendable {
         isPaused = true
         overlayWindow?.orderOut(nil)
         previewPanel?.orderOut(nil)
+        // 保存面板可能开着很久：暂停期间先放掉「上一帧」和预览缩略图（画布要留着，取消后还得继续拼）
+        workQueue.sync {
+            self.lastSeenFrame = nil
+            self.lastSeenHash = nil
+            self.previewCache = nil
+        }
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -432,10 +438,16 @@ final class LongCaptureController: @unchecked Sendable {
     }
 
     /// 长图完成 / 保存成功 → 存入截图暂存（点尺寸按屏幕缩放比换算）
-    private func addToShelf(image: CGImage) {
+    /// - Parameter pngData: 已经编码好的 PNG（复制到剪贴板时顺手复用，长图重编码很贵）
+    private func addToShelf(image: CGImage, pngData: Data? = nil) {
         let scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 2
         let pointSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-        _ = ShelfStore().add(image: image, pointSize: pointSize)
+        if let pngData {
+            _ = ShelfStore().add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
+                                 pointSize: pointSize)
+        } else {
+            _ = ShelfStore().add(image: image, pointSize: pointSize)
+        }
     }
 
     private func resumeAfterSavePanel() {
@@ -483,7 +495,9 @@ final class LongCaptureController: @unchecked Sendable {
             self.previewCache = nil
             self.session = LongCaptureSession(config: self.config)
         }
-        onFinish?()
+        let callback = onFinish
+        onFinish = nil
+        callback?()
     }
 
     private func showError(_ error: Error) {

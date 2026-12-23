@@ -303,14 +303,15 @@ final class CaptureFlowController {
 
         switch forcedAction ?? preferences.confirmAction {
         case .copy:
+            let pngForShelf: Data?
             do {
-                try ScreenshotOutput.copyToPasteboard(image)
+                pngForShelf = try ScreenshotOutput.copyToPasteboard(image)
                 captureLogger.info("已复制到剪贴板: \(image.width)×\(image.height)")
             } catch {
                 showError(error)
                 return
             }
-            addToShelf(image: image, pointSize: pointSize)
+            addToShelf(image: image, pointSize: pointSize, pngData: pngForShelf)
             let autoSaved = autoSave(image: image, preferences: preferences)
             notify(image: image, action: .copy, autoSavedURL: autoSaved)
 
@@ -442,6 +443,20 @@ final class CaptureFlowController {
 
     private func closeMaskWindows() {
         for target in maskTargets {
+            // 断开视图上的全部回调，并清掉按需解码的方块缓存，帮整屏快照 / 预览图尽快释放
+            let view = target.view
+            view.onConfirm = nil
+            view.onSave = nil
+            view.onLongCapture = nil
+            view.onPin = nil
+            view.onCopy = nil
+            view.onRecordingSelectionChanged = nil
+            view.onAutoOCRSelection = nil
+            view.onCancel = nil
+            view.onSelectionChanged = nil
+            view.onSelectionSettled = nil
+            view.snapshot.releaseCaches()
+            target.window.makeFirstResponder(nil)
             target.window.close()
             // 立刻断开窗口对 SelectionView（整屏截图 + 遮罩位图）的引用，不等 AppKit 释放窗口
             target.window.contentView = nil
@@ -538,8 +553,16 @@ final class CaptureFlowController {
     }
 
     /// 截图成功（复制 / 保存）后顺手存入「截图暂存」（最近 N 张，存满丢最旧）
-    private func addToShelf(image: CGImage, pointSize: CGSize) {
-        if ShelfStore().add(image: image, pointSize: pointSize) != nil {
+    /// - Parameter pngData: 已经编码好的 PNG（复制到剪贴板时顺手传进来复用，避免整幅再编码一次）
+    private func addToShelf(image: CGImage, pointSize: CGSize, pngData: Data? = nil) {
+        let saved: ShelfEntry?
+        if let pngData {
+            saved = ShelfStore().add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
+                                     pointSize: pointSize)
+        } else {
+            saved = ShelfStore().add(image: image, pointSize: pointSize)
+        }
+        if saved != nil {
             captureLogger.info("已存入截图暂存（最多 \(ShelfStore.loadMaxCount()) 张）")
         }
     }

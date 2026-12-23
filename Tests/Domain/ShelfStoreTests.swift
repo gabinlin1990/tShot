@@ -193,6 +193,26 @@ func runShelfStoreTests() -> Int {
     shExpectEqual(changeCounter.count, 3, "清空发一次变更通知")
 
     // ============================================================
+    // MARK: - 复用已编码 PNG 入库（复制到剪贴板顺手复用，不再整幅重编码）
+    // ============================================================
+
+    let reuseStore = ShelfStore(directory: root.appendingPathComponent("reuse", isDirectory: true))
+    let reuseImage = shMakeImage(width: 30, height: 16, seed: 5)
+    if let png = ScreenshotOutput.pngData(reuseImage) {
+        let reused = reuseStore.add(pngData: png, pixelWidth: 30, pixelHeight: 16,
+                                    pointSize: CGSize(width: 15, height: 8),
+                                    createdAt: t0, maxCount: 5)
+        shExpect(reused != nil, "复用 PNG 数据入库成功")
+        shExpectEqual(reused?.pointSize, CGSize(width: 15, height: 8), "复用 PNG 的点尺寸原样保存")
+        let back = reuseStore.image(for: reused!)
+        shExpect(back?.width == 30 && back?.height == 16, "复用 PNG 入库后读回尺寸正确")
+        shExpect(reuseStore.add(pngData: png, pixelWidth: 0, pixelHeight: 16, pointSize: .zero) == nil,
+                 "像素尺寸为 0 → 拒绝入库")
+    } else {
+        shExpect(false, "pngData 编码失败")
+    }
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

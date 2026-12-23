@@ -102,6 +102,12 @@ final class ScreenSnapshot {
         self.colorSpace = space
     }
 
+    /// 丢弃已解码的方块缓存（遮罩关掉 / 不再取色时调用；压缩分块数据本身保留给合成裁剪用）
+    func releaseCaches() {
+        cachedTiles.removeAll()
+        cacheOrder.removeAll()
+    }
+
     // MARK: - 按需解码
 
     /// 取某个像素的 sRGB 颜色（放大镜 / C 取色用；命中缓存不重复解码）

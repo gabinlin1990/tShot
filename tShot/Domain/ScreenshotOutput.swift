@@ -112,13 +112,16 @@ enum ScreenshotOutput {
         try write(image, to: url, format: .png)
     }
 
-    /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）
-    static func copyToPasteboard(_ image: CGImage) throws {
+    /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）。
+    /// 返回刚编码出的 PNG 数据，调用方存暂存时可以复用，别再编码一遍。
+    @discardableResult
+    static func copyToPasteboard(_ image: CGImage) throws -> Data {
         try copyToPasteboard(image, pasteboard: .general)
     }
 
     /// 指定剪贴板（单测注入用）
-    static func copyToPasteboard(_ image: CGImage, pasteboard: NSPasteboard) throws {
+    @discardableResult
+    static func copyToPasteboard(_ image: CGImage, pasteboard: NSPasteboard) throws -> Data {
         guard let png = pngData(image) else { throw OutputError.encodeFailed }
 
         pasteboard.clearContents()
@@ -130,6 +133,7 @@ enum ScreenshotOutput {
         if let tiff = tiffData(image) {
             pasteboard.setData(tiff, forType: .tiff)
         }
+        return png
     }
 
     /// LZW 压缩的 TIFF（给只认 TIFF 的 App 用；ImageIO 直接产出，不走 NSImage）

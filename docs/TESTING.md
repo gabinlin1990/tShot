@@ -18,7 +18,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 42 个测试组、3349 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 42 个测试组、3355 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **无障碍元素清单**（`AccessibilityItemsTests`，216 项）：选区帮助文案动态取自快捷键事实源、工具栏元素标签 / 工具说明 / 确认动作跟随确认按钮标签、元素可用状态与 frame 换算、色盘通道步进、操作反馈播报文案（切工具 / 取色 / OCR / 速查 / 不可用原因）中英与无中文残留。
 - **`HotKeyConfig`**（`Tests/Domain/HotKeyConfigTests.swift`，44 项）：截图默认 ⌥⌘A、录屏默认 ⌥⌘R、贴图默认 ⌥⌘P、历史截图默认 ⌥⌘H、文字识别默认 ⌥⌘O（5 个槽位独立及默认值）、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。

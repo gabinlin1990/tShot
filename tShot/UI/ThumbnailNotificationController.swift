@@ -68,6 +68,7 @@ final class ThumbnailNotificationController: NSWindowController {
     }
 
     private func finish() {
+        notificationView.image = nil
         let handler = onDismiss
         onDismiss = nil
         close()

@@ -269,7 +269,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
             return
         }
         do {
-            try ScreenshotOutput.copyToPasteboard(image)
+            _ = try ScreenshotOutput.copyToPasteboard(image)
             close()
         } catch {
             showError(error)

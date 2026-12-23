@@ -283,6 +283,8 @@ final class OCRResultPanelController: NSWindowController {
         copyResetWork?.cancel()
         copyResetWork = nil
         copyButton.title = L10n.t("复制", "Copy")
+        onRefine = nil
+        textView.string = ""
         guard let handler = onClose else { return }
         onClose = nil
         DispatchQueue.main.async {

@@ -121,21 +121,30 @@ struct ShelfStore {
     func add(image: CGImage, pointSize: CGSize, createdAt: Date = Date(),
              maxCount: Int = ShelfStore.loadMaxCount()) -> ShelfEntry? {
         guard image.width > 0, image.height > 0, let png = Self.pngData(image) else { return nil }
+        return add(pngData: png, pixelWidth: image.width, pixelHeight: image.height,
+                   pointSize: pointSize, createdAt: createdAt, maxCount: maxCount)
+    }
+
+    /// 直接给已经编码好的 PNG 数据入库（复制到剪贴板时顺手复用那份 PNG，别整幅再编码一次）
+    @discardableResult
+    func add(pngData: Data, pixelWidth: Int, pixelHeight: Int, pointSize: CGSize,
+             createdAt: Date = Date(), maxCount: Int = ShelfStore.loadMaxCount()) -> ShelfEntry? {
+        guard pixelWidth > 0, pixelHeight > 0 else { return nil }
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             let id = UUID().uuidString
             let fileName = "\(id).png"
-            try png.write(to: directory.appendingPathComponent(fileName), options: .atomic)
+            try pngData.write(to: directory.appendingPathComponent(fileName), options: .atomic)
 
-            let width = pointSize.width > 0 ? pointSize.width : CGFloat(image.width) / 2
-            let height = pointSize.height > 0 ? pointSize.height : CGFloat(image.height) / 2
+            let width = pointSize.width > 0 ? pointSize.width : CGFloat(pixelWidth) / 2
+            let height = pointSize.height > 0 ? pointSize.height : CGFloat(pixelHeight) / 2
             let entry = ShelfEntry(
                 id: id,
                 fileName: fileName,
                 createdAt: createdAt,
-                pixelWidth: image.width,
-                pixelHeight: image.height,
+                pixelWidth: pixelWidth,
+                pixelHeight: pixelHeight,
                 pointWidth: Double(width),
                 pointHeight: Double(height)
             )

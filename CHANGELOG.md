@@ -9,6 +9,9 @@
 - 历史截图窗口：关闭时清空缩略图缓存（最多 30 张 480px；控制器保留复用，之前关闭后也一直留着）
 - OCR 降级窗口：点「精确识别」成功后立刻释放备用裁剪图 / 选项（之前等到结果窗关闭才释放）
 - 长截图结束：`finish()` 改为在 workQueue 上同步清掉 CanvasBuffer / 上一帧 / 预览缓存（之前 async + weak self，控制器先释放时会被跳过或延迟）
+- 复制到剪贴板后顺便复用刚编码出的 PNG 直接写暂存，复制一次不再整幅 PNG 编码两遍（`ScreenshotOutput.copyToPasteboard` 返回 PNG、`ShelfStore.add(pngData:...)`）
+- 关遮罩时顺手清掉 SelectionView 的全部回调、`ScreenSnapshot` 已解码方块缓存并 `makeFirstResponder(nil)`，让整屏快照 / 预览图更快释放
+- 长截图保存面板打开期间（暂停抓帧）先放掉上一帧、预览缩略图；结果浮窗 / 通知窗关闭时立刻清空文本、缩略图引用
 
 ## [1.0.19] - 2026-12-23
 
