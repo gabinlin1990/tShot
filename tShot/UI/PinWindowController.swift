@@ -199,6 +199,8 @@ private final class PinView: NSView {
     private var dragMode: DragMode = .none
     private var mouseDownScreenPoint: CGPoint = .zero
     private var frameAtMouseDown: CGRect = .zero
+    private var hoveredCorner: Corner?
+    private var hoverTrackingArea: NSTrackingArea?
 
     private let cornerHitSize: CGFloat = 14
     private let minSide: CGFloat = 32
@@ -206,6 +208,50 @@ private final class PinView: NSView {
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.acceptsMouseMovedEvents = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        // 中间区域（非四角）提示可拖动移动
+        let s = min(cornerHitSize, min(bounds.width, bounds.height) / 4)
+        let body = bounds.insetBy(dx: s, dy: s)
+        if body.width > 0, body.height > 0 {
+            addCursorRect(body, cursor: .openHand)
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let corner = corner(at: convert(event.locationInWindow, from: nil))
+        if corner != hoveredCorner {
+            hoveredCorner = corner
+            needsDisplay = true
+            if case .none = dragMode {
+                (corner == nil ? NSCursor.openHand : NSCursor.arrow).set()
+            }
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredCorner != nil {
+            hoveredCorner = nil
+            needsDisplay = true
+        }
+        NSCursor.arrow.set()
+    }
 
     // MARK: - 绘制
 
@@ -228,6 +274,29 @@ private final class PinView: NSView {
         PanelStyle.borderColor.setStroke()
         panelPath.lineWidth = PanelStyle.borderWidth
         panelPath.stroke()
+
+        // 四角悬停：画一个白色角标（配深色描边，深浅底图都看得清），提示可拖拽缩放
+        if let hoveredCorner {
+            let s = min(cornerHitSize, min(bounds.width, bounds.height) / 4)
+            let inset: CGFloat = 3
+            let length = max(5, min(12, s - 2))
+            let x = hoveredCorner.isRight ? bounds.width - inset : inset
+            let y = hoveredCorner.isTop ? bounds.height - inset : inset
+            let dx: CGFloat = hoveredCorner.isRight ? -length : length
+            let dy: CGFloat = hoveredCorner.isTop ? -length : length
+            let path = NSBezierPath()
+            path.move(to: CGPoint(x: x + dx, y: y))
+            path.line(to: CGPoint(x: x, y: y))
+            path.line(to: CGPoint(x: x, y: y + dy))
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            NSColor(calibratedWhite: 0, alpha: 0.55).setStroke()
+            path.lineWidth = 3.5
+            path.stroke()
+            NSColor(calibratedWhite: 1, alpha: 0.95).setStroke()
+            path.lineWidth = 1.75
+            path.stroke()
+        }
     }
 
     // MARK: - 鼠标
@@ -241,6 +310,7 @@ private final class PinView: NSView {
             dragMode = .resize(corner)
         } else {
             dragMode = .move
+            NSCursor.closedHand.set()
         }
     }
 
@@ -260,6 +330,7 @@ private final class PinView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         dragMode = .none
+        (hoveredCorner == nil ? NSCursor.openHand : NSCursor.arrow).set()
     }
 
     /// 四角拖拽：以对角为锚等比缩放（水平/垂直位移取影响更大的那个）

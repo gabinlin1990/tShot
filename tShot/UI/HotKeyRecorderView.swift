@@ -23,6 +23,7 @@ final class HotKeyRecorderView: NSView {
     init(config: HotKeyConfig) {
         self.config = config
         super.init(frame: .zero)
+        wantsLayer = true
     }
 
     required init?(coder: NSCoder) {
@@ -102,6 +103,7 @@ final class HotKeyRecorderView: NSView {
                 rejectionText = message
                 NSSound.beep()
                 needsDisplay = true
+                shake()
                 return
             }
             rejectionText = nil
@@ -111,6 +113,16 @@ final class HotKeyRecorderView: NSView {
         } else {
             NSSound.beep()                // 没带 ⌘/⌥/⌃ 或不支持的键：提示重按
         }
+    }
+
+    /// 冲突时横向轻抖（±5pt / 0.28s；系统开启「减弱动态效果」时跳过）
+    private func shake() {
+        guard PanelStyle.effectiveDuration(0.28) > 0 else { return }
+        let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        animation.values = [0, -5, 5, -4, 4, -2, 2, 0]
+        animation.duration = 0.28
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer?.add(animation, forKey: "hotkeyConflictShake")
     }
 
     private func endRecording() {
