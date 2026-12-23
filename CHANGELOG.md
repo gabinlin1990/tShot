@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [1.0.15] - 2026-12-23
+
+### 签名换成 Apple Development 证书：更新后「屏幕录制」授权跨版本保留
+- 发布包改用个人团队 `47P7D42GZW` 的 `Apple Development` 证书签名（之前是 ad-hoc：每次构建 cdhash 变，TCC 对不上 → 每次更新都要删掉重新授权）
+- 证书签名的 designated requirement 是「identifier + 证书」，换版本重建后仍然有效 → 以后更新不用再反复重新授权
+- ⚠️ 从 ad-hoc 版切到证书签名的第一版，装上后要重新授权一次「屏幕录制」（系统把它当新 App 一次），之后更新不会再掉
+- `scripts/make-release.sh` 默认改用证书签名（`TSHOT_ADHOC=1` 可退回 ad-hoc）
+
 ## [1.0.14] - 2026-12-23
 
 ### 长截图配准升级：块级 ZNCC 预检 + 全图兜底 + 全分辨率逐行复核
