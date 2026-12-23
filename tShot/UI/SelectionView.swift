@@ -31,6 +31,8 @@ class SelectionView: NSView {
 
     /// 冻结屏低内存快照：显示用降采样预览，取色 / 放大镜 / 裁剪按需解码原图方块
     let snapshot: ScreenSnapshot
+    /// 取色值格式（HEX / RGB / HSL）：进遮罩时读一次当前设置，放大镜信息行与 `C` 复制都按它输出
+    let copyFormat: ColorValueFormat
 
     // 分层渲染的图层（见 SelectionView+Layers.swift）：底图 / 暗化蒙层 / 选区与装饰 / 局部离屏叠加层
     let baseLayer = CALayer()
@@ -185,6 +187,7 @@ class SelectionView: NSView {
 
     init(frame frameRect: NSRect, snapshot: ScreenSnapshot) {
         self.snapshot = snapshot
+        self.copyFormat = ColorCopyFormatStore.load()
         styleStore = ToolStyleStore(persistingTo: .standard)
         super.init(frame: frameRect)
         wantsLayer = true

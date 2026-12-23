@@ -25,8 +25,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let historyHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .history), id: 4)
     /// 文字识别热键（默认 ⌥⌘O）：进入截图选区并自动识别
     let ocrHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .ocr), id: 5)
+    /// 取色热键（默认 ⌥⌘C）：冻结鼠标所在屏，单击复制颜色（不进截图选区）
+    let colorPickerHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .colorPicker), id: 8)
     let captureFlow = CaptureFlowController()
     let recordingFlow = RecordingFlowController()
+    let colorPickerFlow = ColorPickerFlowController()
     var captureItem: NSMenuItem!
     /// 全屏截图 / 窗口截图直达入口（不进选区遮罩）
     var fullScreenItem: NSMenuItem!
@@ -40,6 +43,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 录制中的「暂停 / 继续录制」（录制时才启用，标题跟着状态变）
     var pauseRecordingItem: NSMenuItem!
     var ocrItem: NSMenuItem!
+    /// 「取色」菜单项（热键 / 菜单都走 `startColorPicker`）
+    var colorPickerItem: NSMenuItem!
     var pinItem: NSMenuItem!
     var historyItem: NSMenuItem!
     var recentItem: NSMenuItem!
@@ -86,6 +91,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowItem = NSMenuItem(title: "", action: #selector(menuWindowCapture), keyEquivalent: "")
         windowItem.target = self
         menu.addItem(windowItem)
+
+        colorPickerItem = NSMenuItem(title: "", action: #selector(menuColorPicker), keyEquivalent: "")
+        colorPickerItem.target = self
+        menu.addItem(colorPickerItem)
 
         delayItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         delayItem.submenu = delayMenu
@@ -207,6 +216,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         ocrHotKeyCenter.register()
         updateOCRMenuShortcut()
+
+        // 取色热键：冻结鼠标所在屏、单击复制颜色（默认 ⌥⌘C，可在设置里改）
+        colorPickerHotKeyCenter.onPressed = { [weak self] in
+            self?.startColorPicker()
+        }
+        colorPickerHotKeyCenter.register()
+        updateColorPickerMenuShortcut()
 
         // 录制开始 / 结束：独立的红色停止按钮出现 / 收起（主状态栏图标不动）
         recordingStatusItem.onStop = { [weak self] in

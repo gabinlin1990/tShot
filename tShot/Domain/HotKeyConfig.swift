@@ -5,7 +5,7 @@ import Carbon.HIToolbox
 /// 负责：默认值、UserDefaults 持久化、显示字符串（⌥⌘A）、菜单 keyEquivalent 换算、从 NSEvent 录制。
 /// 快捷键槽位各自独立、各自持久化：
 /// 截图（⌥⌘A）、全屏截图（⌥⌘F）、窗口截图（⌥⌘W）、录屏（⌥⌘R）、贴图（⌥⌘P）、
-/// 历史截图（⌥⌘H）、文字识别 OCR（⌥⌘O）
+/// 历史截图（⌥⌘H）、文字识别 OCR（⌥⌘O）、取色（⌥⌘C）
 enum HotKeySlot: String, CaseIterable {
     case capture
     case fullScreen
@@ -14,6 +14,7 @@ enum HotKeySlot: String, CaseIterable {
     case pin
     case history
     case ocr
+    case colorPicker
 
     var defaultConfig: HotKeyConfig {
         switch self {
@@ -24,6 +25,7 @@ enum HotKeySlot: String, CaseIterable {
         case .pin: return .pinDefaultValue
         case .history: return .historyDefaultValue
         case .ocr: return .ocrDefaultValue
+        case .colorPicker: return .colorPickerDefaultValue
         }
     }
 }
@@ -46,6 +48,8 @@ struct HotKeyConfig: Equatable {
     static let historyDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(optionKey | cmdKey))
     /// 文字识别默认 ⌥⌘O（进入选区并自动识别）
     static let ocrDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(optionKey | cmdKey))
+    /// 取色默认 ⌥⌘C（全局取色：冻结鼠标所在屏，单击复制颜色，Esc 取消）
+    static let colorPickerDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(optionKey | cmdKey))
 
     private static func defaultsKeys(for slot: HotKeySlot) -> (keyCode: String, modifiers: String) {
         switch slot {
@@ -63,6 +67,8 @@ struct HotKeyConfig: Equatable {
             return ("tShot.hotKey.history.keyCode", "tShot.hotKey.history.modifiers")
         case .ocr:
             return ("tShot.hotKey.ocr.keyCode", "tShot.hotKey.ocr.modifiers")
+        case .colorPicker:
+            return ("tShot.hotKey.colorPicker.keyCode", "tShot.hotKey.colorPicker.modifiers")
         }
     }
 

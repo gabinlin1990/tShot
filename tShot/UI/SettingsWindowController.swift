@@ -30,11 +30,11 @@ enum SettingsPage: CaseIterable {
             return L10n.t("界面语言、状态栏图标、登录时自动启动与更新",
                           "Language, menu-bar icon, launch at login and updates")
         case .shortcuts:
-            return L10n.t("七个全局快捷键：截图、全屏截图、窗口截图、录屏、贴图、历史截图与文字识别",
-                          "Seven global shortcuts: capture, full screen, window, recording, pin, history and OCR")
+            return L10n.t("八个全局快捷键：截图、全屏截图、窗口截图、录屏、贴图、历史截图、文字识别与取色",
+                          "Eight global shortcuts: capture, full screen, window, recording, pin, history, OCR and color picker")
         case .capture:
-            return L10n.t("默认保存行为、自动保存目录、图片格式与截图暂存",
-                          "Save behavior, auto-save folder, image format and screenshot shelf")
+            return L10n.t("默认保存行为、自动保存目录、图片格式、取色格式与截图暂存",
+                          "Save behavior, auto-save folder, image format, color format and screenshot shelf")
         case .recording:
             return L10n.t("录屏默认保存行为、保存目录与视频格式",
                           "Recording save behavior, folder and video format")
@@ -60,6 +60,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let pinRecorder: HotKeyRecorderView
     let historyRecorder: HotKeyRecorderView
     let ocrRecorder: HotKeyRecorderView
+    let colorPickerRecorder: HotKeyRecorderView
     let onCaptureConfigChange: (HotKeyConfig) -> Void
     let onFullScreenConfigChange: (HotKeyConfig) -> Void
     let onWindowConfigChange: (HotKeyConfig) -> Void
@@ -67,6 +68,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let onPinConfigChange: (HotKeyConfig) -> Void
     let onHistoryConfigChange: (HotKeyConfig) -> Void
     let onOCRConfigChange: (HotKeyConfig) -> Void
+    let onColorPickerConfigChange: (HotKeyConfig) -> Void
     let onResetToolStyles: () -> Void
     var styleResetButton: NSButton?
     let ocrLevelPopup = NSPopUpButton()
@@ -83,6 +85,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     var autoSaveResetButton: NSButton?
     let imageFormatPopup = NSPopUpButton()
     let imageQualityPopup = NSPopUpButton()
+    /// 取色格式（HEX / RGB / HSL）：选区按 C 复制、放大镜与全局取色都用它
+    let colorFormatPopup = NSPopUpButton()
     var imageFormatHelpButton: NSButton?
     // 录屏输出分区
     let recordingSaveBehaviorPopup = NSPopUpButton()
@@ -121,6 +125,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
          currentPinConfig: @escaping () -> HotKeyConfig,
          currentHistoryConfig: @escaping () -> HotKeyConfig,
          currentOCRConfig: @escaping () -> HotKeyConfig,
+         currentColorPickerConfig: @escaping () -> HotKeyConfig,
          onRecordingStateChange: @escaping (Bool) -> Void,
          onCaptureConfigChange: @escaping (HotKeyConfig) -> Void,
          onFullScreenConfigChange: @escaping (HotKeyConfig) -> Void,
@@ -129,6 +134,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
          onPinConfigChange: @escaping (HotKeyConfig) -> Void,
          onHistoryConfigChange: @escaping (HotKeyConfig) -> Void,
          onOCRConfigChange: @escaping (HotKeyConfig) -> Void,
+         onColorPickerConfigChange: @escaping (HotKeyConfig) -> Void,
          onResetToolStyles: @escaping () -> Void) {
         self.captureRecorder = HotKeyRecorderView(config: currentCaptureConfig())
         self.fullScreenRecorder = HotKeyRecorderView(config: currentFullScreenConfig())
@@ -137,6 +143,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         self.pinRecorder = HotKeyRecorderView(config: currentPinConfig())
         self.historyRecorder = HotKeyRecorderView(config: currentHistoryConfig())
         self.ocrRecorder = HotKeyRecorderView(config: currentOCRConfig())
+        self.colorPickerRecorder = HotKeyRecorderView(config: currentColorPickerConfig())
         self.onCaptureConfigChange = onCaptureConfigChange
         self.onFullScreenConfigChange = onFullScreenConfigChange
         self.onWindowConfigChange = onWindowConfigChange
@@ -144,6 +151,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         self.onPinConfigChange = onPinConfigChange
         self.onHistoryConfigChange = onHistoryConfigChange
         self.onOCRConfigChange = onOCRConfigChange
+        self.onColorPickerConfigChange = onColorPickerConfigChange
         self.onResetToolStyles = onResetToolStyles
 
         let window = NSWindow(
@@ -160,7 +168,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         window.delegate = self
 
         for recorder in [captureRecorder, fullScreenRecorder, windowRecorder,
-                         recordingRecorder, pinRecorder, historyRecorder, ocrRecorder] {
+                         recordingRecorder, pinRecorder, historyRecorder, ocrRecorder, colorPickerRecorder] {
             recorder.onRecordingStateChange = onRecordingStateChange
         }
         captureRecorder.onRecorded = { [weak self] config in
@@ -184,7 +192,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         ocrRecorder.onRecorded = { [weak self] config in
             self?.onOCRConfigChange(config)
         }
-        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 全屏 / 窗口 / 录屏 / 贴图 / 历史截图 / 文字识别）撞车 → 拒绝保存、红边提示
+        colorPickerRecorder.onRecorded = { [weak self] config in
+            self?.onColorPickerConfigChange(config)
+        }
+        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 全屏 / 窗口 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色）撞车 → 拒绝保存、红边提示
         captureRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .capture)
         }
@@ -206,6 +217,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         ocrRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .ocr)
         }
+        colorPickerRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .colorPicker)
+        }
         buildContent()
     }
 
@@ -219,7 +233,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             .recording: recordingRecorder.config,
             .pin: pinRecorder.config,
             .history: historyRecorder.config,
-            .ocr: ocrRecorder.config
+            .ocr: ocrRecorder.config,
+            .colorPicker: colorPickerRecorder.config
         ]
         guard let conflicting = HotKeyConflict.check(candidate: candidate, slot: slot, all: all) else {
             return nil
@@ -346,6 +361,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         pinRecorder.cancelRecording()
         historyRecorder.cancelRecording()
         ocrRecorder.cancelRecording()
+        colorPickerRecorder.cancelRecording()
         shortcutRecorders.forEach { $0.cancelRecording() }
     }
 
@@ -695,6 +711,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         onOCRConfigChange(config)
     }
 
+    @objc func resetColorPickerToDefault() {
+        colorPickerRecorder.cancelRecording()
+        let config = HotKeyConfig.colorPickerDefaultValue
+        colorPickerRecorder.config = config
+        onColorPickerConfigChange(config)
+    }
+
+    /// 设置 → 截图 → 取色：切换色值格式（HEX / RGB / HSL），写入版本化快照
+    @objc func colorFormatChanged() {
+        let index = colorFormatPopup.indexOfSelectedItem
+        guard ColorValueFormat.allCases.indices.contains(index) else { return }
+        ColorCopyFormatStore.save(ColorValueFormat.allCases[index])
+    }
+
     // MARK: - 选区快捷键重置 + 刷新
 
     /// 刷新标注页所有选区快捷键控件（录制新键 / 重置 / 恢复全部默认后调用）
@@ -756,6 +786,7 @@ extension SettingsWindowController: SelectionShortcutRecorderDelegate {
         windowRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
         pinRecorder.cancelRecording()
+        colorPickerRecorder.cancelRecording()
     }
 
     func selectionShortcutRecorderDidCommit(_ recorder: SelectionShortcutRecorderView) {

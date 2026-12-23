@@ -166,18 +166,18 @@ extension SelectionView {
         return until > Date()
     }
 
-    func magnifierInfoText(pixelX: Int, pixelY: Int, hex: String, copied: Bool) -> NSAttributedString {
+    func magnifierInfoText(pixelX: Int, pixelY: Int, colorText: String, copied: Bool) -> NSAttributedString {
         let color: NSColor = copied
             ? NSColor(srgbRed: 0.35, green: 0.92, blue: 0.52, alpha: 1)
             : NSColor(white: 1, alpha: 0.92)
         let text = copied
-            ? L10n.t("已复制 \(hex)", "Copied \(hex)")
-            : "\(pixelX), \(pixelY)   \(hex)"
+            ? L10n.t("已复制 \(colorText)", "Copied \(colorText)")
+            : "\(pixelX), \(pixelY)   \(colorText)"
         let result = NSMutableAttributedString(string: text, attributes: [
             .font: SelectionView.magnifierInfoFont,
             .foregroundColor: color
         ])
-        // 取色时给个操作提示：按「复制颜色」快捷键把当前像素 hex 拷到剪贴板（录制选区时该键被屏蔽，不提示）
+        // 取色时给个操作提示：按「复制颜色」快捷键把当前像素色值拷到剪贴板（录制选区时该键被屏蔽，不提示）
         if !copied && !isRecordingPicker {
             let key = SelectionShortcuts.displayString(for: .copyColor)
             result.append(NSAttributedString(string: "   " + L10n.t("按 \(key) 复制", "Press \(key) to copy"),
@@ -194,10 +194,10 @@ extension SelectionView {
               ColorMagnifier.shouldShow(magnifierVisibility()),
               let picked = colorSample(atViewPoint: cursor) else { return nil }
 
-        let hex = picked.sample.hex
+        let colorText = copyFormat.string(for: picked.sample)
         let copied = isCopiedFlashActive
-        let plain = magnifierInfoText(pixelX: picked.pixel.x, pixelY: picked.pixel.y, hex: hex, copied: false)
-        let flash = magnifierInfoText(pixelX: picked.pixel.x, pixelY: picked.pixel.y, hex: hex, copied: true)
+        let plain = magnifierInfoText(pixelX: picked.pixel.x, pixelY: picked.pixel.y, colorText: colorText, copied: false)
+        let flash = magnifierInfoText(pixelX: picked.pixel.x, pixelY: picked.pixel.y, colorText: colorText, copied: true)
         // 面板宽度按两种文案里较宽的那个算，切换「已复制」时面板不跳
         let infoWidth = max(plain.size().width, flash.size().width) + SelectionView.magnifierSwatchWidth
         let size = ColorMagnifier.panelSize(infoWidth: infoWidth)
@@ -223,17 +223,19 @@ extension SelectionView {
         return bounds.contains(point) ? point : nil
     }
 
-    /// 按 `C`：把光标下那个像素的颜色 hex 复制到剪贴板，并让放大镜闪一下。
+    /// 按 `C`：把光标下那个像素的颜色按当前取色格式（HEX / RGB / HSL）复制到剪贴板，
+    /// 记进最近取色历史，并让放大镜闪一下。
     /// 返回 false 表示光标下没有可取的颜色（由调用方给轻提示 / beep）。
     @discardableResult
-    func copyColorHexUnderCursor() -> Bool {
+    func copyColorUnderCursor() -> Bool {
         guard let cursor = currentCursorPoint(), let picked = colorSample(atViewPoint: cursor) else {
             return false
         }
-        let hex = picked.sample.hex
+        let colorText = copyFormat.string(for: picked.sample)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(hex, forType: .string)
+        pasteboard.setString(colorText, forType: .string)
+        RecentColorStore.record(picked.sample)
 
         magnifierCopiedUntil = Date().addingTimeInterval(ColorMagnifier.copyFlashDuration)
         needsDisplay = true
@@ -241,7 +243,7 @@ extension SelectionView {
             self?.magnifierCopiedUntil = nil
             self?.needsDisplay = true
         }
-        announceAccessibility(AccessibilityLabels.colorCopied(hex))
+        announceAccessibility(AccessibilityLabels.colorCopied(colorText))
         return true
     }
 
@@ -323,6 +325,7 @@ extension SelectionView {
     }
 
     /// 放大镜：冻结截图的像素块最近邻放大 + 网格线 + 坐标 / hex 一行
+    /// 放大镜：冻结截图的像素块最近邻放大 + 网格线 + 坐标 / 色值（按当前取色格式）一行
     func drawMagnifier() {
         guard let render = magnifierRender() else { return }
 
@@ -384,7 +387,7 @@ extension SelectionView {
             NSGraphicsContext.restoreGraphicsState()
         }
 
-        // 信息行：颜色小方块 + 坐标 / hex（复制成功时换成绿色「已复制 #XXXXXX」）
+        // 信息行：颜色小方块 + 坐标 / 色值（复制成功时换成绿色「已复制 <色值>」）
         let swatchSide: CGFloat = 10
         let swatchRect = CGRect(x: render.info.minX, y: render.info.midY - swatchSide / 2,
                                 width: swatchSide, height: swatchSide)
