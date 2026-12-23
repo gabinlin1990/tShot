@@ -19,15 +19,26 @@ enum ScreenshotOutput {
         }
     }
 
-    /// 默认文件名：`tShot yyyy-MM-dd HH.mm.ss.<扩展名>`（固定 POSIX 区域，不受系统语言影响）
+    /// 默认文件名：按「文件名模板」渲染（默认模板 `tShot {datetime}` →
+    /// 与旧版 `tShot yyyy-MM-dd HH.mm.ss.<扩展名>` 逐字节一致；固定 POSIX 区域，不受系统语言影响）。
+    /// - Parameters:
+    ///   - template: 用户配置的文件名模板（`OutputPreferences.fileNameTemplate`；nil / 空 → 默认模板）
+    ///   - context: 占位符上下文（`{app}` / `{title}` / `{seq}`）
     static func defaultSaveName(date: Date = Date(),
                                 timeZone: TimeZone = .current,
-                                format: ImageFormat = .png) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        formatter.timeZone = timeZone
-        return "tShot \(formatter.string(from: date)).\(format.fileExtension)"
+                                format: ImageFormat = .png,
+                                template: String? = nil,
+                                context: FileNameContext = .empty) -> String {
+        FileNameTemplate.fileName(template, format: format, date: date, timeZone: timeZone, context: context)
+    }
+
+    /// 用当前偏好里的文件名模板渲染默认文件名（App 各处弹保存面板 / 自动保存共用这一条路径）
+    static func saveName(preferences: OutputPreferences,
+                         date: Date = Date(),
+                         timeZone: TimeZone = .current,
+                         context: FileNameContext = .empty) -> String {
+        defaultSaveName(date: date, timeZone: timeZone, format: preferences.imageFormat,
+                        template: preferences.fileNameTemplate, context: context)
     }
 
     /// 按指定格式与质量编码（PNG / TIFF 无损，忽略质量；JPEG / HEIC 使用质量档位）
@@ -77,14 +88,17 @@ enum ScreenshotOutput {
                          format: ImageFormat = .png,
                          quality: ImageQuality = .high,
                          date: Date = Date(),
-                         timeZone: TimeZone = .current) throws -> URL {
+                         timeZone: TimeZone = .current,
+                         template: String? = nil,
+                         context: FileNameContext = .empty) throws -> URL {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
             throw OutputError.writeFailed(error.localizedDescription)
         }
-        let name = uniqueFileName(defaultSaveName(date: date, timeZone: timeZone, format: format)) { candidate in
+        let name = uniqueFileName(defaultSaveName(date: date, timeZone: timeZone, format: format,
+                                                 template: template, context: context)) { candidate in
             fm.fileExists(atPath: directory.appendingPathComponent(candidate).path)
         }
         let url = directory.appendingPathComponent(name)

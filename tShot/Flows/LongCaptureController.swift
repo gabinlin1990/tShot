@@ -86,6 +86,8 @@ final class LongCaptureController: @unchecked Sendable {
     /// workQueue 刷预览时不再碰 NSScreen）
     private let previewPixelWidth: Int
     private let previewViewportAspect: CGFloat
+    /// 命名上下文（`{app}` / `{title}` / `{seq}`）：进长截图那一刻的，保存面板用（`{seq}` 保留原值，不重复计数）
+    private let naming: FileNameContext
 
     /// 结束（完成 / 保存成功 / 取消）后回调，让上层清掉引用
     var onFinish: (() -> Void)?
@@ -124,10 +126,13 @@ final class LongCaptureController: @unchecked Sendable {
     }
 
     init(screen: NSScreen, selectionScreenRect: CGRect,
-         previousApp: NSRunningApplication?, config: StitchConfig = .default) {
+         previousApp: NSRunningApplication?,
+         naming: FileNameContext = .empty,
+         config: StitchConfig = .default) {
         self.screen = screen
         self.selectionScreenRect = selectionScreenRect
         self.previousApp = previousApp
+        self.naming = naming
         self.config = config
         self.session = LongCaptureSession(config: config)
         let previewRect = LongCapturePreviewLayout.rects(
@@ -608,7 +613,9 @@ final class LongCaptureController: @unchecked Sendable {
         let panel = NSSavePanel()
         panel.title = L10n.t("保存长截图", "Save Long Screenshot")
         panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(format: preferences.imageFormat)
+        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(format: preferences.imageFormat,
+                                                                     template: preferences.fileNameTemplate,
+                                                                     context: naming)
         panel.allowedContentTypes = [preferences.imageFormat.contentType]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false

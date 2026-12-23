@@ -213,7 +213,9 @@ extension AppDelegate {
         let panel = NSSavePanel()
         panel.title = L10n.t("保存截图", "Save Screenshot")
         panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName()
+        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(
+            template: OutputPreferencesStore.load().fileNameTemplate
+        )
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false

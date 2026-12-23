@@ -109,6 +109,12 @@ extension SelectionView {
             triggerOCR()
         case .longCapture:
             longCapture()
+        case .rotateClockwise:
+            rotateOutputClockwise()
+        case .flipHorizontal:
+            flipOutputHorizontally()
+        case .flipVertical:
+            flipOutputVertically()
         case .save:
             save()
         case .confirm:
@@ -150,17 +156,44 @@ extension SelectionView {
         needsDisplay = true
     }
 
+    // MARK: - 整图变换（旋转 / 翻转）
+
+    /// 顺时针旋转 90°（`R`）：只改导出图，选区 / 标注坐标不动；连点 4 次回到原样
+    func rotateOutputClockwise() {
+        outputTransform.rotateClockwise()
+        announceOutputTransform()
+    }
+
+    /// 水平翻转（`H`）：左右镜像
+    func flipOutputHorizontally() {
+        outputTransform.flipHorizontally()
+        announceOutputTransform()
+    }
+
+    /// 垂直翻转（`V`）：上下镜像
+    func flipOutputVertically() {
+        outputTransform.flipVertically()
+        announceOutputTransform()
+    }
+
+    /// 变换变更后的反馈：重画（角标跟着变）+ 读屏器播报
+    private func announceOutputTransform() {
+        let text = outputTransform.badgeText ?? L10n.t("已恢复原始方向", "Orientation reset")
+        announceAccessibility(text)
+        needsDisplay = true
+    }
+
     // MARK: - 确认 / 保存 / 其它出口
 
     func confirm() {
         guard SelectionGeometry.isValid(selection) else { return }
-        onConfirm?(selection, annotations)
+        onConfirm?(selection, annotations, outputTransform)
     }
 
-    /// 点「保存」：把选区 + 标注交出去（AppDelegate 负责落盘 PNG）
+    /// 点「保存」：把选区 + 标注 + 变换交出去（控制器负责落盘）
     func save() {
         guard SelectionGeometry.isValid(selection) else { return }
-        onSave?(selection, annotations)
+        onSave?(selection, annotations, outputTransform)
     }
 
     /// 按 `O`（或点工具栏 OCR 按钮）：识别选区内的文字 → 结果浮窗（只读可选中，「复制」写剪贴板）
@@ -212,15 +245,15 @@ extension SelectionView {
         onLongCapture?(selection)
     }
 
-    /// 点「贴图」：把选区 + 标注交出去（控制器合成后钉在屏幕上，关遮罩）
+    /// 点「贴图」：把选区 + 标注 + 变换交出去（控制器合成后钉在屏幕上，关遮罩）
     func pinToScreen() {
         guard SelectionGeometry.isValid(selection) else { return }
-        onPin?(selection, annotations)
+        onPin?(selection, annotations, outputTransform)
     }
 
     /// 按 `⌘C`：强制复制到剪贴板（不受「确认动作」设置影响）
     func copyToClipboard() {
         guard SelectionGeometry.isValid(selection) else { return }
-        onCopy?(selection, annotations)
+        onCopy?(selection, annotations, outputTransform)
     }
 }

@@ -45,6 +45,9 @@ swiftc -O \
   tShot/Domain/RecordingControlLayout.swift \
   tShot/Domain/SelectionToolbarPainter.swift \
   tShot/Domain/ScreenshotOutput.swift \
+  tShot/Domain/OutputTransform.swift \
+  tShot/Domain/FileNameTemplate.swift \
+  tShot/Domain/CaptureNamingContext.swift \
   tShot/Domain/ShelfStore.swift \
   tShot/Domain/AnnotationGeometry.swift \
   tShot/Domain/AnnotationPainter.swift \
@@ -152,6 +155,8 @@ swiftc -O \
   Tests/Domain/RecordingTrimTests.swift \
   Tests/Domain/ShelfStoreTests.swift \
   Tests/Domain/OutputPreferencesTests.swift \
+  Tests/Domain/OutputTransformTests.swift \
+  Tests/Domain/FileNameTemplateTests.swift \
   Tests/Domain/OutputFormatTests.swift \
   Tests/Domain/ThumbnailNotificationTests.swift \
   Tests/Domain/HotKeyConflictTests.swift \

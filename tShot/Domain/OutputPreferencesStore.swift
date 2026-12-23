@@ -42,6 +42,10 @@ struct OutputPreferences: Equatable {
     var imageFormat: ImageFormat = .png
     /// 有损格式（JPEG / HEIC）使用的质量档位（默认高质量）
     var imageQuality: ImageQuality = .high
+    /// 截图时是否把系统鼠标指针画进画面（默认关 = 与旧版一致；录屏的光标开关是独立设置，互不影响）
+    var showsCursorInCapture: Bool = false
+    /// 文件名模板（nil / 空串 = 默认 `tShot {datetime}`，见 `FileNameTemplate`）
+    var fileNameTemplate: String?
 
     static let `default` = OutputPreferences()
 }
@@ -64,6 +68,10 @@ enum OutputPreferencesStore {
         var autoSaveDirectoryBookmark: Data?
         var imageFormat: String?
         var imageQuality: String?
+        /// 截图包含鼠标指针（老快照没有 → 默认关）
+        var showsCursorInCapture: Bool?
+        /// 文件名模板（老快照没有 / 空白 → 默认模板）
+        var fileNameTemplate: String?
     }
 
     // MARK: - 读 / 写
@@ -98,7 +106,9 @@ enum OutputPreferencesStore {
             autoSaveDirectoryPath: preferences.autoSaveDirectoryPath,
             autoSaveDirectoryBookmark: preferences.autoSaveDirectoryBookmark,
             imageFormat: preferences.imageFormat.rawValue,
-            imageQuality: preferences.imageQuality.rawValue
+            imageQuality: preferences.imageQuality.rawValue,
+            showsCursorInCapture: preferences.showsCursorInCapture,
+            fileNameTemplate: FileNameTemplate.normalized(preferences.fileNameTemplate)
         )
         return try? JSONEncoder().encode(snapshot)
     }
@@ -121,6 +131,9 @@ enum OutputPreferencesStore {
         // 新字段逐项回退默认（老快照没有这两个字段 → PNG / 高质量，保持旧行为）
         preferences.imageFormat = snapshot.imageFormat.flatMap(ImageFormat.init(rawValue:)) ?? .png
         preferences.imageQuality = snapshot.imageQuality.flatMap(ImageQuality.init(rawValue:)) ?? .high
+        // 老快照没有这两个字段 → 不拍鼠标（旧行为）/ 默认模板
+        preferences.showsCursorInCapture = snapshot.showsCursorInCapture ?? false
+        preferences.fileNameTemplate = FileNameTemplate.normalized(snapshot.fileNameTemplate)
         return preferences
     }
 

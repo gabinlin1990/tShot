@@ -41,6 +41,13 @@ final class CaptureFlowController {
     private var autoOCRNextCapture = false
     /// 正在进行的「长截图」模式（nil = 不在长截图里）
     private var longCapture: LongCaptureController?
+    /// 本次截图的命名上下文（`{app}` / `{title}` / `{seq}`）：触发瞬间取，保存 / 自动保存时用
+    private var naming = FileNameContext.empty
+
+    /// 截图时是否把系统鼠标指针画进画面（设置 → 截图，默认关）
+    private var showsCursorInCapture: Bool {
+        OutputPreferencesStore.load().showsCursorInCapture
+    }
 
     /// 是否有截图相关流程在进行（遮罩在屏 / 准备 / 保存 / 长截图进行中）——录屏入口据此互斥
     var isBusy: Bool {
@@ -70,6 +77,8 @@ final class CaptureFlowController {
             return
         }
         ScreenPermission.noteGranted()
+        // 文件名占位符 {app} / {title} 要在还焦点给原 App 之前取（此刻前台还是被截的那个 App）
+        naming = CaptureNamingContext.current(frontmostApp: previousApp)
 
         isPreparing = true
         let delaySeconds = CaptureDelay.load().seconds
@@ -111,11 +120,14 @@ final class CaptureFlowController {
                 // 1. 逐屏截成"冻结画面"并立刻压成低内存快照（预览图 + 分块 PNG）；
                 //    每屏处理完就释放整屏原图，避免把所有屏的原图同时留在内存里
                 var frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)] = []
+                // 逐屏抓取（含跨屏各屏）：是否把鼠标指针画进画面跟着设置走（默认关）
+                let showsCursor = self.showsCursorInCapture
                 for screen in NSScreen.screens {
                     // 贴图窗口算进画面：二次截图能把贴在屏幕上的图一起框进去
                     let image = try await ScreenCapturer.captureFullScreen(
                         screen,
-                        includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+                        includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+                        showsCursor: showsCursor
                     )
                     guard let snapshot = ScreenSnapshot(image: image) else {
                         throw CaptureError.encodeFailed
@@ -154,6 +166,7 @@ final class CaptureFlowController {
         guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
         autoOCRNextCapture = false
         guard requireScreenPermission() else { return }
+        naming = CaptureNamingContext.current(frontmostApp: NSWorkspace.shared.frontmostApplication)
         let point = NSEvent.mouseLocation
         guard let screen = screen(containing: point) else {
             NSSound.beep()
@@ -163,10 +176,11 @@ final class CaptureFlowController {
         Task { @MainActor in
             defer { self.isPreparing = false }
             do {
-                // 贴图窗口算进画面（与选区截图同一口径）
+                // 贴图窗口算进画面（与选区截图同一口径）；鼠标指针跟着设置走
                 let image = try await ScreenCapturer.captureFullScreen(
                     screen,
-                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+                    showsCursor: self.showsCursorInCapture
                 )
                 self.recordLastSelection(screen: screen, rect: screen.frame)
                 captureLogger.info("全屏截图: \(image.width)×\(image.height)px @ \(screen.localizedName, privacy: .public)")
@@ -184,6 +198,7 @@ final class CaptureFlowController {
         guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
         autoOCRNextCapture = false
         guard requireScreenPermission() else { return }
+        naming = CaptureNamingContext.current(frontmostApp: NSWorkspace.shared.frontmostApplication)
         let point = NSEvent.mouseLocation
         guard let target = WindowCandidateProvider.topmostWindow(at: point),
               SelectionGeometry.isValid(target.frame) else {
@@ -255,6 +270,7 @@ final class CaptureFlowController {
             return
         }
         ScreenPermission.noteGranted()
+        naming = CaptureNamingContext.current(frontmostApp: previousApp)
         let wanted = record.rect.standardized
         guard SelectionGeometry.isValid(wanted) else {
             NSSound.beep()
@@ -275,10 +291,12 @@ final class CaptureFlowController {
             do {
                 var images: [CGImage] = []
                 var specs: [CrossScreenCompose.ScreenSpec] = []
+                let showsCursor = self.showsCursorInCapture
                 for screen in targetScreens {
                     let image = try await ScreenCapturer.captureFullScreen(
                         screen,
-                        includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+                        includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+                        showsCursor: showsCursor
                     )
                     images.append(image)
                     specs.append(CrossScreenCompose.ScreenSpec(
@@ -358,15 +376,16 @@ final class CaptureFlowController {
                     self.clearCrossScreenHighlights()
                 }
             }
-            view.onConfirm = { [weak self, weak view] viewRect, annotations in
+            view.onConfirm = { [weak self, weak view] viewRect, annotations, transform in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
-                self.performConfirm(ownerIndex: index, viewRect: viewRect, annotations: annotations)
+                self.performConfirm(ownerIndex: index, viewRect: viewRect, annotations: annotations,
+                                    transform: transform)
             }
-            view.onPin = { [weak self, weak view] viewRect, annotations in
+            view.onPin = { [weak self, weak view] viewRect, annotations, transform in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 do {
                     let result = try self.composeAndClose(ownerIndex: index, viewRect: viewRect,
-                                                          annotations: annotations)
+                                                          annotations: annotations, transform: transform)
                     PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
                     captureLogger.info("已贴图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                     self.addToShelf(image: result.image, pointSize: result.pointSize)
@@ -376,18 +395,19 @@ final class CaptureFlowController {
                 }
             }
             // ⌘C：强制复制到剪贴板（不受「确认动作」设置影响），复制后关遮罩
-            view.onCopy = { [weak self, weak view] viewRect, annotations in
+            view.onCopy = { [weak self, weak view] viewRect, annotations, transform in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
-                self.performCopy(ownerIndex: index, viewRect: viewRect, annotations: annotations)
+                self.performCopy(ownerIndex: index, viewRect: viewRect, annotations: annotations,
+                                 transform: transform)
             }
             // 保存：保存面板要能在取消后回到遮罩继续编辑，所以只合成、不关遮罩
-            view.onSave = { [weak self, weak view] viewRect, annotations in
+            view.onSave = { [weak self, weak view] viewRect, annotations, transform in
                 guard let self, let view, let index = self.maskIndex(of: view),
                       let globalRect = self.globalRect(ownerIndex: index, viewRect: viewRect) else { return }
                 do {
                     let result = try self.composeFinalImage(targets: self.maskTargets, ownerIndex: index,
                                                             globalRect: globalRect, viewRect: viewRect,
-                                                            annotations: annotations)
+                                                            annotations: annotations, transform: transform)
                     self.promptSave(result.image, pointSize: result.pointSize)
                 } catch {
                     self.showError(error)
@@ -475,7 +495,8 @@ final class CaptureFlowController {
     /// 回车 / 工具栏 ✓：按设置的「确认动作」走。
     /// - 保存动作先不关遮罩（保存面板取消后还能回来继续编辑）
     /// - 复制 / 贴图动作：合成完立刻关遮罩再执行
-    private func performConfirm(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation]) {
+    private func performConfirm(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                                transform: OutputTransform) {
         do {
             let preferences = OutputPreferencesStore.load()
             if preferences.confirmAction == .save {
@@ -484,7 +505,7 @@ final class CaptureFlowController {
                 }
                 let result = try composeFinalImage(targets: maskTargets, ownerIndex: ownerIndex,
                                                    globalRect: globalRect, viewRect: viewRect,
-                                                   annotations: annotations)
+                                                   annotations: annotations, transform: transform)
                 captureLogger.info("确认截图（保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                 // 保存成功后才记「上次选区」（取消保存面板不该把没确认过的选区记进去）
                 let record = maskTargets.indices.contains(ownerIndex)
@@ -493,7 +514,7 @@ final class CaptureFlowController {
                 promptSave(result.image, pointSize: result.pointSize, recordSelection: record)
             } else {
                 let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
-                                                 annotations: annotations)
+                                                 annotations: annotations, transform: transform)
                 captureLogger.info("确认截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                 performConfirmAction(image: result.image, pointSize: result.pointSize, screenRect: result.globalRect)
             }
@@ -503,10 +524,11 @@ final class CaptureFlowController {
     }
 
     /// ⌘C 强制复制：合成后关遮罩，固定走「复制到剪贴板」（其余自动保存 / 暂存 / 通知照旧）
-    private func performCopy(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation]) {
+    private func performCopy(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                             transform: OutputTransform) {
         do {
             let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
-                                             annotations: annotations)
+                                             annotations: annotations, transform: transform)
             captureLogger.info("复制截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
             performConfirmAction(image: result.image, pointSize: result.pointSize,
                                  screenRect: result.globalRect, forcedAction: .copy)
@@ -566,7 +588,9 @@ final class CaptureFlowController {
         do {
             let url = try ScreenshotOutput.autoSave(image, in: directory,
                                                     format: current.imageFormat,
-                                                    quality: current.imageQuality)
+                                                    quality: current.imageQuality,
+                                                    template: current.fileNameTemplate,
+                                                    context: naming)
             captureLogger.info("已保存到默认目录: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
             addToShelf(image: image, pointSize: pointSize)
             notify(image: image, action: .saveToDirectory, savedURL: url)
@@ -586,7 +610,9 @@ final class CaptureFlowController {
         do {
             let url = try ScreenshotOutput.autoSave(image, in: directory,
                                                     format: current.imageFormat,
-                                                    quality: current.imageQuality)
+                                                    quality: current.imageQuality,
+                                                    template: current.fileNameTemplate,
+                                                    context: naming)
             captureLogger.info("已自动保存到: \(url.path, privacy: .public)")
             return url
         } catch {
@@ -660,7 +686,8 @@ final class CaptureFlowController {
         let controller = LongCaptureController(
             screen: screen,
             selectionScreenRect: screenRect,
-            previousApp: previousApp
+            previousApp: previousApp,
+            naming: naming
         )
         controller.onFinish = { [weak self] in
             self?.longCapture = nil
@@ -707,7 +734,8 @@ final class CaptureFlowController {
     /// 而快照里的冻结整屏图 / 屏幕信息值语义保存，关掉后仍然可用。
     /// 用户看到的效果还是"一确认遮罩就消失"（跟以前一样）。
     private func composeAndClose(ownerIndex: Int, viewRect: CGRect,
-                                 annotations: [Annotation]) throws -> ComposedImage {
+                                 annotations: [Annotation],
+                                 transform: OutputTransform = .identity) throws -> ComposedImage {
         guard let globalRect = globalRect(ownerIndex: ownerIndex, viewRect: viewRect) else {
             throw CaptureError.cropFailed
         }
@@ -717,7 +745,7 @@ final class CaptureFlowController {
         }
         closeMaskWindows()
         return try composeFinalImage(targets: targets, ownerIndex: ownerIndex, globalRect: globalRect,
-                                     viewRect: viewRect, annotations: annotations)
+                                     viewRect: viewRect, annotations: annotations, transform: transform)
     }
 
     /// 视图坐标（某块屏的遮罩视图）→ 窗口坐标 → 屏幕（全局）坐标
@@ -735,8 +763,10 @@ final class CaptureFlowController {
     /// - Parameters:
     ///   - globalRect: 选区（全局屏幕坐标，点）——必须由调用方在遮罩还开着时换算好
     ///   - viewRect: 选区在起始屏视图里的矩形（点）——标注坐标与它同一坐标系
+    ///   - transform: 导出前的整图变换（旋转 / 翻转）——只在最后一步作用在合成图上
     private func composeFinalImage(targets: [MaskTarget], ownerIndex: Int, globalRect: CGRect,
-                                   viewRect: CGRect, annotations: [Annotation]) throws -> ComposedImage {
+                                   viewRect: CGRect, annotations: [Annotation],
+                                   transform: OutputTransform = .identity) throws -> ComposedImage {
         guard targets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
         let owner = targets[ownerIndex]
 
@@ -761,7 +791,7 @@ final class CaptureFlowController {
                 throw CaptureError.cropFailed
             }
             let image = AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
-            return ComposedImage(image: image, pointSize: plan.selection.size, globalRect: plan.selection)
+            return finishedComposition(image: image, selection: plan.selection, transform: transform)
         }
 
         // ② 跨屏（或多屏里只有一块被选中）：逐屏从快照方块裁剪 → 按方案拼接
@@ -773,14 +803,25 @@ final class CaptureFlowController {
             }
             pieces.append(cropped)
         }
-        guard let composed = ScreenCapturer.stitch(plan: plan, images: pieces) else {
+        guard let stitched = ScreenCapturer.stitch(plan: plan, images: pieces) else {
             throw CaptureError.cropFailed
         }
         // 标注只有起始屏那一份（坐标是起始屏视图的局部坐标）：乘上跨屏方案的仿射变换烧进画布
-        let transform = CrossScreenCompose.annotationTransform(plan: plan, screenFrame: owner.screen.frame)
-        let image = AnnotationRenderer.render(on: composed, transform: transform, annotations: annotations)
+        let annotationTransform = CrossScreenCompose.annotationTransform(plan: plan, screenFrame: owner.screen.frame)
+        let image = AnnotationRenderer.render(on: stitched, transform: annotationTransform,
+                                              annotations: annotations)
         captureLogger.info("跨屏合成: \(plan.pieces.count) 块屏 → \(image.width)×\(image.height)px")
-        return ComposedImage(image: image, pointSize: plan.selection.size, globalRect: plan.selection)
+        return finishedComposition(image: image, selection: plan.selection, transform: transform)
+    }
+
+    /// 把「整图变换」（旋转 / 翻转）作用到合成好的图上，并同步换掉点尺寸。
+    /// 没有变换时原样返回（`OutputTransform.apply` 直接给回同一个 CGImage），输出与旧版逐字节一致。
+    private func finishedComposition(image: CGImage, selection: CGRect,
+                                     transform: OutputTransform) -> ComposedImage {
+        let finalImage = transform.apply(to: image) ?? image
+        // 旋转 90° 后宽高互换：贴图 / 暂存的显示尺寸要跟着换，不然贴图窗口会歪
+        let pointSize = transform.transformedSize(selection.size)
+        return ComposedImage(image: finalImage, pointSize: pointSize, globalRect: selection)
     }
 
     /// 截图成功（复制 / 保存）后顺手存入「截图暂存」（最近 N 张，存满丢最旧）
@@ -816,7 +857,9 @@ final class CaptureFlowController {
         let panel = NSSavePanel()
         panel.title = L10n.t("保存截图", "Save Screenshot")
         panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(format: preferences.imageFormat)
+        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(format: preferences.imageFormat,
+                                                                     template: preferences.fileNameTemplate,
+                                                                     context: naming)
         panel.allowedContentTypes = [preferences.imageFormat.contentType]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false

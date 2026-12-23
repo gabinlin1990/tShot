@@ -123,16 +123,22 @@ class SelectionView: NSView {
     var shortcutToastWorkItem: DispatchWorkItem?
     var isShortcutHelpVisible = false
 
-    /// 回车确认：把选区（视图坐标）和标注交出去
-    var onConfirm: ((CGRect, [Annotation]) -> Void)?
-    /// 点「保存」：把选区（视图坐标）和标注交出去（AppDelegate 存 PNG）
-    var onSave: ((CGRect, [Annotation]) -> Void)?
+    /// 回车确认：把选区（视图坐标）、标注与整图变换交出去
+    var onConfirm: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    /// 点「保存」：把选区（视图坐标）、标注与整图变换交出去（控制器合成后存文件）
+    var onSave: ((CGRect, [Annotation], OutputTransform) -> Void)?
     /// 点工具栏「长截图」：把选区（视图坐标）交出去，进入长截图模式（滚动监测 + 实时拼接）
     var onLongCapture: ((CGRect) -> Void)?
-    /// 点工具栏「贴图」：把选区（视图坐标）和标注交出去（控制台合成后钉在屏幕上）
-    var onPin: ((CGRect, [Annotation]) -> Void)?
-    /// ⌘C 复制到剪贴板：把选区（视图坐标）和标注交出去（控制器合成后强制复制）
-    var onCopy: ((CGRect, [Annotation]) -> Void)?
+    /// 点工具栏「贴图」：把选区（视图坐标）、标注与整图变换交出去（控制台合成后钉在屏幕上）
+    var onPin: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    /// ⌘C 复制到剪贴板：把选区（视图坐标）、标注与整图变换交出去（控制器合成后强制复制）
+    var onCopy: ((CGRect, [Annotation], OutputTransform) -> Void)?
+
+    /// 导出前的整图变换（顺时针旋转 90° / 水平翻转 / 垂直翻转）。
+    /// 只影响最终合成图，选区与标注坐标不变；重新框选 / 选区作废时重置。
+    var outputTransform = OutputTransform.identity {
+        didSet { if oldValue != outputTransform { needsDisplay = true } }
+    }
     /// 录制选区模式：只选区域（不画标注、不显示标注工具栏/色盘）
     var isRecordingPicker = false
     /// 录制选区模式下：选区变化（拖选/移动/拉伸松手）后回调当前选区（视图坐标）

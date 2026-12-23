@@ -59,6 +59,22 @@ enum SelectionOverlayLayout {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    // MARK: - 整图变换状态角标（旋转 / 翻转）
+
+    /// 变换角标 frame：贴选区**左上角内侧**（一眼看出「这张导出会转 / 会翻」），夹在视图内。
+    static func transformBadgeFrame(textSize: CGSize,
+                                    selection: CGRect,
+                                    bounds: CGRect) -> CGRect {
+        let width = textSize.width + badgePaddingH * 2
+        let height = badgeHeight
+        let maxX = max(bounds.maxX - badgeEdge - width, bounds.minX + badgeEdge)
+        let minY = bounds.minY + badgeEdge
+        let maxY = max(bounds.maxY - badgeEdge - height, minY)
+        let x = min(max(selection.minX + badgeGap, bounds.minX + badgeEdge), maxX)
+        let y = min(max(selection.maxY - badgeGap - height, minY), maxY)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     // MARK: - 快捷键不可用轻提示（顶部居中小胶囊）
 
     static let toastHeight: CGFloat = 28

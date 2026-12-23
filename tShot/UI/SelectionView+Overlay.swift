@@ -293,6 +293,35 @@ extension SelectionView {
                                             y: frame.midY - textSize.height / 2))
     }
 
+    // MARK: - 整图变换状态角标（旋转 / 翻转）
+
+    /// 变换角标的文案与位置（绘制与叠加层包围盒共用，避免两处口径漂移）。
+    /// 没有变换 / 录制选区 / 被动跨屏高亮视图都不显示。
+    func transformBadgePayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+        guard !isRecordingPicker, !isPassiveCrossScreen,
+              SelectionGeometry.isValid(selection),
+              let text = outputTransform.badgeText else { return nil }
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ])
+        let frame = SelectionOverlayLayout.transformBadgeFrame(textSize: attributed.size(),
+                                                              selection: selection, bounds: bounds)
+        return (attributed, frame)
+    }
+
+    /// 变换角标：蓝底小胶囊贴在选区左上角内侧，提示「导出会旋转 / 翻转」
+    func drawTransformBadge() {
+        guard let payload = transformBadgePayload() else { return }
+        let frame = payload.frame
+        let textSize = payload.attributed.size()
+        let path = NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4)
+        NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 0.92).setFill()
+        path.fill()
+        payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
+                                            y: frame.midY - textSize.height / 2))
+    }
+
     /// 放大镜：冻结截图的像素块最近邻放大 + 网格线 + 坐标 / hex 一行
     func drawMagnifier() {
         guard let render = magnifierRender() else { return }
