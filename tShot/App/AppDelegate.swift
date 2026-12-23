@@ -266,15 +266,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showPostUpdateScreenPermissionNotice() {
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         let alert = NSAlert()
-        alert.messageText = L10n.t("更新后需要重新开启一次“屏幕录制”", "Re-enable Screen Recording after update")
+        alert.messageText = L10n.t("更新后需要重新授权一次“屏幕录制”", "Re-authorize Screen Recording after update")
         alert.informativeText = L10n.t("""
-            tShot 是本地签名的开源版：每次更新后 macOS 会把新版本当成一个新的 App，之前的「屏幕录制」授权就失效了（系统设置里的开关看起来还亮着，但其实没生效）。
+            tShot 是本地签名的开源版：每次更新后 macOS 会把新版本当成一个新的 App，旧的「屏幕录制」授权就失效了（系统设置里的开关看起来还亮着，但其实没生效）。
 
-            请到 系统设置 → 隐私与安全性 → 屏幕录制，把 tShot 的开关关掉再打开一次，就能正常截图了。
+            请到 系统设置 → 隐私与安全性 → 屏幕录制，把 tShot 从列表里删掉（选中后点「−」），再点「+」把「应用程序」里的 tShot 重新加进去，就能正常截图了。
             """, """
             tShot is a locally signed open-source app: after each update macOS treats the new version as a new app, so the previous Screen Recording authorization no longer applies (the toggle in System Settings may still look on, but it is not effective).
 
-            Go to System Settings → Privacy & Security → Screen Recording, switch tShot off and back on, and capturing will work again.
+            Go to System Settings → Privacy & Security → Screen Recording, remove tShot from the list (select it, click “−”), then click “+” to add tShot from Applications again — capturing will work again.
             """)
         alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
         alert.addButton(withTitle: L10n.t("知道了", "Got it"))

@@ -134,6 +134,56 @@ func runLongCaptureCaptureTests() -> Int {
     capExpectEqual(CapturePacer.clamp(99), CapturePacer.slowest, "clamp 上限")
 
     // ============================================================
+    // MARK: - 速度自适应采样（快速对比位移 → 中庸的采样间隔）
+    // ============================================================
+
+    capExpectClose(CapturePacer.targetShiftFraction, 0.25, "目标位移 = 帧长 1/4")
+    if let steady = CapturePacer.interval(forShiftFraction: 0.25, elapsed: 0.08) {
+        capExpectClose(steady, 0.08, "位移 1/4 帧长、耗时 80ms → 间隔仍 80ms（刚好达标）")
+    } else { capExpect(false, "位移 1/4 应该能算出间隔") }
+    if let faster = CapturePacer.interval(forShiftFraction: 0.5, elapsed: 0.08) {
+        capExpectClose(faster, 0.04, "滚快了（位移 1/2 帧长）→ 间隔减半")
+    } else { capExpect(false, "位移 1/2 应该能算出间隔") }
+    capExpectEqual(CapturePacer.interval(forShiftFraction: 1.5, elapsed: 0.08) ?? -1,
+                   CapturePacer.fastest, "位移超过帧长 → 夹到最快")
+    capExpectEqual(CapturePacer.interval(forShiftFraction: 0.01, elapsed: 0.08) ?? -1,
+                   CapturePacer.slowest, "位移很小 → 夹到最慢")
+    capExpect(CapturePacer.interval(forShiftFraction: 0.005, elapsed: 0.08) == nil,
+              "位移太小（<1% 帧长）→ 不算速度（nil）")
+    capExpect(CapturePacer.interval(forShiftFraction: 0.5, elapsed: 0) == nil, "elapsed 0 → nil")
+
+    var speedPacer = CapturePacer()
+    capExpectClose(speedPacer.adapt(toShiftFraction: 0.5, elapsed: 0.08), 0.04, "按速度更新间隔")
+    capExpectClose(speedPacer.interval, 0.04, "pacer.interval 跟着变")
+    speedPacer.adapt(toShiftFraction: 0.005, elapsed: 0.08)
+    capExpectClose(speedPacer.interval, 0.04, "位移太小时保持当前间隔不变")
+
+    // 快速对比：行指纹估位移
+    let fcContent = capContent(width: 80, height: 400, seed: 5)
+    let fc0 = capCrop(fcContent, x: 0, y: 0, width: 80, height: 100)
+    let fc1 = capCrop(fcContent, x: 0, y: 30, width: 80, height: 100)
+    capExpectEqual(FrameChangeProbe.estimateShift(previous: fc0, current: fc0, horizontal: false), 0,
+                   "同一帧 → 位移 0")
+    capExpectEqual(FrameChangeProbe.estimateShift(previous: fc0, current: fc1, horizontal: false), 30,
+                   "向下滚 30 行 → 指纹估出 30")
+    capExpectEqual(FrameChangeProbe.estimateShift(previous: fc1, current: fc0, horizontal: false), 30,
+                   "向上滚 30 行 → 估出 30（绝对值）")
+    capExpect(FrameChangeProbe.estimateShift(previous: fc0,
+                                              current: capContent(width: 80, height: 100, seed: 99),
+                                              horizontal: false) == nil,
+              "完全不同的画面 → 估不出（nil）")
+    capExpect(FrameChangeProbe.estimateShift(previous: fc0,
+                                              current: capCrop(fcContent, x: 0, y: 0, width: 70, height: 100),
+                                              horizontal: false) == nil,
+              "尺寸不一致 → nil")
+    // 水平方向：列指纹
+    let fcWide = capContent(width: 400, height: 60, seed: 8)
+    let fw0 = capCrop(fcWide, x: 0, y: 0, width: 100, height: 60)
+    let fw1 = capCrop(fcWide, x: 25, y: 0, width: 100, height: 60)
+    capExpectEqual(FrameChangeProbe.estimateShift(previous: fw0, current: fw1, horizontal: true), 25,
+                   "向右滚 25 列 → 指纹估出 25")
+
+    // ============================================================
     // MARK: - 固定元素条带检测 FixedBandDetector
     // ============================================================
 

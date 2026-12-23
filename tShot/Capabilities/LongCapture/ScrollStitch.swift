@@ -38,17 +38,19 @@ enum ScrollStitch {
         let band = max(0, config.fixedBandLines)
 
         // 0. 画面完全没动：整帧和「上一帧区域」（画布重叠侧）一致（固定条带那几行不比）
+        //    判定用「最差一行 / 没对上的行数」而不是整块平均差 —— 页面大片空白时平均差会被稀释，
+        //    内容明明滚了却判成「没动」（这一帧就被丢掉，后面也就拼不上了）
         let edgeStart = trailing ? canvasLines - frameLines : 0
         let sameFrameStart = trailing ? band : 0
         let sameCanvasStart = edgeStart + (trailing ? band : 0)
         let sameLineCount = frameLines - band
-        let sameCost = sameLineCount > 0
-            ? meanDiff(frame: frame, frameStart: sameFrameStart,
-                       canvas: canvas, canvasStart: sameCanvasStart,
-                       lineCount: sameLineCount, horizontal: horizontal, config: config)
-            : Double.infinity
-        if sameCost <= config.maxMeanDiff {
-            return .success(StitchAlignment(newLines: 0, cost: sameCost))
+        if sameLineCount > 0 {
+            let sameCost = regionCost(frame: frame, frameStart: sameFrameStart,
+                                      canvas: canvas, canvasStart: sameCanvasStart,
+                                      lineCount: sameLineCount, horizontal: horizontal, config: config)
+            if sameCost.badLines == 0, sameCost.mean <= config.maxMeanDiff {
+                return .success(StitchAlignment(newLines: 0, cost: sameCost.mean))
+            }
         }
 
         // 1. 候选重叠行数 k：帧尾/帧首 k 条线 vs 画布首/尾 k 条线
@@ -104,14 +106,17 @@ enum ScrollStitch {
             guard probeCost <= config.maxMeanDiff else { continue }
 
             // 精算：整个重叠区比一遍（固定条带那 band 行不算：它们本来就和画布对不上，
-            // 算进去会把大位移的正确匹配也判失败 —— 这正是「滚快一点、露出更多内容就拼不上」的原因）
-            let cost = meanDiff(frame: frame, frameStart: frameStart + (trailing ? band : 0),
-                                canvas: canvas, canvasStart: canvasStart + (trailing ? band : 0),
-                                lineCount: k - band, horizontal: horizontal, config: config)
+            // 算进去会把大位移的正确匹配也判失败 —— 这正是「滚快一点、露出更多内容就拼不上」的原因）。
+            // 判定不能只看整块平均差：大片空白会把平均差稀释，错位的候选也能混过去（拼歪）
+            let detail = regionCost(frame: frame, frameStart: frameStart + (trailing ? band : 0),
+                                    canvas: canvas, canvasStart: canvasStart + (trailing ? band : 0),
+                                    lineCount: k - band, horizontal: horizontal, config: config)
+            let allowedBad = max(1, Int(Double(max(k - band, 1)) * config.badLineRatioLimit))
+            guard detail.badLines <= allowedBad, detail.mean <= config.maxMeanDiff else { continue }
             // 多个候选都达标时取色差最小的；完全并列时保留先遇到的（k 更大 = 位移更小）
-            if cost <= config.maxMeanDiff, cost < bestCost {
-                bestCost = cost
-                best = StitchAlignment(newLines: frameLines - k, cost: cost)
+            if detail.mean < bestCost {
+                bestCost = detail.mean
+                best = StitchAlignment(newLines: frameLines - k, cost: detail.mean)
             }
         }
 
@@ -143,6 +148,65 @@ enum ScrollStitch {
     }
 
     // MARK: - 像素比对
+
+    /// 一段重叠区比对的结果
+    private struct RegionCost {
+        /// 整块逐通道平均绝对差（0-255）
+        var mean: Double = 0
+        /// 逐条「线」的平均绝对差里最差的那条
+        var worstLine: Double = 0
+        /// 平均绝对差超过 lineTolerance 的「线」条数（没对上的行/列）
+        var badLines: Int = 0
+    }
+
+    /// 细算：返回整块平均差 + 逐条线的最差差 + 没对上的线条数。
+    /// 「只看整块平均差」的坑：页面大片空白时，错位的文字行会被空白稀释掉（平均差照样很低），
+    /// 于是拼歪了也不知道。这里逐条线算，错位时那一块文字行会明显超标。
+    private static func regionCost(frame: PixelBuffer, frameStart: Int,
+                                   canvas: PixelBuffer, canvasStart: Int,
+                                   lineCount: Int, horizontal: Bool, config: StitchConfig) -> RegionCost {
+        guard lineCount > 0 else { return RegionCost() }
+        let step = max(1, config.sampleStep)
+        let lineLength = horizontal ? frame.height : frame.width
+
+        // 内存布局：垂直时“线”是行（换行 +width*4，沿行 +4）；水平时“线”是列（换列 +4，沿列 +width*4）
+        // 帧和画布宽度可能不同（水平拼接后画布更宽），所以两边的跨度要分开算
+        let framePosStride = horizontal ? frame.width * 4 : 4
+        let frameLineStride = horizontal ? 4 : frame.width * 4
+        let canvasPosStride = horizontal ? canvas.width * 4 : 4
+        let canvasLineStride = horizontal ? 4 : canvas.width * 4
+
+        var total = 0
+        var samples = 0
+        var result = RegionCost()
+        frame.pixels.withUnsafeBufferPointer { fp in
+            canvas.pixels.withUnsafeBufferPointer { cp in
+                for i in 0..<lineCount {
+                    var lineTotal = 0
+                    var lineSamples = 0
+                    var fIndex = (frameStart + i) * frameLineStride
+                    var cIndex = (canvasStart + i) * canvasLineStride
+                    var pos = 0
+                    while pos < lineLength {
+                        lineTotal += abs(Int(fp[fIndex]) - Int(cp[cIndex]))
+                        lineTotal += abs(Int(fp[fIndex + 1]) - Int(cp[cIndex + 1]))
+                        lineTotal += abs(Int(fp[fIndex + 2]) - Int(cp[cIndex + 2]))
+                        lineSamples += 3
+                        pos += step
+                        fIndex += step * framePosStride
+                        cIndex += step * canvasPosStride
+                    }
+                    total += lineTotal
+                    samples += lineSamples
+                    let lineMean = lineSamples > 0 ? Double(lineTotal) / Double(lineSamples) : 0
+                    if lineMean > result.worstLine { result.worstLine = lineMean }
+                    if lineMean > config.lineTolerance { result.badLines += 1 }
+                }
+            }
+        }
+        result.mean = samples == 0 ? 0 : Double(total) / Double(samples)
+        return result
+    }
 
     /// 比较 frame 的 [frameStart, frameStart+lineCount) 条线 与 canvas 的 [canvasStart, ...) 条线，
     /// 返回逐通道平均绝对差（0-255，忽略 alpha）。

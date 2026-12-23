@@ -22,6 +22,12 @@ struct StitchConfig: Equatable, Sendable {
     var probeLines: Int = 24
     /// 平均色差上限（0-255）：重叠区逐通道平均绝对差不超过它才算匹配
     var maxMeanDiff: Double = 8
+    /// 单条「线」的平均色差上限（0-255）：一条线（行/列）的平均色差超过它就算这条线没对上。
+    /// 不能只看整块平均差：页面大片空白时平均差会被稀释，错位的文字行也能混过去（拼歪 / 误判没动）
+    var lineTolerance: Double = 18
+    /// 允许「没对上的线」占重叠区线数的比例：容忍少量动态元素（光标闪烁 / 小动画），
+    /// 但错位时是一整块文字对不上，比例会远超它
+    var badLineRatioLimit: Double = 0.02
     /// 最少重叠像素：重叠比这个还小就不可信，判失败
     var minOverlap: Int = 16
     /// 长图最大长度（像素，沿滚动方向）：超过后不再拼，返回 limitReached

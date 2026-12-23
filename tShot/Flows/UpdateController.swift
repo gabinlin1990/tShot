@@ -357,14 +357,14 @@ final class UpdateController {
                 // 带 quarantine 时需要等用户过 Gatekeeper（可能去系统设置点「仍要打开」），多给点时间
                 let timeout: TimeInterval = quarantineRemaining > 0 ? 120 : 5
                 let deadline = Date().addingTimeInterval(timeout)
-                self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
+                Self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
             }
         }
     }
 
     /// 轮询等新实例起来；起来了就退出自己（单实例保护兜底），超时再提示手动打开。
     @MainActor
-    private func waitForNewInstance(ourPID: pid_t, ourBundleID: String?, deadline: Date) {
+    private static func waitForNewInstance(ourPID: pid_t, ourBundleID: String?, deadline: Date) {
         let running = NSWorkspace.shared.runningApplications.map {
             (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier)
         }
@@ -379,7 +379,7 @@ final class UpdateController {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
+            Self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
         }
     }
 

@@ -159,6 +159,51 @@ func runStitchTests() -> Int {
     }
 
     // ============================================================
+    // MARK: - 大片空白页面：整块平均差会被稀释，必须逐行判定（不乱拼 / 不误判没动）
+    // ============================================================
+
+    // 白底 + 稀疏内容块（模拟文章页：文字块之间是大片空白）
+    var blankData = [UInt8](repeating: 250, count: W * 400 * 4)
+    for i in stride(from: 3, to: blankData.count, by: 4) { blankData[i] = 255 }
+    var bseed: UInt32 = 3
+    func brnd() -> UInt8 { bseed = bseed &* 1664525 &+ 1013904223; return UInt8((bseed >> 16) & 0xFF) }
+    for block in 0..<4 {
+        let start = block * 100 + 10   // 每 100 行里只有 10 行有字，其余 90 行是空白
+        for row in start..<(start + 10) {
+            for x in 0..<W {
+                let i = (row * W + x) * 4
+                blankData[i] = brnd(); blankData[i + 1] = brnd(); blankData[i + 2] = brnd()
+            }
+        }
+    }
+    let blankPage = PixelBuffer(width: W, height: 400, pixels: blankData)
+    func blankFrame(_ y: Int) -> PixelBuffer { cropBuffer(blankPage, x: 0, y: y, width: W, height: H) }
+
+    // 滚 30 行：重叠区 90 行里大半是空白 —— 旧逻辑看整块平均差会被稀释
+    switch ScrollStitch.align(frame: blankFrame(30), canvas: blankFrame(0), direction: .down) {
+    case .success(let alignment):
+        stExpectEqual(alignment.newLines, 30, "空白页滚 30 行：不能被空白稀释判成「没动」或拼歪")
+    case .failure(let failure):
+        stExpect(false, "空白页滚 30 行不该失败：\(failure)")
+    }
+
+    // 滚 60 行（重叠 60 行，内有 10 行文字）：同样要算出 60
+    switch ScrollStitch.align(frame: blankFrame(60), canvas: blankFrame(0), direction: .down) {
+    case .success(let alignment):
+        stExpectEqual(alignment.newLines, 60, "空白页滚 60 行要算对")
+    case .failure(let failure):
+        stExpect(false, "空白页滚 60 行不该失败：\(failure)")
+    }
+
+    // 空白页多次累加拼接：拼完要和原页面逐像素一致
+    var blankStitcher = LongImageStitcher(direction: .down)
+    blankStitcher.add(blankFrame(0))
+    stExpectEqual(blankStitcher.add(blankFrame(30)), .appended(newLines: 30), "空白页第 2 帧")
+    stExpectEqual(blankStitcher.add(blankFrame(75)), .appended(newLines: 45), "空白页第 3 帧")
+    stExpectBufferEqual(blankStitcher.image, cropBuffer(blankPage, x: 0, y: 0, width: W, height: 195),
+                        "空白页累加拼完 == 原页面 0..195 行")
+
+    // ============================================================
     // MARK: - 失败场景
     // ============================================================
 

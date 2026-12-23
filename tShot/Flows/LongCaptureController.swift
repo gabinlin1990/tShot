@@ -36,6 +36,8 @@ final class LongCaptureController: @unchecked Sendable {
     private var lastSeenFrame: PixelBuffer?
     /// 抓帧节奏（只在抓帧循环里改）
     private var pacer = CapturePacer()
+    /// 上一次抓帧的时刻（只在抓帧循环里读写）：算「快速对比」的速度用
+    private var lastTickDate: Date?
     /// 画布版本号：每拼进一帧 +1，用来避免同一张画布反复生成 CGImage
     private var canvasVersion = 0
     /// 最近一次画布快照（主线程读，刷新预览用）
@@ -68,6 +70,8 @@ final class LongCaptureController: @unchecked Sendable {
         /// 这一帧交给会话的结果；nil = 没抓到新画面（和自己上一帧一样 / 已暂停 / 结束了）
         var result: LongCaptureSession.FrameResult?
         var snapshot: CanvasSnapshot
+        /// 「快速对比」出来的位移比例（位移线数 / 帧长，0...1）：估滚动速度 → 算下一帧的采样间隔
+        var shiftFraction: Double? = nil
     }
 
     private var isPaused: Bool {
@@ -165,10 +169,17 @@ final class LongCaptureController: @unchecked Sendable {
     /// 抓一帧选区画面：交给工作队列转像素 + 配准拼接，回主线程刷预览；返回下一次抓帧前睡多久
     private func captureTick() async -> TimeInterval {
         guard !isPaused, !isFinished, let capturer else { return CapturePacer.normal }
+        let now = Date()
         do {
             let image = try await capturer.capture()
             let outcome = await process(image)
             await MainActor.run { self.apply(outcome) }
+            let elapsed = lastTickDate.map { now.timeIntervalSince($0) } ?? CapturePacer.normal
+            lastTickDate = now
+            // 滚动中：用「快速对比出来的位移比例」估速度，按中庸的目标位移（≈1/4 帧长）定采样间隔
+            if let fraction = outcome.shiftFraction {
+                return pacer.adapt(toShiftFraction: fraction, elapsed: elapsed)
+            }
             // 没新画面（和上一帧一模一样）按「没动」处理：节奏会自己放慢，省电
             return pacer.adapt(to: outcome.result ?? .ignored)
         } catch {
@@ -202,6 +213,16 @@ final class LongCaptureController: @unchecked Sendable {
         guard !isPaused, !isFinished else { return skipped }
         guard let buffer = PixelBuffer(cgImage: image) else { return skipped }
         if let last = lastSeenFrame, last == buffer { return skipped }
+        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔
+        var shiftFraction: Double?
+        if let last = lastSeenFrame {
+            let horizontal = session.direction?.isHorizontal ?? false
+            let frameLines = horizontal ? buffer.width : buffer.height
+            if let shift = FrameChangeProbe.estimateShift(previous: last, current: buffer, horizontal: horizontal),
+               shift > 0, frameLines > 0 {
+                shiftFraction = Double(shift) / Double(frameLines)
+            }
+        }
         lastSeenFrame = buffer
 
         let result = session.add(buffer)
@@ -219,7 +240,8 @@ final class LongCaptureController: @unchecked Sendable {
                                                      direction: session.direction,
                                                      isAtLimit: session.isAtLimit,
                                                      consecutiveFailures: session.consecutiveFailures,
-                                                     version: canvasVersion))
+                                                     version: canvasVersion),
+                            shiftFraction: shiftFraction)
     }
 
     /// 回到主线程：更新快照、清掉上一次的抓帧错误、刷新预览（调用方负责在主线程调）

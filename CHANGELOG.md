@@ -2,14 +2,23 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.10] - 2026-12-22
+
+### ⚠️ 更新后要重新授权「屏幕录制」
+ad-hoc 签名每次构建 cdhash 都变，macOS 会把新版本当成一个新的 App，旧的「屏幕录制」授权就失效了（系统设置里的开关看起来还亮着，但其实没生效）。更新后请到 **系统设置 → 隐私与安全性 → 屏幕录制**：把 tShot 从列表里**删掉（点「−」）**，再点「**+**」把「应用程序」里的 tShot **重新加进去**。
 
 ### 修复：更新后「明明已授权还弹屏幕录制授权 + 遮罩照出现」三处
-- 根因不是权限判断逻辑：ad-hoc 签名每次构建 cdhash 都变，更新后 TCC 记录对不上新二进制（`Failed to match existing code requirement ... kTCCServiceScreenCapture`），系统会重新要授权；而此时旧实例（1.0.8）还活着还能出遮罩 —— 两套实例并存
+- 根因不是权限判断逻辑：ad-hoc 签名每次构建 cdhash 都变，更新后 TCC 记录对不上新二进制（`Failed to match existing code requirement ... kTCCServiceScreenCapture`），系统会重新要授权；而此时旧实例还活着还能出遮罩 —— 两套实例并存
 - **quarantine 清不掉不再假装清掉**：实测 App Sandbox 里 `removexattr` 一律返回 EPERM（连本容器文件也不行），`stripQuarantine` 改为返回「还剩多少个文件带 quarantine」并写日志；`relaunch` 改为轮询等新实例（带 quarantine 等 120 秒、否则 5 秒），不再 1.5 秒就判失败
 - **单实例保护**：`UpdateInstall.otherInstancePIDs(ourPID:bundleIdentifier:running:)`；`AppDelegate.applicationDidFinishLaunching` 启动时把同 bundle id 的旧实例 `terminate()`（1 秒不退再 `forceTerminate()`）
-- **更新后重授权说明**：新增 `PostUpdateScreenPermissionNotice`（Domain，纯逻辑）；更新装完重启前记标记，新版本启动时若屏幕录制未授权就弹一次说明（教用户去系统设置把 tShot 开关关掉再打开）；截图 / 录屏的权限提示补上同样一句
+- **更新后重授权说明**：新增 `PostUpdateScreenPermissionNotice`（Domain，纯逻辑）；更新装完重启前记标记，新版本启动时若屏幕录制未授权就弹一次说明（教用户去系统设置把 tShot 删掉再重新加进去）；截图 / 录屏的权限提示补上同样一句
 - `UpdateTests` +7 项、`LaunchGuideDiagnosticsTests` +5 项
+
+### 修复：长截图「拼不上 / 拼歪」
+- 配准逐行判定（`ScrollStitch.regionCost`：`lineTolerance` + `badLineRatioLimit`）：页面大片空白时整块平均差会被稀释，错位候选也能混过去、还会把「滚了」误判成「没动」→ 现在逐行比，错位整块文字会超标被拒
+- 新增「快速对比画面变化」`FrameChangeProbe`（行指纹估位移，不精算）：每帧估出移动了几条线
+- 采样间隔按实测速度自适应（`CapturePacer.interval(forShiftFraction:elapsed:)`）：目标每帧移动约 1/4 帧长（留 3/4 重叠找分界点）——滚快就密、滚慢就疏，中庸
+- `StitchTests` +5 项（空白页滚 30/60 行不误判、累加拼完逐像素一致）、`LongCaptureCaptureTests` +17 项（速度自适应间隔、指纹位移估计）
 
 ## [1.0.8] - 2026-12-22
 

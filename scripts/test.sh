@@ -85,6 +85,7 @@ swiftc -O \
   tShot/Capabilities/LongCapture/LongCaptureSession.swift \
   tShot/Capabilities/LongCapture/FixedBand.swift \
   tShot/Capabilities/LongCapture/CapturePacing.swift \
+  tShot/Capabilities/LongCapture/FrameChange.swift \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/OutputPreferencesStore.swift \

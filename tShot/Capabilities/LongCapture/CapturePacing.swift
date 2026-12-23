@@ -20,6 +20,9 @@ struct CapturePacer: Equatable, Sendable {
     static let slowest: TimeInterval = 0.12
     /// 画面连续没动几次后开始放慢
     static let idleThreshold = 3
+    /// 目标位移占帧长的比例：每采一帧内容最好移动约 1/4 帧长（留 3/4 重叠找分界点）。
+    /// 「中庸」就是这个意思：太密（每帧只动一点）白耗电，太疏（重叠太少）一帧就会拼不上
+    static let targetShiftFraction: Double = 0.25
 
     /// 当前间隔（秒），始终在 `fastest...slowest` 之间
     private(set) var interval: TimeInterval
@@ -60,5 +63,27 @@ struct CapturePacer: Equatable, Sendable {
     /// 间隔夹在 fastest...slowest
     static func clamp(_ value: TimeInterval) -> TimeInterval {
         min(max(value, fastest), slowest)
+    }
+
+    /// 用「快速对比出来的位移比例」+ 距上一帧过了多久，算下一次的采样间隔（中庸的那一档）。
+    /// 位移比例 = 这一帧内容移动的线数 / 帧长 → 速度 = 比例 / elapsed
+    /// → 想让每帧移动 targetShiftFraction 帧长 → 间隔 = elapsed * targetShiftFraction / 比例
+    /// - Returns: nil = 位移太小（没有速度可算），调用方按「没动」处理（放慢）
+    static func interval(forShiftFraction fraction: Double, elapsed: TimeInterval) -> TimeInterval? {
+        guard elapsed > 0, fraction >= 0.01 else { return nil }
+        return clamp(elapsed * targetShiftFraction / fraction)
+    }
+
+    /// 按实测速度更新当前间隔（滚动中每帧调用）
+    /// - Returns: 下一次抓帧前该睡多久；位移太小时保持当前间隔
+    @discardableResult
+    mutating func adapt(toShiftFraction fraction: Double, elapsed: TimeInterval) -> TimeInterval {
+        guard let next = Self.interval(forShiftFraction: fraction, elapsed: elapsed) else {
+            return interval
+        }
+        failStreak = 0
+        idleStreak = 0
+        interval = next
+        return interval
     }
 }
