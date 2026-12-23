@@ -2,7 +2,13 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.20] - 2026-12-23
+
+### 修复：长截图偶发把选区边框蓝线采进画面
+- 根因：`waitUntilOverlaysOnScreen` 等的是 CGWindowList，而 `ScreenRegionCapturer` 建 `SCContentFilter` 用的 `SCShareableContent` 窗口清单可能还没同步到刚创建的遮罩/预览面板 → 该轮排除漏了它，且 `prepared` 整轮缓存沿用
+- 防护 1：建 filter 前等显式排除的自家窗口都出现在 `SCShareableContent.windows` 里（16ms 重试、上限 0.3s）
+- 防护 2：首帧到手后抽检选区四边最外 2px 的「自家边框蓝」像素，任一边命中 ≥60% → 丢帧、重建 filter 重抓一次（每会话只检一次）
+- `LongCaptureCaptureTests` +2 项断言（纯色不误判 / 顶边蓝线判命中）
 
 ### 优化：几处可主动释放的图像 / 缓存内存
 - 缩略通知：通知窗只持有最长边 ≤ 320px 的缩略图，不再让整张 4K 截图 / 长图在通知显示期间被按住约 3 秒
@@ -12,6 +18,13 @@
 - 复制到剪贴板后顺便复用刚编码出的 PNG 直接写暂存，复制一次不再整幅 PNG 编码两遍（`ScreenshotOutput.copyToPasteboard` 返回 PNG、`ShelfStore.add(pngData:...)`）
 - 关遮罩时顺手清掉 SelectionView 的全部回调、`ScreenSnapshot` 已解码方块缓存并 `makeFirstResponder(nil)`，让整屏快照 / 预览图更快释放
 - 长截图保存面板打开期间（暂停抓帧）先放掉上一帧、预览缩略图；结果浮窗 / 通知窗关闭时立刻清空文本、缩略图引用
+
+## [Unreleased]
+
+### 修复 / 优化：最近截图菜单不再常驻整张原图 + 大文件读取改内存映射
+- 最近截图菜单原来对每条暂存 `store.image(for:)` 解码整张原图再包成 NSImage，菜单项会一直持有完整 CGImage（最多 10 张 4K/长图）；改为 `ShelfStore.thumbnail(for:maxPixel:)` 用 ImageIO 直接出 72px 缩略图，历史窗口网格复用同一接口
+- 更新包 SHA-256 校验、录屏复制到剪贴板读取文件改用 `Data(contentsOf:options:.mappedIfSafe)` 内存映射，不整块拷进堆
+- `ShelfStoreTests` +3 项（缩略图有效 / 最长边 ≤ maxPixel / maxPixel 0 → nil）
 
 ## [1.0.19] - 2026-12-23
 
