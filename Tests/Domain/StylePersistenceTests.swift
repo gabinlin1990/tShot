@@ -13,7 +13,8 @@ private func spColorsMatch(_ lhs: NSColor, _ rhs: NSColor) -> Bool {
         && abs(a.alphaComponent - b.alphaComponent) < 0.0001
 }
 
-private let spAllTools: [AnnotationTool] = [.rectangle, .arrow, .brush, .text, .mosaic]
+private let spAllTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
+                                           .brush, .highlighter, .text, .step, .mosaic]
 
 private func spExpectStoreMatchesDefault(_ store: ToolStyleStore, _ message: String, line: Int = #line) {
     let def = ToolStyleStore()
@@ -56,6 +57,10 @@ func runStylePersistenceTests() -> Int {
     var store = ToolStyleStore()
     store.setColor(blue, for: .rectangle)
     store.setLineWidth(9, for: .rectangle)
+    store.setColor(green, for: .ellipse)
+    store.setLineWidth(7, for: .ellipse)
+    store.setColor(blue, for: .line)
+    store.setLineWidth(11, for: .line)
     store.setColor(green, for: .text)
     store.setLineWidth(30, for: .text)
     let brushAnn = Annotation(
@@ -80,7 +85,7 @@ func runStylePersistenceTests() -> Int {
     tb.expectEqual(json?["lastTool"] as? String, "mosaic", "快照 lastTool 用稳定字符串键")
     let stylesJSON = json?["styles"] as? [String: Any]
     tb.expect(stylesJSON != nil, "快照含 styles 字典")
-    for key in ["rectangle", "arrow", "brush", "text", "mosaic"] {
+    for key in ["rectangle", "ellipse", "arrow", "line", "brush", "highlighter", "text", "step", "mosaic"] {
         tb.expect(stylesJSON?[key] != nil, "styles 用稳定字符串键 \(key)")
     }
     let rectRecord = stylesJSON?["rectangle"] as? [String: Any]
@@ -91,6 +96,10 @@ func runStylePersistenceTests() -> Int {
     let reloaded = ToolStyleStore(persistingTo: defaults)
     tb.expect(spColorsMatch(reloaded.style(for: .rectangle).color, blue), "方框颜色往返一致")
     tb.expectClose(reloaded.style(for: .rectangle).lineWidth, 9, "方框线宽往返一致")
+    tb.expect(spColorsMatch(reloaded.style(for: .ellipse).color, green), "椭圆颜色往返一致")
+    tb.expectClose(reloaded.style(for: .ellipse).lineWidth, 7, "椭圆线宽往返一致")
+    tb.expect(spColorsMatch(reloaded.style(for: .line).color, blue), "直线颜色往返一致")
+    tb.expectClose(reloaded.style(for: .line).lineWidth, 11, "直线线宽往返一致")
     tb.expect(spColorsMatch(reloaded.style(for: .text).color, green), "文本颜色往返一致")
     tb.expectClose(reloaded.style(for: .text).lineWidth, 30, "文本字号往返一致")
     tb.expect(spColorsMatch(reloaded.style(for: .brush).color, purple), "画笔颜色往返一致（含透明度）")
@@ -106,7 +115,7 @@ func runStylePersistenceTests() -> Int {
     tb.expectClose(reloaded.style(for: .arrow).lineWidth, def.style(for: .arrow).lineWidth, "未改的箭头线宽保持默认")
     tb.expect(spColorsMatch(reloaded.style(for: .mosaic).color, def.style(for: .mosaic).color), "未改的马赛克颜色保持默认")
     tb.expectClose(reloaded.style(for: .mosaic).lineWidth, def.style(for: .mosaic).lineWidth, "未改的马赛克格子保持默认")
-    tb.expectEqual(reloaded.styles.count, def.styles.count, "五种工具样式都在")
+    tb.expectEqual(reloaded.styles.count, def.styles.count, "九种工具样式都在")
 
     // 不同 key 互不干扰
     let otherKey = "tShot.toolStyleStore.other"
@@ -192,8 +201,26 @@ func runStylePersistenceTests() -> Int {
              "快照缺失的工具用默认样式补齐")
     tb.expectClose(partial.style(for: .mosaic).lineWidth, def.style(for: .mosaic).lineWidth,
                   "缺失的马赛克保持默认格子大小")
+    tb.expectClose(partial.style(for: .ellipse).lineWidth, def.style(for: .ellipse).lineWidth,
+                  "老快照没有椭圆 → 回退默认线宽")
+    tb.expect(spColorsMatch(partial.style(for: .ellipse).color, def.style(for: .ellipse).color),
+             "老快照没有椭圆 → 回退默认颜色")
+    tb.expectClose(partial.style(for: .line).lineWidth, def.style(for: .line).lineWidth,
+                  "老快照没有直线 → 回退默认线宽")
+    tb.expect(spColorsMatch(partial.style(for: .line).color, def.style(for: .line).color),
+             "老快照没有直线 → 回退默认颜色")
     tb.expectEqual(partial.lastTool, .text, "部分快照的 lastTool 载入")
     defaults.removeObject(forKey: partialKey)
+
+    // 快照里出现不认识的工具键（未来版本 / 手工改）→ 忽略它，其余照常载入
+    let unknownKey = "tShot.toolStyleStore.unknown"
+    let unknownJSON = "{\"version\":1,\"styles\":{\"rectangle\":{\"r\":0.04,\"g\":0.52,\"b\":1,\"a\":1,\"lineWidth\":6},\"spiral\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}"
+    defaults.set(Data(unknownJSON.utf8), forKey: unknownKey)
+    let unknown = ToolStyleStore(persistingTo: defaults, key: unknownKey)
+    tb.expectClose(unknown.style(for: .rectangle).lineWidth, 6, "不认识的工具键被忽略，已知工具照常载入")
+    tb.expect(unknown.style(for: .ellipse).color.isEqual(def.style(for: .ellipse).color),
+             "不认识的工具键不影响椭圆默认样式")
+    defaults.removeObject(forKey: unknownKey)
 
     if tb.failures == 0 {
         print("✅ StylePersistence \(tb.checks) 项断言全部通过")

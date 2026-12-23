@@ -54,7 +54,7 @@ enum SelectionCursor {
         }
     }
 
-    /// 标注手柄 → 光标：方框 / 马赛克四角按对角线拉；箭头两端是"可拖"的抓手
+    /// 标注手柄 → 光标：方框 / 椭圆 / 马赛克四角按对角线拉；箭头 / 直线两端是"可拖"的抓手
     static func shape(for handle: AnnotationHandle) -> SelectionCursorShape {
         switch handle {
         case .rectTopLeft, .rectBottomRight: return .resizeDiagonalDownRight

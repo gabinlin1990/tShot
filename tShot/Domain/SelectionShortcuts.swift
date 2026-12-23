@@ -9,10 +9,9 @@ import Cocoa
 /// - 用户可在设置 → 标注页录制新键位：持久化到 UserDefaults（版本化 JSON 快照），冲突/不支持的键拒绝；
 /// - 单测直接验证这张表与持久化。
 ///
-/// 默认键位对齐 iShot 的标注快捷键：方框 1、箭头 4、画笔 5、马赛克 6、文本 7，
+/// 默认键位对齐 iShot 的标注快捷键：方框 1、椭圆 2、直线 3、箭头 4、画笔 5、马赛克 6、文本 7、序号 8、高亮笔 9，
 /// 贴图 T、OCR O、长截图 S、保存 U、确认 ↩、复制 ⌘C、取色 C、撤销 ⌘Z、重做 ⇧⌘Z、
 /// 快捷键速查 ?、取消 ESC。
-/// 2 / 3 / 8 / 9 留给以后新增的标注工具（椭圆 / 直线 / 步骤 / 高亮），避免将来重排键位。
 enum SelectionShortcuts {
     // MARK: - 修饰键
 
@@ -258,7 +257,8 @@ enum SelectionShortcuts {
 
     /// 设置页 / 测试的稳定展示顺序（工具按工具栏从左到右）
     static let toolCommands: [Command] = [
-        .tool(.rectangle), .tool(.arrow), .tool(.brush), .tool(.highlighter), .tool(.text), .tool(.step), .tool(.mosaic)
+        .tool(.rectangle), .tool(.ellipse), .tool(.arrow), .tool(.line),
+        .tool(.brush), .tool(.highlighter), .tool(.text), .tool(.step), .tool(.mosaic)
     ]
 
     static let actionCommands: [Command] = [
@@ -270,7 +270,9 @@ enum SelectionShortcuts {
     /// 默认键位（唯一出处，每条命令只保留一个键位；确认键的小键盘回车由 `canonicalKeyCode` 归并）
     static let defaultBindings: [Command: Binding] = [
         .tool(.rectangle): Binding(kVK_ANSI_1),
+        .tool(.ellipse): Binding(kVK_ANSI_2),
         .tool(.arrow): Binding(kVK_ANSI_4),
+        .tool(.line): Binding(kVK_ANSI_3),
         .tool(.brush): Binding(kVK_ANSI_5),
         .tool(.highlighter): Binding(kVK_ANSI_9),
         .tool(.text): Binding(kVK_ANSI_7),
@@ -577,7 +579,9 @@ enum SelectionShortcuts {
         case .tool(let tool):
             switch tool {
             case .rectangle: return L10n.t("方框", "Rectangle")
+            case .ellipse: return L10n.t("椭圆", "Ellipse")
             case .arrow: return L10n.t("箭头", "Arrow")
+            case .line: return L10n.t("直线", "Line")
             case .brush: return L10n.t("画笔", "Brush")
             case .highlighter: return L10n.t("高亮笔", "Highlighter")
             case .text: return L10n.t("文本", "Text")
@@ -613,8 +617,12 @@ enum SelectionShortcuts {
         switch command {
         case .tool(.rectangle):
             return L10n.t("拖拽绘制矩形标注", "Drag to draw a rectangle")
+        case .tool(.ellipse):
+            return L10n.t("拖拽绘制椭圆标注", "Drag to draw an ellipse")
         case .tool(.arrow):
             return L10n.t("拖拽绘制箭头标注", "Drag to draw an arrow")
+        case .tool(.line):
+            return L10n.t("拖拽绘制直线标注", "Drag to draw a straight line")
         case .tool(.brush):
             return L10n.t("自由手绘标注", "Draw freehand")
         case .tool(.highlighter):

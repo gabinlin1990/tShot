@@ -52,6 +52,10 @@ private func paintIsWhite(_ p: (r: Int, g: Int, b: Int)) -> Bool {
     p.r > 230 && p.g > 230 && p.b > 230
 }
 
+private func paintIsBlue(_ p: (r: Int, g: Int, b: Int)) -> Bool {
+    p.b > 180 && p.r < 120 && p.g < 200
+}
+
 func runAnnotationPainterTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -73,7 +77,9 @@ func runAnnotationPainterTests() -> Int {
 
     let sample: [Annotation] = [
         Annotation(shape: .rectangle(CGRect(x: 4, y: 4, width: 16, height: 12)), color: red, lineWidth: 2),
+        Annotation(shape: .ellipse(rect: CGRect(x: 22, y: 2, width: 14, height: 10)), color: red, lineWidth: 2),
         Annotation(shape: .arrow(from: CGPoint(x: 24, y: 6), to: CGPoint(x: 40, y: 20)), color: blue, lineWidth: 2),
+        Annotation(shape: .line(from: CGPoint(x: 26, y: 22), to: CGPoint(x: 42, y: 34)), color: blue, lineWidth: 2),
         Annotation(shape: .brush(points: [CGPoint(x: 6, y: 30), CGPoint(x: 12, y: 38), CGPoint(x: 20, y: 30)]),
                    color: green, lineWidth: 3),
         Annotation(shape: .text(rect: CGRect(x: 22, y: 26, width: 24, height: 16), text: "tShot", fontFamily: ""),
@@ -107,6 +113,32 @@ func runAnnotationPainterTests() -> Int {
     let previewPixels = paintPixels(of: previewImage)
     let exportPixels = paintPixels(of: exportImage)
     tb.expect(previewPixels == exportPixels, "预览与导出逐像素一致（5 种标注都参与）")
+    tb.expect(previewPixels == exportPixels, "预览与导出逐像素一致（椭圆 / 直线等所有标注都参与）")
+
+    // MARK: 1.5) 椭圆描边 / 直线描边：画的是椭圆轮廓（不是方框），直线没有箭头头部
+
+    let shapeImage = paintMakeImage(width: 48, height: 48) { ctx in
+        AnnotationPainter.draw([
+            Annotation(shape: .ellipse(rect: CGRect(x: 4, y: 4, width: 20, height: 16)), color: red, lineWidth: 2),
+            Annotation(shape: .line(from: CGPoint(x: 28, y: 6), to: CGPoint(x: 44, y: 22)),
+                       color: blue, lineWidth: 2)
+        ], mosaic: nil, in: ctx)
+    }
+    let shapePixels = paintPixels(of: shapeImage)
+    // 椭圆外接矩形 (4,4,20,16)，线宽 2 收进矩形内侧 → 描边路径 (5,5,18,14)，中心 (14,12)
+    tb.expect(paintIsRed(paintPixel(shapePixels, width: 48, height: 48, x: 5, y: 12)),
+                "椭圆左边线落在 (5,12)")
+    tb.expect(paintIsRed(paintPixel(shapePixels, width: 48, height: 48, x: 14, y: 19)),
+                "椭圆上边线落在 (14,19)")
+    tb.expect(paintIsWhite(paintPixel(shapePixels, width: 48, height: 48, x: 14, y: 12)),
+                "椭圆中心保持空白（只有描边，不填充）")
+    tb.expect(paintIsWhite(paintPixel(shapePixels, width: 48, height: 48, x: 5, y: 5)),
+                "外接矩形角落不画（椭圆轮廓，不是方框）")
+    // 直线 (28,6) → (44,22)，中点 (36,14) 在线上
+    tb.expect(paintIsBlue(paintPixel(shapePixels, width: 48, height: 48, x: 36, y: 14)),
+                "直线中点落在 (36,14)")
+    tb.expect(paintIsWhite(paintPixel(shapePixels, width: 48, height: 48, x: 28, y: 22)),
+                "直线外的点保持空白（没有箭头头部）")
 
     // MARK: 2) 导出 2x：视图 24 点 → 图 48 像素，线宽/位置随 CTM 缩放
 

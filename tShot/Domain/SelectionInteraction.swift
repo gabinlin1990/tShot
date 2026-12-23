@@ -69,12 +69,12 @@ enum SelectionInteraction {
         return .creatingSelection
     }
 
-    /// 标注手柄命中：方框/马赛克 → 四角；箭头 → 两端；画笔没有手柄；文本自动尺寸（随字数长）也没有手柄
+    /// 标注手柄命中：方框/椭圆/马赛克 → 四角；箭头/直线 → 两端；画笔没有手柄；文本自动尺寸（随字数长）也没有手柄
     static func handle(at point: CGPoint, for annotation: Annotation) -> AnnotationHandle? {
         switch annotation.shape {
-        case .rectangle(let rect), .mosaic(let rect):
+        case .rectangle(let rect), .ellipse(let rect), .mosaic(let rect):
             return AnnotationGeometry.rectHandle(at: point, in: rect)
-        case .arrow(let tail, let tip):
+        case .arrow(let tail, let tip), .line(let tail, let tip):
             return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
         case .brush, .highlighter, .text, .step:
             return nil
@@ -115,18 +115,24 @@ enum SelectionInteraction {
     }
 
     /// 边缘命中（iShot 式）：
-    /// - 方框 / 文本 / 马赛克：框的**边框带**算命中（内部不算 → 工具激活时可在框内继续叠加画新的）
-    /// - 箭头 / 画笔：本身就是线条，整条都算"边"
+    /// - 方框 / 椭圆 / 文本 / 马赛克：框的**边框带**算命中（内部不算 → 工具激活时可在框内继续叠加画新的）
+    /// - 箭头 / 直线 / 画笔：本身就是线条，整条都算"边"
     static func edgeHit(at point: CGPoint, annotation: Annotation) -> Bool {
         switch annotation.shape {
         case .rectangle(let rect):
             return isNearBorder(point, rect: rect, tolerance: max(4, annotation.lineWidth / 2 + 2))
+        case .ellipse(let rect):
+            return AnnotationGeometry.hitTestEllipseBorder(
+                at: point, in: rect, tolerance: max(4, annotation.lineWidth / 2 + 2)
+            )
         case .text(let rect, _, _):
             return isNearBorder(point, rect: rect, tolerance: 6)
         case .mosaic(let rect):
             return isNearBorder(point, rect: rect, tolerance: 6)
         case .arrow(let tail, let tip):
             return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
+        case .line(let start, let end):
+            return AnnotationGeometry.hitTestLine(at: point, from: start, to: end, lineWidth: annotation.lineWidth)
         case .brush(let points):
             return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
         case .highlighter(let points):
@@ -150,8 +156,12 @@ enum SelectionInteraction {
         switch annotation.shape {
         case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
             return AnnotationGeometry.hitTestRect(at: point, in: rect)
+        case .ellipse(let rect):
+            return AnnotationGeometry.hitTestEllipse(at: point, in: rect, tolerance: 4)
         case .arrow(let tail, let tip):
             return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
+        case .line(let start, let end):
+            return AnnotationGeometry.hitTestLine(at: point, from: start, to: end, lineWidth: annotation.lineWidth)
         case .brush(let points):
             return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)
         case .highlighter(let points):

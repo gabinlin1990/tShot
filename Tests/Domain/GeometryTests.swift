@@ -228,6 +228,31 @@ func runGeometryTests() -> Int {
     expect(AnnotationGeometry.hitTestRect(at: CGPoint(x: 452, y: 352), in: editRect, tolerance: 4), "方框内（含容差）命中")
     expect(!AnnotationGeometry.hitTestRect(at: CGPoint(x: 440, y: 340), in: editRect, tolerance: 4), "方框外不命中")
 
+    // 椭圆（外接矩形内描边）：内部命中 / 轮廓角落不算 / 描边带命中
+    let ellipseRect = CGRect(x: 450, y: 350, width: 100, height: 60)
+    expect(AnnotationGeometry.hitTestEllipse(at: CGPoint(x: 500, y: 380), in: ellipseRect), "椭圆中心算在内部")
+    expect(!AnnotationGeometry.hitTestEllipse(at: CGPoint(x: 452, y: 352), in: ellipseRect),
+           "外接矩形角落不在椭圆内（椭圆 ≠ 方框）")
+    expect(AnnotationGeometry.hitTestEllipseBorder(at: CGPoint(x: 450, y: 380), in: ellipseRect, tolerance: 4),
+           "椭圆左边界落在描边带内")
+    expect(!AnnotationGeometry.hitTestEllipseBorder(at: CGPoint(x: 500, y: 380), in: ellipseRect, tolerance: 4),
+           "椭圆中心不算描边")
+    expect(!AnnotationGeometry.hitTestEllipseBorder(at: CGPoint(x: 440, y: 380), in: ellipseRect, tolerance: 4),
+           "离椭圆边界 10 点不算描边")
+    expect(!AnnotationGeometry.hitTestEllipseBorder(at: CGPoint(x: 450, y: 380), in: .null, tolerance: 4),
+           "空矩形不命中椭圆描边")
+
+    // 直线：线身命中（与箭头同规则，没有箭头头部）
+    expect(AnnotationGeometry.hitTestLine(at: CGPoint(x: 500, y: 400),
+                                          from: CGPoint(x: 450, y: 350), to: CGPoint(x: 550, y: 450),
+                                          lineWidth: 4), "直线中点命中")
+    expect(AnnotationGeometry.hitTestLine(at: CGPoint(x: 501, y: 404),
+                                          from: CGPoint(x: 450, y: 350), to: CGPoint(x: 550, y: 450),
+                                          lineWidth: 4), "直线线宽/容差带内命中")
+    expect(!AnnotationGeometry.hitTestLine(at: CGPoint(x: 500, y: 420),
+                                           from: CGPoint(x: 450, y: 350), to: CGPoint(x: 550, y: 450),
+                                           lineWidth: 4), "离直线太远不命中")
+
     // 箭头整体平移 + 夹在 bounds 内
     let movedArrow = AnnotationGeometry.movedArrow(tail: CGPoint(x: 450, y: 350), tip: CGPoint(x: 620, y: 470),
                                                    delta: CGSize(width: 100, height: -20),

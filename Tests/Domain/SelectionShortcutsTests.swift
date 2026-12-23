@@ -51,7 +51,10 @@ func runSelectionShortcutsTests() -> Int {
     // MARK: 1) 表完整性：每个命令都有唯一个默认绑定，没有重复键位
 
     let commands = SC.allCommands
-    tb.expectEqual(commands.count, 18, "工具 7 + 操作 11（含速查）= 18 条命令")
+    tb.expectEqual(commands.count, 20, "工具 9 + 操作 11（含速查）= 20 条命令")
+    tb.expectEqual(SC.toolCommands, [.tool(.rectangle), .tool(.ellipse), .tool(.arrow), .tool(.line),
+                                    .tool(.brush), .tool(.highlighter), .tool(.text), .tool(.step), .tool(.mosaic)],
+                  "工具顺序 = 工具栏从左到右：方框/椭圆/箭头/直线/画笔/高亮/文本/序号/马赛克")
     tb.expectEqual(SC.defaultBindings.count, commands.count, "每个命令都有默认绑定")
     var seenDefaults: Set<SC.Binding> = []
     for command in commands {
@@ -88,10 +91,9 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_Slash), modifiers: .shift), .help, "⇧/ = 快捷键速查")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_Escape), modifiers: []), .cancel, "ESC = 取消")
 
-    // 预留位：iShot 的椭圆 2、直线 3 在 tShot 还没有对应工具 → 不触发（8=序号、9=高亮笔已启用）
-    for code in [kVK_ANSI_2, kVK_ANSI_3] {
-        tb.expectEqual(SC.command(forKeyCode: UInt16(code), modifiers: []), nil, "未占用数字键 \(code) 不触发命令")
-    }
+    // 新启用：iShot 的椭圆 2、直线 3（8=序号、9=高亮笔之前已启用）
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_2), modifiers: []), .tool(.ellipse), "2 = 椭圆")
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_3), modifiers: []), .tool(.line), "3 = 直线")
 
     // MARK: 3) 修饰键精确匹配（不误伤 ⌘C / ⌘O / 输入法等系统组合）
 
@@ -135,7 +137,9 @@ func runSelectionShortcutsTests() -> Int {
     // MARK: 4) 显示串 / 键帽拆分
 
     tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "1", "方框显示 1")
+    tb.expectEqual(SC.displayString(for: .tool(.ellipse)), "2", "椭圆显示 2")
     tb.expectEqual(SC.displayString(for: .tool(.arrow)), "4", "箭头显示 4")
+    tb.expectEqual(SC.displayString(for: .tool(.line)), "3", "直线显示 3")
     tb.expectEqual(SC.displayString(for: .tool(.brush)), "5", "画笔显示 5")
     tb.expectEqual(SC.displayString(for: .tool(.text)), "7", "文本显示 7")
     tb.expectEqual(SC.displayString(for: .tool(.mosaic)), "6", "马赛克显示 6")
@@ -177,18 +181,21 @@ func runSelectionShortcutsTests() -> Int {
 
     // MARK: 5) 配置：替换 / 冲突 / 恢复默认级联
 
-    let movedRectangle = SC.Configuration.default.replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_2))
-    tb.expectEqual(movedRectangle.displayString(for: .tool(.rectangle)), "2", "替换后方框显示 2")
+    // 自定义键位用空闲键 E（2 = 椭圆、3 = 直线已被默认占用）
+    let movedRectangle = SC.Configuration.default.replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_E))
+    tb.expectEqual(movedRectangle.displayString(for: .tool(.rectangle)), "E", "替换后方框显示 E")
     tb.expectEqual(movedRectangle.command(forKeyCode: UInt16(kVK_ANSI_1), modifiers: []), nil,
                   "替换后方框原键 1 不再触发")
-    tb.expectEqual(movedRectangle.command(forKeyCode: UInt16(kVK_ANSI_2), modifiers: []), .tool(.rectangle),
-                  "替换后 2 触发方框")
+    tb.expectEqual(movedRectangle.command(forKeyCode: UInt16(kVK_ANSI_E), modifiers: []), .tool(.rectangle),
+                  "替换后 E 触发方框")
     tb.expectEqual(movedRectangle.conflict(for: SC.Binding(kVK_ANSI_O), excluding: .tool(.rectangle)), .ocr,
                   "候选 O 与 OCR 冲突")
-    tb.expect(movedRectangle.conflict(for: SC.Binding(kVK_ANSI_2), excluding: .tool(.rectangle)) == nil,
+    tb.expectEqual(movedRectangle.conflict(for: SC.Binding(kVK_ANSI_2), excluding: .tool(.rectangle)),
+                  .tool(.ellipse), "候选 2 与椭圆冲突")
+    tb.expect(movedRectangle.conflict(for: SC.Binding(kVK_ANSI_E), excluding: .tool(.rectangle)) == nil,
              "自己的键位不算冲突")
 
-    var custom = SC.Configuration.default.replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_2))
+    var custom = SC.Configuration.default.replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_E))
     custom = custom.replacing(.tool(.arrow), with: SC.Binding(kVK_ANSI_1))
     tb.expectEqual(custom.displayString(for: .tool(.arrow)), "1", "箭头可占用已空出的 1")
     let cascaded = custom.resetting(.tool(.rectangle))
@@ -210,12 +217,12 @@ func runSelectionShortcutsTests() -> Int {
 
     let customConfig = SC.Configuration.default
         .replacing(.save, with: SC.Binding(kVK_ANSI_S, .command))
-        .replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_2))
+        .replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_E))
     SC.save(customConfig, defaults: defaults, key: testKey)
     let loaded = SC.load(defaults: defaults, key: testKey)
     tb.expectEqual(loaded, customConfig, "保存自定义配置后能原样读回")
     tb.expectEqual(loaded.displayString(for: .save), "⌘S", "自定义保存键 ⌘S 生效")
-    tb.expectEqual(loaded.displayString(for: .tool(.rectangle)), "2", "自定义方框键 2 生效")
+    tb.expectEqual(loaded.displayString(for: .tool(.rectangle)), "E", "自定义方框键 E 生效")
     tb.expectEqual(loaded.command(forKeyCode: UInt16(kVK_ANSI_S), modifiers: .command), .save,
                   "自定义后 ⌘S 触发保存")
     tb.expectEqual(loaded.command(forKeyCode: UInt16(kVK_ANSI_U), modifiers: []), nil,
@@ -276,14 +283,16 @@ func runSelectionShortcutsTests() -> Int {
     SC.resetAll()
     tb.expectEqual(SC.update(SC.Binding(kVK_ANSI_O), for: .tool(.rectangle)), .conflict(.ocr),
                   "update 冲突被拒绝")
+    tb.expectEqual(SC.update(SC.Binding(kVK_ANSI_2), for: .tool(.rectangle)), .conflict(.tool(.ellipse)),
+                  "update 抢椭圆默认键 2 被拒绝")
     tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "1", "冲突被拒后原键不变")
-    tb.expectEqual(SC.update(SC.Binding(kVK_ANSI_2), for: .tool(.rectangle)), .updated,
+    tb.expectEqual(SC.update(SC.Binding(kVK_ANSI_E), for: .tool(.rectangle)), .updated,
                   "update 合法键位成功")
-    tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "2", "update 后立即生效")
+    tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "E", "update 后立即生效")
     tb.expect(SC.hasCustomBindings, "有自定义键位 → hasCustomBindings = true")
-    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_2), modifiers: []), .tool(.rectangle),
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_E), modifiers: []), .tool(.rectangle),
                   "update 后新键位参与匹配")
-    tb.expectEqual(SC.load().displayString(for: .tool(.rectangle)), "2", "update 已落盘")
+    tb.expectEqual(SC.load().displayString(for: .tool(.rectangle)), "E", "update 已落盘")
     SC.resetBinding(for: .tool(.rectangle))
     tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "1", "单条重置恢复默认")
     tb.expect(!SC.hasCustomBindings, "重置后无自定义键位")
@@ -357,6 +366,12 @@ func runSelectionShortcutsTests() -> Int {
         tb.expect(!detail.isEmpty, "中文：命令 \(command) 有工具说明")
     }
     tb.expectEqual(SC.title(for: .tool(.rectangle)), "方框", "中文：方框标题")
+    tb.expectEqual(SC.title(for: .tool(.ellipse)), "椭圆", "中文：椭圆标题")
+    tb.expectEqual(SC.title(for: .tool(.line)), "直线", "中文：直线标题")
+    tb.expectEqual(SC.detail(for: .tool(.ellipse)), "拖拽绘制椭圆标注", "中文：椭圆说明")
+    tb.expectEqual(SC.detail(for: .tool(.line)), "拖拽绘制直线标注", "中文：直线说明")
+    tb.expectEqual(SC.displayString(for: .tool(.ellipse)), "2", "中文：椭圆键位 2")
+    tb.expectEqual(SC.displayString(for: .tool(.line)), "3", "中文：直线键位 3")
     tb.expectEqual(SC.title(for: .save), "保存为文件", "中文：保存标题 = 保存为文件")
     tb.expectEqual(SC.title(for: .copy), "复制到剪贴板", "中文：复制标题")
     tb.expectEqual(SC.title(for: .copyColor), "复制光标处颜色", "中文：取色标题")
@@ -393,6 +408,10 @@ func runSelectionShortcutsTests() -> Int {
         tb.expect(!scContainsCJK(detail), "英文：命令 \(command) 说明无中文残留（\(detail)）")
     }
     tb.expectEqual(SC.title(for: .tool(.rectangle)), "Rectangle", "英文：Rectangle 标题")
+    tb.expectEqual(SC.title(for: .tool(.ellipse)), "Ellipse", "英文：Ellipse 标题")
+    tb.expectEqual(SC.title(for: .tool(.line)), "Line", "英文：Line 标题")
+    tb.expectEqual(SC.tip(for: .tool(.ellipse)), "Ellipse (2)\nDrag to draw an ellipse", "英文：椭圆悬停说明")
+    tb.expectEqual(SC.tip(for: .tool(.line)), "Line (3)\nDrag to draw a straight line", "英文：直线悬停说明")
     tb.expectEqual(SC.title(for: .save), "Save to File", "英文：Save 标题 = Save to File")
     tb.expectEqual(SC.title(for: .pin), "Pin to screen", "英文：Pin 标题")
     tb.expectEqual(SC.title(for: .help), "Keyboard Shortcuts", "英文：速查标题")

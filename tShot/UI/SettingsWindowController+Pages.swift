@@ -269,7 +269,7 @@ extension SettingsWindowController {
                 autoSave.action = #selector(self.autoSaveToggled)
                 section.addSubview(autoSave)
 
-                let pathLabel = NSTextField(labelWithString: "")
+                let pathLabel = PathTextField(labelWithString: "")
                 pathLabel.frame = NSRect(x: 0, y: 164, width: width, height: 16)
                 pathLabel.font = NSFont.systemFont(ofSize: 11)
                 pathLabel.textColor = .secondaryLabelColor
@@ -400,7 +400,7 @@ extension SettingsWindowController {
                 self.recordingSaveBehaviorPopup.action = #selector(self.recordingSaveBehaviorChanged)
                 section.addSubview(self.recordingSaveBehaviorPopup)
 
-                let pathLabel = NSTextField(labelWithString: "")
+                let pathLabel = PathTextField(labelWithString: "")
                 pathLabel.frame = NSRect(x: 0, y: 174, width: width, height: 16)
                 pathLabel.font = NSFont.systemFont(ofSize: 11)
                 pathLabel.textColor = .secondaryLabelColor

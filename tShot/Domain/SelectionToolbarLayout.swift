@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// 工具栏的交互项（点击命中的结果）
 enum SelectionToolbarItem: Equatable {
-    case tool(AnnotationTool)       // 方框/箭头/画笔/文本/马赛克 开关
+    case tool(AnnotationTool)       // 方框/椭圆/箭头/直线/画笔/高亮笔/文本/序号/马赛克 开关
     case font                       // 文本字体（弹系统字体菜单）
     case mosaicType                 // 模糊类型（弹菜单，目前只有马赛克）
     case color(Int)                 // 预设颜色圆点
@@ -23,6 +23,8 @@ enum SelectionToolbarMetrics {
     static let rowHeight: CGFloat = 24
     static let rowGap: CGFloat = 4
     static let toolWidth: CGFloat = 44
+    /// 屏幕太窄放不下整行时，工具按钮最多收窄到这里（保证工具栏不溢出屏幕）
+    static let minToolWidth: CGFloat = 30
     static let toolSpacing: CGFloat = 4
     static let colorDotSize: CGFloat = 22
     static let colorDotSpacing: CGFloat = 2
@@ -75,9 +77,8 @@ struct SelectionToolbarLayout {
         let showsColors = styleKind != .mosaic
         let showsFont = styleKind == .text
         let showsType = styleKind == .mosaic
+        let edge = SelectionToolbarMetrics.edge
 
-        let toolsWidth = CGFloat(toolCount) * SelectionToolbarMetrics.toolWidth
-            + CGFloat(max(toolCount - 1, 0)) * SelectionToolbarMetrics.toolSpacing
         let rightWidth = SelectionToolbarMetrics.historyButtonWidth * 2
             + SelectionToolbarMetrics.rightButtonsGap * 2
             + SelectionToolbarMetrics.saveButtonWidth
@@ -89,7 +90,8 @@ struct SelectionToolbarLayout {
             + SelectionToolbarMetrics.ocrButtonWidth
             + SelectionToolbarMetrics.rightButtonsGap
             + SelectionToolbarMetrics.pinButtonWidth
-        let toolsRowWidth = toolsWidth + SelectionToolbarMetrics.rightBlockLeftGap + rightWidth
+        let fixedRowWidth = SelectionToolbarMetrics.rightBlockLeftGap + rightWidth
+        let spacingWidth = CGFloat(max(toolCount - 1, 0)) * SelectionToolbarMetrics.toolSpacing
 
         let colorsWidth = showsColors
             ? CGFloat(colorCount) * (SelectionToolbarMetrics.colorDotSize + SelectionToolbarMetrics.colorDotSpacing)
@@ -99,6 +101,22 @@ struct SelectionToolbarLayout {
         let typeBlockWidth = showsType ? SelectionToolbarMetrics.mosaicTypeButtonWidth : 0
         let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth
             + 10 + SelectionToolbarMetrics.sliderTrackWidth + 6 + SelectionToolbarMetrics.sliderValueWidth
+
+        // 工具按钮宽度：屏幕放不下整行（工具从 7 个增加到 9 个后更容易发生）时按可用宽度收窄，
+        // 不低于 minToolWidth，保证工具栏不溢出屏幕
+        let maxContentWidth = max(bounds.width - edge * 2 - SelectionToolbarMetrics.padding * 2, 0)
+        func toolsWidth(toolWidth: CGFloat) -> CGFloat {
+            CGFloat(toolCount) * toolWidth + spacingWidth
+        }
+        var toolWidth = SelectionToolbarMetrics.toolWidth
+        let naturalRowWidth = toolsWidth(toolWidth: toolWidth) + fixedRowWidth
+        let naturalContentWidth = showsAttributes ? max(attrsWidth, naturalRowWidth) : naturalRowWidth
+        if naturalContentWidth > maxContentWidth, toolCount > 0 {
+            let available = maxContentWidth - fixedRowWidth - spacingWidth
+            let fitted = (available / CGFloat(toolCount)).rounded(.down)
+            toolWidth = max(SelectionToolbarMetrics.minToolWidth, min(toolWidth, fitted))
+        }
+        let toolsRowWidth = toolsWidth(toolWidth: toolWidth) + fixedRowWidth
         let contentWidth = showsAttributes ? max(attrsWidth, toolsRowWidth) : toolsRowWidth
         let totalWidth = SelectionToolbarMetrics.padding + contentWidth + SelectionToolbarMetrics.padding
 
@@ -106,8 +124,7 @@ struct SelectionToolbarLayout {
         let contentHeight = showsAttributes ? (rowHeight + SelectionToolbarMetrics.rowGap + rowHeight) : rowHeight
         let height = SelectionToolbarMetrics.paddingV + contentHeight + SelectionToolbarMetrics.paddingV
 
-        // 默认贴选区下方；放不下放上方；再不行夹在屏幕里
-        let edge = SelectionToolbarMetrics.edge
+        // 默认贴选区下方；放不下放上方；再不行夹在屏幕里（左右至少留 edge，不溢出屏幕左侧）
         var y = selection.minY - edge - height
         if y < edge {
             y = selection.maxY + edge
@@ -116,7 +133,7 @@ struct SelectionToolbarLayout {
             y = bounds.height - height - edge
         }
         var x = selection.minX
-        x = min(max(x, edge), bounds.width - totalWidth - edge)
+        x = min(max(x, edge), max(bounds.width - totalWidth - edge, edge))
 
         let frame = CGRect(x: x, y: y, width: totalWidth, height: height)
 
@@ -126,8 +143,8 @@ struct SelectionToolbarLayout {
         var cursorX = frame.minX + SelectionToolbarMetrics.padding
         for _ in 0..<toolCount {
             toolRects.append(CGRect(x: cursorX, y: topMidY - rowHeight / 2,
-                                    width: SelectionToolbarMetrics.toolWidth, height: rowHeight))
-            cursorX += SelectionToolbarMetrics.toolWidth + SelectionToolbarMetrics.toolSpacing
+                                    width: toolWidth, height: rowHeight))
+            cursorX += toolWidth + SelectionToolbarMetrics.toolSpacing
         }
 
         // 第一行右侧：✓ 确认在最右，保存是它左边（从右数第二个），再往左是重做、撤销

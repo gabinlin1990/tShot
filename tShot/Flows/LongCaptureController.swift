@@ -400,10 +400,15 @@ final class LongCaptureController: @unchecked Sendable {
 
         let status: String
         if snapshot.preview != nil {
-            status = L10n.t("已拼接 \(snapshot.pixelWidth) × \(snapshot.pixelHeight) px",
-                             "Stitched \(snapshot.pixelWidth) × \(snapshot.pixelHeight) px")
+            let stitched = L10n.t("已拼接 \(snapshot.pixelWidth) × \(snapshot.pixelHeight) px",
+                                  "Stitched \(snapshot.pixelWidth) × \(snapshot.pixelHeight) px")
+            status = autoScrollActive
+                ? L10n.t("自动滚动中 · \(stitched)", "Auto-scrolling · \(stitched)")
+                : stitched
         } else {
-            status = L10n.t("等待画面…", "Waiting for frames…")
+            status = autoScrollActive
+                ? L10n.t("自动滚动中 · 等待画面…", "Auto-scrolling · waiting for frames…")
+                : L10n.t("等待画面…", "Waiting for frames…")
         }
 
         let warning: String?

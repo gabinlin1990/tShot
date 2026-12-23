@@ -121,6 +121,26 @@ enum AnnotationGeometry {
         rect.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
     }
 
+    /// 点在椭圆内（外接矩形定为椭圆，容差为正外扩、为负内缩）
+    static func hitTestEllipse(at point: CGPoint, in rect: CGRect, tolerance: CGFloat = 0) -> Bool {
+        let expanded = rect.insetBy(dx: -tolerance, dy: -tolerance)
+        guard expanded.width > 0, expanded.height > 0 else { return false }
+        let nx = (point.x - expanded.midX) / (expanded.width / 2)
+        let ny = (point.y - expanded.midY) / (expanded.height / 2)
+        return nx * nx + ny * ny <= 1
+    }
+
+    /// 点在椭圆描边带内：外扩 tolerance 的椭圆内、内缩 tolerance 的椭圆外（与方框 `isNearBorder` 同思路）
+    static func hitTestEllipseBorder(at point: CGPoint, in rect: CGRect, tolerance: CGFloat = 5) -> Bool {
+        guard rect.width > 0, rect.height > 0 else { return false }
+        guard hitTestEllipse(at: point, in: rect, tolerance: tolerance) else { return false }
+        if rect.width > tolerance * 2, rect.height > tolerance * 2,
+           hitTestEllipse(at: point, in: rect, tolerance: -tolerance) {
+            return false
+        }
+        return true
+    }
+
     /// 点到线段的距离
     static func distanceToSegment(_ p: CGPoint, from a: CGPoint, to b: CGPoint) -> CGFloat {
         let dx = b.x - a.x
@@ -139,6 +159,12 @@ enum AnnotationGeometry {
                              lineWidth: CGFloat, tolerance: CGFloat = 5) -> Bool {
         let threshold = max(lineWidth / 2 + tolerance, tolerance + 3)
         return distanceToSegment(point, from: tail, to: tip) <= threshold
+    }
+
+    /// 点在直线段上（和箭头线身同一套规则：线段距离 + 线宽/2 + 容差，只是没有箭头头部）
+    static func hitTestLine(at point: CGPoint, from start: CGPoint, to end: CGPoint,
+                            lineWidth: CGFloat, tolerance: CGFloat = 5) -> Bool {
+        hitTestArrow(at: point, from: start, to: end, lineWidth: lineWidth, tolerance: tolerance)
     }
 
     /// 点在画笔笔迹上（沿折线逐段求距离 + 线宽/2 + 容差）
@@ -194,6 +220,8 @@ enum AnnotationGeometry {
         switch shape {
         case .rectangle(let rect):
             return .rectangle(movedRect(rect))
+        case .ellipse(let rect):
+            return .ellipse(rect: movedRect(rect))
         case .text(let rect, let text, let family):
             return .text(rect: movedRect(rect), text: text, fontFamily: family)
         case .mosaic(let rect):
@@ -201,6 +229,9 @@ enum AnnotationGeometry {
         case .arrow(let tail, let tip):
             let moved = movedArrow(tail: tail, tip: tip, delta: delta, within: bounds)
             return .arrow(from: moved.tail, to: moved.tip)
+        case .line(let start, let end):
+            let moved = movedArrow(tail: start, tip: end, delta: delta, within: bounds)
+            return .line(from: moved.tail, to: moved.tip)
         case .brush(let points):
             return .brush(points: movedPoints(points, delta: delta, within: bounds))
         case .highlighter(let points):

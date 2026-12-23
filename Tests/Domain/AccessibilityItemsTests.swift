@@ -426,6 +426,25 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(AccessibilityItems.annotationFrame(Annotation(shape: .brush(points: []), color: .white, lineWidth: 1)),
                  .zero, "空画笔的包围盒是 .zero")
 
+    // 椭圆 / 直线（新增标注）：描述与包围盒
+    let ellipse = Annotation(shape: .ellipse(rect: CGRect(x: 10, y: 20, width: 100, height: 50)),
+                             color: .white, lineWidth: 4)
+    let line = Annotation(shape: .line(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 60, y: 50)),
+                          color: .white, lineWidth: 4)
+    L10n.language = .simplifiedChinese
+    aExpectEqual(AccessibilityLabels.annotation(ellipse, ordinal: 1, scale: 2), "椭圆 1，200 × 100 像素",
+                 "中文：椭圆标注描述（按 2x 换算像素）")
+    aExpectEqual(AccessibilityLabels.annotation(line, ordinal: 2, scale: 2), "直线 2", "中文：直线标注描述")
+    L10n.language = .english
+    aExpectEqual(AccessibilityLabels.annotation(ellipse, ordinal: 1, scale: 2), "Ellipse 1, 200 × 100 pixels",
+                 "英文：椭圆标注描述")
+    aExpectEqual(AccessibilityLabels.annotation(line, ordinal: 2, scale: 2), "Line 2", "英文：直线标注描述")
+    aExpectEqual(AccessibilityItems.annotationFrame(ellipse), CGRect(x: 10, y: 20, width: 100, height: 50),
+                 "椭圆标注 frame = 外接矩形")
+    aExpectEqual(AccessibilityItems.annotationFrame(line), CGRect(x: 10, y: 10, width: 50, height: 40),
+                 "直线标注 frame = 两端点包围盒")
+    L10n.language = .simplifiedChinese
+
     // MARK: 9.5) 色盘（自定义颜色）通道滑块
 
     L10n.language = .simplifiedChinese

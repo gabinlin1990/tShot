@@ -60,12 +60,17 @@ func runDocumentModelTests() -> Int {
 
     var store = ToolStyleStore()
     tb.expectClose(store.style(for: .rectangle).lineWidth, 4, "方框默认线宽 4")
+    tb.expectClose(store.style(for: .ellipse).lineWidth, 4, "椭圆默认线宽 4")
     tb.expectClose(store.style(for: .arrow).lineWidth, 4, "箭头默认线宽 4")
+    tb.expectClose(store.style(for: .line).lineWidth, 4, "直线默认线宽 4")
     tb.expectClose(store.style(for: .brush).lineWidth, 6, "画笔默认线宽 6")
     tb.expectClose(store.style(for: .text).lineWidth, 24, "文本默认字号 24")
     tb.expectClose(store.style(for: .mosaic).lineWidth, 12, "马赛克默认格子 12")
     tb.expect(store.style(for: .mosaic).color.isEqual(NSColor.white), "马赛克默认白色")
     tb.expect(store.style(for: .rectangle).color.isEqual(ToolStyleStore.defaultColor), "方框默认主题红")
+    tb.expect(store.style(for: .ellipse).color.isEqual(ToolStyleStore.defaultColor), "椭圆默认主题红")
+    tb.expect(store.style(for: .line).color.isEqual(ToolStyleStore.defaultColor), "直线默认主题红")
+    tb.expectEqual(ToolStyleStore.defaultStyles.count, 9, "9 种工具都有默认样式")
 
     store.setColor(blue, for: .rectangle)
     tb.expect(store.style(for: .rectangle).color.isEqual(blue), "改方框颜色")
@@ -81,6 +86,8 @@ func runDocumentModelTests() -> Int {
     tb.expectEqual(store.setLineWidth(0, for: .text), 8, "文本字号夹在下限 8")
     tb.expectEqual(store.setLineWidth(999, for: .mosaic), 40, "马赛克格子夹在上限 40")
     tb.expectEqual(store.setLineWidth(0, for: .mosaic), 4, "马赛克格子夹在下限 4")
+    tb.expectEqual(store.setLineWidth(999, for: .ellipse), 20, "椭圆线宽夹在上限 20")
+    tb.expectEqual(store.setLineWidth(0, for: .line), 1, "直线线宽夹在下限 1")
     tb.expectClose(store.style(for: .text).lineWidth, 8, "夹取后的值写回该工具")
 
     // MARK: 4) styleKind：选中标注 > 激活工具 > 上次用的工具
@@ -120,10 +127,27 @@ func runDocumentModelTests() -> Int {
 
     // kind(of:) 映射
     tb.expectEqual(ToolStyleStore.kind(of: a.shape), .rectangle, "rectangle → .rectangle")
+    tb.expectEqual(ToolStyleStore.kind(of: .ellipse(rect: rect)), .ellipse, "ellipse → .ellipse")
     tb.expectEqual(ToolStyleStore.kind(of: .arrow(from: .zero, to: .zero)), .arrow, "arrow → .arrow")
+    tb.expectEqual(ToolStyleStore.kind(of: .line(from: .zero, to: CGPoint(x: 10, y: 10))), .line, "line → .line")
     tb.expectEqual(ToolStyleStore.kind(of: .brush(points: [])), .brush, "brush → .brush")
     tb.expectEqual(ToolStyleStore.kind(of: textAnn.shape), .text, "text → .text")
     tb.expectEqual(ToolStyleStore.kind(of: .mosaic(rect: rect)), .mosaic, "mosaic → .mosaic")
+
+    // 椭圆 / 直线的样式互相独立，也各自与方框 / 箭头独立
+    let ellipseAnn = Annotation(shape: .ellipse(rect: rect), color: green, lineWidth: 6)
+    st.adopt(ellipseAnn)
+    tb.expectEqual(st.lastTool, .ellipse, "adopt 椭圆 → 上次工具 = 椭圆")
+    tb.expectClose(st.style(for: .ellipse).lineWidth, 6, "adopt 椭圆 → 线宽 6 记入椭圆")
+    tb.expect(st.style(for: .ellipse).color.isEqual(green), "adopt 椭圆 → 颜色记入椭圆")
+    tb.expectClose(st.style(for: .rectangle).lineWidth, 4, "adopt 椭圆不动方框的属性")
+    let lineAnn = Annotation(shape: .line(from: .zero, to: CGPoint(x: 10, y: 10)), color: blue, lineWidth: 8)
+    st.adopt(lineAnn)
+    tb.expectEqual(st.lastTool, .line, "adopt 直线 → 上次工具 = 直线")
+    tb.expectClose(st.style(for: .line).lineWidth, 8, "adopt 直线 → 线宽 8 记入直线")
+    tb.expectClose(st.style(for: .arrow).lineWidth, 4, "adopt 直线不动箭头的属性")
+    tb.expectClose(ToolStyleStore.sliderRange(for: .ellipse).upperBound, 20, "椭圆滑块上限 20")
+    tb.expectEqual(ToolStyleStore.sliderRange(for: .line).lowerBound, 1, "直线滑块下限 1")
 
     // MARK: 6) 默认文本字体：按系统语言挑（中文简/繁分开）
     tb.expectEqual(ToolStyleStore.systemDefaultFontFamily(preferredLanguages: ["zh-Hans-CN"]), "PingFang SC", "简体中文 → 苹方-简")

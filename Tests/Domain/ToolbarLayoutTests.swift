@@ -152,6 +152,48 @@ func runToolbarLayoutTests() -> Int {
     tb.expectClose(pickerNearBottom.frame.maxX, bounds.width - 8, "色盘贴右被夹回视图内")
     tb.expect(pickerNearBottom.frame.maxY <= 760 - 6, "下方放不下 → 色盘翻到工具栏上方")
 
+    // MARK: 7) 9 个工具（椭圆 / 直线加入）：整行宽度 + 窄屏不溢出屏幕
+
+    let allTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
+                                      .brush, .highlighter, .text, .step, .mosaic]
+    let nine = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: false,
+                                           styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
+    guard let nineLayout = nine else { tb.expect(false, "9 个工具应能布局"); return tb.failures }
+    tb.expectEqual(nineLayout.toolRects.count, 9, "9 个工具按钮")
+    // toolsWidth = 9*44 + 8*4 = 428；+16 + rightWidth 234 = 678；+padding 16 = 694（1000 宽屏放得下）
+    tb.expectClose(nineLayout.frame.width, 694, "9 个工具行宽 694（宽屏不收窄）")
+    tb.expectClose(nineLayout.toolRects[0].width, SelectionToolbarMetrics.toolWidth, "宽屏下工具宽度保持 44")
+    tb.expectClose(nineLayout.toolRects[1].minX - nineLayout.toolRects[0].maxX, 4, "椭圆按钮紧挨方框（间距 4）")
+    tb.expect(nineLayout.toolRects[8].maxX < nineLayout.pinRect.minX, "第 9 个工具（马赛克）不与右侧按钮重叠")
+    tb.expectEqual(nineLayout.item(at: CGPoint(x: nineLayout.toolRects[1].midX, y: nineLayout.toolRects[1].midY),
+                                 tools: allTools), .tool(.ellipse), "点第 2 个工具 → 椭圆")
+    tb.expectEqual(nineLayout.item(at: CGPoint(x: nineLayout.toolRects[3].midX, y: nineLayout.toolRects[3].midY),
+                                 tools: allTools), .tool(.line), "点第 4 个工具 → 直线")
+
+    // 窄屏（放不下 694 + 两侧 8）：工具按钮收窄，整行不溢出屏幕
+    let narrowBounds = CGRect(x: 0, y: 0, width: 700, height: 800)
+    let narrow = SelectionToolbarLayout.make(selection: CGRect(x: 100, y: 300, width: 80, height: 60),
+                                             bounds: narrowBounds, showsAttributes: false,
+                                             styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
+    guard let narrowLayout = narrow else { tb.expect(false, "窄屏也能布局"); return tb.failures }
+    tb.expectEqual(narrowLayout.toolRects.count, 9, "窄屏下 9 个工具都在（不丢工具）")
+    tb.expect(narrowLayout.toolRects[0].width < SelectionToolbarMetrics.toolWidth, "窄屏：工具按钮收窄")
+    tb.expect(narrowLayout.toolRects[0].width >= SelectionToolbarMetrics.minToolWidth, "窄屏：工具按钮不低于最小宽度")
+    tb.expect(narrowLayout.frame.minX >= 8, "窄屏：左边距不小于 8（不溢出屏幕左侧）")
+    tb.expect(narrowLayout.frame.maxX <= narrowBounds.width - 8, "窄屏：右边不溢出屏幕")
+    tb.expect(narrowLayout.toolRects[8].maxX < narrowLayout.pinRect.minX, "窄屏：工具仍不与右侧按钮重叠")
+
+    // 极窄屏：工具按钮收到最小宽度，至少不溢出屏幕左侧
+    let tinyBounds = CGRect(x: 0, y: 0, width: 300, height: 800)
+    if let tiny = SelectionToolbarLayout.make(selection: CGRect(x: 20, y: 300, width: 60, height: 60),
+                                               bounds: tinyBounds, showsAttributes: false,
+                                               styleKind: .rectangle, toolCount: allTools.count, colorCount: 5) {
+        tb.expectClose(tiny.toolRects[0].width, SelectionToolbarMetrics.minToolWidth, "极窄屏：工具按钮收到最小宽度 30")
+        tb.expect(tiny.frame.minX >= 8, "极窄屏：左边距不小于 8")
+    } else {
+        tb.expect(false, "极窄屏也应能布局")
+    }
+
     if tb.failures == 0 {
         print("✅ ToolbarLayout \(tb.checks) 项断言全部通过")
     } else {

@@ -39,8 +39,14 @@ enum AnnotationPainter {
         case .rectangle(let rect):
             drawRectangle(rect, color: annotation.color, lineWidth: lineWidth, in: context)
 
+        case .ellipse(let rect):
+            drawEllipse(rect, color: annotation.color, lineWidth: lineWidth, in: context)
+
         case .arrow(let tail, let tip):
             drawArrow(from: tail, to: tip, color: annotation.color, lineWidth: lineWidth, in: context)
+
+        case .line(let start, let end):
+            drawLine(from: start, to: end, color: annotation.color, lineWidth: lineWidth, in: context)
 
         case .brush(let points):
             drawBrush(points, color: annotation.color, lineWidth: lineWidth, in: context)
@@ -74,6 +80,36 @@ enum AnnotationPainter {
         context.setStrokeColor(color.cgColor)
         context.setLineWidth(lineWidth)
         context.stroke(inner)
+    }
+
+    // MARK: - 椭圆
+
+    /// 外接矩形内画椭圆描边（和方框一样，线宽收在矩形内侧）
+    private static func drawEllipse(_ rect: CGRect, color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+        guard rect.width > 0, rect.height > 0 else { return }
+        let half = lineWidth / 2
+        let inner = (rect.width > lineWidth && rect.height > lineWidth)
+            ? rect.insetBy(dx: half, dy: half)
+            : rect
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(lineWidth)
+        context.strokeEllipse(in: inner)
+    }
+
+    // MARK: - 直线
+
+    /// 直线段（和箭头线身同一套：圆头圆角，只是没有箭头头部）
+    private static func drawLine(from start: CGPoint, to end: CGPoint,
+                                 color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+        guard start != end else { return }
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(lineWidth)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.beginPath()
+        context.move(to: start)
+        context.addLine(to: end)
+        context.strokePath()
     }
 
     // MARK: - 箭头

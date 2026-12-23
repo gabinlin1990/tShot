@@ -3,7 +3,9 @@ import Foundation
 /// 标注工具
 enum AnnotationTool: Hashable {
     case rectangle      // 方框
+    case ellipse        // 椭圆（外接矩形内描边）
     case arrow          // 箭头
+    case line           // 直线段（两端可拖）
     case brush          // 画笔
     case highlighter    // 高亮笔（半透明粗笔）
     case text           // 文本框

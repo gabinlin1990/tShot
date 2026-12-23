@@ -190,19 +190,25 @@ enum AccessibilityLabels {
         L10n.t("选区 \(pixelWidth) × \(pixelHeight) 像素", "Selection \(pixelWidth) × \(pixelHeight) pixels")
     }
 
-    /// 单个标注的只读描述（方框 / 箭头 / 画笔 / 文本 / 马赛克）
+    /// 单个标注的只读描述（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 / 马赛克）
     static func annotation(_ annotation: Annotation, ordinal: Int, scale: CGFloat) -> String {
         switch annotation.shape {
         case .rectangle(let rect):
             let size = pixelSize(rect, scale: scale)
             return L10n.t("方框 \(ordinal)，\(size.width) × \(size.height) 像素",
                           "Rectangle \(ordinal), \(size.width) × \(size.height) pixels")
+        case .ellipse(let rect):
+            let size = pixelSize(rect, scale: scale)
+            return L10n.t("椭圆 \(ordinal)，\(size.width) × \(size.height) 像素",
+                          "Ellipse \(ordinal), \(size.width) × \(size.height) pixels")
         case .mosaic(let rect):
             let size = pixelSize(rect, scale: scale)
             return L10n.t("马赛克 \(ordinal)，\(size.width) × \(size.height) 像素",
                           "Mosaic \(ordinal), \(size.width) × \(size.height) pixels")
         case .arrow:
             return L10n.t("箭头 \(ordinal)", "Arrow \(ordinal)")
+        case .line:
+            return L10n.t("直线 \(ordinal)", "Line \(ordinal)")
         case .brush(let points):
             return L10n.t("画笔 \(ordinal)，\(points.count) 个点", "Brush \(ordinal), \(points.count) points")
         case .text(_, let text, _):
@@ -661,7 +667,7 @@ enum AccessibilityItems {
 
     // MARK: - 遮罩里的标注（只读描述）
 
-    /// 每个已落标注一条只读描述（方框 / 箭头 / 画笔 / 文本 / 马赛克）
+    /// 每个已落标注一条只读描述（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 / 马赛克）
     static func annotationItems(annotations: [Annotation], scale: CGFloat) -> [AccessibilityItem] {
         annotations.enumerated().map { index, annotation in
             AccessibilityItem(
@@ -673,14 +679,14 @@ enum AccessibilityItems {
         }
     }
 
-    /// 标注的包围盒（视图坐标）：方框 / 马赛克 / 文本是自身矩形，箭头 / 画笔按点集算
+    /// 标注的包围盒（视图坐标）：方框 / 椭圆 / 马赛克 / 文本是自身矩形，箭头 / 直线 / 画笔按点集算
     static func annotationFrame(_ annotation: Annotation) -> CGRect {
         switch annotation.shape {
-        case .rectangle(let rect), .mosaic(let rect), .text(let rect, _, _):
+        case .rectangle(let rect), .ellipse(let rect), .mosaic(let rect), .text(let rect, _, _):
             return rect
         case .step(let center, _):
             return AnnotationGeometry.stepRect(center: center, lineWidth: annotation.lineWidth)
-        case .arrow(let from, let to):
+        case .arrow(let from, let to), .line(let from, let to):
             return CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
                           width: abs(to.x - from.x), height: abs(to.y - from.y))
         case .brush(let points), .highlighter(let points):

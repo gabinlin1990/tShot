@@ -282,7 +282,7 @@ enum SelectionToolbarPainter {
 
     // MARK: - 图标
 
-    /// 工具图标：方框 / 箭头 / 画笔 / 文本 T / 马赛克棋盘格，用贝塞尔画，不依赖字体符号
+    /// 工具图标：方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 T / 马赛克棋盘格，用贝塞尔画，不依赖字体符号
     private static func drawToolIcon(_ tool: AnnotationTool, in rect: CGRect, color: NSColor) {
         let center = CGPoint(x: rect.midX, y: rect.midY)
         let path = NSBezierPath()
@@ -294,6 +294,9 @@ enum SelectionToolbarPainter {
         case .rectangle:
             let box = CGRect(x: center.x - 7, y: center.y - 5.5, width: 14, height: 11)
             path.appendRect(box)
+        case .ellipse:
+            let box = CGRect(x: center.x - 7, y: center.y - 5.5, width: 14, height: 11)
+            path.appendOval(in: box)
         case .arrow:
             let tail = CGPoint(x: center.x - 7, y: center.y - 6)
             let tip = CGPoint(x: center.x + 7, y: center.y + 6)
@@ -304,6 +307,21 @@ enum SelectionToolbarPainter {
                 path.line(to: tip)
                 path.line(to: head.right)
             }
+        case .line:
+            // 一条斜线 + 两端端点圆点（和箭头区分：没有箭头头部）
+            let start = CGPoint(x: center.x - 7, y: center.y - 6)
+            let end = CGPoint(x: center.x + 7, y: center.y + 6)
+            path.move(to: start)
+            path.line(to: end)
+            color.setStroke()
+            path.stroke()
+            let dots = NSBezierPath()
+            for point in [start, end] {
+                dots.appendOval(in: CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5))
+            }
+            color.setFill()
+            dots.fill()
+            return
         case .brush:
             // 一笔波浪
             path.move(to: CGPoint(x: center.x - 8, y: center.y - 3))

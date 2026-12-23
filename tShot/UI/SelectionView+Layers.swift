@@ -225,11 +225,11 @@ extension SelectionView {
 
     // MARK: - 叠加层内容包围盒
 
-    /// 标注在叠加层里占的矩形（含线宽 / 箭头头部 / 手柄余量）
+    /// 标注在叠加层里占的矩形（含线宽 / 箭头头部 / 直线端点 / 手柄余量）
     func annotationOverlayBounds(_ annotation: Annotation, includeHandles: Bool = false) -> CGRect? {
         var rect = CGRect.null
         switch annotation.shape {
-        case .rectangle(let r), .mosaic(let r):
+        case .rectangle(let r), .ellipse(let r), .mosaic(let r):
             rect = r
         case .text(let r, _, _):
             rect = r
@@ -242,6 +242,9 @@ extension SelectionView {
                     rect = rect.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
                 }
             }
+        case .line(let start, let end):
+            rect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
+                          width: abs(end.x - start.x), height: abs(end.y - start.y))
         case .brush(let points), .highlighter(let points):
             guard let first = points.first else { return nil }
             var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y

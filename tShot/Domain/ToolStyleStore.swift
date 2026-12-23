@@ -1,7 +1,7 @@
 import Cocoa
 
 /// 一种标注工具自己的属性（各工具独立，不共用）。
-/// lineWidth 的含义随工具：方框/箭头/画笔 = 线宽；文本 = 字号；马赛克 = 格子大小。
+/// lineWidth 的含义随工具：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；马赛克 = 格子大小。
 struct ToolStyle: Equatable {
     var color: NSColor
     var lineWidth: CGFloat
@@ -31,7 +31,9 @@ struct ToolStyleStore: Equatable {
 
     static let defaultStyles: [AnnotationTool: ToolStyle] = [
         .rectangle: ToolStyle(color: defaultColor, lineWidth: 4),
+        .ellipse: ToolStyle(color: defaultColor, lineWidth: 4),
         .arrow: ToolStyle(color: defaultColor, lineWidth: 4),
+        .line: ToolStyle(color: defaultColor, lineWidth: 4),
         .brush: ToolStyle(color: defaultColor, lineWidth: 6),
         .highlighter: ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.86, blue: 0.12, alpha: 1), lineWidth: 16),
         .text: ToolStyle(color: defaultColor, lineWidth: 24),
@@ -62,7 +64,7 @@ struct ToolStyleStore: Equatable {
 
     // MARK: - 纯规则
 
-    /// 该工具滑块的取值范围：方框/箭头/画笔 1–20（线宽），文本 8–72（字号），马赛克 4–40（格子大小）
+    /// 该工具滑块的取值范围：方框/椭圆/箭头/直线/画笔 1–20（线宽），文本 8–72（字号），马赛克 4–40（格子大小）
     static func sliderRange(for tool: AnnotationTool) -> ClosedRange<CGFloat> {
         switch tool {
         case .text: return 8...72
@@ -77,7 +79,9 @@ struct ToolStyleStore: Equatable {
     static func kind(of shape: Annotation.Shape) -> AnnotationTool {
         switch shape {
         case .rectangle: return .rectangle
+        case .ellipse: return .ellipse
         case .arrow: return .arrow
+        case .line: return .line
         case .brush: return .brush
         case .highlighter: return .highlighter
         case .text: return .text
@@ -149,7 +153,9 @@ extension AnnotationTool {
     var persistenceKey: String {
         switch self {
         case .rectangle: return "rectangle"
+        case .ellipse: return "ellipse"
         case .arrow: return "arrow"
+        case .line: return "line"
         case .brush: return "brush"
         case .highlighter: return "highlighter"
         case .text: return "text"
@@ -161,7 +167,9 @@ extension AnnotationTool {
     init?(persistenceKey: String) {
         switch persistenceKey {
         case "rectangle": self = .rectangle
+        case "ellipse": self = .ellipse
         case "arrow": self = .arrow
+        case "line": self = .line
         case "brush": self = .brush
         case "highlighter": self = .highlighter
         case "text": self = .text

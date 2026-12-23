@@ -115,8 +115,12 @@ extension SelectionView {
             switch tool {
             case .rectangle:
                 shape = .rectangle(CGRect(origin: point, size: .zero))
+            case .ellipse:
+                shape = .ellipse(rect: CGRect(origin: point, size: .zero))
             case .arrow:
                 shape = .arrow(from: point, to: point)
+            case .line:
+                shape = .line(from: point, to: point)
             case .brush:
                 shape = .brush(points: [point])
             case .highlighter:

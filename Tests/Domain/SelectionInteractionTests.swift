@@ -231,6 +231,52 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: .step),
                  .drawNew(tool: .step), "序号工具激活、选区内按下 → 放序号")
 
+    // MARK: 椭圆 / 直线标注的命中、手柄与工具派发
+    let ellipseAnn = Annotation(shape: .ellipse(rect: CGRect(x: 140, y: 140, width: 60, height: 40)),
+                                color: red, lineWidth: 4)
+    let lineAnn = Annotation(shape: .line(from: CGPoint(x: 120, y: 120), to: CGPoint(x: 180, y: 160)),
+                             color: red, lineWidth: 4)
+    tb.expectEqual(SelectionInteraction.handle(at: CGPoint(x: 140, y: 140), for: ellipseAnn), .rectBottomLeft,
+                 "椭圆四角手柄（复用方框四角）")
+    tb.expectEqual(SelectionInteraction.handle(at: CGPoint(x: 170, y: 160), for: ellipseAnn), nil,
+                 "椭圆中心不是手柄")
+    tb.expectEqual(SelectionInteraction.handle(at: CGPoint(x: 180, y: 160), for: lineAnn), .arrowTip,
+                 "直线终点手柄")
+    tb.expectEqual(SelectionInteraction.handle(at: CGPoint(x: 120, y: 120), for: lineAnn), .arrowTail,
+                 "直线起点手柄")
+    tb.expectEqual(SelectionInteraction.handle(at: CGPoint(x: 150, y: 140), for: lineAnn), nil,
+                 "直线中点不是手柄")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 140, y: 160), annotation: ellipseAnn),
+            "椭圆左边缘命中描边带")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 170, y: 160), annotation: ellipseAnn),
+            "椭圆内部不算边（工具激活时可在里面叠加画）")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 143, y: 143), annotation: ellipseAnn),
+            "椭圆外接矩形角落不算边（椭圆 ≠ 方框）")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 140), annotation: lineAnn), "直线线身命中边")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 170), annotation: lineAnn), "离直线远不算边")
+    tb.expect(SelectionInteraction.bodyHit(at: CGPoint(x: 170, y: 160), annotation: ellipseAnn), "椭圆内部算主体命中")
+    tb.expect(!SelectionInteraction.bodyHit(at: CGPoint(x: 143, y: 143), annotation: ellipseAnn),
+            "椭圆外接矩形角落不算主体")
+    tb.expect(SelectionInteraction.bodyHit(at: CGPoint(x: 150, y: 140), annotation: lineAnn), "直线线身算主体")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
+                                            annotations: [ellipseAnn], selectedAnnotationIndex: 0, activeTool: .rectangle),
+                 .drawNew(tool: .rectangle), "椭圆内部 + 工具激活 → 叠加画新标注")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 140, y: 160), selection: selection,
+                                            annotations: [ellipseAnn], selectedAnnotationIndex: nil, activeTool: nil),
+                 .moveAnnotation(index: 0), "没工具点椭圆边缘 → 选中/拖动")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 180, y: 160), selection: selection,
+                                            annotations: [lineAnn], selectedAnnotationIndex: 0, activeTool: nil),
+                 .resizeSelectedAnnotation(handle: .arrowTip), "选中直线终点 → 拖端点")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 120, y: 120), selection: selection,
+                                            annotations: [lineAnn], selectedAnnotationIndex: 0, activeTool: nil),
+                 .resizeSelectedAnnotation(handle: .arrowTail), "选中直线起点 → 拖端点")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: .ellipse),
+                 .drawNew(tool: .ellipse), "椭圆工具激活、选区内按下 → 画新椭圆")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: .line),
+                 .drawNew(tool: .line), "直线工具激活、选区内按下 → 画新直线")
+
     if tb.failures == 0 {
         print("✅ SelectionInteraction \(tb.checks) 项断言全部通过")
     } else {

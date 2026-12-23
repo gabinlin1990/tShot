@@ -10,8 +10,12 @@ extension SelectionView {
         switch draft.shape {
         case .rectangle:
             draft.shape = .rectangle(SelectionGeometry.rect(from: anchor, to: inner))
+        case .ellipse:
+            draft.shape = .ellipse(rect: SelectionGeometry.rect(from: anchor, to: inner))
         case .arrow:
             draft.shape = .arrow(from: anchor, to: inner)
+        case .line:
+            draft.shape = .line(from: anchor, to: inner)
         case .brush(let points):
             var updated = points
             if let last = updated.last, hypot(inner.x - last.x, inner.y - last.y) >= 1.5 {
@@ -53,8 +57,12 @@ extension SelectionView {
         switch annotation.shape {
         case .rectangle(let rect):
             return rect.width >= 3 && rect.height >= 3
+        case .ellipse(let rect):
+            return rect.width >= 3 && rect.height >= 3
         case .arrow(let tail, let tip):
             return hypot(tip.x - tail.x, tip.y - tail.y) >= 5
+        case .line(let start, let end):
+            return hypot(end.x - start.x, end.y - start.y) >= 5
         case .brush(let points), .highlighter(let points):
             guard points.count >= 2 else { return false }
             var length: CGFloat = 0
@@ -88,12 +96,18 @@ extension SelectionView {
         switch (base.shape, handle) {
         case (.rectangle(let rect), _):
             annotations[index].shape = .rectangle(AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
+        case (.ellipse(let rect), _):
+            annotations[index].shape = .ellipse(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
         case (.mosaic(let rect), _):
             annotations[index].shape = .mosaic(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
         case (.arrow(_, let tip), .arrowTail):
             annotations[index].shape = .arrow(from: p, to: tip)
         case (.arrow(let tail, _), .arrowTip):
             annotations[index].shape = .arrow(from: tail, to: p)
+        case (.line(_, let end), .arrowTail):
+            annotations[index].shape = .line(from: p, to: end)
+        case (.line(let start, _), .arrowTip):
+            annotations[index].shape = .line(from: start, to: p)
         default:
             break
         }
@@ -128,6 +142,10 @@ extension SelectionView {
             return .rectangle(SelectionGeometry.moved(rect: rect,
                                                       to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
                                                       grabOffset: .zero, bounds: selection))
+        case .ellipse(let rect):
+            return .ellipse(rect: SelectionGeometry.moved(rect: rect,
+                                                          to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                          grabOffset: .zero, bounds: selection))
         case .mosaic(let rect):
             return .mosaic(rect: SelectionGeometry.moved(rect: rect,
                                                    to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
@@ -142,6 +160,11 @@ extension SelectionView {
                                                       delta: CGSize(width: dx, height: dy),
                                                       within: selection)
             return .arrow(from: moved.tail, to: moved.tip)
+        case .line(let from, let to):
+            let moved = AnnotationGeometry.movedArrow(tail: from, tip: to,
+                                                      delta: CGSize(width: dx, height: dy),
+                                                      within: selection)
+            return .line(from: moved.tail, to: moved.tip)
         case .brush(let points):
             return .brush(points: AnnotationGeometry.movedPoints(points,
                                                                  delta: CGSize(width: dx, height: dy),
