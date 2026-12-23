@@ -84,6 +84,9 @@ final class CaptureFlowController {
             if delaySeconds > 0 {
                 self.isCountingDown = true
                 let hud = CaptureCountdownHUD()
+                hud.onCancel = {
+                    _ = self.cancelPendingCountdownIfNeeded()
+                }
                 self.countdownHUD = hud
                 for remaining in stride(from: delaySeconds, through: 1, by: -1) {
                     hud.update(seconds: remaining)

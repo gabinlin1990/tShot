@@ -4,6 +4,8 @@ import Cocoa
 /// 倒计时期间再次按截图热键可取消（由 CaptureFlowController 取消任务并关窗）。
 @MainActor
 final class CaptureCountdownHUD {
+    /// 点击 HUD 取消本次延时截图（与会话层再按一次热键取消同一条路径）
+    var onCancel: (() -> Void)?
     private let panel: NSPanel
     private let contentView: CountdownView
 
@@ -16,6 +18,7 @@ final class CaptureCountdownHUD {
                            y: visible.maxY - size.height - 56,
                            width: size.width, height: size.height)
         contentView = CountdownView(frame: CGRect(origin: .zero, size: size))
+        contentView.onCancel = { [weak self] in self?.onCancel?() }
         panel = NSPanel(contentRect: frame,
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -25,7 +28,7 @@ final class CaptureCountdownHUD {
         // isFloatingPanel 会改写 level → 必须先设它再设 level
         panel.isFloatingPanel = true
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        panel.ignoresMouseEvents = true
+        panel.ignoresMouseEvents = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -45,8 +48,19 @@ final class CaptureCountdownHUD {
 
     private final class CountdownView: NSView {
         var text = ""
+        var onCancel: (() -> Void)?
 
         override var isOpaque: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            onCancel?()
+        }
 
         override func draw(_ dirtyRect: NSRect) {
             PanelStyle.fillPanel(in: bounds)
@@ -59,7 +73,7 @@ final class CaptureCountdownHUD {
             ]
             let mainRect = CGRect(x: 8, y: bounds.midY - 8, width: bounds.width - 16, height: 28)
             (text as NSString).draw(in: mainRect, withAttributes: main)
-            let hint = L10n.t("再按一次截图热键取消", "Press the capture hotkey again to cancel")
+            let hint = L10n.t("点击或再按截图热键取消", "Click or press the capture hotkey to cancel")
             let sub: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 11, weight: .regular),
                 .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.6),

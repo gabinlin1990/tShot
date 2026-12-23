@@ -175,13 +175,33 @@ private final class PinView: NSView {
     var isClickThrough = false {
         didSet { window?.ignoresMouseEvents = isClickThrough }
     }
+    /// 临时数值 HUD（缩放百分比 / 不透明度），1.2s 后自动消失
+    private var hudText: String?
+    private var hudWorkItem: DispatchWorkItem?
 
     /// 设置不透明度：夹到合法范围；真的变了才通知外部（避免重复写 UserDefaults）
     func applyOpacity(_ value: CGFloat, notify: Bool) {
         let clamped = PinOpacity.clamped(value)
         guard clamped != opacity else { return }
         opacity = clamped
-        if notify { onOpacityChanged?(clamped) }
+        if notify {
+            onOpacityChanged?(clamped)
+            showHUD(String(format: "%.0f%%", clamped * 100))
+        }
+    }
+
+    /// 显示临时百分比 HUD（缩放 / 不透明度共用）
+    private func showHUD(_ text: String) {
+        hudText = text
+        hudWorkItem?.cancel()
+        needsDisplay = true
+        let work = DispatchWorkItem { [weak self] in
+            self?.hudText = nil
+            self?.hudWorkItem = nil
+            self?.needsDisplay = true
+        }
+        hudWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
     private enum Corner {
@@ -292,6 +312,29 @@ private final class PinView: NSView {
             path.lineWidth = 1.75
             path.stroke()
         }
+
+        // 临时数值 HUD：底部居中小胶囊（图很小的时候自动缩字号/宽度）
+        if let hudText, bounds.width >= 24, bounds.height >= 20 {
+            let padding: CGFloat = 6
+            let fontSize: CGFloat = bounds.width < 70 ? 8 : 10.5
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ]
+            let textSize = (hudText as NSString).size(withAttributes: attrs)
+            let bubbleW = min(textSize.width + padding * 2, max(bounds.width - 4, 0))
+            let bubbleH = min(textSize.height + 5, max(bounds.height - 4, 0))
+            let bubbleRect = CGRect(x: bounds.midX - bubbleW / 2, y: 3, width: bubbleW, height: bubbleH)
+            let bubblePath = NSBezierPath(roundedRect: bubbleRect, xRadius: 5, yRadius: 5)
+            NSColor(calibratedWhite: 0.06, alpha: 0.82).setFill()
+            bubblePath.fill()
+            NSColor(calibratedWhite: 1, alpha: 0.22).setStroke()
+            bubblePath.lineWidth = 1
+            bubblePath.stroke()
+            (hudText as NSString).draw(in: CGRect(x: bubbleRect.minX + 2, y: bubbleRect.midY - textSize.height / 2,
+                                                  width: bubbleRect.width - 4, height: textSize.height),
+                                       withAttributes: attrs)
+        }
     }
 
     // MARK: - 鼠标
@@ -396,6 +439,9 @@ private final class PinView: NSView {
         let relY = (anchorScreen.y - frame.minY) / frame.height
         let origin = CGPoint(x: anchorScreen.x - relX * newWidth, y: anchorScreen.y - relY * newHeight)
         window.setFrame(CGRect(origin: origin, size: CGSize(width: newWidth, height: newHeight)), display: true)
+        if baseSize.width > 0 {
+            showHUD(String(format: "%.0f%%", newWidth / baseSize.width * 100))
+        }
     }
 
     /// 回到 100%（baseSize），以窗口中心为锚
@@ -404,6 +450,7 @@ private final class PinView: NSView {
         let frame = window.frame
         let origin = CGPoint(x: frame.midX - baseSize.width / 2, y: frame.midY - baseSize.height / 2)
         window.setFrame(CGRect(origin: origin, size: baseSize), display: true)
+        showHUD("100%")
     }
 
     // MARK: - 无障碍（VoiceOver）

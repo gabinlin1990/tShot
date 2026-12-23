@@ -346,7 +346,7 @@ extension SettingsWindowController {
                 section.addSubview(self.captureDelayPopup)
 
                 let delayHint = self.makeHint(L10n.t(
-                    "用于截 hover 菜单、下拉框等；倒计时浮窗期间再按一次截图热键可取消。",
+                    "用于截 hover 菜单、下拉框等；倒计时浮窗期间再按一次截图热键或点击浮窗可取消。",
                     "Useful for hover menus and popovers; press the capture hotkey again during the countdown to cancel."
                 ))
                 delayHint.frame = NSRect(x: 0, y: 8, width: width, height: 34)
