@@ -2,7 +2,8 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.21] - 2026-12-23
+
 ### 优化：长截图帧缓冲改 mmap 复用 + 只支持向下滚动；ScreenSnapshot / 保存编码也省堆缓冲
 - 长截图抓帧不再每帧 `PixelBuffer(cgImage:)` 分配 10MB Swift 数组：改用两块轮换复用的 mmap 帧缓冲（`CanvasBuffer.replace(with:)`），配准/块级预检/dHash/位移估计/固定条带指纹都改吃 `CanvasView` 只读视图（零拷贝）；`Malloc Large (empty)` 的高水位和每帧分配掉下来
 - 长截图**只支持向下滚动**：`LongCaptureSession` 只尝试 `.down`、删除向上/向左/向右的整幅重建分支，界面提示与文档同步说明；底层 `ScrollStitch`/`LongImageStitcher` 算法保留四向能力供单测（App 不再暴露）
@@ -10,12 +11,16 @@
 - 保存 / 暂存编码改 ImageIO 直写文件：`ScreenshotOutput.write` 与 `ShelfStore.add(image:)` 用 `CGImageDestinationCreateWithURL` 写临时文件再原子替换，不再把整张 PNG 先编码进内存 `Data`（写入失败仍区分 encodeFailed / writeFailed）
 - `CanvasBufferTests` 补 `replace(with: CGImage)` / 视图版 `append` / `appendDown` 断言
 
-
 ### 改进：更新说明支持跨版本 + 原生滚动面板
 - appcast.json 新增 `history`（`make-release.sh` 从 CHANGELOG.md 摘出全部已发布版本说明）；客户端 `UpdateFeed.notesSince(currentVersion:)` 把「当前版本之后到目标版本」之间所有版本的说明按新→旧列出（老 appcast 无 history 时退回只显示最新 `notes`）
 - 发现新版本弹窗从 NSAlert 纯文本改为固定尺寸面板 `UpdateNotesPanel`（520×430，不随内容伸缩）：可滚动 NSTextView 正文 + 标题 / 「当前版本 → 目标版本（含 N 个版本说明）」/ 按钮（下载并安装 · 打开发布页 · 稍后），关窗 = 稍后
 - `UpdateNotesFormatter`：CHANGELOG 风格 markdown-lite（`###` 小标题 / `-` 列表 / `**加粗**` / `` `代码` ``）→ NSAttributedString，系统字体颜色自动适配深浅色
 - `UpdateTests` +20 项断言（history 解析 / 跨版本过滤 / 缺目标版补 notes / 排版不残留标记）
+
+### 修复 / 优化：最近截图菜单不再常驻整张原图 + 大文件读取改内存映射
+- 最近截图菜单原来对每条暂存 `store.image(for:)` 解码整张原图再包成 NSImage，菜单项会一直持有完整 CGImage（最多 10 张 4K/长图）；改为 `ShelfStore.thumbnail(for:maxPixel:)` 用 ImageIO 直接出 72px 缩略图，历史窗口网格复用同一接口
+- 更新包 SHA-256 校验、录屏复制到剪贴板读取文件改用 `Data(contentsOf:options:.mappedIfSafe)` 内存映射，不整块拷进堆
+- `ShelfStoreTests` +3 项（缩略图有效 / 最长边 ≤ maxPixel / maxPixel 0 → nil）
 
 ## [1.0.20] - 2026-12-23
 
@@ -33,13 +38,6 @@
 - 复制到剪贴板后顺便复用刚编码出的 PNG 直接写暂存，复制一次不再整幅 PNG 编码两遍（`ScreenshotOutput.copyToPasteboard` 返回 PNG、`ShelfStore.add(pngData:...)`）
 - 关遮罩时顺手清掉 SelectionView 的全部回调、`ScreenSnapshot` 已解码方块缓存并 `makeFirstResponder(nil)`，让整屏快照 / 预览图更快释放
 - 长截图保存面板打开期间（暂停抓帧）先放掉上一帧、预览缩略图；结果浮窗 / 通知窗关闭时立刻清空文本、缩略图引用
-
-## [Unreleased]
-
-### 修复 / 优化：最近截图菜单不再常驻整张原图 + 大文件读取改内存映射
-- 最近截图菜单原来对每条暂存 `store.image(for:)` 解码整张原图再包成 NSImage，菜单项会一直持有完整 CGImage（最多 10 张 4K/长图）；改为 `ShelfStore.thumbnail(for:maxPixel:)` 用 ImageIO 直接出 72px 缩略图，历史窗口网格复用同一接口
-- 更新包 SHA-256 校验、录屏复制到剪贴板读取文件改用 `Data(contentsOf:options:.mappedIfSafe)` 内存映射，不整块拷进堆
-- `ShelfStoreTests` +3 项（缩略图有效 / 最长边 ≤ maxPixel / maxPixel 0 → nil）
 
 ## [1.0.19] - 2026-12-23
 
