@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [Unreleased]
+
+### 优化：长截图画布改 mmap 临时文件（内存再降一截）
+- 新增 `CanvasBuffer`：画布像素放临时文件 mmap（`ftruncate` 到上限的稀疏文件、建完立即 `unlink`），默认后端；`mmap`/写盘失败或 `TSHOT_CANVAS_RAM=1` 自动退回内存后端
+- 算法层（`ScrollStitch` / `BlockRegistration`）改读只读视图 `CanvasView`（零拷贝，不再只认 `PixelBuffer`）；非向下方向保留旧的整块重建路径
+- 实测（模拟 1200×1600 选区滚 200 步）：峰值 footprint 228 → 120MB；单测 48MB 画布内容 footprint 增量 +0.3MB（内存后端对比 +47MB）
+- `currentCanvasImage()` 改在 workQueue 内同步取图（CGImage provider retain 画布，`finish()` 后仍可安全编码读取）
+
 ## [1.0.17] - 2026-12-23
 
 ### 优化：长截图内存占用
