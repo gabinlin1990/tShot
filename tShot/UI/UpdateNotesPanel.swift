@@ -1,0 +1,180 @@
+import Cocoa
+
+/// 「发现新版本」面板：**固定尺寸**（不随更新说明长短伸缩）、可滚动、原生富文本排版。
+/// 跨版本更新时把当前版本之后每个版本的说明都列出来（`UpdateFeed.notesSince`）。
+@MainActor
+final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
+    enum Choice {
+        case install
+        case openReleases
+        case later
+    }
+
+    /// 面板固定内容尺寸（宽 × 高）
+    static let contentSize = NSSize(width: 520, height: 430)
+
+    private var window: NSWindow?
+    private var choice: Choice = .later
+
+    /// 同步弹窗（模态），返回用户的选择
+    static func run(version: String, currentVersion: String,
+                    entries: [UpdateFeed.HistoryEntry]) -> Choice {
+        let controller = UpdateNotesPanelController()
+        return controller.runModal(version: version, currentVersion: currentVersion, entries: entries)
+    }
+
+    private func runModal(version: String, currentVersion: String,
+                          entries: [UpdateFeed.HistoryEntry]) -> Choice {
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.contentSize),
+                              styleMask: [.titled, .closable],
+                              backing: .buffered, defer: false)
+        window.title = L10n.t("发现新版本", "Update Available")
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        window.contentView = makeContentView(version: version, currentVersion: currentVersion, entries: entries)
+        self.window = window
+
+        window.makeKeyAndOrderFront(nil)
+        NSApp.runModal(for: window)
+        window.orderOut(nil)
+        window.delegate = nil
+        window.close()
+        self.window = nil
+        return choice
+    }
+
+    // MARK: - 内容
+
+    private func makeContentView(version: String, currentVersion: String,
+                                 entries: [UpdateFeed.HistoryEntry]) -> NSView {
+        let width = Self.contentSize.width
+        let height = Self.contentSize.height
+        let content = UpdateNotesContentView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+
+        let margin: CGFloat = 24
+        let innerWidth = width - margin * 2
+
+        // 标题
+        let title = NSTextField(labelWithString: L10n.t("发现新版本 \(version)", "Update Available: \(version)"))
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        title.textColor = .labelColor
+        title.lineBreakMode = .byTruncatingTail
+        title.frame = NSRect(x: margin, y: 20, width: innerWidth, height: 24)
+        content.addSubview(title)
+
+        // 副标题：当前版本 → 目标版本
+        let subtitleText: String
+        if entries.count > 1 {
+            subtitleText = L10n.t("当前版本 \(currentVersion) → \(version)（含 \(entries.count) 个版本的更新说明）",
+                                  "Current version \(currentVersion) → \(version) (notes for \(entries.count) versions)")
+        } else {
+            subtitleText = L10n.t("当前版本 \(currentVersion) → \(version)",
+                                  "Current version \(currentVersion) → \(version)")
+        }
+        let subtitle = NSTextField(labelWithString: subtitleText)
+        subtitle.font = .systemFont(ofSize: 12)
+        subtitle.textColor = .secondaryLabelColor
+        subtitle.lineBreakMode = .byTruncatingTail
+        subtitle.frame = NSRect(x: margin, y: 48, width: innerWidth, height: 18)
+        content.addSubview(subtitle)
+
+        // 可滚动的说明正文（固定大小）
+        let buttonsHeight: CGFloat = 64
+        let scrollFrame = NSRect(x: margin, y: 76, width: innerWidth,
+                                 height: height - 76 - buttonsHeight)
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = scrollFrame
+        scroll.borderType = .bezelBorder
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = true
+        if let textView = scroll.documentView as? NSTextView {
+            textView.drawsBackground = false
+            textView.isEditable = false
+            textView.isSelectable = true
+            textView.textContainerInset = NSSize(width: 10, height: 10)
+            textView.isVerticallyResizable = true
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            textView.textContainer?.widthTracksTextView = true
+            textView.textContainer?.containerSize = NSSize(width: scrollFrame.width - 20,
+                                                           height: .greatestFiniteMagnitude)
+            let body: NSAttributedString
+            if entries.isEmpty {
+                body = NSAttributedString(string: L10n.t("本次更新没有附带说明。", "No update notes were provided."),
+                                          attributes: [
+                                              .font: NSFont.systemFont(ofSize: UpdateNotesFormatter.bodyFontSize),
+                                              .foregroundColor: NSColor.secondaryLabelColor
+                                          ])
+            } else {
+                body = UpdateNotesFormatter.attributedNotes(entries: entries)
+            }
+            textView.textStorage?.setAttributedString(body)
+            textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        }
+        content.addSubview(scroll)
+
+        // 底部按钮：稍后 / 打开发布页 / 下载并安装（默认）
+        let buttonHeight: CGFloat = 30
+        let buttonY = height - 24 - buttonHeight
+        let later = makeButton(title: L10n.t("稍后", "Later"), action: #selector(laterTapped))
+        later.keyEquivalent = "\u{1b}"
+        later.frame = NSRect(x: margin, y: buttonY, width: 72, height: buttonHeight)
+
+        let install = makeButton(title: L10n.t("下载并安装", "Download & Install"), action: #selector(installTapped))
+        install.keyEquivalent = "\r"
+        install.frame = NSRect(x: width - margin - 116, y: buttonY, width: 116, height: buttonHeight)
+
+        let releases = makeButton(title: L10n.t("打开发布页", "Open Releases Page"), action: #selector(releasesTapped))
+        releases.frame = NSRect(x: install.frame.minX - 10 - 110, y: buttonY, width: 110, height: buttonHeight)
+
+        content.addSubview(later)
+        content.addSubview(releases)
+        content.addSubview(install)
+        return content
+    }
+
+    private func makeButton(title: String, action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.bezelStyle = .rounded
+        button.controlSize = .regular
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        return button
+    }
+
+    // MARK: - 交互
+
+    @objc private func installTapped() {
+        choice = .install
+        finishModal()
+    }
+
+    @objc private func releasesTapped() {
+        choice = .openReleases
+        finishModal()
+    }
+
+    @objc private func laterTapped() {
+        choice = .later
+        finishModal()
+    }
+
+    private func finishModal() {
+        NSApp.stopModal()
+    }
+
+    /// 点窗口关闭按钮 = 稍后
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        choice = .later
+        NSApp.stopModal()
+        return false
+    }
+}
+
+/// 面板内容视图：左上原点（方便按顶边排布）
+private final class UpdateNotesContentView: NSView {
+    override var isFlipped: Bool { true }
+}

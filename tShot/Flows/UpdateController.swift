@@ -181,19 +181,14 @@ final class UpdateController {
     @MainActor
     private func promptUpdate(_ feed: UpdateFeed, current: String) {
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
-        let alert = NSAlert()
-        alert.messageText = L10n.t("发现新版本 \(feed.version)", "Update Available: \(feed.version)")
-        let currentLine = L10n.t("当前版本 \(current)", "Current version \(current)")
-        alert.informativeText = feed.notes.isEmpty ? currentLine : "\(feed.notes)\n\n\(currentLine)"
-        alert.addButton(withTitle: L10n.t("下载并安装", "Download & Install"))
-        alert.addButton(withTitle: L10n.t("稍后", "Later"))
-        alert.addButton(withTitle: L10n.t("打开发布页", "Open Releases Page"))
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
+        // 跨版本：把当前版本之后每个版本的说明都列出来（appcast.json 的 history；老源只有最新 notes）
+        let entries = feed.notesSince(currentVersion: current)
+        switch UpdateNotesPanelController.run(version: feed.version, currentVersion: current, entries: entries) {
+        case .install:
             startDownload(feed)
-        case .alertThirdButtonReturn:
+        case .openReleases:
             openReleasesPage()
-        default:
+        case .later:
             break
         }
     }

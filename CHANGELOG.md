@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [Unreleased]
+
+### 改进：更新说明支持跨版本 + 原生滚动面板
+- appcast.json 新增 `history`（`make-release.sh` 从 CHANGELOG.md 摘出全部已发布版本说明）；客户端 `UpdateFeed.notesSince(currentVersion:)` 把「当前版本之后到目标版本」之间所有版本的说明按新→旧列出（老 appcast 无 history 时退回只显示最新 `notes`）
+- 发现新版本弹窗从 NSAlert 纯文本改为固定尺寸面板 `UpdateNotesPanel`（520×430，不随内容伸缩）：可滚动 NSTextView 正文 + 标题 / 「当前版本 → 目标版本（含 N 个版本说明）」/ 按钮（下载并安装 · 打开发布页 · 稍后），关窗 = 稍后
+- `UpdateNotesFormatter`：CHANGELOG 风格 markdown-lite（`###` 小标题 / `-` 列表 / `**加粗**` / `` `代码` ``）→ NSAttributedString，系统字体颜色自动适配深浅色
+- `UpdateTests` +20 项断言（history 解析 / 跨版本过滤 / 缺目标版补 notes / 排版不残留标记）
+
 ## [1.0.20] - 2026-12-23
 
 ### 修复：长截图偶发把选区边框蓝线采进画面

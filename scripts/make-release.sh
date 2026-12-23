@@ -56,14 +56,30 @@ ZIP_URL="https://github.com/${REPO}/releases/download/v${VER}/${ZIP_NAME}"
 
 echo "==> 生成 appcast.json"
 python3 - "$VER" "$ZIP_URL" "$SHA" "$NOTES" > build/release/appcast.json <<'PY'
-import json, sys
+import json, re, sys
 version, zip_url, sha, notes = sys.argv[1:5]
+# history：从 CHANGELOG.md 摘出每个已发布版本的说明（新→旧），跨版本更新时客户端会把
+# 「当前版本之后到目标版本」的所有版本说明都列出来（UpdateFeed.notesSince）
+history = []
+try:
+    with open("CHANGELOG.md", encoding="utf-8") as fh:
+        changelog = fh.read()
+    for match in re.finditer(r"^## \[([^\]]+)\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.S | re.M):
+        entry_version = match.group(1).strip()
+        if not re.match(r"^\d+\.\d+\.\d+$", entry_version):
+            continue  # 跳过 [Unreleased] 等
+        body = match.group(2).strip()
+        if body:
+            history.append({"version": entry_version, "notes": body})
+except OSError:
+    pass
 print(json.dumps({
     "version": version,
     "minOS": "14.0",
     "zipURL": zip_url,
     "sha256": sha,
     "notes": notes,
+    "history": history,
 }, ensure_ascii=False, indent=2))
 PY
 

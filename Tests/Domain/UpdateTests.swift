@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 // 自建更新器纯逻辑单测：SemVer 解析/比较、UpdateFeed（appcast.json）解析校验、minOS 兼容判断
 private var upFailures = 0
@@ -19,7 +20,8 @@ private func upExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: 
 private let upSha = String(repeating: "a1", count: 32)   // 64 位 hex
 
 private func upFeedJSON(version: String = "1.0.1", zipURL: String = "https://example.com/tShot-1.0.1.zip",
-                        sha: String = upSha, minOS: String? = "14.0", notes: String? = "修复问题") -> Data {
+                        sha: String = upSha, minOS: String? = "14.0", notes: String? = "修复问题",
+                        history: String? = nil) -> Data {
     var fields: [String] = [
         "\"version\":\"\(version)\"",
         "\"zipURL\":\"\(zipURL)\"",
@@ -27,6 +29,7 @@ private func upFeedJSON(version: String = "1.0.1", zipURL: String = "https://exa
     ]
     if let minOS { fields.append("\"minOS\":\"\(minOS)\"") }
     if let notes { fields.append("\"notes\":\"\(notes)\"") }
+    if let history { fields.append("\"history\":\(history)") }
     return Data("{\n\(fields.joined(separator: ",\n"))\n}".utf8)
 }
 
@@ -149,6 +152,71 @@ func runUpdateTests() -> Int {
     upExpect(UpdateFeed.parse(missingURL) == nil, "缺 zipURL → nil")
     let httpFeed = UpdateFeed.parse(upFeedJSON(zipURL: "http://example.com/a.zip"))
     upExpect(httpFeed != nil, "http 也允许（本地调试）")
+
+    // ============================================================
+    // MARK: - 3.5) 跨版本更新说明（history / notesSince）+ 说明排版
+    // ============================================================
+
+    let historyJSON = "[{\"version\":\"1.0.21\",\"notes\":\"### 修复\\n- 新东西\"},"
+        + "{\"version\":\"1.0.20\",\"notes\":\"- 内存优化\"},"
+        + "{\"version\":\"1.0.19\",\"notes\":\"- 预览变清\"},"
+        + "{\"version\":\"1.0.18\",\"notes\":\"- OCR 隔离\"},"
+        + "{\"version\":\"1.0.17\",\"notes\":\"- 旧版本\"}]"
+    let historyFeed = UpdateFeed.parse(upFeedJSON(version: "1.0.21", notes: "简短说明", history: historyJSON))
+    upExpect(historyFeed != nil, "带 history 的 appcast 可解析")
+    upExpectEqual(historyFeed?.history.count, 5, "解析 history 5 条")
+
+    // 1.0.18 → 1.0.21：只列 1.0.21 / 1.0.20 / 1.0.19（新→旧）
+    let cross = historyFeed?.notesSince(currentVersion: "1.0.18") ?? []
+    upExpectEqual(cross.map(\.version), ["1.0.21", "1.0.20", "1.0.19"], "跨 3 个版本：按新→旧列出全部")
+    upExpectEqual(cross.first?.notes.contains("新东西"), true, "目标版本用 history 里的详细说明")
+
+    let adjacent = historyFeed?.notesSince(currentVersion: "1.0.20") ?? []
+    upExpectEqual(adjacent.map(\.version), ["1.0.21"], "相邻版本只列目标版")
+
+    let oldClient = historyFeed?.notesSince(currentVersion: "0.9.0") ?? []
+    upExpectEqual(oldClient.map(\.version), ["1.0.21", "1.0.20", "1.0.19", "1.0.18", "1.0.17"], "老版本升级 → 列出全部历史版本")
+    let unparsable = historyFeed?.notesSince(currentVersion: "abc") ?? []
+    upExpectEqual(unparsable.map(\.version), ["1.0.21"], "当前版本解析不了 → 只给目标版")
+
+    // 老 appcast（无 history）：退回只有最新 notes
+    let legacy = feed.notesSince(currentVersion: "1.0.0")
+    upExpectEqual(legacy.map(\.version), ["1.0.1"], "老 appcast 只能给最新版说明")
+    upExpectEqual(legacy.first?.notes, "修复问题", "老 appcast 用 notes 作为说明")
+
+    // history 里没包含目标版本 → 用 notes 补在最前
+    let partialHistory = "[{\"version\":\"1.0.20\",\"notes\":\"- 中间版本\"}]"
+    let partial = UpdateFeed.parse(upFeedJSON(version: "1.0.21", notes: "摘要", history: partialHistory))
+    let partialEntries = partial?.notesSince(currentVersion: "1.0.18") ?? []
+    upExpectEqual(partialEntries.map(\.version), ["1.0.21", "1.0.20"], "缺目标版 → notes 补最前")
+    upExpectEqual(partialEntries.first?.notes, "摘要", "补的目标版用 notes")
+
+    // history 里的非法条目被忽略（不挡解析）
+    let badHistory = "[{\"version\":\"abc\",\"notes\":\"坏版本\"},{\"version\":\"1.0.20\",\"notes\":\"\"},{\"version\":\"1.0.19\",\"notes\":\"- ok\"}]"
+    let badFeed = UpdateFeed.parse(upFeedJSON(version: "1.0.20", history: badHistory))
+    upExpectEqual(badFeed?.history.map(\.version), ["1.0.19"], "history 非法/空正文条目被忽略")
+
+    // 排版：小标题 / 列表 / 行内加粗 / 代码 能排出来，且不留 markdown 标记
+    let notesAttr = UpdateNotesFormatter.attributedMarkdown("### 修复\n- 修了 **边框** 问题\n- 改了 `CanvasBuffer`\n普通段落")
+    let notesText = notesAttr.string
+    upExpect(notesText.contains("修复"), "排版含标题文字")
+    upExpect(!notesText.contains("#"), "标题不留 # 标记")
+    upExpect(notesText.contains("•"), "列表项加 • 前缀")
+    upExpect(!notesText.contains("**"), "加粗标记被吃掉")
+    upExpect(!notesText.contains("`"), "代码标记被吃掉")
+    upExpect(notesText.contains("边框") && notesText.contains("CanvasBuffer"), "行内文字保留")
+
+    // 多版本拼接：每个版本带 vX.Y.Z 小标题、新版在前
+    let multi = UpdateNotesFormatter.attributedNotes(entries: [
+        .init(version: "1.0.21", notes: "- 新"),
+        .init(version: "1.0.20", notes: "- 旧")
+    ]).string
+    upExpect(multi.contains("v1.0.21") && multi.contains("v1.0.20"), "多版本各有版本小标题")
+    if let newRange = multi.range(of: "v1.0.21"), let oldRange = multi.range(of: "v1.0.20") {
+        upExpect(newRange.lowerBound < oldRange.lowerBound, "新版本在前")
+    } else {
+        upExpect(false, "找不到版本小标题")
+    }
 
     // ============================================================
     // MARK: - 4) minOS 兼容判断
