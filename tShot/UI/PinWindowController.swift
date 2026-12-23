@@ -330,6 +330,8 @@ private final class PinView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         dragMode = .none
+        hoveredCorner = corner(at: convert(event.locationInWindow, from: nil))
+        needsDisplay = true
         (hoveredCorner == nil ? NSCursor.openHand : NSCursor.arrow).set()
     }
 

@@ -14,6 +14,8 @@ final class ThumbnailNotificationController: NSWindowController {
     private let fileURL: URL?
     private let notificationView: ThumbnailNotificationView
     private var dismissWorkItem: DispatchWorkItem?
+    private var dismissDeadline: Date?
+    private var pausedRemaining: TimeInterval?
     private var isDismissed = false
 
     init(frame: CGRect, image: CGImage, notice: OutputNotice, fileURL: URL?) {
@@ -24,6 +26,7 @@ final class ThumbnailNotificationController: NSWindowController {
         notificationView.image = image
         notificationView.notice = notice
         notificationView.onClick = { [weak self] in self?.handleClick() }
+        notificationView.onHoverChange = { [weak self] hovering in self?.hoverChanged(hovering) }
         window?.contentView = notificationView
     }
 
@@ -36,10 +39,37 @@ final class ThumbnailNotificationController: NSWindowController {
         guard let window else { return }
         window.orderFrontRegardless()
         PanelStyle.fadeIn(window)
+        notificationView.startCountdown(duration: Self.displayDuration)
+        scheduleDismiss(after: Self.displayDuration)
+    }
 
+    private func scheduleDismiss(after interval: TimeInterval) {
+        dismissWorkItem?.cancel()
+        dismissDeadline = Date().addingTimeInterval(interval)
         let work = DispatchWorkItem { [weak self] in self?.dismiss() }
         dismissWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.displayDuration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + interval, execute: work)
+    }
+
+    /// 鼠标停在通知上：暂停自动消失（方便看清 / 去点），移出后按剩余时间继续
+    private func hoverChanged(_ hovering: Bool) {
+        guard !isDismissed else { return }
+        if hovering {
+            guard let deadline = dismissDeadline else { return }
+            pausedRemaining = max(0, deadline.timeIntervalSinceNow)
+            dismissWorkItem?.cancel()
+            dismissWorkItem = nil
+            dismissDeadline = nil
+            notificationView.pauseCountdown()
+        } else if let remaining = pausedRemaining {
+            pausedRemaining = nil
+            notificationView.resumeCountdown()
+            if remaining > 0.02 {
+                scheduleDismiss(after: remaining)
+            } else {
+                dismiss()
+            }
+        }
     }
 
     /// 点通知：有文件 → 在 Finder 里显示；然后关掉
@@ -68,6 +98,7 @@ final class ThumbnailNotificationController: NSWindowController {
     }
 
     private func finish() {
+        notificationView.cancelCountdown()
         notificationView.image = nil
         let handler = onDismiss
         onDismiss = nil
@@ -105,9 +136,81 @@ private final class ThumbnailNotificationView: NSView {
 
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
+    var onHoverChange: ((Bool) -> Void)?
+    /// 底部细进度条：2.5s 自动消失倒计时走完缩短（纯视觉提示，不参与点击命中）
+    private let progressLayer = CALayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        progressLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        progressLayer.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.34).cgColor
+        progressLayer.cornerRadius = 1
+        progressLayer.isHidden = true
+        layer?.addSublayer(progressLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func layout() {
+        super.layout()
+        let inset: CGFloat = 10
+        progressLayer.bounds = CGRect(x: 0, y: 0, width: max(0, bounds.width - inset * 2), height: 2)
+        progressLayer.position = CGPoint(x: inset, y: 2.5)
+    }
+
+    /// 开始 2.5s 自动消失进度条（系统开启「减弱动态效果」时只不显示进度动画）
+    func startCountdown(duration: TimeInterval) {
+        let effective = PanelStyle.effectiveDuration(duration)
+        guard effective > 0 else {
+            cancelCountdown()
+            return
+        }
+        layoutSubtreeIfNeeded()
+        progressLayer.removeAnimation(forKey: "dismissProgress")
+        progressLayer.speed = 1
+        progressLayer.timeOffset = 0
+        progressLayer.beginTime = 0
+        progressLayer.isHidden = false
+        let animation = CABasicAnimation(keyPath: "transform.scale.x")
+        animation.fromValue = 1
+        animation.toValue = 0.001
+        animation.duration = effective
+        animation.timingFunction = CAMediaTimingFunction(name: .linear)
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = false
+        progressLayer.add(animation, forKey: "dismissProgress")
+    }
+
+    func pauseCountdown() {
+        guard !progressLayer.isHidden else { return }
+        let pausedTime = progressLayer.convertTime(CACurrentMediaTime(), from: nil)
+        progressLayer.speed = 0
+        progressLayer.timeOffset = pausedTime
+    }
+
+    func resumeCountdown() {
+        guard !progressLayer.isHidden, progressLayer.speed == 0 else { return }
+        let pausedTime = progressLayer.timeOffset
+        progressLayer.speed = 1
+        progressLayer.timeOffset = 0
+        progressLayer.beginTime = 0
+        let now = progressLayer.convertTime(CACurrentMediaTime(), from: nil)
+        progressLayer.beginTime = now - pausedTime
+    }
+
+    func cancelCountdown() {
+        progressLayer.removeAnimation(forKey: "dismissProgress")
+        progressLayer.speed = 1
+        progressLayer.timeOffset = 0
+        progressLayer.beginTime = 0
+        progressLayer.isHidden = true
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -120,11 +223,19 @@ private final class ThumbnailNotificationView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        if !isHovered { isHovered = true; needsDisplay = true }
+        if !isHovered {
+            isHovered = true
+            needsDisplay = true
+            onHoverChange?(true)
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
-        if isHovered { isHovered = false; needsDisplay = true }
+        if isHovered {
+            isHovered = false
+            needsDisplay = true
+            onHoverChange?(false)
+        }
     }
 
     override func resetCursorRects() {

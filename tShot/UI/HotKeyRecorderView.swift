@@ -32,6 +32,11 @@ final class HotKeyRecorderView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: isRecording ? .arrow : .pointingHand)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
         let isRejected = rejectionText != nil
@@ -83,6 +88,7 @@ final class HotKeyRecorderView: NSView {
         guard !isRecording else { return }
         isRecording = true
         rejectionText = nil
+        window?.invalidateCursorRects(for: self)
         onRecordingStateChange?(true)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isRecording else { return event }
@@ -133,6 +139,7 @@ final class HotKeyRecorderView: NSView {
             NSEvent.removeMonitor(eventMonitor)
             self.eventMonitor = nil
         }
+        window?.invalidateCursorRects(for: self)
         onRecordingStateChange?(false)
         needsDisplay = true
     }

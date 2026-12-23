@@ -24,6 +24,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     private var trim: RecordingTrim
     /// 预览播放按裁剪区间走时的时间观察者（不裁剪时为 nil）
     private var timeObserver: Any?
+    /// 裁剪条播放头时间观察者（一直跟着播放，不裁剪时也显示播放位置）
+    private var playheadObserver: Any?
     private var didFinish = false
     /// 正在按裁剪区间导出：期间忽略丢弃 / 关窗，直到流程层收窗
     private var isTrimming = false
@@ -65,6 +67,14 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             // 播完自动重播（预览窗里循环看）
             NotificationCenter.default.addObserver(self, selector: #selector(didPlayToEnd),
                                                    name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
+            let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
+            playheadObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+                MainActor.assumeIsolated {
+                    guard let self, !self.didFinish else { return }
+                    let seconds = time.seconds
+                    self.previewView.setPlayheadTime(seconds.isFinite ? seconds : nil)
+                }
+            }
         } else {
             previewView.attachImage(NSImage(contentsOf: result.url))
         }
@@ -86,6 +96,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         NotificationCenter.default.removeObserver(self)
         if let timeObserver, let player {
             player.removeTimeObserver(timeObserver)
+        }
+        if let playheadObserver, let player {
+            player.removeTimeObserver(playheadObserver)
         }
     }
 
@@ -177,6 +190,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             player.removeTimeObserver(timeObserver)
         }
         timeObserver = nil
+        if let playheadObserver, let player {
+            player.removeTimeObserver(playheadObserver)
+        }
+        playheadObserver = nil
         previewView.attach(nil)
         previewView.attachImage(nil)
         onSave = nil
@@ -282,6 +299,11 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
 
         /// 把当前裁剪区间同步到裁剪条 + 区间文案（不回调，避免和拖动互相触发）
+        /// 播放头时间（nil = 隐藏，如 GIF 预览）
+        func setPlayheadTime(_ seconds: TimeInterval?) {
+            trimBar.playheadTime = seconds
+        }
+
         func configure(trim: RecordingTrim, duration: TimeInterval) {
             self.trim = trim
             self.duration = duration
@@ -432,6 +454,12 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         private var trim = RecordingTrim(start: 0, end: 0)
         private var duration: TimeInterval = 0
         private var draggingHandle: RecordingTrimHandle?
+        /// 当前播放位置（秒）；只在值变化时重画
+        var playheadTime: TimeInterval? {
+            didSet {
+                if playheadTime != oldValue { needsDisplay = true }
+            }
+        }
         private var hoveredHandle: RecordingTrimHandle?
         private var hoverTrackingArea: NSTrackingArea?
 
@@ -509,6 +537,22 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             context.addPath(CGPath(roundedRect: selectedRect, cornerWidth: Self.trackHeight / 2,
                                    cornerHeight: Self.trackHeight / 2, transform: nil))
             context.fillPath()
+
+            // 播放头：细竖线（白线配深描边，在浅色/高亮区间上都看得清）
+            if let playheadTime, duration > 0 {
+                let fraction = trim.fraction(of: playheadTime, totalDuration: duration)
+                let usable = max(0, bounds.width - Self.handleWidth)
+                let px = Self.handleWidth / 2 + usable * CGFloat(fraction)
+                let line = NSBezierPath()
+                line.move(to: CGPoint(x: px, y: 1))
+                line.line(to: CGPoint(x: px, y: Self.trackAreaHeight - 1))
+                line.lineWidth = 3
+                NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
+                line.stroke()
+                line.lineWidth = 1.5
+                NSColor.white.setStroke()
+                line.stroke()
+            }
 
             // 两个把手（悬停 / 拖动中提亮 + 白描边）
             for (handle, handleX) in [(RecordingTrimHandle.start, startX), (.end, endX)] {
