@@ -183,6 +183,33 @@ func runLongCapturePreviewLayoutTests() -> Int {
              "分数坐标选区：镂空仍严格包住选区")
 
     // ============================================================
+    // MARK: - 自家窗口排除策略（显式窗口号 / PID 列表 / Bundle ID 并集）
+    // ============================================================
+
+    let exclusion = OwnWindowExclusion(
+        explicitWindowIDs: [101, 102],
+        listedWindowIDs: [201],
+        ownBundleID: "io.github.gabinlin1990.tshot"
+    )
+    plExpect(exclusion.excludes(windowID: 101, bundleID: nil),
+             "显式窗口号排除（.screenSaver 无边框透明窗即使 owningApplication 为 nil 也排除）")
+    plExpect(exclusion.excludes(windowID: 102, bundleID: "com.other.app"),
+             "显式窗口号优先于 bundleID 判断")
+    plExpect(exclusion.excludes(windowID: 201, bundleID: nil),
+             "CGWindowList 按 PID 列出的窗口号排除")
+    plExpect(exclusion.excludes(windowID: 301, bundleID: "io.github.gabinlin1990.tshot"),
+             "bundleID 兜底排除")
+    plExpect(!exclusion.excludes(windowID: 301, bundleID: "com.other.app"),
+             "其它 App 窗口不误排除")
+    plExpect(!exclusion.excludes(windowID: 999, bundleID: nil),
+             "无 bundle 的其它窗口不误排除")
+    let emptyExclusion = OwnWindowExclusion(explicitWindowIDs: [], listedWindowIDs: [], ownBundleID: nil)
+    plExpect(!emptyExclusion.excludes(windowID: 1, bundleID: nil),
+             "空排除配置不误排除")
+    plExpect(!emptyExclusion.excludes(windowID: 1, bundleID: "com.other.app"),
+             "空排除配置不误排除其它 App")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

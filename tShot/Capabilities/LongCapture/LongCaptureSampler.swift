@@ -17,6 +17,8 @@ struct LongCaptureTuning: Equatable, Sendable {
     var confirmBandFraction: Double = 0.15
     /// 模板匹配分数下限（1 = 完全一致）
     var matchScoreThreshold: Double = 0.9
+    /// 拼接前重叠区一致性校验的分数下限（1 = 完全一致）；略低于模板匹配阈值，容忍少量动态内容/固定元素
+    var overlapScoreThreshold: Double = 0.85
     /// 定时拼接间隔（秒）
     var stitchInterval: TimeInterval = 0.8
     /// 长图最大长度（像素，沿拼接方向）
@@ -87,6 +89,10 @@ enum LongCaptureShiftFinder {
 
         let shift = bandY - confirm.y
         guard shift > 0, shift < H else { return nil }
+        // 重叠区复核：base 的 [shift, H) 行必须和 current 的 [0, H-shift) 行一致，
+        // 防止重复内容/错位命中造成后续重复拼接
+        guard LongCaptureOverlap.matches(base: base, current: frame, shiftY: shift,
+                                         minScore: tuning.overlapScoreThreshold) else { return nil }
         return LongCaptureShift(shiftY: shift, probeScore: bestProbe.score,
                                 confirmScore: confirm.score, matchedY: confirm.y)
     }
@@ -263,6 +269,13 @@ struct LongCaptureAssembler {
                     break   // 这一对没匹配上：先停在这，下次 tick 再试
                 }
                 shift = computed
+            }
+            // 拼接侧重叠去重校验（首帧→第二帧以及后续每一对）：base 的 [shiftY, H) 行
+            // 必须和 current 的 [0, H-shiftY) 行一致才追加 current 底部新增的 shiftY 行；
+            // 重叠区不重复拼入，校验失败不追加，防止伪造位移/重复帧造成重复拼接
+            guard LongCaptureOverlap.matches(base: prev, current: current, shiftY: shift.shiftY,
+                                             minScore: tuning.overlapScoreThreshold) else {
+                break
             }
             matchedYBySample[index] = shift.matchedY
             guard committed.height + shift.shiftY <= tuning.maxLength else {

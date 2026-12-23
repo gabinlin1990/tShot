@@ -34,6 +34,7 @@ private final class PauseMockStream: ScreenStreaming {
 
     func start(region: RecordingRegion,
                options: RecordingOptions,
+               excludingWindowNumbers: Set<CGWindowID>,
                onFrame: @escaping (CMSampleBuffer) -> Void,
                onAudio: @escaping (CMSampleBuffer) -> Void) async throws {
         self.onFrame = onFrame

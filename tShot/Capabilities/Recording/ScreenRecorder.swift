@@ -104,6 +104,7 @@ final class ScreenRecorder {
         }
         do {
             try await stream.start(region: region, options: streamOptions,
+                                   excludingWindowNumbers: [],
                                    onFrame: { [weak self] sampleBuffer in
                                        self?.handleFrame(sampleBuffer)
                                    },

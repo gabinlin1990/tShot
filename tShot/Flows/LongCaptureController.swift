@@ -40,6 +40,9 @@ final class LongCaptureController: @unchecked Sendable {
     private let ciContext = CIContext()
     private var overlayWindow: NSWindow?
     private var previewPanel: LongCapturePreviewPanel?
+    /// 自家浮窗（选区边框遮罩 + 左侧预览面板）的窗口号：直接取 `NSWindow.windowNumber`，
+    /// 不依赖有同步延迟的 CGWindowList；采集时作为显式排除列表传给录屏流。
+    private var overlayWindowNumbers: Set<CGWindowID> = []
     /// 画布版本号：每拼进一帧 +1，用来避免同一张画布反复生成 CGImage
     private var canvasVersion = 0
     /// 最近一次画布快照（主线程读，刷新预览用）
@@ -109,6 +112,7 @@ final class LongCaptureController: @unchecked Sendable {
         )
         let overlay = LongCaptureOverlayWindow(screen: screen, contentView: borderView)
         overlay.orderFrontRegardless()
+        overlay.displayIfNeeded()
         overlayWindow = overlay
 
         // 2. 左侧预览面板（非激活面板，点按钮不抢焦点）
@@ -123,8 +127,16 @@ final class LongCaptureController: @unchecked Sendable {
         previewView.onCancel = { [weak self] in self?.cancel() }
         let panel = LongCapturePreviewPanel(frame: panelFrame, view: previewView)
         panel.orderFrontRegardless()
+        panel.displayIfNeeded()
         previewPanel = panel
         refreshPreview()
+
+        // 记录浮窗的可靠窗口号：之后建 SCStream 时显式排除，不靠 bundleID 猜测 / 等 CGWindowList 同步
+        var numbers = Set<CGWindowID>()
+        for number in [overlay.windowNumber, panel.windowNumber] where number > 0 {
+            numbers.insert(CGWindowID(number))
+        }
+        overlayWindowNumbers = numbers
     }
 
     /// 把焦点还给进入截图前的前台 App：滚动事件才会作用到它。
@@ -142,6 +154,21 @@ final class LongCaptureController: @unchecked Sendable {
 
     // MARK: - 画面监测（录屏流采样 + 定时拼接）
 
+    /// 等自家浮窗真正上屏（CGWindowList 能看到）后再启动采集。
+    /// CGWindowList / 窗口服务器同步有几十毫秒延迟：必须等遮罩和预览面板都已登记，
+    /// 才能保证 SCStream 的排除过滤器和首帧基准是在「同一套遮罩」状态下建立的，
+    /// 不会出现首帧不带边、后续帧带边的状态差异。
+    private func waitUntilOverlaysOnScreen(_ ids: Set<CGWindowID>, timeout: TimeInterval = 1.0) async -> Bool {
+        guard !ids.isEmpty else { return false }
+        let deadline = Date().addingTimeInterval(timeout)
+        while !Task.isCancelled {
+            if ids.isSubset(of: OwnWindowListing.onScreenWindowIDs()) { return true }
+            if Date() >= deadline { return false }
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+        return false
+    }
+
     private func startMonitoring() {
         guard let displayID = screen.displayID else {
             reportCaptureError(L10n.t("找不到这块屏幕的显示器", "Display not found"))
@@ -157,11 +184,20 @@ final class LongCaptureController: @unchecked Sendable {
         options.capturesSystemAudio = false
         options.capturesMicrophone = false
         options.quality = .ultra
+        let overlayIDs = overlayWindowNumbers
 
         Task { [weak self] in
             guard let self else { return }
+            let ready = await self.waitUntilOverlaysOnScreen(overlayIDs)
+            if self.isFinished { return }
+            if !ready {
+                longCaptureLogger.info("长图启动：等待浮窗上屏超时（ids=\(overlayIDs.count)），继续用显式窗口号排除")
+            }
             do {
+                // 整个长截图只建这一条 SCStream（同一份配置），首帧基准和后续帧都来自这条流；
+                // 启动前确保遮罩/预览浮窗已上屏并把它们的窗口号显式排除
                 try await self.stream.start(region: region, options: options,
+                                            excludingWindowNumbers: overlayIDs,
                                             onFrame: { [weak self] sampleBuffer in
                                                 self?.handleStreamFrame(sampleBuffer)
                                             },
@@ -386,11 +422,20 @@ final class LongCaptureController: @unchecked Sendable {
 
     private func resumeAfterSavePanel() {
         guard !isFinished else { return }
-        isPaused = false
         overlayWindow?.orderFrontRegardless()
         previewPanel?.orderFrontRegardless()
+        overlayWindow?.displayIfNeeded()
+        previewPanel?.displayIfNeeded()
         restorePreviousApp()
         refreshPreview()
+        // 保存面板关闭后同样等浮窗重新上屏再恢复采样，避免恢复瞬间的帧和暂停前状态不一致
+        let ids = overlayWindowNumbers
+        Task { [weak self] in
+            guard let self else { return }
+            _ = await self.waitUntilOverlaysOnScreen(ids)
+            guard !self.isFinished else { return }
+            self.isPaused = false
+        }
     }
 
     private func cancel() {

@@ -290,16 +290,65 @@ func runTemplateMatchTests() -> Int {
     // 采样阶段算好的位移直接复用：即使现算会匹配不上，也按缓存位移拼接（证明没有重复算）
     var cachedAssembler = LongCaptureAssembler(tuning: tuning)
     _ = cachedAssembler.tick(samples: [base])
-    let cachedShift = LongCaptureShift(shiftY: 60, probeScore: 1, confirmScore: 1, matchedY: 20)
-    let unrelatedFrame = tmContent(width: W, height: H, seed: 123)
-    tmExpectEqual(cachedAssembler.tick(samples: [base, unrelatedFrame],
+    let cachedFrame = tmCrop(content, x: 0, y: 60, width: W, height: H)
+    let cachedShift = LongCaptureShift(shiftY: 60, probeScore: 1, confirmScore: 1, matchedY: 42)
+    tmExpect(LongCaptureShiftFinder.shift(from: base, to: cachedFrame, tuning: tuning) == nil,
+             "滚 60 行默认局部搜索本来匹配不上（证明拼接侧走缓存位移分支）")
+    tmExpectEqual(cachedAssembler.tick(samples: [base, cachedFrame],
                                        shifts: [nil, cachedShift]),
-                  .appended(60), "复用 sampler 缓存的位移 → 直接拼 60 行")
+                  .appended(60), "复用 sampler 缓存的位移 → 重叠区校验通过后直接拼 60 行")
     tmExpectEqual(cachedAssembler.canvas?.height, H + 60, "复用缓存位移后画布高 180")
-    tmExpectEqual(cachedAssembler.matchedYBySample[1], 20, "缓存的 matchedY 也一并复用")
-    tmExpectEqual(cachedAssembler.tick(samples: [base, unrelatedFrame],
+    tmExpectEqual(cachedAssembler.matchedYBySample[1], 42, "缓存的 matchedY 也一并复用")
+    tmExpect(cachedAssembler.canvas?.pixels == tmCrop(content, x: 0, y: 0, width: W, height: H + 60).pixels,
+             "复用缓存位移拼出的像素连续，无重复行")
+    tmExpectEqual(cachedAssembler.tick(samples: [base, cachedFrame],
                                        shifts: [nil, cachedShift]), .unchanged,
                   "同一样本再 tick → 不重复拼")
+
+    // ============================================================
+    // MARK: - 5.1) 重叠去重校验（首帧 → 第二帧过渡必须校验重叠区，防重复拼接）
+    // ============================================================
+
+    tmExpect(LongCaptureOverlap.matches(base: base, current: s1, shiftY: 96,
+                                        minScore: tuning.overlapScoreThreshold),
+             "重叠区校验：正确位移（96）通过")
+    tmExpect(LongCaptureOverlap.matches(base: base, current: tmNoise(s1),
+                                        shiftY: 96, minScore: tuning.overlapScoreThreshold),
+             "重叠区校验：轻微噪声仍通过")
+    tmExpect(!LongCaptureOverlap.matches(base: base, current: unrelated, shiftY: 96,
+                                         minScore: tuning.overlapScoreThreshold),
+             "重叠区校验：不相关画面不通过")
+    tmExpect(!LongCaptureOverlap.matches(base: base, current: base, shiftY: 24,
+                                         minScore: tuning.overlapScoreThreshold),
+             "重叠区校验：同帧伪造正位移不通过（防重复拼接）")
+    tmExpect(LongCaptureOverlap.score(base: base, current: s1, shiftY: 0) == nil,
+             "重叠区校验：shiftY=0 非法 → nil")
+    tmExpect(LongCaptureOverlap.score(base: base, current: s1, shiftY: H) == nil,
+             "重叠区校验：shiftY=H 非法 → nil")
+    if let randomScore = LongCaptureOverlap.score(base: base, current: unrelated, shiftY: 96) {
+        tmExpect(randomScore < tuning.overlapScoreThreshold,
+                 "重叠区校验：尺寸一致但内容随机 → 分数低于阈值（实际 \(randomScore)）")
+    } else {
+        tmExpect(false, "重叠区校验：尺寸一致时应返回分数")
+    }
+
+    var firstAssembler = LongCaptureAssembler(tuning: tuning)
+    tmExpectEqual(firstAssembler.tick(samples: [base]), .started, "首帧基准建立")
+    tmExpectEqual(firstAssembler.tick(samples: [base, s1]), .appended(96),
+                  "首帧→第二帧：重叠区校验通过 → 追加新增行")
+    tmExpectEqual(firstAssembler.canvas?.height, H + 96,
+                  "首帧→第二帧：画布高 = 首帧高 + 位移（重叠区不重复拼）")
+    tmExpect(firstAssembler.canvas?.pixels == tmCrop(content, x: 0, y: 0, width: W, height: H + 96).pixels,
+             "首帧→第二帧：像素与原长内容逐像素一致、无重复行")
+
+    var duplicateGuardAssembler = LongCaptureAssembler(tuning: tuning)
+    _ = duplicateGuardAssembler.tick(samples: [base])
+    let forgedShift = LongCaptureShift(shiftY: 24, probeScore: 1, confirmScore: 1, matchedY: 0)
+    tmExpectEqual(duplicateGuardAssembler.tick(samples: [base, base], shifts: [nil, forgedShift]),
+                  .unchanged,
+                  "首帧→第二帧：缓存位移与重叠区不符 → 拒绝拼接")
+    tmExpectEqual(duplicateGuardAssembler.canvas?.height, H,
+                  "重叠区校验失败：画布保持基准高度，不重复拼接")
 
     // 长度上限
     var limitTuning = LongCaptureTuning()

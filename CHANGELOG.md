@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.12] - 2026-12-23
 
 ### 长截图方案调整：录屏流采样 + dHash + 原生模板匹配 + 定时拼接
 - 新增 `TemplateMatcher`（`Capabilities/LongCapture/TemplateMatch.swift`，纯逻辑原生实现）：亮度化 + 抽样粗搜 + 局部细搜，输出 `(x, y, score)`；`LongCaptureCrop.crop` 小工具
@@ -10,16 +10,18 @@
 - 新增 `LongCaptureTuning` / `LongCaptureShiftFinder` / `LongCaptureSampler` / `LongCaptureAssembler`（`LongCaptureSampler.swift`）：
   - 采样：第一帧基准；之后每 `sampleEveryFrames`（默认 2）帧取 1 帧先 dHash 对比（没变 → 丢弃）→ 变了用基准底部 `probeCount`（3）个小选区到当前图上面 `searchBandFraction`（15%，可配）模板匹配 → 最高分再用基准底部整块（`confirmBandFraction` 15%）确认 → 通过则当前帧晋升新基准（旧基准保留）；变了但模板没中 → 保留为 pending 临时帧（不晋升基准，后续新 rejected 或晋升帧会替换它）
   - 定时拼接：每 `stitchInterval`（0.8s，可配）读保留的采样图与 pending 临时帧，只拼新样本；晋升样本直接复用采样阶段缓存的位移（`sampleShifts`，不重复做局部模板匹配）；pending 走全区模板匹配，相对画布最底部的帧（可能是上一张 pending）算位移并把底部新增行接进画布，新 pending 继续往后拼，晋升帧到来时按稳定画布对齐并清掉 pending；模板匹配坐标缓存在 `matchedYBySample`；采样图没变不重拼；`maxLength` 封顶
+  - 新增 `LongCaptureOverlap` 重叠区一致性校验：首帧→第二帧及后续每对样本 / pending 追加前校验 `base[shiftY..<H]` 与 `current[0..<H-shiftY]`，通过才只追加新增行，失败不追加，防止重复/错位拼接
 - `LongCaptureController` 改用 SCStream 录屏流采样（`ScreenCaptureKitStream`）+ 定时拼接，替换原来的 SCScreenshotManager 轮询抓帧（`CapturePacer`/`FrameChangeProbe`/`LongCaptureSession` 不再被长截图使用）
-- 新增 `TemplateMatchTests` 102 项
+- 首帧基准一致性：启动采集前等待选区边框/左侧预览浮窗在窗口服务器上屏并 `displayIfNeeded`，再把浮窗 `NSWindow.windowNumber` 显式传给录屏流；整段长截图只用一条 `SCStream` / 同一份采集配置，保存面板恢复时也先等浮窗重新上屏再解除暂停，避免首帧不带边、后续帧带边的状态差异
+- 新增 `TemplateMatchTests` 117 项
 
 ### 修复：长截图结果混入 tShot 自身的蓝色选区边框
 - 根因：长截图选区边框遮罩是 `.screenSaver` 层级的透明 overlay，ScreenCaptureKit 排自家窗口时漏掉它，边框边缘被逐帧采进画面，拼完变成两侧竖蓝线 + 每帧底部接缝处的横蓝线
-- 修复（三层兜底）：
+- 修复（多层兜底）：
   - 选区边框整圈画到**选区之外**（内沿距选区 1pt），压暗镂空同步外扩 1pt（`LongCaptureOverlayGeometry`）：即使 overlay 被采进画面，选区内部像素也完全不受影响
   - overlay 与预览面板窗口 `sharingType = .none`，禁止被屏幕采集读取
-  - 排除自家窗口补 `CGWindowList` 按 PID 取窗口号（不依赖可能为 nil 的 `SCWindow.owningApplication`）；`ScreenCaptureKitStream` 优先按整个自家 App 排除
-- `LongCapturePreviewLayoutTests` +16 项（悬浮遮罩几何断言）
+  - 排除自家窗口三路取并集：显式浮窗 `NSWindow.windowNumber` + `CGWindowList` 按 PID 列出所有在屏窗口（覆盖 `.screenSaver` 无边框透明窗）+ `bundleID` 兜底；`ScreenCaptureKitStream` 优先按整个自家 App 排除，找不到再按窗口号排除
+- `LongCapturePreviewLayoutTests` 88 项（含悬浮遮罩几何断言 16 项、自家窗口排除策略 8 项）
 
 ## [1.0.11] - 2026-12-23
 

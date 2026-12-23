@@ -39,6 +39,24 @@ enum OwnWindowListing {
     }
 }
 
+/// 判定「哪些窗口属于自家、采集时必须排除」的纯策略（可单测）。
+/// 三路取并集，任何一路缺信息都不会漏掉自家浮窗：
+/// 1. `explicitWindowIDs`：调用方刚创建的浮窗（直接取 `NSWindow.windowNumber`，不依赖 CGWindowList 同步延迟）；
+/// 2. `listedWindowIDs`：CGWindowList 按 PID 列出的在屏窗口（覆盖 `.screenSaver` 无边框透明窗）；
+/// 3. `ownBundleID`：兜底 `SCWindow.owningApplication` 可读时的同 App 窗口。
+struct OwnWindowExclusion: Equatable, Sendable {
+    var explicitWindowIDs: Set<CGWindowID> = []
+    var listedWindowIDs: Set<CGWindowID> = []
+    var ownBundleID: String?
+
+    func excludes(windowID: CGWindowID, bundleID: String?) -> Bool {
+        if explicitWindowIDs.contains(windowID) { return true }
+        if listedWindowIDs.contains(windowID) { return true }
+        if let ownBundleID, bundleID == ownBundleID { return true }
+        return false
+    }
+}
+
 enum ScreenCapturer {
     /// 抓取整块屏幕（冻结画面）。
     /// 遮罩显示前先调这个；之后遮罩窗口里画的就是这张不透明图片，底下没有任何真实窗口。
@@ -59,13 +77,14 @@ enum ScreenCapturer {
         }
 
         // 把自家 App 的窗口从画面里排除（状态栏图标等）；贴图窗口例外，照常入画
-        let myBundleID = Bundle.main.bundleIdentifier
-        let ownWindowIDs = OwnWindowListing.onScreenWindowIDs()
+        let exclusion = OwnWindowExclusion(
+            listedWindowIDs: OwnWindowListing.onScreenWindowIDs(),
+            ownBundleID: Bundle.main.bundleIdentifier
+        )
         let ownWindows = content.windows.filter { window in
             guard !includingOwnWindowNumbers.contains(window.windowID) else { return false }
-            if ownWindowIDs.contains(window.windowID) { return true }
-            guard let myBundleID, let app = window.owningApplication else { return false }
-            return app.bundleIdentifier == myBundleID
+            return exclusion.excludes(windowID: window.windowID,
+                                      bundleID: window.owningApplication?.bundleIdentifier)
         }
 
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
@@ -188,13 +207,14 @@ final class ScreenRegionCapturer {
         }
 
         // 自家 App 的窗口从画面里排除（状态栏图标、悬浮面板等）；贴图窗口例外，照常入画
-        let myBundleID = Bundle.main.bundleIdentifier
-        let ownWindowIDs = OwnWindowListing.onScreenWindowIDs()
+        let exclusion = OwnWindowExclusion(
+            listedWindowIDs: OwnWindowListing.onScreenWindowIDs(),
+            ownBundleID: Bundle.main.bundleIdentifier
+        )
         let ownWindows = content.windows.filter { window in
             guard !includingOwnWindowNumbers.contains(window.windowID) else { return false }
-            if ownWindowIDs.contains(window.windowID) { return true }
-            guard let myBundleID, let app = window.owningApplication else { return false }
-            return app.bundleIdentifier == myBundleID
+            return exclusion.excludes(windowID: window.windowID,
+                                      bundleID: window.owningApplication?.bundleIdentifier)
         }
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
 

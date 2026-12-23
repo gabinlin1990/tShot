@@ -109,6 +109,54 @@ enum TemplateMatcher {
     }
 }
 
+/// 长截图拼接前的重叠区一致性校验（纯逻辑，防重复 / 错位拼接）。
+/// 向下滚动 shiftY 行时：base 的 [shiftY, H) 行应和 current 的 [0, H - shiftY) 行是同一块内容。
+/// 用抽样亮度平均绝对差算分数（与 TemplateMatcher 同口径）；少量动态内容/固定元素不会误杀，
+/// 错位、伪造位移或重复帧会明显掉分。只有校验通过，拼接侧才把 current 底部 shiftY 行追加进画布，
+/// 重叠区不会重复拼入。
+enum LongCaptureOverlap {
+    /// 重叠区相似度（0...1）；尺寸不一致或 shiftY 不在 (0, H) 内返回 nil
+    static func score(base: PixelBuffer, current: PixelBuffer, shiftY: Int) -> Double? {
+        let W = base.width, H = base.height
+        guard W > 0, H > 0,
+              current.width == W, current.height == H,
+              shiftY > 0, shiftY < H else { return nil }
+        let overlap = H - shiftY
+        // 最多各抽 ~48 行 × ~48 列，足够区分错位/重复帧，成本远低于模板匹配
+        let stepX = max(1, W / 48)
+        let stepY = max(1, overlap / 48)
+        let basePixels = base.pixels
+        let currentPixels = current.pixels
+        var total = 0
+        var samples = 0
+        var y = 0
+        while y < overlap {
+            let baseRow = (shiftY + y) * W
+            let currentRow = y * W
+            var x = 0
+            while x < W {
+                let bi = (baseRow + x) * 4
+                let ci = (currentRow + x) * 4
+                let bl = Int(basePixels[bi]) * 299 + Int(basePixels[bi + 1]) * 587 + Int(basePixels[bi + 2]) * 114
+                let cl = Int(currentPixels[ci]) * 299 + Int(currentPixels[ci + 1]) * 587 + Int(currentPixels[ci + 2]) * 114
+                total += abs(bl - cl)
+                samples += 1
+                x += stepX
+            }
+            y += stepY
+        }
+        guard samples > 0 else { return nil }
+        let meanDiff = Double(total) / Double(samples) / 1000.0
+        return max(0, 1.0 - meanDiff / 255.0)
+    }
+
+    /// 重叠区相似度是否达到下限（参数非法一律不通过）
+    static func matches(base: PixelBuffer, current: PixelBuffer, shiftY: Int, minScore: Double) -> Bool {
+        guard let score = score(base: base, current: current, shiftY: shiftY) else { return false }
+        return score >= minScore
+    }
+}
+
 /// 从 PixelBuffer 里裁一块（长截图采样/拼接用的小工具）
 enum LongCaptureCrop {
     static func crop(_ buffer: PixelBuffer, x: Int, y: Int, width: Int, height: Int) -> PixelBuffer {
