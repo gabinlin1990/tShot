@@ -276,7 +276,7 @@ final class LongCaptureController: @unchecked Sendable {
         case .started, .appended:
             canvasVersion += 1
             // 预览只生成缩小版（几百 KB），别把整幅画布再拷一份当预览
-            previewCache = session.canvas?.makePreviewCGImage()
+            previewCache = session.canvas?.makePreviewCGImage(maxSide: 512)
         default:
             break
         }
@@ -362,9 +362,11 @@ final class LongCaptureController: @unchecked Sendable {
         guard let image = currentCanvasImage() else { return }
         finish()
         do {
-            try ScreenshotOutput.copyToPasteboard(image)
-            longCaptureLogger.info("长图已复制到剪贴板: \(image.width)×\(image.height)")
-            addToShelf(image: image)
+            try autoreleasepool {
+                try ScreenshotOutput.copyToPasteboard(image)
+                longCaptureLogger.info("长图已复制到剪贴板: \(image.width)×\(image.height)")
+                addToShelf(image: image)
+            }
         } catch {
             showError(error)
         }
@@ -470,6 +472,10 @@ final class LongCaptureController: @unchecked Sendable {
             self.session = LongCaptureSession(config: self.config)
         }
         onFinish?()
+        // 长图的大缓冲刚放掉：让 malloc 立刻把空闲页还给系统（不等内核慢慢回收），footprint 当场回落
+        DispatchQueue.main.async {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     private func showError(_ error: Error) {

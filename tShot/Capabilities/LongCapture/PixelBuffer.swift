@@ -47,8 +47,10 @@ extension PixelBuffer {
         let h = cgImage.height
         guard w > 0, h > 0 else { return nil }
 
-        var data = [UInt8](repeating: 0, count: w * h * 4)
-        let drawn = data.withUnsafeMutableBytes { raw -> Bool in
+        // 不先补零再覆盖：直接拿未初始化的缓冲让 CGContext 画满（每帧省一次 8MB 的清零写）
+        let count = w * h * 4
+        var drawn = false
+        let data = [UInt8](unsafeUninitializedCapacity: count) { raw, initialized in
             guard let base = raw.baseAddress,
                   let context = CGContext(
                       data: base,
@@ -58,10 +60,11 @@ extension PixelBuffer {
                       bytesPerRow: w * 4,
                       space: CGColorSpaceCreateDeviceRGB(),
                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                  ) else { return false }
+                  ) else { return }
             // CGContext 坐标 y 向上：画进去之后内存第 0 行仍是图像顶部
             context.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
+            initialized = count
+            drawn = true
         }
         guard drawn else { return nil }
         self.init(width: w, height: h, pixels: data)
@@ -98,10 +101,25 @@ extension PixelBuffer {
         return PixelBuffer(width: outW, height: outH, pixels: out).makeCGImage()
     }
 
-    /// 像素缓冲 → CGImage（最终产出长图时用）
+    /// 像素缓冲 → CGImage（最终产出长图时用）。**不复制像素**：
+    /// CGDataProvider 直接用我们数组的内存指针，并在 releaseData 回调里放掉数组
+    ///（旧写法 `Data(pixels) as CFData` 会把整幅画布再拷一份——1920×20000 就是 +150MB 临时峰值）。
     func makeCGImage() -> CGImage? {
-        guard width > 0, height > 0 else { return nil }
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        guard width > 0, height > 0, pixels.count == width * height * 4 else { return nil }
+        guard let storage = PixelStorage(pixels) else { return nil }
+        let info = Unmanaged.passRetained(storage).toOpaque()
+        guard let provider = CGDataProvider(
+            dataInfo: info,
+            data: storage.pointer,
+            size: pixels.count,
+            releaseData: { info, _, _ in
+                guard let info else { return }
+                Unmanaged<PixelStorage>.fromOpaque(info).release()
+            }
+        ) else {
+            Unmanaged<PixelStorage>.fromOpaque(info).release()
+            return nil
+        }
         return CGImage(
             width: width,
             height: height,
@@ -115,5 +133,17 @@ extension PixelBuffer {
             shouldInterpolate: false,
             intent: .defaultIntent
         )
+    }
+}
+
+/// 给 CGDataProvider 保活的像素数组（数组不删、内存指针就一直有效；别人持副本想改会触发 CoW，不动我们这块）
+private final class PixelStorage {
+    let pixels: [UInt8]
+    let pointer: UnsafePointer<UInt8>
+
+    init?(_ pixels: [UInt8]) {
+        guard let base = pixels.withUnsafeBufferPointer({ $0.baseAddress }) else { return nil }
+        self.pixels = pixels
+        self.pointer = base
     }
 }
