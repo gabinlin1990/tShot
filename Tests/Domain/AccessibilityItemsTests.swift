@@ -242,7 +242,7 @@ func runAccessibilityItemsTests() -> Int {
 
     let waiting = AccessibilityItems.previewItems(bounds: previewBounds, canFinish: false,
                                                   statusText: "等待画面…", warningText: nil, direction: nil)
-    aExpectEqual(waiting.count, 7, "没警告时：标题 + 方向 + 状态 + 4 个按钮 = 7 个元素")
+    aExpectEqual(waiting.count, 8, "没警告时：标题 + 方向 + 状态 + 自动滚动 + 4 个按钮 = 8 个元素")
     aExpectEqual(aItem(waiting, id: "preview.status")?.label, "等待画面…", "状态文本作为 staticText 暴露")
     aExpectEqual(aItem(waiting, id: "preview.status")?.role, .staticText, "状态元素 role = staticText")
     aExpectEqual(aItem(waiting, id: "preview.direction")?.label, "滚动方向：检测中…", "中文：方向检测中")
@@ -255,10 +255,29 @@ func runAccessibilityItemsTests() -> Int {
     aExpectEqual(aItem(waiting, id: "preview.cancel")?.frame, previewRects.cancelButton, "取消按钮 frame 来自布局")
     aExpectEqual(aItem(waiting, id: "preview.finish")?.action, .preview(.finish), "完成按钮带 .preview(.finish) 动作")
 
+    // 自动滚动开关：默认关闭（标签「自动滚动」、没有运行值），还没拼出图也能点
+    let autoScrollIdle = aItem(waiting, id: "preview.autoScroll")
+    aExpectEqual(autoScrollIdle?.label, "自动滚动", "中文：自动滚动开关默认标签")
+    aExpectEqual(autoScrollIdle?.frame, previewRects.autoScrollButton, "自动滚动开关 frame 来自布局")
+    aExpectEqual(autoScrollIdle?.action, .preview(.autoScroll), "自动滚动开关带 .preview(.autoScroll) 动作")
+    aExpectEqual(autoScrollIdle?.isEnabled, true, "自动滚动开关始终可用（权限在控制器里查）")
+    aExpect(autoScrollIdle?.value == nil, "没在滚动时没有状态值")
+    aExpect(autoScrollIdle?.help?.contains("辅助功能") == true, "帮助说明提到需要辅助功能权限")
+
+    // 进行中：标签切成「停止滚动」、带上状态值
+    let autoScrolling = AccessibilityItems.previewItems(bounds: previewBounds, canFinish: true,
+                                                        statusText: "已拼接 900 × 1680 px",
+                                                        warningText: nil, direction: .down,
+                                                        isAutoScrolling: true)
+    let autoScrollRunning = aItem(autoScrolling, id: "preview.autoScroll")
+    aExpectEqual(autoScrollRunning?.label, "停止滚动", "中文：滚动中标签变成「停止滚动」")
+    aExpectEqual(autoScrollRunning?.value, "滚动中", "滚动中带状态值")
+    aExpectEqual(autoScrollRunning?.action, .preview(.autoScroll), "滚动中动作不变（再点就停）")
+
     let stitched = AccessibilityItems.previewItems(bounds: previewBounds, canFinish: true,
                                                    statusText: "已拼接 900 × 1680 px",
                                                    warningText: "滚动太快，已跳过一帧", direction: .down)
-    aExpectEqual(stitched.count, 8, "有警告时多一个 warning 元素 = 8 个")
+    aExpectEqual(stitched.count, 9, "有警告时多一个 warning 元素 = 9 个")
     aExpectEqual(aItem(stitched, id: "preview.warning")?.label, "滚动太快，已跳过一帧", "警告文本作为 staticText 暴露")
     aExpectEqual(aItem(stitched, id: "preview.direction")?.label, "滚动方向：↓ 向下", "中文：方向向下")
     aExpectEqual(aItem(stitched, id: "preview.finish")?.isEnabled, true, "拼出图后 → 完成可用")
@@ -272,6 +291,10 @@ func runAccessibilityItemsTests() -> Int {
     aExpectEqual(AccessibilityLabels.previewTitle(), "Long Screenshot", "英文：预览面板标题")
     aExpectEqual(AccessibilityLabels.previewButton(.save), "Save…", "英文：保存按钮")
     aExpectEqual(AccessibilityLabels.previewButton(.pin), "Pin", "英文：贴图按钮")
+    aExpectEqual(AccessibilityLabels.previewAutoScrollButton(isScrolling: false), "Auto Scroll",
+                 "英文：自动滚动开关未开始")
+    aExpectEqual(AccessibilityLabels.previewAutoScrollButton(isScrolling: true), "Stop Scrolling",
+                 "英文：自动滚动开关进行中")
 
     // MARK: 6) 录制控制条：就绪态 8 个按钮，标签含当前值
 

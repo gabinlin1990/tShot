@@ -23,7 +23,7 @@ final class LongCapturePreviewPanel: NSPanel {
     }
 }
 
-/// 预览面板内容：方向 / 实时拼接预览 / 状态 / 警告 / 完成·保存·取消 按钮（全部自绘 + 自己命中）
+/// 预览面板内容：方向 / 实时拼接预览 / 状态 / 警告 / 自动滚动开关 + 完成·保存·取消 按钮（全部自绘 + 自己命中）
 final class LongCapturePreviewView: NSView {
     struct State {
         /// 当前拼好的长图（还没首帧时为 nil）
@@ -36,6 +36,8 @@ final class LongCapturePreviewView: NSView {
         var warningText: String?
         /// 有画布才能完成 / 保存
         var canFinish: Bool
+        /// 自动滚动进行中（按钮文字 / 高亮跟着切）
+        var isAutoScrolling = false
     }
 
     var state = State(canvas: nil, direction: nil, statusText: L10n.t("等待画面…", "Waiting for frames…"),
@@ -46,7 +48,8 @@ final class LongCapturePreviewView: NSView {
             let hadWarning = !(oldValue.warningText ?? "").isEmpty
             let hasWarning = !(state.warningText ?? "").isEmpty
             if oldValue.canFinish != state.canFinish || hadWarning != hasWarning
-                || oldValue.direction != state.direction {
+                || oldValue.direction != state.direction
+                || oldValue.isAutoScrolling != state.isAutoScrolling {
                 postAccessibilityLayoutChanged()
             } else if oldValue.statusText != state.statusText {
                 NSAccessibility.post(element: self, notification: .valueChanged)
@@ -55,6 +58,8 @@ final class LongCapturePreviewView: NSView {
     }
 
     var onFinish: (() -> Void)?
+    /// 「自动滚动 / 停止滚动」开关（真正的发事件 / 停发由 LongCaptureController 负责）
+    var onToggleAutoScroll: (() -> Void)?
     /// 贴图：把当前长图贴到屏幕上（贴图窗口由 PinManager 持有）
     var onPin: (() -> Void)?
     var onSave: (() -> Void)?
@@ -79,7 +84,8 @@ final class LongCapturePreviewView: NSView {
                                                     canFinish: state.canFinish,
                                                     statusText: state.statusText,
                                                     warningText: state.warningText,
-                                                    direction: state.direction)
+                                                    direction: state.direction,
+                                                    isAutoScrolling: state.isAutoScrolling)
         return AccessibilityElementFactory.make(items, in: self) { [weak self] action, _ in
             guard case .preview(let button) = action else { return }
             self?.press(button)
@@ -136,7 +142,13 @@ final class LongCapturePreviewView: NSView {
                      color: .systemOrange)
         }
 
-        // 按钮（悬停高亮）
+        // 按钮（悬停高亮）：自动滚动开关（进行中高亮 + ■，未开始是 ▼）+ 完成 / 贴图 / 保存 / 取消
+        drawButton(rects.autoScrollButton,
+                   title: AccessibilityLabels.previewAutoScrollButton(isScrolling: state.isAutoScrolling),
+                   primary: state.isAutoScrolling,
+                   enabled: true,
+                   hovered: hoveredButton == .autoScroll,
+                   glyph: state.isAutoScrolling ? "■" : "▼")
         drawButton(rects.finishButton, title: AccessibilityLabels.previewButton(.finish),
                    primary: true, enabled: state.canFinish, hovered: hoveredButton == .finish)
         drawButton(rects.pinButton, title: AccessibilityLabels.previewButton(.pin),
@@ -180,6 +192,7 @@ final class LongCapturePreviewView: NSView {
 
     private func button(at point: CGPoint) -> PreviewButton? {
         let rects = LongCapturePreviewLayout.rects(in: bounds)
+        if rects.autoScrollButton.contains(point) { return .autoScroll }
         if state.canFinish {
             if rects.finishButton.contains(point) { return .finish }
             if rects.pinButton.contains(point) { return .pin }
@@ -194,7 +207,9 @@ final class LongCapturePreviewView: NSView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let rects = LongCapturePreviewLayout.rects(in: bounds)
-        if rects.finishButton.contains(point) {
+        if rects.autoScrollButton.contains(point) {
+            press(.autoScroll)
+        } else if rects.finishButton.contains(point) {
             press(.finish)
         } else if rects.pinButton.contains(point) {
             press(.pin)
@@ -205,13 +220,15 @@ final class LongCapturePreviewView: NSView {
         }
     }
 
-    /// 按钮动作（鼠标点击与 VoiceOver 按下走同一份）：还没拼出图时完成 / 贴图 / 保存不可用
+    /// 按钮动作（鼠标点击与 VoiceOver 按下走同一份）：还没拼出图时完成 / 贴图 / 保存不可用；
+    /// 自动滚动开关始终可用（权限检查在控制器里）
     func press(_ button: PreviewButton) {
         switch button {
         case .finish: if state.canFinish { onFinish?() }
         case .pin: if state.canFinish { onPin?() }
         case .save: if state.canFinish { onSave?() }
         case .cancel: onCancel?()
+        case .autoScroll: onToggleAutoScroll?()
         }
     }
 
@@ -235,7 +252,8 @@ final class LongCapturePreviewView: NSView {
                                 withAttributes: attributes)
     }
 
-    private func drawButton(_ rect: CGRect, title: String, primary: Bool, enabled: Bool, hovered: Bool) {
+    private func drawButton(_ rect: CGRect, title: String, primary: Bool, enabled: Bool, hovered: Bool,
+                            glyph: String? = nil) {
         let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
         if primary {
             NSColor.white.withAlphaComponent(enabled ? (hovered ? 1.0 : 0.92) : 0.25).setFill()
@@ -245,13 +263,15 @@ final class LongCapturePreviewView: NSView {
         }
         path.fill()
 
+        // 图标 + 文字当成一整段居中画（图标只是文字前缀，读屏标签仍是纯文字）
+        let display = glyph.map { "\($0)  \(title)" } ?? title
         let baseColor: NSColor = primary ? .black : .white
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: baseColor.withAlphaComponent(enabled ? 1 : 0.4)
         ]
-        let size = (title as NSString).size(withAttributes: attributes)
-        (title as NSString).draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
-                                 withAttributes: attributes)
+        let size = (display as NSString).size(withAttributes: attributes)
+        (display as NSString).draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
+                                   withAttributes: attributes)
     }
 }

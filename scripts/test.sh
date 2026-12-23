@@ -97,6 +97,7 @@ swiftc -O \
   tShot/Capabilities/Recording/RecordingTrimmer.swift \
   tShot/Domain/RecordingTrim.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
+  tShot/Domain/AutoScrollPlan.swift \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/SemVer.swift \
   tShot/Domain/UpdateFeed.swift \
@@ -128,6 +129,7 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
+  Tests/Domain/AutoScrollPlanTests.swift \
   Tests/Capabilities/LongCapture/CanvasBufferTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/DocumentModelTests.swift \
