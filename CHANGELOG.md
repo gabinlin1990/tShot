@@ -15,6 +15,7 @@
 - `FrameChange.swift` 101 → 76 行：行指纹 / 位移估计去掉 `horizontal` 参数和 `PixelBuffer` 入口，只剩 `CanvasView` 垂直版；`LongCaptureController`、`LongCaptureSession` 调用同步简化
 - 测试：删掉尾侧 / 水平侧栏 / 列指纹断言；旧像素入口（`leadingBand(frames:)` / `estimateShift(PixelBuffer)`）以测试便利扩展留在 `Tests/Support/TestBed.swift`
 - 测试校验收尾：`expectBufferEqual`（PixelBuffer/CanvasBuffer 两版）、`expectRectEqual`、`expectContains` 并入 `TestBed`，删掉 3 个文件里重复的私有 helper（净 −44 行）
+- 标注平移合并：拖拽（`SelectionView+AnnotationEditing`）与方向键（`SelectionView+Keyboard`）两处重复的 7 分支 switch 合成 `AnnotationGeometry.movedShape(_:delta:within:)`；删除未使用的 `PixelBuffer.makePreviewCGImage(maxSide:)`（净 −65 行）
 
 ### UI 打磨
 - **首次启动引导**：权限状态在窗口重新激活时自动刷新（授权后绿点/文案即时变）；已授权时左下按钮改「屏幕录制设置」弱化文案，底部说明补「长截图自动滚动需辅助功能权限」
