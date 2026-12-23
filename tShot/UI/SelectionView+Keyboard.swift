@@ -103,40 +103,9 @@ extension SelectionView {
     func nudgeFocused(dx: CGFloat, dy: CGFloat) {
         if let index = selectedAnnotationIndex {
             performEdit {
-                switch annotations[index].shape {
-                case .rectangle(let rect):
-                    let moved = SelectionGeometry.moved(rect: rect,
-                                                        to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
-                                                        grabOffset: .zero, bounds: selection)
-                    annotations[index].shape = .rectangle(moved)
-                case .text(let rect, let text, let family):
-                    let moved = SelectionGeometry.moved(rect: rect,
-                                                        to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
-                                                        grabOffset: .zero, bounds: selection)
-                    annotations[index].shape = .text(rect: moved, text: text, fontFamily: family)
-                case .mosaic(let rect):
-                    let moved = SelectionGeometry.moved(rect: rect,
-                                                        to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
-                                                        grabOffset: .zero, bounds: selection)
-                    annotations[index].shape = .mosaic(rect: moved)
-                case .arrow(let tail, let tip):
-                    let moved = AnnotationGeometry.movedArrow(tail: tail, tip: tip,
-                                                              delta: CGSize(width: dx, height: dy),
-                                                              within: selection)
-                    annotations[index].shape = .arrow(from: moved.tail, to: moved.tip)
-                case .brush(let points):
-                    annotations[index].shape = .brush(points: AnnotationGeometry.movedPoints(
-                        points, delta: CGSize(width: dx, height: dy), within: selection
-                    ))
-                case .highlighter(let points):
-                    annotations[index].shape = .highlighter(points: AnnotationGeometry.movedPoints(
-                        points, delta: CGSize(width: dx, height: dy), within: selection
-                    ))
-                case .step(let center, let number):
-                    let moved = CGPoint(x: min(max(center.x + dx, selection.minX), selection.maxX),
-                                        y: min(max(center.y + dy, selection.minY), selection.maxY))
-                    annotations[index].shape = .step(center: moved, number: number)
-                }
+                annotations[index].shape = AnnotationGeometry.movedShape(
+                    annotations[index].shape, delta: CGSize(width: dx, height: dy), within: selection
+                )
             }
             needsDisplay = true
             return

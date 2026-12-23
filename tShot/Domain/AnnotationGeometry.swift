@@ -183,6 +183,35 @@ enum AnnotationGeometry {
 
     // MARK: - 方向键平移
 
+    /// 整体平移一个标注形状（拖拽 / 方向键共用）：
+    /// 方框类 / 箭头 / 画笔 / 序号点都按 `delta` 平移并夹在 `bounds` 内。
+    static func movedShape(_ shape: Annotation.Shape, delta: CGSize, within bounds: CGRect) -> Annotation.Shape {
+        func movedRect(_ rect: CGRect) -> CGRect {
+            SelectionGeometry.moved(rect: rect,
+                                    to: CGPoint(x: rect.minX + delta.width, y: rect.minY + delta.height),
+                                    grabOffset: .zero, bounds: bounds)
+        }
+        switch shape {
+        case .rectangle(let rect):
+            return .rectangle(movedRect(rect))
+        case .text(let rect, let text, let family):
+            return .text(rect: movedRect(rect), text: text, fontFamily: family)
+        case .mosaic(let rect):
+            return .mosaic(rect: movedRect(rect))
+        case .arrow(let tail, let tip):
+            let moved = movedArrow(tail: tail, tip: tip, delta: delta, within: bounds)
+            return .arrow(from: moved.tail, to: moved.tip)
+        case .brush(let points):
+            return .brush(points: movedPoints(points, delta: delta, within: bounds))
+        case .highlighter(let points):
+            return .highlighter(points: movedPoints(points, delta: delta, within: bounds))
+        case .step(let center, let number):
+            let moved = CGPoint(x: min(max(center.x + delta.width, bounds.minX), bounds.maxX),
+                                y: min(max(center.y + delta.height, bounds.minY), bounds.maxY))
+            return .step(center: moved, number: number)
+        }
+    }
+
     /// 方向键键码 → 平移量（左右上下，单位点；Shift 倍率由调用方乘）。
     /// 左 123 / 右 124 / 下 125 / 上 126，其它键返回 nil。
     static func nudgeDelta(keyCode: UInt16) -> CGSize? {

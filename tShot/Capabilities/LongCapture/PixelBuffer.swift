@@ -73,37 +73,6 @@ extension PixelBuffer {
         self.init(width: w, height: h, pixels: data)
     }
 
-    /// 缩小版预览图（长截图左侧预览面板用）：最长边不超过 maxSide，最近邻抽样。
-    /// 预览面板很小 —— **别拿整幅长图 makeCGImage 当预览**：那是再拷一份整幅画布（+几百 MB）。
-    func makePreviewCGImage(maxSide: Int = 1024) -> CGImage? {
-        guard width > 0, height > 0, maxSide > 0 else { return nil }
-        let longest = max(width, height)
-        guard longest > maxSide else { return makeCGImage() }
-        let scale = Double(maxSide) / Double(longest)
-        let outW = max(1, Int((Double(width) * scale).rounded()))
-        let outH = max(1, Int((Double(height) * scale).rounded()))
-        var out = [UInt8](repeating: 0, count: outW * outH * 4)
-        pixels.withUnsafeBufferPointer { src in
-            out.withUnsafeMutableBufferPointer { dst in
-                for y in 0..<outH {
-                    let sy = min(height - 1, y * height / outH)
-                    let srcRow = sy * width * 4
-                    let dstRow = y * outW * 4
-                    for x in 0..<outW {
-                        let sx = min(width - 1, x * width / outW)
-                        let si = srcRow + sx * 4
-                        let di = dstRow + x * 4
-                        dst[di] = src[si]
-                        dst[di + 1] = src[si + 1]
-                        dst[di + 2] = src[si + 2]
-                        dst[di + 3] = src[si + 3]
-                    }
-                }
-            }
-        }
-        return PixelBuffer(width: outW, height: outH, pixels: out).makeCGImage()
-    }
-
     /// 像素缓冲 → CGImage（最终产出长图时用）。**不复制像素**：
     /// CGDataProvider 直接用我们数组的内存指针，并在 releaseData 回调里放掉数组
     ///（旧写法 `Data(pixels) as CFData` 会把整幅画布再拷一份——1920×20000 就是 +150MB 临时峰值）。

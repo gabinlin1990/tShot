@@ -75,40 +75,8 @@ extension SelectionView {
     func moveAnnotation(to point: CGPoint) {
         guard let index = selectedAnnotationIndex,
               let base = annotationDragBase else { return }
-        let dx = point.x - annotationDragStart.x
-        let dy = point.y - annotationDragStart.y
-
-        switch base.shape {
-        case .rectangle(let rect):
-            let grabOffset = CGPoint(x: annotationDragStart.x - rect.minX, y: annotationDragStart.y - rect.minY)
-            let moved = SelectionGeometry.moved(rect: rect, to: point, grabOffset: grabOffset, bounds: selection)
-            annotations[index].shape = .rectangle(moved)
-        case .text(let rect, let text, let family):
-            let grabOffset = CGPoint(x: annotationDragStart.x - rect.minX, y: annotationDragStart.y - rect.minY)
-            let moved = SelectionGeometry.moved(rect: rect, to: point, grabOffset: grabOffset, bounds: selection)
-            annotations[index].shape = .text(rect: moved, text: text, fontFamily: family)
-        case .mosaic(let rect):
-            let grabOffset = CGPoint(x: annotationDragStart.x - rect.minX, y: annotationDragStart.y - rect.minY)
-            let moved = SelectionGeometry.moved(rect: rect, to: point, grabOffset: grabOffset, bounds: selection)
-            annotations[index].shape = .mosaic(rect: moved)
-        case .arrow(let tail, let tip):
-            let moved = AnnotationGeometry.movedArrow(tail: tail, tip: tip,
-                                                       delta: CGSize(width: dx, height: dy),
-                                                       within: selection)
-            annotations[index].shape = .arrow(from: moved.tail, to: moved.tip)
-        case .brush(let points):
-            annotations[index].shape = .brush(points: AnnotationGeometry.movedPoints(
-                points, delta: CGSize(width: dx, height: dy), within: selection
-            ))
-        case .highlighter(let points):
-            annotations[index].shape = .highlighter(points: AnnotationGeometry.movedPoints(
-                points, delta: CGSize(width: dx, height: dy), within: selection
-            ))
-        case .step(let center, let number):
-            let moved = CGPoint(x: min(max(center.x + dx, selection.minX), selection.maxX),
-                                y: min(max(center.y + dy, selection.minY), selection.maxY))
-            annotations[index].shape = .step(center: moved, number: number)
-        }
+        let delta = CGSize(width: point.x - annotationDragStart.x, height: point.y - annotationDragStart.y)
+        annotations[index].shape = AnnotationGeometry.movedShape(base.shape, delta: delta, within: selection)
     }
 
     /// 拖标注手柄：方框改角（改大小/坐标）、箭头改两端（拖尖端 = 像钟针一样转指向，同时可改长度）
