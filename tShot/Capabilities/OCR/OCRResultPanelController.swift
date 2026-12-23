@@ -225,8 +225,9 @@ final class OCRResultPanelController: NSWindowController {
         copyButton.autoresizingMask = [.minXMargin, .maxYMargin]
         copyButton.target = self
         copyButton.action = #selector(copyAll(_:))
-        copyButton.keyEquivalent = "c"                // ⌘C = 复制
-        copyButton.keyEquivalentModifierMask = [.command]
+        copyButton.keyEquivalent = "\r"               // 回车 = 复制全部（默认蓝色按钮）
+        copyButton.keyEquivalentModifierMask = []
+        copyButton.toolTip = L10n.t("复制全部内容（回车）", "Copy all text (Return)")
         content.addSubview(copyButton)
 
         refineButton.bezelStyle = .rounded
