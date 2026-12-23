@@ -60,7 +60,7 @@ func runTemplateMatchTests() -> Int {
 
     let W = 96
     let H = 120
-    let content = tmContent(width: W, height: 400)
+    let content = tmContent(width: W, height: 500)
 
     // ============================================================
     // MARK: - 1) 模板匹配 TemplateMatcher（原生实现，输出 x/y + 分数）
@@ -180,6 +180,8 @@ func runTemplateMatchTests() -> Int {
     samplerTuning.sampleEveryFrames = 1
     var sampler = LongCaptureSampler(tuning: samplerTuning)
     tmExpectEqual(sampler.consume(frame: base), .baseline, "首帧 → 基准")
+    tmExpectEqual(sampler.sampleShifts.count, 1, "基准没有位移（占位 nil）")
+    tmExpect(sampler.sampleShifts[0] == nil, "首张样本位移为 nil")
 
     // 同样的画面 → unchanged（dHash 判静止，丢弃）
     tmExpectEqual(sampler.consume(frame: base), .unchanged, "静止帧 → unchanged（丢弃）")
@@ -189,15 +191,42 @@ func runTemplateMatchTests() -> Int {
     tmExpectEqual(sampler.consume(frame: shifted96), .promoted(shiftY: 96), "滚 96 行 → 晋升新基准")
     tmExpectEqual(sampler.samples.count, 2, "样本变成 2 张（旧基准保留）")
     tmExpectEqual(sampler.hashes.count, 2, "dHash 也留 2 个")
+    tmExpectEqual(sampler.sampleShifts.count, 2, "位移也留 2 个（跟样本对齐）")
+    tmExpectEqual(sampler.sampleShifts[1]?.shiftY, 96, "晋升时算出的位移缓存在 sampleShifts")
 
     // 新基准又被滚（再滚 96）→ 再晋升
     let shifted192 = tmCrop(content, x: 0, y: 192, width: W, height: H)
     tmExpectEqual(sampler.consume(frame: shifted192), .promoted(shiftY: 96), "再滚 96 → 再晋升")
     tmExpectEqual(sampler.samples.count, 3, "样本 3 张")
+    tmExpectEqual(sampler.sampleShifts.count, 3, "位移 3 个")
+    tmExpectEqual(sampler.sampleShifts[2]?.shiftY, 96, "第 3 张样本位移 96")
 
-    // 不相关 → rejected
+    // 不相关 → rejected：不晋升基准，但成为 pending 临时帧（进画布尾部，后续可被替换）
     tmExpectEqual(sampler.consume(frame: unrelated), .rejected, "不相关画面 → rejected（不晋升）")
-    tmExpectEqual(sampler.samples.count, 3, "rejected 不增加样本")
+    tmExpectEqual(sampler.samples.count, 3, "rejected 不增加样本（基准列表不变）")
+    tmExpect(sampler.pendingSample == unrelated, "rejected 的帧成为 pending 临时帧")
+    tmExpectEqual(sampler.pendingHash, DHash.hash(unrelated), "pending 带 dHash")
+    tmExpectEqual(sampler.lastShift?.shiftY, 96, "rejected 不改 lastShift")
+
+    // 同一张不相关画面再来一次 → dHash 跟「最近看过的帧」（pending）一致 → unchanged，不重复替换
+    tmExpectEqual(sampler.consume(frame: unrelated), .unchanged, "和 pending 同一张 → unchanged（不重复替换）")
+    tmExpect(sampler.pendingSample == unrelated, "pending 保持不变")
+
+    // 另一张不相关画面 → 顶掉旧 pending（替换，不累积）
+    let unrelated2 = tmContent(width: W, height: H, seed: 77)
+    tmExpectEqual(sampler.consume(frame: unrelated2), .rejected, "另一张不相关 → rejected")
+    tmExpect(sampler.pendingSample == unrelated2, "新 rejected 替换旧 pending")
+    tmExpectEqual(sampler.pendingHash, DHash.hash(unrelated2), "pendingHash 跟着替换")
+    tmExpectEqual(sampler.sampleShifts.count, 3, "rejected 不影响已缓存的晋升位移")
+
+    // 后面又正常滚了一屏 → 晋升新基准，pending 被新帧替换清空
+    let shifted288 = tmCrop(content, x: 0, y: 288, width: W, height: H)
+    tmExpectEqual(sampler.consume(frame: shifted288), .promoted(shiftY: 96), "pending 之后又能正常晋升")
+    tmExpectEqual(sampler.samples.count, 4, "基准列表 4 张")
+    tmExpectEqual(sampler.sampleShifts.count, 4, "新晋升位移也缓存了")
+    tmExpectEqual(sampler.sampleShifts[3]?.shiftY, 96, "第 4 张样本位移 96")
+    tmExpect(sampler.pendingSample == nil, "晋升帧替换掉 pending")
+    tmExpect(sampler.pendingHash == nil, "pendingHash 清空")
 
     // ============================================================
     // MARK: - 5) 定时拼接 LongCaptureAssembler（只拼新样本；缓存匹配坐标；没变化不重拼）
@@ -223,6 +252,55 @@ func runTemplateMatchTests() -> Int {
     tmExpectEqual(assembler.canvas?.height, H + 96 + 96, "画布高度 312")
     tmExpectEqual(assembler.matchedYBySample.count, 2, "缓存了两对匹配坐标")
 
+    // pending 临时帧：全区模板匹配算位移，把底部新增行临时接在画布尾部；新的 pending 替换它；晋升帧替换掉它
+    let pending1 = tmCrop(content, x: 0, y: 252, width: W, height: H)   // 相对 s2（y=192）滚 60：区域匹配不中
+    let pending2 = tmCrop(content, x: 0, y: 264, width: W, height: H)   // 相对 s2 滚 72
+    let pendingFail = tmContent(width: W, height: H, seed: 77)          // 全区也找不到
+    tmExpect(LongCaptureShiftFinder.shift(from: s2, to: pending1, tuning: tuning) == nil,
+             "pending1 区域模板匹配本来就不中")
+    tmExpectEqual(LongCaptureShiftFinder.shift(from: s2, to: pending1, tuning: tuning, fullRegion: true)?.shiftY,
+                  60, "pending1 走全区模板匹配能算出位移 60")
+    tmExpectEqual(assembler.tick(samples: [base, s1, s2], pending: pending1,
+                                 pendingHash: DHash.hash(pending1)), .replaced,
+                  "pending 走全区匹配进画布尾部 → replaced")
+    tmExpectEqual(assembler.canvas?.height, 312 + 60, "pending 只按位移补底部 60 行（不是整帧追加）")
+    tmExpect(assembler.canvas?.pixels == tmCrop(content, x: 0, y: 0, width: W, height: 312 + 60).pixels,
+             "画布 = 稳定画布 + pending 底部新增 60 行")
+    tmExpectEqual(assembler.tick(samples: [base, s1, s2], pending: pending1,
+                                 pendingHash: DHash.hash(pending1)), .unchanged,
+                  "同一个 pending 不重复改画布")
+    tmExpectEqual(assembler.tick(samples: [base, s1, s2], pending: pending2,
+                                 pendingHash: DHash.hash(pending2)), .replaced,
+                  "新 pending 沿上一张 pending 继续往后拼 → replaced")
+    tmExpectEqual(assembler.canvas?.height, 312 + 60 + 12, "pending2 相对 pending1 再补 12 行（60+12=72）")
+    tmExpect(assembler.canvas?.pixels == tmCrop(content, x: 0, y: 0, width: W, height: 312 + 72).pixels,
+             "画布内容连续到 0..384 行")
+    tmExpectEqual(assembler.tick(samples: [base, s1, s2], pending: pendingFail,
+                                 pendingHash: DHash.hash(pendingFail)), .unchanged,
+                  "全区也匹配不上的 pending → 不动画布")
+    tmExpect(assembler.canvas?.pixels == tmCrop(content, x: 0, y: 0, width: W, height: 312 + 72).pixels,
+             "匹配不上的 pending 不污染已拼好的画布")
+    let s3 = tmCrop(content, x: 0, y: 288, width: W, height: H)
+    tmExpectEqual(assembler.tick(samples: [base, s1, s2, s3], pending: nil), .appended(96),
+                  "晋升帧到来 → 正常拼 96 行并替换掉 pending")
+    tmExpectEqual(assembler.canvas?.height, 312 + 96, "pending 尾帧被晋升帧替换（画布不叠加 pending）")
+    tmExpect(assembler.canvas?.pixels == tmCrop(content, x: 0, y: 0, width: W, height: 312 + 96).pixels,
+             "临时 pending 被清掉，画布 == 稳定内容 0..408 行")
+
+    // 采样阶段算好的位移直接复用：即使现算会匹配不上，也按缓存位移拼接（证明没有重复算）
+    var cachedAssembler = LongCaptureAssembler(tuning: tuning)
+    _ = cachedAssembler.tick(samples: [base])
+    let cachedShift = LongCaptureShift(shiftY: 60, probeScore: 1, confirmScore: 1, matchedY: 20)
+    let unrelatedFrame = tmContent(width: W, height: H, seed: 123)
+    tmExpectEqual(cachedAssembler.tick(samples: [base, unrelatedFrame],
+                                       shifts: [nil, cachedShift]),
+                  .appended(60), "复用 sampler 缓存的位移 → 直接拼 60 行")
+    tmExpectEqual(cachedAssembler.canvas?.height, H + 60, "复用缓存位移后画布高 180")
+    tmExpectEqual(cachedAssembler.matchedYBySample[1], 20, "缓存的 matchedY 也一并复用")
+    tmExpectEqual(cachedAssembler.tick(samples: [base, unrelatedFrame],
+                                       shifts: [nil, cachedShift]), .unchanged,
+                  "同一样本再 tick → 不重复拼")
+
     // 长度上限
     var limitTuning = LongCaptureTuning()
     limitTuning.maxLength = 250
@@ -230,6 +308,54 @@ func runTemplateMatchTests() -> Int {
     _ = limited.tick(samples: [base])
     tmExpectEqual(limited.tick(samples: [base, s1]), .appended(96), "120+96=216 ≤ 250 → 还能拼")
     tmExpectEqual(limited.tick(samples: [base, s1, s2]), .limitReached, "216+96=312 > 250 → limitReached")
+
+    // ============================================================
+    // MARK: - 6) 端到端模拟：最简单长文本连续滚动，拼出来的长图应像素级一致
+    // ============================================================
+
+    // 边界：位移大到确认带出画（区间上界 < 0）不能崩
+    let shifted112 = tmCrop(content, x: 0, y: 112, width: W, height: H)
+    tmExpect(LongCaptureShiftFinder.shift(from: base, to: shifted112, tuning: tuning) == nil,
+             "位移 112（局部确认带出画）→ nil 且不崩")
+    tmExpect(LongCaptureShiftFinder.shift(from: base, to: shifted112, tuning: tuning,
+                                          fullRegion: true) == nil,
+             "位移 112（全区确认带出画）→ nil 且不崩")
+
+    // 模拟连续滚动：每采样帧滚 scrollPerSample 行，逐帧 sampler + assembler，最后画布 == 原内容 0..480
+    let simTotalScroll = 360
+    for scrollPerSample in [8, 30, 60] {
+        var simSampler = LongCaptureSampler(tuning: samplerTuning)
+        var simAssembler = LongCaptureAssembler(tuning: tuning)
+        var scrollY = 0
+        var sawPromoted = false
+        var sawRejected = false
+        while true {
+            let frame = tmCrop(content, x: 0, y: scrollY, width: W, height: H)
+            switch simSampler.analyze(frame) {
+            case .promoted:
+                sawPromoted = true
+            case .rejected:
+                sawRejected = true
+            default:
+                break
+            }
+            _ = simAssembler.tick(samples: simSampler.samples,
+                                  shifts: simSampler.sampleShifts,
+                                  pending: simSampler.pendingSample,
+                                  pendingHash: simSampler.pendingHash)
+            if scrollY >= simTotalScroll { break }
+            scrollY = min(simTotalScroll, scrollY + scrollPerSample)
+        }
+        let expectedH = H + simTotalScroll
+        tmExpectEqual(simAssembler.canvas?.height, expectedH,
+                      "长文本滚动 \(scrollPerSample)行/帧：拼出完整高度 \(expectedH)")
+        tmExpect(simAssembler.canvas?.pixels == tmCrop(content, x: 0, y: 0, width: W, height: expectedH).pixels,
+                 "长文本滚动 \(scrollPerSample)行/帧：画布像素与原长文本完全一致")
+        tmExpect(sawRejected, "长文本滚动 \(scrollPerSample)行/帧：走过 pending 全区匹配路径")
+        if scrollPerSample == 8 {
+            tmExpect(sawPromoted, "长文本滚动 \(scrollPerSample)行/帧：也走过局部匹配晋升路径")
+        }
+    }
 
     if tmFailures == 0 {
         print("✅ 长截图模板匹配/dHash/采样/拼接 \(tmChecks) 项断言全部通过")

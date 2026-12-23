@@ -8,10 +8,10 @@
 - 新增 `TemplateMatcher`（`Capabilities/LongCapture/TemplateMatch.swift`，纯逻辑原生实现）：亮度化 + 抽样粗搜 + 局部细搜，输出 `(x, y, score)`；`LongCaptureCrop.crop` 小工具
 - 新增 `DHash`（`DHash.swift`）：9×8 块均值差分哈希（64 位）+ 汉明距离 → 判「采样图是否静止没变」
 - 新增 `LongCaptureTuning` / `LongCaptureShiftFinder` / `LongCaptureSampler` / `LongCaptureAssembler`（`LongCaptureSampler.swift`）：
-  - 采样：第一帧基准；之后每 `sampleEveryFrames`（默认 2）帧取 1 帧先 dHash 对比（没变 → 丢弃）→ 变了用基准底部 `probeCount`（3）个小选区到当前图上面 `searchBandFraction`（15%，可配）模板匹配 → 最高分再用基准底部整块（`confirmBandFraction` 15%）确认 → 通过则当前帧晋升新基准（旧基准保留）
-  - 定时拼接：每 `stitchInterval`（0.8s，可配）读保留的采样图，只拼新样本；模板匹配坐标缓存在 `matchedYBySample`；采样图没变不重拼；`maxLength` 封顶
+  - 采样：第一帧基准；之后每 `sampleEveryFrames`（默认 2）帧取 1 帧先 dHash 对比（没变 → 丢弃）→ 变了用基准底部 `probeCount`（3）个小选区到当前图上面 `searchBandFraction`（15%，可配）模板匹配 → 最高分再用基准底部整块（`confirmBandFraction` 15%）确认 → 通过则当前帧晋升新基准（旧基准保留）；变了但模板没中 → 保留为 pending 临时帧（不晋升基准，后续新 rejected 或晋升帧会替换它）
+  - 定时拼接：每 `stitchInterval`（0.8s，可配）读保留的采样图与 pending 临时帧，只拼新样本；晋升样本直接复用采样阶段缓存的位移（`sampleShifts`，不重复做局部模板匹配）；pending 走全区模板匹配，相对画布最底部的帧（可能是上一张 pending）算位移并把底部新增行接进画布，新 pending 继续往后拼，晋升帧到来时按稳定画布对齐并清掉 pending；模板匹配坐标缓存在 `matchedYBySample`；采样图没变不重拼；`maxLength` 封顶
 - `LongCaptureController` 改用 SCStream 录屏流采样（`ScreenCaptureKitStream`）+ 定时拼接，替换原来的 SCScreenshotManager 轮询抓帧（`CapturePacer`/`FrameChangeProbe`/`LongCaptureSession` 不再被长截图使用）
-- 新增 `TemplateMatchTests` 51 项
+- 新增 `TemplateMatchTests` 102 项
 
 ## [1.0.11] - 2026-12-23
 

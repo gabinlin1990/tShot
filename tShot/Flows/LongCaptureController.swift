@@ -7,7 +7,8 @@ private let longCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?
 
 /// 长截图模式的 AppKit 侧编排：
 /// 遮罩退场、把屏幕还给原 App → 用「录屏流」(SCStream) 持续采选区画面 →
-/// 采样判定（dHash 抖掉静止帧 + 模板匹配晋升基准）→ 定时 0.8s 把保留的采样图拼进画布 →
+/// 采样判定（dHash 抖掉静止帧 + 模板匹配晋升基准；没中的 pending 临时帧接画布尾部可被替换）→
+/// 定时 0.8s 把保留的采样图拼进画布 →
 /// 选区边框 + 左侧悬浮面板实时预览 → 完成（剪贴板）/ 贴图 / 保存（NSSavePanel）/ 取消。
 /// 所有退出路径都走 `finish()`：停掉采样流、关掉悬浮窗、回调 `onFinish`。
 ///
@@ -205,8 +206,9 @@ final class LongCaptureController: @unchecked Sendable {
         }
     }
 
-    /// 定时拼接：每 `stitchInterval` 秒（默认 0.8s）读一次「被保留下来的采样图」，
-    /// 只把新晋升的样本接进画布（模板匹配坐标有缓存，同一样本对不重复匹配；没变化就不动）
+    /// 定时拼接：每 `stitchInterval` 秒（默认 0.8s）读一次「被保留下来的采样图」和 pending 临时帧，
+    /// 只把新晋升的样本接进画布（模板匹配坐标有缓存，同一样本对不重复匹配；没变化就不动；
+    /// pending 临时帧会替换旧 pending / 被晋升帧替换）
     private func scheduleStitchTick() {
         workQueue.asyncAfter(deadline: .now() + max(0.05, tuning.stitchInterval)) { [weak self] in
             guard let self, !self.isFinished else { return }
@@ -217,10 +219,16 @@ final class LongCaptureController: @unchecked Sendable {
 
     private func stitchTick() {
         guard !isPaused, !isFinished else { return }
-        switch assembler.tick(samples: sampler.samples) {
+        switch assembler.tick(samples: sampler.samples,
+                              shifts: sampler.sampleShifts,
+                              pending: sampler.pendingSample,
+                              pendingHash: sampler.pendingHash) {
         case .unchanged:
             break
         case .started:
+            publishSnapshot()
+        case .replaced:
+            longCaptureLogger.info("长图拼接：pending 临时帧更新，画布高 \(self.assembler.canvas?.height ?? 0)")
             publishSnapshot()
         case .appended(let lines):
             longCaptureLogger.info("长图拼接：+\(lines) 行，画布高 \(self.assembler.canvas?.height ?? 0)")

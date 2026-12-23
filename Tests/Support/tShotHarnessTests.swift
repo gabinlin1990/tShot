@@ -7,6 +7,10 @@ import XCTest
 /// 断言逻辑与 `scripts/test.sh`（swiftc 命令行）完全共用同一份 `Tests/` 代码，不重复实现。
 /// 说明：`Tests/main.swift`（命令行入口，有顶层代码）不参与本 target。
 final class tShotHarnessTests: XCTestCase {
+    func testTemplateMatch() {
+        XCTAssertEqual(runTemplateMatchTests(), 0, "长截图模板匹配/dHash/采样/拼接断言有失败")
+    }
+
     func testStatusBarIcon() {
         XCTAssertEqual(runStatusBarIconTests(), 0, "状态栏图标断言有失败")
     }
