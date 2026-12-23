@@ -34,6 +34,7 @@ final class CaptureCountdownHUD {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.contentView = contentView
+        contentView.onCancel = { [weak self] in self?.onCancel?() }
         panel.orderFrontRegardless()
     }
 
