@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.25] - 2026-12-23
 
 ### 优化：长截图配准再提速（连续滚动 150 帧实测每帧 ~10.9ms → ~8.2ms）
 - `baseField`（画布尾部降采样）跨帧增量维护：上一帧成功追加 n 行 → 新 baseField = 旧 baseField 上移 n 行 + 上一帧 frameField 末尾 n 行（滚动方向 1:1 不降采样，逐位精确）——每帧省掉一次整幅画布降采样；没动 / 失败的帧直接复用缓存
