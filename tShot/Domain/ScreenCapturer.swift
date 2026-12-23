@@ -181,17 +181,23 @@ final class ScreenRegionCapturer {
         self.excludingOwnWindowNumbers = excludingOwnWindowNumbers
     }
 
+    /// 首帧边框自检是否已做过（每会话一次）
+    private var didCheckFirstFrame = false
+
     /// 抓一帧选区画面（像素尺寸 = 选区点数 × backingScaleFactor）
     func capture() async throws -> CGImage {
-        let ready = try await preparation()
         do {
-            let image = try await SCScreenshotManager.captureImage(contentFilter: ready.filter,
-                                                                  configuration: ready.configuration)
-            if CGFloat(image.width) == ready.pixelSize.width, CGFloat(image.height) == ready.pixelSize.height {
-                return image
+            let first = try await grab(try await preparation())
+            if !didCheckFirstFrame {
+                didCheckFirstFrame = true
+                // 首帧边缘若带自家选区边框蓝线（排除窗口没生效：SCK 窗口清单滞后 / 遮罩被采到）→
+                // 丢掉这帧、重建 filter（这时 SCK 已能看到浮窗）再抓一次；仍命中也只能认了
+                if ScreenRegionCapturer.hasOwnBorderEdge(first) {
+                    prepared = nil
+                    return try await grab(try await preparation())
+                }
             }
-            // sourceRect 没生效（拿回来的是整屏）：按选区裁一次兜底
-            return try ScreenCapturer.crop(image, screen: screen, globalRect: selection)
+            return first
         } catch {
             // 屏幕配置变了 / 流被系统收回：丢掉缓存下次重建，并把错误交给上层显示
             prepared = nil
@@ -199,15 +205,67 @@ final class ScreenRegionCapturer {
         }
     }
 
+    /// 按已备好的 filter/配置抓一帧；sourceRect 没生效（拿回来的是整屏）就按选区裁
+    private func grab(_ ready: Prepared) async throws -> CGImage {
+        let image = try await SCScreenshotManager.captureImage(contentFilter: ready.filter,
+                                                              configuration: ready.configuration)
+        if CGFloat(image.width) == ready.pixelSize.width, CGFloat(image.height) == ready.pixelSize.height {
+            return image
+        }
+        return try ScreenCapturer.crop(image, screen: screen, globalRect: selection)
+    }
+
+    /// 选区画面四边是否带「自家选区边框蓝」：边框色 sRGB (0.25, 0.62, 1.0) ≈ (64,158,255)，
+    /// 沿四边各均匀抽 24 点看最外 2 像素，某条边 ≥60% 命中即认为边框被采进了选区。
+    /// （正常情况边框画在选区外 1pt，不该命中；真内容刚好整条蓝线时最多多抓一次，无副作用）
+    static func hasOwnBorderEdge(_ image: CGImage) -> Bool {
+        guard image.width >= 8, image.height >= 8,
+              let buffer = PixelBuffer(cgImage: image) else { return false }
+        let w = buffer.width, h = buffer.height
+        let pixels = buffer.pixels
+        func isBorderBlue(at offset: Int) -> Bool {
+            guard offset + 2 < pixels.count else { return false }
+            let r = Int(pixels[offset]), g = Int(pixels[offset + 1]), b = Int(pixels[offset + 2])
+            return abs(r - 64) <= 40 && abs(g - 158) <= 40 && abs(b - 255) <= 36
+        }
+        let samples = 24
+        func edgeRatio(_ indexAt: (Int) -> Int) -> Double {
+            var hit = 0
+            for s in 0..<samples where isBorderBlue(at: indexAt(s) * 4) { hit += 1 }
+            return Double(hit) / Double(samples)
+        }
+        for k in 0..<2 {
+            let top = edgeRatio { s in k * w + s * (w - 1) / (samples - 1) }
+            let bottom = edgeRatio { s in (h - 1 - k) * w + s * (w - 1) / (samples - 1) }
+            let left = edgeRatio { s in s * (h - 1) / (samples - 1) * w + k }
+            let right = edgeRatio { s in s * (h - 1) / (samples - 1) * w + (w - 1 - k) }
+            if max(top, bottom, left, right) >= 0.6 { return true }
+        }
+        return false
+    }
+
+    /// 拉 SCShareableContent，等「显式要排除的自家窗口」都被 SCK 列到（上限 0.3s）：
+    /// CGWindowList 已上屏 ≠ SCK 窗口清单已同步，列表没列到就建 filter 会漏排除，整轮长截图缓存沿用带边框画面。
+    private func shareableContentWaitingForOwnWindows(timeout: TimeInterval = 0.3) async throws -> SCShareableContent {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let content: SCShareableContent
+            do {
+                content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            } catch {
+                throw CaptureError.captureFailed(error.localizedDescription)
+            }
+            if excludingOwnWindowNumbers.isEmpty { return content }
+            let listed = Set(content.windows.map(\.windowID))
+            if excludingOwnWindowNumbers.isSubset(of: listed) || Date() >= deadline { return content }
+            try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+    }
+
     private func preparation() async throws -> Prepared {
         if let prepared { return prepared }
         guard let displayID = screen.displayID else { throw CaptureError.displayNotFound }
-        let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        } catch {
-            throw CaptureError.captureFailed(error.localizedDescription)
-        }
+        let content = try await shareableContentWaitingForOwnWindows()
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw CaptureError.displayNotFound
         }

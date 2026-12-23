@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // 长截图抓帧侧单测（纯逻辑）：
@@ -448,6 +449,29 @@ func runLongCaptureCaptureTests() -> Int {
         capExpect(false, "暗色页跳屏应该判失败，实际 \(jumpResult)")
     }
     capExpectBufferEqual(darkJump.canvas, darkFrame(y: 0), "暗色页跳屏失败 → 画布保持基准，不重复拼接")
+
+    // ============================================================
+    // MARK: - 首帧边框自检（ScreenRegionCapturer.hasOwnBorderEdge）
+    // ============================================================
+
+    func capBorderImage(paintBlueEdge: Bool) -> CGImage {
+        var buf = PixelBuffer(width: 40, height: 30, rgba: (26, 26, 30, 255))
+        if paintBlueEdge {
+            for x in 0..<40 {
+                for k in 0..<2 {
+                    let i = (k * 40 + x) * 4
+                    buf.pixels[i] = 64
+                    buf.pixels[i + 1] = 158
+                    buf.pixels[i + 2] = 255
+                }
+            }
+        }
+        return buf.makeCGImage()!
+    }
+    capExpect(!ScreenRegionCapturer.hasOwnBorderEdge(capBorderImage(paintBlueEdge: false)),
+              "纯深色画面不误判边框")
+    capExpect(ScreenRegionCapturer.hasOwnBorderEdge(capBorderImage(paintBlueEdge: true)),
+              "顶边出现自家边框蓝线 → 判命中（触发重抓）")
 
     if capFailures == 0 {
         print("✅ 长截图抓帧 \(capChecks) 项断言全部通过")
