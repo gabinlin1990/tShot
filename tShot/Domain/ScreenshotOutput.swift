@@ -92,17 +92,43 @@ enum ScreenshotOutput {
         return url
     }
 
-    /// 编码并按指定图片格式原子写入；编码/写入失败抛 OutputError
+    /// 编码并按指定图片格式原子写入；编码/写入失败抛 OutputError。
+    /// 直接用 ImageIO 写到同目录临时文件再原子替换，不再先把整张编码进内存 `Data`
+    /// （长截图 PNG 可能几十 MB，省一份整幅堆缓冲）。
     static func write(_ image: CGImage,
                       to url: URL,
                       format: ImageFormat,
                       quality: ImageQuality = .high) throws {
-        guard let data = encode(image, format: format, quality: quality) else {
+        let fm = FileManager.default
+        let directory = url.deletingLastPathComponent()
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw OutputError.writeFailed("目标目录不存在：\(directory.path)")
+        }
+        let tempURL = directory
+            .appendingPathComponent(".tshot-write-\(UUID().uuidString).tmp")
+        guard let destination = CGImageDestinationCreateWithURL(
+            tempURL as CFURL, format.contentType.identifier as CFString, 1, nil
+        ) else {
+            throw OutputError.encodeFailed
+        }
+        var properties: [CFString: Any] = [:]
+        if format.supportsQuality {
+            properties[kCGImageDestinationLossyCompressionQuality] = quality.compressionQuality
+        }
+        CGImageDestinationAddImage(destination, image, properties.isEmpty ? nil : properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            try? fm.removeItem(at: tempURL)
             throw OutputError.encodeFailed
         }
         do {
-            try data.write(to: url, options: .atomic)
+            if fm.fileExists(atPath: url.path) {
+                _ = try fm.replaceItemAt(url, withItemAt: tempURL)
+            } else {
+                try fm.moveItem(at: tempURL, to: url)
+            }
         } catch {
+            try? fm.removeItem(at: tempURL)
             throw OutputError.writeFailed(error.localizedDescription)
         }
     }

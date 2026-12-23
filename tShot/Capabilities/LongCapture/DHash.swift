@@ -10,25 +10,32 @@ enum DHash {
 
     /// 计算 64 位 dHash：把画面压成 9 列 × 8 行灰度，每行比较相邻两列的明暗。
     static func hash(_ buffer: PixelBuffer) -> UInt64 {
-        guard buffer.width > 0, buffer.height > 0 else { return 0 }
+        buffer.pixels.withUnsafeBufferPointer { p in
+            hash(CanvasView(base: p.baseAddress ?? CanvasView.emptyPointer,
+                            width: buffer.width, height: buffer.height))
+        }
+    }
+
+    /// 帧视图版（长截图抓帧用 mmap 帧缓冲时走这里）
+    static func hash(_ view: CanvasView) -> UInt64 {
+        let width = view.width
+        let height = view.height
+        guard width > 0, height > 0 else { return 0 }
         let cols = 9
         let rows = 8
         var cells = [Double](repeating: 0, count: rows * cols)
         var counts = [Int](repeating: 0, count: rows * cols)
-        let width = buffer.width
-        let height = buffer.height
-        buffer.pixels.withUnsafeBufferPointer { p in
-            for y in 0..<height {
-                let row = min(rows - 1, y * rows / height)
-                for x in 0..<width {
-                    let col = min(cols - 1, x * cols / width)
-                    let index = (y * width + x) * 4
-                    let luma = Double(Int(p[index]) * 299 + Int(p[index + 1]) * 587
-                        + Int(p[index + 2]) * 114) / 1000.0
-                    let cell = row * cols + col
-                    cells[cell] += luma
-                    counts[cell] += 1
-                }
+        let p = view.base
+        for y in 0..<height {
+            let row = min(rows - 1, y * rows / height)
+            for x in 0..<width {
+                let col = min(cols - 1, x * cols / width)
+                let index = (y * width + x) * 4
+                let luma = Double(Int(p[index]) * 299 + Int(p[index + 1]) * 587
+                    + Int(p[index + 2]) * 114) / 1000.0
+                let cell = row * cols + col
+                cells[cell] += luma
+                counts[cell] += 1
             }
         }
         for i in cells.indices where counts[i] > 0 {

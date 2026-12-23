@@ -3,6 +3,13 @@
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
 ## [Unreleased]
+### 优化：长截图帧缓冲改 mmap 复用 + 只支持向下滚动；ScreenSnapshot / 保存编码也省堆缓冲
+- 长截图抓帧不再每帧 `PixelBuffer(cgImage:)` 分配 10MB Swift 数组：改用两块轮换复用的 mmap 帧缓冲（`CanvasBuffer.replace(with:)`），配准/块级预检/dHash/位移估计/固定条带指纹都改吃 `CanvasView` 只读视图（零拷贝）；`Malloc Large (empty)` 的高水位和每帧分配掉下来
+- 长截图**只支持向下滚动**：`LongCaptureSession` 只尝试 `.down`、删除向上/向左/向右的整幅重建分支，界面提示与文档同步说明；底层 `ScrollStitch`/`LongImageStitcher` 算法保留四向能力供单测（App 不再暴露）
+- `ScreenSnapshot` 改 mmap 存储：预览图像素直接画进已 unlink 的临时映射（CGImage 零拷贝指过去），分块 PNG 写临时文件后只读映射、按需从映射切片解码；遮罩期间不再在堆上常驻预览图 + 压缩分块，关遮罩即释放映射
+- 保存 / 暂存编码改 ImageIO 直写文件：`ScreenshotOutput.write` 与 `ShelfStore.add(image:)` 用 `CGImageDestinationCreateWithURL` 写临时文件再原子替换，不再把整张 PNG 先编码进内存 `Data`（写入失败仍区分 encodeFailed / writeFailed）
+- `CanvasBufferTests` 补 `replace(with: CGImage)` / 视图版 `append` / `appendDown` 断言
+
 
 ### 改进：更新说明支持跨版本 + 原生滚动面板
 - appcast.json 新增 `history`（`make-release.sh` 从 CHANGELOG.md 摘出全部已发布版本说明）；客户端 `UpdateFeed.notesSince(currentVersion:)` 把「当前版本之后到目标版本」之间所有版本的说明按新→旧列出（老 appcast 无 history 时退回只显示最新 `notes`）

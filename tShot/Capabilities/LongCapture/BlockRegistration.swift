@@ -97,7 +97,6 @@ enum BlockRegistration {
     }
 
     struct Context {
-        let frame: PixelBuffer
         let direction: ScrollDirection
         let config: StitchConfig
         let horizontal: Bool
@@ -125,41 +124,33 @@ enum BlockRegistration {
             let variance: Double
         }
 
-        private enum CanvasSource {
-            case buffer(PixelBuffer)
-            case view(CanvasView)
-        }
-
-        /// 内存 `PixelBuffer` 画布入口（单测 / 旧路径）
+        /// 内存 `PixelBuffer` 帧 + 画布入口（单测 / 旧路径）
         init?(frame: PixelBuffer, canvas: PixelBuffer, direction: ScrollDirection, config: StitchConfig) {
-            self.init(frame: frame, source: .buffer(canvas), direction: direction, config: config)
+            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config)
         }
 
-        /// 画布只读视图入口（长截图：`CanvasBuffer.view`，不复制整幅画布）
+        /// 帧 `PixelBuffer` + 画布只读视图入口（单测）
         init?(frame: PixelBuffer, canvas: CanvasView, direction: ScrollDirection, config: StitchConfig) {
-            self.init(frame: frame, source: .view(canvas), direction: direction, config: config)
+            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config)
         }
 
-        private init?(frame: PixelBuffer, source: CanvasSource,
-                      direction: ScrollDirection, config: StitchConfig) {
+        /// 帧 / 画布都是只读视图入口（长截图：mmap 帧缓冲 + `CanvasBuffer.view`，都不复制）
+        init?(frame: CanvasView, canvas: CanvasView, direction: ScrollDirection, config: StitchConfig) {
+            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config)
+        }
+
+        private init?<F: PixelSource, C: PixelSource>(frameSource frame: F, canvasSource canvas: C,
+                                                      direction: ScrollDirection, config: StitchConfig) {
             let horizontal = direction.isHorizontal
-            let frameLines = horizontal ? frame.width : frame.height
-            let canvasWidth: Int
-            let canvasHeight: Int
-            switch source {
-            case .buffer(let buffer):
-                canvasWidth = buffer.width
-                canvasHeight = buffer.height
-            case .view(let view):
-                canvasWidth = view.width
-                canvasHeight = view.height
-            }
+            let frameLines = horizontal ? frame.pixelWidth : frame.pixelHeight
+            let canvasWidth = canvas.pixelWidth
+            let canvasHeight = canvas.pixelHeight
             let canvasLines = horizontal ? canvasWidth : canvasHeight
-            let frameLineLength = horizontal ? frame.height : frame.width
+            let frameLineLength = horizontal ? frame.pixelHeight : frame.pixelWidth
             let canvasLineLength = horizontal ? canvasHeight : canvasWidth
             guard frameLines > 0, canvasLines > 0, frameLineLength > 0,
                   frameLineLength == canvasLineLength, frameLines <= canvasLines else { return nil }
-            self.frame = frame
+
             self.direction = direction
             self.config = config
             self.horizontal = horizontal
@@ -177,36 +168,19 @@ enum BlockRegistration {
             self.gridLines = gridLines
             self.gridCols = gridCols
 
-            // 像素指针只在 withUnsafeBufferPointer 闭包内使用（不逃逸，避免借用悬空）
-            let baseField: [Float]
-            switch source {
-            case .buffer(let buffer):
-                baseField = buffer.pixels.withUnsafeBufferPointer { p in
-                    Self.downsampleGray(width: canvasWidth,
-                                        pixels: p.baseAddress ?? CanvasView.emptyPointer,
-                                        lineStart: baseBandStart, lines: frameLines,
-                                        lineLength: frameLineLength, ds: ds,
-                                        gridLines: gridLines, gridCols: gridCols,
-                                        horizontal: horizontal)
-                }
-            case .view(let view):
-                baseField = Self.downsampleGray(width: canvasWidth, pixels: view.base,
-                                                lineStart: baseBandStart, lines: frameLines,
-                                                lineLength: frameLineLength, ds: ds,
-                                                gridLines: gridLines, gridCols: gridCols,
-                                                horizontal: horizontal)
+            let baseField = canvas.withPixelBase { p in
+                Self.downsampleGray(width: canvasWidth, pixels: p,
+                                    lineStart: baseBandStart, lines: frameLines,
+                                    lineLength: frameLineLength, ds: ds,
+                                    gridLines: gridLines, gridCols: gridCols,
+                                    horizontal: horizontal)
             }
-            let frameField = frame.pixels.withUnsafeBufferPointer { p in
-                Self.downsampleGray(
-                    width: frame.width, pixels: p.baseAddress ?? CanvasView.emptyPointer,
-                    lineStart: 0,
-                    lines: frameLines,
-                    lineLength: frameLineLength,
-                    ds: ds,
-                    gridLines: gridLines,
-                    gridCols: gridCols,
-                    horizontal: horizontal
-                )
+            let frameField = frame.withPixelBase { p in
+                Self.downsampleGray(width: frame.pixelWidth, pixels: p,
+                                    lineStart: 0, lines: frameLines,
+                                    lineLength: frameLineLength, ds: ds,
+                                    gridLines: gridLines, gridCols: gridCols,
+                                    horizontal: horizontal)
             }
             self.baseField = baseField
             self.frameField = frameField
@@ -564,5 +538,32 @@ enum BlockRegistration {
             }
             return out
         }
+    }
+}
+
+
+/// 像素源抽象：`PixelBuffer`（堆数组）与 `CanvasView`（mmap 帧缓冲只读视图）都能提供像素基址，
+/// 且只在闭包作用域内借用，避免把 `withUnsafeBufferPointer` 的指针逃逸出去。
+private protocol PixelSource {
+    var pixelWidth: Int { get }
+    var pixelHeight: Int { get }
+    func withPixelBase<R>(_ body: (UnsafePointer<UInt8>) -> R) -> R
+}
+
+extension PixelBuffer: PixelSource {
+    var pixelWidth: Int { width }
+    var pixelHeight: Int { height }
+    func withPixelBase<R>(_ body: (UnsafePointer<UInt8>) -> R) -> R {
+        pixels.withUnsafeBufferPointer { buf in
+            body(buf.baseAddress ?? CanvasView.emptyPointer)
+        }
+    }
+}
+
+extension CanvasView: PixelSource {
+    var pixelWidth: Int { width }
+    var pixelHeight: Int { height }
+    func withPixelBase<R>(_ body: (UnsafePointer<UInt8>) -> R) -> R {
+        body(base)
     }
 }

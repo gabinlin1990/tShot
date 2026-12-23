@@ -82,6 +82,21 @@ func runCanvasBufferTests() -> Int {
     cbExpect(!buffer.appendDown(frame: huge, newLines: 40, crossShift: 0), "超过 maxRows 的行应被拒绝")
     cbExpect(buffer.height == beforeHeight, "拒绝后高度不变")
 
+    // MARK: - mmap 帧缓冲：replace(with: CGImage) / 视图版 append / appendDown
+
+    let frameCanvas = CanvasBuffer(width: W, maxRows: H)
+    if let cgFrame = frame.makeCGImage() {
+        cbExpect(frameCanvas.replace(with: cgFrame), "replace(with: CGImage) 成功")
+        cbExpect(frameCanvas.equals(frame), "replace 后像素与原帧一致")
+    } else {
+        cbExpect(false, "makeCGImage 失败")
+    }
+    let viewCanvas = CanvasBuffer(width: W, maxRows: 20)
+    cbExpect(viewCanvas.append(frame.view), "append(CanvasView) 成功")
+    cbExpect(viewCanvas.equals(frame), "append(CanvasView) 与首帧逐像素一致")
+    cbExpect(viewCanvas.appendDown(frame: nextRows.view, newLines: 3, crossShift: 0), "appendDown(CanvasView) 成功")
+    cbExpect(viewCanvas.height == H + 3, "appendDown(CanvasView) 高度 +3")
+
     // MARK: - 缩略预览 / CGImage
 
     if let cg = buffer.makeCGImage() {

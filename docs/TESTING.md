@@ -18,7 +18,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 42 个测试组、3358 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 42 个测试组、3384 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **无障碍元素清单**（`AccessibilityItemsTests`，216 项）：选区帮助文案动态取自快捷键事实源、工具栏元素标签 / 工具说明 / 确认动作跟随确认按钮标签、元素可用状态与 frame 换算、色盘通道步进、操作反馈播报文案（切工具 / 取色 / OCR / 速查 / 不可用原因）中英与无中文残留。
 - **`HotKeyConfig`**（`Tests/Domain/HotKeyConfigTests.swift`，44 项）：截图默认 ⌥⌘A、录屏默认 ⌥⌘R、贴图默认 ⌥⌘P、历史截图默认 ⌥⌘H、文字识别默认 ⌥⌘O（5 个槽位独立及默认值）、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
@@ -47,7 +47,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - **OCR 选区裁剪**（`Tests/Capabilities/OCR/OCRCropTests.swift`，28 项）：1x / 2x / 非零原点选区 → 图像像素矩形、Y 翻转（视图底边 = 图像最下面几行）、越界夹取、完全在图外 / 宽高不足 1 像素 / 零尺寸 / 空选区 / 视图或图像尺寸为 0 → nil、小数像素取整（1.5x）、`crop` 尺寸与位置（右下角涂绿验证没把 Y 搞反）。
 - **长图拼接**（`Tests/Capabilities/LongCapture/StitchTests.swift`，51 项）：合成内容 + 确定性噪声 → 帧间配准算真实位移（发给滚动多少无关）、向下单步/多步累加、向上从顶部拼、水平向右/向左拼、画面没动（unchanged）、滚过头 lowConfidence、帧太小 insufficientOverlap、不相关画面 lowConfidence、尺寸不一致 sizeMismatch、噪声容忍、最大长度上限 limitReached、`PixelBuffer` ⇄ `CGImage` 往返与顶行方向。1856×1916 选区每帧配准 ≈ 40–50ms。
 - **块级 ZNCC 配准**（`Tests/Capabilities/LongCapture/BlockRegistrationTests.swift`，57 项）：`seamY`/`deltaBottom` 公式与几何校验（跨底边/越界舍弃）、梯度纹理筛选（纯色块剔除）、ZNCC 对整体亮度/对比度不变与反相/无纹理拒绝、dHash 汉明距离与近似静止；降采样粗定位 + 全分辨率精修（ds=2 精确对齐 47）、暗色稀疏文字页连续滚动逐像素一致、顶部窄带失手后整帧兜底精确对齐 100、dx 偏移超标拒绝/放宽后对齐、吸顶栏固定条带不重影、周期重复内容判 `ambiguous` + `hasAlignmentRisk` 标记与唯一纹理恢复清除。
-- **长截图会话**（`Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift`，35 项）：首帧建画布、同帧忽略、自动识别并锁定方向（向下/向上/向右）、锁定后继续拼、拼不上的失败计数与成功后清零、锁定方向后失败、非法帧 sizeMismatch、最大长度 limitReached。
+- **长截图会话**（`Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift`，35 项）：首帧建画布、同帧忽略、自动识别并锁定向下方向（只支持向下；向上/水平位移不拼入）、锁定后继续拼、拼不上的失败计数与成功后清零、锁定方向后失败、非法帧 sizeMismatch、最大长度 limitReached。
 - **长截图预览布局与悬浮遮罩几何**（`Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift`，88 项）：面板优先放选区左侧、左边放不下放右侧、两侧都不行夹回屏幕、垂直夹紧、第二块屏坐标、预览图等比缩放/贴顶/贴底/非法输入、面板内部区域不重叠与按钮顺序（完成→保存→取消）；悬浮遮罩边框/压暗镂空严格落在选区外（2x 屏距边界 2px、分数坐标同样包住），保证自身 overlay 不会被采进长图；自家窗口排除策略 `OwnWindowExclusion`（显式窗口号 / CGWindowList PID 列表 / bundleID 取并集，其它 App 不误排除）。
 - **工具栏布局** 新增长截图按钮断言（在撤销左边、点击命中 → `.longCapture`）。
 - **状态栏图标开关**（`Tests/Domain/StatusBarVisibilityTests.swift`，7 项）：默认隐藏、打开/关闭读回一致、值变化才发通知、UserDefaults 键名固定。

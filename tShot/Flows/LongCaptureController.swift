@@ -35,8 +35,11 @@ final class LongCaptureController: @unchecked Sendable {
     private var monitorTask: Task<Void, Never>?
     /// 抓帧源（缓存 SCContentFilter；每帧只抓选区）
     private var capturer: ScreenRegionCapturer?
-    /// 上一次处理过的原始画面（相同就不再喂给会话，省重复配准）——只在 workQueue 上读写
-    private var lastSeenFrame: PixelBuffer?
+    /// 上一帧的帧缓冲（mmap 临时文件；相同就不再喂给会话，省重复配准）——只在 workQueue 上读写。
+    /// 只保留「上一帧 + 一块可复用 scratch」两块 mmap 缓冲，不再每帧 malloc 10MB 的 Swift 数组
+    private var lastSeenFrame: CanvasBuffer?
+    /// 下一帧复用画进去的 mmap 帧缓冲（和 lastSeenFrame 轮换，避免反复分配）
+    private var frameScratch: CanvasBuffer?
     /// 上一帧的 dHash：只用于把「近似没动」的帧当空闲处理（光标闪烁等），绝不触发自动结束
     private var lastSeenHash: UInt64?
     /// 抓帧节奏（只在抓帧循环里改）
@@ -255,33 +258,42 @@ final class LongCaptureController: @unchecked Sendable {
     }
 
     /// 工作队列上的像素活（只碰工作队列的私有状态：session / lastSeenFrame / canvasVersion）：
-    /// 转 PixelBuffer、和上一帧一样就跳过、变了就喂给会话，最后把「画布快照」当结果带回主线程
+    /// 把新帧画进 mmap 帧缓冲（轮换复用、不每帧 malloc）、和上一帧一样就跳过、变了就喂给会话，
+    /// 最后把「画布快照」当结果带回主线程
     private func processOnWorkQueue(_ image: CGImage) -> FrameOutcome {
         let skipped = FrameOutcome(result: nil, snapshot: CanvasSnapshot())
         guard !isPaused, !isFinished else { return skipped }
-        guard let buffer = PixelBuffer(cgImage: image) else { return skipped }
-        if let last = lastSeenFrame, last == buffer { return skipped }
+        guard let buffer = acquireFrameBuffer(from: image) else { return skipped }
+        let view = buffer.view
+        if let last = lastSeenFrame, last.matches(buffer) {
+            // 和上一帧完全一样：这块新帧缓冲留着下次复用
+            frameScratch = buffer
+            return skipped
+        }
         // dHash 近似静止（例如只有光标闪烁）：当空闲帧跳过，交给 CapturePacer 放慢采样
-        let frameHash = DHash.hash(buffer)
+        let frameHash = DHash.hash(view)
         if let lastHash = lastSeenHash, DHash.isNearlyStatic(lastHash, frameHash) {
+            let previous = lastSeenFrame
             lastSeenFrame = buffer
             lastSeenHash = frameHash
+            reuseAsScratch(previous, matching: buffer)
             return FrameOutcome(result: .ignored, snapshot: makeSnapshot())
         }
-        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔
+        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔（只支持向下滚动）
         var shiftFraction: Double?
         if let last = lastSeenFrame {
-            let horizontal = session.direction?.isHorizontal ?? false
-            let frameLines = horizontal ? buffer.width : buffer.height
-            if let shift = FrameChangeProbe.estimateShift(previous: last, current: buffer, horizontal: horizontal),
+            let frameLines = buffer.height
+            if let shift = FrameChangeProbe.estimateShift(previous: last.view, current: view, horizontal: false),
                shift > 0, frameLines > 0 {
                 shiftFraction = Double(shift) / Double(frameLines)
             }
         }
+        let previous = lastSeenFrame
         lastSeenFrame = buffer
         lastSeenHash = frameHash
+        reuseAsScratch(previous, matching: buffer)
 
-        let result = session.add(buffer)
+        let result = session.add(view)
         switch result {
         case .started, .appended:
             canvasVersion += 1
@@ -296,6 +308,31 @@ final class LongCaptureController: @unchecked Sendable {
             longCaptureLogger.info("长图这一帧没拼上: \(String(describing: failure))")
         }
         return FrameOutcome(result: result, snapshot: makeSnapshot(), shiftFraction: shiftFraction)
+    }
+
+    /// 取一块帧缓冲并把新帧画进去：优先复用上一轮留下的 scratch（同尺寸 mmap 缓冲），没有就新建
+    private func acquireFrameBuffer(from image: CGImage) -> CanvasBuffer? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        let buffer: CanvasBuffer
+        if let scratch = frameScratch, scratch.width == width, scratch.maxRows == height {
+            buffer = scratch
+        } else {
+            buffer = CanvasBuffer(width: width, maxRows: height)
+        }
+        frameScratch = nil
+        guard buffer.replace(with: image) else { return nil }
+        return buffer
+    }
+
+    /// 上一帧缓冲退下来后留作下一个 scratch（尺寸一致才复用，否则丢掉让 allocator 回收映射）
+    private func reuseAsScratch(_ previous: CanvasBuffer?, matching current: CanvasBuffer) {
+        if let previous, previous.width == current.width, previous.maxRows == current.maxRows {
+            frameScratch = previous
+        } else {
+            frameScratch = nil
+        }
     }
 
     /// 工作队列上：按当前会话状态做一个预览快照（只带缩略预览图 + 尺寸，不带画布像素）
@@ -403,6 +440,7 @@ final class LongCaptureController: @unchecked Sendable {
         // 保存面板可能开着很久：暂停期间先放掉「上一帧」和预览缩略图（画布要留着，取消后还得继续拼）
         workQueue.sync {
             self.lastSeenFrame = nil
+            self.frameScratch = nil
             self.lastSeenHash = nil
             self.previewCache = nil
         }
@@ -491,6 +529,7 @@ final class LongCaptureController: @unchecked Sendable {
         snapshot = CanvasSnapshot()
         workQueue.sync {
             self.lastSeenFrame = nil
+            self.frameScratch = nil
             self.lastSeenHash = nil
             self.previewCache = nil
             self.session = LongCaptureSession(config: self.config)
@@ -543,7 +582,8 @@ private final class LongCaptureBorderView: NSView {
         border.stroke()
 
         // 提示文字：选区上方，放不下放下面；带深色小底板，什么背景上都看得清
-        let text = L10n.t("滚动页面自动拼接 · 左侧实时预览", "Scroll the page to auto-stitch · live preview on the left")
+        let text = L10n.t("向下滚动页面自动拼接（仅支持向下）· 左侧实时预览",
+                          "Scroll down to auto-stitch (down only) · live preview on the left")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white

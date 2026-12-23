@@ -28,6 +28,17 @@ struct FrameLineSignature: Equatable {
             : nil
     }
 
+    /// 帧视图入口（长截图抓帧用 mmap 帧缓冲时走这里，不拷像素）
+    init?(view: CanvasView, includeColumns: Bool) {
+        let w = view.width
+        let h = view.height
+        guard w > 0, h > 0 else { return nil }
+        self.width = w
+        self.height = h
+        self.rowHashes = Self.rowHashes(base: view.base, width: w, height: h)
+        self.columnHashes = includeColumns ? Self.columnHashes(base: view.base, width: w, height: h) : nil
+    }
+
     // MARK: - 指纹计算（FNV-1a 变体：每个像素把 R,G,B 三个字节并成一个数参与混合，忽略 alpha）
 
     private static let basis: UInt64 = 0xcbf29ce484222325

@@ -36,6 +36,9 @@ struct PixelBuffer: Equatable, Sendable {
     func byteOffset(x: Int, y: Int) -> Int {
         (y * width + x) * 4
     }
+
+    /// 借用像素数组的只读视图（不拷贝；只在 pixels 不被改动的作用域里用）
+    var view: CanvasView { CanvasView(pixelBuffer: self) }
 }
 
 // MARK: - 与 CGImage 互转

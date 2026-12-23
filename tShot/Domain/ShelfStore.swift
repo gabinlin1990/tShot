@@ -120,9 +120,28 @@ struct ShelfStore {
     @discardableResult
     func add(image: CGImage, pointSize: CGSize, createdAt: Date = Date(),
              maxCount: Int = ShelfStore.loadMaxCount()) -> ShelfEntry? {
-        guard image.width > 0, image.height > 0, let png = Self.pngData(image) else { return nil }
-        return add(pngData: png, pixelWidth: image.width, pixelHeight: image.height,
-                   pointSize: pointSize, createdAt: createdAt, maxCount: maxCount)
+        guard image.width > 0, image.height > 0 else { return nil }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+        let id = UUID().uuidString
+        let fileName = "\(id).png"
+        let fileURL = directory.appendingPathComponent(fileName)
+        // 直接用 ImageIO 写文件（PNG），不先把整张编码进内存 Data（长图省一份堆缓冲）
+        guard let destination = CGImageDestinationCreateWithURL(
+            fileURL as CFURL, "public.png" as CFString, 1, nil
+        ) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            try? fm.removeItem(at: fileURL)
+            return nil
+        }
+        return finalizeAdd(id: id, fileName: fileName,
+                           pixelWidth: image.width, pixelHeight: image.height,
+                           pointSize: pointSize, createdAt: createdAt, maxCount: maxCount)
     }
 
     /// 直接给已经编码好的 PNG 数据入库（复制到剪贴板时顺手复用那份 PNG，别整幅再编码一次）
@@ -136,32 +155,40 @@ struct ShelfStore {
             let id = UUID().uuidString
             let fileName = "\(id).png"
             try pngData.write(to: directory.appendingPathComponent(fileName), options: .atomic)
-
-            let width = pointSize.width > 0 ? pointSize.width : CGFloat(pixelWidth) / 2
-            let height = pointSize.height > 0 ? pointSize.height : CGFloat(pixelHeight) / 2
-            let entry = ShelfEntry(
-                id: id,
-                fileName: fileName,
-                createdAt: createdAt,
-                pixelWidth: pixelWidth,
-                pixelHeight: pixelHeight,
-                pointWidth: Double(width),
-                pointHeight: Double(height)
-            )
-
-            var list = entries()
-            list.insert(entry, at: 0)
-            let limit = Self.clampedMaxCount(maxCount)
-            while list.count > limit {
-                let dropped = list.removeLast()
-                try? fm.removeItem(at: directory.appendingPathComponent(dropped.fileName))
-            }
-            saveEntries(list)
-            postDidChange()
-            return entry
+            return finalizeAdd(id: id, fileName: fileName,
+                               pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                               pointSize: pointSize, createdAt: createdAt, maxCount: maxCount)
         } catch {
             return nil
         }
+    }
+
+    /// 文件写好后的统一收尾：建条目 → 插到最前 → 超上限删最旧 → 存索引 → 发变更通知
+    private func finalizeAdd(id: String, fileName: String,
+                             pixelWidth: Int, pixelHeight: Int, pointSize: CGSize,
+                             createdAt: Date, maxCount: Int) -> ShelfEntry? {
+        let fm = FileManager.default
+        let width = pointSize.width > 0 ? pointSize.width : CGFloat(pixelWidth) / 2
+        let height = pointSize.height > 0 ? pointSize.height : CGFloat(pixelHeight) / 2
+        let entry = ShelfEntry(
+            id: id,
+            fileName: fileName,
+            createdAt: createdAt,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            pointWidth: Double(width),
+            pointHeight: Double(height)
+        )
+        var list = entries()
+        list.insert(entry, at: 0)
+        let limit = Self.clampedMaxCount(maxCount)
+        while list.count > limit {
+            let dropped = list.removeLast()
+            try? fm.removeItem(at: directory.appendingPathComponent(dropped.fileName))
+        }
+        saveEntries(list)
+        postDidChange()
+        return entry
     }
 
     private func postDidChange() {
@@ -223,15 +250,4 @@ struct ShelfStore {
         postDidChange()
     }
 
-    // MARK: - PNG 编解码（ImageIO，不依赖 AppKit）
-
-    private static func pngData(_ image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data, "public.png" as CFString, 1, nil
-        ) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
-    }
 }

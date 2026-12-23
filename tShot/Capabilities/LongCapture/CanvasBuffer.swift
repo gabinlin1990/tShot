@@ -172,34 +172,53 @@ final class CanvasBuffer {
         return buffer.pixels.withUnsafeBufferPointer { appendRows($0.baseAddress!, count: $0.count) }
     }
 
+    /// 追加整张帧视图（长截图用 mmap 帧缓冲时走这里，零拷贝）
+    @discardableResult
+    func append(_ frame: CanvasView) -> Bool {
+        guard frame.width == width, frame.height > 0, frame.height <= maxRows else { return false }
+        return appendRows(frame.base, count: frame.height * rowBytes)
+    }
+
     /// 向下滚就地追加：把 `frame` 底部 `newLines` 行（或按 `crossShift` 对齐后）写到画布尾部
     @discardableResult
     func appendDown(frame: PixelBuffer, newLines: Int, crossShift: Int = 0) -> Bool {
-        guard frame.width == width, newLines > 0, height + newLines <= maxRows else { return false }
+        return frame.pixels.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return false }
+            return appendDown(frameBase: base, frameWidth: frame.width, frameHeight: frame.height,
+                              newLines: newLines, crossShift: crossShift)
+        }
+    }
+
+    /// 向下滚就地追加（帧视图版：长截图 mmap 帧缓冲零拷贝）
+    @discardableResult
+    func appendDown(frame: CanvasView, newLines: Int, crossShift: Int = 0) -> Bool {
+        return appendDown(frameBase: frame.base, frameWidth: frame.width, frameHeight: frame.height,
+                          newLines: newLines, crossShift: crossShift)
+    }
+
+    private func appendDown(frameBase: UnsafePointer<UInt8>, frameWidth: Int, frameHeight: Int,
+                            newLines: Int, crossShift: Int) -> Bool {
+        guard frameWidth == width, newLines > 0, height + newLines <= maxRows else { return false }
         let newBytes = newLines * rowBytes
-        guard newBytes <= frame.pixels.count else { return false }
-        if crossShift == 0, !frame.pixels.isEmpty {
-            return frame.pixels.withUnsafeBufferPointer { buf in
-                appendRows(buf.baseAddress! + (buf.count - newBytes), count: newBytes)
-            }
+        guard frameHeight > 0, newLines <= frameHeight else { return false }
+        if crossShift == 0 {
+            return appendRows(frameBase + (frameHeight * rowBytes - newBytes), count: newBytes)
         }
         // 有横向偏移：逐行按画布列对齐后再追加
         guard ensureWritable(rows: height + newLines), let dst = writableBase else { return false }
         let dstBase = dst + height * rowBytes
-        frame.pixels.withUnsafeBufferPointer { fp in
-            let firstFrameRow = frame.height - newLines
-            for r in 0..<newLines {
-                let srcRow = (firstFrameRow + r) * rowBytes
-                let dstRow = r * rowBytes
-                for x in 0..<width {
-                    let sx = max(0, min(width - 1, x + crossShift))
-                    let si = srcRow + sx * 4
-                    let di = dstRow + x * 4
-                    dstBase[di] = fp[si]
-                    dstBase[di + 1] = fp[si + 1]
-                    dstBase[di + 2] = fp[si + 2]
-                    dstBase[di + 3] = fp[si + 3]
-                }
+        let firstFrameRow = frameHeight - newLines
+        for r in 0..<newLines {
+            let srcRow = (firstFrameRow + r) * rowBytes
+            let dstRow = r * rowBytes
+            for x in 0..<width {
+                let sx = max(0, min(width - 1, x + crossShift))
+                let si = srcRow + sx * 4
+                let di = dstRow + x * 4
+                dstBase[di] = frameBase[si]
+                dstBase[di + 1] = frameBase[si + 1]
+                dstBase[di + 2] = frameBase[si + 2]
+                dstBase[di + 3] = frameBase[si + 3]
             }
         }
         height += newLines
@@ -207,6 +226,38 @@ final class CanvasBuffer {
             msync(UnsafeMutableRawPointer(dst), height * rowBytes, MS_ASYNC)
         }
         return true
+    }
+
+    /// 覆盖写入一张 CGImage（长截图抓帧用：把新帧画进复用的 mmap 帧缓冲，不再每帧 malloc 10MB）。
+    /// 尺寸必须与缓冲一致（宽 == width、高 <= maxRows）；写完重置 height = 图像高。
+    @discardableResult
+    func replace(with image: CGImage) -> Bool {
+        guard width > 0, image.width == width, image.height > 0, image.height <= maxRows,
+              let base = writableBase else { return false }
+        height = image.height
+        guard let ctx = CGContext(
+            data: base,
+            width: width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: rowBytes,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: image.height))
+        if mappedPointer != nil {
+            msync(UnsafeMutableRawPointer(base), height * rowBytes, MS_ASYNC)
+        }
+        return true
+    }
+
+    /// 与另一块同尺寸画布/帧缓冲逐字节比较（长截图帧去重用）
+    func matches(_ other: CanvasBuffer) -> Bool {
+        guard width == other.width, height == other.height else { return false }
+        let count = height * rowBytes
+        if count == 0 { return true }
+        guard let a = writableBase, let b = other.writableBase else { return false }
+        return memcmp(UnsafeRawPointer(a), UnsafeRawPointer(b), count) == 0
     }
 
     // MARK: - 导出 / 预览 / 相等比较

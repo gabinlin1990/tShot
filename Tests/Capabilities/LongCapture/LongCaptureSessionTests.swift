@@ -78,27 +78,33 @@ func runLongCaptureSessionTests() -> Int {
     lcExpect(s.canvas == lcCrop(content, x: 0, y: 0, width: W, height: 216), "画布 == 内容 0..216 行")
 
     // ============================================================
-    // MARK: - 自动识别方向：向上
+    // MARK: - 仅支持向下滚动：向上 / 水平位移不拼入
     // ============================================================
 
     var up = LongCaptureSession()
     lcExpectEqual(up.add(frame(y: 240)), .started, "向上：从 240 开始")
-    lcExpectEqual(up.add(frame(y: 192)), .appended(direction: .up, newLines: 48), "内容上移 → 识别为向上滚")
-    lcExpectEqual(up.direction, .up, "方向锁定为向上")
-    lcExpect(up.canvas == lcCrop(content, x: 0, y: 192, width: W, height: 168), "向上拼完 == 内容 192..360 行")
-
-    // ============================================================
-    // MARK: - 自动识别方向：水平向右
-    // ============================================================
+    let upResult = up.add(frame(y: 192))
+    if case .appended = upResult {
+        lcExpect(false, "只支持向下滚动：向上位移不应拼入，实际 \(upResult)")
+    } else {
+        lcExpect(true, "只支持向下滚动：向上位移不拼入")
+    }
+    lcExpect(up.direction == nil, "方向不锁定为向上（只支持向下）")
+    lcExpect(up.canvas == lcCrop(content, x: 0, y: 240, width: W, height: H), "画布保持首帧不变")
 
     let wide = lcContent(width: 420, height: 96)
     func wideFrame(x: Int) -> PixelBuffer { lcCrop(wide, x: x, y: 0, width: 120, height: 96) }
 
     var right = LongCaptureSession()
     right.add(wideFrame(x: 0))
-    lcExpectEqual(right.add(wideFrame(x: 48)), .appended(direction: .right, newLines: 48), "横向位移 → 识别为向右滚")
-    lcExpectEqual(right.direction, .right, "方向锁定为向右")
-    lcExpect(right.canvas == lcCrop(wide, x: 0, y: 0, width: 168, height: 96), "向右拼完 == 内容 0..168 列")
+    let rightResult = right.add(wideFrame(x: 48))
+    if case .appended = rightResult {
+        lcExpect(false, "只支持向下滚动：水平位移不应拼入，实际 \(rightResult)")
+    } else {
+        lcExpect(true, "只支持向下滚动：水平位移不拼入")
+    }
+    lcExpect(right.direction == nil, "方向不锁定为水平（只支持向下）")
+    lcExpect(right.canvas == wideFrame(x: 0), "画布保持首帧不变")
 
     // ============================================================
     // MARK: - 拼不上：失败计数 & 计数清零
