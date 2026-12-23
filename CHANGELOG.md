@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.18] - 2026-12-23
 
 ### 优化：OCR 改子进程隔离（Vision 模型不再常驻主进程）
 - 背景：首次 OCR 后 Vision/CoreML/Espresso 把 OCR 模型加载进进程（实测常驻 +40~60MB，无 API 可释放，等待/autoreleasepool 都不降）
