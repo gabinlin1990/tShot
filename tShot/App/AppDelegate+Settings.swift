@@ -8,6 +8,8 @@ extension AppDelegate {
         if settingsController == nil {
             let controller = SettingsWindowController(
                 currentCaptureConfig: { [weak self] in self?.hotKeyCenter.config ?? .defaultValue },
+                currentFullScreenConfig: { [weak self] in self?.fullScreenHotKeyCenter.config ?? .fullScreenDefaultValue },
+                currentWindowConfig: { [weak self] in self?.windowHotKeyCenter.config ?? .windowDefaultValue },
                 currentRecordingConfig: { [weak self] in self?.recordingHotKeyCenter.config ?? .recordingDefaultValue },
                 currentPinConfig: { [weak self] in self?.pinHotKeyCenter.config ?? .pinDefaultValue },
                 currentHistoryConfig: { [weak self] in self?.historyHotKeyCenter.config ?? .historyDefaultValue },
@@ -15,14 +17,18 @@ extension AppDelegate {
                 onRecordingStateChange: { [weak self] recording in
                     guard let self else { return }
                     if recording {
-                        // 录新快捷键时所有热键都先停用，避免按到旧组合直接触发截图/录屏/贴图/历史/OCR
+                        // 录新快捷键时所有热键都先停用，避免按到旧组合直接触发截图/全屏/窗口/录屏/贴图/历史/OCR
                         self.hotKeyCenter.suspend()
+                        self.fullScreenHotKeyCenter.suspend()
+                        self.windowHotKeyCenter.suspend()
                         self.recordingHotKeyCenter.suspend()
                         self.pinHotKeyCenter.suspend()
                         self.historyHotKeyCenter.suspend()
                         self.ocrHotKeyCenter.suspend()
                     } else {
                         self.hotKeyCenter.register()
+                        self.fullScreenHotKeyCenter.register()
+                        self.windowHotKeyCenter.register()
                         self.recordingHotKeyCenter.register()
                         self.pinHotKeyCenter.register()
                         self.historyHotKeyCenter.register()
@@ -31,6 +37,12 @@ extension AppDelegate {
                 },
                 onCaptureConfigChange: { [weak self] config in
                     self?.applyHotKey(config)
+                },
+                onFullScreenConfigChange: { [weak self] config in
+                    self?.applyFullScreenHotKey(config)
+                },
+                onWindowConfigChange: { [weak self] config in
+                    self?.applyWindowHotKey(config)
                 },
                 onRecordingConfigChange: { [weak self] config in
                     self?.applyRecordingHotKey(config)
@@ -59,6 +71,20 @@ extension AppDelegate {
         hotKeyCenter.update(config)
         config.save(slot: .capture)
         updateCaptureMenuShortcut()
+    }
+
+    /// 应用新全屏截图快捷键
+    func applyFullScreenHotKey(_ config: HotKeyConfig) {
+        fullScreenHotKeyCenter.update(config)
+        config.save(slot: .fullScreen)
+        updateFullScreenMenuShortcut()
+    }
+
+    /// 应用新窗口截图快捷键
+    func applyWindowHotKey(_ config: HotKeyConfig) {
+        windowHotKeyCenter.update(config)
+        config.save(slot: .window)
+        updateWindowMenuShortcut()
     }
 
     /// 应用新录屏快捷键
@@ -102,6 +128,8 @@ extension AppDelegate {
         if guideController == nil {
             let controller = FirstLaunchGuideWindowController(
                 capture: hotKeyCenter.config,
+                fullScreen: fullScreenHotKeyCenter.config,
+                window: windowHotKeyCenter.config,
                 recording: recordingHotKeyCenter.config,
                 pin: pinHotKeyCenter.config,
                 history: historyHotKeyCenter.config,
@@ -137,6 +165,8 @@ extension AppDelegate {
         input.language = L10n.effectiveLanguage == "en" ? "English" : "简体中文"
         input.screenRecordingGranted = ScreenPermission.isGranted
         input.capture = hotKeyCenter.config
+        input.fullScreen = fullScreenHotKeyCenter.config
+        input.window = windowHotKeyCenter.config
         input.recording = recordingHotKeyCenter.config
         input.pin = pinHotKeyCenter.config
         input.history = historyHotKeyCenter.config

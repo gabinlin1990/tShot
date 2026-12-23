@@ -1,25 +1,33 @@
 import Cocoa
 
-/// 首次启动引导小窗：列默认热键（截图 / 录屏 / 贴图 / 历史截图 / 文字识别）、屏幕录制权限状态与「去设置」按钮、
-/// 右下角「知道了」（点了写 FirstLaunchGuide 标记，之后不再自动弹）。
+/// 首次启动引导小窗：列默认热键（截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别）、
+/// 屏幕录制权限状态与「去设置」按钮、右下角「知道了」（点了写 FirstLaunchGuide 标记，之后不再自动弹）。
 /// 状态栏菜单「显示引导」可随时再打开（那时标记已写过，只是看一眼）。
 final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelegate {
     /// 关掉（不管是点了「知道了」还是点 ✕）后回调
     var onClose: (() -> Void)?
 
     private let capture: HotKeyConfig
+    private let fullScreen: HotKeyConfig
+    private let windowCapture: HotKeyConfig
     private let recording: HotKeyConfig
     private let pin: HotKeyConfig
     private let history: HotKeyConfig
     private let ocr: HotKeyConfig
 
-    static let windowSize = CGSize(width: 460, height: 470)
+    static let windowSize = CGSize(width: 460, height: 538)
 
-    init(capture: HotKeyConfig, recording: HotKeyConfig, pin: HotKeyConfig,
+    init(capture: HotKeyConfig,
+         fullScreen: HotKeyConfig = .fullScreenDefaultValue,
+         window: HotKeyConfig = .windowDefaultValue,
+         recording: HotKeyConfig,
+         pin: HotKeyConfig,
          history: HotKeyConfig = .historyDefaultValue,
          ocr: HotKeyConfig = .ocrDefaultValue,
          onClose: (() -> Void)? = nil) {
         self.capture = capture
+        self.fullScreen = fullScreen
+        self.windowCapture = window
         self.recording = recording
         self.pin = pin
         self.history = history
@@ -76,9 +84,9 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         subtitle.lineBreakMode = .byWordWrapping
         content.addSubview(subtitle)
 
-        // 快捷键卡片：五行，键位做成键帽胶囊
-        let rows = FirstLaunchGuide.hotkeyRows(capture: capture, recording: recording, pin: pin,
-                                               history: history, ocr: ocr)
+        // 快捷键卡片：七行，键位做成键帽胶囊
+        let rows = FirstLaunchGuide.hotkeyRows(capture: capture, fullScreen: fullScreen, window: windowCapture,
+                                               recording: recording, pin: pin, history: history, ocr: ocr)
         let rowHeight: CGFloat = 34
         let cardPadding: CGFloat = 10
         let cardWidth = width - 48

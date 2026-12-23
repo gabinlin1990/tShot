@@ -31,18 +31,22 @@ enum FirstLaunchGuide {
     /// 引导窗标题 / 副标题
     static func title() -> String { L10n.t("欢迎使用 tShot", "Welcome to tShot") }
     static func subtitle() -> String {
-        L10n.t("五个全局快捷键，任何界面按下都能用（可在 设置… 里改）：",
-               "Five global shortcuts that work anywhere (change them in Settings…):")
+        L10n.t("七个全局快捷键，任何界面按下都能用（可在 设置… 里改）：",
+               "Seven global shortcuts that work anywhere (change them in Settings…):")
     }
 
-    /// 五个热键行（截图 / 录屏 / 贴图 / 历史截图 / 文字识别）
+    /// 七个热键行（截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别）
     static func hotkeyRows(capture: HotKeyConfig,
+                           fullScreen: HotKeyConfig = .fullScreenDefaultValue,
+                           window: HotKeyConfig = .windowDefaultValue,
                            recording: HotKeyConfig,
                            pin: HotKeyConfig,
                            history: HotKeyConfig = .historyDefaultValue,
                            ocr: HotKeyConfig = .ocrDefaultValue) -> [Row] {
         [
             Row(title: L10n.t("截图", "Capture"), value: capture.displayString),
+            Row(title: L10n.t("全屏截图", "Full screen"), value: fullScreen.displayString),
+            Row(title: L10n.t("窗口截图", "Window"), value: window.displayString),
             Row(title: L10n.t("录屏", "Record screen"), value: recording.displayString),
             Row(title: L10n.t("贴图", "Pin latest"), value: pin.displayString),
             Row(title: L10n.t("历史截图", "History"), value: history.displayString),

@@ -51,6 +51,7 @@ swiftc -O \
   tShot/Domain/AnnotationSession.swift \
   tShot/Domain/SelectionInteraction.swift \
   tShot/Domain/SelectionSnap.swift \
+  tShot/Domain/WindowCapturePicker.swift \
   tShot/Domain/ColorMagnifier.swift \
   tShot/Domain/ScreenSnapshot.swift \
   tShot/Domain/SelectionCursor.swift \
@@ -131,6 +132,7 @@ swiftc -O \
   Tests/Domain/StylePersistenceTests.swift \
   Tests/Domain/SelectionInteractionTests.swift \
   Tests/Domain/SelectionSnapTests.swift \
+  Tests/Domain/WindowCapturePickerTests.swift \
   Tests/Domain/ColorMagnifierTests.swift \
   Tests/Domain/SelectionCursorTests.swift \
   Tests/Domain/SelectionOverlayLayoutTests.swift \

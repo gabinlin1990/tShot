@@ -13,6 +13,10 @@ import UniformTypeIdentifiers
 class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     let hotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .capture))
+    /// 全屏截图热键（默认 ⌥⌘F）：截鼠标所在屏幕整屏（不进遮罩）
+    let fullScreenHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .fullScreen), id: 6)
+    /// 窗口截图热键（默认 ⌥⌘W）：截鼠标下最前面的窗口（不进遮罩）
+    let windowHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .window), id: 7)
     /// 录屏热键（默认 ⌥⌘R，可在设置里改）：独立于截图热键
     let recordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .recording), id: 2)
     /// 贴图热键（默认 ⌥⌘P）：把最近一张暂存截图贴到屏幕上
@@ -24,6 +28,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let captureFlow = CaptureFlowController()
     let recordingFlow = RecordingFlowController()
     var captureItem: NSMenuItem!
+    /// 全屏截图 / 窗口截图直达入口（不进选区遮罩）
+    var fullScreenItem: NSMenuItem!
+    var windowItem: NSMenuItem!
     /// 「延时截图」子菜单（关闭 / 3 / 5 / 10 秒）
     var delayItem: NSMenuItem!
     let delayMenu = NSMenu()
@@ -71,6 +78,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         captureItem = NSMenuItem(title: "", action: #selector(menuCapture), keyEquivalent: "")
         captureItem.target = self
         menu.addItem(captureItem)
+
+        fullScreenItem = NSMenuItem(title: "", action: #selector(menuFullScreenCapture), keyEquivalent: "")
+        fullScreenItem.target = self
+        menu.addItem(fullScreenItem)
+
+        windowItem = NSMenuItem(title: "", action: #selector(menuWindowCapture), keyEquivalent: "")
+        windowItem.target = self
+        menu.addItem(windowItem)
 
         delayItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         delayItem.submenu = delayMenu
@@ -150,6 +165,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         hotKeyCenter.register()
         updateCaptureMenuShortcut()
+
+        // 全屏截图热键（默认 ⌥⌘F）：截鼠标所在屏幕整屏
+        fullScreenHotKeyCenter.onPressed = { [weak self] in
+            self?.startFullScreenCapture()
+        }
+        fullScreenHotKeyCenter.register()
+        updateFullScreenMenuShortcut()
+
+        // 窗口截图热键（默认 ⌥⌘W）：截鼠标下最前面的窗口
+        windowHotKeyCenter.onPressed = { [weak self] in
+            self?.startWindowCapture()
+        }
+        windowHotKeyCenter.register()
+        updateWindowMenuShortcut()
 
         // 录屏热键：唤起选区录屏（默认 ⌥⌘R，可在设置里改）
         recordingHotKeyCenter.onPressed = { [weak self] in

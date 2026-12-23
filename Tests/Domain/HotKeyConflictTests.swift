@@ -23,12 +23,16 @@ func runHotKeyConflictTests() -> Int {
 
     let optCmd = UInt32(optionKey | cmdKey)
     let capture = HotKeyConfig(keyCode: UInt32(kVK_ANSI_A), modifiers: optCmd)
+    let fullScreen = HotKeyConfig(keyCode: UInt32(kVK_ANSI_F), modifiers: optCmd)
+    let window = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W), modifiers: optCmd)
     let recording = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: optCmd)
     let pin = HotKeyConfig(keyCode: UInt32(kVK_ANSI_P), modifiers: optCmd)
     let history = HotKeyConfig(keyCode: UInt32(kVK_ANSI_H), modifiers: optCmd)
     let ocr = HotKeyConfig(keyCode: UInt32(kVK_ANSI_O), modifiers: optCmd)
     let all: [HotKeySlot: HotKeyConfig] = [
         .capture: capture,
+        .fullScreen: fullScreen,
+        .window: window,
         .recording: recording,
         .pin: pin,
         .history: history,
@@ -69,6 +73,14 @@ func runHotKeyConflictTests() -> Int {
              "历史截图槽位录到 OCR 的组合 → 冲突在 OCR")
     hcExpect(HotKeyConflict.check(candidate: pin, slot: .ocr, all: all) == .pin,
              "OCR 槽位录到贴图的组合 → 冲突在贴图")
+    hcExpect(HotKeyConflict.check(candidate: fullScreen, slot: .window, all: all) == .fullScreen,
+             "窗口截图槽位录到全屏截图的组合 → 冲突在全屏截图")
+    hcExpect(HotKeyConflict.check(candidate: window, slot: .fullScreen, all: all) == .window,
+             "全屏截图槽位录到窗口截图的组合 → 冲突在窗口截图")
+    hcExpect(HotKeyConflict.check(candidate: fullScreen, slot: .capture, all: all) == .fullScreen,
+             "截图槽位录到全屏截图的组合 → 冲突在全屏截图")
+    hcExpect(HotKeyConflict.check(candidate: capture, slot: .window, all: all) == .capture,
+             "窗口截图槽位录到截图的组合 → 冲突在截图")
 
     // 全新组合 → 不冲突
     let fresh = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | shiftKey))
@@ -81,6 +93,10 @@ func runHotKeyConflictTests() -> Int {
     // 改自己不算冲突（同槽位重复保存原值）
     hcExpect(HotKeyConflict.check(candidate: capture, slot: .capture, all: all) == nil,
              "截图上再次录到截图原值 → 不算冲突")
+    hcExpect(HotKeyConflict.check(candidate: fullScreen, slot: .fullScreen, all: all) == nil,
+             "全屏截图上再次录到全屏原值 → 不算冲突")
+    hcExpect(HotKeyConflict.check(candidate: window, slot: .window, all: all) == nil,
+             "窗口截图上再次录到窗口原值 → 不算冲突")
     hcExpect(HotKeyConflict.check(candidate: recording, slot: .recording, all: all) == nil,
              "录屏上再次录到录屏原值 → 不算冲突")
     hcExpect(HotKeyConflict.check(candidate: pin, slot: .pin, all: all) == nil,
@@ -105,7 +121,7 @@ func runHotKeyConflictTests() -> Int {
     // MARK: - 3) duplicates：全部槽位两两配对检查
     // ============================================================
 
-    hcExpectEqual(HotKeyConflict.duplicates(in: all).count, 0, "默认五槽位互不冲突")
+    hcExpectEqual(HotKeyConflict.duplicates(in: all).count, 0, "默认七槽位互不冲突")
     let clashing: [HotKeySlot: HotKeyConfig] = [.capture: capture, .recording: capture, .pin: pin]
     let pairs = HotKeyConflict.duplicates(in: clashing)
     hcExpectEqual(pairs.count, 1, "截图与录屏撞车 → 1 对重复")
@@ -119,8 +135,10 @@ func runHotKeyConflictTests() -> Int {
 
     let names = HotKeySlot.allCases.map { HotKeyConflict.name(of: $0) }
     hcExpect(names.allSatisfy { !$0.isEmpty }, "槽位名都非空")
-    hcExpectEqual(Set(names).count, 5, "五个槽位名互不相同")
+    hcExpectEqual(Set(names).count, 7, "七个槽位名互不相同")
     hcExpectEqual(HotKeyConflict.name(of: .capture), L10n.t("截图", "Capture"), "截图槽位名（当前语言）")
+    hcExpectEqual(HotKeyConflict.name(of: .fullScreen), L10n.t("全屏截图", "Full Screen"), "全屏截图槽位名（当前语言）")
+    hcExpectEqual(HotKeyConflict.name(of: .window), L10n.t("窗口截图", "Window"), "窗口截图槽位名（当前语言）")
     hcExpectEqual(HotKeyConflict.name(of: .recording), L10n.t("录屏", "Recording"), "录屏槽位名（当前语言）")
     hcExpectEqual(HotKeyConflict.name(of: .pin), L10n.t("贴图", "Pin"), "贴图槽位名（当前语言）")
     hcExpectEqual(HotKeyConflict.name(of: .history), L10n.t("历史截图", "History"), "历史截图槽位名（当前语言）")

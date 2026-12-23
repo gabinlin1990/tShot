@@ -141,6 +141,98 @@ final class CaptureFlowController {
         LastCaptureSelectionStore.save(displayID: id, rect: rect)
     }
 
+    // MARK: - 直达入口（全屏截图 / 窗口截图：不进选区遮罩）
+
+    /// 全屏截图直达入口：截鼠标所在屏幕整屏（不进遮罩），直接走当前确认动作链路
+    /// （默认保存行为 / 暂存 / 通知 / 自动保存 / 上次选区记录都与选区截图一致）。
+    /// 已有选区流程 / 录制占着时忽略；没授权时走与选区截图相同的权限提示。
+    func startFullScreenCapture() {
+        maskTargets.removeAll { !$0.window.isVisible }
+        guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        autoOCRNextCapture = false
+        guard requireScreenPermission() else { return }
+        let point = NSEvent.mouseLocation
+        guard let screen = screen(containing: point) else {
+            NSSound.beep()
+            return
+        }
+        isPreparing = true
+        Task { @MainActor in
+            defer { self.isPreparing = false }
+            do {
+                // 贴图窗口算进画面（与选区截图同一口径）
+                let image = try await ScreenCapturer.captureFullScreen(
+                    screen,
+                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+                )
+                self.recordLastSelection(screen: screen, rect: screen.frame)
+                captureLogger.info("全屏截图: \(image.width)×\(image.height)px @ \(screen.localizedName, privacy: .public)")
+                self.performConfirmAction(image: image, pointSize: screen.frame.size, screenRect: screen.frame)
+            } catch {
+                self.showError(error)
+            }
+        }
+    }
+
+    /// 窗口截图直达入口：截鼠标下最前面的可见普通窗口（不进遮罩），走当前确认动作链路。
+    /// 找不到窗口 / 抓取失败只给声音轻提示（不弹窗、不崩）。
+    func startWindowCapture() {
+        maskTargets.removeAll { !$0.window.isVisible }
+        guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        autoOCRNextCapture = false
+        guard requireScreenPermission() else { return }
+        let point = NSEvent.mouseLocation
+        guard let target = WindowCandidateProvider.topmostWindow(at: point),
+              SelectionGeometry.isValid(target.frame) else {
+            captureLogger.info("窗口截图: 鼠标下没有可用窗口")
+            NSSound.beep()
+            return
+        }
+        isPreparing = true
+        Task { @MainActor in
+            defer { self.isPreparing = false }
+            do {
+                // 窗口尺寸 = frame 点大小；像素以返回的 CGImage 实际尺寸为准
+                let image = try await ScreenCapturer.captureWindow(windowID: target.windowID,
+                                                                   pointSize: target.frame.size)
+                if let hostScreen = NSScreen.screens.first(where: { $0.frame.intersects(target.frame) }) {
+                    self.recordLastSelection(screen: hostScreen, rect: target.frame)
+                }
+                captureLogger.info("窗口截图: \(image.width)×\(image.height)px（窗口 \(target.windowID)）")
+                self.performConfirmAction(image: image, pointSize: target.frame.size, screenRect: target.frame)
+            } catch {
+                captureLogger.error("窗口截图失败: \(error.localizedDescription, privacy: .public)")
+                NSSound.beep()
+            }
+        }
+    }
+
+    /// 屏幕录制权限检查（直达入口用）：未授权时激活 App、按策略请求系统授权并弹自家说明；
+    /// 已授权时记一次「已授权」（清掉拒绝标记）。返回是否已授权。
+    private func requireScreenPermission() -> Bool {
+        guard ScreenPermission.isGranted else {
+            if !NSApp.isActive {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            if ScreenPermission.shouldRequest {
+                ScreenPermission.request()
+            }
+            showPermissionAlert()
+            return false
+        }
+        ScreenPermission.noteGranted()
+        return true
+    }
+
+    /// 包含某个全局屏幕坐标（Cocoa 点）的屏幕；不在任何屏上时退回主屏 / 第一块屏
+    private func screen(containing point: CGPoint) -> NSScreen? {
+        let screens = NSScreen.screens
+        if let index = WindowCapturePicker.screenIndex(containing: point, in: screens.map(\.frame)) {
+            return screens[index]
+        }
+        return NSScreen.main ?? screens.first
+    }
+
     /// 重复上次选区：按上次的位置/大小直接截一次（不进遮罩），走当前确认动作（复制/保存/贴图…）。
     /// 选区可能跨屏：与选区相交的每块屏各自整屏抓取，再按 `CrossScreenCompose` 拼回一张图
     /// （单屏时输出与旧版逐像素一致）。

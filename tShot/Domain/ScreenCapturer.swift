@@ -3,6 +3,7 @@ import ScreenCaptureKit
 
 enum CaptureError: LocalizedError {
     case displayNotFound
+    case windowNotFound
     case captureFailed(String)
     case cropFailed
     case encodeFailed
@@ -11,6 +12,8 @@ enum CaptureError: LocalizedError {
         switch self {
         case .displayNotFound:
             return L10n.t("没有找到对应的显示器。", "No matching display found.")
+        case .windowNotFound:
+            return L10n.t("没有找到对应的窗口。", "No matching window found.")
         case .captureFailed(let message):
             return L10n.t("截屏失败：\(message)", "Capture failed: \(message)")
         case .cropFailed:
@@ -94,6 +97,41 @@ enum ScreenCapturer {
         config.height = display.height
         config.captureResolution = .best  // Retina 不降采样
         config.showsCursor = false        // 不拍鼠标
+
+        do {
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        } catch {
+            throw CaptureError.captureFailed(error.localizedDescription)
+        }
+    }
+
+    /// 抓取单个窗口（窗口截图入口用）。
+    /// 用 `SCContentFilter(desktopIndependentWindow:)` 只抓这一个窗口：其它窗口 / 桌面 / 菜单栏都不入画，
+    /// 也不含鼠标指针（`showsCursor = false`，与整屏抓取口径一致）。
+    /// - Parameters:
+    ///   - windowID: CGWindowList 里的窗口号（`WindowCapturePicker` 挑出的最前面普通窗口）
+    ///   - pointSize: 窗口 frame 的点大小 —— 输出像素 = 点大小 × 该窗口的 `pointPixelScale`；
+    ///     实际像素尺寸以返回的 CGImage 为准（Retina 通常 2x）
+    static func captureWindow(windowID: CGWindowID, pointSize: CGSize) async throws -> CGImage {
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
+            throw CaptureError.captureFailed(error.localizedDescription)
+        }
+
+        guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
+            throw CaptureError.windowNotFound
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+
+        let scale = CGFloat(filter.pointPixelScale)
+        let factor = scale > 0 ? scale : 1
+        let config = SCStreamConfiguration()
+        config.width = max(Int((pointSize.width * factor).rounded()), 1)
+        config.height = max(Int((pointSize.height * factor).rounded()), 1)
+        config.captureResolution = .best   // Retina 不降采样
+        config.showsCursor = false         // 不拍鼠标
 
         do {
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
