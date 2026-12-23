@@ -14,8 +14,10 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     private let collectionView = NSCollectionView()
     private let scrollView = NSScrollView()
     private let emptyContainer = NSView()
+    private let emptyIcon = NSImageView()
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyHint = NSTextField(labelWithString: "")
+    private let summaryLabel = NSTextField(labelWithString: "")
     private let copyButton = NSButton(title: "", target: nil, action: nil)
     private let pinButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "", target: nil, action: nil)
@@ -92,10 +94,15 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         scrollView.documentView = collectionView
         content.addSubview(scrollView)
 
-        // 空态：暂无历史截图
+        // 空态：暂无历史截图（图标 + 标题 + 提示）
         emptyContainer.frame = scrollView.frame
         emptyContainer.autoresizingMask = [.width, .height]
         emptyContainer.isHidden = true
+        emptyIcon.image = NSImage(systemSymbolName: "photo.on.rectangle.angled", accessibilityDescription: nil)
+        emptyIcon.symbolConfiguration = .init(pointSize: 42, weight: .regular)
+        emptyIcon.contentTintColor = .tertiaryLabelColor
+        emptyIcon.imageScaling = .scaleProportionallyUpOrDown
+        emptyContainer.addSubview(emptyIcon)
         emptyTitle.alignment = .center
         emptyTitle.font = NSFont.systemFont(ofSize: 14, weight: .medium)
         emptyTitle.textColor = .labelColor
@@ -108,7 +115,12 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         emptyContainer.addSubview(emptyHint)
         content.addSubview(emptyContainer)
 
-        // 底部分隔线 + 操作栏
+        // 底部统计标签（最左）+ 分隔线 + 操作栏
+        summaryLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        summaryLabel.textColor = .secondaryLabelColor
+        summaryLabel.lineBreakMode = .byTruncatingTail
+        content.addSubview(summaryLabel)
+
         let separator = NSBox(frame: NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width, height: 1))
         separator.boxType = .custom
         separator.borderWidth = 0
@@ -145,8 +157,12 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         pinButton.frame = NSRect(x: closeButton.frame.minX - 8 - 104, y: buttonY, width: 104, height: buttonHeight)
         copyButton.frame = NSRect(x: pinButton.frame.minX - 8 - 132, y: buttonY, width: 132, height: buttonHeight)
 
+        summaryLabel.frame = NSRect(x: Self.horizontalMargin, y: buttonY + 6,
+                                    width: max(copyButton.frame.minX - Self.horizontalMargin - 16, 60), height: 16)
+
         let emptyHeight = bounds.height - Self.bottomBarHeight
         let centerY = emptyHeight / 2
+        emptyIcon.frame = NSRect(x: (bounds.width - 48) / 2, y: centerY + 26, width: 48, height: 44)
         let labelWidth = max(bounds.width - 80, 200)
         let labelX = (bounds.width - labelWidth) / 2
         emptyTitle.frame = NSRect(x: labelX, y: centerY + 4, width: labelWidth, height: 20)
@@ -217,6 +233,10 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         let isEmpty = entries.isEmpty
         scrollView.isHidden = isEmpty
         emptyContainer.isHidden = !isEmpty
+        summaryLabel.stringValue = isEmpty
+            ? ""
+            : L10n.t("共 \(entries.count) 张 · 选中后按回车复制 / Esc 关闭",
+                     "\(entries.count) stored · Enter copies / Esc closes")
         if let content = window?.contentView {
             layoutChrome(in: content.bounds)
         }
@@ -347,9 +367,10 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
     }()
 
     override func loadView() {
-        let root = NSView()
+        let root = HistoryThumbnailRootView()
         root.wantsLayer = true
-        root.layer?.cornerRadius = 6
+        root.layer?.cornerRadius = 8
+        root.onAppearanceChange = { [weak self] in self?.updateAppearance() }
         view = root
 
         thumbView.imageScaling = .scaleProportionallyUpOrDown
@@ -388,10 +409,22 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
     }
 
     private func updateAppearance() {
+        view.layer?.cornerRadius = 8
         view.layer?.borderWidth = isSelected ? 2 : 1
         view.layer?.borderColor = (isSelected ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor
         view.layer?.backgroundColor = (isSelected
             ? NSColor.controlAccentColor.withAlphaComponent(0.10)
             : NSColor.controlBackgroundColor).cgColor
+    }
+
+}
+
+/// 缩略图根视图：系统深浅色切换时通知父 item 刷新 layer 颜色（CGColor 不会自动跟随外观）
+private final class HistoryThumbnailRootView: NSView {
+    var onAppearanceChange: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChange?()
     }
 }

@@ -81,21 +81,23 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         subtitle.frame = NSRect(x: margin, y: 48, width: innerWidth, height: 18)
         content.addSubview(subtitle)
 
-        // 可滚动的说明正文（固定大小）
-        let buttonsHeight: CGFloat = 64
-        let scrollFrame = NSRect(x: margin, y: 76, width: innerWidth,
-                                 height: height - 76 - buttonsHeight)
+        // 可滚动的说明正文（固定大小）：圆角卡片底 + 透明文本视图（去掉旧式 bezel 边框）
+        let buttonsHeight: CGFloat = 68
+        let scrollFrame = NSRect(x: margin, y: 78, width: innerWidth,
+                                 height: height - 78 - buttonsHeight)
+        content.addSubview(UpdateNotesCardView(frame: scrollFrame))
         let scroll = NSTextView.scrollableTextView()
         scroll.frame = scrollFrame
-        scroll.borderType = .bezelBorder
+        scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = true
+        scroll.scrollerStyle = .overlay
+        scroll.drawsBackground = false
         if let textView = scroll.documentView as? NSTextView {
             textView.drawsBackground = false
             textView.isEditable = false
             textView.isSelectable = true
-            textView.textContainerInset = NSSize(width: 10, height: 10)
+            textView.textContainerInset = NSSize(width: 14, height: 12)
             textView.isVerticallyResizable = true
             textView.isHorizontallyResizable = false
             textView.autoresizingMask = [.width]
@@ -130,6 +132,13 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
 
         let releases = makeButton(title: L10n.t("打开发布页", "Open Releases Page"), action: #selector(releasesTapped))
         releases.frame = NSRect(x: install.frame.minX - 10 - 110, y: buttonY, width: 110, height: buttonHeight)
+
+        let separator = NSBox(frame: NSRect(x: 0, y: height - 62, width: width, height: 1))
+        separator.boxType = .custom
+        separator.borderWidth = 0
+        separator.fillColor = .separatorColor
+        separator.contentViewMargins = .zero
+        content.addSubview(separator)
 
         content.addSubview(later)
         content.addSubview(releases)
@@ -177,4 +186,17 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
 /// 面板内容视图：左上原点（方便按顶边排布）
 private final class UpdateNotesContentView: NSView {
     override var isFlipped: Bool { true }
+}
+
+
+/// 更新说明正文的圆角卡片底（跟随系统深浅色）
+private final class UpdateNotesCardView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        NSColor.controlBackgroundColor.setFill()
+        path.fill()
+        NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
 }
