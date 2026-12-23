@@ -7,10 +7,6 @@ private let tb = TestBed("AccessibilityItemsTests.swift")
 // 标签中英切换 / 元素清单随状态变化 / 可用状态（灰掉）/ 滑块步进 / frame（视图 → 屏幕）换算。
 // AppKit 侧只做「把 AccessibilityItem 包成 NSAccessibilityElement」这一层薄封装（见 UI/AccessibilitySupport.swift）。
 
-private func aExpectContains(_ haystack: String, _ needle: String, _ message: String, line: Int = #line) {
-    tb.expect(haystack.contains(needle), "\(message) 「\(haystack)」应包含「\(needle)」", line: line)
-}
-
 private func aItem(_ items: [AccessibilityItem], id: String) -> AccessibilityItem? {
     items.first { $0.id == id }
 }
@@ -39,10 +35,10 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(AccessibilityLabels.selectionGroup(), "截图选区", "中文：选区组标签")
     tb.expectEqual(AccessibilityLabels.selectionSize(pixelWidth: 800, pixelHeight: 500), "选区 800 × 500 像素",
                  "中文：选区尺寸标签")
-    aExpectContains(AccessibilityLabels.selectionHelp(), "↩ 确认", "中文：选区帮助提示提到 ↩ 确认")
-    aExpectContains(AccessibilityLabels.selectionHelp(), "ESC 取消", "中文：选区帮助提示提到 ESC 取消")
-    aExpectContains(AccessibilityLabels.selectionHelp(), "? 查看快捷键", "中文：选区帮助提示提到 ? 速查")
-    aExpectContains(AccessibilityLabels.selectionHelp(), "O 识别文字", "中文：选区帮助提示提到 O 识别文字")
+    tb.expectContains(AccessibilityLabels.selectionHelp(), "↩ 确认", "中文：选区帮助提示提到 ↩ 确认")
+    tb.expectContains(AccessibilityLabels.selectionHelp(), "ESC 取消", "中文：选区帮助提示提到 ESC 取消")
+    tb.expectContains(AccessibilityLabels.selectionHelp(), "? 查看快捷键", "中文：选区帮助提示提到 ? 速查")
+    tb.expectContains(AccessibilityLabels.selectionHelp(), "O 识别文字", "中文：选区帮助提示提到 O 识别文字")
     tb.expectEqual(AccessibilityLabels.toolSelected(.rectangle), "已切换到方框工具", "中文：切工具播报")
     tb.expectEqual(AccessibilityLabels.colorCopied("#FF0000"), "已复制颜色 #FF0000", "中文：取色播报")
     tb.expectEqual(AccessibilityLabels.ocrStarted(), "正在识别选区文字", "中文：OCR 开始播报")
@@ -60,8 +56,8 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(AccessibilityLabels.selectionGroup(), "Screenshot selection", "英文：选区组标签")
     tb.expectEqual(AccessibilityLabels.selectionSize(pixelWidth: 800, pixelHeight: 500),
                  "Selection 800 × 500 pixels", "英文：选区尺寸标签")
-    aExpectContains(AccessibilityLabels.selectionHelp(), "↩ confirms", "英文：选区帮助提示")
-    aExpectContains(AccessibilityLabels.selectionHelp(), "? shows shortcuts", "英文：选区帮助提示提到 ? 速查")
+    tb.expectContains(AccessibilityLabels.selectionHelp(), "↩ confirms", "英文：选区帮助提示")
+    tb.expectContains(AccessibilityLabels.selectionHelp(), "? shows shortcuts", "英文：选区帮助提示提到 ? 速查")
     tb.expectEqual(AccessibilityLabels.toolSelected(.rectangle), "Rectangle tool selected", "英文：切工具播报")
     tb.expectEqual(AccessibilityLabels.colorCopied("#FF0000"), "Copied color #FF0000", "英文：取色播报")
     tb.expectEqual(AccessibilityLabels.ocrStarted(), "Recognizing text in the selection", "英文：OCR 开始播报")
@@ -384,9 +380,9 @@ func runAccessibilityItemsTests() -> Int {
 
     L10n.language = .simplifiedChinese
     tb.expectEqual(AccessibilityLabels.pin(pixelWidth: 1200, pixelHeight: 800), "贴图：1200×800 像素", "中文：贴图标签")
-    aExpectContains(AccessibilityLabels.pinHelp(), "Esc 关闭", "中文：贴图帮助列出 Esc 关闭")
-    aExpectContains(AccessibilityLabels.pinHelp(), "⌘C 复制", "中文：贴图帮助列出 ⌘C 复制")
-    aExpectContains(AccessibilityLabels.pinHelp(), "⌘S 保存为…", "中文：贴图帮助列出 ⌘S 保存")
+    tb.expectContains(AccessibilityLabels.pinHelp(), "Esc 关闭", "中文：贴图帮助列出 Esc 关闭")
+    tb.expectContains(AccessibilityLabels.pinHelp(), "⌘C 复制", "中文：贴图帮助列出 ⌘C 复制")
+    tb.expectContains(AccessibilityLabels.pinHelp(), "⌘S 保存为…", "中文：贴图帮助列出 ⌘S 保存")
     tb.expectEqual(AccessibilityItems.pinActions(), [.copy, .saveAs, .actualSize, .close],
                  "贴图自定义操作顺序：复制 / 保存为… / 实际大小 / 关闭")
     tb.expectEqual(AccessibilityLabels.pinAction(.copy), "复制", "中文：复制")
@@ -395,7 +391,7 @@ func runAccessibilityItemsTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AccessibilityLabels.pin(pixelWidth: 1200, pixelHeight: 800),
                  "Pinned image: 1200×800 pixels", "英文：贴图标签")
-    aExpectContains(AccessibilityLabels.pinHelp(), "Esc closes", "英文：贴图帮助列出 Esc")
+    tb.expectContains(AccessibilityLabels.pinHelp(), "Esc closes", "英文：贴图帮助列出 Esc")
     tb.expectEqual(AccessibilityLabels.pinAction(.close), "Close", "英文：关闭")
 
     // MARK: 9) 标注（只读描述）

@@ -8,28 +8,6 @@ private let tb = TestBed("LongCaptureCaptureTests.swift")
 // - 固定元素条带检测 FixedBandDetector（吸顶栏 / 底部工具栏 / 侧边栏）
 // - 带固定条带的配准与拼接（ScrollStitch + LongCaptureSession）：能拼上、且绝不把固定条带重复拼进长图
 
-private func capExpectBufferEqual(_ actual: PixelBuffer?, _ expected: PixelBuffer, _ message: String, line: Int = #line) {
-    guard let actual else {
-        tb.expect(false, "\(message)：实际为 nil", line: line)
-        return
-    }
-    guard actual.width == expected.width, actual.height == expected.height else {
-        tb.expect(false, "\(message)：尺寸期望 \(expected.width)x\(expected.height)，实际 \(actual.width)x\(actual.height)", line: line)
-        return
-    }
-    if let first = actual.pixels.indices.first(where: { actual.pixels[$0] != expected.pixels[$0] }) {
-        let pixel = first / 4
-        tb.expect(false, "\(message)：像素不一致，首个差异在 (\(pixel % actual.width), \(pixel / actual.width))", line: line)
-        return
-    }
-    tb.expect(true, message, line: line)
-}
-
-private func capExpectBufferEqual(_ actual: CanvasBuffer?, _ expected: PixelBuffer,
-                                  _ message: String, line: Int = #line) {
-    capExpectBufferEqual(actual?.toPixelBuffer(), expected, message, line: line)
-}
-
 private func capCrop(_ buffer: CanvasBuffer, x: Int, y: Int, width: Int, height: Int) -> PixelBuffer {
     capCrop(buffer.toPixelBuffer(), x: x, y: y, width: width, height: height)
 }
@@ -321,7 +299,7 @@ func runLongCaptureCaptureTests() -> Int {
     tb.expectEqual(session.add(sticky(y: 24)), .appended(direction: .down, newLines: 24), "位移 24 拼入")
     tb.expectEqual(session.fixedBandLines, 40, "会话检测出吸顶栏 40 行")
     tb.expectEqual(session.add(sticky(y: 48)), .appended(direction: .down, newLines: 24), "再位移 24 拼入")
-    capExpectBufferEqual(session.canvas,
+    tb.expectBufferEqual(session.canvas,
                          capStickyFrame(content: content, header: header, y: 0, height: 168, band: BAND),
                          "拼完的长图 = 吸顶栏 + 内容 40..168 行（逐像素一致，吸顶栏只出现一次）")
 
@@ -329,7 +307,7 @@ func runLongCaptureCaptureTests() -> Int {
     tb.expectEqual(session.add(sticky(y: 48)), .ignored, "重复帧 → ignored（不打扰用户）")
     tb.expectEqual(session.consecutiveFailures, 0, "重复帧不算失败")
     tb.expectEqual(session.add(sticky(y: 72)), .appended(direction: .down, newLines: 24), "停住之后再滚 24 仍能拼上")
-    capExpectBufferEqual(session.canvas, capStickyFrame(content: content, header: header, y: 0, height: 192, band: BAND),
+    tb.expectBufferEqual(session.canvas, capStickyFrame(content: content, header: header, y: 0, height: 192, band: BAND),
                          "长图 = 吸顶栏 + 内容 40..192 行")
 
     // 每拼一次，长图里吸顶栏只应该有一份：第 2..(1+band) 行不是吸顶栏
@@ -387,7 +365,7 @@ func runLongCaptureCaptureTests() -> Int {
     tb.expectEqual(darkSession.add(darkFrame(y: 0)), .started, "暗色页首帧 → started")
     tb.expectEqual(darkSession.add(darkFrame(y: 96)), .appended(direction: .down, newLines: 96),
                   "暗色页滚动 96 行 → 拼入 96 行（不被背景稀释误判）")
-    capExpectBufferEqual(darkSession.canvas,
+    tb.expectBufferEqual(darkSession.canvas,
                          capCrop(darkContent, x: 0, y: 0, width: darkW, height: darkH + 96),
                          "暗色页首帧→第二帧：逐像素一致、无重复行")
     tb.expectEqual(darkSession.add(darkFrame(y: 214)), .appended(direction: .down, newLines: 118),
@@ -396,7 +374,7 @@ func runLongCaptureCaptureTests() -> Int {
                   "暗色页继续滚动 116 行 → 拼入 116 行")
     tb.expectEqual(darkSession.add(darkFrame(y: 450)), .appended(direction: .down, newLines: 120),
                   "暗色页半屏滚动 120 行 → 拼入 120 行")
-    capExpectBufferEqual(darkSession.canvas,
+    tb.expectBufferEqual(darkSession.canvas,
                          capCrop(darkContent, x: 0, y: 0, width: darkW, height: darkH + 450),
                          "暗色页连续多帧拼完：整张长图与源内容逐像素一致，无重影/无吞行")
 
@@ -409,7 +387,7 @@ func runLongCaptureCaptureTests() -> Int {
     } else {
         tb.expect(false, "暗色页跳屏应该判失败，实际 \(jumpResult)")
     }
-    capExpectBufferEqual(darkJump.canvas, darkFrame(y: 0), "暗色页跳屏失败 → 画布保持基准，不重复拼接")
+    tb.expectBufferEqual(darkJump.canvas, darkFrame(y: 0), "暗色页跳屏失败 → 画布保持基准，不重复拼接")
 
     // ============================================================
     // MARK: - 首帧边框自检（ScreenRegionCapturer.hasOwnBorderEdge）

@@ -4,29 +4,6 @@ private let tb = TestBed("BlockRegistrationTests.swift")
 
 // 块级 ZNCC 配准（BlockRegistration）+ dHash 静止判定 + 全图兜底 / 歧义风险单测
 
-private func brExpectBufferEqual(_ actual: CanvasBuffer?, _ expected: PixelBuffer,
-                                 _ message: String, line: Int = #line) {
-    brExpectBufferEqual(actual?.toPixelBuffer(), expected, message, line: line)
-}
-
-private func brExpectBufferEqual(_ actual: PixelBuffer?, _ expected: PixelBuffer,
-                                 _ message: String, line: Int = #line) {
-    guard let actual else {
-        tb.expect(false, "\(message)：实际为 nil", line: line)
-        return
-    }
-    guard actual.width == expected.width, actual.height == expected.height else {
-        tb.expect(false, "\(message)：尺寸期望 \(expected.width)x\(expected.height)，实际 \(actual.width)x\(actual.height)", line: line)
-        return
-    }
-    if let first = actual.pixels.indices.first(where: { actual.pixels[$0] != expected.pixels[$0] }) {
-        let pixel = first / 4
-        tb.expect(false, "\(message)：像素不一致，首个差异在 (\(pixel % actual.width), \(pixel / actual.width))", line: line)
-        return
-    }
-    tb.expect(true, message, line: line)
-}
-
 private func brContent(width: Int, height: Int, seed: Int = 0) -> PixelBuffer {
     var data = [UInt8](repeating: 0, count: width * height * 4)
     for y in 0..<height {
@@ -204,7 +181,7 @@ func runBlockRegistrationTests() -> Int {
     var quantized = LongCaptureSession(candidateDirections: [.down])
     quantized.add(frame(y: 0))
     tb.expectEqual(quantized.add(frame(y: 47)), .appended(direction: .down, newLines: 47), "量化精度：拼入 47 行")
-    brExpectBufferEqual(quantized.canvas, brCrop(big, x: 0, y: 0, width: W, height: H + 47),
+    tb.expectBufferEqual(quantized.canvas, brCrop(big, x: 0, y: 0, width: W, height: H + 47),
                         "量化精度：长图 = 0..197 行逐像素一致（无重复行 / 无吞行）")
 
     // 暗色稀疏文字页：连续多步滚动，块级 ZNCC 预检 + 全分辨率复核
@@ -219,7 +196,7 @@ func runBlockRegistrationTests() -> Int {
                   "暗色稀疏页滚动 72 行 → 拼入 72")
     tb.expectEqual(darkSession.add(darkFrame(y: 180)), .appended(direction: .down, newLines: 72),
                   "暗色稀疏页滚动 72 行（第 3 步）→ 拼入 72")
-    brExpectBufferEqual(darkSession.canvas, brCrop(darkContent, x: 0, y: 0, width: darkW, height: darkH + 180),
+    tb.expectBufferEqual(darkSession.canvas, brCrop(darkContent, x: 0, y: 0, width: darkW, height: darkH + 180),
                         "暗色稀疏页多步拼接逐像素一致，无重影 / 无断层")
     tb.expect(!darkSession.hasAlignmentRisk, "暗色页正常拼接 → 无对齐风险")
 
@@ -232,7 +209,7 @@ func runBlockRegistrationTests() -> Int {
     } else {
         tb.expect(false, "暗色页跳屏应失败，实际 \(darkJumpResult)")
     }
-    brExpectBufferEqual(darkJump.canvas, darkFrame(y: 0), "暗色页跳屏失败 → 画布保持原样")
+    tb.expectBufferEqual(darkJump.canvas, darkFrame(y: 0), "暗色页跳屏失败 → 画布保持原样")
 
     // ============================================================
     // MARK: - 窄带预检失败 → 全图多模板兜底（取消顶部范围限制）
@@ -323,7 +300,7 @@ func runBlockRegistrationTests() -> Int {
     tb.expectEqual(stickySession.fixedBandLines, stickyBand, "会话检测出吸顶栏 40")
     tb.expectEqual(stickySession.add(sticky(72)), .appended(direction: .down, newLines: 40),
                   "大位移 40 + 吸顶栏 → 仍能拼入 40")
-    brExpectBufferEqual(stickySession.canvas,
+    tb.expectBufferEqual(stickySession.canvas,
                         brStickyFrame(content: stickyContent, header: stickyHeader,
                                       y: 0, height: stickyH + 72, band: stickyBand),
                         "带吸顶栏拼完 = 顶栏 + 内容 40..232 行（顶栏只出现一次）")
@@ -344,7 +321,7 @@ func runBlockRegistrationTests() -> Int {
     tb.expectEqual(periodicSession.add(periodicFrame(y: 100)), .failed(.ambiguous),
                   "周期内容会话 → failed(ambiguous)")
     tb.expect(periodicSession.hasAlignmentRisk, "ambiguous → 标记对齐风险（提示用户，不强行拼）")
-    brExpectBufferEqual(periodicSession.canvas, periodicFrame(y: 0), "ambiguous 时画布保持原样")
+    tb.expectBufferEqual(periodicSession.canvas, periodicFrame(y: 0), "ambiguous 时画布保持原样")
 
     // 破掉周期性后恢复：顶 160 行与周期帧位移 20 完全一致，底 20 行换成唯一纹理 → 唯一解 20
     let uniqueTail = brContent(width: 120, height: 20, seed: 777)
@@ -378,7 +355,7 @@ func runBlockRegistrationTests() -> Int {
         tb.expect(false, "完全无关帧应失败，实际 \(riskOutcome)")
     }
     tb.expect(!riskSession.hasAlignmentRisk, "普通低置信失败不设对齐风险（只有 ambiguous 才设）")
-    brExpectBufferEqual(riskSession.canvas, riskBase, "失败后画布保持原样，可继续重试")
+    tb.expectBufferEqual(riskSession.canvas, riskBase, "失败后画布保持原样，可继续重试")
     let recover = riskSession.add(brCrop(riskContent, x: 0, y: 30, width: 120, height: 140))
     tb.expectEqual(recover, .appended(direction: .down, newLines: 30), "失败后下一帧正常恢复拼接")
     tb.expect(!riskSession.hasAlignmentRisk, "恢复正常后风险标记清除")

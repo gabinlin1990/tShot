@@ -97,6 +97,40 @@ extension ScrollStitch {
 }
 
 
+extension TestBed {
+    /// 像素缓冲逐字节相等（`nil` 视为失败）
+    func expectBufferEqual(_ actual: PixelBuffer?, _ expected: PixelBuffer, _ message: String, line: Int = #line) {
+        guard let actual else {
+            expect(false, "\(message)：实际为 nil", line: line)
+            return
+        }
+        expect(actual == expected, message, line: line)
+    }
+
+    /// 画布（CanvasBuffer?）与期望像素逐字节相等
+    func expectBufferEqual(_ actual: CanvasBuffer?, _ expected: PixelBuffer, _ message: String, line: Int = #line) {
+        guard let actual else {
+            expect(false, "\(message)：实际为 nil", line: line)
+            return
+        }
+        expect(actual.equals(expected), message, line: line)
+    }
+
+    /// 可选矩形相等（nil 视为失败）
+    func expectRectEqual(_ actual: CGRect?, _ expected: CGRect, _ message: String, line: Int = #line) {
+        guard let actual else {
+            expect(false, "\(message)：实际为 nil", line: line)
+            return
+        }
+        expect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+    }
+
+    /// 字符串包含
+    func expectContains(_ haystack: String, _ needle: String, _ message: String, line: Int = #line) {
+        expect(haystack.contains(needle), "\(message)（未找到「\(needle)」）", line: line)
+    }
+}
+
 // MARK: - 旧像素帧接口的测试便利入口（app 只保留 CanvasView 单向实现）
 
 extension FrameChangeProbe {

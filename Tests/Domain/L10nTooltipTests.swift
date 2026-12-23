@@ -5,10 +5,6 @@ private let tb = TestBed("L10nTooltipTests.swift")
 
 // 本地化（L10n）+ 工具栏悬停说明（SelectionToolbarTooltip）单测
 
-private func lExpectContains(_ haystack: String, _ needle: String, _ message: String, line: Int = #line) {
-    tb.expect(haystack.contains(needle), "\(message) 「\(haystack)」应包含「\(needle)」", line: line)
-}
-
 func runL10nTooltipTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -61,9 +57,9 @@ func runL10nTooltipTests() -> Int {
                  "英文：确认说明跟随确认动作（贴图）")
     tb.expectEqual(SelectionToolbarTooltip.tip(for: .save),
                  "Save to File (U)\nSave the selection as a PNG file", "英文：保存单键 U + 说明")
-    lExpectContains(SelectionToolbarTooltip.tip(for: .ocr), "Recognize", "英文：OCR 按钮说明")
-    lExpectContains(SelectionToolbarTooltip.tip(for: .ocr), "(O)", "英文：OCR 按钮说明带键位 O")
-    lExpectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
+    tb.expectContains(SelectionToolbarTooltip.tip(for: .ocr), "Recognize", "英文：OCR 按钮说明")
+    tb.expectContains(SelectionToolbarTooltip.tip(for: .ocr), "(O)", "英文：OCR 按钮说明带键位 O")
+    tb.expectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "Font size: 24 (drag)", "英文：文本滑块说明带字号")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "Mosaic block size: 12 (drag)", "英文：马赛克滑块说明带格子大小")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "Line width: 4 (drag)", "英文：线宽滑块说明")
@@ -99,13 +95,13 @@ func runL10nTooltipTests() -> Int {
 
     L10n.language = .english
     tb.expectEqual(RecordingStopConfirmation.title, "Stop recording?", "英文：确认框标题")
-    lExpectContains(RecordingStopConfirmation.message, "MP4", "英文：确认框说明提到 mp4")
+    tb.expectContains(RecordingStopConfirmation.message, "MP4", "英文：确认框说明提到 mp4")
     tb.expectEqual(RecordingStopConfirmation.keepTitle, "Keep Recording", "英文：继续录制")
     tb.expectEqual(RecordingStopConfirmation.stopTitle, "Stop & Save", "英文：停止并保存")
     tb.expectEqual(RecordingStopConfirmation.stopButtonIndex, 1, "停止按钮是第二个（下标 1，默认 0 是继续）")
     L10n.language = .simplifiedChinese
     tb.expectEqual(RecordingStopConfirmation.title, "结束录制？", "中文：确认框标题")
-    lExpectContains(RecordingStopConfirmation.message, "保存面板", "中文：确认框说明提到保存面板")
+    tb.expectContains(RecordingStopConfirmation.message, "保存面板", "中文：确认框说明提到保存面板")
     tb.expectEqual(RecordingStopConfirmation.keepTitle, "继续录制", "中文：继续录制")
     tb.expectEqual(RecordingStopConfirmation.stopTitle, "停止并保存", "中文：停止并保存")
 

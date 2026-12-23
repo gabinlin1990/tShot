@@ -5,14 +5,6 @@ private let tb = TestBed("OCRCropTests.swift")
 
 // OCR 选区裁剪单测：视图坐标（左下原点、点）→ 整屏截图（左上原点、像素）的纯换算 + 实裁剪
 
-private func cExpectRect(_ actual: CGRect?, _ expected: CGRect, _ message: String, line: Int = #line) {
-    guard let actual else {
-        tb.expect(false, "\(message) 期望 \(expected)，实际 nil", line: line)
-        return
-    }
-    tb.expectEqual(actual, expected, message, line: line)
-}
-
 /// 造一张纯色（或带分块）的图，用来验裁剪的位置和尺寸
 private func cMakeImage(width: Int, height: Int, fill: (CGContext) -> Void = { _ in }) -> CGImage {
     let ctx = CGContext(
@@ -61,7 +53,7 @@ func runOCRCropTests() -> Int {
     let image2x = CGSize(width: 1600, height: 1200)
     let sel2x = CGRect(x: 100, y: 50, width: 400, height: 200)
     // x 100×2=200；y 翻转：(600 - (50+200))×2 = 700；400×2=800；200×2=400
-    cExpectRect(OCRCrop.pixelRect(selection: sel2x, viewSize: view2x, imageSize: image2x),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: sel2x, viewSize: view2x, imageSize: image2x),
                 CGRect(x: 200, y: 700, width: 800, height: 400), "2x：视图选区 → 图像像素矩形")
 
     // ============================================================
@@ -70,14 +62,14 @@ func runOCRCropTests() -> Int {
 
     let view1x = CGSize(width: 800, height: 600)
     let image1x = CGSize(width: 800, height: 600)
-    cExpectRect(OCRCrop.pixelRect(selection: sel2x, viewSize: view1x, imageSize: image1x),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: sel2x, viewSize: view1x, imageSize: image1x),
                 CGRect(x: 100, y: 350, width: 400, height: 200), "1x：视图选区 → 图像像素矩形")
 
     // 整块屏幕全选 → 正好等于整张图
-    cExpectRect(OCRCrop.pixelRect(selection: CGRect(origin: .zero, size: view1x),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: CGRect(origin: .zero, size: view1x),
                                   viewSize: view1x, imageSize: image1x),
                 CGRect(origin: .zero, size: image1x), "1x：全选 → 整张图")
-    cExpectRect(OCRCrop.pixelRect(selection: CGRect(origin: .zero, size: view2x),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: CGRect(origin: .zero, size: view2x),
                                   viewSize: view2x, imageSize: image2x),
                 CGRect(origin: .zero, size: image2x), "2x：全选 → 整张图")
 
@@ -89,7 +81,7 @@ func runOCRCropTests() -> Int {
     let imageBig = CGSize(width: 2732, height: 1536)
     let selBig = CGRect(x: 683, y: 384, width: 200, height: 100)
     // x 683×2=1366；y (768 - 484)×2 = 568；200×2=400；100×2=200
-    cExpectRect(OCRCrop.pixelRect(selection: selBig, viewSize: viewBig, imageSize: imageBig),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: selBig, viewSize: viewBig, imageSize: imageBig),
                 CGRect(x: 1366, y: 568, width: 400, height: 200), "2x 非零原点选区")
 
     // ============================================================
@@ -97,10 +89,10 @@ func runOCRCropTests() -> Int {
     // ============================================================
 
     let bottomSel = CGRect(x: 0, y: 0, width: 100, height: 100)
-    cExpectRect(OCRCrop.pixelRect(selection: bottomSel, viewSize: view1x, imageSize: image1x),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: bottomSel, viewSize: view1x, imageSize: image1x),
                 CGRect(x: 0, y: 500, width: 100, height: 100), "视图底边选区 → 图像最下面 100 行")
     let topSel = CGRect(x: 0, y: 500, width: 100, height: 100)
-    cExpectRect(OCRCrop.pixelRect(selection: topSel, viewSize: view1x, imageSize: image1x),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: topSel, viewSize: view1x, imageSize: image1x),
                 CGRect(x: 0, y: 0, width: 100, height: 100), "视图顶边选区 → 图像最上面 100 行")
 
     // ============================================================
@@ -109,12 +101,12 @@ func runOCRCropTests() -> Int {
 
     // 左/下都伸出去 50/30，右边到 150、上边到 120（600 - 120 = 480）
     let overflow = CGRect(x: -50, y: -30, width: 200, height: 150)
-    cExpectRect(OCRCrop.pixelRect(selection: overflow, viewSize: view1x, imageSize: image1x),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: overflow, viewSize: view1x, imageSize: image1x),
                 CGRect(x: 0, y: 480, width: 150, height: 120), "越界选区夹进图像")
 
     // 右/上都伸出去：视图 x 700..900、y 500..700 → 图像 x 700..800、y 0..100
     let overflowTopRight = CGRect(x: 700, y: 500, width: 200, height: 200)
-    cExpectRect(OCRCrop.pixelRect(selection: overflowTopRight, viewSize: view1x, imageSize: image1x),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: overflowTopRight, viewSize: view1x, imageSize: image1x),
                 CGRect(x: 700, y: 0, width: 100, height: 100), "右上越界夹进图像")
 
     // 完全在视图外 → 没有像素可裁
@@ -132,7 +124,7 @@ func runOCRCropTests() -> Int {
     let half = CGSize(width: 100, height: 100)
     let halfImage = CGSize(width: 150, height: 150)     // 1.5x
     // x 1×1.5=1.5、y (100-10)×1.5=135、w 9×1.5=13.5、h 13.5 → 取整 (1, 135, 14, 14)
-    cExpectRect(OCRCrop.pixelRect(selection: CGRect(x: 1, y: 1, width: 9, height: 9),
+    tb.expectRectEqual(OCRCrop.pixelRect(selection: CGRect(x: 1, y: 1, width: 9, height: 9),
                                   viewSize: half, imageSize: halfImage),
                 CGRect(x: 1, y: 135, width: 14, height: 14), "1.5x 小数像素 → 整数矩形")
 

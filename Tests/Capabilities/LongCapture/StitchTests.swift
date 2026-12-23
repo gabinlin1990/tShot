@@ -54,23 +54,6 @@ private func addNoise(_ buffer: PixelBuffer, amount: Int = 2, seed: Int = 7) -> 
 
 
 /// 比较两个 PixelBuffer（不一致时只报首个差异位置，不把整个数组打出来）
-private func stExpectBufferEqual(_ actual: PixelBuffer?, _ expected: PixelBuffer, _ message: String, line: Int = #line) {
-    guard let actual else {
-        tb.expect(false, "\(message)：实际为 nil", line: line)
-        return
-    }
-    guard actual.width == expected.width, actual.height == expected.height else {
-        tb.expect(false, "\(message)：尺寸期望 \(expected.width)x\(expected.height)，实际 \(actual.width)x\(actual.height)", line: line)
-        return
-    }
-    if let first = actual.pixels.indices.first(where: { actual.pixels[$0] != expected.pixels[$0] }) {
-        let pixel = first / 4
-        tb.expect(false, "\(message)：像素不一致，首个差异在 (\(pixel % actual.width), \(pixel / actual.width))，实际 \(actual.pixels[first]) 期望 \(expected.pixels[first])", line: line)
-        return
-    }
-    tb.expect(true, message, line: line)
-}
-
 /// 跑长图拼接单测，返回失败断言数（0 = 全过）
 func runStitchTests() -> Int {
     tb.failures = 0
@@ -105,7 +88,7 @@ func runStitchTests() -> Int {
     var stitcher = TestStitcher(direction: .down)
     tb.expectEqual(stitcher.add(f0), .started, "第一帧 → started")
     tb.expectEqual(stitcher.add(f1), .appended(newLines: 48), "第二帧 → 拼入 48 行")
-    stExpectBufferEqual(stitcher.image, cropBuffer(content, x: 0, y: 0, width: W, height: 168), "拼完的长图 == 内容 0..168 行（逐像素一致）")
+    tb.expectBufferEqual(stitcher.image, cropBuffer(content, x: 0, y: 0, width: W, height: 168), "拼完的长图 == 内容 0..168 行（逐像素一致）")
 
     // ============================================================
     // MARK: - 垂直向下：多步累加（位移各不相同）
@@ -116,7 +99,7 @@ func runStitchTests() -> Int {
     tb.expectEqual(multi.add(frame(y: 45)), .appended(newLines: 45), "多步：第 2 帧位移 45")
     tb.expectEqual(multi.add(frame(y: 90)), .appended(newLines: 45), "多步：第 3 帧位移 45")
     tb.expectEqual(multi.add(frame(y: 140)), .appended(newLines: 50), "多步：第 4 帧位移 50")
-    stExpectBufferEqual(multi.image, cropBuffer(content, x: 0, y: 0, width: W, height: 260), "多步拼完 == 内容 0..260 行")
+    tb.expectBufferEqual(multi.image, cropBuffer(content, x: 0, y: 0, width: W, height: 260), "多步拼完 == 内容 0..260 行")
 
     // ============================================================
     // MARK: - 画面没动（到底了 / 没滚成）
@@ -125,7 +108,7 @@ func runStitchTests() -> Int {
     var still = TestStitcher(direction: .down)
     still.add(frame(y: 0))
     tb.expectEqual(still.add(frame(y: 0)), .unchanged, "同一帧再喂一次 → unchanged")
-    stExpectBufferEqual(still.image, f0, "unchanged 时画布不变")
+    tb.expectBufferEqual(still.image, f0, "unchanged 时画布不变")
 
     // 到底：最后一帧重复
     var atEnd = TestStitcher(direction: .down)
@@ -188,7 +171,7 @@ func runStitchTests() -> Int {
     blankStitcher.add(blankFrame(0))
     tb.expectEqual(blankStitcher.add(blankFrame(30)), .appended(newLines: 30), "空白页第 2 帧")
     tb.expectEqual(blankStitcher.add(blankFrame(75)), .appended(newLines: 45), "空白页第 3 帧")
-    stExpectBufferEqual(blankStitcher.image, cropBuffer(blankPage, x: 0, y: 0, width: W, height: 195),
+    tb.expectBufferEqual(blankStitcher.image, cropBuffer(blankPage, x: 0, y: 0, width: W, height: 195),
                         "空白页累加拼完 == 原页面 0..195 行")
 
     // ============================================================
@@ -206,7 +189,7 @@ func runStitchTests() -> Int {
     } else {
         tb.expect(false, "滚过头应失败，实际 \(overOutcome)")
     }
-    stExpectBufferEqual(overScrolled.image, f0, "失败时画布不变")
+    tb.expectBufferEqual(overScrolled.image, f0, "失败时画布不变")
 
     // 帧太小：连最小重叠都凑不够 → insufficientOverlap
     let tinyA = makeContent(width: 20, height: 8, seed: 1)
@@ -236,7 +219,7 @@ func runStitchTests() -> Int {
     limited.add(frame(y: 0))                                    // 高 120
     tb.expectEqual(limited.add(frame(y: 48)), .appended(newLines: 48), "120 → 168，没超 200")
     tb.expectEqual(limited.add(frame(y: 96)), .limitReached, "168 + 48 = 216 > 200 → limitReached")
-    stExpectBufferEqual(limited.image, cropBuffer(content, x: 0, y: 0, width: W, height: 168), "limitReached 时画布保持 168 行")
+    tb.expectBufferEqual(limited.image, cropBuffer(content, x: 0, y: 0, width: W, height: 168), "limitReached 时画布保持 168 行")
 
     // ============================================================
     // MARK: - PixelBuffer ⇄ CGImage 互转（方向正确：第 0 行是顶部）
