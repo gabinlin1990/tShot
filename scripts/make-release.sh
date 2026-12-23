@@ -2,8 +2,9 @@
 # 打 Release 包 + 生成 appcast.json（自建更新器用）。
 # 用法: bash scripts/make-release.sh ["更新说明"]
 # 产物: build/release/tShot-<版本>.zip、build/release/appcast.json
-# 说明: 没配开发者证书时用 ad-hoc 签名（CODE_SIGN_IDENTITY="-"），沙盒 entitlements 会一并签名；
-#       直接发 zip 给用户是 Gatekeeper 未认证包，用户需右键打开 / 系统设置里放行。
+# 签名: 默认用 Apple Development 证书（个人团队，Team 47P7D42GZW）签名 —— TCC 授权按「identifier + 证书」
+#       记录，换版本重建后仍然有效（不再每次更新都要重新授权屏幕录制）。
+#       可用 TSHOT_SIGN_IDENTITY / TSHOT_DEVELOPMENT_TEAM 覆盖；设 TSHOT_ADHOC=1 退回 ad-hoc 签名。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,14 +24,23 @@ if [ ! -x "$XCODE_DEV/usr/bin/xcodebuild" ]; then
   exit 1
 fi
 
-echo "==> 编译 Release（通用二进制 arm64 + x86_64，ad-hoc 签名）"
+SIGN_IDENTITY="${TSHOT_SIGN_IDENTITY:-Apple Development}"
+SIGN_TEAM="${TSHOT_DEVELOPMENT_TEAM:-47P7D42GZW}"
+if [ "${TSHOT_ADHOC:-0}" = "1" ]; then
+  SIGN_IDENTITY="-"; SIGN_TEAM=""; STYLE=Manual; EXTRA_SIGN="CODE_SIGNING_ALLOWED=YES"
+  echo "==> 编译 Release（通用二进制 arm64 + x86_64，ad-hoc 签名）"
+else
+  STYLE=Automatic; EXTRA_SIGN=""
+  echo "==> 编译 Release（通用二进制 arm64 + x86_64，Apple Development 签名，Team ${SIGN_TEAM}）"
+fi
 rm -rf build/dd build/release
 DEVELOPER_DIR="$XCODE_DEV" xcodebuild \
   -project tShot.xcodeproj -scheme tShot -configuration Release \
   -destination 'generic/platform=macOS' \
   -derivedDataPath build/dd \
-  CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" CODE_SIGNING_ALLOWED=YES \
+  CODE_SIGN_IDENTITY="$SIGN_IDENTITY" CODE_SIGN_STYLE="$STYLE" DEVELOPMENT_TEAM="$SIGN_TEAM" $EXTRA_SIGN \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+  -allowProvisioningUpdates \
   build > build-release.log 2>&1 || { tail -30 build-release.log; exit 1; }
 
 APP="build/dd/Build/Products/Release/tShot.app"
