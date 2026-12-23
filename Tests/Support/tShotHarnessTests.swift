@@ -63,6 +63,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runLongCapturePreviewLayoutTests(), 0, "长截图预览布局断言有失败")
     }
 
+    func testAutoScrollPlan() {
+        XCTAssertEqual(runAutoScrollPlanTests(), 0, "自动滚动决策断言有失败")
+    }
+
     func testOCRCrop() {
         XCTAssertEqual(runOCRCropTests(), 0, "OCR 裁剪断言有失败")
     }

@@ -51,6 +51,7 @@
     { "path": "Tests/Domain/ConfigRobustnessTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/CrossScreenComposeTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/AccessibilityItemsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/AutoScrollPlanTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/CrossScreenStitchTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/DocumentModelTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/GeometryTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

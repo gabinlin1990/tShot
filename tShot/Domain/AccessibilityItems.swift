@@ -7,6 +7,8 @@ enum PreviewButton: Equatable, CaseIterable {
     case pin
     case save
     case cancel
+    /// 「自动滚动 / 停止滚动」开关
+    case autoScroll
 }
 
 /// 录制控制条上的按钮 / 开关（无障碍元素的动作目标）
@@ -234,6 +236,52 @@ enum AccessibilityLabels {
         case .pin: return L10n.t("贴图", "Pin")
         case .save: return L10n.t("保存…", "Save…")
         case .cancel: return L10n.t("取消", "Cancel")
+        case .autoScroll: return previewAutoScrollButton(isScrolling: false)
+        }
+    }
+
+    // MARK: 自动滚动（长截图预览面板上的开关）
+
+    /// 自动滚动开关的标签（双态：开始 / 停止）
+    static func previewAutoScrollButton(isScrolling: Bool) -> String {
+        isScrolling
+            ? L10n.t("停止滚动", "Stop Scrolling")
+            : L10n.t("自动滚动", "Auto Scroll")
+    }
+
+    /// 自动滚动开关的悬停 / VoiceOver 帮助说明
+    static func previewAutoScrollHelp(isScrolling: Bool) -> String {
+        isScrolling
+            ? L10n.t("点一下立即停止发送滚动事件", "Click to stop sending scroll events right away")
+            : L10n.t("让这个选区自动向下滚动并继续拼接（需要辅助功能权限）",
+                     "Scroll this selection down automatically and keep stitching (needs Accessibility permission)")
+    }
+
+    /// 自动滚动进行中的状态值（VoiceOver 会在按钮后补一句）
+    static func previewAutoScrollValue() -> String {
+        L10n.t("滚动中", "scrolling")
+    }
+
+    /// 没有「辅助功能」权限时的面板提示（一行放得下：详细路径由系统授权弹窗 / 系统设置页给出）
+    static func autoScrollPermissionNeeded() -> String {
+        L10n.t("需要辅助功能权限：系统设置里勾选 tShot",
+               "Accessibility permission needed")
+    }
+
+    /// 自动滚动自动停下时的提示（警告行只有一行，文案保持短）
+    static func autoScrollStopReason(_ reason: AutoScrollStopReason) -> String? {
+        switch reason {
+        case .userRequested, .finished:
+            return nil
+        case .reachedLimit:
+            return L10n.t("已达最大长度，自动滚动已停止",
+                          "Max length reached — auto scroll stopped")
+        case .alignmentRisk:
+            return L10n.t("对齐有风险，自动滚动已停止",
+                          "Alignment risk — auto scroll stopped")
+        case .tooManyFailures(let count):
+            return L10n.t("连续 \(count) 帧没拼上，自动滚动已停止",
+                          "\(count) frames failed — auto scroll stopped")
         }
     }
 
@@ -466,12 +514,13 @@ enum AccessibilityItems {
 
     // MARK: - 长截图预览面板
 
-    /// 面板里的只读文本（方向 / 状态 / 警告）+ 四个按钮（完成 / 贴图 / 保存 / 取消）
+    /// 面板里的只读文本（方向 / 状态 / 警告）+ 五个按钮（自动滚动 / 完成 / 贴图 / 保存 / 取消）
     static func previewItems(bounds: CGRect,
                              canFinish: Bool,
                              statusText: String,
                              warningText: String?,
-                             direction: ScrollDirection?) -> [AccessibilityItem] {
+                             direction: ScrollDirection?,
+                             isAutoScrolling: Bool = false) -> [AccessibilityItem] {
         let rects = LongCapturePreviewLayout.rects(in: bounds)
         var items: [AccessibilityItem] = [
             AccessibilityItem(id: "preview.title",
@@ -493,6 +542,17 @@ enum AccessibilityItems {
                                            label: warningText,
                                            frame: rects.warning))
         }
+
+        // 自动滚动开关：一直可用（还没拼出图也能先开滚），标签随状态在「自动滚动 / 停止滚动」间切换
+        items.append(AccessibilityItem(
+            id: "preview.autoScroll",
+            role: .button,
+            label: AccessibilityLabels.previewAutoScrollButton(isScrolling: isAutoScrolling),
+            help: AccessibilityLabels.previewAutoScrollHelp(isScrolling: isAutoScrolling),
+            value: isAutoScrolling ? AccessibilityLabels.previewAutoScrollValue() : nil,
+            frame: rects.autoScrollButton,
+            action: .preview(.autoScroll)
+        ))
 
         let buttons: [(PreviewButton, CGRect, Bool)] = [
             (.finish, rects.finishButton, canFinish),
@@ -519,6 +579,7 @@ enum AccessibilityItems {
         case .pin: return "pin"
         case .save: return "save"
         case .cancel: return "cancel"
+        case .autoScroll: return "autoScroll"
         }
     }
 
