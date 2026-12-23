@@ -122,8 +122,11 @@ extension AppDelegate {
             let title = "\(formatter.string(from: entry.createdAt)) · \(entry.pixelWidth)×\(entry.pixelHeight)"
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.representedObject = entry.id
-            if let image = store.image(for: entry) {
-                item.image = thumbnail(from: image)
+            if let thumb = store.thumbnail(for: entry, maxPixel: 72) {
+                let ratio = min(1, 36 / CGFloat(max(thumb.width, thumb.height, 1)))
+                item.image = NSImage(cgImage: thumb,
+                                     size: CGSize(width: CGFloat(thumb.width) * ratio,
+                                                  height: CGFloat(thumb.height) * ratio))
             }
 
             let submenu = NSMenu()
@@ -155,12 +158,6 @@ extension AppDelegate {
         let clear = NSMenuItem(title: L10n.t("清空暂存", "Clear All"), action: #selector(shelfClear), keyEquivalent: "")
         clear.target = self
         recentMenu.addItem(clear)
-    }
-
-    /// 菜单缩略图（最长边 36pt）
-    private func thumbnail(from image: CGImage, maxSide: CGFloat = 36) -> NSImage {
-        let ratio = min(1, maxSide / CGFloat(max(image.width, 1)), maxSide / CGFloat(max(image.height, 1)))
-        return NSImage(cgImage: image, size: CGSize(width: CGFloat(image.width) * ratio, height: CGFloat(image.height) * ratio))
     }
 
     @objc func shelfPin(_ sender: NSMenuItem) {

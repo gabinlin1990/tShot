@@ -52,7 +52,8 @@ enum RecordingOutput {
                                  pasteboard: NSPasteboard = .general) throws {
         let data: Data
         do {
-            data = try Data(contentsOf: fileURL)
+            // 录屏文件可能很大：内存映射读取，不整块拷进堆
+            data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         } catch {
             throw OutputError.readFailed(error.localizedDescription)
         }

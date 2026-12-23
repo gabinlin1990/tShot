@@ -181,6 +181,26 @@ struct ShelfStore {
         return image(for: entry)
     }
 
+    /// 读缩略图：ImageIO 直接按最长边缩到 maxPixel，不把整张原图解码进内存
+    /// （菜单 / 历史网格用；原图可能是一屏 4K 或几万像素的长图）
+    func thumbnail(for entry: ShelfEntry, maxPixel: Int = 96) -> CGImage? {
+        guard maxPixel > 0 else { return nil }
+        let url = directory.appendingPathComponent(entry.fileName)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// 按 id 读缩略图
+    func thumbnail(id: String, maxPixel: Int = 96) -> CGImage? {
+        guard let entry = entries().first(where: { $0.id == id }) else { return nil }
+        return thumbnail(for: entry, maxPixel: maxPixel)
+    }
+
     /// 删掉一条暂存（索引 + 文件）；不存在返回 false
     @discardableResult
     func remove(id: String) -> Bool {

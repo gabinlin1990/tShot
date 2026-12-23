@@ -228,18 +228,9 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         pinButton.isEnabled = hasSelection
     }
 
-    /// 缩略图：用 ImageIO 按最长边缩到 480px，避免把几十张整屏大图同时解码进内存
+    /// 缩略图：ImageIO 按最长边缩到 480px（`ShelfStore.thumbnail`），避免把几十张整屏大图同时解码进内存
     private func makeThumbnail(for entry: ShelfEntry) -> NSImage? {
-        let url = store.directory.appendingPathComponent(entry.fileName)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 480
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
+        guard let cgImage = store.thumbnail(for: entry, maxPixel: 480) else { return nil }
         return NSImage(cgImage: cgImage, size: CGSize(width: cgImage.width, height: cgImage.height))
     }
 

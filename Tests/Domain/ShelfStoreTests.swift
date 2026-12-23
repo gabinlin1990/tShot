@@ -213,6 +213,21 @@ func runShelfStoreTests() -> Int {
     }
 
     // ============================================================
+    // MARK: - 缩略图（ImageIO 直接缩小，不解码整张原图）
+    // ============================================================
+
+    let thumbStore = ShelfStore(directory: root.appendingPathComponent("thumb", isDirectory: true))
+    let thumbEntry = thumbStore.add(image: shMakeImage(width: 40, height: 24, seed: 7),
+                                    pointSize: .zero, createdAt: t0, maxCount: 5)
+    if let thumbEntry, let thumb = thumbStore.thumbnail(for: thumbEntry, maxPixel: 10) {
+        shExpect(thumb.width > 0 && thumb.height > 0, "缩略图尺寸有效")
+        shExpect(max(thumb.width, thumb.height) <= 10, "缩略图最长边 ≤ maxPixel")
+    } else {
+        shExpect(false, "ShelfStore.thumbnail 生成失败")
+    }
+    shExpect(thumbStore.thumbnail(id: thumbEntry?.id ?? "", maxPixel: 0) == nil, "maxPixel 0 → nil")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

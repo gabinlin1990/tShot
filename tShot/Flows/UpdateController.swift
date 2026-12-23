@@ -131,7 +131,7 @@ final class UpdateController {
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw URLError(.badServerResponse)
         }
-        let data = try Data(contentsOf: temporaryURL)
+        let data = try Data(contentsOf: temporaryURL, options: .mappedIfSafe)
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard digest == feed.sha256 else {
             updateLogger.error("更新包校验失败：期望 \(feed.sha256, privacy: .public)，实际 \(digest, privacy: .public)")
