@@ -73,6 +73,40 @@ private func capStickyFrame(content: PixelBuffer, header: PixelBuffer, y: Int, h
     return PixelBuffer(width: content.width, height: height, pixels: data)
 }
 
+/// 暗色 UI 长内容：90% 以上是近黑背景，只有稀疏的亮色「文字行」（复现浏览器暗色聊天/代码页）。
+/// 这种内容下「整块平均亮度差」会被大片背景稀释，必须靠逐行比对才能区分真实位移和错位。
+private func capSparseContent(width: Int, height: Int, seed: Int = 0) -> PixelBuffer {
+    var data = [UInt8](repeating: 0, count: width * height * 4)
+    for y in 0..<height {
+        for x in 0..<width {
+            let i = (y * width + x) * 4
+            data[i] = 18
+            data[i + 1] = 19
+            data[i + 2] = 24
+            data[i + 3] = 255
+        }
+    }
+    // 每 36 行一条「文字行」：其中 4 行有稀疏亮像素（约 1/4 列），其余全是背景
+    for block in stride(from: 4, to: height - 4, by: 36) {
+        let lineId = UInt32(truncatingIfNeeded: block / 36) &+ UInt32(truncatingIfNeeded: seed) &* 7919
+        for row in 0..<4 {
+            let y = block + row
+            for x in 10..<(width - 10) {
+                var h = UInt32(truncatingIfNeeded: x &* 374761393) &+ lineId &* 668265263 &+ UInt32(row &* 97)
+                h = (h ^ (h >> 13)) &* 1274126177
+                h = h ^ (h >> 16)
+                guard (h & 0xFF) < 64 else { continue }
+                let i = (y * width + x) * 4
+                let v = UInt8(150 + (h >> 8) % 90)
+                data[i] = v
+                data[i + 1] = v
+                data[i + 2] = v
+            }
+        }
+    }
+    return PixelBuffer(width: width, height: height, pixels: data)
+}
+
 /// 从大图里裁一块（左上原点）
 private func capCrop(_ buffer: PixelBuffer, x: Int, y: Int, width: Int, height: Int) -> PixelBuffer {
     let rowBytes = width * 4
@@ -353,6 +387,43 @@ func runLongCaptureCaptureTests() -> Int {
     naive.add(sticky(y: 0))
     capExpectEqual(naive.add(sticky(y: 24)), .appended(direction: .down, newLines: 24), "老配置下小位移照样拼得上")
     capExpectEqual(naive.fixedBandLines, 40, "会话自己检测出了吸顶栏（配置里没写）")
+
+    // ============================================================
+    // MARK: - 暗色稀疏文字页（v1.0.12 回归：整块平均差被背景稀释 → 错位/重复拼接）
+    // ============================================================
+
+    let darkW = 120, darkH = 240
+    let darkContent = capSparseContent(width: darkW, height: 1100, seed: 3)
+    func darkFrame(y: Int) -> PixelBuffer { capCrop(darkContent, x: 0, y: y, width: darkW, height: darkH) }
+
+    // 真实位移必须逐像素对齐；后续追加的行数必须刚好是位移量，重叠区不重复拼入
+    var darkSession = LongCaptureSession(candidateDirections: [.down])
+    capExpectEqual(darkSession.add(darkFrame(y: 0)), .started, "暗色页首帧 → started")
+    capExpectEqual(darkSession.add(darkFrame(y: 96)), .appended(direction: .down, newLines: 96),
+                  "暗色页滚动 96 行 → 拼入 96 行（不被背景稀释误判）")
+    capExpectBufferEqual(darkSession.canvas,
+                         capCrop(darkContent, x: 0, y: 0, width: darkW, height: darkH + 96),
+                         "暗色页首帧→第二帧：逐像素一致、无重复行")
+    capExpectEqual(darkSession.add(darkFrame(y: 214)), .appended(direction: .down, newLines: 118),
+                  "暗色页继续滚动 118 行 → 拼入 118 行")
+    capExpectEqual(darkSession.add(darkFrame(y: 330)), .appended(direction: .down, newLines: 116),
+                  "暗色页继续滚动 116 行 → 拼入 116 行")
+    capExpectEqual(darkSession.add(darkFrame(y: 450)), .appended(direction: .down, newLines: 120),
+                  "暗色页半屏滚动 120 行 → 拼入 120 行")
+    capExpectBufferEqual(darkSession.canvas,
+                         capCrop(darkContent, x: 0, y: 0, width: darkW, height: darkH + 450),
+                         "暗色页连续多帧拼完：整张长图与源内容逐像素一致，无重影/无吞行")
+
+    // 完全没重叠的一帧（跳了 500 行）：背景占 90% 以上也不能被当成「对上了」
+    var darkJump = LongCaptureSession(candidateDirections: [.down])
+    darkJump.add(darkFrame(y: 0))
+    let jumpResult = darkJump.add(darkFrame(y: 500))
+    if case .failed = jumpResult {
+        capExpect(true, "暗色页跳屏（无重叠）→ 判失败，不硬拼")
+    } else {
+        capExpect(false, "暗色页跳屏应该判失败，实际 \(jumpResult)")
+    }
+    capExpectBufferEqual(darkJump.canvas, darkFrame(y: 0), "暗色页跳屏失败 → 画布保持基准，不重复拼接")
 
     if capFailures == 0 {
         print("✅ 长截图抓帧 \(capChecks) 项断言全部通过")

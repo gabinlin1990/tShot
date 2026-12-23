@@ -2,6 +2,16 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [1.0.13] - 2026-12-23
+
+### 修复：长截图重复拼接 / 文字被拦腰截断（回滚 v1.0.12 模板匹配方案）
+- 根因：v1.0.12 的 `TemplateMatcher` / `LongCaptureOverlap` 用整块亮度平均绝对差当相似度；暗色 UI 页面 90% 以上是近黑背景，把错位差异稀释到 0.89~0.91（阈值 0.90 / 0.85），错误位移照样通过 probe / confirm / overlap 校验，导致大段内容重复、接缝处文字被横向切断
+- 实测同一张暗色长页面：真实位移逐行配准色差 0、坏行 0%；错位 24~1200 行平均色差 23~26（阈值 8）、坏行占比 43%~48%（阈值 2%）→ 回滚长截图核心到 v1.0.11 的逐行配准方案（SCScreenshotManager 选区定时抓帧 + `CapturePacer` + `FixedBandDetector` + `LongCaptureSession`/`ScrollStitch`）
+- 删除 v1.0.12 新增的 `TemplateMatch.swift` / `DHash.swift` / `LongCaptureSampler.swift` 与 `TemplateMatchTests`（117 项断言）
+- 保留并加强蓝线修复：overlay/预览面板 `sharingType = .none`、边框/压暗外移选区外；启动抓帧前等浮窗上屏并把 `NSWindow.windowNumber` 显式传给 `ScreenRegionCapturer`（与 CGWindowList PID、bundleID 取并集，贴图窗除外）；保存面板关闭后等浮窗重新上屏再恢复抓帧，首帧基准与后续帧遮罩状态一致
+- 新增暗色稀疏文字页回归断言 9 项（`LongCaptureCaptureTests` 65 → 74）：连续 96/118/116/120 行滚动逐像素一致、无重复无吞行，无重叠跳屏判失败不硬拼
+- 版本 1.0.12 → 1.0.13（build 14）
+
 ## [1.0.12] - 2026-12-23
 
 ### 长截图方案调整：录屏流采样 + dHash + 原生模板匹配 + 定时拼接

@@ -86,9 +86,6 @@ swiftc -O \
   tShot/Capabilities/LongCapture/FixedBand.swift \
   tShot/Capabilities/LongCapture/CapturePacing.swift \
   tShot/Capabilities/LongCapture/FrameChange.swift \
-  tShot/Capabilities/LongCapture/TemplateMatch.swift \
-  tShot/Capabilities/LongCapture/DHash.swift \
-  tShot/Capabilities/LongCapture/LongCaptureSampler.swift \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/OutputPreferencesStore.swift \
@@ -119,7 +116,6 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
-  Tests/Capabilities/LongCapture/TemplateMatchTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/DocumentModelTests.swift \
   Tests/Domain/ToolbarLayoutTests.swift \

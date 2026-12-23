@@ -1,48 +1,46 @@
 import Cocoa
-import CoreMedia
 import UniformTypeIdentifiers
 import os
 
 private let longCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "LongCapture")
 
 /// 长截图模式的 AppKit 侧编排：
-/// 遮罩退场、把屏幕还给原 App → 用「录屏流」(SCStream) 持续采选区画面 →
-/// 采样判定（dHash 抖掉静止帧 + 模板匹配晋升基准；没中的 pending 临时帧接画布尾部可被替换）→
-/// 定时 0.8s 把保留的采样图拼进画布 →
+/// 遮罩退场、把屏幕还给原 App → 连续抓选区画面 → LongCaptureSession 自动识别方向并拼接 →
 /// 选区边框 + 左侧悬浮面板实时预览 → 完成（剪贴板）/ 贴图 / 保存（NSSavePanel）/ 取消。
-/// 所有退出路径都走 `finish()`：停掉采样流、关掉悬浮窗、回调 `onFinish`。
+/// 所有退出路径都走 `finish()`：停掉监测、关掉悬浮窗、回调 `onFinish`。
 ///
-/// 线程分工（主线程不能卡）：
-/// - 录屏流的帧回调（ScreenCaptureKitStream 的私有串行队列）：按 `sampleEveryFrames` 隔帧挑一帧，
-///   丢给 workQueue（那一帧以外的帧连图像都不转，省 CPU）；
-/// - `workQueue`（串行）：CMampleBuffer → PixelBuffer、采样判定（dHash / 模板匹配）、定时拼接，全在这里；
+/// 线程分工（抓帧要快，主线程不能卡）：
+/// - `monitorTask`：非主线程的抓帧循环，按 `CapturePacer` 的间隔抓选区画面（`ScreenRegionCapturer`：
+///   缓存 SCContentFilter + sourceRect 只抓选区）；
+/// - `workQueue`（串行）：转 PixelBuffer、去重、配准拼接（纯 CPU，会吃掉几毫秒到几十毫秒）全部在这里，
+///   会话状态也只在这里读写；
 /// - 主线程：只收「画布快照」刷预览，不参与任何像素运算。
-/// - `@unchecked Sendable` 是「有纪律的跨线程访问」的声明 —— 开关走 `stateLock`，
-///   采样 / 拼接状态只在 `workQueue` 上读写，其余（窗口 / 预览图片 / 快照）只在主线程碰。
+/// - 注意：`@unchecked Sendable` 是「有纪律的跨线程访问」的声明 —— 抓帧开关走 `stateLock`，
+///   会话状态只在 `workQueue` 上读写，其余（窗口 / 预览图片 / 快照）只在主线程碰。
 final class LongCaptureController: @unchecked Sendable {
     private let screen: NSScreen
     /// 选区（全局屏幕坐标，点）
     private let selectionScreenRect: CGRect
     /// 进入长截图前前台的那个 App（退出遮罩后把焦点还给它，滚轮才会滚它）
     private let previousApp: NSRunningApplication?
-    /// 采样 / 拼接的调参
-    private let tuning: LongCaptureTuning
+    private let config: StitchConfig
 
-    /// 采样判定状态（只在 workQueue 上读写）
-    private var sampler: LongCaptureSampler
-    /// 定时拼接状态（只在 workQueue 上读写）
-    private var assembler: LongCaptureAssembler
-    /// 录屏采样流（ScreenCaptureKit SCStream）
-    private let stream = ScreenCaptureKitStream()
-    /// 采样帧计数（只在录屏流的回调队列上读写）
-    private var streamFrameCount = 0
-    /// 把 CVPixelBuffer 转 CGImage 用（只在 workQueue 上用）
-    private let ciContext = CIContext()
+    /// 会话状态（只在 workQueue 上读写）
+    private var session: LongCaptureSession
     private var overlayWindow: NSWindow?
     private var previewPanel: LongCapturePreviewPanel?
     /// 自家浮窗（选区边框遮罩 + 左侧预览面板）的窗口号：直接取 `NSWindow.windowNumber`，
-    /// 不依赖有同步延迟的 CGWindowList；采集时作为显式排除列表传给录屏流。
+    /// 不依赖有同步延迟的 CGWindowList；采集时作为显式排除列表传给抓帧源。
     private var overlayWindowNumbers: Set<CGWindowID> = []
+    private var monitorTask: Task<Void, Never>?
+    /// 抓帧源（缓存 SCContentFilter；每帧只抓选区）
+    private var capturer: ScreenRegionCapturer?
+    /// 上一次处理过的原始画面（相同就不再喂给会话，省重复配准）——只在 workQueue 上读写
+    private var lastSeenFrame: PixelBuffer?
+    /// 抓帧节奏（只在抓帧循环里改）
+    private var pacer = CapturePacer()
+    /// 上一次抓帧的时刻（只在抓帧循环里读写）：算「快速对比」的速度用
+    private var lastTickDate: Date?
     /// 画布版本号：每拼进一帧 +1，用来避免同一张画布反复生成 CGImage
     private var canvasVersion = 0
     /// 最近一次画布快照（主线程读，刷新预览用）
@@ -51,11 +49,11 @@ final class LongCaptureController: @unchecked Sendable {
     private var previewImage: (version: Int, image: CGImage)?
     private var captureErrorText: String?
 
-    /// 采样 / 窗口事件（主线程）之间共享的开关
+    /// 抓帧循环 / 窗口事件（主线程）之间共享的开关
     private let stateLock = NSLock()
     private var pausedFlag = false
     private var finishedFlag = false
-    /// 采样判定 + 拼接的串行工作队列
+    /// 抓帧 / 拼接的串行工作队列
     private let workQueue = DispatchQueue(label: "tShot.longcapture.work", qos: .userInitiated)
 
     /// 结束（完成 / 保存成功 / 取消）后回调，让上层清掉引用
@@ -70,6 +68,15 @@ final class LongCaptureController: @unchecked Sendable {
         var version = 0
     }
 
+    /// 一次抓帧的结果
+    private struct FrameOutcome {
+        /// 这一帧交给会话的结果；nil = 没抓到新画面（和自己上一帧一样 / 已暂停 / 结束了）
+        var result: LongCaptureSession.FrameResult?
+        var snapshot: CanvasSnapshot
+        /// 「快速对比」出来的位移比例（位移线数 / 帧长，0...1）：估滚动速度 → 算下一帧的采样间隔
+        var shiftFraction: Double? = nil
+    }
+
     private var isPaused: Bool {
         get { stateLock.lock(); defer { stateLock.unlock() }; return pausedFlag }
         set { stateLock.lock(); pausedFlag = newValue; stateLock.unlock() }
@@ -81,17 +88,22 @@ final class LongCaptureController: @unchecked Sendable {
     }
 
     init(screen: NSScreen, selectionScreenRect: CGRect,
-         previousApp: NSRunningApplication?, tuning: LongCaptureTuning = LongCaptureTuning()) {
+         previousApp: NSRunningApplication?, config: StitchConfig = .default) {
         self.screen = screen
         self.selectionScreenRect = selectionScreenRect
         self.previousApp = previousApp
-        self.tuning = tuning
-        self.sampler = LongCaptureSampler(tuning: tuning)
-        self.assembler = LongCaptureAssembler(tuning: tuning)
+        self.config = config
+        self.session = LongCaptureSession(config: config)
     }
 
     func start() {
         presentOverlays()
+        capturer = ScreenRegionCapturer(
+            screen: screen,
+            selection: selectionScreenRect,
+            includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+            excludingOwnWindowNumbers: overlayWindowNumbers
+        )
         restorePreviousApp()
         startMonitoring()
     }
@@ -131,7 +143,7 @@ final class LongCaptureController: @unchecked Sendable {
         previewPanel = panel
         refreshPreview()
 
-        // 记录浮窗的可靠窗口号：之后建 SCStream 时显式排除，不靠 bundleID 猜测 / 等 CGWindowList 同步
+        // 记录浮窗可靠窗口号：之后建 SCContentFilter 时显式排除，不靠 bundleID 猜测 / 等 CGWindowList 同步
         var numbers = Set<CGWindowID>()
         for number in [overlay.windowNumber, panel.windowNumber] where number > 0 {
             numbers.insert(CGWindowID(number))
@@ -152,12 +164,11 @@ final class LongCaptureController: @unchecked Sendable {
         }
     }
 
-    // MARK: - 画面监测（录屏流采样 + 定时拼接）
+    // MARK: - 画面监测循环
 
-    /// 等自家浮窗真正上屏（CGWindowList 能看到）后再启动采集。
+    /// 等自家浮窗真正上屏（CGWindowList 能看到）后再抓第一帧。
     /// CGWindowList / 窗口服务器同步有几十毫秒延迟：必须等遮罩和预览面板都已登记，
-    /// 才能保证 SCStream 的排除过滤器和首帧基准是在「同一套遮罩」状态下建立的，
-    /// 不会出现首帧不带边、后续帧带边的状态差异。
+    /// 才能保证第一帧基准和后续帧是在「同一套遮罩」状态下采到的，不会出现首帧不带边、后续帧带边。
     private func waitUntilOverlaysOnScreen(_ ids: Set<CGWindowID>, timeout: TimeInterval = 1.0) async -> Bool {
         guard !ids.isEmpty else { return false }
         let deadline = Date().addingTimeInterval(timeout)
@@ -170,128 +181,106 @@ final class LongCaptureController: @unchecked Sendable {
     }
 
     private func startMonitoring() {
-        guard let displayID = screen.displayID else {
-            reportCaptureError(L10n.t("找不到这块屏幕的显示器", "Display not found"))
-            return
-        }
-        let region = RecordingRegion(displayID: displayID,
-                                     selection: selectionScreenRect,
-                                     screenFrame: screen.frame,
-                                     scale: screen.backingScaleFactor)
-        var options = RecordingOptions()
-        options.frameRate = tuning.streamFrameRate
-        options.showsCursor = false
-        options.capturesSystemAudio = false
-        options.capturesMicrophone = false
-        options.quality = .ultra
         let overlayIDs = overlayWindowNumbers
-
-        Task { [weak self] in
-            guard let self else { return }
-            let ready = await self.waitUntilOverlaysOnScreen(overlayIDs)
-            if self.isFinished { return }
-            if !ready {
-                longCaptureLogger.info("长图启动：等待浮窗上屏超时（ids=\(overlayIDs.count)），继续用显式窗口号排除")
+        // 抓帧循环跑在（非主线程的）并发执行器上：抓屏是 await 的，像素运算在 workQueue 上，
+        // 主线程只负责刷预览，所以滚动页面不会卡。
+        monitorTask = Task { [weak self] in
+            if let self { _ = await self.waitUntilOverlaysOnScreen(overlayIDs) }
+            if Task.isCancelled { return }
+            while !Task.isCancelled {
+                guard let self else { break }
+                if self.isFinished { break }
+                let delay = await self.captureTick()
+                if Task.isCancelled { break }
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
-            do {
-                // 整个长截图只建这一条 SCStream（同一份配置），首帧基准和后续帧都来自这条流；
-                // 启动前确保遮罩/预览浮窗已上屏并把它们的窗口号显式排除
-                try await self.stream.start(region: region, options: options,
-                                            excludingWindowNumbers: overlayIDs,
-                                            onFrame: { [weak self] sampleBuffer in
-                                                self?.handleStreamFrame(sampleBuffer)
-                                            },
-                                            onAudio: { _ in })
-            } catch {
-                let message = L10n.t("录屏采样启动失败：\(error.localizedDescription)",
-                                     "Screen sampling failed: \(error.localizedDescription)")
-                DispatchQueue.main.async { self.reportCaptureError(message) }
-                return
-            }
-            self.scheduleStitchTick()
         }
     }
 
-    /// 录屏流每来一帧（在 ScreenCaptureKitStream 的私有串行队列上）：
-    /// 按 `sampleEveryFrames` 隔帧取一帧送去分析；其它帧连图像都不转
-    private func handleStreamFrame(_ sampleBuffer: CMSampleBuffer) {
-        guard !isPaused, !isFinished else { return }
-        streamFrameCount += 1
-        let every = max(1, tuning.sampleEveryFrames)
-        guard streamFrameCount % every == 0 else { return }
-        workQueue.async { [weak self] in
-            self?.processSampledFrame(sampleBuffer)
+    /// 抓一帧选区画面：交给工作队列转像素 + 配准拼接，回主线程刷预览；返回下一次抓帧前睡多久
+    private func captureTick() async -> TimeInterval {
+        guard !isPaused, !isFinished, let capturer else { return CapturePacer.normal }
+        let now = Date()
+        do {
+            let image = try await capturer.capture()
+            let outcome = await process(image)
+            await MainActor.run { self.apply(outcome) }
+            let elapsed = lastTickDate.map { now.timeIntervalSince($0) } ?? CapturePacer.normal
+            lastTickDate = now
+            // 滚动中：用「快速对比出来的位移比例」估速度，按中庸的目标位移（≈1/4 帧长）定采样间隔
+            if let fraction = outcome.shiftFraction {
+                return pacer.adapt(toShiftFraction: fraction, elapsed: elapsed)
+            }
+            // 没新画面（和上一帧一模一样）按「没动」处理：节奏会自己放慢，省电
+            return pacer.adapt(to: outcome.result ?? .ignored)
+        } catch {
+            if !isPaused, !isFinished {
+                let message = L10n.t("抓帧失败：\(error.localizedDescription)",
+                                     "Frame capture failed: \(error.localizedDescription)")
+                await MainActor.run { self.reportCaptureError(message) }
+            }
+            return pacer.adapt(to: .failed(.lowConfidence(bestCost: .infinity)))
         }
     }
 
-    /// 工作队列上：CMSampleBuffer → PixelBuffer → 采样判定（dHash / 模板匹配晋升基准）
-    private func processSampledFrame(_ sampleBuffer: CMSampleBuffer) {
-        guard !isPaused, !isFinished else { return }
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-        guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent),
-              let buffer = PixelBuffer(cgImage: cgImage) else { return }
+    /// 把抓到的整屏/选区图交给工作队列：转 PixelBuffer → 去重 → 交给会话配准拼接（纯 CPU，不在主线程）
+    private func process(_ image: CGImage) async -> FrameOutcome {
+        let queue = workQueue
+        return await withCheckedContinuation { continuation in
+            queue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(returning: FrameOutcome(result: nil, snapshot: CanvasSnapshot()))
+                    return
+                }
+                continuation.resume(returning: self.processOnWorkQueue(image))
+            }
+        }
+    }
 
-        switch sampler.analyze(buffer) {
-        case .baseline:
-            longCaptureLogger.info("长图采样：第一帧基准")
-        case .promoted(let shiftY):
-            longCaptureLogger.info("长图采样：晋升新基准 shiftY=\(shiftY) samples=\(self.sampler.samples.count)")
-        case .unchanged, .rejected, .skipped:
+    /// 工作队列上的像素活（只碰工作队列的私有状态：session / lastSeenFrame / canvasVersion）：
+    /// 转 PixelBuffer、和上一帧一样就跳过、变了就喂给会话，最后把「画布快照」当结果带回主线程
+    private func processOnWorkQueue(_ image: CGImage) -> FrameOutcome {
+        let skipped = FrameOutcome(result: nil, snapshot: CanvasSnapshot())
+        guard !isPaused, !isFinished else { return skipped }
+        guard let buffer = PixelBuffer(cgImage: image) else { return skipped }
+        if let last = lastSeenFrame, last == buffer { return skipped }
+        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔
+        var shiftFraction: Double?
+        if let last = lastSeenFrame {
+            let horizontal = session.direction?.isHorizontal ?? false
+            let frameLines = horizontal ? buffer.width : buffer.height
+            if let shift = FrameChangeProbe.estimateShift(previous: last, current: buffer, horizontal: horizontal),
+               shift > 0, frameLines > 0 {
+                shiftFraction = Double(shift) / Double(frameLines)
+            }
+        }
+        lastSeenFrame = buffer
+
+        let result = session.add(buffer)
+        switch result {
+        case .started, .appended:
+            canvasVersion += 1
+        default:
             break
         }
-    }
-
-    /// 定时拼接：每 `stitchInterval` 秒（默认 0.8s）读一次「被保留下来的采样图」和 pending 临时帧，
-    /// 只把新晋升的样本接进画布（模板匹配坐标有缓存，同一样本对不重复匹配；没变化就不动；
-    /// pending 临时帧会替换旧 pending / 被晋升帧替换）
-    private func scheduleStitchTick() {
-        workQueue.asyncAfter(deadline: .now() + max(0.05, tuning.stitchInterval)) { [weak self] in
-            guard let self, !self.isFinished else { return }
-            self.stitchTick()
-            self.scheduleStitchTick()
+        if case .failed(let failure) = result {
+            longCaptureLogger.info("长图这一帧没拼上: \(String(describing: failure))")
         }
+        return FrameOutcome(result: result,
+                            snapshot: CanvasSnapshot(canvas: session.canvas,
+                                                     direction: session.direction,
+                                                     isAtLimit: session.isAtLimit,
+                                                     consecutiveFailures: session.consecutiveFailures,
+                                                     version: canvasVersion),
+                            shiftFraction: shiftFraction)
     }
 
-    private func stitchTick() {
-        guard !isPaused, !isFinished else { return }
-        switch assembler.tick(samples: sampler.samples,
-                              shifts: sampler.sampleShifts,
-                              pending: sampler.pendingSample,
-                              pendingHash: sampler.pendingHash) {
-        case .unchanged:
-            break
-        case .started:
-            publishSnapshot()
-        case .replaced:
-            longCaptureLogger.info("长图拼接：pending 临时帧更新，画布高 \(self.assembler.canvas?.height ?? 0)")
-            publishSnapshot()
-        case .appended(let lines):
-            longCaptureLogger.info("长图拼接：+\(lines) 行，画布高 \(self.assembler.canvas?.height ?? 0)")
-            publishSnapshot()
-        case .limitReached:
-            publishSnapshot()
-        }
-    }
-
-    /// 工作队列上：把当前画布状态打成快照丢到主线程刷新预览
-    private func publishSnapshot() {
-        canvasVersion += 1
-        let snapshot = CanvasSnapshot(canvas: assembler.canvas,
-                                      direction: assembler.canvas == nil ? nil : .down,
-                                      isAtLimit: assembler.hitLimit,
-                                      consecutiveFailures: 0,
-                                      version: canvasVersion)
-        DispatchQueue.main.async { [weak self] in
-            self?.applySnapshot(snapshot)
-        }
-    }
-
-    /// 主线程：更新快照、清掉上一次的错误、刷新预览
-    private func applySnapshot(_ newSnapshot: CanvasSnapshot) {
-        guard !isFinished else { return }
+    /// 回到主线程：更新快照、清掉上一次的抓帧错误、刷新预览（调用方负责在主线程调）
+    private func apply(_ outcome: FrameOutcome) {
+        guard !isFinished, let result = outcome.result else { return }
         if captureErrorText != nil { captureErrorText = nil }
-        snapshot = newSnapshot
+        guard result != .ignored else { return }   // 画面没动：不用重绘（省一次画布图片生成）
+        snapshot = outcome.snapshot
         refreshPreview()
     }
 
@@ -344,7 +333,7 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 当前画布图片（导出用）：从工作队列取一份最新快照，避免和抓帧线程抢会话状态
     private func currentCanvasImage() -> CGImage? {
-        let buffer = workQueue.sync { assembler.canvas }
+        let buffer = workQueue.sync { session.canvas }
         guard let buffer else { return nil }
         return buffer.makeCGImage()
     }
@@ -428,7 +417,7 @@ final class LongCaptureController: @unchecked Sendable {
         previewPanel?.displayIfNeeded()
         restorePreviousApp()
         refreshPreview()
-        // 保存面板关闭后同样等浮窗重新上屏再恢复采样，避免恢复瞬间的帧和暂停前状态不一致
+        // 保存面板关闭后同样等浮窗重新上屏再恢复抓帧，避免恢复瞬间的帧和暂停前状态不一致
         let ids = overlayWindowNumbers
         Task { [weak self] in
             guard let self else { return }
@@ -445,8 +434,8 @@ final class LongCaptureController: @unchecked Sendable {
     private func finish() {
         guard !isFinished else { return }
         isFinished = true
-        let stream = self.stream
-        Task { await stream.stop() }
+        monitorTask?.cancel()
+        monitorTask = nil
         // 与截图遮罩一致：close() + 断开 contentView，立刻释放视图 / 快照引用（不等 AppKit 回收窗口）
         overlayWindow?.close()
         overlayWindow?.contentView = nil

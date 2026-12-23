@@ -167,12 +167,18 @@ final class ScreenRegionCapturer {
     private let screen: NSScreen
     private let selection: CGRect
     private let includingOwnWindowNumbers: Set<CGWindowID>
+    /// 额外必须排除的自家窗口号（比如刚创建、CGWindowList 还没同步的选区边框遮罩/预览面板）
+    private let excludingOwnWindowNumbers: Set<CGWindowID>
     private var prepared: Prepared?
 
-    init(screen: NSScreen, selection: CGRect, includingOwnWindowNumbers: Set<CGWindowID> = []) {
+    init(screen: NSScreen,
+         selection: CGRect,
+         includingOwnWindowNumbers: Set<CGWindowID> = [],
+         excludingOwnWindowNumbers: Set<CGWindowID> = []) {
         self.screen = screen
         self.selection = selection
         self.includingOwnWindowNumbers = includingOwnWindowNumbers
+        self.excludingOwnWindowNumbers = excludingOwnWindowNumbers
     }
 
     /// 抓一帧选区画面（像素尺寸 = 选区点数 × backingScaleFactor）
@@ -206,8 +212,10 @@ final class ScreenRegionCapturer {
             throw CaptureError.displayNotFound
         }
 
-        // 自家 App 的窗口从画面里排除（状态栏图标、悬浮面板等）；贴图窗口例外，照常入画
+        // 自家 App 的窗口从画面里排除：显式浮窗 ID ∪ CGWindowList 按 PID 列出的在屏窗口 ∪ bundleID 兜底；
+        // 贴图窗口例外，照常入画
         let exclusion = OwnWindowExclusion(
+            explicitWindowIDs: excludingOwnWindowNumbers,
             listedWindowIDs: OwnWindowListing.onScreenWindowIDs(),
             ownBundleID: Bundle.main.bundleIdentifier
         )
