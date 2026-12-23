@@ -561,12 +561,7 @@ private final class HistoryThumbnailRootView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
-        let area = NSTrackingArea(rect: .zero,
-                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        hoverTrackingArea = area
+        rebuildHoverTrackingArea(&hoverTrackingArea)
     }
 
     override func mouseEntered(with event: NSEvent) {

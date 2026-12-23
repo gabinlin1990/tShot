@@ -214,12 +214,7 @@ private final class ThumbnailNotificationView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
-        let area = NSTrackingArea(rect: .zero,
-                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        hoverTrackingArea = area
+        rebuildHoverTrackingArea(&hoverTrackingArea, mouseMoved: false, alwaysActive: true)
     }
 
     override func mouseEntered(with event: NSEvent) {

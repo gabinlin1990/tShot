@@ -86,6 +86,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             guard let self else { return }
             self.applyTrim(.full(duration: self.duration), committed: true)
         }
+        previewView.onTogglePlayback = { [weak self] in self?.togglePreviewPlayback() }
+        previewView.onSeekTime = { [weak self] time in self?.seekPreview(to: time) }
     }
 
     required init?(coder: NSCoder) {
@@ -163,6 +165,27 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
     }
 
+    /// 空格：暂停 / 继续预览（GIF 没有 AVPlayer 时不响应）
+    private func togglePreviewPlayback() {
+        guard let player, !isTrimming, !didFinish else { return }
+        if player.timeControlStatus == .playing {
+            player.pause()
+        } else {
+            player.play()
+        }
+    }
+
+    /// 点裁剪条轨道：预览播放头跳到该时刻（裁剪中夹在保留区间内）
+    private func seekPreview(to time: TimeInterval) {
+        guard let player, !isTrimming, !didFinish else { return }
+        let trimmed = !trim.isFull(duration: duration)
+        let lower = trimmed ? trim.start : 0
+        let upper = trimmed ? max(trim.start, trim.end - 0.05) : max(0, duration - 0.05)
+        let target = min(max(time, lower), upper)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
     /// 把播放头挪到裁剪起点并继续播
     private func seekPlayerToTrimStart() {
         guard let player else { return }
@@ -233,6 +256,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         /// 松手（把预览播放头挪到新区间）
         var onTrimCommitted: ((RecordingTrim) -> Void)?
         var onResetTrim: (() -> Void)?
+        /// 空格：暂停 / 继续预览
+        var onTogglePlayback: (() -> Void)?
+        /// 点裁剪条空白：预览跳到该时刻
+        var onSeekTime: ((TimeInterval) -> Void)?
 
         private let videoView = VideoView(frame: .zero)
         private let imageView = NSImageView(frame: .zero)
@@ -292,6 +319,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             trimBar.onCommit = { [weak self] newTrim in
                 self?.onTrimCommitted?(newTrim)
             }
+            trimBar.onSeek = { [weak self] time in
+                self?.onSeekTime?(time)
+            }
         }
 
         required init?(coder: NSCoder) {
@@ -309,9 +339,11 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             self.duration = duration
             trimBar.configure(trim: trim, duration: duration)
             let trimmable = RecordingTrim.isTrimmable(duration: duration)
+            let trimmed = !trim.isFull(duration: duration)
             trimBar.isEnabled = trimmable && !isBusy
             resetButton.isHidden = !trimmable
-            resetButton.isEnabled = trimmable && !isBusy
+            resetButton.isEnabled = trimmable && !isBusy && trimmed
+            saveButton.title = trimmed ? L10n.t("保存裁剪…", "Save Trim…") : L10n.t("保存…", "Save…")
             refreshRangeLabel()
         }
 
@@ -321,6 +353,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             saveButton.isEnabled = !busy
             discardButton.isEnabled = !busy
             resetButton.isEnabled = !busy && RecordingTrim.isTrimmable(duration: duration)
+                && !trim.isFull(duration: duration)
             trimBar.isEnabled = !busy && RecordingTrim.isTrimmable(duration: duration)
             if busy {
                 spinner.isHidden = false
@@ -411,6 +444,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 onDiscard?()
                 return
             }
+            if event.keyCode == 49 {   // Space：暂停 / 继续预览
+                onTogglePlayback?()
+                return
+            }
             super.keyDown(with: event)
         }
 
@@ -434,6 +471,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     private final class TrimBarView: NSView {
         var onChange: ((RecordingTrim) -> Void)?
         var onCommit: ((RecordingTrim) -> Void)?
+        var onSeek: ((TimeInterval) -> Void)?
 
         var isEnabled = true {
             didSet {
@@ -465,12 +503,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
-            let area = NSTrackingArea(rect: .zero,
-                                      options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                      owner: self, userInfo: nil)
-            addTrackingArea(area)
-            hoverTrackingArea = area
+            rebuildHoverTrackingArea(&hoverTrackingArea, mouseMoved: true, alwaysActive: false)
         }
 
         override func mouseMoved(with event: NSEvent) {
@@ -603,12 +636,15 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         override func mouseDown(with event: NSEvent) {
             guard isEnabled else { return }
             let pointX = convert(event.locationInWindow, from: nil).x
-            // 选离点击处最近的那个把手（点区间外也能就近拖）
-            let startX = x(for: trim.start)
-            let endX = x(for: trim.end)
-            draggingHandle = abs(pointX - startX) <= abs(pointX - endX) ? .start : .end
-            needsDisplay = true
-            drag(toX: pointX)
+            // 点在把手上（含 4pt 缓冲）→ 拖动；点在轨道空白 → 预览播放头跳到该时刻
+            if let handle = nearestHandle(toX: pointX) {
+                draggingHandle = handle
+                hoveredHandle = handle
+                needsDisplay = true
+                drag(toX: pointX)
+            } else if duration > 0 {
+                onSeek?(fraction(atX: pointX) * duration)
+            }
         }
 
         override func mouseDragged(with event: NSEvent) {

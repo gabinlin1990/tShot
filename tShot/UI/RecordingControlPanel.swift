@@ -159,12 +159,7 @@ final class RecordingControlPanel {
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
-            let area = NSTrackingArea(rect: .zero,
-                                      options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                      owner: self, userInfo: nil)
-            addTrackingArea(area)
-            hoverTrackingArea = area
+            rebuildHoverTrackingArea(&hoverTrackingArea, mouseMoved: true, alwaysActive: true)
         }
 
         override func mouseMoved(with event: NSEvent) {
