@@ -1,5 +1,33 @@
 import CoreGraphics
 
+/// 长截图悬浮遮罩（选区压暗 + 选区边框）的几何（纯几何，可单测）。
+/// 选区边框和压暗都画在**选区之外**：即使系统把自家 overlay 采进画面，选区内部像素也不会被碰。
+enum LongCaptureOverlayGeometry {
+    /// 边框线宽（点）
+    static let borderLineWidth: CGFloat = 2
+    /// 边框内沿到选区边界的间隙（点）：留出 1 点，抗锯齿也渗不进选区
+    static let borderGap: CGFloat = 1
+    /// 边框路径中心线相对选区的外扩距离（点）= 间隙 + 线宽一半
+    static var borderCenterInset: CGFloat { borderGap + borderLineWidth / 2 }
+    /// 压暗镂空相对选区的外扩距离（点）：与边框内沿对齐，压暗不覆盖选区内
+    static var dimHoleInset: CGFloat { borderGap }
+
+    /// 边框描边路径矩形（中心线）
+    static func borderPathRect(for selection: CGRect) -> CGRect {
+        selection.insetBy(dx: -borderCenterInset, dy: -borderCenterInset)
+    }
+
+    /// 边框描边实际覆盖范围（含线宽）
+    static func borderStrokeBounds(for selection: CGRect) -> CGRect {
+        borderPathRect(for: selection).insetBy(dx: -borderLineWidth / 2, dy: -borderLineWidth / 2)
+    }
+
+    /// 压暗层的镂空矩形（选区 + 1 点间隙）
+    static func dimHoleRect(for selection: CGRect) -> CGRect {
+        selection.insetBy(dx: -dimHoleInset, dy: -dimHoleInset)
+    }
+}
+
 /// 长截图左侧预览面板的布局（纯几何，不依赖 AppKit，可单测）。
 /// 坐标约定：屏幕/选区用全局屏幕坐标（点，y 向上）；视图内用视图坐标（左下原点）。
 enum LongCapturePreviewLayout {

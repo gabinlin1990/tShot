@@ -13,6 +13,14 @@
 - `LongCaptureController` 改用 SCStream 录屏流采样（`ScreenCaptureKitStream`）+ 定时拼接，替换原来的 SCScreenshotManager 轮询抓帧（`CapturePacer`/`FrameChangeProbe`/`LongCaptureSession` 不再被长截图使用）
 - 新增 `TemplateMatchTests` 102 项
 
+### 修复：长截图结果混入 tShot 自身的蓝色选区边框
+- 根因：长截图选区边框遮罩是 `.screenSaver` 层级的透明 overlay，ScreenCaptureKit 排自家窗口时漏掉它，边框边缘被逐帧采进画面，拼完变成两侧竖蓝线 + 每帧底部接缝处的横蓝线
+- 修复（三层兜底）：
+  - 选区边框整圈画到**选区之外**（内沿距选区 1pt），压暗镂空同步外扩 1pt（`LongCaptureOverlayGeometry`）：即使 overlay 被采进画面，选区内部像素也完全不受影响
+  - overlay 与预览面板窗口 `sharingType = .none`，禁止被屏幕采集读取
+  - 排除自家窗口补 `CGWindowList` 按 PID 取窗口号（不依赖可能为 nil 的 `SCWindow.owningApplication`）；`ScreenCaptureKitStream` 优先按整个自家 App 排除
+- `LongCapturePreviewLayoutTests` +16 项（悬浮遮罩几何断言）
+
 ## [1.0.11] - 2026-12-23
 
 ### 修复：更新后弹「应用程序“tShot”无法打开 (-47)」

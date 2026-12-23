@@ -74,3 +74,4 @@ docs/                   # 文档（本目录）
 - **为什么还要 `NSApp.activate(ignoringOtherApps: true)`**：macOS 14+ 新的 `NSApp.activate()` 在热键唤起这种后台时机**不生效**（实测 `isActive` 仍为 false），键盘事件还会发给原来的 App；旧 API 实测有效。只在前台才激活，避免对系统玻璃窗口（`_NSGlassEffectWindow`）调 makeKeyWindow 刷警告。
 - **两套坐标系**：选区是 Cocoa 屏幕坐标（主屏左下为原点、单位点）；`CGImage.cropping` 是左上原点、像素。`CaptureGeometry` 负责翻转 Y 并乘「图像像素 ÷ 屏幕点」的比例。
 - **偶奇填充**：`NSBezierPath` 偶奇规则（大矩形 + 选区小矩形）＝选区外压暗、选区保持原亮度，不需要透明洞。
+- **长截图 overlay 不能被采进画面**：长截图要一边采选区一边显示选区边框/预览面板，但 `.screenSaver` 级透明 overlay 可能漏过 ScreenCaptureKit 的排除窗口；因此边框整圈画在选区之外（内沿距选区 1pt）、压暗镂空也外扩 1pt（`LongCaptureOverlayGeometry`，有单测），再叠加 overlay `sharingType = .none` 与按 PID 排除自家窗口，选区内部永远不被自身界面污染。

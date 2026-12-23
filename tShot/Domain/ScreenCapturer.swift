@@ -21,6 +21,24 @@ enum CaptureError: LocalizedError {
     }
 }
 
+/// 列出当前进程在屏上的窗口号（包含透明 / `.screenSaver` 层级的 overlay）。
+/// 不依赖 `SCWindow.owningApplication`（它对无标题/透明窗口可能为 nil），避免自家边框被采进画面。
+enum OwnWindowListing {
+    static func onScreenWindowIDs() -> Set<CGWindowID> {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        let pid = Int(getpid())
+        var ids = Set<CGWindowID>()
+        for entry in windows {
+            guard let owner = entry[kCGWindowOwnerPID as String] as? Int, owner == pid,
+                  let number = entry[kCGWindowNumber as String] as? Int else { continue }
+            ids.insert(CGWindowID(number))
+        }
+        return ids
+    }
+}
+
 enum ScreenCapturer {
     /// 抓取整块屏幕（冻结画面）。
     /// 遮罩显示前先调这个；之后遮罩窗口里画的就是这张不透明图片，底下没有任何真实窗口。
@@ -42,9 +60,12 @@ enum ScreenCapturer {
 
         // 把自家 App 的窗口从画面里排除（状态栏图标等）；贴图窗口例外，照常入画
         let myBundleID = Bundle.main.bundleIdentifier
+        let ownWindowIDs = OwnWindowListing.onScreenWindowIDs()
         let ownWindows = content.windows.filter { window in
+            guard !includingOwnWindowNumbers.contains(window.windowID) else { return false }
+            if ownWindowIDs.contains(window.windowID) { return true }
             guard let myBundleID, let app = window.owningApplication else { return false }
-            return app.bundleIdentifier == myBundleID && !includingOwnWindowNumbers.contains(window.windowID)
+            return app.bundleIdentifier == myBundleID
         }
 
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
@@ -168,9 +189,12 @@ final class ScreenRegionCapturer {
 
         // 自家 App 的窗口从画面里排除（状态栏图标、悬浮面板等）；贴图窗口例外，照常入画
         let myBundleID = Bundle.main.bundleIdentifier
+        let ownWindowIDs = OwnWindowListing.onScreenWindowIDs()
         let ownWindows = content.windows.filter { window in
+            guard !includingOwnWindowNumbers.contains(window.windowID) else { return false }
+            if ownWindowIDs.contains(window.windowID) { return true }
             guard let myBundleID, let app = window.owningApplication else { return false }
-            return app.bundleIdentifier == myBundleID && !includingOwnWindowNumbers.contains(window.windowID)
+            return app.bundleIdentifier == myBundleID
         }
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
 

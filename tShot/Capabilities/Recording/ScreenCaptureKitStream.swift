@@ -30,12 +30,22 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
             throw RecordingError.displayUnavailable(region.displayID)
         }
 
-        // 2. 排除自家 App 的窗口
+        // 2. 排除自家 App 的窗口：优先按整个 App 排除（覆盖透明/高层级 overlay），
+        //    应用列表里找不到时再按窗口号 + bundle 逐个排除
         let ownBundleID = Bundle.main.bundleIdentifier
-        let ownWindows = content.windows.filter { window in
-            window.owningApplication?.bundleIdentifier == ownBundleID
+        let filter: SCContentFilter
+        if let ownBundleID,
+           let ownApp = content.applications.first(where: { $0.bundleIdentifier == ownBundleID }) {
+            filter = SCContentFilter(display: display, excludingApplications: [ownApp], exceptingWindows: [])
+        } else {
+            let ownWindowIDs = OwnWindowListing.onScreenWindowIDs()
+            let ownWindows = content.windows.filter { window in
+                if ownWindowIDs.contains(window.windowID) { return true }
+                guard let ownBundleID, let app = window.owningApplication else { return false }
+                return app.bundleIdentifier == ownBundleID
+            }
+            filter = SCContentFilter(display: display, excludingWindows: ownWindows)
         }
-        let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
 
         // 3. 只采选区：sourceRect 用屏幕左上原点点坐标；宽高用偶数像素尺寸
         let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)

@@ -441,17 +441,17 @@ private final class LongCaptureBorderView: NSView {
     override var isOpaque: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
-        // 选区外压暗（偶奇规则：大矩形 + 选区 → 选区保持原亮度）
+        // 选区外压暗（偶奇规则：大矩形 + 略外扩的镂空 → 选区内部保持原亮度，抗锯齿也不进选区）
         let dim = NSBezierPath(rect: bounds)
-        dim.appendRect(selectionRect)
+        dim.appendRect(LongCaptureOverlayGeometry.dimHoleRect(for: selectionRect))
         dim.windingRule = .evenOdd
         NSColor(white: 0, alpha: 0.32).setFill()
         dim.fill()
 
-        // 选区边框
+        // 选区边框：整圈画在选区外（内沿与选区留 1 点间隙），绝不被长截图采样进选区画面
         NSColor(srgbRed: 0.25, green: 0.62, blue: 1.0, alpha: 1).setStroke()
-        let border = NSBezierPath(rect: selectionRect.insetBy(dx: -1, dy: -1))
-        border.lineWidth = 2
+        let border = NSBezierPath(rect: LongCaptureOverlayGeometry.borderPathRect(for: selectionRect))
+        border.lineWidth = LongCaptureOverlayGeometry.borderLineWidth
         border.stroke()
 
         // 提示文字：选区上方，放不下放下面；带深色小底板，什么背景上都看得清
@@ -484,6 +484,8 @@ private final class LongCaptureOverlayWindow: NSWindow {
         hasShadow = false
         ignoresMouseEvents = true
         level = .screenSaver
+        // 兜底：即使 ScreenCaptureKit 的排除窗口没生效，窗口内容也不允许被其他进程/录屏读取
+        sharingType = .none
         isMovable = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]

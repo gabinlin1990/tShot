@@ -145,6 +145,44 @@ func runLongCapturePreviewLayoutTests() -> Int {
     plExpectClose(rects.preview.height, 240, "预览视口高 240")
 
     // ============================================================
+    // MARK: - 悬浮遮罩几何：边框 / 压暗都在选区外，不侵入采样画面
+    // ============================================================
+
+    let overlaySelection = CGRect(x: 400, y: 200, width: 500, height: 300)
+    let borderPath = LongCaptureOverlayGeometry.borderPathRect(for: overlaySelection)
+    plExpectClose(borderPath.minX, overlaySelection.minX - 2, "边框路径中心线左扩 2")
+    plExpectClose(borderPath.maxX, overlaySelection.maxX + 2, "边框路径中心线右扩 2")
+    plExpectClose(borderPath.minY, overlaySelection.minY - 2, "边框路径中心线下扩 2")
+    plExpectClose(borderPath.maxY, overlaySelection.maxY + 2, "边框路径中心线上扩 2")
+
+    let strokeBounds = LongCaptureOverlayGeometry.borderStrokeBounds(for: overlaySelection)
+    plExpectClose(strokeBounds.minX, overlaySelection.minX - 3, "描边外沿左扩 3（线宽 2 的一半 + 中心线 2）")
+    plExpectClose(strokeBounds.maxX, overlaySelection.maxX + 3, "描边外沿右扩 3")
+    plExpectClose(strokeBounds.minY, overlaySelection.minY - 3, "描边外沿下扩 3")
+    plExpectClose(strokeBounds.maxY, overlaySelection.maxY + 3, "描边外沿上扩 3")
+
+    let strokeInner = strokeBounds.insetBy(dx: LongCaptureOverlayGeometry.borderLineWidth,
+                                           dy: LongCaptureOverlayGeometry.borderLineWidth)
+    plExpect(strokeInner.minX < overlaySelection.minX, "描边内沿在选区左外（不盖住选区像素）")
+    plExpect(strokeInner.maxX > overlaySelection.maxX, "描边内沿在选区右外")
+    plExpect(strokeInner.minY < overlaySelection.minY, "描边内沿在选区下外")
+    plExpect(strokeInner.maxY > overlaySelection.maxY, "描边内沿在选区上外")
+    plExpectClose((overlaySelection.minX - strokeInner.minX) * 2, 2, "2x 屏上边框内沿距选区边界 2 px")
+
+    let dimHole = LongCaptureOverlayGeometry.dimHoleRect(for: overlaySelection)
+    plExpectEqual(dimHole, strokeInner, "压暗镂空与描边内沿对齐（无缝衔接且不压暗选区）")
+    plExpect(dimHole.minX < overlaySelection.minX && dimHole.maxX > overlaySelection.maxX
+             && dimHole.minY < overlaySelection.minY && dimHole.maxY > overlaySelection.maxY,
+             "压暗镂空完整包住选区（抗锯齿不会渗入选区内部）")
+
+    // 分数坐标选区：外扩后仍然严格包住选区
+    let fractional = CGRect(x: 100.5, y: 200.25, width: 300.5, height: 200.5)
+    let fractionalHole = LongCaptureOverlayGeometry.dimHoleRect(for: fractional)
+    plExpect(fractionalHole.minX < fractional.minX && fractionalHole.maxX > fractional.maxX
+             && fractionalHole.minY < fractional.minY && fractionalHole.maxY > fractional.maxY,
+             "分数坐标选区：镂空仍严格包住选区")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

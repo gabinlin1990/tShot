@@ -12,6 +12,8 @@ final class LongCapturePreviewPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = true
         level = .screenSaver
+        // 兜底：预览面板（选区铺满屏幕时可能压在选区上）不进入采样的画面
+        sharingType = .none
         isFloatingPanel = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
