@@ -94,6 +94,14 @@ class SelectionView: NSView {
     var textEditorFontSize: CGFloat = 24
     var textEditorColor: NSColor = .white
 
+    // 选区数值精确输入（Tab / 双击选区内部打开；见 SelectionView+NumericEdit）
+    /// 内联数值编辑面板（宽 / 高 / X / Y，像素）；nil = 没在编辑
+    var numericEditor: SelectionNumericEditorView?
+    /// 系统把 ⌃+左键 当右键事件送来时的按下起点（按住 ⌃ 拖动 = 从中心建选区）
+    var controlDragAnchor: CGPoint?
+    /// ⌃ 拖动是否已转入左键拖框流程（越过单击容差才算拖）
+    var controlDragStarted = false
+
     // 选区体验打磨：光标跟随状态（十字线 / 窗口候选高亮 / 吸附参考线 / 放大镜取色）
     /// 光标位置（视图坐标；nil = 光标还没进过遮罩）
     var cursorPoint: CGPoint?
@@ -247,7 +255,7 @@ class SelectionView: NSView {
     /// 悬停高亮：命中工具栏按钮就记下来并重画（悬停内容没变就不重画，省电）
     func updateToolbarHover(at point: CGPoint) {
         var hovered: SelectionToolbarItem?
-        if textEditor == nil, case .none = mode, !isRecordingPicker, !isShortcutHelpVisible,
+        if textEditor == nil, numericEditor == nil, case .none = mode, !isRecordingPicker, !isShortcutHelpVisible,
            let layout = toolbarLayout() {
             hovered = layout.item(at: point, tools: annotationTools)
         }
@@ -259,7 +267,7 @@ class SelectionView: NSView {
 
     /// 悬停工具栏按钮 / 滑块：记录自绘气泡文案与锚点（中文或英文，随语言设置）；其余清空
     func updateHoverTooltip(at point: CGPoint) {
-        guard textEditor == nil, case .none = mode, !isRecordingPicker, !isShortcutHelpVisible,
+        guard textEditor == nil, numericEditor == nil, case .none = mode, !isRecordingPicker, !isShortcutHelpVisible,
               let layout = toolbarLayout(), layout.frame.contains(point) else {
             clearHoverTooltip()
             return

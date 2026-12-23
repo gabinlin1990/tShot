@@ -99,6 +99,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runSelectionSnapTests(), 0, "选区吸附断言有失败")
     }
 
+    func testSelectionNumericEdit() {
+        XCTAssertEqual(runSelectionNumericEditTests(), 0, "选区数值精确输入断言有失败")
+    }
+
     func testColorMagnifier() {
         XCTAssertEqual(runColorMagnifierTests(), 0, "放大镜断言有失败")
     }

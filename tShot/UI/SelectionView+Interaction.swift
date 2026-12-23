@@ -6,7 +6,12 @@ extension SelectionView {
     // MARK: - 鼠标
 
     override func mouseDown(with event: NSEvent) {
-        let point = clamped(convert(event.locationInWindow, from: nil))
+        handleMouseDown(atPoint: clamped(convert(event.locationInWindow, from: nil)),
+                        clickCount: event.clickCount)
+    }
+
+    /// 按下处理（左键；以及按住 ⌃ 拖动时由右键事件转进来的那一路，起点用按下那一刻的位置）
+    func handleMouseDown(atPoint point: CGPoint, clickCount: Int) {
         cursorPoint = point                       // 十字线 / 放大镜跟着光标
         if !windowCandidatesLoaded { refreshWindowCandidates() }
         clearHoverTooltip()                       // 按下后收起悬停说明
@@ -20,6 +25,13 @@ extension SelectionView {
         // 文本框正在编辑：点到外面 = 收下文字结束编辑，这一下先不干别的
         if textEditor != nil {
             endTextEditing(commit: true)
+            return
+        }
+
+        // 数值输入面板打开时：点到面板外 = 应用（非法输入留在面板里改）；面板内的空白处吞掉
+        if let editor = numericEditor {
+            if editor.frame.contains(point) { return }
+            applyNumericEdit(editor.texts())
             return
         }
 
@@ -66,10 +78,18 @@ extension SelectionView {
         }
 
         // ①.5 双击已有文本标注 → 重新进入原位文字编辑（预填原文；工具激活时也能双击）
-        if !isRecordingPicker, event.clickCount == 2, textEditor == nil,
+        if !isRecordingPicker, clickCount == 2, textEditor == nil,
            let index = SelectionInteraction.textAnnotationIndex(at: point, annotations: annotations) {
             selectAnnotation(index)
             beginTextEditing(existing: annotations[index])
+            return
+        }
+
+        // ①.6 双击选区内部（没工具、没标注）→ 打开数值精确输入面板（Tab 键同效）
+        if clickCount == 2, session.activeTool == nil, annotations.isEmpty,
+           SelectionGeometry.isValid(selection), selection.contains(point),
+           canOpenNumericEditor() {
+            openNumericEditor()
             return
         }
 
@@ -172,6 +192,8 @@ extension SelectionView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        // ⌃+左键 被系统拆成「右键按下 + 左键拖动」时的兜底：按按下那一刻的起点转入拖框流程
+        beginControlDragIfNeeded(at: clamped(convert(event.locationInWindow, from: nil)))
         let rawPoint = convert(event.locationInWindow, from: nil)
         let point = clamped(rawPoint)
         cursorPoint = point                       // 十字线跟着光标（拖框 / 移动 / 标注时照常显示）
@@ -179,11 +201,12 @@ extension SelectionView {
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
         let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
         let square = event.modifierFlags.contains(.shift)       // 按住 Shift 约束正方形
+        let centered = event.modifierFlags.contains(.control)   // 按住 Control 从中心缩放
         switch mode {
         case .creating:
             // 建框：拖动点吸附到窗口边 / 屏幕边 / 角（起点保持按下位置；跨屏时允许越过本屏边缘）
             selection = snappedCreateRect(from: anchor, to: freePoint, snapping: snapping,
-                                          constrainSquare: square)
+                                          constrainSquare: square, centered: centered)
             updateSnapGuides(for: selection, snapping: snapping)
         case .moving:
             // 移动选区：整块吸附
@@ -224,6 +247,16 @@ extension SelectionView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        // ⌃+左键 的收尾（右键按下 + 左键松开 / 拖动的混合投递）：没拖动就仍当右键取消
+        if controlDragStarted || controlDragAnchor != nil {
+            let started = controlDragStarted
+            controlDragStarted = false
+            controlDragAnchor = nil
+            guard started else {
+                onCancel?()
+                return
+            }
+        }
         let rawPoint = convert(event.locationInWindow, from: nil)
         let point = clamped(rawPoint)
         cursorPoint = point
@@ -231,13 +264,14 @@ extension SelectionView {
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
         let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
         let square = event.modifierFlags.contains(.shift)       // 按住 Shift 约束正方形
+        let centered = event.modifierFlags.contains(.control)   // 按住 Control 从中心缩放
         switch mode {
         case .creating:
             // 单击（没拖出框）→ 光标下的窗口整体做选区（iShot 式）；拖拽 → 拖动点吸附后建框（起点不吸）
             selection = SelectionSnap.finishedCreating(from: anchor, to: freePoint,
                                                        windowFrames: windowFrames,
                                                        candidates: snapping ? snapCandidates() : .empty,
-                                                       constrainSquare: square)
+                                                       constrainSquare: square, centered: centered)
         case .moving:
             selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset, snapping: snapping)
         case .resizing(let handle):
@@ -334,6 +368,58 @@ extension SelectionView {
             hideShortcutHelp()
             return
         }
+        // 数值编辑面板打开时：右键只收起面板（不退出本次截图）
+        if numericEditor != nil {
+            closeNumericEditor()
+            return
+        }
+        // macOS 把 ⌃+左键 当右键事件送来；而按住 ⌃ 拖框是「从中心缩放」。
+        // 这里先记下起点：真拖动了（超出单击容差）再转进左键拖框流程，纯 ⌃ 单击仍当右键取消。
+        guard event.modifierFlags.contains(.control), !isPassiveCrossScreen else {
+            onCancel?()
+            return
+        }
+        let point = clamped(convert(event.locationInWindow, from: nil))
+        // 落在工具栏 / 色盘上不做 ⌃ 拖框（否则一按下就会点到按钮）
+        if let layout = toolbarLayout(), layout.frame.contains(point) {
+            onCancel?()
+            return
+        }
+        if let picker = pickerLayout(), picker.frame.contains(point) {
+            onCancel?()
+            return
+        }
+        controlDragAnchor = point
+        controlDragStarted = false
+    }
+
+    /// ⌃ 拖动：越过单击容差后按按下那一刻的起点进入正常拖框流程（建框时 ⌃ 生效 → 从中心缩放）
+    override func rightMouseDragged(with event: NSEvent) {
+        beginControlDragIfNeeded(at: clamped(convert(event.locationInWindow, from: nil)))
+        guard controlDragStarted else { return }
+        mouseDragged(with: event)
+    }
+
+    /// ⌃ 松手：拖过 → 走正常鼠标松手流程；没拖（纯 ⌃ 单击）→ 照旧当右键取消
+    override func rightMouseUp(with event: NSEvent) {
+        if controlDragStarted {
+            controlDragStarted = false
+            controlDragAnchor = nil
+            mouseUp(with: event)
+            return
+        }
+        guard controlDragAnchor != nil else { return }
+        controlDragAnchor = nil
         onCancel?()
+    }
+
+    /// ⌃ 拖动起步：还没越过单击容差就只更新光标；越过之后按按下那一刻的起点进入正常按下 / 拖动流程。
+    /// 起点清掉就不再有 pending 状态，避免左右键事件混投时重复进入。
+    private func beginControlDragIfNeeded(at point: CGPoint) {
+        guard let anchorPoint = controlDragAnchor else { return }
+        guard hypot(point.x - anchorPoint.x, point.y - anchorPoint.y) > SelectionSnap.clickSlop else { return }
+        controlDragAnchor = nil
+        controlDragStarted = true
+        handleMouseDown(atPoint: anchorPoint, clickCount: 1)
     }
 }
