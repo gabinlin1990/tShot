@@ -114,6 +114,8 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
     case microphoneUnavailable
     /// 麦克风采集启动 / 运行失败
     case microphoneFailed(String)
+    /// 录后裁剪失败（导出新文件 / 重写 GIF 出错）
+    case trimFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -135,6 +137,8 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
             return L10n.t("找不到可用的麦克风", "No microphone available")
         case .microphoneFailed(let message):
             return L10n.t("麦克风采集失败：\(message)", "Microphone capture failed: \(message)")
+        case .trimFailed(let message):
+            return L10n.t("裁剪失败：\(message)", "Trim failed: \(message)")
         }
     }
 }
