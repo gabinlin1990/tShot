@@ -725,7 +725,37 @@ private final class SettingsSidebarCellView: NSTableCellView {
 
 /// 侧栏选中行：内缩圆角胶囊（accent 淡底 + 细边），替代默认整行蓝条
 private final class SettingsSidebarRowView: NSTableRowView {
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
+
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if !isHovered { isHovered = true; needsDisplay = true }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if isHovered { isHovered = false; needsDisplay = true }
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        guard isHovered, !isSelected else { return }
+        let rect = bounds.insetBy(dx: 8, dy: 3)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7)
+        NSColor.labelColor.withAlphaComponent(0.06).setFill()
+        path.fill()
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }

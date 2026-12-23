@@ -23,6 +23,7 @@ final class OCRResultPanelController: NSWindowController {
     private let refineButton = NSButton(title: "", target: nil, action: nil)
     private let openLinkButton = NSButton(title: "", target: nil, action: nil)
     private let hintLabel = NSTextField(labelWithString: "")
+    private let refineSpinner = NSProgressIndicator()
     /// 二维码/条码里的链接（有才显示「打开链接」按钮）
     private var linkURL: URL?
     /// 是否识别到二维码/条码（决定窗口标题）
@@ -86,7 +87,15 @@ final class OCRResultPanelController: NSWindowController {
         refineButton.title = L10n.t("识别中…", "Recognizing…")
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.stringValue = L10n.t("正在精确识别，请稍候…", "Running accurate OCR, please wait…")
+        refineSpinner.isHidden = false
+        refineSpinner.startAnimation(nil)
         layoutContent()
+    }
+
+    /// 停下「识别中」转圈（成功 / 失败 / 关窗共用）
+    private func stopRefineSpinner() {
+        refineSpinner.stopAnimation(nil)
+        refineSpinner.isHidden = true
     }
 
     /// 精确档识别成功：替换文本、标题去掉「快速档」、收起提示与按钮
@@ -98,6 +107,7 @@ final class OCRResultPanelController: NSWindowController {
         textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
         window?.title = Self.panelTitle(level: .accurate, isBarcode: isBarcode)
         isRefining = false
+        stopRefineSpinner()
         refineButton.title = L10n.t("精确识别", "Accurate OCR")
         refineButton.isEnabled = true
         refineButton.isHidden = true
@@ -109,6 +119,7 @@ final class OCRResultPanelController: NSWindowController {
     /// 精确档失败：保留快速结果、按钮恢复可重试、提示里说明原因
     func failRefining(message: String) {
         isRefining = false
+        stopRefineSpinner()
         refineButton.title = L10n.t("精确识别", "Accurate OCR")
         refineButton.isEnabled = true
         hintLabel.textColor = .systemOrange
@@ -193,6 +204,14 @@ final class OCRResultPanelController: NSWindowController {
         }
         content.addSubview(hintLabel)
 
+        refineSpinner.style = .spinning
+        refineSpinner.controlSize = .small
+        refineSpinner.isIndeterminate = true
+        refineSpinner.isDisplayedWhenStopped = false
+        refineSpinner.isHidden = true
+        refineSpinner.setAccessibilityLabel(L10n.t("正在精确识别", "Running accurate OCR"))
+        content.addSubview(refineSpinner)
+
         // 按钮条：「关闭」在左、「复制」在右（默认动作位）；降级窗口在复制左边多一个「精确识别」
         closeButton.bezelStyle = .rounded
         closeButton.autoresizingMask = [.minXMargin, .maxYMargin]
@@ -247,8 +266,11 @@ final class OCRResultPanelController: NSWindowController {
         let hintBlock = hintVisible ? Metrics.hintHeight + Metrics.hintGap : 0
 
         if hintVisible {
-            hintLabel.frame = NSRect(x: m, y: buttonY + h + Metrics.hintGap,
-                                     width: bounds.width - m * 2, height: Metrics.hintHeight)
+            let hintY = buttonY + h + Metrics.hintGap
+            refineSpinner.frame = NSRect(x: m, y: hintY + (Metrics.hintHeight - 16) / 2,
+                                         width: 16, height: 16)
+            hintLabel.frame = NSRect(x: m + 20, y: hintY,
+                                     width: bounds.width - m * 2 - 20, height: Metrics.hintHeight)
         }
         let scrollY = buttonY + h + 10 + hintBlock
         let textFrame = NSRect(x: m, y: scrollY,
@@ -331,6 +353,7 @@ final class OCRResultPanelController: NSWindowController {
         copyResetWork?.cancel()
         copyResetWork = nil
         copyButton.title = L10n.t("复制", "Copy")
+        stopRefineSpinner()
         onRefine = nil
         textView.string = ""
         guard let handler = onClose else { return }

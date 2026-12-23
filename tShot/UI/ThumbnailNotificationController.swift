@@ -103,12 +103,46 @@ private final class ThumbnailNotificationView: NSView {
     var notice = OutputNotice(title: "", detail: "") { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
 
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
+
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if !isHovered { isHovered = true; needsDisplay = true }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if isHovered { isHovered = false; needsDisplay = true }
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         // 统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
         PanelStyle.fillPanel(in: bounds)
+        if isHovered {
+            // 悬停：整块轻微提亮 + 边框更亮（提示可点击）
+            let path = PanelStyle.panelPath(in: bounds)
+            NSColor(calibratedWhite: 1, alpha: 0.05).setFill()
+            path.fill()
+            NSColor(calibratedWhite: 1, alpha: 0.30).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        }
 
         // 左：缩略图（等比缩放居中，细边框）
         let thumbRect = ThumbnailNotificationLayout.thumbnailRect(in: bounds)
