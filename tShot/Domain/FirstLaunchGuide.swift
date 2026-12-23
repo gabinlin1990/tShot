@@ -63,7 +63,7 @@ enum FirstLaunchGuide {
 
     /// 底部说明
     static func footer() -> String {
-        L10n.t("设置里还能改确认动作、自动保存目录、OCR 精度与依赖、暂存张数与开机自启。",
-               "Settings also covers the confirm action, auto-save folder, OCR accuracy & dependencies, shelf limit and launch at login.")
+        L10n.t("设置里还能改确认动作、自动保存目录、OCR 精度与暂存张数；长截图自动滚动需在系统设置授权「辅助功能」。",
+               "Settings also covers the confirm action, auto-save folder and OCR accuracy; long-capture auto-scroll needs Accessibility permission.")
     }
 }

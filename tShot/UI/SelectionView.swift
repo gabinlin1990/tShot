@@ -197,6 +197,10 @@ class SelectionView: NSView {
     /// 自绘的工具栏悬停说明（系统 toolTip 在 screenSaver 层级遮罩下会被压住看不见）
     var hoverTooltipText: String?
     var hoverTooltipAnchor: CGRect?
+    /// 首次悬停的延迟显示任务（避免快速划过工具栏时气泡闪烁；已显示后切换按钮不再延迟）
+    var hoverTooltipWorkItem: DispatchWorkItem?
+    var pendingTooltipText: String?
+    var pendingTooltipAnchor: CGRect?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -272,17 +276,50 @@ class SelectionView: NSView {
             anchor = layout.sliderTrackRect ?? hit
         }
         if let tip, let anchor {
-            if hoverTooltipText != tip || hoverTooltipAnchor != anchor {
+            if hoverTooltipText == tip && hoverTooltipAnchor == anchor {
+                // 当前已显示的就是这条：撤掉旧延迟任务即可
+                hoverTooltipWorkItem?.cancel()
+                hoverTooltipWorkItem = nil
+                pendingTooltipText = nil
+                pendingTooltipAnchor = nil
+            } else if hoverTooltipText != nil {
+                // 气泡已经在屏上：切换按钮 / 滑块值变化立即更新（不重复延迟）
+                hoverTooltipWorkItem?.cancel()
+                hoverTooltipWorkItem = nil
+                pendingTooltipText = nil
+                pendingTooltipAnchor = nil
                 hoverTooltipText = tip
                 hoverTooltipAnchor = anchor
+            } else if pendingTooltipText != tip || pendingTooltipAnchor != anchor {
+                // 首次出现：延迟 120ms 再显示
+                hoverTooltipWorkItem?.cancel()
+                pendingTooltipText = tip
+                pendingTooltipAnchor = anchor
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self,
+                          self.hoverTooltipText == nil,
+                          self.pendingTooltipText == tip,
+                          self.pendingTooltipAnchor == anchor else { return }
+                    self.hoverTooltipText = tip
+                    self.hoverTooltipAnchor = anchor
+                    self.hoverTooltipWorkItem = nil
+                    self.pendingTooltipText = nil
+                    self.pendingTooltipAnchor = nil
+                }
+                hoverTooltipWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
             }
         } else {
             clearHoverTooltip()
         }
     }
 
-    /// 收起悬停说明（系统 toolTip 也一并清掉，避免残留）
+    /// 收起悬停说明（含未到点的延迟任务；系统 toolTip 也一并清掉，避免残留）
     func clearHoverTooltip() {
+        hoverTooltipWorkItem?.cancel()
+        hoverTooltipWorkItem = nil
+        pendingTooltipText = nil
+        pendingTooltipAnchor = nil
         if hoverTooltipText != nil || hoverTooltipAnchor != nil {
             hoverTooltipText = nil
             hoverTooltipAnchor = nil

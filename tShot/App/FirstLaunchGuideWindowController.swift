@@ -14,6 +14,9 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
     private let pin: HotKeyConfig
     private let history: HotKeyConfig
     private let ocr: HotKeyConfig
+    /// 上次渲染的权限状态（窗口激活时系统权限变了才重建）
+    private var renderedPermissionGranted: Bool?
+    private var permissionObserver: NSObjectProtocol?
 
     static let windowSize = CGSize(width: 460, height: 538)
 
@@ -51,6 +54,12 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        if let permissionObserver {
+            NotificationCenter.default.removeObserver(permissionObserver)
+        }
     }
 
     // MARK: - 界面
@@ -117,6 +126,7 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
 
         // 屏幕录制权限卡片（只查询不弹窗）
         let granted = ScreenPermission.isGranted
+        renderedPermissionGranted = granted
         let permissionY = cardY - 14 - 42
         let permissionCard = GuideCardView(frame: NSRect(x: 24, y: permissionY, width: width - 48, height: 42))
         content.addSubview(permissionCard)
@@ -139,11 +149,15 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         footer.lineBreakMode = .byWordWrapping
         content.addSubview(footer)
 
-        // 去系统设置授权（未授权时更醒目）
-        let settingsButton = NSButton(title: L10n.t("打开系统设置", "Open System Settings"),
+        // 去系统设置：未授权时写「打开系统设置」，已授权后弱化成「屏幕录制设置」
+        let settingsTitle = granted
+            ? L10n.t("屏幕录制设置", "Screen Recording Settings")
+            : L10n.t("打开系统设置", "Open System Settings")
+        let settingsButton = NSButton(title: settingsTitle,
                                       target: self, action: #selector(openPermissionSettings))
         settingsButton.bezelStyle = .rounded
-        settingsButton.frame = NSRect(x: 24, y: 20, width: 160, height: 32)
+        settingsButton.frame = NSRect(x: 24, y: 20, width: 170, height: 32)
+        settingsButton.setAccessibilityLabel(settingsTitle)
         content.addSubview(settingsButton)
 
         let acknowledge = NSButton(title: L10n.t("知道了", "Got it"),
@@ -162,6 +176,19 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         window?.center()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        if permissionObserver == nil {
+            permissionObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.refreshPermissionIfNeeded()
+            }
+        }
+    }
+
+    /// 用户去系统设置勾完权限切回来：状态卡片 / 按钮文案立即跟着变（没变不重画）
+    private func refreshPermissionIfNeeded() {
+        guard window?.isVisible == true, renderedPermissionGranted != ScreenPermission.isGranted else { return }
+        buildContent()
     }
 
     @objc private func openPermissionSettings() {
@@ -175,6 +202,10 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
     }
 
     func windowWillClose(_ notification: Notification) {
+        if let permissionObserver {
+            NotificationCenter.default.removeObserver(permissionObserver)
+            self.permissionObserver = nil
+        }
         FirstLaunchGuide.markSeen()
         let handler = onClose
         onClose = nil
