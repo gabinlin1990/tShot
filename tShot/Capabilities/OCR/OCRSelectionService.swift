@@ -10,6 +10,11 @@ final class OCRSelectionService {
     private var isRunning = false
     /// 结果浮窗的强引用（AppKit 不会替你持有 controller，浮窗关掉才放手）
     private var panelController: OCRResultPanelController?
+    /// 精确档超时降级后，还在后台跑的精确档任务（点「精确识别」时复用它；失败后清掉，下次重试重新发起）
+    private var pendingAccurateTask: Task<OCRResult, Error>?
+    /// 降级窗口重试精确识别要用的选区图和选项
+    private var fallbackCropped: CGImage?
+    private var fallbackOptions: OCROptions?
 
     private init() {}
 
@@ -18,6 +23,8 @@ final class OCRSelectionService {
     /// - 识别到文字 → 收提示、弹结果浮窗（只读可复制），关窗后键盘还给原来的截图遮罩
     /// - 没识别到文字 / 出图失败 / 引擎报错 → 收提示、`onError` 拿文案（主线程回调）
     /// - 上一次还在识别中 → 这次直接忽略（避免连按 O 叠多次识别）
+    /// - 精确档超过 `OCRFirstResponsePolicy.fallbackDelay` 秒还没出结果 → 先出快速档结果 +
+    ///   提示 + 「精确识别」按钮；精确档任务继续在后台跑，点按钮就换成精确结果
     func recognize(fullImage: CGImage,
                    viewSize: CGSize,
                    selection: CGRect,
@@ -46,33 +53,193 @@ final class OCRSelectionService {
         isRunning = true
         let options = OCROptionsStore.options()
         OCRProgressHUD.shared.show(selectionScreen: screenRect)
+        if OCRFirstResponsePolicy.shouldDegradeOnTimeout(configuredLevel: options.level) {
+            recognizeWithFallback(cropped, options: options, screen: screen,
+                                  onSuccess: onSuccess, onError: onError)
+        } else {
+            recognizeDirectly(cropped, options: options, screen: screen,
+                              onSuccess: onSuccess, onError: onError)
+        }
+    }
+
+    // MARK: - 识别流程
+
+    /// 快速档：直接识别出结果（本来就不用降级）
+    private func recognizeDirectly(_ cropped: CGImage,
+                                   options: OCROptions,
+                                   screen: NSScreen?,
+                                   onSuccess: (() -> Void)?,
+                                   onError: @escaping (String) -> Void) {
         Task { @MainActor in
             defer { self.isRunning = false }
             do {
-                let text = try await OCRService.live.recognizeText(in: cropped, options: options).text
+                let result = try await OCRService.live.recognizeText(in: cropped, options: options)
                 OCRProgressHUD.shared.hide()
-                if text.isEmpty {
-                    onError(L10n.t("没有识别到文字", "No text recognized"))
+                if result.text.isEmpty {
+                    onError(Self.noTextMessage)
                 } else {
-                    self.present(text: text, level: options.level, screen: screen)
+                    self.present(text: result.text, level: options.level, screen: screen)
                     onSuccess?()
                 }
             } catch {
                 OCRProgressHUD.shared.hide()
-                onError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                onError(Self.errorMessage(error))
             }
+        }
+    }
+
+    /// 精确档：等最多 `fallbackDelay` 秒；超时先出快速档结果 + 「精确识别」按钮，精确任务继续在后台跑
+    private func recognizeWithFallback(_ cropped: CGImage,
+                                       options: OCROptions,
+                                       screen: NSScreen?,
+                                       onSuccess: (() -> Void)?,
+                                       onError: @escaping (String) -> Void) {
+        let accurateTask = Task { try await OCRService.live.recognizeText(in: cropped, options: options) }
+        Task { @MainActor in
+            defer { self.isRunning = false }
+            let first = await Self.waitForFirstResponse(of: accurateTask,
+                                                         timeout: OCRFirstResponsePolicy.fallbackDelay)
+            switch first {
+            case .completed(let result):
+                OCRProgressHUD.shared.hide()
+                if result.text.isEmpty {
+                    onError(Self.noTextMessage)
+                } else {
+                    self.present(text: result.text, level: .accurate, screen: screen)
+                    onSuccess?()
+                }
+            case .failed(let message):
+                OCRProgressHUD.shared.hide()
+                onError(message)
+            case .timedOut:
+                // 降级：先用快速档出结果（约 0.1 秒）；精确档任务留着，点「精确识别」直接用
+                var fastOptions = options
+                fastOptions.level = .fast
+                do {
+                    let fastResult = try await OCRService.live.recognizeText(in: cropped, options: fastOptions)
+                    OCRProgressHUD.shared.hide()
+                    self.pendingAccurateTask = accurateTask
+                    self.fallbackCropped = cropped
+                    self.fallbackOptions = options
+                    self.present(text: fastResult.text, level: .fast, screen: screen, canRefine: true)
+                    onSuccess?()
+                } catch {
+                    OCRProgressHUD.shared.hide()
+                    onError(Self.errorMessage(error))
+                }
+            }
+        }
+    }
+
+    /// 用户点「精确识别」：复用后台还在跑的精确任务；上次已经失败/没有任务就重新发起一次
+    private func refine(controller: OCRResultPanelController) {
+        guard panelController === controller else { return }
+        controller.beginRefining()
+
+        let task: Task<OCRResult, Error>
+        if let pending = pendingAccurateTask {
+            task = pending
+        } else {
+            guard let cropped = fallbackCropped, let options = fallbackOptions else {
+                controller.failRefining(message: L10n.t("精确识别已不可用，请重新框选识别。",
+                                                         "Accurate OCR is no longer available; please capture again."))
+                return
+            }
+            task = Task { try await OCRService.live.recognizeText(in: cropped, options: options) }
+            pendingAccurateTask = task
+        }
+
+        Task { @MainActor in
+            do {
+                let result = try await task.value
+                guard self.panelController === controller else { return }
+                self.pendingAccurateTask = nil
+                if result.text.isEmpty {
+                    controller.failRefining(message: L10n.t("精确识别没有识别到文字，仍显示快速结果",
+                                                            "Accurate OCR found no text; keeping the fast result"))
+                } else {
+                    controller.applyAccurateResult(result.text)
+                }
+            } catch {
+                guard self.panelController === controller else { return }
+                self.pendingAccurateTask = nil
+                let message = Self.errorMessage(error)
+                controller.failRefining(message: L10n.t("精确识别失败：\(message)",
+                                                        "Accurate OCR failed: \(message)"))
+            }
+        }
+    }
+
+    // MARK: - 首次响应等待
+
+    private enum FirstResponse {
+        case completed(OCRResult)
+        case failed(String)
+        case timedOut
+    }
+
+    /// 等 `task` 完成，最多 `timeout` 秒；超时返回 `.timedOut`（任务本身不取消，继续在后台跑）
+    private static func waitForFirstResponse(of task: Task<OCRResult, Error>,
+                                             timeout: TimeInterval) async -> FirstResponse {
+        await withCheckedContinuation { (continuation: CheckedContinuation<FirstResponse, Never>) in
+            let box = SingleResume(continuation)
+            Task { @MainActor in
+                do {
+                    let result = try await task.value
+                    box.resume(with: .completed(result))
+                } catch {
+                    box.resume(with: .failed(errorMessage(error)))
+                }
+            }
+            Task { @MainActor in
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                } catch {
+                    return   // 等待被取消就不算超时
+                }
+                box.resume(with: .timedOut)
+            }
+        }
+    }
+
+    /// 只让 continuation 恢复一次的保险盒（精确任务和超时计时谁先到谁说了算）
+    private final class SingleResume: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<FirstResponse, Never>?
+
+        init(_ continuation: CheckedContinuation<FirstResponse, Never>) {
+            self.continuation = continuation
+        }
+
+        func resume(with value: FirstResponse) {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume(returning: value)
         }
     }
 
     // MARK: - 浮窗
 
-    private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?) {
+    private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?, canRefine: Bool = false) {
         // 记住遮罩窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 O 才能继续用）
         let maskWindow = NSApp.keyWindow
-        let controller = OCRResultPanelController(text: text, screen: screen ?? maskWindow?.screen ?? NSScreen.main, level: level)
-        controller.onClose = { [weak self, weak maskWindow] in
+        let controller = OCRResultPanelController(text: text,
+                                                  screen: screen ?? maskWindow?.screen ?? NSScreen.main,
+                                                  level: level,
+                                                  canRefine: canRefine)
+        controller.onRefine = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            self.refine(controller: controller)
+        }
+        controller.onClose = { [weak self, weak maskWindow, weak controller] in
             Self.restoreKeyWindow(maskWindow)
-            self?.panelController = nil
+            guard let self, let controller, self.panelController === controller else { return }
+            self.panelController = nil
+            self.pendingAccurateTask = nil
+            self.fallbackCropped = nil
+            self.fallbackOptions = nil
         }
         panelController = controller
         controller.present()
@@ -88,5 +255,13 @@ final class OCRSelectionService {
         if let view = window.contentView {
             window.makeFirstResponder(view)
         }
+    }
+
+    private static var noTextMessage: String {
+        L10n.t("没有识别到文字", "No text recognized")
+    }
+
+    private static func errorMessage(_ error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }

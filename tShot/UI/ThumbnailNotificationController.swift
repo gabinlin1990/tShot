@@ -86,8 +86,9 @@ private final class ThumbnailNotificationPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .statusBar
+        // isFloatingPanel 会改写 level（设为 floating）→ 必须放在 level 之前
         isFloatingPanel = true
+        level = .statusBar
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         // 不参与 ⌘Tab / 窗口循环，跟着当前空间显示

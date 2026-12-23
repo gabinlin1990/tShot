@@ -13,13 +13,4 @@ protocol OCRRecognizing: Sendable {
     /// 识别整张图里的文字。
     /// 约定：没识别到文字时返回 `lines` 为空的结果，不抛错；真正失败才抛 `OCRError`。
     func recognizeText(in image: CGImage, options: OCROptions) async throws -> OCRResult
-
-    /// 预热引擎：提前加载模型、触发系统一次性的模型编译（同步阻塞，调用方负责放到后台队列）。
-    /// 默认什么都不做（单测 mock / 不支持的引擎不用实现）；失败吞掉，不影响正常识别。
-    func warmUp(options: OCROptions)
-}
-
-extension OCRRecognizing {
-    /// 默认预热 = 空操作
-    func warmUp(options: OCROptions) {}
 }

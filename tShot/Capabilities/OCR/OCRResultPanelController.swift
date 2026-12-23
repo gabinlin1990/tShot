@@ -3,24 +3,44 @@ import Cocoa
 /// 识别结果浮窗：只读、可选中复制的文本 + 「复制」/「关闭」按钮。
 /// 层级比截图遮罩（NSWindow.Level.screenSaver = 1000）高一档，否则整块被遮罩盖住看不见。
 /// 只吃 String（不碰 Vision），方便以后换识别引擎。
+/// 精确档超时降级时（`canRefine`）：先展示快速档结果 + 提示行 + 复制按钮旁的「精确识别」按钮，
+/// 用户点它再换成精确档结果。
 final class OCRResultPanelController: NSWindowController {
     /// 窗口关闭时回调（服务层用它把 key window 还给截图遮罩）
     var onClose: (() -> Void)?
+    /// 点「精确识别」回调（降级窗口才有）
+    var onRefine: (() -> Void)?
 
-    private let text: String
+    private var text: String
     /// 这次识别用的精度档位（快速档会在标题里标出来）
     private let level: OCRRecognitionLevel?
+    private let canRefine: Bool
     private let textView = NSTextView()
+    private let scrollView = NSScrollView()
     private let copyButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "", target: nil, action: nil)
+    private let refineButton = NSButton(title: "", target: nil, action: nil)
+    private let hintLabel = NSTextField(labelWithString: "")
     private var copyResetWork: DispatchWorkItem?
+    private var isRefining = false
 
     /// 浮窗默认尺寸（点）；屏幕装不下会自动缩小
     static let preferredSize = CGSize(width: 420, height: 320)
 
-    init(text: String, screen: NSScreen?, level: OCRRecognitionLevel? = nil) {
+    /// 底部按钮条 / 提示行尺寸（点）
+    private enum Metrics {
+        static let margin: CGFloat = 12
+        static let buttonHeight: CGFloat = 28
+        static let buttonWidth: CGFloat = 84
+        static let buttonGap: CGFloat = 8
+        static let hintHeight: CGFloat = 18
+        static let hintGap: CGFloat = 4
+    }
+
+    init(text: String, screen: NSScreen?, level: OCRRecognitionLevel? = nil, canRefine: Bool = false) {
         self.text = text
         self.level = level
+        self.canRefine = canRefine
         let panel = OCRResultPanel(
             contentRect: OCRResultPanelController.panelFrame(on: screen),
             styleMask: [.titled, .closable, .resizable],
@@ -47,12 +67,51 @@ final class OCRResultPanelController: NSWindowController {
         textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
     }
 
+    // MARK: - 降落态（快速结果 + 精确识别按钮）
+
+    /// 用户点了「精确识别」：按钮禁用、提示改成识别中
+    func beginRefining() {
+        guard !isRefining else { return }
+        isRefining = true
+        refineButton.isEnabled = false
+        refineButton.title = L10n.t("识别中…", "Recognizing…")
+        hintLabel.textColor = .secondaryLabelColor
+        hintLabel.stringValue = L10n.t("正在精确识别，请稍候…", "Running accurate OCR, please wait…")
+        layoutContent()
+    }
+
+    /// 精确档识别成功：替换文本、标题去掉「快速档」、收起提示与按钮
+    func applyAccurateResult(_ newText: String) {
+        text = newText
+        textView.string = newText
+        textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        window?.title = L10n.t("识别结果", "Recognized Text")
+        isRefining = false
+        refineButton.title = L10n.t("精确识别", "Accurate OCR")
+        refineButton.isEnabled = true
+        refineButton.isHidden = true
+        hintLabel.isHidden = true
+        layoutContent()
+    }
+
+    /// 精确档失败：保留快速结果、按钮恢复可重试、提示里说明原因
+    func failRefining(message: String) {
+        isRefining = false
+        refineButton.title = L10n.t("精确识别", "Accurate OCR")
+        refineButton.isEnabled = true
+        hintLabel.textColor = .systemOrange
+        hintLabel.stringValue = message
+        hintLabel.isHidden = false
+        layoutContent()
+    }
+
     // MARK: - 搭建
 
     private func setUp(panel: OCRResultPanel) {
         panel.title = level == .fast ? L10n.t("识别结果（快速档）", "Recognized Text (Fast)") : L10n.t("识别结果", "Recognized Text")
         copyButton.title = L10n.t("复制", "Copy")
         closeButton.title = L10n.t("关闭", "Close")
+        refineButton.title = L10n.t("精确识别", "Accurate OCR")
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = false
         panel.becomesKeyOnlyIfNeeded = false
@@ -64,23 +123,9 @@ final class OCRResultPanelController: NSWindowController {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
 
         guard let content = panel.contentView else { return }
-        let bounds = content.bounds
         content.autoresizingMask = [.width, .height]
 
-        // 底部按钮条：28 高 + 上下留白
-        let buttonHeight: CGFloat = 28
-        let buttonWidth: CGFloat = 84
-        let margin: CGFloat = 12
-        let buttonY = margin
-        let scrollFrame = NSRect(
-            x: margin,
-            y: buttonY + buttonHeight + 10,
-            width: bounds.width - margin * 2,
-            height: bounds.height - (buttonY + buttonHeight + 10) - margin
-        )
-
-        // 文本区：只读、可选中（NSTextView 放进 NSScrollView，长文本可滚动）
-        textView.frame = NSRect(origin: .zero, size: scrollFrame.size)
+        // 文本区：只读、可选中（NSTextView 放进 NSScrollView，长文本可滚动）；位置由 layoutContent 统一算
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = false
@@ -97,7 +142,6 @@ final class OCRResultPanelController: NSWindowController {
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.string = text
 
-        let scrollView = NSScrollView(frame: scrollFrame)
         scrollView.autoresizingMask = [.width, .height]
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
@@ -107,10 +151,21 @@ final class OCRResultPanelController: NSWindowController {
         scrollView.documentView = textView
         content.addSubview(scrollView)
 
-        // 「关闭」在左、「复制」在右（默认动作位），都贴在右下角随窗口缩放
+        // 提示行（只在降级窗口出现，位于按钮条上方）
+        hintLabel.font = .systemFont(ofSize: 11)
+        hintLabel.textColor = .secondaryLabelColor
+        hintLabel.lineBreakMode = .byTruncatingTail
+        hintLabel.maximumNumberOfLines = 1
+        hintLabel.autoresizingMask = [.width]
+        hintLabel.isHidden = !canRefine
+        if canRefine {
+            hintLabel.stringValue = L10n.t("已使用快速识别；需要更精准可点「精确识别」",
+                                           "Fast result shown — click “Accurate OCR” for better accuracy")
+        }
+        content.addSubview(hintLabel)
+
+        // 按钮条：「关闭」在左、「复制」在右（默认动作位）；降级窗口在复制左边多一个「精确识别」
         closeButton.bezelStyle = .rounded
-        closeButton.frame = NSRect(x: bounds.width - margin - buttonWidth * 2 - 8,
-                                   y: buttonY, width: buttonWidth, height: buttonHeight)
         closeButton.autoresizingMask = [.minXMargin, .maxYMargin]
         closeButton.target = self
         closeButton.action = #selector(closePanel(_:))
@@ -119,8 +174,6 @@ final class OCRResultPanelController: NSWindowController {
         content.addSubview(closeButton)
 
         copyButton.bezelStyle = .rounded
-        copyButton.frame = NSRect(x: bounds.width - margin - buttonWidth,
-                                  y: buttonY, width: buttonWidth, height: buttonHeight)
         copyButton.autoresizingMask = [.minXMargin, .maxYMargin]
         copyButton.target = self
         copyButton.action = #selector(copyAll(_:))
@@ -128,12 +181,53 @@ final class OCRResultPanelController: NSWindowController {
         copyButton.keyEquivalentModifierMask = [.command]
         content.addSubview(copyButton)
 
+        refineButton.bezelStyle = .rounded
+        refineButton.autoresizingMask = [.minXMargin, .maxYMargin]
+        refineButton.target = self
+        refineButton.action = #selector(refineTapped(_:))
+        refineButton.isHidden = !canRefine
+        content.addSubview(refineButton)
+
+        layoutContent()
+
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(panelWillClose(_:)),
             name: NSWindow.willCloseNotification,
             object: panel
         )
+    }
+
+    /// 按当前提示行/按钮显隐重排子视图（窗口缩放时靠 autoresizing 保持贴边）
+    private func layoutContent() {
+        guard let content = window?.contentView else { return }
+        let bounds = content.bounds
+        let m = Metrics.margin
+        let w = Metrics.buttonWidth
+        let h = Metrics.buttonHeight
+        let gap = Metrics.buttonGap
+        let buttonY = m
+        let hintVisible = !hintLabel.isHidden
+        let hintBlock = hintVisible ? Metrics.hintHeight + Metrics.hintGap : 0
+
+        if hintVisible {
+            hintLabel.frame = NSRect(x: m, y: buttonY + h + Metrics.hintGap,
+                                     width: bounds.width - m * 2, height: Metrics.hintHeight)
+        }
+        let scrollY = buttonY + h + 10 + hintBlock
+        scrollView.frame = NSRect(x: m, y: scrollY,
+                                  width: bounds.width - m * 2,
+                                  height: bounds.height - scrollY - m)
+
+        let copyX = bounds.width - m - w
+        copyButton.frame = NSRect(x: copyX, y: buttonY, width: w, height: h)
+        if refineButton.isHidden {
+            closeButton.frame = NSRect(x: copyX - gap - w, y: buttonY, width: w, height: h)
+        } else {
+            let refineX = copyX - gap - w
+            refineButton.frame = NSRect(x: refineX, y: buttonY, width: w, height: h)
+            closeButton.frame = NSRect(x: refineX - gap - w, y: buttonY, width: w, height: h)
+        }
     }
 
     /// 浮窗位置：居中在屏（优先传进来的那块屏）上，屏幕装不下就缩小
@@ -167,6 +261,12 @@ final class OCRResultPanelController: NSWindowController {
         }
         copyResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    /// 「精确识别」：请求服务层用精确档重跑（或复用后台已经跑着的任务）
+    @objc private func refineTapped(_ sender: Any?) {
+        guard !isRefining else { return }
+        onRefine?()
     }
 
     @objc private func closePanel(_ sender: Any?) {

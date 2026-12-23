@@ -219,8 +219,9 @@ private final class RecordingOutputToastPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .statusBar
+        // isFloatingPanel 会改写 level（设为 floating）→ 必须放在 level 之前
         isFloatingPanel = true
+        level = .statusBar
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
