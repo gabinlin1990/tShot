@@ -1,0 +1,161 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import Vision
+
+/// OCR 子进程隔离。
+///
+/// 背景：Vision/CoreML/Espresso 第一次 OCR 会把 OCR 模型（实测常驻 +40~60MB）加载并缓存进
+/// 当前进程，没有 API 能释放（调用完、autoreleasepool、等待都不降，只能等进程退出）。
+/// 所以识别本身放到一个「用完即退」的子进程里跑：同一个可执行文件 + 隐藏参数 `--ocr-helper`，
+/// 结果 JSON 走 stdout 回传；子进程退出后模型内存随之释放，App 主进程保持干净。
+///
+/// 主进程：`VisionOCRRecognizer` → 写临时 PNG + 请求 JSON → `Process` 拉起 helper → 读响应
+/// 子进程：`main.swift` 最顶部（`NSApplication` 之前）看到 `--ocr-helper` 直接跑本文件、不启动 UI
+enum OCRHelper {
+    /// 隐藏子进程入口参数
+    static let flag = "--ocr-helper"
+    /// 子进程环境标记（避免 helper 内部再拉起 helper）
+    static let envKey = "TSHOT_OCR_HELPER"
+
+    // MARK: - 协议（请求 / 响应 JSON）
+
+    struct Request: Codable, Equatable {
+        var inputPath: String
+        var level: String            // "accurate" / "fast"
+        var usesLanguageCorrection: Bool
+        var automaticallyDetectsLanguage: Bool
+        var languages: [String]
+        var minimumTextHeight: Float
+    }
+
+    struct LinePayload: Codable, Equatable {
+        var text: String
+        var confidence: Float
+        var x: Double
+        var y: Double
+        var w: Double
+        var h: Double
+    }
+
+    struct Response: Codable, Equatable {
+        var ok: Bool
+        var lines: [LinePayload]?
+        var error: String?
+    }
+
+    /// 是否应作为 OCR helper 子进程启动（`main.swift` 在创建 NSApplication 之前调用）
+    static func shouldRun(arguments: [String] = CommandLine.arguments) -> Bool {
+        arguments.contains(flag)
+    }
+
+    // MARK: - 选项 ↔ 请求
+
+    static func makeRequest(inputPath: String, options: OCROptions) -> Request {
+        Request(inputPath: inputPath,
+                level: options.level == .accurate ? "accurate" : "fast",
+                usesLanguageCorrection: options.usesLanguageCorrection,
+                automaticallyDetectsLanguage: options.automaticallyDetectsLanguage,
+                languages: options.languages,
+                minimumTextHeight: options.minimumTextHeight)
+    }
+
+    static func options(from request: Request) -> OCROptions {
+        OCROptions(languages: request.languages,
+                   level: request.level == "accurate" ? .accurate : .fast,
+                   usesLanguageCorrection: request.usesLanguageCorrection,
+                   automaticallyDetectsLanguage: request.automaticallyDetectsLanguage,
+                   minimumTextHeight: request.minimumTextHeight)
+    }
+
+    // MARK: - 响应编解码
+
+    static func encodeResponse(lines: [OCRTextLine]) -> Data {
+        let payloads = lines.map { line in
+            LinePayload(text: line.text,
+                        confidence: line.confidence,
+                        x: Double(line.boundingBox.origin.x),
+                        y: Double(line.boundingBox.origin.y),
+                        w: Double(line.boundingBox.size.width),
+                        h: Double(line.boundingBox.size.height))
+        }
+        let response = Response(ok: true, lines: payloads, error: nil)
+        return (try? JSONEncoder().encode(response)) ?? Data()
+    }
+
+    static func encodeFailure(_ message: String) -> Data {
+        (try? JSONEncoder().encode(Response(ok: false, lines: nil, error: message))) ?? Data()
+    }
+
+    /// 解析 helper 输出。`ok == false` / 解析失败 → OCRError.recognitionFailed
+    static func decodeResponse(_ data: Data) -> Result<[OCRTextLine], OCRError> {
+        guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
+            return .failure(.recognitionFailed(L10n.t("文字识别子进程输出无法解析。",
+                                                      "Could not parse the OCR helper output.")))
+        }
+        guard response.ok else {
+            return .failure(.recognitionFailed(response.error ?? L10n.t("未知错误", "Unknown error")))
+        }
+        let lines = (response.lines ?? []).map { payload in
+            OCRTextLine(text: payload.text,
+                        confidence: payload.confidence,
+                        boundingBox: CGRect(x: payload.x, y: payload.y,
+                                            width: payload.w, height: payload.h))
+        }
+        return .success(lines)
+    }
+
+    // MARK: - 子进程入口
+
+    /// 子进程入口：读请求 → 直接跑 Vision → 响应 JSON 写到 stdout → 退出（不返回）
+    static func runAsHelperAndExit(arguments: [String] = CommandLine.arguments) -> Never {
+        guard let flagIndex = arguments.firstIndex(of: flag), flagIndex + 1 < arguments.count else {
+            FileHandle.standardError.write(Data("missing request path\n".utf8))
+            exit(2)
+        }
+        let requestPath = arguments[flagIndex + 1]
+        do {
+            let requestData = try Data(contentsOf: URL(fileURLWithPath: requestPath))
+            let request = try JSONDecoder().decode(Request.self, from: requestData)
+            let lines = try recognizeDirectly(inputPath: request.inputPath, options: options(from: request))
+            let data = encodeResponse(lines: lines)
+            FileHandle.standardOutput.write(data)
+            exit(0)
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            let data = encodeFailure(message)
+            FileHandle.standardOutput.write(data)
+            exit(1)
+        }
+    }
+
+    /// 直接在本进程里跑 Vision（**只有 helper 子进程会调**；主进程调会把 OCR 模型常驻在 App 里）
+    static func recognizeDirectly(inputPath: String, options: OCROptions) throws -> [OCRTextLine] {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: inputPath) as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw OCRError.invalidImage
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = options.level == .accurate ? .accurate : .fast
+        request.usesLanguageCorrection = options.usesLanguageCorrection
+        request.automaticallyDetectsLanguage = options.automaticallyDetectsLanguage
+        if !options.languages.isEmpty {
+            request.recognitionLanguages = options.languages
+        }
+        request.minimumTextHeight = options.minimumTextHeight
+
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        try handler.perform([request])
+
+        return (request.results ?? []).compactMap { observation in
+            guard let candidate = observation.topCandidates(1).first else { return nil }
+            let box = observation.boundingBox
+            return OCRTextLine(
+                text: candidate.string,
+                confidence: candidate.confidence,
+                boundingBox: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height)
+            )
+        }
+    }
+}

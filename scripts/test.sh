@@ -63,6 +63,7 @@ swiftc -O \
   tShot/Capabilities/OCR/OCRGeometry.swift \
   tShot/Capabilities/OCR/OCRRecognizing.swift \
   tShot/Capabilities/OCR/VisionOCRRecognizer.swift \
+  tShot/Capabilities/OCR/OCRHelper.swift \
   tShot/Capabilities/OCR/OCRService.swift \
   tShot/Capabilities/OCR/OCRCrop.swift \
   tShot/Capabilities/OCR/OCROptionsStore.swift \

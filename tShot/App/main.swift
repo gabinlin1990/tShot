@@ -2,6 +2,11 @@
 
 import Cocoa
 
+// OCR 子进程隔离入口：必须在 NSApplication 初始化之前（helper 只跑识别、不启动 UI/事件循环）
+if OCRHelper.shouldRun() {
+    OCRHelper.runAsHelperAndExit()
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

@@ -18,6 +18,7 @@
     { "path": "tShot/Capabilities/OCR/OCRGeometry.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/OCR/OCRRecognizing.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/OCR/VisionOCRRecognizer.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "tShot/Capabilities/OCR/OCRHelper.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/OCR/OCRService.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/OCR/OCRCrop.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/OCR/OCROptionsStore.swift", "target-membership": [ "tShotTests/compile-sources" ] },

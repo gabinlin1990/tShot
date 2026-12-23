@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 优化：OCR 改子进程隔离（Vision 模型不再常驻主进程）
+- 背景：首次 OCR 后 Vision/CoreML/Espresso 把 OCR 模型加载进进程（实测常驻 +40~60MB，无 API 可释放，等待/autoreleasepool 都不降）
+- `VisionOCRRecognizer` 改为写临时 PNG + 请求 JSON，再拉起自己（隐藏参数 `--ocr-helper`，`main.swift` 在 `NSApplication` 之前拦截）跑 Vision，stdout 回传 JSON；子进程退出即把模型内存一起带走
+- 任务取消会 terminate 子进程；一次性工作目录用完即删；`OCRHelper` 请求/响应编解码 + `OCRTests` 新增 12 项断言
+- 实测端到端：识别 17 行、0.32s（含拉起），父进程 footprint 2.8 → 5.0MB（改前同进程直跑 +58MB）
+
 ### 优化：长截图固定条带检测改按行/列指纹，不再保留多帧整图
 - `LongCaptureSession` 原来把最近 4 帧完整 `PixelBuffer`（每帧几 MB~几十 MB）留在检测窗口；改成只存每帧逐行/逐列 64 位哈希指纹（`FrameLineSignature`，每帧几十 KB）
 - 固定条带判定规则不变（同一位置多帧逐像素一致 + 后面内容在变）；`FixedBandDetector` 新增指纹入口，整帧版内部转指纹走同一套逻辑

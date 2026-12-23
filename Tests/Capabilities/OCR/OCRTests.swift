@@ -335,6 +335,44 @@ func runOCRTests() -> Int {
     oExpectEqual(OCRFirstResponsePolicy.fallbackDelay, 3.0, "降级等待时间默认 3 秒")
 
     // ============================================================
+    // MARK: - OCR 子进程隔离（OCRHelper）：入口判定 + 请求/响应编解码
+    // ============================================================
+
+    oExpect(OCRHelper.shouldRun(arguments: ["tShot", "--ocr-helper", "/tmp/req.json"]), "带 --ocr-helper 走子进程入口")
+    oExpect(!OCRHelper.shouldRun(arguments: ["tShot"]), "普通启动不走子进程入口")
+
+    let helperOptions = OCROptions(languages: ["zh-Hans", "en-US"], level: .fast,
+                                   usesLanguageCorrection: false, automaticallyDetectsLanguage: true,
+                                   minimumTextHeight: 0.02)
+    let helperRequest = OCRHelper.makeRequest(inputPath: "/tmp/in.png", options: helperOptions)
+    oExpectEqual(OCRHelper.options(from: helperRequest), helperOptions, "OCR options ↔ helper 请求互转无损")
+    oExpectEqual(helperRequest.level, "fast", "档位映射为字符串")
+
+    let helperLines = [oLine("你好", x: 0.1, y: 0.2, w: 0.3, h: 0.4),
+                       oLine("world", x: 0.5, y: 0.6, w: 0.2, h: 0.1, confidence: 0.75)]
+    switch OCRHelper.decodeResponse(OCRHelper.encodeResponse(lines: helperLines)) {
+    case .success(let decoded):
+        oExpectEqual(decoded.count, 2, "响应解码行数")
+        oExpectEqual(decoded[0].text, "你好", "响应解码文本")
+        oExpectClose(CGFloat(decoded[0].confidence), 0.9, "响应解码置信度")
+        oExpectClose(decoded[0].boundingBox.minX, 0.1, "响应解码坐标 x")
+        oExpectClose(decoded[0].boundingBox.height, 0.4, "响应解码坐标 h")
+    case .failure(let error):
+        oExpect(false, "ok 响应应能解码：\(error)")
+    }
+    switch OCRHelper.decodeResponse(OCRHelper.encodeFailure("boom")) {
+    case .failure(let error):
+        oExpect(error.localizedDescription.contains("boom"), "失败响应带错误信息")
+    case .success:
+        oExpect(false, "ok=false 响应应判失败")
+    }
+    if case .failure = OCRHelper.decodeResponse(Data("not json".utf8)) {
+        oExpect(true, "乱码输出判失败")
+    } else {
+        oExpect(false, "乱码输出应判失败")
+    }
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

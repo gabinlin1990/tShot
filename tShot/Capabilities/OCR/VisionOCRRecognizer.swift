@@ -1,12 +1,15 @@
 import CoreGraphics
 import Foundation
-import Vision
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Vision 引擎（VNRecognizeTextRequest）：本地离线、无需额外权限。
 /// 依赖库：Vision.framework（系统自带）；最低系统版本：macOS 14.0（见 `OCRDependency`）。
-/// 版本不够时 `OCRService` 在调用前抛 `OCRError.dependencyRequirementUnmet`，由界面提示用户升级。
-/// Vision 的 recognize 是同步阻塞调用，这里丢到后台队列再桥回 async；
-/// 以后换成 macOS 15+ 原生 async 的 `RecognizeTextRequest` 只需改这个文件。
+///
+/// **实现方式：子进程隔离**（见 `OCRHelper`）——主进程不直接跑 Vision：
+/// 把待识别图写成临时 PNG + 请求 JSON，拉起自己（`--ocr-helper`）识别，读 stdout 的 JSON 结果。
+/// 子进程退出会把 Vision/CoreML/Espresso 加载的 OCR 模型（实测常驻 +40~60MB、无 API 释放）一起带走，
+/// 主进程内存保持干净。热态子进程耗时：accurate ~0.4s / fast ~0.06s（另加一次进程启动）。
 struct VisionOCRRecognizer: OCRRecognizing {
     let name = "vision"
 
@@ -15,36 +18,104 @@ struct VisionOCRRecognizer: OCRRecognizing {
 
     func recognizeText(in image: CGImage, options: OCROptions) async throws -> OCRResult {
         try Task.checkCancellation()
+        guard image.width > 0, image.height > 0 else { throw OCRError.invalidImage }
 
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = options.level == .accurate ? .accurate : .fast
-                request.usesLanguageCorrection = options.usesLanguageCorrection
-                request.automaticallyDetectsLanguage = options.automaticallyDetectsLanguage
-                if !options.languages.isEmpty {
-                    request.recognitionLanguages = options.languages
-                }
-                request.minimumTextHeight = options.minimumTextHeight
+        // 一次性工作目录：请求/图片都放这里，结束（含抛错/取消）即删
+        let workDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tshot-ocr-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workDir) }
 
-                let handler = VNImageRequestHandler(cgImage: image, options: [:])
-                do {
-                    try handler.perform([request])
-                    let lines: [OCRTextLine] = (request.results ?? []).compactMap { observation in
-                        guard let candidate = observation.topCandidates(1).first else { return nil }
-                        let box = observation.boundingBox
-                        return OCRTextLine(
-                            text: candidate.string,
-                            confidence: candidate.confidence,
-                            boundingBox: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height)
-                        )
-                    }
-                    continuation.resume(returning: OCRResult(lines: lines, engine: "vision"))
-                } catch {
-                    continuation.resume(throwing: OCRError.recognitionFailed(error.localizedDescription))
-                }
-            }
+        let inputURL = workDir.appendingPathComponent("input.png")
+        guard let destination = CGImageDestinationCreateWithURL(
+            inputURL as CFURL, UTType.png.identifier as CFString, 1, nil
+        ) else {
+            throw OCRError.recognitionFailed(L10n.t("无法准备待识别的图像。", "Could not prepare the image for recognition."))
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            throw OCRError.recognitionFailed(L10n.t("无法写入待识别的图像。", "Could not write the image for recognition."))
+        }
+
+        let requestURL = workDir.appendingPathComponent("request.json")
+        let request = OCRHelper.makeRequest(inputPath: inputURL.path, options: options)
+        try JSONEncoder().encode(request).write(to: requestURL)
+
+        let data = try await Self.runHelper(requestPath: requestURL.path)
+        switch OCRHelper.decodeResponse(data) {
+        case .success(let lines):
+            return OCRResult(lines: lines, engine: name)
+        case .failure(let error):
+            throw error
         }
     }
 
+    /// 拉起 helper 子进程（同一个可执行文件 + `--ocr-helper <requestPath>`），返回它 stdout 的 JSON
+    private static func runHelper(requestPath: String) async throws -> Data {
+        guard let executable = Bundle.main.executableURL else {
+            throw OCRError.engineUnavailable("vision")
+        }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = [OCRHelper.flag, requestPath]
+        var environment = ProcessInfo.processInfo.environment
+        environment[OCRHelper.envKey] = "1"
+        process.environment = environment
+        let stdoutPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+
+        let box = ProcessCancellationBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let attached = box.attach(process)
+                        try process.run()
+                        if !attached { process.terminate() }
+                        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                        process.waitUntilExit()
+                        if Task.isCancelled {
+                            continuation.resume(throwing: CancellationError())
+                            return
+                        }
+                        if data.isEmpty {
+                            let reason = process.terminationReason == .uncaughtSignal
+                                ? L10n.t("文字识别子进程被终止。", "The OCR helper was terminated.")
+                                : L10n.t("文字识别子进程没有输出（状态 \(process.terminationStatus)）。",
+                                         "The OCR helper produced no output (status \(process.terminationStatus)).")
+                            continuation.resume(throwing: OCRError.recognitionFailed(reason))
+                            return
+                        }
+                        continuation.resume(returning: data)
+                    } catch {
+                        continuation.resume(throwing: OCRError.recognitionFailed(error.localizedDescription))
+                    }
+                }
+            }
+        } onCancel: {
+            box.cancel()
+        }
+    }
+}
+
+/// 记录 helper 子进程并处理任务取消：取消时 terminate 子进程；attach 时若已取消返回 false
+private final class ProcessCancellationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+
+    func attach(_ process: Process) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        self.process = process
+        return !cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let running = process
+        lock.unlock()
+        if let running, running.isRunning { running.terminate() }
+    }
 }
