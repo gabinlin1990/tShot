@@ -472,10 +472,6 @@ final class LongCaptureController: @unchecked Sendable {
             self.session = LongCaptureSession(config: self.config)
         }
         onFinish?()
-        // 长图的大缓冲刚放掉：让 malloc 立刻把空闲页还给系统（不等内核慢慢回收），footprint 当场回落
-        DispatchQueue.main.async {
-            malloc_zone_pressure_relief(nil, 0)
-        }
     }
 
     private func showError(_ error: Error) {
