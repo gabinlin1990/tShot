@@ -201,7 +201,7 @@ enum ScrollStitch {
         return best
     }
 
-    /// 精修排序用的快速抽查：最多均匀抽 128 条线算平均色差（全分辨率、不降采样）
+    /// 精修排序用的快速抽查：最多均匀抽 64 条线算平均色差（全分辨率、不降采样；只用于排序，最终由 regionCost 全量复核）
     private static func sampledMeanDiff(frame: CanvasView, canvas: CanvasView,
                                         frameStart: Int, canvasStart: Int,
                                         lineCount: Int, horizontal: Bool,
@@ -216,7 +216,7 @@ enum ScrollStitch {
         let posStart = crossShift < 0 ? -crossShift : 0
         let posEnd = crossShift > 0 ? lineLength - crossShift : lineLength
         guard posEnd > posStart else { return .infinity }
-        let lineStep = max(1, lineCount / 128)
+        let lineStep = max(1, lineCount / 64)
         var total = 0
         var samples = 0
         frame.pixels.withUnsafeBufferPointer { fp in

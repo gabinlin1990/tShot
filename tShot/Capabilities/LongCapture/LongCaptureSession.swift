@@ -75,7 +75,10 @@ struct LongCaptureSession {
     ///   （没命中会照旧退回完整搜索，结论不变）
     @discardableResult
     mutating func add(_ frame: CanvasView, hintNewLines: Int? = nil) -> FrameResult {
-        guard frame.width > 0, frame.height > 0 else { return .failed(.sizeMismatch) }
+        guard frame.width > 0, frame.height > 0 else {
+            registrationScratch.noteCanvasUnchanged()
+            return .failed(.sizeMismatch)
+        }
         remember(frame)
 
         if canvas == nil {
@@ -93,6 +96,7 @@ struct LongCaptureSession {
         // 方向未定：只支持向下滚动，其它方向不再尝试
         guard candidateDirections.contains(.down) else {
             consecutiveFailures += 1
+            registrationScratch.noteCanvasUnchanged()
             return .failed(.lowConfidence(bestCost: .infinity))
         }
         let stitched = config.withFixedBand(band(for: .down))
@@ -102,10 +106,12 @@ struct LongCaptureSession {
             direction = .down
             return append(frame: frame, direction: .down, hintNewLines: hintNewLines)
         case .success:
+            registrationScratch.noteCanvasUnchanged()
             return .ignored
         case .failure(let failure):
             consecutiveFailures += 1
             if failure == .ambiguous { hasAlignmentRisk = true }
+            registrationScratch.noteCanvasUnchanged()
             return .failed(failure)
         }
     }
@@ -122,21 +128,29 @@ struct LongCaptureSession {
         case .failure(let failure):
             consecutiveFailures += 1
             if failure == .ambiguous { hasAlignmentRisk = true }
+            registrationScratch.noteCanvasUnchanged()
             return .failed(failure)
         case .success(let result):
-            guard result.newLines > 0 else { return .ignored }
+            guard result.newLines > 0 else {
+                registrationScratch.noteCanvasUnchanged()
+                return .ignored
+            }
             alignment = result
         }
 
         guard buffer.height + alignment.newLines <= stitched.maxLength else {
             isAtLimit = true
+            registrationScratch.noteCanvasUnchanged()
             return .limitReached
         }
         guard buffer.appendDown(frame: frame, newLines: alignment.newLines,
                                 crossShift: alignment.crossShift) else {
             consecutiveFailures += 1
+            registrationScratch.noteCanvasUnchanged()
             return .failed(.sizeMismatch)
         }
+        // 画布尾部追加了 n 行：通知配准缓存，下一帧 baseField 用增量平移而不是重扫画布
+        registrationScratch.noteAppended(alignment.newLines)
         consecutiveFailures = 0
         hasAlignmentRisk = false
         return .appended(direction: .down, newLines: alignment.newLines)

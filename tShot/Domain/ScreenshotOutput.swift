@@ -148,7 +148,29 @@ enum ScreenshotOutput {
     /// 指定剪贴板（单测注入用）
     @discardableResult
     static func copyToPasteboard(_ image: CGImage, pasteboard: NSPasteboard) throws -> Data {
-        guard let png = pngData(image) else { throw OutputError.encodeFailed }
+        // PNG 与 TIFF 两份编码互相独立：并行跑（长图各 ~300ms → 一起 ~330ms）
+        final class EncodeBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var png: Data?
+            private var tiff: Data?
+            func setPNG(_ data: Data?) { lock.lock(); png = data; lock.unlock() }
+            func setTIFF(_ data: Data?) { lock.lock(); tiff = data; lock.unlock() }
+            func result() -> (png: Data?, tiff: Data?) {
+                lock.lock(); defer { lock.unlock() }
+                return (png, tiff)
+            }
+        }
+        let box = EncodeBox()
+        let group = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: group) {
+            box.setPNG(Self.pngData(image))
+        }
+        DispatchQueue.global(qos: .userInitiated).async(group: group) {
+            box.setTIFF(Self.tiffData(image))
+        }
+        group.wait()
+        let (maybePNG, maybeTIFF) = box.result()
+        guard let png = maybePNG else { throw OutputError.encodeFailed }
 
         pasteboard.clearContents()
         pasteboard.setData(png, forType: .png)
@@ -156,7 +178,7 @@ enum ScreenshotOutput {
         // 注意：不要用 `NSImage.tiffRepresentation`——它编码的是未压缩 TIFF（4K 屏 ~33MB/张），
         // 且实测每张会在 ImageIO 里泄漏约 33MB（每截图一次常驻内存就涨一截）。
         // 改用 ImageIO + LZW 压缩的 TIFF：体积小一个量级，也没有这个泄漏。
-        if let tiff = tiffData(image) {
+        if let tiff = maybeTIFF {
             pasteboard.setData(tiff, forType: .tiff)
         }
         return png

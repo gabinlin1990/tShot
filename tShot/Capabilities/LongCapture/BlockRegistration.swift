@@ -16,6 +16,24 @@ final class RegistrationScratch {
     /// 候选块纹理筛选用（baseField 的横向 / 纵向梯度积分图）
     var textureH: [Double] = []
     var textureV: [Double] = []
+    /// 上一帧成功追加的行数（-1 = 没有可用缓存；0 = 画布没变；>0 = 画布尾部追加了这么多行）
+    var pendingAppend: Int = -1
+    /// 缓存 baseField 对应的画布总行数
+    var cachedCanvasLines: Int = -1
+
+    /// 会话在「成功追加 n 行」后调用（下一次 Context 构建据此增量平移 baseField）
+    func noteAppended(_ newLines: Int) {
+        guard cachedCanvasLines >= 0, newLines > 0 else {
+            pendingAppend = -1
+            return
+        }
+        pendingAppend = newLines
+    }
+
+    /// 会话在「这次没动画布」后调用（失败 / 忽略 / 到上限）：下次直接复用缓存 baseField
+    func noteCanvasUnchanged() {
+        if cachedCanvasLines >= 0 { pendingAppend = 0 }
+    }
 }
 
 enum BlockRegistration {
@@ -189,14 +207,40 @@ enum BlockRegistration {
             let integral: [Double]
             let integralSq: [Double]
             if let scratch {
-                // 复用大数组：不再每帧分配/释放 ~6MB（调用方保证上一次 Context 已用完）
-                canvas.withPixelBase { p in
-                    Self.fillDownsampleGray(into: &scratch.baseField, width: canvasWidth, pixels: p,
-                                            lineStart: baseBandStart, lines: frameLines,
-                                            lineLength: frameLineLength, ds: ds,
-                                            gridLines: gridLines, gridCols: gridCols,
-                                            horizontal: horizontal)
+                // 复用大数组：不再每帧分配/释放 ~6MB（调用方保证上一次 Context 已用完）。
+                // baseField（画布尾部 frameLines 行的降采样）还能跨帧增量维护：滚动方向（行）1:1 不降采样，
+                // 上一帧追加了 n 行 → 新 baseField = 旧 baseField 上移 n 行 + 上一帧 frameField 的末 n 行（逐位精确，不扫画布）。
+                let expectedCount = gridLines * gridCols
+                let shift = scratch.pendingAppend
+                let canReuseBase = shift >= 0 && shift < frameLines
+                    && scratch.cachedCanvasLines + shift == canvasLines
+                    && scratch.baseField.count == expectedCount
+                    && scratch.frameField.count == expectedCount
+                if canReuseBase {
+                    if shift > 0 {
+                        let stride = MemoryLayout<Float>.stride
+                        scratch.baseField.withUnsafeMutableBufferPointer { bp in
+                            scratch.frameField.withUnsafeBufferPointer { fp in
+                                let dst = bp.baseAddress!
+                                let src = fp.baseAddress!
+                                let keepRows = frameLines - shift
+                                memmove(dst, dst + shift * gridCols, keepRows * gridCols * stride)
+                                memcpy(dst + keepRows * gridCols, src + keepRows * gridCols,
+                                       shift * gridCols * stride)
+                            }
+                        }
+                    }
+                } else {
+                    canvas.withPixelBase { p in
+                        Self.fillDownsampleGray(into: &scratch.baseField, width: canvasWidth, pixels: p,
+                                                lineStart: baseBandStart, lines: frameLines,
+                                                lineLength: frameLineLength, ds: ds,
+                                                gridLines: gridLines, gridCols: gridCols,
+                                                horizontal: horizontal)
+                    }
                 }
+                scratch.pendingAppend = -1     // 已消费；本次结果由会话重新通知
+                scratch.cachedCanvasLines = canvasLines
                 frame.withPixelBase { p in
                     Self.fillDownsampleGray(into: &scratch.frameField, width: frame.pixelWidth, pixels: p,
                                             lineStart: 0, lines: frameLines,
@@ -354,7 +398,7 @@ enum BlockRegistration {
         /// - Parameters:
         ///   - focusNewLines: 快速位移估计提示（帧间指纹估出来的位移）；只在 `.narrow` 下生效：
         ///     每块只在「它大概会落在的位置 ± focusRadius 行」附近搜（范围小 3~8 倍）；没命中调用方会退回完整窄带/全图搜索
-        func search(mode: SearchMode, focusNewLines: Int? = nil, focusRadius: Int = 96) -> SearchResult {
+        func search(mode: SearchMode, focusNewLines: Int? = nil, focusRadius: Int = 64) -> SearchResult {
             let trailing = (direction == .down || direction == .right)
             let blockHeight = blocks.first?.height ?? 0
             let blockWidth = blocks.first?.width ?? 0
