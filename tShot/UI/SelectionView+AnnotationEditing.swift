@@ -5,17 +5,17 @@ extension SelectionView {
     // MARK: - 标注草稿 / 编辑
 
     func updateDraft(to point: CGPoint) {
-        guard var draft = draftAnnotation else { return }
+        guard var draft = drag.draftAnnotation else { return }
         let inner = clampedToSelection(point)
         switch draft.shape {
         case .rectangle:
-            draft.shape = .rectangle(SelectionGeometry.rect(from: anchor, to: inner))
+            draft.shape = .rectangle(SelectionGeometry.rect(from: drag.anchor, to: inner))
         case .ellipse:
-            draft.shape = .ellipse(rect: SelectionGeometry.rect(from: anchor, to: inner))
+            draft.shape = .ellipse(rect: SelectionGeometry.rect(from: drag.anchor, to: inner))
         case .arrow:
-            draft.shape = .arrow(from: anchor, to: inner)
+            draft.shape = .arrow(from: drag.anchor, to: inner)
         case .line:
-            draft.shape = .line(from: anchor, to: inner)
+            draft.shape = .line(from: drag.anchor, to: inner)
         case .brush(let points):
             var updated = points
             if let last = updated.last, hypot(inner.x - last.x, inner.y - last.y) >= 1.5 {
@@ -31,13 +31,13 @@ extension SelectionView {
         case .text, .step, .mosaic:
             break
         }
-        draftAnnotation = draft
+        drag.draftAnnotation = draft
     }
 
     /// 松手：够大才落成正式标注，并让它保持选中（焦点留在刚画的标注上）
     func finishDraft() {
-        guard let draft = draftAnnotation else { return }
-        draftAnnotation = nil
+        guard let draft = drag.draftAnnotation else { return }
+        drag.draftAnnotation = nil
 
         // 马赛克工具：拖动时是矩形预览，落成马赛克区域
         var finalDraft = draft
@@ -82,15 +82,15 @@ extension SelectionView {
     /// 平移选中标注（坐标夹在选区内）
     func moveAnnotation(to point: CGPoint) {
         guard let index = selectedAnnotationIndex,
-              let base = annotationDragBase else { return }
-        let delta = CGSize(width: point.x - annotationDragStart.x, height: point.y - annotationDragStart.y)
+              let base = drag.annotationDragBase else { return }
+        let delta = CGSize(width: point.x - drag.annotationDragStart.x, height: point.y - drag.annotationDragStart.y)
         annotations[index].shape = AnnotationGeometry.movedShape(base.shape, delta: delta, within: selection)
     }
 
     /// 拖标注手柄：方框改角（改大小/坐标）、箭头改两端（拖尖端 = 像钟针一样转指向，同时可改长度）
     func resizeAnnotation(handle: AnnotationHandle, to point: CGPoint) {
         guard let index = selectedAnnotationIndex,
-              let base = annotationDragBase else { return }
+              let base = drag.annotationDragBase else { return }
         let p = clampedToSelection(point)
 
         switch (base.shape, handle) {

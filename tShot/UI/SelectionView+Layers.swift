@@ -284,7 +284,7 @@ extension SelectionView {
                 for annotation in visible {
                     add(annotationOverlayBounds(annotation))
                 }
-                if let draft = draftAnnotation {
+                if let draft = drag.draftAnnotation {
                     add(annotationOverlayBounds(draft))
                 }
                 if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
@@ -389,7 +389,7 @@ extension SelectionView {
             ? annotations
             : annotations.filter { $0.id != editingTextAnnotationID }
         AnnotationPainter.draw(visible, mosaic: mosaic, in: context)
-        if let draft = draftAnnotation {
+        if let draft = drag.draftAnnotation {
             AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
         }
         if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {

@@ -103,6 +103,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runSelectionInteractionTests(), 0, "选区交互判定断言有失败")
     }
 
+    func testSelectionDragState() {
+        XCTAssertEqual(runSelectionDragStateTests(), 0, "手势临时状态断言有失败")
+    }
+
     func testSelectionSnap() {
         XCTAssertEqual(runSelectionSnapTests(), 0, "选区吸附断言有失败")
     }

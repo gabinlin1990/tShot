@@ -7,7 +7,7 @@ extension SelectionView {
     func toolbarLayout() -> SelectionToolbarLayout? {
         // 拖框 / 拉伸选区期间不算「定下来」：先不摆工具栏，免得它跟着光标一路飘（x 跟着移动的边、贴边来回翻）。
         // 松手定下来后再算一次，固定贴在选区下方（放不下才翻到上方）。
-        switch mode {
+        switch drag.mode {
         case .creating, .resizing:
             return nil
         default:
@@ -199,9 +199,9 @@ extension SelectionView {
         if let id = session.selectedAnnotationID, !annotations.contains(where: { $0.id == id }) {
             session.setSelectedAnnotation(nil)
         }
-        draftAnnotation = nil
-        annotationDragBase = nil
-        mode = .none
+        drag.draftAnnotation = nil
+        drag.annotationDragBase = nil
+        drag.mode = .none
         needsDisplay = true
     }
 

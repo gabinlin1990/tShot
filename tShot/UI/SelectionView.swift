@@ -5,19 +5,6 @@ import Cocoa
 /// 所以鼠标/键盘事件永远只落在本视图上，碰不到下面的任何真实窗口。
 /// 几何计算都在 `SelectionGeometry` / `AnnotationGeometry` 里（纯函数，有单测）。
 class SelectionView: NSView {
-    enum DragMode {
-        case none
-        case creating                   // 从空白处/选区外按下：重新拉选区
-        case moving                     // 按住选区内部：整体移动
-        case resizing(SelectionGeometry.Handle)   // 按住选区边/角手柄：拉伸
-        case drawingAnnotation          // 标注模式下：正在画新标注（方框 / 椭圆 / 箭头 / 直线 / …）
-        case movingAnnotation           // 拖已选中的标注：整体平移
-        case resizingAnnotation(AnnotationHandle) // 拖标注的手柄：改坐标（方框/椭圆四角 / 箭头、直线两端）
-        case pickerWheel                // 色盘滚轮里拖
-        case pickerValue                // 色盘明度条里拖
-        case widthSlider                // 拖粗细滑块
-    }
-
     // 标注工具的可选项（顺序 = 工具栏从左到右）
     let annotationTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
                                              .brush, .highlighter, .text, .step, .mosaic]
@@ -49,19 +36,15 @@ class SelectionView: NSView {
     let tooltipLayer = CALayer()
     var layerTreeReady = false
 
-    var mode: DragMode = .none
+    /// 一次鼠标手势（按下 → 拖动 → 松开）期间的临时交互状态（纯状态，有单测）：
+    /// 当前的拖动模式 / 建框起点 / 移动抓取偏移 / 拉伸基准 / 标注拖动基准 / ⌃ 拖动起点 / 标注草稿。
+    var drag = SelectionDragState()
 
-    var anchor: CGPoint = .zero            // 创建选区/标注时的起点
     var selection: CGRect = .null          // 当前选区（视图坐标）
-    var moveGrabOffset: CGPoint = .zero    // 移动选区时：鼠标相对选区左下角的偏移
-    var resizeBaseRect: CGRect = .null     // 拉伸选区时：按下那一刻的选区
 
     // 标注
     var annotations: [Annotation] = []
-    var draftAnnotation: Annotation?       // 正在拖的新标注
     var session = AnnotationSession()      // 工具 / 选中标注 id / 色盘开关（纯状态机，有单测）
-    var annotationDragBase: Annotation?    // 移动/调整标注时：按下前的状态
-    var annotationDragStart: CGPoint = .zero
 
     /// 当前选中的标注下标：按稳定 id 现查（不存下标，增删/撤销都不会错位）
     var selectedAnnotationIndex: Int? {
@@ -100,10 +83,6 @@ class SelectionView: NSView {
     // 选区数值精确输入（Tab / 双击选区内部打开；见 SelectionView+NumericEdit）
     /// 内联数值编辑面板（宽 / 高 / X / Y，像素）；nil = 没在编辑
     var numericEditor: SelectionNumericEditorView?
-    /// 系统把 ⌃+左键 当右键事件送来时的按下起点（按住 ⌃ 拖动 = 从中心建选区）
-    var controlDragAnchor: CGPoint?
-    /// ⌃ 拖动是否已转入左键拖框流程（越过单击容差才算拖）
-    var controlDragStarted = false
 
     // 选区体验打磨：光标跟随状态（十字线 / 窗口候选高亮 / 吸附参考线 / 放大镜取色）
     /// 光标位置（视图坐标；nil = 光标还没进过遮罩）
@@ -170,18 +149,10 @@ class SelectionView: NSView {
     /// 正在为别的屏做「跨屏选区」的被动高亮显示（自己不接交互、不画标注/工具栏）
     var isPassiveCrossScreen: Bool { crossScreenHighlight != nil }
 
-    /// 正在调整选区（拖框 / 移动 / 拉伸）：只有这时才显示十字线 / 放大镜取色 / 尺寸角标这些「测量态」装饰。
-    var isAdjustingSelection: Bool {
-        switch mode {
-        case .creating, .moving, .resizing: return true
-        default: return false
-        }
-    }
-
     /// 选区已经定下来（有效选区 + 没在调整选区）：收起十字线 / 放大镜取色 / 尺寸角标这些「测量态」装饰。
     var hidesMeasuringChrome: Bool {
         guard !isRecordingPicker, !isPassiveCrossScreen else { return false }
-        guard !isAdjustingSelection else { return false }
+        guard !drag.isAdjustingSelection else { return false }
         return SelectionGeometry.isValid(selection)
     }
 
@@ -260,7 +231,7 @@ class SelectionView: NSView {
     /// 悬停高亮：命中工具栏按钮就记下来并重画（悬停内容没变就不重画，省电）
     func updateToolbarHover(at point: CGPoint) {
         var hovered: SelectionToolbarItem?
-        if textEditor == nil, numericEditor == nil, case .none = mode, !isRecordingPicker, !isShortcutHelpVisible,
+        if textEditor == nil, numericEditor == nil, case .none = drag.mode, !isRecordingPicker, !isShortcutHelpVisible,
            let layout = toolbarLayout() {
             hovered = layout.item(at: point, tools: annotationTools)
         }
@@ -272,7 +243,7 @@ class SelectionView: NSView {
 
     /// 悬停工具栏按钮 / 滑块：记录自绘气泡文案与锚点（中文或英文，随语言设置）；其余清空
     func updateHoverTooltip(at point: CGPoint) {
-        guard textEditor == nil, numericEditor == nil, case .none = mode, !isRecordingPicker, !isShortcutHelpVisible,
+        guard textEditor == nil, numericEditor == nil, case .none = drag.mode, !isRecordingPicker, !isShortcutHelpVisible,
               let layout = toolbarLayout(), layout.frame.contains(point) else {
             clearHoverTooltip()
             return

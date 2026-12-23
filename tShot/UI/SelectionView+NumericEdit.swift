@@ -14,7 +14,7 @@ extension SelectionView {
         guard !isPassiveCrossScreen, !isShortcutHelpVisible, textEditor == nil,
               numericEditor == nil, SelectionGeometry.isValid(selection),
               annotations.isEmpty else { return false }
-        if case .none = mode { return true }
+        if case .none = drag.mode { return true }
         return false
     }
 

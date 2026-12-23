@@ -40,13 +40,13 @@ extension SelectionView {
             let center = picker.wheelCenter
             let dist = hypot(point.x - center.x, point.y - center.y)
             if dist <= picker.wheelRadius + 2 {
-                mode = .pickerWheel
+                drag.mode = .pickerWheel
                 beginEdit()
                 pickColorFromWheel(point, layout: picker)
                 return
             }
             if picker.valueRect.insetBy(dx: -4, dy: 0).contains(point) {
-                mode = .pickerValue
+                drag.mode = .pickerValue
                 beginEdit()
                 pickValue(point, layout: picker)
                 return
@@ -70,7 +70,7 @@ extension SelectionView {
             }
             if let hit = layout.sliderHitRect(), hit.contains(point), let track = layout.sliderTrackRect {
                 session.didPickPreset()          // 拖滑块也收起色盘
-                mode = .widthSlider
+                drag.mode = .widthSlider
                 beginEdit()
                 setLineWidth(from: point, track: track)
                 return
@@ -100,8 +100,8 @@ extension SelectionView {
         case .resizeSelectedAnnotation(let handle):
             guard let index = selectedAnnotationIndex else { return }
             beginEdit()
-            mode = .resizingAnnotation(handle)
-            annotationDragBase = annotations[index]
+            drag.mode = .resizingAnnotation(handle)
+            drag.annotationDragBase = annotations[index]
 
         case .drawNew(let tool):
             styleStore.noteUsed(tool)
@@ -129,8 +129,8 @@ extension SelectionView {
                 beginTextEditing(in: clampedTextRect(placeholder))
                 return
             }
-            mode = .drawingAnnotation
-            anchor = point
+            drag.mode = .drawingAnnotation
+            drag.anchor = point
             let shape: Annotation.Shape
             switch tool {
             case .rectangle:
@@ -149,7 +149,7 @@ extension SelectionView {
                 shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框（马赛克）
             }
             let style = style(for: tool)
-            draftAnnotation = Annotation(
+            drag.draftAnnotation = Annotation(
                 shape: shape,
                 color: style.color,
                 lineWidth: style.lineWidth
@@ -158,9 +158,9 @@ extension SelectionView {
         case .moveAnnotation(let index):
             selectAnnotation(index)
             beginEdit()
-            mode = .movingAnnotation
-            annotationDragBase = annotations[index]
-            annotationDragStart = point
+            drag.mode = .movingAnnotation
+            drag.annotationDragBase = annotations[index]
+            drag.annotationDragStart = point
 
         case .lockedSelection:
             // 已有标注 → 大选区锁定：只取消选中，不允许移动 / 拉伸 / 重新框选
@@ -170,26 +170,26 @@ extension SelectionView {
         case .movingSelection:
             session.deselectAnnotation()
             beginEdit()
-            mode = .moving
-            moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
+            drag.mode = .moving
+            drag.moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
             annotations.removeAll()
-            draftAnnotation = nil
+            drag.draftAnnotation = nil
 
         case .resizingSelection(let handle):
             session.deselectAnnotation()
             beginEdit()
-            mode = .resizing(handle)
-            resizeBaseRect = selection
+            drag.mode = .resizing(handle)
+            drag.resizeBaseRect = selection
             annotations.removeAll()
-            draftAnnotation = nil
+            drag.draftAnnotation = nil
 
         case .creatingSelection:
             session.deselectAnnotation()
-            mode = .creating
-            anchor = point
+            drag.mode = .creating
+            drag.anchor = point
             selection = CGRect(origin: point, size: .zero)
             annotations.removeAll()
-            draftAnnotation = nil
+            drag.draftAnnotation = nil
             outputTransform = .identity      // 重新框选：整图变换（旋转 / 翻转）退回默认
             session.resetAll()
             needsDisplay = true
@@ -207,15 +207,15 @@ extension SelectionView {
         let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
         let square = event.modifierFlags.contains(.shift)       // 按住 Shift 约束正方形
         let centered = event.modifierFlags.contains(.control)   // 按住 Control 从中心缩放
-        switch mode {
+        switch drag.mode {
         case .creating:
             // 建框：拖动点吸附到窗口边 / 屏幕边 / 角（起点保持按下位置；跨屏时允许越过本屏边缘）
-            selection = snappedCreateRect(from: anchor, to: freePoint, snapping: snapping,
+            selection = snappedCreateRect(from: drag.anchor, to: freePoint, snapping: snapping,
                                           constrainSquare: square, centered: centered)
             updateSnapGuides(for: selection, snapping: snapping)
         case .moving:
             // 移动选区：整块吸附
-            selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset, snapping: snapping)
+            selection = snappedMovedRect(to: point, grabOffset: drag.moveGrabOffset, snapping: snapping)
             updateSnapGuides(for: selection, snapping: snapping)
         case .resizing(let handle):
             // 拉伸选区：只吸附被拖的边（跨屏时允许越过本屏边缘）
@@ -239,10 +239,10 @@ extension SelectionView {
             return
         }
         // 拖动中的光标：拉框 / 画标注 → 十字准星；移动 → 闭手；手柄 → 对应方向的拉伸光标
-        applyDraggingCursor(for: mode)
+        applyDraggingCursor(for: drag.mode)
         updateHighlightedWindow(at: point)         // 拖动时不显示窗口候选高亮
         // 选区变了：通知外部（跨屏选区要广播到其它屏的遮罩上）
-        switch mode {
+        switch drag.mode {
         case .creating, .moving, .resizing:
             onSelectionChanged?(selection.isNull ? nil : selection)
         default:
@@ -253,10 +253,10 @@ extension SelectionView {
 
     override func mouseUp(with event: NSEvent) {
         // ⌃+左键 的收尾（右键按下 + 左键松开 / 拖动的混合投递）：没拖动就仍当右键取消
-        if controlDragStarted || controlDragAnchor != nil {
-            let started = controlDragStarted
-            controlDragStarted = false
-            controlDragAnchor = nil
+        if drag.controlDragStarted || drag.controlDragAnchor != nil {
+            let started = drag.controlDragStarted
+            drag.controlDragStarted = false
+            drag.controlDragAnchor = nil
             guard started else {
                 onCancel?()
                 return
@@ -270,15 +270,15 @@ extension SelectionView {
         let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
         let square = event.modifierFlags.contains(.shift)       // 按住 Shift 约束正方形
         let centered = event.modifierFlags.contains(.control)   // 按住 Control 从中心缩放
-        switch mode {
+        switch drag.mode {
         case .creating:
             // 单击（没拖出框）→ 光标下的窗口整体做选区（iShot 式）；拖拽 → 拖动点吸附后建框（起点不吸）
-            selection = SelectionSnap.finishedCreating(from: anchor, to: freePoint,
+            selection = SelectionSnap.finishedCreating(from: drag.anchor, to: freePoint,
                                                        windowFrames: windowFrames,
                                                        candidates: snapping ? snapCandidates() : .empty,
                                                        constrainSquare: square, centered: centered)
         case .moving:
-            selection = snappedMovedRect(to: point, grabOffset: moveGrabOffset, snapping: snapping)
+            selection = snappedMovedRect(to: point, grabOffset: drag.moveGrabOffset, snapping: snapping)
         case .resizing(let handle):
             selection = allowsCrossScreenSelection
                 ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping)
@@ -292,7 +292,7 @@ extension SelectionView {
             resizeAnnotation(handle: handle, to: point)
             // 拖得太小就退回按下前的样子
             if let index = selectedAnnotationIndex,
-               let base = annotationDragBase, !isAnnotationUsable(annotations[index]) {
+               let base = drag.annotationDragBase, !isAnnotationUsable(annotations[index]) {
                 annotations[index] = base
             }
         case .pickerWheel, .pickerValue, .widthSlider:
@@ -300,8 +300,8 @@ extension SelectionView {
         case .none:
             break
         }
-        let finishedMode = mode
-        mode = .none
+        let finishedMode = drag.mode
+        drag.mode = .none
         clearSnapGuides()                       // 松手：吸附参考线收起来
 
         // 太小的（只是点了一下）不算选区，清掉
@@ -395,37 +395,37 @@ extension SelectionView {
             onCancel?()
             return
         }
-        controlDragAnchor = point
-        controlDragStarted = false
+        drag.controlDragAnchor = point
+        drag.controlDragStarted = false
     }
 
     /// ⌃ 拖动：越过单击容差后按按下那一刻的起点进入正常拖框流程（建框时 ⌃ 生效 → 从中心缩放）
     override func rightMouseDragged(with event: NSEvent) {
         beginControlDragIfNeeded(at: clamped(convert(event.locationInWindow, from: nil)))
-        guard controlDragStarted else { return }
+        guard drag.controlDragStarted else { return }
         mouseDragged(with: event)
     }
 
     /// ⌃ 松手：拖过 → 走正常鼠标松手流程；没拖（纯 ⌃ 单击）→ 照旧当右键取消
     override func rightMouseUp(with event: NSEvent) {
-        if controlDragStarted {
-            controlDragStarted = false
-            controlDragAnchor = nil
+        if drag.controlDragStarted {
+            drag.controlDragStarted = false
+            drag.controlDragAnchor = nil
             mouseUp(with: event)
             return
         }
-        guard controlDragAnchor != nil else { return }
-        controlDragAnchor = nil
+        guard drag.controlDragAnchor != nil else { return }
+        drag.controlDragAnchor = nil
         onCancel?()
     }
 
     /// ⌃ 拖动起步：还没越过单击容差就只更新光标；越过之后按按下那一刻的起点进入正常按下 / 拖动流程。
     /// 起点清掉就不再有 pending 状态，避免左右键事件混投时重复进入。
     private func beginControlDragIfNeeded(at point: CGPoint) {
-        guard let anchorPoint = controlDragAnchor else { return }
+        guard let anchorPoint = drag.controlDragAnchor else { return }
         guard hypot(point.x - anchorPoint.x, point.y - anchorPoint.y) > SelectionSnap.clickSlop else { return }
-        controlDragAnchor = nil
-        controlDragStarted = true
+        drag.controlDragAnchor = nil
+        drag.controlDragStarted = true
         handleMouseDown(atPoint: anchorPoint, clickCount: 1)
     }
 }
