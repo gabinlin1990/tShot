@@ -18,10 +18,11 @@ final class CaptureCountdownHUD {
                            y: visible.maxY - size.height - 56,
                            width: size.width, height: size.height)
         contentView = CountdownView(frame: CGRect(origin: .zero, size: size))
-        contentView.onCancel = { [weak self] in self?.onCancel?() }
         panel = NSPanel(contentRect: frame,
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
+        // 所有存储属性初始化完再挂闭包（提前捕获 self 在 Release 编译会报 used before initialized）
+        contentView.onCancel = { [weak self] in self?.onCancel?() }
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
