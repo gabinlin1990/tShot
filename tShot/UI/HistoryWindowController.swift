@@ -83,6 +83,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         collectionView.setDraggingSourceOperationMask(.copy, forLocal: false)
         collectionView.onMenuForEvent = { [weak self] event in self?.contextMenu(for: event) }
         collectionView.onDoubleClick = { [weak self] indexPath in self?.doubleClicked(indexPath) }
+        collectionView.onMoveSelection = { [weak self] delta in self?.moveSelection(by: delta) }
+        collectionView.onDeleteSelection = { [weak self] in self?.deleteSelected() }
 
         scrollView.frame = NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width,
                                   height: bounds.height - Self.bottomBarHeight)
@@ -239,8 +241,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         emptyContainer.isHidden = !isEmpty
         summaryLabel.stringValue = isEmpty
             ? ""
-            : L10n.t("共 \(entries.count) 张 · 双击复制 · 可拖到 Finder",
-                     "\(entries.count) stored · double-click to copy · drag to Finder")
+            : L10n.t("共 \(entries.count) 张 · 双击复制 · ←→ 切换 · Delete 删除",
+                     "\(entries.count) stored · double-click copies · arrows switch · Delete removes")
         if let content = window?.contentView {
             layoutChrome(in: content.bounds)
         }
@@ -266,6 +268,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(collectionView)
     }
 
     /// 设置里切换语言时刷新窗口文案
@@ -339,6 +342,18 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         }
         return menu
     }
+
+    /// 方向键切换选中（左右 ±1，上下按网格 3 列 ±3），选中项滚进可见区
+    private func moveSelection(by delta: Int) {
+        guard !entries.isEmpty else { return }
+        let current = selectedID.flatMap { id in entries.firstIndex(where: { $0.id == id }) } ?? 0
+        let next = min(max(current + delta, 0), entries.count - 1)
+        let indexPath = IndexPath(item: next, section: 0)
+        collectionView.selectItems(at: [indexPath], scrollPosition: [.nearestHorizontalEdge, .nearestVerticalEdge])
+        selectedID = entries[next].id
+        updateActionButtons()
+    }
+
 
     /// 双击缩略图：复制到剪贴板并关闭（和回车一致）
     private func doubleClicked(_ indexPath: IndexPath) {
@@ -417,6 +432,24 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 private final class HistoryCollectionView: NSCollectionView {
     var onMenuForEvent: ((NSEvent) -> NSMenu?)?
     var onDoubleClick: ((IndexPath) -> Void)?
+    var onMoveSelection: ((Int) -> Void)?
+    var onDeleteSelection: (() -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 123: onMoveSelection?(-1); return   // ←
+        case 124: onMoveSelection?(1); return    // →
+        case 125: onMoveSelection?(3); return    // ↓（3 列网格）
+        case 126: onMoveSelection?(-3); return   // ↑
+        case 51, 117:                            // Delete / Backspace / 前向删除
+            onDeleteSelection?()
+            return
+        default:
+            super.keyDown(with: event)
+        }
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         onMenuForEvent?(event) ?? super.menu(for: event)

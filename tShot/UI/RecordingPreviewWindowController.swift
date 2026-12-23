@@ -360,7 +360,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                                       width: max(0, spinner.frame.minX - 8 - pad), height: 16)
 
             let trimBarY = rangeY + 20 + 6
-            trimBar.frame = CGRect(x: pad, y: trimBarY, width: bounds.width - pad * 2, height: 18)
+            trimBar.frame = CGRect(x: pad, y: trimBarY, width: bounds.width - pad * 2, height: 36)
 
             let videoY = trimBar.frame.maxY + 10
             let contentFrame = CGRect(x: pad, y: videoY, width: bounds.width - pad * 2,
@@ -415,13 +415,19 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         var isEnabled = true {
             didSet {
-                if !isEnabled { draggingHandle = nil }
+                if !isEnabled {
+                    draggingHandle = nil
+                    hoveredHandle = nil
+                }
                 needsDisplay = true
             }
         }
 
         private static let handleWidth: CGFloat = 11
         private static let trackHeight: CGFloat = 5
+        /// 下面 18pt 是轨道和把手，上面 18pt 留给拖动/悬停时的时间气泡
+        private static let trackAreaHeight: CGFloat = 18
+        private static let bubbleHeight: CGFloat = 15
 
         private var trim = RecordingTrim(start: 0, end: 0)
         private var duration: TimeInterval = 0
@@ -484,7 +490,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         override func draw(_ dirtyRect: NSRect) {
             guard let context = NSGraphicsContext.current?.cgContext else { return }
-            let midY = bounds.midY
+            let midY = Self.trackAreaHeight / 2
             let trackRect = CGRect(x: Self.handleWidth / 2, y: midY - Self.trackHeight / 2,
                                    width: max(0, bounds.width - Self.handleWidth), height: Self.trackHeight)
             // 全片底的细条（未选中的部分）
@@ -508,7 +514,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             for (handle, handleX) in [(RecordingTrimHandle.start, startX), (.end, endX)] {
                 let active = isEnabled && (draggingHandle == handle || hoveredHandle == handle)
                 let handleRect = CGRect(x: handleX - Self.handleWidth / 2, y: 0,
-                                        width: Self.handleWidth, height: bounds.height)
+                                        width: Self.handleWidth, height: Self.trackAreaHeight)
                 let fill = active ? (accent.blended(withFraction: 0.22, of: .white) ?? accent) : accent
                 context.setFillColor(fill.cgColor)
                 context.addPath(CGPath(roundedRect: handleRect, cornerWidth: 4, cornerHeight: 4, transform: nil))
@@ -519,9 +525,34 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                     context.stroke(handleRect.insetBy(dx: 0.5, dy: 0.5))
                 }
                 // 把手中间的竖线（提示可拖）
-                let grip = CGRect(x: handleRect.midX - 0.5, y: bounds.midY - 5, width: 1, height: 10)
+                let grip = CGRect(x: handleRect.midX - 0.5, y: midY - 5, width: 1, height: 10)
                 context.setFillColor(NSColor.white.withAlphaComponent(0.85).cgColor)
                 context.fill(grip)
+            }
+
+            // 时间气泡：拖动或悬停把手时显示该端时间（起点/终点）
+            if isEnabled, let activeHandle = draggingHandle ?? hoveredHandle {
+                let time = activeHandle == .start ? trim.start : trim.end
+                let text = RecordingTrim.formatTime(time)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold),
+                    .foregroundColor: NSColor.labelColor
+                ]
+                let textSize = (text as NSString).size(withAttributes: attrs)
+                let bubbleWidth = ceil(textSize.width) + 12
+                let handleX = activeHandle == .start ? startX : endX
+                let bubbleX = min(max(handleX - bubbleWidth / 2, 0), max(bounds.width - bubbleWidth, 0))
+                let bubbleRect = CGRect(x: bubbleX, y: Self.trackAreaHeight + 2,
+                                        width: bubbleWidth, height: Self.bubbleHeight)
+                let bubblePath = NSBezierPath(roundedRect: bubbleRect, xRadius: 4, yRadius: 4)
+                NSColor.controlBackgroundColor.setFill()
+                bubblePath.fill()
+                NSColor.separatorColor.setStroke()
+                bubblePath.lineWidth = 1
+                bubblePath.stroke()
+                (text as NSString).draw(at: CGPoint(x: bubbleRect.midX - textSize.width / 2,
+                                                    y: bubbleRect.midY - textSize.height / 2),
+                                        withAttributes: attrs)
             }
         }
 
@@ -532,6 +563,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             let startX = x(for: trim.start)
             let endX = x(for: trim.end)
             draggingHandle = abs(pointX - startX) <= abs(pointX - endX) ? .start : .end
+            needsDisplay = true
             drag(toX: pointX)
         }
 
@@ -543,6 +575,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         override func mouseUp(with event: NSEvent) {
             guard draggingHandle != nil else { return }
             draggingHandle = nil
+            needsDisplay = true
             onCommit?(trim)
         }
 
