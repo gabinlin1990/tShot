@@ -62,18 +62,14 @@ struct LongCaptureSession {
         guard frame.width > 0, frame.height > 0 else { return .failed(.sizeMismatch) }
         remember(frame)
 
-        guard let current = canvas else {
+        guard canvas != nil else {
             canvas = frame
             return .started
         }
 
         // 方向已锁定：只按这个方向拼
         if let locked = direction {
-            let stitched = config.withFixedBand(band(for: locked))
-            let (outcome, newCanvas) = ScrollStitch.append(
-                frame: frame, to: current, direction: locked, config: stitched
-            )
-            return absorb(outcome, newCanvas: newCanvas, direction: locked)
+            return append(frame: frame, direction: locked)
         }
 
         // 方向未定：逐个候选方向试配准，第一个能算出正位移的就锁它
@@ -82,13 +78,10 @@ struct LongCaptureSession {
         var sawStill = false
         for candidate in candidateDirections {
             let stitched = config.withFixedBand(band(for: candidate))
-            switch ScrollStitch.align(frame: frame, canvas: current, direction: candidate, config: stitched) {
+            switch ScrollStitch.align(frame: frame, canvas: canvas!, direction: candidate, config: stitched) {
             case .success(let alignment) where alignment.newLines > 0:
                 direction = candidate
-                let (outcome, newCanvas) = ScrollStitch.append(
-                    frame: frame, to: current, direction: candidate, config: stitched
-                )
-                return absorb(outcome, newCanvas: newCanvas, direction: candidate)
+                return append(frame: frame, direction: candidate)
             case .success:
                 sawStill = true
             case .failure(let failure):
@@ -103,6 +96,36 @@ struct LongCaptureSession {
             return .failed(.ambiguous)
         }
         return .failed(firstFailure ?? .lowConfidence(bestCost: .infinity))
+    }
+
+    /// 配准 + 拼接：向下滚走 `ScrollStitch.appendInPlace`（就地追加新行，不再每次把整幅画布拷一份）
+    private mutating func append(frame: PixelBuffer, direction: ScrollDirection) -> FrameResult {
+        let stitched = config.withFixedBand(band(for: direction))
+        let alignment: StitchAlignment
+        switch ScrollStitch.align(frame: frame, canvas: canvas!, direction: direction, config: stitched) {
+        case .failure(let failure):
+            consecutiveFailures += 1
+            if failure == .ambiguous { hasAlignmentRisk = true }
+            return .failed(failure)
+        case .success(let result):
+            guard result.newLines > 0 else { return .ignored }
+            alignment = result
+        }
+
+        let currentLength = direction.isHorizontal ? canvas!.width : canvas!.height
+        guard currentLength + alignment.newLines <= stitched.maxLength else {
+            isAtLimit = true
+            return .limitReached
+        }
+        // 画布数组此时必须独占：先把它从可选里「搬出来」（canvas = nil），inout 就地 append 完再放回
+        var working = canvas!
+        canvas = nil
+        ScrollStitch.appendInPlace(frame: frame, canvas: &working, direction: direction,
+                                   newLines: alignment.newLines, crossShift: alignment.crossShift)
+        canvas = working
+        consecutiveFailures = 0
+        hasAlignmentRisk = false
+        return .appended(direction: direction, newLines: alignment.newLines)
     }
 
     // MARK: - 固定元素（吸顶栏 / 底部工具栏）
@@ -137,25 +160,4 @@ struct LongCaptureSession {
         return detected
     }
 
-    private mutating func absorb(_ outcome: StitchOutcome, newCanvas: PixelBuffer,
-                                 direction: ScrollDirection) -> FrameResult {
-        switch outcome {
-        case .started:
-            return .ignored   // 不会发生：画布已经存在
-        case .appended(let newLines):
-            canvas = newCanvas
-            consecutiveFailures = 0
-            hasAlignmentRisk = false
-            return .appended(direction: direction, newLines: newLines)
-        case .unchanged:
-            return .ignored
-        case .limitReached:
-            isAtLimit = true
-            return .limitReached
-        case .failed(let failure):
-            consecutiveFailures += 1
-            if failure == .ambiguous { hasAlignmentRisk = true }
-            return .failed(failure)
-        }
-    }
 }

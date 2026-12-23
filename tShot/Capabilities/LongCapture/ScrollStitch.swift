@@ -214,6 +214,51 @@ enum ScrollStitch {
         }
     }
 
+    // MARK: - 就地拼接（省内存）
+
+    /// 就地把新帧拼进画布：**向下滚**的尾侧追加走零拷贝（只 append 新行，不重拷整幅画布）；
+    /// 其它方向退回整块重建（`merged`）。
+    /// - 前置：调用前已 `align` 出 `newLines > 0`；`canvas` 必须是唯一引用
+    ///   （调用方别留副本 —— 否则 Swift 数组 CoW 会在 append 时整幅复制，白改）。
+    static func appendInPlace(frame: PixelBuffer, canvas: inout PixelBuffer,
+                              direction: ScrollDirection, newLines: Int, crossShift: Int = 0) {
+        guard direction == .down, newLines > 0 else {
+            canvas = merged(frame: frame, canvas: canvas, direction: direction,
+                            newLines: newLines, crossShift: crossShift)
+            return
+        }
+        let width = canvas.width
+        let rowBytes = width * 4
+        let newBytes = newLines * rowBytes
+        if crossShift == 0 {
+            let start = frame.pixels.count - newBytes
+            canvas.pixels.append(contentsOf: frame.pixels[start..<frame.pixels.count])
+        } else {
+            // 有横向小偏移：按画布列对齐后再 append
+            var newRows = [UInt8](repeating: 0, count: newBytes)
+            let firstFrameRow = frame.height - newLines
+            frame.pixels.withUnsafeBufferPointer { fp in
+                newRows.withUnsafeMutableBufferPointer { np in
+                    for r in 0..<newLines {
+                        let srcRow = (firstFrameRow + r) * rowBytes
+                        let dstRow = r * rowBytes
+                        for x in 0..<width {
+                            let sx = max(0, min(width - 1, x + crossShift))
+                            let si = srcRow + sx * 4
+                            let di = dstRow + x * 4
+                            np[di] = fp[si]
+                            np[di + 1] = fp[si + 1]
+                            np[di + 2] = fp[si + 2]
+                            np[di + 3] = fp[si + 3]
+                        }
+                    }
+                }
+            }
+            canvas.pixels.append(contentsOf: newRows)
+        }
+        canvas.height += newLines
+    }
+
     // MARK: - 像素比对
 
     /// 一段重叠区比对的结果

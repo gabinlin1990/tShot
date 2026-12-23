@@ -47,8 +47,8 @@ final class LongCaptureController: @unchecked Sendable {
     private var canvasVersion = 0
     /// 最近一次画布快照（主线程读，刷新预览用）
     private var snapshot = CanvasSnapshot()
-    /// 预览用 CGImage 缓存（版本号没变就不重新生成）
-    private var previewImage: (version: Int, image: CGImage)?
+    /// 预览用缩小版 CGImage 缓存（只在 workQueue 读写；画布变了才重新生成）
+    private var previewCache: CGImage?
     private var captureErrorText: String?
 
     /// 抓帧循环 / 窗口事件（主线程）之间共享的开关
@@ -61,10 +61,14 @@ final class LongCaptureController: @unchecked Sendable {
     /// 结束（完成 / 保存成功 / 取消）后回调，让上层清掉引用
     var onFinish: (() -> Void)?
 
-    /// 画布快照：工作队列产出、主线程消费（值类型，跨线程安全）
+    /// 画布快照（预览用）：**只带缩小版预览图**，不带整幅画布。
+    /// 画布像素只留一份在 `session.canvas`（workQueue）—— 主线程快照若也拿 `PixelBuffer`，
+    /// 值共享会让每次 append 触发整幅 CoW 拷贝（几百 MB × 每帧）。
     private struct CanvasSnapshot {
-        var canvas: PixelBuffer?
-        var direction: ScrollDirection?
+        var preview: CGImage? = nil
+        var pixelWidth = 0
+        var pixelHeight = 0
+        var direction: ScrollDirection? = nil
         var isAtLimit = false
         var consecutiveFailures = 0
         var hasAlignmentRisk = false
@@ -252,13 +256,7 @@ final class LongCaptureController: @unchecked Sendable {
         if let lastHash = lastSeenHash, DHash.isNearlyStatic(lastHash, frameHash) {
             lastSeenFrame = buffer
             lastSeenHash = frameHash
-            return FrameOutcome(result: .ignored,
-                                snapshot: CanvasSnapshot(canvas: session.canvas,
-                                                         direction: session.direction,
-                                                         isAtLimit: session.isAtLimit,
-                                                         consecutiveFailures: session.consecutiveFailures,
-                                                         hasAlignmentRisk: session.hasAlignmentRisk,
-                                                         version: canvasVersion))
+            return FrameOutcome(result: .ignored, snapshot: makeSnapshot())
         }
         // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔
         var shiftFraction: Double?
@@ -277,20 +275,27 @@ final class LongCaptureController: @unchecked Sendable {
         switch result {
         case .started, .appended:
             canvasVersion += 1
+            // 预览只生成缩小版（几百 KB），别把整幅画布再拷一份当预览
+            previewCache = session.canvas?.makePreviewCGImage()
         default:
             break
         }
         if case .failed(let failure) = result {
             longCaptureLogger.info("长图这一帧没拼上: \(String(describing: failure))")
         }
-        return FrameOutcome(result: result,
-                            snapshot: CanvasSnapshot(canvas: session.canvas,
-                                                     direction: session.direction,
-                                                     isAtLimit: session.isAtLimit,
-                                                     consecutiveFailures: session.consecutiveFailures,
-                                                     hasAlignmentRisk: session.hasAlignmentRisk,
-                                                     version: canvasVersion),
-                            shiftFraction: shiftFraction)
+        return FrameOutcome(result: result, snapshot: makeSnapshot(), shiftFraction: shiftFraction)
+    }
+
+    /// 工作队列上：按当前会话状态做一个预览快照（只带缩略预览图 + 尺寸，不带画布像素）
+    private func makeSnapshot() -> CanvasSnapshot {
+        CanvasSnapshot(preview: previewCache,
+                       pixelWidth: session.canvas?.width ?? 0,
+                       pixelHeight: session.canvas?.height ?? 0,
+                       direction: session.direction,
+                       isAtLimit: session.isAtLimit,
+                       consecutiveFailures: session.consecutiveFailures,
+                       hasAlignmentRisk: session.hasAlignmentRisk,
+                       version: canvasVersion)
     }
 
     /// 回到主线程：更新快照、清掉上一次的抓帧错误、刷新预览（调用方负责在主线程调）
@@ -310,12 +315,11 @@ final class LongCaptureController: @unchecked Sendable {
     /// 把会话状态同步到左侧预览面板（调用方负责在主线程调）
     private func refreshPreview() {
         guard let view = previewPanel?.contentView as? LongCapturePreviewView else { return }
-        let canvas = snapshot.canvas
-        let image = previewCGImage(for: canvas)
 
         let status: String
-        if let canvas {
-            status = L10n.t("已拼接 \(canvas.width) × \(canvas.height) px", "Stitched \(canvas.width) × \(canvas.height) px")
+        if snapshot.preview != nil {
+            status = L10n.t("已拼接 \(snapshot.pixelWidth) × \(snapshot.pixelHeight) px",
+                             "Stitched \(snapshot.pixelWidth) × \(snapshot.pixelHeight) px")
         } else {
             status = L10n.t("等待画面…", "Waiting for frames…")
         }
@@ -335,21 +339,12 @@ final class LongCaptureController: @unchecked Sendable {
         }
 
         view.state = LongCapturePreviewView.State(
-            canvas: image,
+            canvas: snapshot.preview,
             direction: snapshot.direction,
             statusText: status,
             warningText: warning,
-            canFinish: canvas != nil
+            canFinish: snapshot.preview != nil
         )
-    }
-
-    /// 预览用的 CGImage：画布没变（版本号相同）就复用上一张，不重复拷几 MB 像素
-    private func previewCGImage(for canvas: PixelBuffer?) -> CGImage? {
-        guard let canvas else { return nil }
-        if let previewImage, previewImage.version == snapshot.version { return previewImage.image }
-        guard let image = canvas.makeCGImage() else { return nil }
-        previewImage = (snapshot.version, image)
-        return image
     }
 
     /// 当前画布图片（导出用）：从工作队列取一份最新快照，避免和抓帧线程抢会话状态
@@ -464,6 +459,16 @@ final class LongCaptureController: @unchecked Sendable {
         previewPanel?.close()
         previewPanel?.contentView = nil
         previewPanel = nil
+        // 主动清掉大缓冲（画布 / 上一帧 / 预览）：长截图结束内存立刻回落，不等 ARC / 分配器慢慢回收
+        capturer = nil
+        snapshot = CanvasSnapshot()
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.lastSeenFrame = nil
+            self.lastSeenHash = nil
+            self.previewCache = nil
+            self.session = LongCaptureSession(config: self.config)
+        }
         onFinish?()
     }
 
