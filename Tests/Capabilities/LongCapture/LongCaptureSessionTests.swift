@@ -160,6 +160,36 @@ func runLongCaptureSessionTests() -> Int {
     lcExpectEqual(limited.add(frame(y: 144)), .limitReached, "到上限后再滚仍是 limitReached")
 
     // ============================================================
+    // MARK: - 位移提示（hint）与 Context scratch 复用
+    // ============================================================
+
+    switch ScrollStitch.align(frame: frame(y: 48), canvas: frame(y: 0), direction: .down, hintNewLines: 48) {
+    case .success(let alignment):
+        lcExpectEqual(alignment.newLines, 48, "hint 猜对 → 快路径仍对齐 48")
+    case .failure(let failure):
+        lcExpect(false, "hint 猜对不该失败：\(failure)")
+    }
+    // hint 猜错（300 行开外）：快路径没命中 → 自动退回完整搜索，仍对齐 48
+    switch ScrollStitch.align(frame: frame(y: 48), canvas: frame(y: 0), direction: .down, hintNewLines: 300) {
+    case .success(let alignment):
+        lcExpectEqual(alignment.newLines, 48, "hint 猜错 → 退回完整搜索仍对齐 48")
+    case .failure(let failure):
+        lcExpect(false, "hint 猜错不该失败：\(failure)")
+    }
+    // 同一份 scratch 连续复用两轮：结果一致（数组复写不串数据）
+    let scratch = RegistrationScratch()
+    let firstRun = ScrollStitch.align(frame: frame(y: 48), canvas: frame(y: 0), direction: .down,
+                                      scratch: scratch, hintNewLines: 48)
+    let secondRun = ScrollStitch.align(frame: frame(y: 96), canvas: frame(y: 48), direction: .down,
+                                       scratch: scratch, hintNewLines: 48)
+    if case .success(let a) = firstRun, case .success(let b) = secondRun {
+        lcExpectEqual(a.newLines, 48, "scratch 第 1 轮对齐 48")
+        lcExpectEqual(b.newLines, 48, "scratch 第 2 轮对齐 48")
+    } else {
+        lcExpect(false, "scratch 复用两轮都应成功")
+    }
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

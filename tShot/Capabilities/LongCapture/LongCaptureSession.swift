@@ -30,6 +30,8 @@ struct LongCaptureSession {
 
     /// 画布（`CanvasBuffer`：mmap 临时文件 / 内存后端；不整幅重分配，不占常驻内存）
     private(set) var canvas: CanvasBuffer?
+    /// Context 大数组复用（不每帧分配/释放 ~6MB）
+    private var registrationScratch = RegistrationScratch()
     /// 第一次识别出内容位移后锁定（只支持向下滚动，锁定值恒为 `.down`）
     private(set) var direction: ScrollDirection?
     /// 连续拼不上的次数（成功后清零）
@@ -69,8 +71,10 @@ struct LongCaptureSession {
     }
 
     /// 喂一帧新画面（只读视图入口：长截图用 mmap 帧缓冲，零拷贝）
+    /// - Parameter hintNewLines: 帧间快速估计的位移（`FrameChangeProbe`），用来把块搜索缩小到提示附近
+    ///   （没命中会照旧退回完整搜索，结论不变）
     @discardableResult
-    mutating func add(_ frame: CanvasView) -> FrameResult {
+    mutating func add(_ frame: CanvasView, hintNewLines: Int? = nil) -> FrameResult {
         guard frame.width > 0, frame.height > 0 else { return .failed(.sizeMismatch) }
         remember(frame)
 
@@ -83,7 +87,7 @@ struct LongCaptureSession {
 
         // 方向已锁定（恒为向下）：只按向下拼
         if direction != nil {
-            return append(frame: frame, direction: .down)
+            return append(frame: frame, direction: .down, hintNewLines: hintNewLines)
         }
 
         // 方向未定：只支持向下滚动，其它方向不再尝试
@@ -92,10 +96,11 @@ struct LongCaptureSession {
             return .failed(.lowConfidence(bestCost: .infinity))
         }
         let stitched = config.withFixedBand(band(for: .down))
-        switch ScrollStitch.align(frame: frame, canvas: canvas!.view, direction: .down, config: stitched) {
+        switch ScrollStitch.align(frame: frame, canvas: canvas!.view, direction: .down, config: stitched,
+                                  scratch: registrationScratch, hintNewLines: hintNewLines) {
         case .success(let alignment) where alignment.newLines > 0:
             direction = .down
-            return append(frame: frame, direction: .down)
+            return append(frame: frame, direction: .down, hintNewLines: hintNewLines)
         case .success:
             return .ignored
         case .failure(let failure):
@@ -106,12 +111,14 @@ struct LongCaptureSession {
     }
 
     /// 配准 + 拼接：向下滚直接往 `CanvasBuffer` 尾部追加新行（mmap/内存，零整幅拷贝、零整帧拷贝）。
-    private mutating func append(frame: CanvasView, direction: ScrollDirection) -> FrameResult {
+    private mutating func append(frame: CanvasView, direction: ScrollDirection,
+                                 hintNewLines: Int? = nil) -> FrameResult {
         guard direction == .down else { return .ignored }
         let stitched = config.withFixedBand(band(for: .down))
         guard let buffer = canvas else { return .ignored }
         let alignment: StitchAlignment
-        switch ScrollStitch.align(frame: frame, canvas: buffer.view, direction: .down, config: stitched) {
+        switch ScrollStitch.align(frame: frame, canvas: buffer.view, direction: .down, config: stitched,
+                                  scratch: registrationScratch, hintNewLines: hintNewLines) {
         case .failure(let failure):
             consecutiveFailures += 1
             if failure == .ambiguous { hasAlignmentRisk = true }

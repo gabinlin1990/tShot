@@ -6,6 +6,15 @@ import Foundation
 /// 预检只在下一帧顶部（滚动方向前缘）的窄带里搜；票数不足 / 离散 / 双峰时，再用整帧兜底搜索。
 /// 灰度降采样只负责快速定位，真正落地前由 `ScrollStitch` 在全分辨率做逐行色差 + 坏行占比复核，
 /// 避免降采样 1 像素误差把接缝拼重或吞行。
+/// 可复用的 Context 大数组（baseField / frameField 各 ~1MB + 两个积分图各 ~2MB）：
+/// 长截图每帧都会建一次 Context，复用后不再每帧 malloc/free ~6MB（减少分配抖动与内存碎片）。
+final class RegistrationScratch {
+    var baseField: [Float] = []
+    var frameField: [Float] = []
+    var integral: [Double] = []
+    var integralSq: [Double] = []
+}
+
 enum BlockRegistration {
 
     // MARK: - 可单测的公式 / 几何
@@ -125,22 +134,26 @@ enum BlockRegistration {
         }
 
         /// 内存 `PixelBuffer` 帧 + 画布入口（单测 / 旧路径）
-        init?(frame: PixelBuffer, canvas: PixelBuffer, direction: ScrollDirection, config: StitchConfig) {
-            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config)
+        init?(frame: PixelBuffer, canvas: PixelBuffer, direction: ScrollDirection, config: StitchConfig,
+              scratch: RegistrationScratch? = nil) {
+            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config, scratch: scratch)
         }
 
         /// 帧 `PixelBuffer` + 画布只读视图入口（单测）
-        init?(frame: PixelBuffer, canvas: CanvasView, direction: ScrollDirection, config: StitchConfig) {
-            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config)
+        init?(frame: PixelBuffer, canvas: CanvasView, direction: ScrollDirection, config: StitchConfig,
+              scratch: RegistrationScratch? = nil) {
+            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config, scratch: scratch)
         }
 
         /// 帧 / 画布都是只读视图入口（长截图：mmap 帧缓冲 + `CanvasBuffer.view`，都不复制）
-        init?(frame: CanvasView, canvas: CanvasView, direction: ScrollDirection, config: StitchConfig) {
-            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config)
+        init?(frame: CanvasView, canvas: CanvasView, direction: ScrollDirection, config: StitchConfig,
+              scratch: RegistrationScratch? = nil) {
+            self.init(frameSource: frame, canvasSource: canvas, direction: direction, config: config, scratch: scratch)
         }
 
         private init?<F: PixelSource, C: PixelSource>(frameSource frame: F, canvasSource canvas: C,
-                                                      direction: ScrollDirection, config: StitchConfig) {
+                                                      direction: ScrollDirection, config: StitchConfig,
+                                                      scratch: RegistrationScratch? = nil) {
             let horizontal = direction.isHorizontal
             let frameLines = horizontal ? frame.pixelWidth : frame.pixelHeight
             let canvasWidth = canvas.pixelWidth
@@ -168,24 +181,51 @@ enum BlockRegistration {
             self.gridLines = gridLines
             self.gridCols = gridCols
 
-            let baseField = canvas.withPixelBase { p in
-                Self.downsampleGray(width: canvasWidth, pixels: p,
-                                    lineStart: baseBandStart, lines: frameLines,
-                                    lineLength: frameLineLength, ds: ds,
-                                    gridLines: gridLines, gridCols: gridCols,
-                                    horizontal: horizontal)
-            }
-            let frameField = frame.withPixelBase { p in
-                Self.downsampleGray(width: frame.pixelWidth, pixels: p,
-                                    lineStart: 0, lines: frameLines,
-                                    lineLength: frameLineLength, ds: ds,
-                                    gridLines: gridLines, gridCols: gridCols,
-                                    horizontal: horizontal)
+            let baseField: [Float]
+            let frameField: [Float]
+            let integral: [Double]
+            let integralSq: [Double]
+            if let scratch {
+                // 复用大数组：不再每帧分配/释放 ~6MB（调用方保证上一次 Context 已用完）
+                canvas.withPixelBase { p in
+                    Self.fillDownsampleGray(into: &scratch.baseField, width: canvasWidth, pixels: p,
+                                            lineStart: baseBandStart, lines: frameLines,
+                                            lineLength: frameLineLength, ds: ds,
+                                            gridLines: gridLines, gridCols: gridCols,
+                                            horizontal: horizontal)
+                }
+                frame.withPixelBase { p in
+                    Self.fillDownsampleGray(into: &scratch.frameField, width: frame.pixelWidth, pixels: p,
+                                            lineStart: 0, lines: frameLines,
+                                            lineLength: frameLineLength, ds: ds,
+                                            gridLines: gridLines, gridCols: gridCols,
+                                            horizontal: horizontal)
+                }
+                Self.fillIntegrals(scratch.frameField, rows: gridLines, cols: gridCols,
+                                   integral: &scratch.integral, integralSq: &scratch.integralSq)
+                baseField = scratch.baseField
+                frameField = scratch.frameField
+                integral = scratch.integral
+                integralSq = scratch.integralSq
+            } else {
+                baseField = canvas.withPixelBase { p in
+                    Self.downsampleGray(width: canvasWidth, pixels: p,
+                                        lineStart: baseBandStart, lines: frameLines,
+                                        lineLength: frameLineLength, ds: ds,
+                                        gridLines: gridLines, gridCols: gridCols,
+                                        horizontal: horizontal)
+                }
+                frameField = frame.withPixelBase { p in
+                    Self.downsampleGray(width: frame.pixelWidth, pixels: p,
+                                        lineStart: 0, lines: frameLines,
+                                        lineLength: frameLineLength, ds: ds,
+                                        gridLines: gridLines, gridCols: gridCols,
+                                        horizontal: horizontal)
+                }
+                (integral, integralSq) = Self.makeIntegrals(frameField, rows: gridLines, cols: gridCols)
             }
             self.baseField = baseField
             self.frameField = frameField
-
-            let (integral, integralSq) = Self.makeIntegrals(frameField, rows: gridLines, cols: gridCols)
             self.frameIntegral = integral
             self.frameIntegralSq = integralSq
 
@@ -294,7 +334,10 @@ enum BlockRegistration {
 
         // MARK: 匹配 / 投票
 
-        func search(mode: SearchMode) -> SearchResult {
+        /// - Parameters:
+        ///   - focusNewLines: 快速位移估计提示（帧间指纹估出来的位移）；只在 `.narrow` 下生效：
+        ///     每块只在「它大概会落在的位置 ± focusRadius 行」附近搜（范围小 3~8 倍）；没命中调用方会退回完整窄带/全图搜索
+        func search(mode: SearchMode, focusNewLines: Int? = nil, focusRadius: Int = 96) -> SearchResult {
             let trailing = (direction == .down || direction == .right)
             let blockHeight = blocks.first?.height ?? 0
             let blockWidth = blocks.first?.width ?? 0
@@ -340,7 +383,27 @@ enum BlockRegistration {
             var votes: [Vote] = []
             var ambiguousBlocks = 0
 
+            // 热循环（每帧 32 块 × 几百个位置 × 512 像素 ZNCC）：先拿数组基址去掉逐元素边界检查
+            let fieldBase = frameField.withUnsafeBufferPointer { $0.baseAddress! }
+            let integralBase = frameIntegral.withUnsafeBufferPointer { $0.baseAddress! }
+            let integralSqBase = frameIntegralSq.withUnsafeBufferPointer { $0.baseAddress! }
+            let integralStride = gridCols + 1
+            let blockPixelCount = Double(blockHeight * blockWidth)
+            // 只有 ≥ 这个分数的峰才可能参与「第二峰」判断（bestScore 至少 znccThreshold）
+            let peakKeepThreshold = znccThreshold - bimodalMargin
+
+            let focusHint: Int? = (mode == .narrow ? focusNewLines : nil)
+
             for block in blocks {
+                // 有提示时把这块的搜索窗口缩到「块顶 - 估计位移」附近；缩完为空就跳过这块
+                var blockSearchStart = searchStart
+                var blockSearchEnd = searchEnd
+                if let hint = focusHint {
+                    let center = block.line - hint
+                    blockSearchStart = max(searchStart, center - focusRadius)
+                    blockSearchEnd = min(searchEnd, center + focusRadius)
+                    if blockSearchStart > blockSearchEnd { continue }
+                }
                 var bestScore = -Double.infinity
                 var bestLine = 0
                 var bestCross = block.cross
@@ -352,31 +415,50 @@ enum BlockRegistration {
                     let score: Double
                 }
                 var peaks: [Peak] = []
-                peaks.reserveCapacity((searchEnd - searchStart + 1) * (2 * maxCrossCells + 1))
+                peaks.reserveCapacity(64)
 
-                for ny in searchStart...searchEnd {
-                    for dxCell in -maxCrossCells...maxCrossCells {
-                        let nx = block.cross + dxCell
-                        guard nx >= 0, nx + blockWidth <= gridCols else { continue }
-                        guard let window = windowStats(line: ny, cross: nx, height: blockHeight, width: blockWidth) else {
-                            continue
-                        }
-                        let dxPx = abs(dxCell) * ds
-                        guard dxPx <= maxCrossPx else { continue }
-                        guard let score = BlockRegistration.zncc(block: block.values, blockMean: block.mean,
-                                                    blockVar: block.variance,
-                                                    field: frameField, cols: gridCols,
-                                                    line: ny, cross: nx,
-                                                    height: blockHeight, width: blockWidth,
-                                                    windowMean: window.mean, windowVar: window.variance) else {
-                            continue
-                        }
-                        peaks.append(Peak(line: ny, cross: nx, score: score))
-                        if score > bestScore {
-                            bestScore = score
-                            bestLine = ny
-                            bestCross = nx
-                            bestDxPx = dxPx
+                block.values.withUnsafeBufferPointer { blockValues in
+                    let bv = blockValues.baseAddress!
+                    for ny in blockSearchStart...blockSearchEnd {
+                        for dxCell in -maxCrossCells...maxCrossCells {
+                            let nx = block.cross + dxCell
+                            guard nx >= 0, nx + blockWidth <= gridCols else { continue }
+                            let a = ny * integralStride + nx
+                            let b = a + blockWidth
+                            let c = (ny + blockHeight) * integralStride + nx
+                            let d = c + blockWidth
+                            let sum = integralBase[d] - integralBase[b] - integralBase[c] + integralBase[a]
+                            let sumSq = integralSqBase[d] - integralSqBase[b] - integralSqBase[c] + integralSqBase[a]
+                            let windowMean = sum / blockPixelCount
+                            let windowVariance = sumSq / blockPixelCount - windowMean * windowMean
+                            guard windowVariance > 1e-4 else { continue }
+                            let windowVar = windowVariance * blockPixelCount
+                            let dxPx = abs(dxCell) * ds
+                            guard dxPx <= maxCrossPx else { continue }
+                            // ZNCC（内联 + 裸指针；公式与 BlockRegistration.zncc 完全一致）
+                            var dot = 0.0
+                            var k = 0
+                            for row in 0..<blockHeight {
+                                var fi = (ny + row) * gridCols + nx
+                                for _ in 0..<blockWidth {
+                                    dot += Double(bv[k]) * Double(fieldBase[fi])
+                                    k += 1
+                                    fi += 1
+                                }
+                            }
+                            let numerator = dot - blockPixelCount * block.mean * windowMean
+                            let denominator = (block.variance * windowVar).squareRoot()
+                            guard denominator > 1e-9 else { continue }
+                            let score = numerator / denominator
+                            if score >= peakKeepThreshold {
+                                peaks.append(Peak(line: ny, cross: nx, score: score))
+                            }
+                            if score > bestScore {
+                                bestScore = score
+                                bestLine = ny
+                                bestCross = nx
+                                bestDxPx = dxPx
+                            }
                         }
                     }
                 }
@@ -484,24 +566,44 @@ enum BlockRegistration {
         }
 
         private static func makeIntegrals(_ field: [Float], rows: Int, cols: Int) -> ([Double], [Double]) {
+            var integral: [Double] = []
+            var integralSq: [Double] = []
+            fillIntegrals(field, rows: rows, cols: cols, integral: &integral, integralSq: &integralSq)
+            return (integral, integralSq)
+        }
+
+        /// 写积分图到可复用数组（第 0 行/第 0 列必须保持 0：首次分配时已是 0，之后只覆写内部，不再清）
+        private static func fillIntegrals(_ field: [Float], rows: Int, cols: Int,
+                                          integral: inout [Double], integralSq: inout [Double]) {
             let stride = cols + 1
-            var integral = [Double](repeating: 0, count: (rows + 1) * stride)
-            var integralSq = [Double](repeating: 0, count: (rows + 1) * stride)
-            for y in 0..<rows {
-                var rowSum = 0.0
-                var rowSumSq = 0.0
-                let srcBase = y * cols
-                let dstBase = (y + 1) * stride
-                let prevBase = y * stride
-                for x in 0..<cols {
-                    let v = Double(field[srcBase + x])
-                    rowSum += v
-                    rowSumSq += v * v
-                    integral[dstBase + x + 1] = integral[prevBase + x + 1] + rowSum
-                    integralSq[dstBase + x + 1] = integralSq[prevBase + x + 1] + rowSumSq
+            let count = (rows + 1) * stride
+            if integral.count != count || integralSq.count != count {
+                integral = [Double](repeating: 0, count: count)
+                integralSq = [Double](repeating: 0, count: count)
+            }
+            field.withUnsafeBufferPointer { f in
+                integral.withUnsafeMutableBufferPointer { ip in
+                    integralSq.withUnsafeMutableBufferPointer { sp in
+                        let fb = f.baseAddress!
+                        let ib = ip.baseAddress!
+                        let sb = sp.baseAddress!
+                        for y in 0..<rows {
+                            var rowSum = 0.0
+                            var rowSumSq = 0.0
+                            let srcBase = y * cols
+                            let dstBase = (y + 1) * stride
+                            let prevBase = y * stride
+                            for x in 0..<cols {
+                                let v = Double(fb[srcBase + x])
+                                rowSum += v
+                                rowSumSq += v * v
+                                ib[dstBase + x + 1] = ib[prevBase + x + 1] + rowSum
+                                sb[dstBase + x + 1] = sb[prevBase + x + 1] + rowSumSq
+                            }
+                        }
+                    }
                 }
             }
-            return (integral, integralSq)
         }
 
         /// 把画布的一段（或整帧）按「线 × 横向」方向转成降采样灰度（`pixels` 直接给像素基址，零拷贝）。
@@ -510,33 +612,65 @@ enum BlockRegistration {
                                           lineLength: Int, ds: Int,
                                           gridLines: Int, gridCols: Int,
                                           horizontal: Bool) -> [Float] {
-            var out = [Float](repeating: 0, count: gridLines * gridCols)
-            for gy in 0..<gridLines {
-                guard gy < lines else { break }
-                let line = gy   // 线方向保持 1:1 全分辨率，不做平均
-                for gx in 0..<gridCols {
-                    let col0 = gx * ds
-                    let col1 = min(lineLength, col0 + ds)
-                    guard col1 > col0 else { continue }
-                    var sum = 0
-                    for col in col0..<col1 {
-                        let x: Int
-                        let y: Int
-                        if horizontal {
-                            x = lineStart + line
-                            y = col
-                        } else {
-                            x = col
-                            y = lineStart + line
+            var out: [Float] = []
+            fillDownsampleGray(into: &out, width: width, pixels: p, lineStart: lineStart, lines: lines,
+                               lineLength: lineLength, ds: ds, gridLines: gridLines, gridCols: gridCols,
+                               horizontal: horizontal)
+            return out
+        }
+
+        /// 同 `downsampleGray`，但写进可复用的数组（容量/尺寸一致时原地覆写，0 分配）
+        private static func fillDownsampleGray(into out: inout [Float], width: Int, pixels p: UnsafePointer<UInt8>,
+                                              lineStart: Int, lines: Int,
+                                              lineLength: Int, ds: Int,
+                                              gridLines: Int, gridCols: Int,
+                                              horizontal: Bool) {
+            let count = gridLines * gridCols
+            if out.count != count { out = [Float](repeating: 0, count: count) }
+            out.withUnsafeMutableBufferPointer { dst in
+                let outBase = dst.baseAddress!
+                let rowBytes = width * 4
+                if !horizontal {
+                    // 垂直滚动（唯一常用方向）：一行行顺序读像素（地址只加 4），比原逐格算 (y*width+x)*4 快
+                    for gy in 0..<min(gridLines, lines) {
+                        let row = p + (lineStart + gy) * rowBytes
+                        let dstRow = outBase + gy * gridCols
+                        for gx in 0..<gridCols {
+                            let col0 = gx * ds
+                            let col1 = min(lineLength, col0 + ds)
+                            guard col1 > col0 else { continue }
+                            var sum = 0
+                            var idx = col0 * 4
+                            let end = col1 * 4
+                            while idx < end {
+                                sum += Int(row[idx]) * 299 + Int(row[idx + 1]) * 587
+                                    + Int(row[idx + 2]) * 114
+                                idx += 4
+                            }
+                            dstRow[gx] = Float(sum) / Float((col1 - col0) * 1000)
                         }
-                        let index = (y * width + x) * 4
-                        sum += Int(p[index]) * 299 + Int(p[index + 1]) * 587
-                            + Int(p[index + 2]) * 114
                     }
-                    out[gy * gridCols + gx] = Float(sum) / Float((col1 - col0) * 1000)
+                } else {
+                    for gy in 0..<gridLines {
+                        guard gy < lines else { break }
+                        let x = lineStart + gy
+                        for gx in 0..<gridCols {
+                            let col0 = gx * ds
+                            let col1 = min(lineLength, col0 + ds)
+                            guard col1 > col0 else { continue }
+                            var sum = 0
+                            var col = col0
+                            while col < col1 {
+                                let index = (col * width + x) * 4
+                                sum += Int(p[index]) * 299 + Int(p[index + 1]) * 587
+                                    + Int(p[index + 2]) * 114
+                                col += 1
+                            }
+                            outBase[gy * gridCols + gx] = Float(sum) / Float((col1 - col0) * 1000)
+                        }
+                    }
                 }
             }
-            return out
         }
     }
 }

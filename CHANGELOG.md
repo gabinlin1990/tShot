@@ -2,6 +2,16 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [Unreleased]
+
+### 优化：长截图每帧处理 ~48ms → ~13ms（实测 1920×1024 帧、Swift -O）
+- `DHash` 改每格抽样（9×8 格内各抽 ≤4×4 点）：7.2ms → 亚毫秒，判定语义不变（同帧稳定 / 滚动后非静止 / 光标闪烁仍算静止）
+- 配准接「位移提示」：复用 `FrameChangeProbe` 的 0.26ms 位移估计，块级预检先在提示 ±96 行里搜；照样走块投票 + 全分辨率复核，**没命中自动退回完整窄带 / 全图兜底（结论不变，只是快路径短）**
+- `Context.search` 的 ZNCC 热循环内联 + 裸指针（每帧几百万次乘加去边界检查）；「第二峰」只保留可能达标的峰
+- `regionCost` 加坏行上限早停（sameCost 限 1 行、候选复核限容差）——错候选不再扫完整个重叠段
+- `downsampleGray` 垂直方向改顺序读指针、积分图改裸指针；Context 大数组用 `RegistrationScratch` 复用（每帧不再 malloc/free ~6MB）
+- 实测 `ScrollStitch.align`：无提示 40.5ms → 36.5ms；带位移提示快路径 **12.6ms**；`LongCaptureSessionTests` 加 hint 猜对 / 猜错回退 / scratch 复用断言
+
 ## [1.0.21] - 2026-12-23
 
 ### 优化：长截图帧缓冲改 mmap 复用 + 只支持向下滚动；ScreenSnapshot / 保存编码也省堆缓冲

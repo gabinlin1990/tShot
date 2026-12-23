@@ -17,29 +17,41 @@ enum DHash {
     }
 
     /// 帧视图版（长截图抓帧用 mmap 帧缓冲时走这里）
+    /// 每格（9×8）最多抽 4×4 个点算平均亮度 —— 比较的是格子间明暗相对关系，
+    /// 没必要为 72 个格子扫整张图 200 万像素（实测 7ms → 亚毫秒）。
     static func hash(_ view: CanvasView) -> UInt64 {
         let width = view.width
         let height = view.height
         guard width > 0, height > 0 else { return 0 }
         let cols = 9
         let rows = 8
+        let sampleCols = 4
+        let sampleRows = 4
         var cells = [Double](repeating: 0, count: rows * cols)
-        var counts = [Int](repeating: 0, count: rows * cols)
         let p = view.base
-        for y in 0..<height {
-            let row = min(rows - 1, y * rows / height)
-            for x in 0..<width {
-                let col = min(cols - 1, x * cols / width)
-                let index = (y * width + x) * 4
-                let luma = Double(Int(p[index]) * 299 + Int(p[index + 1]) * 587
-                    + Int(p[index + 2]) * 114) / 1000.0
-                let cell = row * cols + col
-                cells[cell] += luma
-                counts[cell] += 1
+        for gy in 0..<rows {
+            // 与原先逐像素分格规则一致：row(y) = min(rows-1, y*rows/height) 的每个格子覆盖的行区间
+            let yStart = (gy * height + rows - 1) / rows
+            let yEnd = ((gy + 1) * height + rows - 1) / rows
+            for gx in 0..<cols {
+                let xStart = (gx * width + cols - 1) / cols
+                let xEnd = ((gx + 1) * width + cols - 1) / cols
+                guard yStart < yEnd, xStart < xEnd else { continue }
+                let ys = min(yEnd - yStart, sampleRows)
+                let xs = min(xEnd - xStart, sampleCols)
+                var sum = 0.0
+                for iy in 0..<ys {
+                    let y = ys == 1 ? yStart : yStart + iy * (yEnd - yStart - 1) / (ys - 1)
+                    let rowBase = y * width * 4
+                    for ix in 0..<xs {
+                        let x = xs == 1 ? xStart : xStart + ix * (xEnd - xStart - 1) / (xs - 1)
+                        let index = rowBase + x * 4
+                        sum += Double(Int(p[index]) * 299 + Int(p[index + 1]) * 587
+                            + Int(p[index + 2]) * 114) / 1000.0
+                    }
+                }
+                cells[gy * cols + gx] = sum / Double(xs * ys)
             }
-        }
-        for i in cells.indices where counts[i] > 0 {
-            cells[i] /= Double(counts[i])
         }
         var value: UInt64 = 0
         var bit = 0

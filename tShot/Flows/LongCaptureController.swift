@@ -279,13 +279,15 @@ final class LongCaptureController: @unchecked Sendable {
             reuseAsScratch(previous, matching: buffer)
             return FrameOutcome(result: .ignored, snapshot: makeSnapshot())
         }
-        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔（只支持向下滚动）
+        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔 + 给配准一个搜索窗口提示（只支持向下滚动）
         var shiftFraction: Double?
+        var shiftHint: Int?
         if let last = lastSeenFrame {
             let frameLines = buffer.height
             if let shift = FrameChangeProbe.estimateShift(previous: last.view, current: view, horizontal: false),
                shift > 0, frameLines > 0 {
                 shiftFraction = Double(shift) / Double(frameLines)
+                shiftHint = shift
             }
         }
         let previous = lastSeenFrame
@@ -293,7 +295,7 @@ final class LongCaptureController: @unchecked Sendable {
         lastSeenHash = frameHash
         reuseAsScratch(previous, matching: buffer)
 
-        let result = session.add(view)
+        let result = session.add(view, hintNewLines: shiftHint)
         switch result {
         case .started, .appended:
             canvasVersion += 1

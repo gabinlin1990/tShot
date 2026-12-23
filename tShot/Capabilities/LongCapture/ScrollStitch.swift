@@ -16,38 +16,41 @@ enum ScrollStitch {
 
     /// 只做配准，不改画布（`PixelBuffer` 画布入口：单测 / 旧路径；内部转成只读视图走同一套逻辑）。
     static func align(frame: PixelBuffer, canvas: PixelBuffer,
-                      direction: ScrollDirection, config: StitchConfig = .default)
+                      direction: ScrollDirection, config: StitchConfig = .default,
+                      scratch: RegistrationScratch? = nil, hintNewLines: Int? = nil)
         -> Result<StitchAlignment, StitchFailure> {
         guard !canvas.pixels.isEmpty else {
             return align(frame: frame,
                          canvas: CanvasView(base: CanvasView.emptyPointer, width: canvas.width, height: canvas.height),
-                         direction: direction, config: config)
+                         direction: direction, config: config, scratch: scratch, hintNewLines: hintNewLines)
         }
         return canvas.pixels.withUnsafeBufferPointer { buf in
             align(frame: frame,
                   canvas: CanvasView(base: buf.baseAddress!, width: canvas.width, height: canvas.height),
-                  direction: direction, config: config)
+                  direction: direction, config: config, scratch: scratch, hintNewLines: hintNewLines)
         }
     }
 
     /// 只做配准，不改画布。返回这一帧相对画布的真实位移（newLines = 0 表示没动）。
     /// - Parameter canvas: 画布只读视图（`CanvasBuffer.view`；不复制整幅画布）
     static func align(frame: PixelBuffer, canvas: CanvasView,
-                      direction: ScrollDirection, config: StitchConfig = .default)
+                      direction: ScrollDirection, config: StitchConfig = .default,
+                      scratch: RegistrationScratch? = nil, hintNewLines: Int? = nil)
         -> Result<StitchAlignment, StitchFailure> {
         guard !frame.pixels.isEmpty else {
             return align(frame: CanvasView(base: CanvasView.emptyPointer, width: frame.width, height: frame.height),
-                         canvas: canvas, direction: direction, config: config)
+                         canvas: canvas, direction: direction, config: config, scratch: scratch, hintNewLines: hintNewLines)
         }
         return frame.pixels.withUnsafeBufferPointer { buf in
             align(frame: CanvasView(base: buf.baseAddress!, width: frame.width, height: frame.height),
-                  canvas: canvas, direction: direction, config: config)
+                  canvas: canvas, direction: direction, config: config, scratch: scratch, hintNewLines: hintNewLines)
         }
     }
 
     /// 只做配准（帧 / 画布都是只读视图：长截图 mmap 帧缓冲 + CanvasBuffer 画布，零拷贝）
     static func align(frame: CanvasView, canvas: CanvasView,
-                      direction: ScrollDirection, config: StitchConfig = .default)
+                      direction: ScrollDirection, config: StitchConfig = .default,
+                      scratch: RegistrationScratch? = nil, hintNewLines: Int? = nil)
         -> Result<StitchAlignment, StitchFailure> {
         let horizontal = direction.isHorizontal
         let frameLines = horizontal ? frame.width : frame.height
@@ -76,7 +79,8 @@ enum ScrollStitch {
         if sameLineCount > 0 {
             let sameCost = regionCost(frame: frame, frameStart: sameFrameStart,
                                       canvas: canvas, canvasStart: sameCanvasStart,
-                                      lineCount: sameLineCount, horizontal: horizontal, config: config)
+                                      lineCount: sameLineCount, horizontal: horizontal, config: config,
+                                      badLineLimit: 1)
             if sameCost.badLines <= 1, sameCost.mean <= config.maxMeanDiff {
                 return .success(StitchAlignment(newLines: 0, cost: sameCost.mean))
             }
@@ -88,8 +92,24 @@ enum ScrollStitch {
         guard maxK >= minK else { return .failure(.insufficientOverlap) }
 
         guard let context = BlockRegistration.Context(frame: frame, canvas: canvas,
-                                                      direction: direction, config: config) else {
+                                                      direction: direction, config: config,
+                                                      scratch: scratch) else {
             return .failure(.lowConfidence(bestCost: .infinity))
+        }
+
+        // 2a. 有「快速位移估计」提示（帧间指纹，~0.3ms）时：先只在提示 ±96 行里做同样的块级预检。
+        //     命中且过了全分辨率复核就直接用；没命中退回下面完整窄带 → 全图兜底
+        //     （结论与不开提示完全一致，只是快路径的搜索范围小 3~8 倍）
+        if let hintNewLines, hintNewLines > 0,
+           case .matched(let approx, let radius, let crossShift) =
+               context.search(mode: .narrow, focusNewLines: hintNewLines),
+           let alignment = refineAndValidate(frame: frame, canvas: canvas, direction: direction,
+                                             config: config, approxNewLines: approx,
+                                             radius: radius, crossShift: crossShift,
+                                             trailing: trailing, band: band,
+                                             frameLines: frameLines, canvasLines: canvasLines,
+                                             maxK: maxK, minK: minK) {
+            return .success(alignment)
         }
 
         // 2. 顶部窄带 ZNCC 预检 + 投票；可信则全分辨率精修 + 逐行色差复核
@@ -163,12 +183,13 @@ enum ScrollStitch {
             let canvasStart = trailing ? canvasLines - k + band : 0
             let contentCount = k - band
             guard contentCount > 0 else { continue }
+            let allowedBad = max(1, Int(Double(contentCount) * config.badLineRatioLimit))
+            // 坏行数超过容忍上限就直接早停（错候选通常前几十行就超限，整段扫描省掉）
             let detail = regionCost(frame: frame, frameStart: frameStart,
                                     canvas: canvas, canvasStart: canvasStart,
                                     lineCount: contentCount,
                                     horizontal: direction.isHorizontal, config: config,
-                                    crossShift: crossShift)
-            let allowedBad = max(1, Int(Double(contentCount) * config.badLineRatioLimit))
+                                    crossShift: crossShift, badLineLimit: allowedBad)
             guard detail.badLines <= allowedBad, detail.mean <= config.maxMeanDiff else { continue }
             let alignment = StitchAlignment(newLines: candidate.newLines, cost: detail.mean,
                                             crossShift: crossShift)
@@ -305,10 +326,12 @@ enum ScrollStitch {
     /// 细算：返回整块平均差 + 逐条线的最差差 + 没对上的线条数。
     /// 「只看整块平均差」的坑：页面大片空白时，错位的文字行会被空白稀释掉（平均差照样很低），
     /// 于是拼歪了也不知道。这里逐条线算，错位时那一块文字行会明显超标。
+    /// - Parameter badLineLimit: 坏行数超过它立即停止扫描（提前返回的 mean 不含剩余行，调用方先看 badLines 即可）
     private static func regionCost(frame: CanvasView, frameStart: Int,
                                    canvas: CanvasView, canvasStart: Int,
                                    lineCount: Int, horizontal: Bool, config: StitchConfig,
-                                   crossShift: Int = 0) -> RegionCost {
+                                   crossShift: Int = 0,
+                                   badLineLimit: Int = Int.max) -> RegionCost {
         guard lineCount > 0 else { return RegionCost() }
         let step = max(1, config.sampleStep)
         let lineLength = horizontal ? frame.height : frame.width
@@ -348,7 +371,10 @@ enum ScrollStitch {
                     samples += lineSamples
                     let lineMean = lineSamples > 0 ? Double(lineTotal) / Double(lineSamples) : 0
                     if lineMean > result.worstLine { result.worstLine = lineMean }
-                    if lineMean > config.lineTolerance { result.badLines += 1 }
+                    if lineMean > config.lineTolerance {
+                        result.badLines += 1
+                        if result.badLines > badLineLimit { break }
+                    }
                 }
             }
         }
