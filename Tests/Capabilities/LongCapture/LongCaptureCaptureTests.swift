@@ -309,6 +309,21 @@ func runLongCaptureCaptureTests() -> Int {
                                                  horizontal: false, maxLines: 48),
                    0, "侧栏画面按垂直方向看不该判成顶部固定条带")
 
+    // 指纹版（会话常驻只用指纹、不留整帧）：结论与整帧版一致，不需要水平方向时不计算列指纹
+    let sigA = FrameLineSignature(frame: sticky(y: 0), includeColumns: false)!
+    let sigB = FrameLineSignature(frame: sticky(y: 24), includeColumns: false)!
+    capExpect(sigA.columnHashes == nil, "不检测水平方向时不算列指纹（省内存省计算）")
+    capExpectEqual(FixedBandDetector.leadingBand(signatures: [sigA, sigB], horizontal: false, maxLines: H / 2),
+                   40, "指纹版：吸顶栏 40 行")
+    capExpectEqual(FixedBandDetector.trailingBand(signatures: [sigA, sigB], horizontal: false, maxLines: H / 2),
+                   0, "指纹版：尾侧没有固定条带")
+    capExpectEqual(FixedBandDetector.leadingBand(signatures: [sigB, sigB], horizontal: false, maxLines: H / 2),
+                   0, "指纹版：两帧完全一样（没在滚）→ 0")
+    let sigWideA = FrameLineSignature(frame: sidebarFrame(x: 0), includeColumns: true)!
+    let sigWideB = FrameLineSignature(frame: sidebarFrame(x: 24), includeColumns: true)!
+    capExpectEqual(FixedBandDetector.leadingBand(signatures: [sigWideA, sigWideB], horizontal: true, maxLines: 60),
+                   30, "指纹版：左侧固定侧栏 30 列")
+
     // ============================================================
     // MARK: - 带吸顶栏的配准：探针避开固定元素
     // ============================================================

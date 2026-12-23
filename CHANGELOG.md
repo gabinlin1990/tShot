@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 优化：长截图固定条带检测改按行/列指纹，不再保留多帧整图
+- `LongCaptureSession` 原来把最近 4 帧完整 `PixelBuffer`（每帧几 MB~几十 MB）留在检测窗口；改成只存每帧逐行/逐列 64 位哈希指纹（`FrameLineSignature`，每帧几十 KB）
+- 固定条带判定规则不变（同一位置多帧逐像素一致 + 后面内容在变）；`FixedBandDetector` 新增指纹入口，整帧版内部转指纹走同一套逻辑
+- 长截图期间常驻的完整帧只剩控制器手里「上一帧」（去重 / 位移探测用）+ 画布（mmap）；`LongCaptureCaptureTests` +5 项断言
+
 ### 优化：长截图画布改 mmap 临时文件（内存再降一截）
 - 新增 `CanvasBuffer`：画布像素放临时文件 mmap（`ftruncate` 到上限的稀疏文件、建完立即 `unlink`），默认后端；`mmap`/写盘失败或 `TSHOT_CANVAS_RAM=1` 自动退回内存后端
 - 算法层（`ScrollStitch` / `BlockRegistration`）改读只读视图 `CanvasView`（零拷贝，不再只认 `PixelBuffer`）；非向下方向保留旧的整块重建路径

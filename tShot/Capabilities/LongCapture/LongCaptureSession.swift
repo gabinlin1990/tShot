@@ -42,8 +42,9 @@ struct LongCaptureSession {
     /// 还没锁定方向时，逐个尝试的方向（默认先竖后横：下、上、右、左）
     let candidateDirections: [ScrollDirection]
 
-    /// 最近几帧（检测固定元素条带用：只在「同一位置好几帧都一样、而下面内容在变」时才算固定元素）
-    private var recentFrames: [PixelBuffer] = []
+    /// 最近几帧的逐行/逐列指纹（检测固定元素条带用：只在「同一位置好几帧都一样、而下面内容在变」时才算固定元素）。
+    /// 只存几十 KB 的哈希，不保留整帧像素 —— 常驻内存只有画布 + 控制器手里的上一帧
+    private var recentSignatures: [FrameLineSignature] = []
     /// 最近一次检测到的首侧（down / right）固定条带高度：没在滚的帧看不出固定元素，保留上次结果
     private var leadingBand = 0
     /// 最近一次检测到的尾侧（up / left）固定条带高度
@@ -162,30 +163,35 @@ struct LongCaptureSession {
 
     // MARK: - 固定元素（吸顶栏 / 底部工具栏）
 
-    /// 把这一帧记进检测窗口（只留最近几帧，尺寸不一致的帧直接丢掉）
+    /// 把这一帧的逐行/逐列指纹记进检测窗口（只留最近几帧，尺寸不一致的帧直接丢掉）
     private mutating func remember(_ frame: PixelBuffer) {
-        if let last = recentFrames.last, last.width != frame.width || last.height != frame.height {
-            recentFrames.removeAll()
+        // 只有还可能用水平方向时才计算列指纹（锁定垂直滚动后省掉一半哈希计算）
+        let needsColumns = (direction?.isHorizontal ?? false)
+            || (direction == nil && candidateDirections.contains { $0.isHorizontal })
+        guard let signature = FrameLineSignature(frame: frame, includeColumns: needsColumns) else { return }
+        if let last = recentSignatures.last,
+           last.width != signature.width || last.height != signature.height {
+            recentSignatures.removeAll()
         }
-        recentFrames.append(frame)
-        if recentFrames.count > Self.detectionWindow {
-            recentFrames.removeFirst(recentFrames.count - Self.detectionWindow)
+        recentSignatures.append(signature)
+        if recentSignatures.count > Self.detectionWindow {
+            recentSignatures.removeFirst(recentSignatures.count - Self.detectionWindow)
         }
     }
 
-    /// 某个方向下的固定条带高度：从最近几帧里检测，检测到就记住（没在滚的时候检测不出来，沿用上次结果）
+    /// 某个方向下的固定条带高度：从最近几帧的指纹里检测，检测到就记住（没在滚的时候检测不出来，沿用上次结果）
     private mutating func band(for direction: ScrollDirection) -> Int {
         let horizontal = direction.isHorizontal
         let isLeading = (direction == .down || direction == .right)
         let stored = isLeading ? leadingBand : trailingBand
-        guard recentFrames.count >= 2 else { return stored }
-        let frameLines = horizontal ? recentFrames[0].width : recentFrames[0].height
+        guard recentSignatures.count >= 2 else { return stored }
+        let frameLines = horizontal ? recentSignatures[0].width : recentSignatures[0].height
         // 固定条带超过半屏就没有可比对的内容了，截一半
         let maxLines = frameLines / 2
         guard maxLines > 0 else { return stored }
         let detected = isLeading
-            ? FixedBandDetector.leadingBand(frames: recentFrames, horizontal: horizontal, maxLines: maxLines)
-            : FixedBandDetector.trailingBand(frames: recentFrames, horizontal: horizontal, maxLines: maxLines)
+            ? FixedBandDetector.leadingBand(signatures: recentSignatures, horizontal: horizontal, maxLines: maxLines)
+            : FixedBandDetector.trailingBand(signatures: recentSignatures, horizontal: horizontal, maxLines: maxLines)
         guard detected > 0 else { return stored }
         if isLeading { leadingBand = detected } else { trailingBand = detected }
         fixedBandLines = max(leadingBand, trailingBand)

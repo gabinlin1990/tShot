@@ -1,5 +1,78 @@
 import Foundation
 
+/// 一帧的「按线指纹」：只保存每行/每列除 alpha 外（R,G,B）的 64 位哈希。
+/// 固定元素条带检测只需要判断「同一位置的多帧是否逐像素一致」，
+/// 会话不必把最近几帧完整像素（每帧十几~几十 MB）都留在内存里 —— 每帧指纹只有几十 KB。
+/// 完整原图只留控制器手里的「上一帧」（去重 / 位移估计用）。
+struct FrameLineSignature: Equatable {
+    let width: Int
+    let height: Int
+    /// 每行指纹（垂直滚动检测用）
+    let rowHashes: [UInt64]
+    /// 每列指纹（水平滚动检测用）；不需要水平方向时传 nil，不计算也不占内存
+    let columnHashes: [UInt64]?
+
+    init?(frame: PixelBuffer, includeColumns: Bool) {
+        let w = frame.width
+        let h = frame.height
+        guard w > 0, h > 0, frame.pixels.count == w * h * 4 else { return nil }
+        self.width = w
+        self.height = h
+        self.rowHashes = frame.pixels.withUnsafeBufferPointer { buf in
+            Self.rowHashes(base: buf.baseAddress!, width: w, height: h)
+        }
+        self.columnHashes = includeColumns
+            ? frame.pixels.withUnsafeBufferPointer { buf in
+                Self.columnHashes(base: buf.baseAddress!, width: w, height: h)
+            }
+            : nil
+    }
+
+    // MARK: - 指纹计算（FNV-1a 变体：每个像素把 R,G,B 三个字节并成一个数参与混合，忽略 alpha）
+
+    private static let basis: UInt64 = 0xcbf29ce484222325
+    private static let prime: UInt64 = 0x100000001b3
+
+    @inline(__always)
+    private static func mix(_ hash: UInt64, _ base: UnsafePointer<UInt8>, _ index: Int) -> UInt64 {
+        let rgb = UInt64(base[index])
+            | (UInt64(base[index + 1]) << 8)
+            | (UInt64(base[index + 2]) << 16)
+        return (hash ^ rgb) &* prime
+    }
+
+    private static func rowHashes(base: UnsafePointer<UInt8>, width: Int, height: Int) -> [UInt64] {
+        var out = [UInt64](repeating: 0, count: height)
+        let rowBytes = width * 4
+        for y in 0..<height {
+            var hash = basis
+            let rowStart = y * rowBytes
+            var offset = 0
+            while offset < rowBytes {
+                hash = mix(hash, base, rowStart + offset)
+                offset += 4
+            }
+            out[y] = hash
+        }
+        return out
+    }
+
+    private static func columnHashes(base: UnsafePointer<UInt8>, width: Int, height: Int) -> [UInt64] {
+        var out = [UInt64](repeating: 0, count: width)
+        let rowBytes = width * 4
+        for x in 0..<width {
+            var hash = basis
+            var row = base + x * 4
+            for _ in 0..<height {
+                hash = mix(hash, row, 0)
+                row += rowBytes
+            }
+            out[x] = hash
+        }
+        return out
+    }
+}
+
 /// 固定元素（吸顶栏 / 悬浮按钮 / 底部工具栏）条带检测（纯函数，不依赖系统框架，可单测）。
 ///
 /// 背景：长截图时页面上常常有「不管怎么滚都在屏幕同一位置」的条带（吸顶导航栏、底部工具条）。
@@ -17,71 +90,56 @@ enum FixedBandDetector {
     ///   - horizontal: true = 水平滚动（条带是列），false = 垂直滚动（条带是行）
     ///   - maxLines: 允许的最大条带高度（一般取帧长的一半：再高就没有可比对的内容了）
     static func leadingBand(frames: [PixelBuffer], horizontal: Bool, maxLines: Int) -> Int {
-        band(frames: frames, horizontal: horizontal, maxLines: maxLines, fromTail: false)
+        let signatures = frames.compactMap { FrameLineSignature(frame: $0, includeColumns: horizontal) }
+        guard signatures.count == frames.count else { return 0 }
+        return leadingBand(signatures: signatures, horizontal: horizontal, maxLines: maxLines)
     }
 
     /// 尾侧固定条带的高度（线数）：垂直滚动时是底部条带（底部工具栏），水平滚动时是最右侧条带
     static func trailingBand(frames: [PixelBuffer], horizontal: Bool, maxLines: Int) -> Int {
-        band(frames: frames, horizontal: horizontal, maxLines: maxLines, fromTail: true)
+        let signatures = frames.compactMap { FrameLineSignature(frame: $0, includeColumns: horizontal) }
+        guard signatures.count == frames.count else { return 0 }
+        return trailingBand(signatures: signatures, horizontal: horizontal, maxLines: maxLines)
     }
 
-    private static func band(frames: [PixelBuffer], horizontal: Bool,
+    /// 指纹版（会话用，不保留整帧像素）：判定规则与 `PixelBuffer` 版完全一致
+    static func leadingBand(signatures: [FrameLineSignature], horizontal: Bool, maxLines: Int) -> Int {
+        band(signatures: signatures, horizontal: horizontal, maxLines: maxLines, fromTail: false)
+    }
+
+    static func trailingBand(signatures: [FrameLineSignature], horizontal: Bool, maxLines: Int) -> Int {
+        band(signatures: signatures, horizontal: horizontal, maxLines: maxLines, fromTail: true)
+    }
+
+    private static func band(signatures: [FrameLineSignature], horizontal: Bool,
                              maxLines: Int, fromTail: Bool) -> Int {
-        guard frames.count >= 2, maxLines > 0 else { return 0 }
-        let lines = horizontal ? frames[0].width : frames[0].height
-        let lineLength = horizontal ? frames[0].height : frames[0].width
+        guard signatures.count >= 2, maxLines > 0 else { return 0 }
+        let first = signatures[0]
+        let lines = horizontal ? first.width : first.height
+        let lineLength = horizontal ? first.height : first.width
         guard lines >= 2, lineLength >= 1 else { return 0 }
         // 所有帧的尺寸必须一致，否则没法逐行比
-        for frame in frames.dropFirst() where frame.width != frames[0].width || frame.height != frames[0].height {
+        for signature in signatures.dropFirst()
+        where signature.width != first.width || signature.height != first.height {
             return 0
         }
+        let hashLists = signatures.map { horizontal ? ($0.columnHashes ?? []) : $0.rowHashes }
+        guard hashLists.allSatisfy({ $0.count == lines }) else { return 0 }
 
         var band = 0
         for offset in 0..<lines {
             let line = fromTail ? lines - 1 - offset : offset
-            guard lineIsStatic(frames: frames, line: line, horizontal: horizontal, lineLength: lineLength) else {
+            let reference = hashLists[0][line]
+            var isStatic = true
+            for hashes in hashLists.dropFirst() where hashes[line] != reference {
+                isStatic = false
                 break
             }
+            if !isStatic { break }
             band += 1
         }
         // 所有帧完全一样（没在滚动）/ 没数到任何固定行 → 没有可用的固定条带
         guard band > 0, band < lines else { return 0 }
         return min(band, maxLines)
-    }
-
-    /// 这一条「线」在所有帧里是否逐字节一致（忽略 alpha）
-    private static func lineIsStatic(frames: [PixelBuffer], line: Int,
-                                     horizontal: Bool, lineLength: Int) -> Bool {
-        guard let first = frames.first else { return false }
-        let base = lineOffset(of: first, line: line, horizontal: horizontal)
-        return first.pixels.withUnsafeBufferPointer { reference in
-            for frame in frames.dropFirst() {
-                let other = lineOffset(of: frame, line: line, horizontal: horizontal)
-                let same = frame.pixels.withUnsafeBufferPointer { candidate -> Bool in
-                    for position in 0..<lineLength {
-                        let a = base + position * stride(of: first, horizontal: horizontal)
-                        let b = other + position * stride(of: frame, horizontal: horizontal)
-                        if reference[a] != candidate[b]
-                            || reference[a + 1] != candidate[b + 1]
-                            || reference[a + 2] != candidate[b + 2] { return false }
-                    }
-                    return true
-                }
-                if !same { return false }
-            }
-            return true
-        }
-    }
-
-    /// 某条线在 pixels 数组里的起始字节下标
-    private static func lineOffset(of buffer: PixelBuffer, line: Int, horizontal: Bool) -> Int {
-        // 垂直滚动时「线」是行：换行 +width*4；水平滚动时「线」是列：换列 +4
-        horizontal ? line * 4 : line * buffer.width * 4
-    }
-
-    /// 沿一条线往前走一个像素的字节步长
-    private static func stride(of buffer: PixelBuffer, horizontal: Bool) -> Int {
-        // 垂直滚动：沿行 +4；水平滚动：沿列 +width*4
-        horizontal ? buffer.width * 4 : 4
     }
 }
