@@ -64,6 +64,7 @@ func runHotKeyConfigTests() -> Int {
     hkExpectEqual(ocrDefault.menuKeyEquivalent, "o", "OCR 默认菜单 keyEquivalent = o")
     hkExpectEqual(HotKeySlot.ocr.defaultConfig, HotKeyConfig.ocrDefaultValue, "slot.ocr 默认值")
 
+
     // 全屏截图 ⌥⌘F / 窗口截图 ⌥⌘W：与现有默认不冲突
     let fullScreenDefault = HotKeyConfig.fullScreenDefaultValue
     hkExpectEqual(fullScreenDefault.displayString, "⌥⌘F", "全屏截图默认显示 ⌥⌘F")
@@ -75,11 +76,23 @@ func runHotKeyConfigTests() -> Int {
     hkExpect(windowDefault.isValid, "窗口截图默认配置有效")
     hkExpectEqual(windowDefault.menuKeyEquivalent, "w", "窗口截图默认菜单 keyEquivalent = w")
     hkExpectEqual(HotKeySlot.window.defaultConfig, HotKeyConfig.windowDefaultValue, "slot.window 默认值")
-    hkExpectEqual(Set(HotKeySlot.allCases.map { $0.defaultConfig.displayString }).count, 7,
-                  "七个槽位的默认组合互不相同")
+
+    // 取色热键默认 ⌥⌘C（全局取色：冻结鼠标所在屏、单击复制颜色），与其它槽位不冲突
+    let colorPickerDefault = HotKeyConfig.colorPickerDefaultValue
+    hkExpectEqual(colorPickerDefault.displayString, "⌥⌘C", "取色默认显示 ⌥⌘C")
+    hkExpect(colorPickerDefault.isValid, "取色默认配置有效")
+    hkExpectEqual(colorPickerDefault.menuKeyEquivalent, "c", "取色默认菜单 keyEquivalent = c")
+    hkExpectEqual(colorPickerDefault.menuModifierFlags, [.option, .command], "取色默认菜单修饰键 = ⌥⌘")
+    hkExpectEqual(HotKeySlot.colorPicker.defaultConfig, HotKeyConfig.colorPickerDefaultValue, "slot.colorPicker 默认值")
+    hkExpect(colorPickerDefault != def && colorPickerDefault != fullScreenDefault
+                && colorPickerDefault != windowDefault && colorPickerDefault != recordingDefault
+                && colorPickerDefault != pinDefault && colorPickerDefault != historyDefault
+                && colorPickerDefault != ocrDefault, "取色默认与其它槽位默认都不同")
+    hkExpectEqual(Set(HotKeySlot.allCases.map { $0.defaultConfig.displayString }).count, 8,
+                  "八个槽位的默认组合互不相同")
     hkExpect(fullScreenDefault != windowDefault && windowDefault != recordingDefault
                 && fullScreenDefault != def, "全屏 / 窗口默认与截图、录屏默认不同")
-    hkExpectEqual(HotKeySlot.allCases.count, 7, "共 7 个快捷键槽位")
+    hkExpectEqual(HotKeySlot.allCases.count, 8, "共 8 个快捷键槽位")
     hkExpect(historyDefault != ocrDefault, "历史截图与 OCR 默认不同")
 
     let cmdShiftS = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey))

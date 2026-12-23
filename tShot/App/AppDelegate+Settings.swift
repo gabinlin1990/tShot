@@ -14,6 +14,7 @@ extension AppDelegate {
                 currentPinConfig: { [weak self] in self?.pinHotKeyCenter.config ?? .pinDefaultValue },
                 currentHistoryConfig: { [weak self] in self?.historyHotKeyCenter.config ?? .historyDefaultValue },
                 currentOCRConfig: { [weak self] in self?.ocrHotKeyCenter.config ?? .ocrDefaultValue },
+                currentColorPickerConfig: { [weak self] in self?.colorPickerHotKeyCenter.config ?? .colorPickerDefaultValue },
                 onRecordingStateChange: { [weak self] recording in
                     guard let self else { return }
                     if recording {
@@ -25,6 +26,7 @@ extension AppDelegate {
                         self.pinHotKeyCenter.suspend()
                         self.historyHotKeyCenter.suspend()
                         self.ocrHotKeyCenter.suspend()
+                        self.colorPickerHotKeyCenter.suspend()
                     } else {
                         self.hotKeyCenter.register()
                         self.fullScreenHotKeyCenter.register()
@@ -33,6 +35,7 @@ extension AppDelegate {
                         self.pinHotKeyCenter.register()
                         self.historyHotKeyCenter.register()
                         self.ocrHotKeyCenter.register()
+                        self.colorPickerHotKeyCenter.register()
                     }
                 },
                 onCaptureConfigChange: { [weak self] config in
@@ -55,6 +58,9 @@ extension AppDelegate {
                 },
                 onOCRConfigChange: { [weak self] config in
                     self?.applyOCRHotKey(config)
+                },
+                onColorPickerConfigChange: { [weak self] config in
+                    self?.applyColorPickerHotKey(config)
                 },
                 onResetToolStyles: { [weak self] in
                     self?.resetToolStyles()
@@ -115,6 +121,13 @@ extension AppDelegate {
         updateOCRMenuShortcut()
     }
 
+    /// 应用新取色快捷键
+    func applyColorPickerHotKey(_ config: HotKeyConfig) {
+        colorPickerHotKeyCenter.update(config)
+        config.save(slot: .colorPicker)
+        updateColorPickerMenuShortcut()
+    }
+
     /// 恢复默认工具样式：清掉持久化，并让当前还开着的截图遮罩立即用回默认样式
     func resetToolStyles() {
         ToolStyleStore.clearPersistence()
@@ -134,6 +147,7 @@ extension AppDelegate {
                 pin: pinHotKeyCenter.config,
                 history: historyHotKeyCenter.config,
                 ocr: ocrHotKeyCenter.config,
+                colorPicker: colorPickerHotKeyCenter.config,
                 onClose: { [weak self] in self?.guideController = nil }
             )
             guideController = controller
@@ -171,7 +185,9 @@ extension AppDelegate {
         input.pin = pinHotKeyCenter.config
         input.history = historyHotKeyCenter.config
         input.ocr = ocrHotKeyCenter.config
+        input.colorPicker = colorPickerHotKeyCenter.config
         input.ocrAccuracy = OCROptionsStore.title(for: OCROptionsStore.load())
+        input.colorFormat = ColorCopyFormatStore.load().shortName
         input.shelfCount = ShelfStore().entries().count
         input.shelfMaxCount = ShelfStore.loadMaxCount()
         input.pinCount = PinManager.shared.count

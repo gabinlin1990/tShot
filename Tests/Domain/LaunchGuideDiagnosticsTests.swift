@@ -52,7 +52,7 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     lgdExpect(!FirstLaunchGuide.footer().isEmpty, "引导底部说明非空")
 
     let rows = FirstLaunchGuide.hotkeyRows(capture: .defaultValue, recording: .recordingDefaultValue, pin: .pinDefaultValue)
-    lgdExpectEqual(rows.count, 7, "引导列出 7 个热键（截图 / 全屏 / 窗口 / 录屏 / 贴图 / 历史截图 / 文字识别）")
+    lgdExpectEqual(rows.count, 8, "引导列出 8 个热键（截图 / 全屏 / 窗口 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色）")
     lgdExpectEqual(rows[0].value, HotKeyConfig.defaultValue.displayString, "第一行 = 截图热键")
     lgdExpectEqual(rows[1].value, HotKeyConfig.fullScreenDefaultValue.displayString, "第二行 = 全屏截图热键")
     lgdExpectEqual(rows[2].value, HotKeyConfig.windowDefaultValue.displayString, "第三行 = 窗口截图热键")
@@ -60,8 +60,9 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     lgdExpectEqual(rows[4].value, HotKeyConfig.pinDefaultValue.displayString, "第五行 = 贴图热键")
     lgdExpectEqual(rows[5].value, HotKeyConfig.historyDefaultValue.displayString, "第六行 = 历史截图热键")
     lgdExpectEqual(rows[6].value, HotKeyConfig.ocrDefaultValue.displayString, "第七行 = 文字识别热键")
+    lgdExpectEqual(rows[7].value, HotKeyConfig.colorPickerDefaultValue.displayString, "第八行 = 取色热键")
     lgdExpect(rows.allSatisfy { !$0.title.isEmpty }, "热键行名字都非空")
-    lgdExpectEqual(Set(rows.map(\.title)).count, 7, "七行名字互不相同")
+    lgdExpectEqual(Set(rows.map(\.title)).count, 8, "八行名字互不相同")
     // 换成自定义热键 → 引导跟着显示新的
     let custom = HotKeyConfig(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(controlKey | shiftKey))
     let customRows = FirstLaunchGuide.hotkeyRows(capture: custom, recording: .recordingDefaultValue, pin: .pinDefaultValue)
@@ -69,6 +70,9 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     let customWindow = FirstLaunchGuide.hotkeyRows(capture: .defaultValue, window: custom,
                                                    recording: .recordingDefaultValue, pin: .pinDefaultValue)
     lgdExpectEqual(customWindow[2].value, custom.displayString, "窗口截图自定义热键也跟着显示")
+    let customColorRows = FirstLaunchGuide.hotkeyRows(capture: .defaultValue, recording: .recordingDefaultValue,
+                                                      pin: .pinDefaultValue, colorPicker: custom)
+    lgdExpectEqual(customColorRows[7].value, custom.displayString, "取色自定义热键也跟着显示")
 
     let grantedText = FirstLaunchGuide.permissionText(granted: true)
     let deniedText = FirstLaunchGuide.permissionText(granted: false)
@@ -134,6 +138,7 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     input.recording = .recordingDefaultValue
     input.pin = .pinDefaultValue
     input.ocrAccuracy = OCROptionsStore.title(for: .accurate)
+    input.colorFormat = ColorValueFormat.hsl.shortName
     input.shelfCount = 3
     input.shelfMaxCount = 12
     input.pinCount = 2
@@ -161,6 +166,8 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     lgdExpect(text.contains(HotKeyConfig.pinDefaultValue.displayString), "含贴图热键")
     lgdExpect(text.contains(HotKeyConfig.historyDefaultValue.displayString), "含历史截图热键")
     lgdExpect(text.contains(HotKeyConfig.ocrDefaultValue.displayString), "含文字识别热键")
+    lgdExpect(text.contains(HotKeyConfig.colorPickerDefaultValue.displayString), "含取色热键")
+    lgdExpect(text.contains("HSL"), "含取色格式")
     lgdExpect(text.contains(ConfirmAction.pin.shortTitle), "含确认动作")
     lgdExpect(text.contains(L10n.t("开", "on")), "含自动保存开关状态")
     lgdExpect(text.contains("/Users/x/Desktop"), "含自动保存目录")
@@ -172,7 +179,7 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     lgdExpect(text.contains("3 / 12"), "含暂存当前 / 上限")
     lgdExpect(text.contains("2"), "含贴图数量")
     lgdExpect(text.contains(DiagnosticsReport.launchAtLoginText(.enabled)), "含开机自启状态")
-    lgdExpectEqual(lines.count, 13, "共 13 行（都是有标签的信息行）")
+    lgdExpectEqual(lines.count, 14, "共 14 行（都是有标签的信息行）")
 
     // 未授权 / 自动保存关 → 文案跟着变
     var offInput = input

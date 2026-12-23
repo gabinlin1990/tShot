@@ -200,11 +200,11 @@ extension SettingsWindowController {
         ]
     }
 
-    // MARK: - 快捷键：截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别
+    // MARK: - 快捷键：截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色
 
     private func shortcutSections() -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("全局快捷键", "Global Shortcuts"), height: 332) { section, width in
+            SettingsSectionSpec(title: L10n.t("全局快捷键", "Global Shortcuts"), height: 368) { section, width in
                 let rows: [(title: String, recorder: HotKeyRecorderView, resetAction: Selector, resetTitle: String)] = [
                     (L10n.t("截图", "Capture"), self.captureRecorder, #selector(self.resetCaptureToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("全屏截图", "Full Screen"), self.fullScreenRecorder, #selector(self.resetFullScreenToDefault), L10n.t("恢复默认", "Default")),
@@ -212,10 +212,11 @@ extension SettingsWindowController {
                     (L10n.t("录屏", "Recording"), self.recordingRecorder, #selector(self.resetRecordingToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("贴图", "Pin"), self.pinRecorder, #selector(self.resetPinToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("历史截图", "History"), self.historyRecorder, #selector(self.resetHistoryToDefault), L10n.t("恢复默认", "Default")),
-                    (L10n.t("文字识别", "OCR"), self.ocrRecorder, #selector(self.resetOCRToDefault), L10n.t("恢复默认", "Default"))
+                    (L10n.t("文字识别", "OCR"), self.ocrRecorder, #selector(self.resetOCRToDefault), L10n.t("恢复默认", "Default")),
+                    (L10n.t("取色", "Color picker"), self.colorPickerRecorder, #selector(self.resetColorPickerToDefault), L10n.t("恢复默认", "Default"))
                 ]
                 for (index, row) in rows.enumerated() {
-                    let y = 268 - CGFloat(index) * 36
+                    let y = 304 - CGFloat(index) * 36
                     let label = self.makeLabel(row.title)
                     label.frame = NSRect(x: 0, y: y + 6, width: 110, height: 18)
                     section.addSubview(label)
@@ -351,6 +352,30 @@ extension SettingsWindowController {
                 ))
                 delayHint.frame = NSRect(x: 0, y: 8, width: width, height: 34)
                 section.addSubview(delayHint)
+            },
+            SettingsSectionSpec(title: L10n.t("取色", "Color Picker"), height: 96) { section, width in
+                let formatLabel = self.makeLabel(L10n.t("取色格式", "Color format"))
+                formatLabel.frame = NSRect(x: 0, y: 50, width: 110, height: 18)
+                section.addSubview(formatLabel)
+
+                self.colorFormatPopup.frame = NSRect(x: 118, y: 46, width: 200, height: 26)
+                self.colorFormatPopup.removeAllItems()
+                for format in ColorValueFormat.allCases {
+                    self.colorFormatPopup.addItem(withTitle: format.title)
+                }
+                if let index = ColorValueFormat.allCases.firstIndex(of: ColorCopyFormatStore.load()) {
+                    self.colorFormatPopup.selectItem(at: index)
+                }
+                self.colorFormatPopup.target = self
+                self.colorFormatPopup.action = #selector(self.colorFormatChanged)
+                section.addSubview(self.colorFormatPopup)
+
+                let formatHint = self.makeHint(L10n.t(
+                    "选区遮罩按 C 复制、放大镜信息行与全局取色（默认 ⌥⌘C）都按这个格式输出：HEX / RGB / HSL。",
+                    "The C shortcut in the capture mask, the magnifier readout and the global color picker (⌥⌘C by default) all copy in this format: HEX / RGB / HSL."
+                ))
+                formatHint.frame = NSRect(x: 0, y: 8, width: width, height: 34)
+                section.addSubview(formatHint)
             },
             SettingsSectionSpec(title: L10n.t("截图暂存", "Screenshot Shelf"), height: 106) { section, width in
                 let shelfLabel = self.makeLabel(L10n.t("最多保存", "Keep at most"))

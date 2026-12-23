@@ -89,7 +89,7 @@ extension SelectionView {
         case .copy:
             copyToClipboard()
         case .copyColor:
-            if !copyColorHexUnderCursor() {
+            if !copyColorUnderCursor() {
                 showShortcutFeedback(.noColorUnderCursor)
             }
         case .help:

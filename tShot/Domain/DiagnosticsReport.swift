@@ -17,7 +17,9 @@ enum DiagnosticsReport {
         var pin: HotKeyConfig = .pinDefaultValue
         var history: HotKeyConfig = .historyDefaultValue
         var ocr: HotKeyConfig = .ocrDefaultValue
+        var colorPicker: HotKeyConfig = .colorPickerDefaultValue
         var ocrAccuracy: String = ""
+        var colorFormat: String = ""
         var shelfCount: Int = 0
         var shelfMaxCount: Int = ShelfStore.defaultMaxCount
         var pinCount: Int = 0
@@ -49,7 +51,8 @@ enum DiagnosticsReport {
                      + " / \(L10n.t("录屏", "Recording")) \(input.recording.displayString)"
                      + " / \(L10n.t("贴图", "Pin")) \(input.pin.displayString)"
                      + " / \(L10n.t("历史截图", "History")) \(input.history.displayString)"
-                     + " / \(L10n.t("文字识别", "OCR")) \(input.ocr.displayString)")
+                     + " / \(L10n.t("文字识别", "OCR")) \(input.ocr.displayString)"
+                     + " / \(L10n.t("取色", "Color Picker")) \(input.colorPicker.displayString)")
         lines.append("\(L10n.t("确认动作", "Confirm action")): \(input.confirmAction.shortTitle)")
         let autoSave = input.autoSaveEnabled ? L10n.t("开", "on") : L10n.t("关", "off")
         let directory = input.autoSaveDirectory.isEmpty ? "-" : input.autoSaveDirectory
@@ -65,6 +68,9 @@ enum DiagnosticsReport {
         }
         if !input.ocrAccuracy.isEmpty {
             lines.append("\(L10n.t("OCR 精度", "OCR accuracy")): \(input.ocrAccuracy)")
+        }
+        if !input.colorFormat.isEmpty {
+            lines.append("\(L10n.t("取色格式", "Color format")): \(input.colorFormat)")
         }
         lines.append("\(L10n.t("截图暂存", "Shelf")): \(input.shelfCount) / \(input.shelfMaxCount)")
         lines.append("\(L10n.t("贴图数量", "Pinned images")): \(input.pinCount)")

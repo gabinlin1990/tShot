@@ -38,6 +38,12 @@ extension AppDelegate {
         }
     }
 
+    @objc func menuColorPicker() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startColorPicker()
+        }
+    }
+
     @objc func menuRepeatLastCapture() {
         DispatchQueue.main.async { [weak self] in
             self?.repeatLastCapture()
@@ -46,7 +52,7 @@ extension AppDelegate {
 
     func repeatLastCapture() {
         if captureFlow.cancelPendingCountdownIfNeeded() { return }
-        guard !recordingFlow.isBusy else { return }
+        guard !recordingFlow.isBusy, !colorPickerFlow.isBusy else { return }
         captureFlow.startRepeatLastSelection()
     }
 
@@ -60,32 +66,40 @@ extension AppDelegate {
     func startCapture() {
         // 延时倒计时中再按一次截图热键 = 取消这次待执行截图
         if captureFlow.cancelPendingCountdownIfNeeded() { return }
-        guard !recordingFlow.isBusy else { return }
+        guard !recordingFlow.isBusy, !colorPickerFlow.isBusy else { return }
         captureFlow.start()
     }
 
     /// 全屏截图直达入口（热键 / 菜单）：截鼠标所在屏幕整屏，不进选区遮罩。
     /// 录屏中忽略；截图流程是否忙 / 屏幕录制权限由 `CaptureFlowController` 再检查一次。
     func startFullScreenCapture() {
-        guard !recordingFlow.isBusy else { return }
+        guard !recordingFlow.isBusy, !colorPickerFlow.isBusy else { return }
         captureFlow.startFullScreenCapture()
     }
 
     /// 窗口截图直达入口（热键 / 菜单）：截鼠标下最前面的可见普通窗口，不进选区遮罩。
     func startWindowCapture() {
-        guard !recordingFlow.isBusy else { return }
+        guard !recordingFlow.isBusy, !colorPickerFlow.isBusy else { return }
         captureFlow.startWindowCapture()
     }
 
     func startRecording() {
-        guard !captureFlow.isBusy else { return }
+        guard !captureFlow.isBusy, !colorPickerFlow.isBusy else { return }
         recordingFlow.start()
+    }
+
+    /// 全局取色入口（热键 / 菜单「取色」）：抓鼠标所在屏冻结画面 → 全屏取色遮罩，
+    /// 鼠标移动实时显示放大镜 + 坐标 + 色值，单击复制并退出，Esc / 右键取消。
+    /// 不写截图暂存、不弹确认动作；截图 / 录屏占着时忽略。
+    func startColorPicker() {
+        guard !captureFlow.isBusy, !recordingFlow.isBusy else { return }
+        colorPickerFlow.start()
     }
 
     /// 全局 OCR 入口（快捷键 / 菜单「文字识别…」）：先检查依赖版本，不满足直接提示升级；
     /// 满足则进入截图选区，框选松手后自动识别（无需再按 t）。
     func startOCR() {
-        guard !recordingFlow.isBusy else { return }
+        guard !recordingFlow.isBusy, !colorPickerFlow.isBusy else { return }
         let service = OCRService.live
         if let message = service.dependencyFailure() {
             showOCRUnavailableAlert(message)

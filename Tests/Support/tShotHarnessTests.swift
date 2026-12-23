@@ -191,4 +191,8 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runWindowCapturePickerTests(), 0, "窗口截图选取断言有失败")
     }
 
+    func testColorTools() {
+        XCTAssertEqual(runColorToolsTests(), 0, "取色格式 / 最近取色历史断言有失败")
+    }
+
 }

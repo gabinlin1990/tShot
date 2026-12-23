@@ -189,32 +189,28 @@ private func rteMakeMovie(at url: URL, duration: Double, includesAudio: Bool) th
 
     let totalVideoFrames = Int((duration * Double(fps)).rounded())
     let totalAudioChunks = includesAudio ? Int((duration / 0.1).rounded()) : 0
-    var nextVideo = 0
-    var nextAudio = 0
-    // 音视频按时间轴交替写入：任一路都不能把另一路饿死
-    while nextVideo < totalVideoFrames || nextAudio < totalAudioChunks {
-        let videoTime = Double(nextVideo) / Double(fps)
-        let audioTime = Double(nextAudio) * 0.1
-        let writeAudio = nextAudio < totalAudioChunks && (nextVideo >= totalVideoFrames || audioTime <= videoTime)
-        if writeAudio, let audioInput {
+    // 两路输入**各自按时间顺序**写完：先视频帧、再音频块（AVAssetWriter 内部会自己按时间交错落盘）。
+    // 原来按时间轴交替 append 时，视频编码器偶发不再 ready（`isReadyForMoreMediaData` 一直为 false，
+    // 等待超时提前收尾 → 生成的 mp4 只有 1.4~1.9 秒），测试跟着随机失败；分开写完 50/50 稳定。
+    for frame in 0..<totalVideoFrames {
+        guard waitReady(videoInput) else { break }
+        guard let buffer = rtePixelBuffer(width: width, height: height, gray: UInt8((frame * 8) % 256)) else {
+            throw RecordingError.writerFailed("测试视频帧构造失败")
+        }
+        adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
+    }
+    if let audioInput {
+        for index in 0..<totalAudioChunks {
             guard waitReady(audioInput) else { break }
             var samples = [Float](repeating: 0, count: audioChunkFrames)
-            for index in 0..<audioChunkFrames {
-                samples[index] = sinf(Float(index) * 0.05) * 0.2
+            for sampleIndex in 0..<audioChunkFrames {
+                samples[sampleIndex] = sinf(Float(sampleIndex) * 0.05) * 0.2
             }
             let chunk = RecordingAudioChunk(left: samples, right: samples)
-            let pts = CMTime(value: CMTimeValue(nextAudio * audioChunkFrames), timescale: 48_000)
+            let pts = CMTime(value: CMTimeValue(index * audioChunkFrames), timescale: 48_000)
             if let buffer = RecordingAudioPCM.makeSampleBuffer(chunk, pts: pts) {
                 audioInput.append(buffer)
             }
-            nextAudio += 1
-        } else {
-            guard waitReady(videoInput) else { break }
-            guard let buffer = rtePixelBuffer(width: width, height: height, gray: UInt8((nextVideo * 8) % 256)) else {
-                throw RecordingError.writerFailed("测试视频帧构造失败")
-            }
-            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(nextVideo), timescale: CMTimeScale(fps)))
-            nextVideo += 1
         }
     }
     videoInput.markAsFinished()

@@ -860,24 +860,7 @@ final class CaptureFlowController {
     // MARK: - 提示
 
     private func showPermissionAlert() {
-        let alert = NSAlert()
-        alert.messageText = L10n.t("需要“屏幕录制”权限", "Screen Recording permission needed")
-        alert.informativeText = L10n.t("""
-            tShot 需要屏幕录制权限才能截取屏幕画面。
-
-            请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，然后重新打开 tShot。
-            如果刚更新过版本：请到 系统设置 → 隐私与安全性 → 屏幕录制，把 tShot 从列表里删掉（点「−」），再点「+」重新把它加进去。
-            """, """
-            tShot needs Screen Recording permission to capture the screen.
-
-            Please enable tShot in System Settings → Privacy & Security → Screen Recording, then reopen tShot.
-            If you just updated: in System Settings → Privacy & Security → Screen Recording, remove tShot (click “−”) and add it back with “+” (the old grant doesn't apply to the new build).
-            """)
-        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
-        alert.addButton(withTitle: L10n.t("稍后", "Later"))
-        if alert.runModal() == .alertFirstButtonReturn {
-            ScreenPermission.openSettings()
-        }
+        ScreenPermissionAlert.present()
     }
 
     private func showError(_ error: Error) {

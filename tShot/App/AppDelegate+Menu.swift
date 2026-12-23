@@ -13,6 +13,7 @@ extension AppDelegate {
         captureItem.title = L10n.t("截图", "Capture")
         fullScreenItem?.title = L10n.t("全屏截图", "Capture Full Screen")
         windowItem?.title = L10n.t("窗口截图", "Capture Window")
+        colorPickerItem?.title = L10n.t("取色", "Color Picker")
         delayItem?.title = L10n.t("延时截图", "Capture Delay")
         rebuildDelayMenu()
         repeatLastItem?.title = L10n.t("重复上次选区", "Repeat Last Selection")
@@ -79,6 +80,12 @@ extension AppDelegate {
         let config = ocrHotKeyCenter.config
         ocrItem.keyEquivalent = config.menuKeyEquivalent
         ocrItem.keyEquivalentModifierMask = config.menuModifierFlags
+    }
+
+    func updateColorPickerMenuShortcut() {
+        let config = colorPickerHotKeyCenter.config
+        colorPickerItem?.keyEquivalent = config.menuKeyEquivalent
+        colorPickerItem?.keyEquivalentModifierMask = config.menuModifierFlags
     }
 
     // MARK: - 历史截图窗口
