@@ -52,35 +52,35 @@ func runSelectionOverlayLayoutTests() -> Int {
     let panelSize = SelectionNumericEditLayout.preferredSize
     let numericPanel = SelectionOverlayLayout.numericPanelFrame(size: panelSize, selection: selection,
                                                                 bounds: bounds)
-    bExpectEqual(numericPanel.size, panelSize, "数值面板尺寸 = 首选尺寸")
-    bExpectEqual(numericPanel.midX, selection.midX, "数值面板水平居中于选区")
-    bExpect(numericPanel.maxY <= selection.minY, "数值面板贴在选区下方，不遮挡选区")
-    bExpect(bounds.contains(numericPanel), "数值面板夹在屏幕内")
+    tb.expectEqual(numericPanel.size, panelSize, "数值面板尺寸 = 首选尺寸")
+    tb.expectEqual(numericPanel.midX, selection.midX, "数值面板水平居中于选区")
+    tb.expect(numericPanel.maxY <= selection.minY, "数值面板贴在选区下方，不遮挡选区")
+    tb.expect(bounds.contains(numericPanel), "数值面板夹在屏幕内")
     let numericAvoiding = SelectionOverlayLayout.numericPanelFrame(size: panelSize, selection: selection,
                                                                    bounds: bounds, avoiding: toolbar)
-    bExpect(!numericAvoiding.intersects(toolbar), "会盖住工具栏 → 换到另一侧")
+    tb.expect(!numericAvoiding.intersects(toolbar), "会盖住工具栏 → 换到另一侧")
     let numericFlipped = SelectionOverlayLayout.numericPanelFrame(size: panelSize, selection: lowSelection,
                                                                   bounds: bounds)
-    bExpect(numericFlipped.minY >= lowSelection.maxY, "选区贴屏幕下边 → 数值面板翻到选区上方")
-    bExpect(bounds.contains(numericFlipped), "翻转后仍夹在屏幕内")
+    tb.expect(numericFlipped.minY >= lowSelection.maxY, "选区贴屏幕下边 → 数值面板翻到选区上方")
+    tb.expect(bounds.contains(numericFlipped), "翻转后仍夹在屏幕内")
 
     let numericLayout = SelectionNumericEditLayout.make(selection: selection, bounds: bounds, avoiding: toolbar)
-    bExpectEqual(numericLayout.items.count, 4, "数值面板四个字段")
-    bExpectEqual(numericLayout.items.map(\.field), SelectionNumericEdit.Field.allCases, "字段顺序 = 宽 高 X Y")
-    bExpectEqual(numericLayout.panel.size, panelSize, "布局里的面板尺寸 = 首选尺寸")
-    bExpect(!numericLayout.panel.intersects(selection), "数值面板不遮挡选区")
-    bExpect(!numericLayout.panel.intersects(toolbar), "数值面板不遮挡工具栏")
+    tb.expectEqual(numericLayout.items.count, 4, "数值面板四个字段")
+    tb.expectEqual(numericLayout.items.map(\.field), SelectionNumericEdit.Field.allCases, "字段顺序 = 宽 高 X Y")
+    tb.expectEqual(numericLayout.panel.size, panelSize, "布局里的面板尺寸 = 首选尺寸")
+    tb.expect(!numericLayout.panel.intersects(selection), "数值面板不遮挡选区")
+    tb.expect(!numericLayout.panel.intersects(toolbar), "数值面板不遮挡工具栏")
     for item in numericLayout.items {
-        bExpect(numericLayout.panel.contains(item.labelRect), "标签在面板内（\(item.field)）")
-        bExpect(numericLayout.panel.contains(item.fieldRect), "输入框在面板内（\(item.field)）")
-        bExpect(item.labelRect.maxX <= item.fieldRect.minX, "标签在输入框左边（\(item.field)）")
-        bExpectEqual(item.fieldRect.height, SelectionNumericEditLayout.fieldHeight, "输入框等高（\(item.field)）")
-        bExpectEqual(item.fieldRect.width, SelectionNumericEditLayout.fieldWidth, "输入框等宽（\(item.field)）")
+        tb.expect(numericLayout.panel.contains(item.labelRect), "标签在面板内（\(item.field)）")
+        tb.expect(numericLayout.panel.contains(item.fieldRect), "输入框在面板内（\(item.field)）")
+        tb.expect(item.labelRect.maxX <= item.fieldRect.minX, "标签在输入框左边（\(item.field)）")
+        tb.expectEqual(item.fieldRect.height, SelectionNumericEditLayout.fieldHeight, "输入框等高（\(item.field)）")
+        tb.expectEqual(item.fieldRect.width, SelectionNumericEditLayout.fieldWidth, "输入框等宽（\(item.field)）")
     }
     for (left, right) in zip(numericLayout.items, numericLayout.items.dropFirst()) {
-        bExpect(left.fieldRect.maxX <= right.labelRect.minX, "相邻字段不重叠（\(left.field) → \(right.field)）")
+        tb.expect(left.fieldRect.maxX <= right.labelRect.minX, "相邻字段不重叠（\(left.field) → \(right.field)）")
     }
-    bExpect(numericLayout.item(for: .x)?.field == .x, "按字段取输入框")
+    tb.expect(numericLayout.item(for: .x)?.field == .x, "按字段取输入框")
 
     // MARK: 5) 不可用轻提示 toast：顶部居中、宽度随文字、不越界
 

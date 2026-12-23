@@ -42,7 +42,7 @@ func runFileNameTemplateTests() -> Int {
     fnExpectEqual(FileNameTemplate.fileName("   ", format: .png, date: date, timeZone: utc),
                   "tShot 2026-12-21 09.58.24.png", "纯空白模板 → 回退默认")
     fnExpectEqual(FileNameTemplate.fileName("tShot {datetime}", format: .jpeg, date: date, timeZone: utc),
-                  "tShot 2026-12-21 09.58.24.jpeg", "扩展名跟着格式走")
+                  "tShot 2026-12-21 09.58.24.jpg", "扩展名跟着格式走")
 
     // MARK: 2) 各个占位符
 

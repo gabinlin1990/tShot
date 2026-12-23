@@ -69,16 +69,16 @@ func runSelectionCursorTests() -> Int {
                                 color: red, lineWidth: 4)
     let lineAnn = Annotation(shape: .line(from: CGPoint(x: 120, y: 120), to: CGPoint(x: 180, y: 160)),
                              color: red, lineWidth: 4)
-    cExpectEqual(SelectionCursor.shape(at: CGPoint(x: 200, y: 180), selection: selection, annotations: [],
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 200, y: 180), selection: selection, annotations: [],
                                        selectedAnnotationIndex: nil, activeTool: .ellipse),
                  .crosshair, "椭圆工具激活 + 选区内 → 十字准星")
-    cExpectEqual(SelectionCursor.shape(at: CGPoint(x: 200, y: 180), selection: selection, annotations: [],
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 200, y: 180), selection: selection, annotations: [],
                                        selectedAnnotationIndex: nil, activeTool: .line),
                  .crosshair, "直线工具激活 + 选区内 → 十字准星")
-    cExpectEqual(SelectionCursor.shape(at: CGPoint(x: 140, y: 180), selection: selection, annotations: [ellipseAnn],
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 140, y: 180), selection: selection, annotations: [ellipseAnn],
                                        selectedAnnotationIndex: 0, activeTool: .ellipse),
                  .resizeDiagonalDownRight, "选中椭圆左上角手柄 → ＼ 对角拉伸")
-    cExpectEqual(SelectionCursor.shape(at: CGPoint(x: 180, y: 160), selection: selection, annotations: [lineAnn],
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 180, y: 160), selection: selection, annotations: [lineAnn],
                                        selectedAnnotationIndex: 0, activeTool: .line),
                  .openHand, "选中直线端点手柄 → 抓手")
 

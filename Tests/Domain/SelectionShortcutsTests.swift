@@ -106,7 +106,6 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_Z), modifiers: [.command, .option]), nil, "⌥⌘Z 不撤销")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_C), modifiers: .shift), nil, "⇧C 不是取色")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_U), modifiers: .command), nil, "⌘U 不是保存")
-    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_R), modifiers: []), nil, "未绑定字母不触发")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_R), modifiers: []), .rotateClockwise, "R = 顺时针旋转 90°")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_H), modifiers: []), .flipHorizontal, "H = 水平翻转")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_V), modifiers: []), .flipVertical, "V = 垂直翻转")

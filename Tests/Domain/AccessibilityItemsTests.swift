@@ -432,16 +432,16 @@ func runAccessibilityItemsTests() -> Int {
     let line = Annotation(shape: .line(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 60, y: 50)),
                           color: .white, lineWidth: 4)
     L10n.language = .simplifiedChinese
-    aExpectEqual(AccessibilityLabels.annotation(ellipse, ordinal: 1, scale: 2), "椭圆 1，200 × 100 像素",
+    tb.expectEqual(AccessibilityLabels.annotation(ellipse, ordinal: 1, scale: 2), "椭圆 1，200 × 100 像素",
                  "中文：椭圆标注描述（按 2x 换算像素）")
-    aExpectEqual(AccessibilityLabels.annotation(line, ordinal: 2, scale: 2), "直线 2", "中文：直线标注描述")
+    tb.expectEqual(AccessibilityLabels.annotation(line, ordinal: 2, scale: 2), "直线 2", "中文：直线标注描述")
     L10n.language = .english
-    aExpectEqual(AccessibilityLabels.annotation(ellipse, ordinal: 1, scale: 2), "Ellipse 1, 200 × 100 pixels",
+    tb.expectEqual(AccessibilityLabels.annotation(ellipse, ordinal: 1, scale: 2), "Ellipse 1, 200 × 100 pixels",
                  "英文：椭圆标注描述")
-    aExpectEqual(AccessibilityLabels.annotation(line, ordinal: 2, scale: 2), "Line 2", "英文：直线标注描述")
-    aExpectEqual(AccessibilityItems.annotationFrame(ellipse), CGRect(x: 10, y: 20, width: 100, height: 50),
+    tb.expectEqual(AccessibilityLabels.annotation(line, ordinal: 2, scale: 2), "Line 2", "英文：直线标注描述")
+    tb.expectEqual(AccessibilityItems.annotationFrame(ellipse), CGRect(x: 10, y: 20, width: 100, height: 50),
                  "椭圆标注 frame = 外接矩形")
-    aExpectEqual(AccessibilityItems.annotationFrame(line), CGRect(x: 10, y: 10, width: 50, height: 40),
+    tb.expectEqual(AccessibilityItems.annotationFrame(line), CGRect(x: 10, y: 10, width: 50, height: 40),
                  "直线标注 frame = 两端点包围盒")
     L10n.language = .simplifiedChinese
 

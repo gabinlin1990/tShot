@@ -67,7 +67,11 @@ enum FileNameTemplate {
                        context: FileNameContext = .empty) -> String {
         let chosen = normalized(template) ?? defaultTemplate
         let rendered = limited(sanitize(expand(chosen, date: date, timeZone: timeZone, context: context)))
-        guard !rendered.isEmpty else {
+        // 渲染结果为空 / 只剩分隔符（如模板全是 "///"）→ 回退默认模板
+        let meaningful = rendered.unicodeScalars.contains {
+            !CharacterSet(charactersIn: "-_ ").contains($0)
+        }
+        guard meaningful else {
             let fallback = limited(sanitize(expand(defaultTemplate, date: date, timeZone: timeZone,
                                                    context: context)))
             return fallback.isEmpty ? "tShot" : fallback
@@ -154,7 +158,7 @@ enum FileNameTemplate {
         var lastWasSpace = false
         for scalar in text.unicodeScalars {
             switch scalar {
-            case "/", ":":
+            case "/", ":", "／", "：":
                 out.append("-")
                 lastWasSpace = false
             case "\t", "\n", "\r", "\u{0B}", "\u{0C}", " ", "\u{3000}":
@@ -176,10 +180,11 @@ enum FileNameTemplate {
     /// 按字节数截断（不切坏多字节字符），截断后再去掉尾部空白
     static func limited(_ stem: String, maxBytes: Int = maxStemBytes) -> String {
         guard maxBytes > 0 else { return "" }
-        guard stem.utf8.count > maxBytes else { return stem }
+        let trimmed = stem.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.utf8.count > maxBytes else { return trimmed }
         var result = ""
         var used = 0
-        for character in stem {
+        for character in trimmed {
             let size = String(character).utf8.count
             if used + size > maxBytes { break }
             result.append(character)
