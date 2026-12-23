@@ -98,7 +98,6 @@ enum BlockRegistration {
 
     struct Context {
         let frame: PixelBuffer
-        let canvas: PixelBuffer
         let direction: ScrollDirection
         let config: StitchConfig
         let horizontal: Bool
@@ -126,16 +125,41 @@ enum BlockRegistration {
             let variance: Double
         }
 
+        private enum CanvasSource {
+            case buffer(PixelBuffer)
+            case view(CanvasView)
+        }
+
+        /// 内存 `PixelBuffer` 画布入口（单测 / 旧路径）
         init?(frame: PixelBuffer, canvas: PixelBuffer, direction: ScrollDirection, config: StitchConfig) {
+            self.init(frame: frame, source: .buffer(canvas), direction: direction, config: config)
+        }
+
+        /// 画布只读视图入口（长截图：`CanvasBuffer.view`，不复制整幅画布）
+        init?(frame: PixelBuffer, canvas: CanvasView, direction: ScrollDirection, config: StitchConfig) {
+            self.init(frame: frame, source: .view(canvas), direction: direction, config: config)
+        }
+
+        private init?(frame: PixelBuffer, source: CanvasSource,
+                      direction: ScrollDirection, config: StitchConfig) {
             let horizontal = direction.isHorizontal
             let frameLines = horizontal ? frame.width : frame.height
-            let canvasLines = horizontal ? canvas.width : canvas.height
+            let canvasWidth: Int
+            let canvasHeight: Int
+            switch source {
+            case .buffer(let buffer):
+                canvasWidth = buffer.width
+                canvasHeight = buffer.height
+            case .view(let view):
+                canvasWidth = view.width
+                canvasHeight = view.height
+            }
+            let canvasLines = horizontal ? canvasWidth : canvasHeight
             let frameLineLength = horizontal ? frame.height : frame.width
-            let canvasLineLength = horizontal ? canvas.height : canvas.width
+            let canvasLineLength = horizontal ? canvasHeight : canvasWidth
             guard frameLines > 0, canvasLines > 0, frameLineLength > 0,
                   frameLineLength == canvasLineLength, frameLines <= canvasLines else { return nil }
             self.frame = frame
-            self.canvas = canvas
             self.direction = direction
             self.config = config
             self.horizontal = horizontal
@@ -153,26 +177,37 @@ enum BlockRegistration {
             self.gridLines = gridLines
             self.gridCols = gridCols
 
-            let baseField = Self.downsampleGray(
-                buffer: canvas,
-                lineStart: baseBandStart,
-                lines: frameLines,
-                lineLength: frameLineLength,
-                ds: ds,
-                gridLines: gridLines,
-                gridCols: gridCols,
-                horizontal: horizontal
-            )
-            let frameField = Self.downsampleGray(
-                buffer: frame,
-                lineStart: 0,
-                lines: frameLines,
-                lineLength: frameLineLength,
-                ds: ds,
-                gridLines: gridLines,
-                gridCols: gridCols,
-                horizontal: horizontal
-            )
+            // 像素指针只在 withUnsafeBufferPointer 闭包内使用（不逃逸，避免借用悬空）
+            let baseField: [Float]
+            switch source {
+            case .buffer(let buffer):
+                baseField = buffer.pixels.withUnsafeBufferPointer { p in
+                    Self.downsampleGray(width: canvasWidth,
+                                        pixels: p.baseAddress ?? CanvasView.emptyPointer,
+                                        lineStart: baseBandStart, lines: frameLines,
+                                        lineLength: frameLineLength, ds: ds,
+                                        gridLines: gridLines, gridCols: gridCols,
+                                        horizontal: horizontal)
+                }
+            case .view(let view):
+                baseField = Self.downsampleGray(width: canvasWidth, pixels: view.base,
+                                                lineStart: baseBandStart, lines: frameLines,
+                                                lineLength: frameLineLength, ds: ds,
+                                                gridLines: gridLines, gridCols: gridCols,
+                                                horizontal: horizontal)
+            }
+            let frameField = frame.pixels.withUnsafeBufferPointer { p in
+                Self.downsampleGray(
+                    width: frame.width, pixels: p.baseAddress ?? CanvasView.emptyPointer,
+                    lineStart: 0,
+                    lines: frameLines,
+                    lineLength: frameLineLength,
+                    ds: ds,
+                    gridLines: gridLines,
+                    gridCols: gridCols,
+                    horizontal: horizontal
+                )
+            }
             self.baseField = baseField
             self.frameField = frameField
 
@@ -495,38 +530,36 @@ enum BlockRegistration {
             return (integral, integralSq)
         }
 
-        /// 把画布的一段（或整帧）按「线 × 横向」方向转成降采样灰度。
-        private static func downsampleGray(buffer: PixelBuffer, lineStart: Int, lines: Int,
+        /// 把画布的一段（或整帧）按「线 × 横向」方向转成降采样灰度（`pixels` 直接给像素基址，零拷贝）。
+        private static func downsampleGray(width: Int, pixels p: UnsafePointer<UInt8>,
+                                          lineStart: Int, lines: Int,
                                           lineLength: Int, ds: Int,
                                           gridLines: Int, gridCols: Int,
                                           horizontal: Bool) -> [Float] {
             var out = [Float](repeating: 0, count: gridLines * gridCols)
-            let width = buffer.width
-            buffer.pixels.withUnsafeBufferPointer { p in
-                for gy in 0..<gridLines {
-                    guard gy < lines else { break }
-                    let line = gy   // 线方向保持 1:1 全分辨率，不做平均
-                    for gx in 0..<gridCols {
-                        let col0 = gx * ds
-                        let col1 = min(lineLength, col0 + ds)
-                        guard col1 > col0 else { continue }
-                        var sum = 0
-                        for col in col0..<col1 {
-                            let x: Int
-                            let y: Int
-                            if horizontal {
-                                x = lineStart + line
-                                y = col
-                            } else {
-                                x = col
-                                y = lineStart + line
-                            }
-                            let index = (y * width + x) * 4
-                            sum += Int(p[index]) * 299 + Int(p[index + 1]) * 587
-                                + Int(p[index + 2]) * 114
+            for gy in 0..<gridLines {
+                guard gy < lines else { break }
+                let line = gy   // 线方向保持 1:1 全分辨率，不做平均
+                for gx in 0..<gridCols {
+                    let col0 = gx * ds
+                    let col1 = min(lineLength, col0 + ds)
+                    guard col1 > col0 else { continue }
+                    var sum = 0
+                    for col in col0..<col1 {
+                        let x: Int
+                        let y: Int
+                        if horizontal {
+                            x = lineStart + line
+                            y = col
+                        } else {
+                            x = col
+                            y = lineStart + line
                         }
-                        out[gy * gridCols + gx] = Float(sum) / Float((col1 - col0) * 1000)
+                        let index = (y * width + x) * 4
+                        sum += Int(p[index]) * 299 + Int(p[index + 1]) * 587
+                            + Int(p[index + 2]) * 114
                     }
+                    out[gy * gridCols + gx] = Float(sum) / Float((col1 - col0) * 1000)
                 }
             }
             return out

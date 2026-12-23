@@ -40,6 +40,15 @@ private func capExpectBufferEqual(_ actual: PixelBuffer?, _ expected: PixelBuffe
     capExpect(true, message, line: line)
 }
 
+private func capExpectBufferEqual(_ actual: CanvasBuffer?, _ expected: PixelBuffer,
+                                  _ message: String, line: Int = #line) {
+    capExpectBufferEqual(actual?.toPixelBuffer(), expected, message, line: line)
+}
+
+private func capCrop(_ buffer: CanvasBuffer, x: Int, y: Int, width: Int, height: Int) -> PixelBuffer {
+    capCrop(buffer.toPixelBuffer(), x: x, y: y, width: width, height: height)
+}
+
 /// 虚拟长内容：每个位置像素唯一（平移后能唯一对齐）
 private func capContent(width: Int, height: Int, seed: Int = 0) -> PixelBuffer {
     var data = [UInt8](repeating: 0, count: width * height * 4)

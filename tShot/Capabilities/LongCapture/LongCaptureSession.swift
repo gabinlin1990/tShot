@@ -25,7 +25,8 @@ struct LongCaptureSession {
         case limitReached
     }
 
-    private(set) var canvas: PixelBuffer?
+    /// 画布（`CanvasBuffer`：mmap 临时文件 / 内存后端；不整幅重分配，不占常驻内存）
+    private(set) var canvas: CanvasBuffer?
     /// 第一次识别出内容位移后锁定，整个会话不再变
     private(set) var direction: ScrollDirection?
     /// 连续拼不上的次数（成功后清零）
@@ -62,8 +63,10 @@ struct LongCaptureSession {
         guard frame.width > 0, frame.height > 0 else { return .failed(.sizeMismatch) }
         remember(frame)
 
-        guard canvas != nil else {
-            canvas = frame
+        if canvas == nil {
+            let buffer = CanvasBuffer(width: frame.width, maxRows: max(frame.height, config.maxLength))
+            guard buffer.append(frame) else { return .failed(.sizeMismatch) }
+            canvas = buffer
             return .started
         }
 
@@ -78,7 +81,7 @@ struct LongCaptureSession {
         var sawStill = false
         for candidate in candidateDirections {
             let stitched = config.withFixedBand(band(for: candidate))
-            switch ScrollStitch.align(frame: frame, canvas: canvas!, direction: candidate, config: stitched) {
+            switch ScrollStitch.align(frame: frame, canvas: canvas!.view, direction: candidate, config: stitched) {
             case .success(let alignment) where alignment.newLines > 0:
                 direction = candidate
                 return append(frame: frame, direction: candidate)
@@ -98,11 +101,13 @@ struct LongCaptureSession {
         return .failed(firstFailure ?? .lowConfidence(bestCost: .infinity))
     }
 
-    /// 配准 + 拼接：向下滚走 `ScrollStitch.appendInPlace`（就地追加新行，不再每次把整幅画布拷一份）
+    /// 配准 + 拼接：向下滚直接往 `CanvasBuffer` 尾部追加新行（mmap/内存，零整幅拷贝）；
+    /// 其它方向（罕见）走旧的 PixelBuffer 整块重建再装回画布
     private mutating func append(frame: PixelBuffer, direction: ScrollDirection) -> FrameResult {
         let stitched = config.withFixedBand(band(for: direction))
+        guard let buffer = canvas else { return .ignored }
         let alignment: StitchAlignment
-        switch ScrollStitch.align(frame: frame, canvas: canvas!, direction: direction, config: stitched) {
+        switch ScrollStitch.align(frame: frame, canvas: buffer.view, direction: direction, config: stitched) {
         case .failure(let failure):
             consecutiveFailures += 1
             if failure == .ambiguous { hasAlignmentRisk = true }
@@ -112,20 +117,47 @@ struct LongCaptureSession {
             alignment = result
         }
 
-        let currentLength = direction.isHorizontal ? canvas!.width : canvas!.height
+        let currentLength = direction.isHorizontal ? buffer.width : buffer.height
         guard currentLength + alignment.newLines <= stitched.maxLength else {
             isAtLimit = true
             return .limitReached
         }
-        // 画布数组此时必须独占：先把它从可选里「搬出来」（canvas = nil），inout 就地 append 完再放回
-        var working = canvas!
-        canvas = nil
-        ScrollStitch.appendInPlace(frame: frame, canvas: &working, direction: direction,
-                                   newLines: alignment.newLines, crossShift: alignment.crossShift)
-        canvas = working
-        consecutiveFailures = 0
-        hasAlignmentRisk = false
-        return .appended(direction: direction, newLines: alignment.newLines)
+
+        if direction == .down {
+            guard buffer.appendDown(frame: frame, newLines: alignment.newLines,
+                                    crossShift: alignment.crossShift) else {
+                consecutiveFailures += 1
+                return .failed(.sizeMismatch)
+            }
+            consecutiveFailures = 0
+            hasAlignmentRisk = false
+            return .appended(direction: direction, newLines: alignment.newLines)
+        }
+
+        // 非向下方向：整块重建（旧算法），再转回 CanvasBuffer
+        let (outcome, newCanvas) = ScrollStitch.append(frame: frame, to: buffer.toPixelBuffer(),
+                                                       direction: direction, config: stitched)
+        switch outcome {
+        case .appended(let newLines):
+            let rebuilt = CanvasBuffer(width: newCanvas.width, maxRows: max(newCanvas.height, config.maxLength))
+            guard rebuilt.append(newCanvas) else {
+                consecutiveFailures += 1
+                return .failed(.sizeMismatch)
+            }
+            canvas = rebuilt
+            consecutiveFailures = 0
+            hasAlignmentRisk = false
+            return .appended(direction: direction, newLines: newLines)
+        case .limitReached:
+            isAtLimit = true
+            return .limitReached
+        case .failed(let failure):
+            consecutiveFailures += 1
+            if failure == .ambiguous { hasAlignmentRisk = true }
+            return .failed(failure)
+        case .unchanged, .started:
+            return .ignored
+        }
     }
 
     // MARK: - 固定元素（吸顶栏 / 底部工具栏）

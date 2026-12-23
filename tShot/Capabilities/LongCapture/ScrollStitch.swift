@@ -14,8 +14,25 @@ enum ScrollStitch {
 
     // MARK: - 对外接口
 
-    /// 只做配准，不改画布。返回这一帧相对画布的真实位移（newLines = 0 表示没动）。
+    /// 只做配准，不改画布（`PixelBuffer` 画布入口：单测 / 旧路径；内部转成只读视图走同一套逻辑）。
     static func align(frame: PixelBuffer, canvas: PixelBuffer,
+                      direction: ScrollDirection, config: StitchConfig = .default)
+        -> Result<StitchAlignment, StitchFailure> {
+        guard !canvas.pixels.isEmpty else {
+            return align(frame: frame,
+                         canvas: CanvasView(base: CanvasView.emptyPointer, width: canvas.width, height: canvas.height),
+                         direction: direction, config: config)
+        }
+        return canvas.pixels.withUnsafeBufferPointer { buf in
+            align(frame: frame,
+                  canvas: CanvasView(base: buf.baseAddress!, width: canvas.width, height: canvas.height),
+                  direction: direction, config: config)
+        }
+    }
+
+    /// 只做配准，不改画布。返回这一帧相对画布的真实位移（newLines = 0 表示没动）。
+    /// - Parameter canvas: 画布只读视图（`CanvasBuffer.view`；不复制整幅画布）
+    static func align(frame: PixelBuffer, canvas: CanvasView,
                       direction: ScrollDirection, config: StitchConfig = .default)
         -> Result<StitchAlignment, StitchFailure> {
         let horizontal = direction.isHorizontal
@@ -93,7 +110,7 @@ enum ScrollStitch {
 
     /// 全分辨率精修：在块级粗定位 ±radius 内找真正让「逐行色差 + 坏行占比」达标的位移。
     /// 降采样只用来定位，真正落地前必须过这道关（防止 1 像素量化误差拼重 / 吞行）。
-    private static func refineAndValidate(frame: PixelBuffer, canvas: PixelBuffer,
+    private static func refineAndValidate(frame: PixelBuffer, canvas: CanvasView,
                                           direction: ScrollDirection, config: StitchConfig,
                                           approxNewLines: Int, radius: Int, crossShift: Int,
                                           trailing: Bool, band: Int,
@@ -150,7 +167,7 @@ enum ScrollStitch {
     }
 
     /// 精修排序用的快速抽查：最多均匀抽 128 条线算平均色差（全分辨率、不降采样）
-    private static func sampledMeanDiff(frame: PixelBuffer, canvas: PixelBuffer,
+    private static func sampledMeanDiff(frame: PixelBuffer, canvas: CanvasView,
                                         frameStart: Int, canvasStart: Int,
                                         lineCount: Int, horizontal: Bool,
                                         config: StitchConfig, crossShift: Int = 0) -> Double {
@@ -275,7 +292,7 @@ enum ScrollStitch {
     /// 「只看整块平均差」的坑：页面大片空白时，错位的文字行会被空白稀释掉（平均差照样很低），
     /// 于是拼歪了也不知道。这里逐条线算，错位时那一块文字行会明显超标。
     private static func regionCost(frame: PixelBuffer, frameStart: Int,
-                                   canvas: PixelBuffer, canvasStart: Int,
+                                   canvas: CanvasView, canvasStart: Int,
                                    lineCount: Int, horizontal: Bool, config: StitchConfig,
                                    crossShift: Int = 0) -> RegionCost {
         guard lineCount > 0 else { return RegionCost() }

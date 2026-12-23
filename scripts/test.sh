@@ -120,6 +120,7 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
+  Tests/Capabilities/LongCapture/CanvasBufferTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/DocumentModelTests.swift \
   Tests/Domain/ToolbarLayoutTests.swift \

@@ -16,6 +16,11 @@ private func brExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: 
     brExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
 }
 
+private func brExpectBufferEqual(_ actual: CanvasBuffer?, _ expected: PixelBuffer,
+                                 _ message: String, line: Int = #line) {
+    brExpectBufferEqual(actual?.toPixelBuffer(), expected, message, line: line)
+}
+
 private func brExpectClose(_ actual: Double, _ expected: Double, _ message: String,
                            tolerance: Double = 0.001, line: Int = #line) {
     brExpect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)

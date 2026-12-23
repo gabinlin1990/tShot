@@ -347,11 +347,10 @@ final class LongCaptureController: @unchecked Sendable {
         )
     }
 
-    /// 当前画布图片（导出用）：从工作队列取一份最新快照，避免和抓帧线程抢会话状态
+    /// 当前画布图片（导出用）：在工作队列上同步拿（CGImage 零拷贝借画布内存，provider 会 retain 画布对象，
+    /// 所以 `finish()` 清掉会话后图像仍可安全编码读取）
     private func currentCanvasImage() -> CGImage? {
-        let buffer = workQueue.sync { session.canvas }
-        guard let buffer else { return nil }
-        return buffer.makeCGImage()
+        workQueue.sync { session.canvas?.makeCGImage() }
     }
 
 
