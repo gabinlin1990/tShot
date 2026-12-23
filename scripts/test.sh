@@ -94,6 +94,8 @@ swiftc -O \
   tShot/Capabilities/LongCapture/CapturePacing.swift \
   tShot/Capabilities/LongCapture/FrameChange.swift \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
+  tShot/Capabilities/Recording/RecordingTrimmer.swift \
+  tShot/Domain/RecordingTrim.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/SemVer.swift \
@@ -144,6 +146,8 @@ swiftc -O \
   Tests/Capabilities/Recording/RecordingTests.swift \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \
   Tests/Capabilities/Recording/RecordingTimelineTests.swift \
+  Tests/Capabilities/Recording/RecordingTrimExportTests.swift \
+  Tests/Domain/RecordingTrimTests.swift \
   Tests/Domain/ShelfStoreTests.swift \
   Tests/Domain/OutputPreferencesTests.swift \
   Tests/Domain/OutputFormatTests.swift \

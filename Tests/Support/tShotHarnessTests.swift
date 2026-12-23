@@ -131,6 +131,14 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runRecordingTimelineTests(), 0, "录屏时间轴断言有失败")
     }
 
+    func testRecordingTrim() {
+        XCTAssertEqual(runRecordingTrimTests(), 0, "录屏裁剪区间断言有失败")
+    }
+
+    func testRecordingTrimExport() {
+        XCTAssertEqual(runRecordingTrimExportTests(), 0, "录屏裁剪导出断言有失败")
+    }
+
     func testShelfStore() {
         XCTAssertEqual(runShelfStoreTests(), 0, "截图暂存断言有失败")
     }

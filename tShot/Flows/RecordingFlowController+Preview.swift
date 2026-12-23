@@ -20,7 +20,8 @@ extension RecordingFlowController {
         }
     }
 
-    /// 录后预览：先让你看一眼（临时文件 + 时长 / 尺寸 / 文件大小），再决定「保存…」还是「丢弃」
+    /// 录后预览：先让你看一眼（临时文件 + 时长 / 尺寸 / 文件大小），可拖裁剪条去头去尾，
+    /// 再决定「保存…」还是「丢弃」
     private func presentPreviewWindow(_ result: RecordingResult, preferences: RecordingOutputPreferences) {
         let attributes = try? FileManager.default.attributesOfItem(atPath: result.url.path)
         let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
@@ -30,9 +31,9 @@ extension RecordingFlowController {
         }
         let controller = RecordingPreviewWindowController(result: result, fileSize: fileSize,
                                                           format: preferences.videoFormat)
-        controller.onSave = { [weak self] in
-            self?.previewController = nil
-            self?.promptSave(result, preferences: preferences)
+        controller.onSave = { [weak self, weak controller] trim in
+            guard let self, let controller else { return }
+            self.savePreviewedRecording(result, trim: trim, preferences: preferences, controller: controller)
         }
         controller.onDiscard = { [weak self] in
             self?.previewController = nil
@@ -41,6 +42,44 @@ extension RecordingFlowController {
         }
         previewController = controller
         controller.showWindow(nil)
+    }
+
+    /// 预览窗点「保存…」：
+    /// - 没裁剪（区间 = 全程）→ 和改版前完全一致：收窗 + 弹保存面板
+    /// - 裁剪了 → 先按区间导出新临时文件（期间预览窗禁用按钮、显示「正在裁剪…」），
+    ///   导出成功后才删掉原临时文件、收窗，把裁剪后的文件交给保存面板；失败则留在预览窗可重试或丢弃
+    private func savePreviewedRecording(_ result: RecordingResult, trim: RecordingTrim,
+                                        preferences: RecordingOutputPreferences,
+                                        controller: RecordingPreviewWindowController) {
+        guard !trim.isFull(duration: result.duration) else {
+            closePreview(controller)
+            promptSave(result, preferences: preferences)
+            return
+        }
+        controller.setTrimming(true)
+        let format = preferences.videoFormat
+        Task { @MainActor in
+            do {
+                let trimmed = try await RecordingTrimmer.trimmed(result, trim: trim, format: format)
+                self.closePreview(controller)
+                // 裁剪后的文件接管后续保存 / 丢弃，原临时文件立刻清掉（不留两份）
+                try? FileManager.default.removeItem(at: result.url)
+                recordingFlowLogger.info("录屏已裁剪：\(RecordingTrim.formatTime(trim.start))–\(RecordingTrim.formatTime(trim.end))（\(trim.duration, format: .fixed(precision: 2))s）")
+                self.promptSave(trimmed, preferences: preferences)
+            } catch {
+                controller.setTrimming(false)
+                recordingFlowLogger.error("录屏裁剪失败：\(error.localizedDescription, privacy: .public)")
+                self.showError(error)
+            }
+        }
+    }
+
+    /// 收掉预览窗（不再回调 onSave / onDiscard）
+    private func closePreview(_ controller: RecordingPreviewWindowController) {
+        if previewController === controller {
+            previewController = nil
+        }
+        controller.dismiss()
     }
 
     /// 直接保存到默认保存目录（App Sandbox 下靠 security-scoped bookmark 授权读写）

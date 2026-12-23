@@ -4,17 +4,32 @@ import Cocoa
 /// 录后预览小窗：点「停止录制」之后、弹保存面板之前，先让你看一眼录成什么样。
 /// - MP4 用 AVPlayerLayer 循环播放；GIF 用 NSImageView 播放动图
 /// - 下面一行显示「时长 · 尺寸 · 文件大小」
-/// - 「保存…」→ 走现有的 NSSavePanel 逻辑（`onSave`）；「丢弃」/ Esc / 关窗 → 删掉临时文件（`onDiscard`）
+/// - 再下面是裁剪条：两个把手拖出要保留的区间（去头 / 去尾），区间等于全程就是不裁剪
+/// - 「保存…」→ 走现有的 NSSavePanel 逻辑（`onSave`，带上当前裁剪区间）；
+///   「丢弃」/ Esc / 关窗 → 删掉临时文件（`onDiscard`）
+/// - 裁剪导出期间由流程层调 `setTrimming(true)`：按钮禁用 + 显示「正在裁剪…」，导出成功后才收窗
 /// - 录制已经停了（红框、点击光圈都收掉了），所以用普通 floating 层级就够了
 final class RecordingPreviewWindowController: NSWindowController, NSWindowDelegate {
-    private static let contentSize = CGSize(width: 480, height: 366)
+    private static let contentSize = CGSize(width: 480, height: 416)
 
-    var onSave: (() -> Void)?
+    /// 点「保存…」：带上当前裁剪区间（等于全程表示没裁剪，流程层直接走原保存流程）
+    var onSave: ((RecordingTrim) -> Void)?
     var onDiscard: (() -> Void)?
 
     private var player: AVPlayer?
     private let previewView: PreviewView
+    /// 原片时长（裁剪区间的上限）
+    private let duration: TimeInterval
+    /// 当前裁剪区间
+    private var trim: RecordingTrim
+    /// 预览播放按裁剪区间走时的时间观察者（不裁剪时为 nil）
+    private var timeObserver: Any?
     private var didFinish = false
+    /// 正在按裁剪区间导出：期间忽略丢弃 / 关窗，直到流程层收窗
+    private var isTrimming = false
+
+    /// 当前裁剪区间（= 全程表示不裁剪）
+    var currentTrim: RecordingTrim { trim }
 
     init(result: RecordingResult, fileSize: Int64, format: VideoFormat = .mp4) {
         if format == .gif {
@@ -23,6 +38,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             let avPlayer = AVPlayer(url: result.url)
             player = avPlayer
         }
+        duration = max(0, result.duration)
+        trim = RecordingTrim.full(duration: duration)
         previewView = PreviewView(frame: CGRect(origin: .zero, size: Self.contentSize),
                                   summary: RecordingGeometry.previewSummary(duration: result.duration,
                                                                            pixelSize: result.pixelSize,
@@ -42,6 +59,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         super.init(window: window)
 
         window.delegate = self
+        previewView.configure(trim: trim, duration: duration)
         if let player {
             previewView.attach(player)
             // 播完自动重播（预览窗里循环看）
@@ -52,6 +70,12 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
         previewView.onSave = { [weak self] in self?.finish(save: true) }
         previewView.onDiscard = { [weak self] in self?.finish(save: false) }
+        previewView.onTrimChanged = { [weak self] newTrim in self?.applyTrim(newTrim, committed: false) }
+        previewView.onTrimCommitted = { [weak self] newTrim in self?.applyTrim(newTrim, committed: true) }
+        previewView.onResetTrim = { [weak self] in
+            guard let self else { return }
+            self.applyTrim(.full(duration: self.duration), committed: true)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -60,6 +84,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
     }
 
     override func showWindow(_ sender: Any?) {
@@ -68,30 +95,114 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         player?.play()
     }
 
-    /// 关闭窗口（红叉）= 丢弃
+    /// 关闭窗口（红叉）= 丢弃（裁剪导出中关窗不算丢弃，导出会继续走完）
     func windowWillClose(_ notification: Notification) {
         player?.pause()
         finish(save: false)
     }
 
     @objc private func didPlayToEnd() {
-        player?.seek(to: .zero)
-        player?.play()
+        guard !didFinish else { return }
+        if trim.isFull(duration: duration) {
+            player?.seek(to: .zero)
+            player?.play()
+        } else {
+            seekPlayerToTrimStart()
+        }
     }
 
-    /// 只结算一次：保存交给 onSave（后面接 NSSavePanel），丢弃交给 onDiscard（删临时文件）
-    private func finish(save: Bool) {
+    // MARK: - 裁剪
+
+    /// 裁剪条变了：记下新区间；松手时把预览播放头挪到新区间开头
+    private func applyTrim(_ newTrim: RecordingTrim, committed: Bool) {
+        guard !isTrimming else { return }
+        let clamped = newTrim.clamped(to: duration)
+        trim = clamped
+        previewView.configure(trim: clamped, duration: duration)
+        syncPlaybackRange()
+        if committed {
+            seekPlayerToTrimStart()
+        }
+    }
+
+    /// 预览播放只播裁剪区间；区间回到全程时卸掉观察者，播放行为和改版前完全一致。
+    /// 观察者只跟「裁没裁」有关（区间值每次都现读 trim），所以拖把手时不会反复装卸。
+    private func syncPlaybackRange() {
+        let trimmed = !trim.isFull(duration: duration)
+        if trimmed && timeObserver != nil { return }        // 已在盯着区间了，不用重装
+        if !trimmed && timeObserver == nil { return }       // 没裁剪也没装，不用动
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
+        guard let player, !trim.isFull(duration: duration) else { return }
+        let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self, !self.didFinish else { return }
+                let current = time.seconds
+                guard current.isFinite else { return }
+                // 播到尾（或落在区间外）就跳回裁剪起点，预览里只看保留的那段
+                if current >= self.trim.end - 0.02 || current < self.trim.start - 0.02 {
+                    self.seekPlayerToTrimStart()
+                }
+            }
+        }
+    }
+
+    /// 把播放头挪到裁剪起点并继续播
+    private func seekPlayerToTrimStart() {
+        guard let player else { return }
+        let start = trim.isFull(duration: duration) ? 0 : trim.start
+        player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+        if !didFinish {
+            player.play()
+        }
+    }
+
+    /// 流程层调：按裁剪区间导出中（禁用按钮 + 显示「正在裁剪…」）；失败时传 false 恢复可操作
+    func setTrimming(_ trimming: Bool) {
         guard !didFinish else { return }
-        didFinish = true
+        isTrimming = trimming
+        previewView.setBusy(trimming)
+    }
+
+    // MARK: - 收尾
+
+    /// 停播 + 断开视图 + 摘 delegate（`close()` 会走 windowWillClose，所以先摘 delegate）
+    private func teardown() {
         player?.pause()
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
         previewView.attach(nil)
         previewView.attachImage(nil)
-        let handler = save ? onSave : onDiscard
         onSave = nil
         onDiscard = nil
-        // 先收窗，再回调（保存面板 / 删除临时文件都在回调里）
         window?.delegate = nil
         close()
+    }
+
+    /// 流程层收窗（裁剪导出完成 / 已交给保存面板）：不再回调 onSave / onDiscard
+    func dismiss() {
+        guard !didFinish else { return }
+        didFinish = true
+        teardown()
+    }
+
+    /// 只结算一次：
+    /// - 保存 → 把当前裁剪区间交给 onSave，窗口留给流程层收（导出期间还要显示「正在裁剪…」）
+    /// - 丢弃 → 收窗后交给 onDiscard（删临时文件）
+    private func finish(save: Bool) {
+        guard !didFinish, !isTrimming else { return }
+        if save {
+            onSave?(trim)
+            return
+        }
+        let handler = onDiscard
+        dismiss()
         handler?()
     }
 
@@ -100,12 +211,24 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     private final class PreviewView: NSView {
         var onSave: (() -> Void)?
         var onDiscard: (() -> Void)?
+        /// 拖动把手过程中（实时刷新区间文案）
+        var onTrimChanged: ((RecordingTrim) -> Void)?
+        /// 松手（把预览播放头挪到新区间）
+        var onTrimCommitted: ((RecordingTrim) -> Void)?
+        var onResetTrim: (() -> Void)?
 
         private let videoView = VideoView(frame: .zero)
         private let imageView = NSImageView(frame: .zero)
+        private let trimBar = TrimBarView(frame: .zero)
         private let summaryLabel = NSTextField(labelWithString: "")
+        private let rangeLabel = NSTextField(labelWithString: "")
+        private let resetButton = NSButton(title: "", target: nil, action: nil)
+        private let spinner = NSProgressIndicator(frame: .zero)
         private let saveButton = NSButton(title: "", target: nil, action: nil)
         private let discardButton = NSButton(title: "", target: nil, action: nil)
+        private var trim = RecordingTrim(start: 0, end: 0)
+        private var duration: TimeInterval = 0
+        private var isBusy = false
 
         init(frame: NSRect, summary: String) {
             super.init(frame: frame)
@@ -115,6 +238,22 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             summaryLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             summaryLabel.textColor = .secondaryLabelColor
             summaryLabel.alignment = .center
+
+            rangeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            rangeLabel.textColor = .secondaryLabelColor
+            rangeLabel.lineBreakMode = .byTruncatingTail
+
+            resetButton.title = L10n.t("恢复全程", "Full length")
+            resetButton.bezelStyle = .rounded
+            resetButton.controlSize = .small
+            resetButton.font = .systemFont(ofSize: 11)
+            resetButton.target = self
+            resetButton.action = #selector(didClickReset)
+
+            spinner.style = .spinning
+            spinner.controlSize = .small
+            spinner.isDisplayedWhenStopped = false
+            spinner.isHidden = true
 
             saveButton.title = L10n.t("保存…", "Save…")
             saveButton.bezelStyle = .rounded
@@ -126,10 +265,61 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             discardButton.bezelStyle = .rounded
             discardButton.target = self
             discardButton.action = #selector(didClickDiscard)
+
+            trimBar.onChange = { [weak self] newTrim in
+                guard let self else { return }
+                self.trim = newTrim
+                self.refreshRangeLabel()
+                self.onTrimChanged?(newTrim)
+            }
+            trimBar.onCommit = { [weak self] newTrim in
+                self?.onTrimCommitted?(newTrim)
+            }
         }
 
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
+        }
+
+        /// 把当前裁剪区间同步到裁剪条 + 区间文案（不回调，避免和拖动互相触发）
+        func configure(trim: RecordingTrim, duration: TimeInterval) {
+            self.trim = trim
+            self.duration = duration
+            trimBar.configure(trim: trim, duration: duration)
+            let trimmable = RecordingTrim.isTrimmable(duration: duration)
+            trimBar.isEnabled = trimmable && !isBusy
+            resetButton.isHidden = !trimmable
+            resetButton.isEnabled = trimmable && !isBusy
+            refreshRangeLabel()
+        }
+
+        /// 导出中：按钮全部禁用 + 转圈 + 「正在裁剪…」
+        func setBusy(_ busy: Bool) {
+            isBusy = busy
+            saveButton.isEnabled = !busy
+            discardButton.isEnabled = !busy
+            resetButton.isEnabled = !busy && RecordingTrim.isTrimmable(duration: duration)
+            trimBar.isEnabled = !busy && RecordingTrim.isTrimmable(duration: duration)
+            if busy {
+                spinner.isHidden = false
+                spinner.startAnimation(nil)
+            } else {
+                spinner.stopAnimation(nil)
+                spinner.isHidden = true
+            }
+            refreshRangeLabel()
+        }
+
+        private func refreshRangeLabel() {
+            if isBusy {
+                rangeLabel.stringValue = L10n.t("正在裁剪…", "Trimming…")
+                return
+            }
+            guard RecordingTrim.isTrimmable(duration: duration) else {
+                rangeLabel.stringValue = L10n.t("片段太短，无法裁剪", "Too short to trim")
+                return
+            }
+            rangeLabel.stringValue = "\(trim.rangeText()) · \(trim.durationText)"
         }
 
         func attach(_ player: AVPlayer?) {
@@ -162,7 +352,17 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             let labelY = buttonsY + buttonHeight + 8
             summaryLabel.frame = CGRect(x: pad, y: labelY, width: bounds.width - pad * 2, height: 16)
 
-            let videoY = labelY + 16 + 10
+            // 裁剪区：区间文案 + 「恢复全程」一行，下面一条双把手裁剪条
+            let rangeY = labelY + 16 + 6
+            resetButton.frame = CGRect(x: bounds.maxX - pad - 72, y: rangeY, width: 72, height: 20)
+            spinner.frame = CGRect(x: resetButton.frame.minX - 16 - 6, y: rangeY + 3, width: 12, height: 12)
+            rangeLabel.frame = CGRect(x: pad, y: rangeY + 2,
+                                      width: max(0, spinner.frame.minX - 8 - pad), height: 16)
+
+            let trimBarY = rangeY + 20 + 6
+            trimBar.frame = CGRect(x: pad, y: trimBarY, width: bounds.width - pad * 2, height: 18)
+
+            let videoY = trimBar.frame.maxY + 10
             let contentFrame = CGRect(x: pad, y: videoY, width: bounds.width - pad * 2,
                                       height: max(0, bounds.height - videoY - pad))
             videoView.frame = contentFrame
@@ -170,7 +370,11 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
             addSubview(videoView)
             addSubview(imageView)
+            addSubview(trimBar)
             addSubview(summaryLabel)
+            addSubview(rangeLabel)
+            addSubview(spinner)
+            addSubview(resetButton)
             addSubview(saveButton)
             addSubview(discardButton)
         }
@@ -196,6 +400,123 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         @objc private func didClickDiscard() {
             onDiscard?()
+        }
+
+        @objc private func didClickReset() {
+            onResetTrim?()
+        }
+    }
+
+    /// 双把手裁剪条：整条 = 原片全长，中间高亮的一段是「保留」的区间，左右两个把手拖起止时间。
+    /// 拖动结果交给 `RecordingTrim` 算（夹取 / 最短时长 / 把手不越过对方都在纯逻辑里，可单测）。
+    private final class TrimBarView: NSView {
+        var onChange: ((RecordingTrim) -> Void)?
+        var onCommit: ((RecordingTrim) -> Void)?
+
+        var isEnabled = true {
+            didSet {
+                if !isEnabled { draggingHandle = nil }
+                needsDisplay = true
+            }
+        }
+
+        private static let handleWidth: CGFloat = 11
+        private static let trackHeight: CGFloat = 5
+
+        private var trim = RecordingTrim(start: 0, end: 0)
+        private var duration: TimeInterval = 0
+        private var draggingHandle: RecordingTrimHandle?
+
+        func configure(trim: RecordingTrim, duration: TimeInterval) {
+            self.trim = trim
+            self.duration = max(0, duration)
+            needsDisplay = true
+        }
+
+        private func x(for time: TimeInterval) -> CGFloat {
+            let usable = max(0, bounds.width - Self.handleWidth)
+            let fraction = trim.fraction(of: time, totalDuration: duration)
+            return Self.handleWidth / 2 + usable * CGFloat(fraction)
+        }
+
+        private func fraction(atX x: CGFloat) -> Double {
+            let usable = max(0, bounds.width - Self.handleWidth)
+            guard usable > 0, duration > 0 else { return 0 }
+            return Double(min(max((x - Self.handleWidth / 2) / usable, 0), 1))
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard let context = NSGraphicsContext.current?.cgContext else { return }
+            let midY = bounds.midY
+            let trackRect = CGRect(x: Self.handleWidth / 2, y: midY - Self.trackHeight / 2,
+                                   width: max(0, bounds.width - Self.handleWidth), height: Self.trackHeight)
+            // 全片底的细条（未选中的部分）
+            context.setFillColor(NSColor.quaternaryLabelColor.cgColor)
+            context.addPath(CGPath(roundedRect: trackRect, cornerWidth: Self.trackHeight / 2,
+                                   cornerHeight: Self.trackHeight / 2, transform: nil))
+            context.fillPath()
+
+            // 选中区间（高亮）
+            let startX = x(for: trim.start)
+            let endX = x(for: trim.end)
+            let selectedRect = CGRect(x: startX, y: trackRect.minY, width: max(0, endX - startX),
+                                      height: trackRect.height)
+            let accent = isEnabled ? NSColor.controlAccentColor : NSColor.disabledControlTextColor
+            context.setFillColor(accent.withAlphaComponent(0.9).cgColor)
+            context.addPath(CGPath(roundedRect: selectedRect, cornerWidth: Self.trackHeight / 2,
+                                   cornerHeight: Self.trackHeight / 2, transform: nil))
+            context.fillPath()
+
+            // 两个把手
+            for handleX in [startX, endX] {
+                let handleRect = CGRect(x: handleX - Self.handleWidth / 2, y: 0,
+                                        width: Self.handleWidth, height: bounds.height)
+                context.setFillColor(accent.cgColor)
+                context.addPath(CGPath(roundedRect: handleRect, cornerWidth: 4, cornerHeight: 4, transform: nil))
+                context.fillPath()
+                // 把手中间的竖线（提示可拖）
+                let grip = CGRect(x: handleRect.midX - 0.5, y: bounds.midY - 5, width: 1, height: 10)
+                context.setFillColor(NSColor.white.withAlphaComponent(0.85).cgColor)
+                context.fill(grip)
+            }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard isEnabled else { return }
+            let pointX = convert(event.locationInWindow, from: nil).x
+            // 选离点击处最近的那个把手（点区间外也能就近拖）
+            let startX = x(for: trim.start)
+            let endX = x(for: trim.end)
+            draggingHandle = abs(pointX - startX) <= abs(pointX - endX) ? .start : .end
+            drag(toX: pointX)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard isEnabled, draggingHandle != nil else { return }
+            drag(toX: convert(event.locationInWindow, from: nil).x)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard draggingHandle != nil else { return }
+            draggingHandle = nil
+            onCommit?(trim)
+        }
+
+        private func drag(toX pointX: CGFloat) {
+            guard let handle = draggingHandle else { return }
+            let updated = trim.dragging(handle, toFraction: fraction(atX: pointX), totalDuration: duration)
+            guard updated != trim else { return }
+            trim = updated
+            needsDisplay = true
+            onChange?(trim)
+        }
+
+        override var acceptsFirstResponder: Bool { isEnabled }
+
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            guard isEnabled else { return }
+            addCursorRect(bounds, cursor: .resizeLeftRight)
         }
     }
 
