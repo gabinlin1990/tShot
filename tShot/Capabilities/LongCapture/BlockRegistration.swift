@@ -47,66 +47,12 @@ enum BlockRegistration {
         nextBlockStart + deltaBottom
     }
 
-    /// 向上 / 向左（首侧进新内容）的接缝公式：`seam = nextBlockTop - deltaTop`
-    ///（块顶到画布顶边的距离），seam 之前的行是新内容。
-    static func seamYLeading(nextBlockStart: Int, deltaTop: Int) -> Int {
-        nextBlockStart - deltaTop
-    }
-
-    /// 候选块几何校验：整块必须完全落在画布候选带内（不越界、不跨底边），且避开固定条带。
+        /// 候选块几何校验：整块必须完全落在画布候选带内（不越界、不跨底边），且避开固定条带。
     static func geometryValid(line: Int, cross: Int, height: Int, width: Int,
                               contentStart: Int, contentEnd: Int, cols: Int) -> Bool {
         guard height > 0, width > 0, cols >= width else { return false }
         guard line >= contentStart, cross >= 0, cross + width <= cols else { return false }
         return line + height <= contentEnd
-    }
-
-    /// 梯度纹理强度：块内相邻像素灰度差绝对值的平均（0 = 纯色，越大纹理越强）。
-    static func textureScore(field: [Float], rows: Int, cols: Int,
-                             line: Int, cross: Int, height: Int, width: Int) -> Double {
-        guard height >= 2, width >= 2 else { return 0 }
-        var total: Double = 0
-        var count = 0
-        let maxLine = min(line + height, rows)
-        let maxCross = min(cross + width, cols)
-        for y in line..<maxLine {
-            let rowBase = y * cols
-            for x in cross..<maxCross {
-                let v = field[rowBase + x]
-                if x + 1 < maxCross {
-                    total += Double(abs(field[rowBase + x + 1] - v))
-                    count += 1
-                }
-                if y + 1 < maxLine {
-                    total += Double(abs(field[rowBase + cols + x] - v))
-                    count += 1
-                }
-            }
-        }
-        return count == 0 ? 0 : total / Double(count)
-    }
-
-    /// 零均值归一化互相关。返回 nil 表示任一块方差太小（无纹理，不可判）。
-    static func zncc(block: [Float], blockMean: Double, blockVar: Double,
-                     field: [Float], cols: Int,
-                     line: Int, cross: Int, height: Int, width: Int,
-                     windowMean: Double, windowVar: Double) -> Double? {
-        guard blockVar > 1e-6, windowVar > 1e-6 else { return nil }
-        var dot = 0.0
-        var index = 0
-        for y in 0..<height {
-            var fIndex = (line + y) * cols + cross
-            for _ in 0..<width {
-                dot += Double(block[index]) * Double(field[fIndex])
-                index += 1
-                fIndex += 1
-            }
-        }
-        let n = Double(height * width)
-        let numerator = dot - n * blockMean * windowMean
-        let denominator = (blockVar * windowVar).squareRoot()
-        guard denominator > 1e-9 else { return nil }
-        return numerator / denominator
     }
 
     // MARK: - 上下文
@@ -127,9 +73,7 @@ enum BlockRegistration {
     }
 
     struct Context {
-        let direction: ScrollDirection
         let config: StitchConfig
-        let horizontal: Bool
         let frameLines: Int
         let band: Int
         let ds: Int
@@ -146,8 +90,7 @@ enum BlockRegistration {
             let cross: Int       // 横向降采样格坐标
             let height: Int
             let width: Int
-            let deltaBottom: Int // 仅 trailing：块顶到画布底边的距离（原像素）
-            let deltaTop: Int    // 仅 leading：块顶到画布顶边的距离（原像素）
+            let deltaBottom: Int // 块顶到画布底边的距离（原像素）
             let texture: Double
             let values: [Float]
             let mean: Double
@@ -175,24 +118,21 @@ enum BlockRegistration {
         private init?<F: PixelSource, C: PixelSource>(frameSource frame: F, canvasSource canvas: C,
                                                       direction: ScrollDirection, config: StitchConfig,
                                                       scratch: RegistrationScratch? = nil) {
-            let horizontal = direction.isHorizontal
-            let frameLines = horizontal ? frame.pixelWidth : frame.pixelHeight
+            guard direction == .down else { return nil }
+            let frameLines = frame.pixelHeight
             let canvasWidth = canvas.pixelWidth
             let canvasHeight = canvas.pixelHeight
-            let canvasLines = horizontal ? canvasWidth : canvasHeight
-            let frameLineLength = horizontal ? frame.pixelHeight : frame.pixelWidth
-            let canvasLineLength = horizontal ? canvasHeight : canvasWidth
+            let canvasLines = canvasHeight
+            let frameLineLength = frame.pixelWidth
+            let canvasLineLength = canvasWidth
             guard frameLines > 0, canvasLines > 0, frameLineLength > 0,
                   frameLineLength == canvasLineLength, frameLines <= canvasLines else { return nil }
 
-            self.direction = direction
             self.config = config
-            self.horizontal = horizontal
             self.frameLines = frameLines
             self.band = max(0, config.fixedBandLines)
 
-            let trailing = (direction == .down || direction == .right)
-            let baseBandStart = trailing ? canvasLines - frameLines : 0
+            let baseBandStart = canvasLines - frameLines
             // 只沿「横向」降采样（灰度块平均到约 256 列），滚动方向（线）保持 1:1 全分辨率：
             // 细文字行在降采样里一旦跨格就会丢失，而滚动方向的像素级对齐正是最关键的定位依据。
             let ds = max(1, (frameLineLength + 255) / 256)
@@ -235,8 +175,7 @@ enum BlockRegistration {
                         Self.fillDownsampleGray(into: &scratch.baseField, width: canvasWidth, pixels: p,
                                                 lineStart: baseBandStart, lines: frameLines,
                                                 lineLength: frameLineLength, ds: ds,
-                                                gridLines: gridLines, gridCols: gridCols,
-                                                horizontal: horizontal)
+                                                gridLines: gridLines, gridCols: gridCols)
                     }
                 }
                 scratch.pendingAppend = -1     // 已消费；本次结果由会话重新通知
@@ -245,8 +184,7 @@ enum BlockRegistration {
                     Self.fillDownsampleGray(into: &scratch.frameField, width: frame.pixelWidth, pixels: p,
                                             lineStart: 0, lines: frameLines,
                                             lineLength: frameLineLength, ds: ds,
-                                            gridLines: gridLines, gridCols: gridCols,
-                                            horizontal: horizontal)
+                                            gridLines: gridLines, gridCols: gridCols)
                 }
                 Self.fillIntegrals(scratch.frameField, rows: gridLines, cols: gridCols,
                                    integral: &scratch.integral, integralSq: &scratch.integralSq)
@@ -259,15 +197,13 @@ enum BlockRegistration {
                     Self.downsampleGray(width: canvasWidth, pixels: p,
                                         lineStart: baseBandStart, lines: frameLines,
                                         lineLength: frameLineLength, ds: ds,
-                                        gridLines: gridLines, gridCols: gridCols,
-                                        horizontal: horizontal)
+                                        gridLines: gridLines, gridCols: gridCols)
                 }
                 frameField = frame.withPixelBase { p in
                     Self.downsampleGray(width: frame.pixelWidth, pixels: p,
                                         lineStart: 0, lines: frameLines,
                                         lineLength: frameLineLength, ds: ds,
-                                        gridLines: gridLines, gridCols: gridCols,
-                                        horizontal: horizontal)
+                                        gridLines: gridLines, gridCols: gridCols)
                 }
                 (integral, integralSq) = Self.makeIntegrals(frameField, rows: gridLines, cols: gridCols)
             }
@@ -277,15 +213,8 @@ enum BlockRegistration {
             self.frameIntegralSq = integralSq
 
             // 内容区（避开固定条带；线方向 1:1 像素）
-            let contentStart: Int
-            let contentEnd: Int
-            if trailing {
-                contentStart = min(gridLines, self.band)
-                contentEnd = gridLines
-            } else {
-                contentStart = 0
-                contentEnd = max(0, gridLines - self.band)
-            }
+            let contentStart = min(gridLines, self.band)
+            let contentEnd = gridLines
             guard contentEnd - contentStart >= 2 else { return nil }
 
             let contentLines = max(1, contentEnd - contentStart)
@@ -381,10 +310,9 @@ enum BlockRegistration {
                 }
                 guard variance / count > 1e-4 else { continue }
                 let baseBlockTopPx = item.line
-                let deltaBottom = trailing ? max(0, frameLines - baseBlockTopPx) : 0
-                let deltaTop = trailing ? 0 : baseBlockTopPx
+                let deltaBottom = max(0, frameLines - baseBlockTopPx)
                 chosen.append(CandidateBlock(line: item.line, cross: item.cross, height: blockHeight, width: blockWidth,
-                                             deltaBottom: deltaBottom, deltaTop: deltaTop,
+                                             deltaBottom: deltaBottom,
                                              texture: item.texture,
                                              values: values, mean: mean, variance: variance))
                 zoneUsed[zone] += 1
@@ -399,14 +327,13 @@ enum BlockRegistration {
         ///   - focusNewLines: 快速位移估计提示（帧间指纹估出来的位移）；只在 `.narrow` 下生效：
         ///     每块只在「它大概会落在的位置 ± focusRadius 行」附近搜（范围小 3~8 倍）；没命中调用方会退回完整窄带/全图搜索
         func search(mode: SearchMode, focusNewLines: Int? = nil, focusRadius: Int = 64) -> SearchResult {
-            let trailing = (direction == .down || direction == .right)
             let blockHeight = blocks.first?.height ?? 0
             let blockWidth = blocks.first?.width ?? 0
             guard blockHeight > 0, blockWidth > 0 else { return .none }
 
             // 下一帧里允许搜索的内容区（避开固定条带）
-            let contentStart = trailing ? min(gridLines, band) : 0
-            let contentEnd = trailing ? gridLines : max(0, gridLines - band)
+            let contentStart = min(gridLines, band)
+            let contentEnd = gridLines
             let contentHeight = contentEnd - contentStart
             guard contentHeight >= blockHeight else { return .none }
 
@@ -415,13 +342,8 @@ enum BlockRegistration {
             switch mode {
             case .narrow:
                 let bandHeight = max(blockHeight, Int(Double(contentHeight) * 0.4))
-                if trailing {
-                    searchStart = contentStart
-                    searchEnd = min(contentEnd - blockHeight, contentStart + bandHeight - blockHeight)
-                } else {
-                    searchStart = max(contentStart, contentEnd - bandHeight)
-                    searchEnd = contentEnd - blockHeight
-                }
+                searchStart = contentStart
+                searchEnd = min(contentEnd - blockHeight, contentStart + bandHeight - blockHeight)
             case .full:
                 searchStart = contentStart
                 searchEnd = contentEnd - blockHeight
@@ -538,17 +460,10 @@ enum BlockRegistration {
                     continue
                 }
 
-                let shiftPx: Int
-                if trailing {
-                    // seamY = nextTop + (frameLines - baseTop) → newLines = frameLines - seamY
-                    let seam = BlockRegistration.seamY(nextBlockStart: bestLine, deltaBottom: block.deltaBottom)
-                    guard seam < frameLines else { continue }
-                    shiftPx = frameLines - seam
-                } else {
-                    // 向上/向左：newLines = nextTop - baseTop
-                    shiftPx = BlockRegistration.seamYLeading(nextBlockStart: bestLine, deltaTop: block.deltaTop)
-                    guard shiftPx > 0, shiftPx < frameLines else { continue }
-                }
+                // seamY = nextTop + (frameLines - baseTop) → newLines = frameLines - seamY
+                let seam = BlockRegistration.seamY(nextBlockStart: bestLine, deltaBottom: block.deltaBottom)
+                guard seam < frameLines else { continue }
+                let shiftPx = frameLines - seam
                 guard shiftPx > 0 else { continue }
                 let crossCells = bestCross - block.cross
                 votes.append(Vote(shiftPx: shiftPx, crossCells: crossCells, score: bestScore))
@@ -609,22 +524,6 @@ enum BlockRegistration {
         }
 
         // MARK: 灰度降采样 / 积分图
-
-        private func windowStats(line: Int, cross: Int, height: Int, width: Int) -> (mean: Double, variance: Double)? {
-            guard line >= 0, cross >= 0, line + height <= gridLines, cross + width <= gridCols else { return nil }
-            let stride = gridCols + 1
-            let a = line * stride + cross
-            let b = line * stride + cross + width
-            let c = (line + height) * stride + cross
-            let d = (line + height) * stride + cross + width
-            let count = Double(height * width)
-            let sum = frameIntegral[d] - frameIntegral[b] - frameIntegral[c] + frameIntegral[a]
-            let sumSq = frameIntegralSq[d] - frameIntegralSq[b] - frameIntegralSq[c] + frameIntegralSq[a]
-            let mean = sum / count
-            let variance = max(0, sumSq / count - mean * mean)
-            guard variance > 1e-4 else { return nil }
-            return (mean, variance * count)
-        }
 
         private static func makeIntegrals(_ field: [Float], rows: Int, cols: Int) -> ([Double], [Double]) {
             var integral: [Double] = []
@@ -731,12 +630,10 @@ enum BlockRegistration {
         private static func downsampleGray(width: Int, pixels p: UnsafePointer<UInt8>,
                                           lineStart: Int, lines: Int,
                                           lineLength: Int, ds: Int,
-                                          gridLines: Int, gridCols: Int,
-                                          horizontal: Bool) -> [Float] {
+                                          gridLines: Int, gridCols: Int) -> [Float] {
             var out: [Float] = []
             fillDownsampleGray(into: &out, width: width, pixels: p, lineStart: lineStart, lines: lines,
-                               lineLength: lineLength, ds: ds, gridLines: gridLines, gridCols: gridCols,
-                               horizontal: horizontal)
+                               lineLength: lineLength, ds: ds, gridLines: gridLines, gridCols: gridCols)
             return out
         }
 
@@ -744,51 +641,29 @@ enum BlockRegistration {
         private static func fillDownsampleGray(into out: inout [Float], width: Int, pixels p: UnsafePointer<UInt8>,
                                               lineStart: Int, lines: Int,
                                               lineLength: Int, ds: Int,
-                                              gridLines: Int, gridCols: Int,
-                                              horizontal: Bool) {
+                                              gridLines: Int, gridCols: Int) {
             let count = gridLines * gridCols
             if out.count != count { out = [Float](repeating: 0, count: count) }
             out.withUnsafeMutableBufferPointer { dst in
                 let outBase = dst.baseAddress!
                 let rowBytes = width * 4
-                if !horizontal {
-                    // 垂直滚动（唯一常用方向）：一行行顺序读像素（地址只加 4），比原逐格算 (y*width+x)*4 快
-                    for gy in 0..<min(gridLines, lines) {
-                        let row = p + (lineStart + gy) * rowBytes
-                        let dstRow = outBase + gy * gridCols
-                        for gx in 0..<gridCols {
-                            let col0 = gx * ds
-                            let col1 = min(lineLength, col0 + ds)
-                            guard col1 > col0 else { continue }
-                            var sum = 0
-                            var idx = col0 * 4
-                            let end = col1 * 4
-                            while idx < end {
-                                sum += Int(row[idx]) * 299 + Int(row[idx + 1]) * 587
-                                    + Int(row[idx + 2]) * 114
-                                idx += 4
-                            }
-                            dstRow[gx] = Float(sum) / Float((col1 - col0) * 1000)
+                // 垂直滚动（唯一常用方向）：一行行顺序读像素（地址只加 4），比原逐格算 (y*width+x)*4 快
+                for gy in 0..<min(gridLines, lines) {
+                    let row = p + (lineStart + gy) * rowBytes
+                    let dstRow = outBase + gy * gridCols
+                    for gx in 0..<gridCols {
+                        let col0 = gx * ds
+                        let col1 = min(lineLength, col0 + ds)
+                        guard col1 > col0 else { continue }
+                        var sum = 0
+                        var idx = col0 * 4
+                        let end = col1 * 4
+                        while idx < end {
+                            sum += Int(row[idx]) * 299 + Int(row[idx + 1]) * 587
+                                + Int(row[idx + 2]) * 114
+                            idx += 4
                         }
-                    }
-                } else {
-                    for gy in 0..<gridLines {
-                        guard gy < lines else { break }
-                        let x = lineStart + gy
-                        for gx in 0..<gridCols {
-                            let col0 = gx * ds
-                            let col1 = min(lineLength, col0 + ds)
-                            guard col1 > col0 else { continue }
-                            var sum = 0
-                            var col = col0
-                            while col < col1 {
-                                let index = (col * width + x) * 4
-                                sum += Int(p[index]) * 299 + Int(p[index + 1]) * 587
-                                    + Int(p[index + 2]) * 114
-                                col += 1
-                            }
-                            outBase[gy * gridCols + gx] = Float(sum) / Float((col1 - col0) * 1000)
-                        }
+                        dstRow[gx] = Float(sum) / Float((col1 - col0) * 1000)
                     }
                 }
             }

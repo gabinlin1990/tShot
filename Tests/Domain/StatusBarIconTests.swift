@@ -1,31 +1,23 @@
 import Cocoa
 
-// 状态栏 logo 图标单测：尺寸 18×18、template（自适应灰色版）、实际有绘制内容（小篆「汀」字形）
-private var iconFailures = 0
-private var iconChecks = 0
+private let tb = TestBed("StatusBarIconTests.swift")
 
-private func iExpect(_ condition: Bool, _ message: String, line: Int = #line) {
-    iconChecks += 1
-    if !condition {
-        iconFailures += 1
-        print("  ✗ StatusBarIconTests.swift:\(line)  \(message)")
-    }
-}
+// 状态栏 logo 图标单测：尺寸 18×18、template（自适应灰色版）、实际有绘制内容（小篆「汀」字形）
 
 func runStatusBarIconTests() -> Int {
-    iconFailures = 0
-    iconChecks = 0
+    tb.failures = 0
+    tb.checks = 0
 
     let image = StatusBarIcon.image
-    iExpect(image.size.width == 18 && image.size.height == 18, "状态栏图标尺寸 18×18 pt")
-    iExpect(image.isTemplate, "状态栏图标是 template（单色/灰色版，随菜单栏深浅色着色）")
+    tb.expect(image.size.width == 18 && image.size.height == 18, "状态栏图标尺寸 18×18 pt")
+    tb.expect(image.isTemplate, "状态栏图标是 template（单色/灰色版，随菜单栏深浅色着色）")
 
     // 画到 2x 位图验证实际有内容：中央圆点 + 四角取景角有像素，整体不是糊成一片
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36,
                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
-        iExpect(false, "创建测试位图失败")
-        return iconFailures
+        tb.expect(false, "创建测试位图失败")
+        return tb.failures
     }
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
@@ -38,27 +30,27 @@ func runStatusBarIconTests() -> Int {
             opaqueCount += 1
         }
     }
-    iExpect(opaqueCount > 40, "图标有绘制内容（不透明像素 \(opaqueCount) 个）")
-    iExpect(opaqueCount < 36 * 36 / 2, "图标镂空为主、不是一整块（不透明像素 \(opaqueCount) 个）")
+    tb.expect(opaqueCount > 40, "图标有绘制内容（不透明像素 \(opaqueCount) 个）")
+    tb.expect(opaqueCount < 36 * 36 / 2, "图标镂空为主、不是一整块（不透明像素 \(opaqueCount) 个）")
 
     // 字形有墨：左边「水」与右边「丁」的竖笔各取一处不透明像素
     let waterAlpha = rep.colorAt(x: 11, y: 25)?.alphaComponent ?? 0
-    iExpect(waterAlpha > 0.2, "左侧「水」有墨（alpha \(waterAlpha)）")
+    tb.expect(waterAlpha > 0.2, "左侧「水」有墨（alpha \(waterAlpha)）")
     let dingAlpha = rep.colorAt(x: 23, y: 20)?.alphaComponent ?? 0
-    iExpect(dingAlpha > 0.2, "右侧「丁」竖笔有墨（alpha \(dingAlpha)）")
+    tb.expect(dingAlpha > 0.2, "右侧「丁」竖笔有墨（alpha \(dingAlpha)）")
     // 水与丁之间的空隙是留白（留白让图标不糊）
     let gapAlpha = rep.colorAt(x: 18, y: 18)?.alphaComponent ?? 0
-    iExpect(gapAlpha < 0.2, "水与丁之间是留白（alpha \(gapAlpha)）")
+    tb.expect(gapAlpha < 0.2, "水与丁之间是留白（alpha \(gapAlpha)）")
 
     // 尺寸可变：按 22pt 生成也应是 22×22 且仍为 template
     let large = StatusBarIcon.makeImage(size: NSSize(width: 22, height: 22))
-    iExpect(large.size.width == 22 && large.size.height == 22, "makeImage(size:) 遵循传入尺寸")
-    iExpect(large.isTemplate, "makeImage(size:) 仍为 template")
+    tb.expect(large.size.width == 22 && large.size.height == 22, "makeImage(size:) 遵循传入尺寸")
+    tb.expect(large.isTemplate, "makeImage(size:) 仍为 template")
 
-    if iconFailures == 0 {
-        print("✅ StatusBarIcon \(iconChecks) 项断言全部通过")
+    if tb.failures == 0 {
+        print("✅ StatusBarIcon \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ StatusBarIcon \(iconFailures)/\(iconChecks) 项断言失败")
+        print("❌ StatusBarIcon \(tb.failures)/\(tb.checks) 项断言失败")
     }
-    return iconFailures
+    return tb.failures
 }

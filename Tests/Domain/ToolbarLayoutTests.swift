@@ -1,37 +1,21 @@
 import CoreGraphics
 
+private let tb = TestBed("ToolbarLayoutTests.swift")
+
 // 三期：工具栏布局（ SelectionToolbarLayout / SelectionPickerLayout ）纯几何单测
-private var layoutFailures = 0
-private var layoutChecks = 0
-
-private func lExpect(_ condition: Bool, _ message: String, line: Int = #line) {
-    layoutChecks += 1
-    if !condition {
-        layoutFailures += 1
-        print("  ✗ ToolbarLayoutTests.swift:\(line)  \(message)")
-    }
-}
-
-private func lExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
-    lExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
-}
-
-private func lExpectClose(_ actual: CGFloat, _ expected: CGFloat, _ message: String, line: Int = #line) {
-    lExpect(abs(actual - expected) < 0.001, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
-}
 
 func runToolbarLayoutTests() -> Int {
-    layoutFailures = 0
-    layoutChecks = 0
+    tb.failures = 0
+    tb.checks = 0
 
     let tools: [AnnotationTool] = [.rectangle, .arrow, .brush, .text, .mosaic]
     let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
     let selection = CGRect(x: 300, y: 300, width: 200, height: 150)
 
     // MARK: 1) 选区无效 → nil
-    lExpect(SelectionToolbarLayout.make(selection: .null, bounds: bounds, showsAttributes: false,
+    tb.expect(SelectionToolbarLayout.make(selection: .null, bounds: bounds, showsAttributes: false,
                                         styleKind: .rectangle, toolCount: 5, colorCount: 5) == nil, "空选区 → nil")
-    lExpect(SelectionToolbarLayout.make(selection: CGRect(x: 0, y: 0, width: 1, height: 1), bounds: bounds,
+    tb.expect(SelectionToolbarLayout.make(selection: CGRect(x: 0, y: 0, width: 1, height: 1), bounds: bounds,
                                         showsAttributes: false, styleKind: .rectangle, toolCount: 5, colorCount: 5) == nil,
             "太小的选区 → nil")
 
@@ -40,30 +24,30 @@ func runToolbarLayoutTests() -> Int {
     let base = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: false,
                                            styleKind: .rectangle, toolCount: 5, colorCount: 5)
     guard let layout = base else {
-        lExpect(false, "有效选区应能算出布局")
-        return layoutFailures
+        tb.expect(false, "有效选区应能算出布局")
+        return tb.failures
     }
-    lExpectEqual(layout.toolRects.count, 5, "5 个工具按钮")
-    lExpectClose(layout.frame.maxY, selection.minY - 8, "默认贴在选区下方 8 点")
-    lExpectClose(layout.frame.minX, selection.minX, "默认左对齐选区")
+    tb.expectEqual(layout.toolRects.count, 5, "5 个工具按钮")
+    tb.expectClose(layout.frame.maxY, selection.minY - 8, "默认贴在选区下方 8 点")
+    tb.expectClose(layout.frame.minX, selection.minX, "默认左对齐选区")
     // toolsWidth=5*44+4*4=236; rightWidth=30*7+4*6=234（贴图+OCR+长截图+撤销+重做+保存+确认）; content=236+16+234=486; +padding*2=502
-    lExpectClose(layout.frame.width, 502, "属性区收起时宽 502")
-    lExpectClose(layout.frame.height, 36, "单行高 6+24+6=36")
-    lExpect(layout.colorRects.isEmpty && layout.customColorRect == nil, "属性区收起 → 没有颜色区")
-    lExpect(layout.fontButtonRect == nil && layout.typeButtonRect == nil, "属性区收起 → 没有字体/类型按钮")
-    lExpect(layout.sliderTrackRect == nil && layout.sliderValueRect == nil, "属性区收起 → 没有滑块")
+    tb.expectClose(layout.frame.width, 502, "属性区收起时宽 502")
+    tb.expectClose(layout.frame.height, 36, "单行高 6+24+6=36")
+    tb.expect(layout.colorRects.isEmpty && layout.customColorRect == nil, "属性区收起 → 没有颜色区")
+    tb.expect(layout.fontButtonRect == nil && layout.typeButtonRect == nil, "属性区收起 → 没有字体/类型按钮")
+    tb.expect(layout.sliderTrackRect == nil && layout.sliderValueRect == nil, "属性区收起 → 没有滑块")
     // 工具按钮同一行、等距
-    lExpectEqual(layout.toolRects[0].midY, layout.toolRects[4].midY, "工具按钮同一行")
-    lExpectClose(layout.toolRects[1].minX - layout.toolRects[0].maxX, 4, "工具按钮间距 4")
+    tb.expectEqual(layout.toolRects[0].midY, layout.toolRects[4].midY, "工具按钮同一行")
+    tb.expectClose(layout.toolRects[1].minX - layout.toolRects[0].maxX, 4, "工具按钮间距 4")
     // 右侧按钮次序：… [longCapture][undo][redo] … [save][confirm]
-    lExpectClose(layout.confirmRect.maxX, layout.frame.maxX - 8, "✓ 贴右内边距")
-    lExpectClose(layout.saveRect.maxX, layout.confirmRect.minX - 4, "保存紧挨 ✓ 左边（间隔 4）")
-    lExpectClose(layout.redoRect.maxX, layout.saveRect.minX - 4, "重做在保存左边")
-    lExpectClose(layout.undoRect.maxX, layout.redoRect.minX - 4, "撤销在重做左边")
-    lExpectClose(layout.longCaptureRect.maxX, layout.undoRect.minX - 4, "长截图按钮在撤销左边（间隔 4）")
-    lExpectClose(layout.ocrRect.maxX, layout.longCaptureRect.minX - 4, "OCR 按钮在长截图左边（间隔 4）")
-    lExpectClose(layout.pinRect.maxX, layout.ocrRect.minX - 4, "贴图按钮在 OCR 左边（间隔 4）")
-    lExpect(layout.undoRect.minX > layout.toolRects[4].maxX, "工具区与右侧按钮不重叠")
+    tb.expectClose(layout.confirmRect.maxX, layout.frame.maxX - 8, "✓ 贴右内边距")
+    tb.expectClose(layout.saveRect.maxX, layout.confirmRect.minX - 4, "保存紧挨 ✓ 左边（间隔 4）")
+    tb.expectClose(layout.redoRect.maxX, layout.saveRect.minX - 4, "重做在保存左边")
+    tb.expectClose(layout.undoRect.maxX, layout.redoRect.minX - 4, "撤销在重做左边")
+    tb.expectClose(layout.longCaptureRect.maxX, layout.undoRect.minX - 4, "长截图按钮在撤销左边（间隔 4）")
+    tb.expectClose(layout.ocrRect.maxX, layout.longCaptureRect.minX - 4, "OCR 按钮在长截图左边（间隔 4）")
+    tb.expectClose(layout.pinRect.maxX, layout.ocrRect.minX - 4, "贴图按钮在 OCR 左边（间隔 4）")
+    tb.expect(layout.undoRect.minX > layout.toolRects[4].maxX, "工具区与右侧按钮不重叠")
 
     // MARK: 3) 贴边：下方放不下 → 翻到选区上方；右侧放不下 → 夹回视图内
 
@@ -71,107 +55,107 @@ func runToolbarLayoutTests() -> Int {
         selection: CGRect(x: 300, y: 20, width: 200, height: 100), bounds: bounds,
         showsAttributes: false, styleKind: .rectangle, toolCount: 5, colorCount: 5
     )
-    lExpect(nearBottom != nil, "底部选区也能布局")
-    lExpectClose(nearBottom!.frame.minY, 128, "下方放不下 → 翻到选区上方 8 点（120+8）")
+    tb.expect(nearBottom != nil, "底部选区也能布局")
+    tb.expectClose(nearBottom!.frame.minY, 128, "下方放不下 → 翻到选区上方 8 点（120+8）")
 
     let nearRight = SelectionToolbarLayout.make(
         selection: CGRect(x: 950, y: 300, width: 40, height: 100), bounds: bounds,
         showsAttributes: false, styleKind: .rectangle, toolCount: 5, colorCount: 5
     )
-    lExpect(nearRight != nil, "贴右选区也能布局")
-    lExpectClose(nearRight!.frame.maxX, bounds.width - 8, "右侧放不下 → 夹到视图内（右边距 8）")
-    lExpect(nearRight!.frame.minX >= 8, "左边距不小于 8")
+    tb.expect(nearRight != nil, "贴右选区也能布局")
+    tb.expectClose(nearRight!.frame.maxX, bounds.width - 8, "右侧放不下 → 夹到视图内（右边距 8）")
+    tb.expect(nearRight!.frame.minX >= 8, "左边距不小于 8")
 
     // MARK: 4) 属性区展开：双行、高度、各工具专属按钮
 
     let textLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                  styleKind: .text, toolCount: 5, colorCount: 5)
-    guard let t = textLayout else { lExpect(false, "文本工具应能布局"); return layoutFailures }
-    lExpectClose(t.frame.height, 64, "属性区展开 → 高 6+24+4+24+6=64")
-    lExpectEqual(t.colorRects.count, 5, "5 个预设色点")
-    lExpect(t.customColorRect != nil, "有「＋」色盘按钮")
-    lExpect(t.fontButtonRect != nil, "文本工具显示字体按钮")
-    lExpect(t.typeButtonRect == nil, "文本工具不显示马赛克类型按钮")
-    lExpect(t.sliderTrackRect != nil && t.sliderValueRect != nil, "有大小滑块与数值")
-    lExpect(t.toolRects[0].midY > t.colorRects[0].midY, "工具行在上、属性行在下")
-    lExpect(t.fontButtonRect!.midX > t.customColorRect!.midX, "字体按钮在色盘按钮右边")
-    lExpect(t.sliderTrackRect!.midX > t.fontButtonRect!.midX, "滑块在字体按钮右边")
+    guard let t = textLayout else { tb.expect(false, "文本工具应能布局"); return tb.failures }
+    tb.expectClose(t.frame.height, 64, "属性区展开 → 高 6+24+4+24+6=64")
+    tb.expectEqual(t.colorRects.count, 5, "5 个预设色点")
+    tb.expect(t.customColorRect != nil, "有「＋」色盘按钮")
+    tb.expect(t.fontButtonRect != nil, "文本工具显示字体按钮")
+    tb.expect(t.typeButtonRect == nil, "文本工具不显示马赛克类型按钮")
+    tb.expect(t.sliderTrackRect != nil && t.sliderValueRect != nil, "有大小滑块与数值")
+    tb.expect(t.toolRects[0].midY > t.colorRects[0].midY, "工具行在上、属性行在下")
+    tb.expect(t.fontButtonRect!.midX > t.customColorRect!.midX, "字体按钮在色盘按钮右边")
+    tb.expect(t.sliderTrackRect!.midX > t.fontButtonRect!.midX, "滑块在字体按钮右边")
     // attrsWidth=146+94+10+110+6+34=400 < toolsRowWidth=486 → width=8+486+8=502
-    lExpectClose(t.frame.width, 502, "文本属性区宽 502（toolsRowWidth 更大）")
+    tb.expectClose(t.frame.width, 502, "文本属性区宽 502（toolsRowWidth 更大）")
 
     let mosaicLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                    styleKind: .mosaic, toolCount: 5, colorCount: 5)
-    guard let m = mosaicLayout else { lExpect(false, "马赛克工具应能布局"); return layoutFailures }
-    lExpect(m.colorRects.isEmpty && m.customColorRect == nil, "马赛克不显示颜色区（颜色对它无意义）")
-    lExpect(m.fontButtonRect == nil, "马赛克不显示字体按钮")
-    lExpect(m.typeButtonRect != nil, "马赛克显示类型按钮")
-    lExpect(m.sliderTrackRect != nil, "马赛克有格子大小滑块")
-    lExpectClose(m.frame.width, 502, "马赛克属性区宽 502（toolsRowWidth 更大）")
+    guard let m = mosaicLayout else { tb.expect(false, "马赛克工具应能布局"); return tb.failures }
+    tb.expect(m.colorRects.isEmpty && m.customColorRect == nil, "马赛克不显示颜色区（颜色对它无意义）")
+    tb.expect(m.fontButtonRect == nil, "马赛克不显示字体按钮")
+    tb.expect(m.typeButtonRect != nil, "马赛克显示类型按钮")
+    tb.expect(m.sliderTrackRect != nil, "马赛克有格子大小滑块")
+    tb.expectClose(m.frame.width, 502, "马赛克属性区宽 502（toolsRowWidth 更大）")
 
     let rectLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                   styleKind: .rectangle, toolCount: 5, colorCount: 5)
-    guard let r = rectLayout else { lExpect(false, "方框工具应能布局"); return layoutFailures }
-    lExpectEqual(r.colorRects.count, 5, "方框显示 5 个色点")
-    lExpect(r.fontButtonRect == nil && r.typeButtonRect == nil, "方框不显示字体/类型按钮")
-    lExpect(r.sliderTrackRect != nil, "方框有线宽滑块")
+    guard let r = rectLayout else { tb.expect(false, "方框工具应能布局"); return tb.failures }
+    tb.expectEqual(r.colorRects.count, 5, "方框显示 5 个色点")
+    tb.expect(r.fontButtonRect == nil && r.typeButtonRect == nil, "方框不显示字体/类型按钮")
+    tb.expect(r.sliderTrackRect != nil, "方框有线宽滑块")
 
     // MARK: 5) 命中：各按钮 / 色点 / 滑块加宽区
 
-    lExpectEqual(layout.item(at: CGPoint(x: layout.confirmRect.midX, y: layout.confirmRect.midY), tools: tools), .confirm, "点 ✓ → confirm")
-    lExpectEqual(layout.item(at: CGPoint(x: layout.saveRect.midX, y: layout.saveRect.midY), tools: tools), .save, "点保存 → save")
-    lExpectEqual(layout.item(at: CGPoint(x: layout.undoRect.midX, y: layout.undoRect.midY), tools: tools), .undo, "点撤销 → undo")
-    lExpectEqual(layout.item(at: CGPoint(x: layout.longCaptureRect.midX, y: layout.longCaptureRect.midY), tools: tools), .longCapture, "点长截图 → longCapture")
-    lExpectEqual(layout.item(at: CGPoint(x: layout.pinRect.midX, y: layout.pinRect.midY), tools: tools), .pin, "点贴图 → pin")
-    lExpectEqual(layout.item(at: CGPoint(x: layout.ocrRect.midX, y: layout.ocrRect.midY), tools: tools), .ocr, "点 OCR → ocr")
-    lExpectEqual(layout.item(at: CGPoint(x: layout.redoRect.midX, y: layout.redoRect.midY), tools: tools), .redo, "点重做 → redo")
-    lExpectEqual(layout.item(at: CGPoint(x: layout.toolRects[2].midX, y: layout.toolRects[2].midY), tools: tools), .tool(.brush),
+    tb.expectEqual(layout.item(at: CGPoint(x: layout.confirmRect.midX, y: layout.confirmRect.midY), tools: tools), .confirm, "点 ✓ → confirm")
+    tb.expectEqual(layout.item(at: CGPoint(x: layout.saveRect.midX, y: layout.saveRect.midY), tools: tools), .save, "点保存 → save")
+    tb.expectEqual(layout.item(at: CGPoint(x: layout.undoRect.midX, y: layout.undoRect.midY), tools: tools), .undo, "点撤销 → undo")
+    tb.expectEqual(layout.item(at: CGPoint(x: layout.longCaptureRect.midX, y: layout.longCaptureRect.midY), tools: tools), .longCapture, "点长截图 → longCapture")
+    tb.expectEqual(layout.item(at: CGPoint(x: layout.pinRect.midX, y: layout.pinRect.midY), tools: tools), .pin, "点贴图 → pin")
+    tb.expectEqual(layout.item(at: CGPoint(x: layout.ocrRect.midX, y: layout.ocrRect.midY), tools: tools), .ocr, "点 OCR → ocr")
+    tb.expectEqual(layout.item(at: CGPoint(x: layout.redoRect.midX, y: layout.redoRect.midY), tools: tools), .redo, "点重做 → redo")
+    tb.expectEqual(layout.item(at: CGPoint(x: layout.toolRects[2].midX, y: layout.toolRects[2].midY), tools: tools), .tool(.brush),
                  "点第 3 个工具 → brush")
     let gapPoint = CGPoint(x: layout.toolRects[4].maxX + 8, y: layout.toolRects[0].midY)
-    lExpect(layout.item(at: gapPoint, tools: tools) == nil, "点在工具区与右侧按钮之间的空白 → nil")
-    lExpect(layout.item(at: CGPoint(x: 5, y: 5), tools: tools) == nil, "点在外面 → nil")
+    tb.expect(layout.item(at: gapPoint, tools: tools) == nil, "点在工具区与右侧按钮之间的空白 → nil")
+    tb.expect(layout.item(at: CGPoint(x: 5, y: 5), tools: tools) == nil, "点在外面 → nil")
 
-    lExpectEqual(t.item(at: CGPoint(x: t.colorRects[1].midX, y: t.colorRects[1].midY), tools: tools), .color(1), "点第 2 个色点 → color(1)")
-    lExpectEqual(t.item(at: CGPoint(x: t.customColorRect!.midX, y: t.customColorRect!.midY), tools: tools), .customColor, "点＋ → customColor")
-    lExpectEqual(t.item(at: CGPoint(x: t.fontButtonRect!.midX, y: t.fontButtonRect!.midY), tools: tools), .font, "点字体按钮 → font")
-    lExpectEqual(m.item(at: CGPoint(x: m.typeButtonRect!.midX, y: m.typeButtonRect!.midY), tools: tools), .mosaicType, "点类型按钮 → mosaicType")
+    tb.expectEqual(t.item(at: CGPoint(x: t.colorRects[1].midX, y: t.colorRects[1].midY), tools: tools), .color(1), "点第 2 个色点 → color(1)")
+    tb.expectEqual(t.item(at: CGPoint(x: t.customColorRect!.midX, y: t.customColorRect!.midY), tools: tools), .customColor, "点＋ → customColor")
+    tb.expectEqual(t.item(at: CGPoint(x: t.fontButtonRect!.midX, y: t.fontButtonRect!.midY), tools: tools), .font, "点字体按钮 → font")
+    tb.expectEqual(m.item(at: CGPoint(x: m.typeButtonRect!.midX, y: m.typeButtonRect!.midY), tools: tools), .mosaicType, "点类型按钮 → mosaicType")
 
-    lExpect(t.sliderHitRect() != nil, "有滑块 → 有加宽命中区")
+    tb.expect(t.sliderHitRect() != nil, "有滑块 → 有加宽命中区")
     let track = t.sliderTrackRect!
-    lExpect(t.sliderHitRect()!.contains(CGPoint(x: track.midX, y: track.midY + 10)), "滑块轨道上方 10 点仍可点中（加宽容差）")
-    lExpect(!t.sliderHitRect()!.contains(CGPoint(x: track.midX, y: track.midY + 20)), "离轨道太远（20 点）不算命中")
-    lExpect(layout.sliderHitRect() == nil, "没有滑块 → 没有命中区")
+    tb.expect(t.sliderHitRect()!.contains(CGPoint(x: track.midX, y: track.midY + 10)), "滑块轨道上方 10 点仍可点中（加宽容差）")
+    tb.expect(!t.sliderHitRect()!.contains(CGPoint(x: track.midX, y: track.midY + 20)), "离轨道太远（20 点）不算命中")
+    tb.expect(layout.sliderHitRect() == nil, "没有滑块 → 没有命中区")
 
     // MARK: 5.5) 交互项 → 命中矩形（悬停说明气泡定位用）
 
-    lExpectEqual(layout.rect(for: .tool(.brush), tools: tools), layout.toolRects[2],
+    tb.expectEqual(layout.rect(for: .tool(.brush), tools: tools), layout.toolRects[2],
                  "第 3 个工具命中矩形 = toolRects[2]")
-    lExpectEqual(layout.rect(for: .confirm, tools: tools), layout.confirmRect, "确认按钮命中矩形")
-    lExpect(layout.rect(for: .font, tools: tools) == nil, "属性区收起时字体按钮没有矩形")
-    lExpectEqual(t.rect(for: .font, tools: tools), t.fontButtonRect, "文本工具：字体按钮矩形")
-    lExpectEqual(t.rect(for: .color(1), tools: tools), t.colorRects[1], "预设色点命中矩形")
-    lExpect(t.rect(for: .color(99), tools: tools) == nil, "越界色点 → nil")
-    lExpectEqual(m.rect(for: .mosaicType, tools: tools), m.typeButtonRect, "马赛克工具：类型按钮矩形")
+    tb.expectEqual(layout.rect(for: .confirm, tools: tools), layout.confirmRect, "确认按钮命中矩形")
+    tb.expect(layout.rect(for: .font, tools: tools) == nil, "属性区收起时字体按钮没有矩形")
+    tb.expectEqual(t.rect(for: .font, tools: tools), t.fontButtonRect, "文本工具：字体按钮矩形")
+    tb.expectEqual(t.rect(for: .color(1), tools: tools), t.colorRects[1], "预设色点命中矩形")
+    tb.expect(t.rect(for: .color(99), tools: tools) == nil, "越界色点 → nil")
+    tb.expectEqual(m.rect(for: .mosaicType, tools: tools), m.typeButtonRect, "马赛克工具：类型按钮矩形")
 
     // MARK: 6) 色盘布局：贴在工具栏下方；放不下翻到上方
 
     let picker = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40), bounds: bounds)
-    lExpectEqual(picker.frame.size, CGSize(width: 144, height: 120), "色盘面板 144×120")
-    lExpectClose(picker.frame.minX, 100, "色盘左对齐工具栏")
-    lExpectClose(picker.frame.minY, 146, "色盘贴在工具栏上方 6 点（100+40+6）")
-    lExpectClose(picker.wheelRadius, 50, "色轮半径 50")
-    lExpectClose(picker.wheelCenter.x, picker.frame.minX + 60, "色轮中心 x")
-    lExpect(picker.valueRect.minX > picker.wheelRect.maxX, "明度条在色轮右边")
+    tb.expectEqual(picker.frame.size, CGSize(width: 144, height: 120), "色盘面板 144×120")
+    tb.expectClose(picker.frame.minX, 100, "色盘左对齐工具栏")
+    tb.expectClose(picker.frame.minY, 146, "色盘贴在工具栏上方 6 点（100+40+6）")
+    tb.expectClose(picker.wheelRadius, 50, "色轮半径 50")
+    tb.expectClose(picker.wheelCenter.x, picker.frame.minX + 60, "色轮中心 x")
+    tb.expect(picker.valueRect.minX > picker.wheelRect.maxX, "明度条在色轮右边")
 
     let pickerNearBottom = SelectionPickerLayout.make(
         toolbarFrame: CGRect(x: 900, y: 760, width: 190, height: 30), bounds: bounds
     )
-    lExpectClose(pickerNearBottom.frame.maxX, bounds.width - 8, "色盘贴右被夹回视图内")
-    lExpect(pickerNearBottom.frame.maxY <= 760 - 6, "下方放不下 → 色盘翻到工具栏上方")
+    tb.expectClose(pickerNearBottom.frame.maxX, bounds.width - 8, "色盘贴右被夹回视图内")
+    tb.expect(pickerNearBottom.frame.maxY <= 760 - 6, "下方放不下 → 色盘翻到工具栏上方")
 
-    if layoutFailures == 0 {
-        print("✅ ToolbarLayout \(layoutChecks) 项断言全部通过")
+    if tb.failures == 0 {
+        print("✅ ToolbarLayout \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ ToolbarLayout \(layoutFailures)/\(layoutChecks) 项断言失败")
+        print("❌ ToolbarLayout \(tb.failures)/\(tb.checks) 项断言失败")
     }
-    return layoutFailures
+    return tb.failures
 }

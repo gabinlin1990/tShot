@@ -1,24 +1,12 @@
 import CoreGraphics
 
+private let tb = TestBed("SelectionOverlayLayoutTests.swift")
+
 // 尺寸角标布局单测：默认贴选区下方居中、边缘翻转、避开工具栏、绝不越界
-private var badgeFailures = 0
-private var badgeChecks = 0
-
-private func bExpect(_ condition: Bool, _ message: String, line: Int = #line) {
-    badgeChecks += 1
-    if !condition {
-        badgeFailures += 1
-        print("  ✗ SelectionOverlayLayoutTests.swift:\(line)  \(message)")
-    }
-}
-
-private func bExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
-    bExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
-}
 
 func runSelectionOverlayLayoutTests() -> Int {
-    badgeFailures = 0
-    badgeChecks = 0
+    tb.failures = 0
+    tb.checks = 0
 
     let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
     let selection = CGRect(x: 300, y: 400, width: 400, height: 200)     // 300..700, 400..600
@@ -27,114 +15,114 @@ func runSelectionOverlayLayoutTests() -> Int {
     // MARK: 1) 默认：选区下方居中
 
     let below = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: selection, bounds: bounds)
-    bExpectEqual(below.width, 80 + SelectionOverlayLayout.badgePaddingH * 2, "宽度 = 文字宽 + 左右内边距")
-    bExpectEqual(below.height, SelectionOverlayLayout.badgeHeight, "高度固定")
-    bExpectEqual(below.midX, selection.midX, "水平居中于选区")
-    bExpect(below.maxY <= selection.minY, "贴在选区下方，不压住选区")
+    tb.expectEqual(below.width, 80 + SelectionOverlayLayout.badgePaddingH * 2, "宽度 = 文字宽 + 左右内边距")
+    tb.expectEqual(below.height, SelectionOverlayLayout.badgeHeight, "高度固定")
+    tb.expectEqual(below.midX, selection.midX, "水平居中于选区")
+    tb.expect(below.maxY <= selection.minY, "贴在选区下方，不压住选区")
 
     // MARK: 2) 贴近屏幕下边 → 翻到选区上方
 
     let lowSelection = CGRect(x: 300, y: 4, width: 400, height: 200)
     let flipped = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: lowSelection, bounds: bounds)
-    bExpectEqual(flipped.minY, lowSelection.maxY + SelectionOverlayLayout.badgeGap, "下方放不下 → 放到选区上方")
-    bExpect(flipped.minY >= bounds.minY, "翻转后不越出下边界")
+    tb.expectEqual(flipped.minY, lowSelection.maxY + SelectionOverlayLayout.badgeGap, "下方放不下 → 放到选区上方")
+    tb.expect(flipped.minY >= bounds.minY, "翻转后不越出下边界")
 
     // MARK: 3) 避开工具栏
 
     let toolbar = CGRect(x: 300, y: 300, width: 400, height: 90)        // 正好占住选区下方的位置
     let avoided = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: selection,
                                                        bounds: bounds, avoiding: toolbar)
-    bExpect(!avoided.intersects(toolbar), "会盖住工具栏 → 换到不打架的另一侧")
-    bExpectEqual(avoided.minX, below.minX, "只是上下换位，水平位置不变")
+    tb.expect(!avoided.intersects(toolbar), "会盖住工具栏 → 换到不打架的另一侧")
+    tb.expectEqual(avoided.minX, below.minX, "只是上下换位，水平位置不变")
 
     // MARK: 4) 贴边夹取
 
     let leftEdge = CGRect(x: 2, y: 400, width: 30, height: 100)
     let clampedLeft = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: leftEdge, bounds: bounds)
-    bExpect(clampedLeft.minX >= bounds.minX + SelectionOverlayLayout.badgeEdge, "选区贴左边 → 角标夹回屏幕内")
+    tb.expect(clampedLeft.minX >= bounds.minX + SelectionOverlayLayout.badgeEdge, "选区贴左边 → 角标夹回屏幕内")
     let rightEdge = CGRect(x: 1430, y: 400, width: 8, height: 100)
     let clampedRight = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: rightEdge, bounds: bounds)
-    bExpect(clampedRight.maxX <= bounds.maxX - SelectionOverlayLayout.badgeEdge + 0.001, "选区贴右边 → 角标夹回屏幕内")
+    tb.expect(clampedRight.maxX <= bounds.maxX - SelectionOverlayLayout.badgeEdge + 0.001, "选区贴右边 → 角标夹回屏幕内")
     let topEdge = CGRect(x: 300, y: 890, width: 400, height: 10)
     let clampedTop = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: topEdge, bounds: bounds)
-    bExpect(clampedTop.maxY <= bounds.maxY, "选区贴顶边 → 角标不越出上边界")
+    tb.expect(clampedTop.maxY <= bounds.maxY, "选区贴顶边 → 角标不越出上边界")
 
     // MARK: 5) 不可用轻提示 toast：顶部居中、宽度随文字、不越界
 
     let toast = SelectionOverlayLayout.toastFrame(textSize: CGSize(width: 160, height: 14), bounds: bounds)
-    bExpectEqual(toast.width, 160 + SelectionOverlayLayout.toastPaddingH * 2, "toast 宽度 = 文字宽 + 左右内边距")
-    bExpectEqual(toast.height, SelectionOverlayLayout.toastHeight, "toast 高度固定")
-    bExpectEqual(toast.midX, bounds.midX, "toast 水平居中")
-    bExpect(toast.maxY <= bounds.maxY - SelectionOverlayLayout.toastTopGap + 0.001, "toast 距顶部留出间距")
+    tb.expectEqual(toast.width, 160 + SelectionOverlayLayout.toastPaddingH * 2, "toast 宽度 = 文字宽 + 左右内边距")
+    tb.expectEqual(toast.height, SelectionOverlayLayout.toastHeight, "toast 高度固定")
+    tb.expectEqual(toast.midX, bounds.midX, "toast 水平居中")
+    tb.expect(toast.maxY <= bounds.maxY - SelectionOverlayLayout.toastTopGap + 0.001, "toast 距顶部留出间距")
     let wideToast = SelectionOverlayLayout.toastFrame(textSize: CGSize(width: 2000, height: 14), bounds: bounds)
-    bExpect(wideToast.minX >= bounds.minX && wideToast.maxX <= bounds.maxX, "超宽 toast 夹回屏幕内不越界")
+    tb.expect(wideToast.minX >= bounds.minX && wideToast.maxX <= bounds.maxX, "超宽 toast 夹回屏幕内不越界")
 
     // MARK: 6) 快捷键速查浮层：两列行都在面板内、不重叠、居中
 
     let help = ShortcutHelpLayoutBuilder.layout(in: bounds)
-    bExpectEqual(help.panel.midX, bounds.midX, "速查面板水平居中")
-    bExpectEqual(help.panel.midY, bounds.midY, "速查面板垂直居中")
-    bExpect(help.panel.width <= ShortcutHelpLayoutBuilder.panelWidth, "速查面板不超过最大宽度")
-    bExpectEqual(help.rows.count,
+    tb.expectEqual(help.panel.midX, bounds.midX, "速查面板水平居中")
+    tb.expectEqual(help.panel.midY, bounds.midY, "速查面板垂直居中")
+    tb.expect(help.panel.width <= ShortcutHelpLayoutBuilder.panelWidth, "速查面板不超过最大宽度")
+    tb.expectEqual(help.rows.count,
                  ShortcutHelpLayoutBuilder.leftCommands.count + ShortcutHelpLayoutBuilder.rightCommands.count,
                  "速查行数 = 所有快捷键命令")
-    bExpectEqual(Set(help.rows.map(\.command)).count, help.rows.count, "速查浮层里每个命令只出现一次")
+    tb.expectEqual(Set(help.rows.map(\.command)).count, help.rows.count, "速查浮层里每个命令只出现一次")
     for row in help.rows {
-        bExpect(help.panel.contains(row.titleRect), "速查标题在面板内（\(row.command)）")
-        bExpect(help.panel.contains(row.keyRect), "速查键位列在面板内（\(row.command)）")
-        bExpect(!row.titleRect.intersects(row.keyRect), "速查标题与键位列不重叠（\(row.command)）")
-        bExpect(row.keyRect.maxX <= help.panel.maxX, "速查键位列靠右但不越界")
+        tb.expect(help.panel.contains(row.titleRect), "速查标题在面板内（\(row.command)）")
+        tb.expect(help.panel.contains(row.keyRect), "速查键位列在面板内（\(row.command)）")
+        tb.expect(!row.titleRect.intersects(row.keyRect), "速查标题与键位列不重叠（\(row.command)）")
+        tb.expect(row.keyRect.maxX <= help.panel.maxX, "速查键位列靠右但不越界")
     }
-    bExpect(help.panel.contains(help.titleRect), "速查标题在面板内")
-    bExpect(help.panel.contains(help.footerRect), "速查底部提示在面板内")
+    tb.expect(help.panel.contains(help.titleRect), "速查标题在面板内")
+    tb.expect(help.panel.contains(help.footerRect), "速查底部提示在面板内")
     let compact = ShortcutHelpLayoutBuilder.layout(in: CGRect(x: 0, y: 0, width: 320, height: 260))
-    bExpect(compact.panel.width <= 320 && compact.panel.height <= 260, "小窗口下速查面板不超出屏幕")
-    bExpect(compact.panel.width > 0 && compact.panel.height > 0, "小窗口下速查面板尺寸仍为正")
+    tb.expect(compact.panel.width <= 320 && compact.panel.height <= 260, "小窗口下速查面板不超出屏幕")
+    tb.expect(compact.panel.width > 0 && compact.panel.height > 0, "小窗口下速查面板尺寸仍为正")
 
     // MARK: 7) 工具栏悬停说明气泡：默认贴按钮上方、放不下翻下方、左右 / 上下夹在屏幕内
 
     let anchor = CGRect(x: 400, y: 300, width: 44, height: 24)
     let bubble = SelectionToolbarHoverLayout.bubbleFrame(
         textSize: CGSize(width: 120, height: 30), anchor: anchor, bounds: bounds)
-    bExpectEqual(bubble.width, 120 + SelectionToolbarHoverLayout.paddingH * 2,
+    tb.expectEqual(bubble.width, 120 + SelectionToolbarHoverLayout.paddingH * 2,
                  "气泡宽度 = 文本宽 + 左右内边距")
-    bExpectEqual(bubble.height, 30 + SelectionToolbarHoverLayout.paddingV * 2,
+    tb.expectEqual(bubble.height, 30 + SelectionToolbarHoverLayout.paddingV * 2,
                  "气泡高度 = 文本高 + 上下内边距")
-    bExpect(abs(bubble.midX - anchor.midX) < 0.001, "气泡水平居中于悬停按钮")
-    bExpect(bubble.minY >= anchor.maxY + SelectionToolbarHoverLayout.gap - 0.001,
+    tb.expect(abs(bubble.midX - anchor.midX) < 0.001, "气泡水平居中于悬停按钮")
+    tb.expect(bubble.minY >= anchor.maxY + SelectionToolbarHoverLayout.gap - 0.001,
             "默认贴在按钮上方（留 gap）")
-    bExpect(bubble.minY >= bounds.minY + SelectionToolbarHoverLayout.edge - 0.001
+    tb.expect(bubble.minY >= bounds.minY + SelectionToolbarHoverLayout.edge - 0.001
             && bubble.maxY <= bounds.maxY - SelectionToolbarHoverLayout.edge + 0.001,
             "气泡在屏幕上下边缘内")
 
     let topAnchor = CGRect(x: 400, y: 876, width: 44, height: 24)
     let topBubble = SelectionToolbarHoverLayout.bubbleFrame(
         textSize: CGSize(width: 120, height: 30), anchor: topAnchor, bounds: bounds)
-    bExpect(topBubble.maxY <= topAnchor.minY - SelectionToolbarHoverLayout.gap + 0.001,
+    tb.expect(topBubble.maxY <= topAnchor.minY - SelectionToolbarHoverLayout.gap + 0.001,
             "上方放不下 → 翻到按钮下方")
-    bExpect(topBubble.maxY <= bounds.maxY - SelectionToolbarHoverLayout.edge + 0.001,
+    tb.expect(topBubble.maxY <= bounds.maxY - SelectionToolbarHoverLayout.edge + 0.001,
             "翻到下方后不越出上边界")
 
     let leftAnchor = CGRect(x: 2, y: 300, width: 44, height: 24)
     let leftBubble = SelectionToolbarHoverLayout.bubbleFrame(
         textSize: CGSize(width: 120, height: 30), anchor: leftAnchor, bounds: bounds)
-    bExpect(leftBubble.minX >= bounds.minX + SelectionToolbarHoverLayout.edge - 0.001,
+    tb.expect(leftBubble.minX >= bounds.minX + SelectionToolbarHoverLayout.edge - 0.001,
             "锚点贴左 → 气泡夹回屏幕内")
     let rightAnchor = CGRect(x: 1420, y: 300, width: 16, height: 24)
     let rightBubble = SelectionToolbarHoverLayout.bubbleFrame(
         textSize: CGSize(width: 120, height: 30), anchor: rightAnchor, bounds: bounds)
-    bExpect(rightBubble.maxX <= bounds.maxX - SelectionToolbarHoverLayout.edge + 0.001,
+    tb.expect(rightBubble.maxX <= bounds.maxX - SelectionToolbarHoverLayout.edge + 0.001,
             "锚点贴右 → 气泡夹回屏幕内")
     let wideBubble = SelectionToolbarHoverLayout.bubbleFrame(
         textSize: CGSize(width: 2000, height: 30), anchor: anchor, bounds: bounds)
-    bExpect(wideBubble.width <= bounds.width - SelectionToolbarHoverLayout.edge * 2,
+    tb.expect(wideBubble.width <= bounds.width - SelectionToolbarHoverLayout.edge * 2,
             "超宽文本气泡被夹在屏幕内")
-    bExpect(wideBubble.minX >= bounds.minX && wideBubble.maxX <= bounds.maxX, "超宽气泡不越界")
+    tb.expect(wideBubble.minX >= bounds.minX && wideBubble.maxX <= bounds.maxX, "超宽气泡不越界")
 
-    if badgeFailures == 0 {
-        print("✅ SelectionOverlayLayout \(badgeChecks) 项断言全部通过")
+    if tb.failures == 0 {
+        print("✅ SelectionOverlayLayout \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ SelectionOverlayLayout \(badgeFailures)/\(badgeChecks) 项断言失败")
+        print("❌ SelectionOverlayLayout \(tb.failures)/\(tb.checks) 项断言失败")
     }
-    return badgeFailures
+    return tb.failures
 }

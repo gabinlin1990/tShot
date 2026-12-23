@@ -1,28 +1,16 @@
 import Foundation
 import CoreGraphics
 
+private let tb = TestBed("OCRCropTests.swift")
+
 // OCR 选区裁剪单测：视图坐标（左下原点、点）→ 整屏截图（左上原点、像素）的纯换算 + 实裁剪
-private var cropFailures = 0
-private var cropChecks = 0
-
-private func cExpect(_ condition: Bool, _ message: String, line: Int = #line) {
-    cropChecks += 1
-    if !condition {
-        cropFailures += 1
-        print("  ✗ OCRTests(Crop).swift:\(line)  \(message)")
-    }
-}
-
-private func cExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
-    cExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
-}
 
 private func cExpectRect(_ actual: CGRect?, _ expected: CGRect, _ message: String, line: Int = #line) {
     guard let actual else {
-        cExpect(false, "\(message) 期望 \(expected)，实际 nil", line: line)
+        tb.expect(false, "\(message) 期望 \(expected)，实际 nil", line: line)
         return
     }
-    cExpectEqual(actual, expected, message, line: line)
+    tb.expectEqual(actual, expected, message, line: line)
 }
 
 /// 造一张纯色（或带分块）的图，用来验裁剪的位置和尺寸
@@ -62,8 +50,8 @@ private func cPixel(_ image: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b:
 
 /// 跑 OCR 裁剪单测，返回失败断言数（0 = 全过）
 func runOCRCropTests() -> Int {
-    cropFailures = 0
-    cropChecks = 0
+    tb.failures = 0
+    tb.checks = 0
 
     // ============================================================
     // MARK: - 1) 2x 屏：视图点 × 2 = 图像像素
@@ -130,10 +118,10 @@ func runOCRCropTests() -> Int {
                 CGRect(x: 700, y: 0, width: 100, height: 100), "右上越界夹进图像")
 
     // 完全在视图外 → 没有像素可裁
-    cExpect(OCRCrop.pixelRect(selection: CGRect(x: 900, y: 100, width: 50, height: 50),
+    tb.expect(OCRCrop.pixelRect(selection: CGRect(x: 900, y: 100, width: 50, height: 50),
                               viewSize: view1x, imageSize: image1x) == nil,
             "完全在图外的选区 → nil")
-    cExpect(OCRCrop.pixelRect(selection: CGRect(x: 0, y: -200, width: 50, height: 50),
+    tb.expect(OCRCrop.pixelRect(selection: CGRect(x: 0, y: -200, width: 50, height: 50),
                               viewSize: view1x, imageSize: image1x) == nil,
             "下方图外的选区 → nil")
 
@@ -152,19 +140,19 @@ func runOCRCropTests() -> Int {
     // MARK: - 7) 过小 / 非法输入 → nil
     // ============================================================
 
-    cExpect(OCRCrop.pixelRect(selection: CGRect(x: 10, y: 10, width: 0.4, height: 30),
+    tb.expect(OCRCrop.pixelRect(selection: CGRect(x: 10, y: 10, width: 0.4, height: 30),
                               viewSize: view1x, imageSize: image1x) == nil,
             "宽不足 1 像素 → nil")
-    cExpect(OCRCrop.pixelRect(selection: CGRect(x: 10, y: 10, width: 30, height: 0.5),
+    tb.expect(OCRCrop.pixelRect(selection: CGRect(x: 10, y: 10, width: 30, height: 0.5),
                               viewSize: view1x, imageSize: image1x) == nil,
             "高不足 1 像素 → nil")
-    cExpect(OCRCrop.pixelRect(selection: CGRect(x: 10, y: 10, width: 0, height: 0),
+    tb.expect(OCRCrop.pixelRect(selection: CGRect(x: 10, y: 10, width: 0, height: 0),
                               viewSize: view1x, imageSize: image1x) == nil, "零宽零高 → nil")
-    cExpect(OCRCrop.pixelRect(selection: CGRect.null, viewSize: view1x, imageSize: image1x) == nil,
+    tb.expect(OCRCrop.pixelRect(selection: CGRect.null, viewSize: view1x, imageSize: image1x) == nil,
             "空选区 → nil")
-    cExpect(OCRCrop.pixelRect(selection: sel2x, viewSize: .zero, imageSize: image1x) == nil,
+    tb.expect(OCRCrop.pixelRect(selection: sel2x, viewSize: .zero, imageSize: image1x) == nil,
             "视图尺寸为 0 → nil")
-    cExpect(OCRCrop.pixelRect(selection: sel2x, viewSize: view1x, imageSize: .zero) == nil,
+    tb.expect(OCRCrop.pixelRect(selection: sel2x, viewSize: view1x, imageSize: .zero) == nil,
             "图像尺寸为 0 → nil")
 
     // ============================================================
@@ -174,19 +162,19 @@ func runOCRCropTests() -> Int {
     let solid8 = cMakeImage(width: 8, height: 8)
     let cropped1x = OCRCrop.crop(from: solid8, viewSize: CGSize(width: 8, height: 8),
                                  selection: CGRect(x: 0, y: 0, width: 8, height: 8))
-    cExpectEqual(cropped1x?.width, 8, "1x 全选裁剪宽度")
-    cExpectEqual(cropped1x?.height, 8, "1x 全选裁剪高度")
+    tb.expectEqual(cropped1x?.width, 8, "1x 全选裁剪宽度")
+    tb.expectEqual(cropped1x?.height, 8, "1x 全选裁剪高度")
 
     let cropped2x = OCRCrop.crop(from: solid8, viewSize: CGSize(width: 4, height: 4),
                                  selection: CGRect(x: 1, y: 1, width: 2, height: 2))
     // 2x：像素 (2, 2, 4, 4)
-    cExpectEqual(cropped2x?.width, 4, "2x 选区裁剪宽度")
-    cExpectEqual(cropped2x?.height, 4, "2x 选区裁剪高度")
+    tb.expectEqual(cropped2x?.width, 4, "2x 选区裁剪宽度")
+    tb.expectEqual(cropped2x?.height, 4, "2x 选区裁剪高度")
 
-    cExpect(OCRCrop.crop(from: solid8, viewSize: CGSize(width: 8, height: 8),
+    tb.expect(OCRCrop.crop(from: solid8, viewSize: CGSize(width: 8, height: 8),
                          selection: CGRect(x: 0, y: 0, width: 0, height: 0)) == nil,
             "零面积选区 → 裁不出图")
-    cExpect(OCRCrop.crop(from: solid8, viewSize: CGSize(width: 8, height: 8),
+    tb.expect(OCRCrop.crop(from: solid8, viewSize: CGSize(width: 8, height: 8),
                          selection: CGRect(x: 100, y: 100, width: 4, height: 4)) == nil,
             "图外选区 → 裁不出图")
 
@@ -204,11 +192,11 @@ func runOCRCropTests() -> Int {
     // 视图右下角（与图像右下角同侧）
     let bottomRight = OCRCrop.crop(from: quadrant, viewSize: view4,
                                    selection: CGRect(x: 2, y: 0, width: 2, height: 2))
-    cExpectEqual(bottomRight?.width, 2, "右下角裁剪宽度")
-    cExpectEqual(bottomRight?.height, 2, "右下角裁剪高度")
+    tb.expectEqual(bottomRight?.width, 2, "右下角裁剪宽度")
+    tb.expectEqual(bottomRight?.height, 2, "右下角裁剪高度")
     if let bottomRight {
         let center = cPixel(bottomRight, x: 1, y: 1)
-        cExpect(center.g > 200 && center.r < 60, "视图右下角 → 图里的右下半（绿），实际 \(center)")
+        tb.expect(center.g > 200 && center.r < 60, "视图右下角 → 图里的右下半（绿），实际 \(center)")
     }
 
     // 视图左上角 → 图里左上角（红）
@@ -216,19 +204,19 @@ func runOCRCropTests() -> Int {
                                selection: CGRect(x: 0, y: 2, width: 2, height: 2))
     if let topLeft {
         let center = cPixel(topLeft, x: 1, y: 1)
-        cExpect(center.r > 200 && center.g < 60, "视图左上角 → 图里的左上角（红），实际 \(center)")
+        tb.expect(center.r > 200 && center.g < 60, "视图左上角 → 图里的左上角（红），实际 \(center)")
     } else {
-        cExpect(false, "左上角应该能裁出图")
+        tb.expect(false, "左上角应该能裁出图")
     }
 
     // ============================================================
     // MARK: - 结果
     // ============================================================
 
-    if cropFailures == 0 {
-        print("✅ OCR 裁剪 \(cropChecks) 项断言全部通过")
+    if tb.failures == 0 {
+        print("✅ OCR 裁剪 \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ OCR 裁剪 \(cropFailures)/\(cropChecks) 项断言失败")
+        print("❌ OCR 裁剪 \(tb.failures)/\(tb.checks) 项断言失败")
     }
-    return cropFailures
+    return tb.failures
 }

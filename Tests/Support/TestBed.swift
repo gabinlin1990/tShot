@@ -1,0 +1,97 @@
+import Foundation
+
+/// 测试断言 / 计数（所有测试文件共用一份实现）：
+/// 每个测试文件只需 `private let tb = TestBed()`，写 `tb.expect(...)` / `tb.expectEqual(...)` / `tb.expectClose(...)`，
+/// 失败统一打印「  ✗ 文件名:行号 消息」，不再每个文件复制三四个私有断言函数和计数器。
+final class TestBed {
+    let file: String
+    var failures = 0
+    var checks = 0
+
+    init(_ file: String = #fileID) {
+        self.file = file
+    }
+
+    func expect(_ condition: Bool, _ message: String, line: Int = #line) {
+        checks += 1
+        if !condition {
+            failures += 1
+            print("  ✗ \(file):\(line)  \(message)")
+        }
+    }
+
+    func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+        expect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+    }
+
+    func expectClose(_ actual: Double, _ expected: Double, _ message: String,
+                     tolerance: Double = 0.0001, line: Int = #line) {
+        expect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+    }
+
+    func expectClose(_ actual: CGFloat, _ expected: CGFloat, _ message: String,
+                     tolerance: CGFloat = 0.0001, line: Int = #line) {
+        expect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+    }
+
+    func expectClose(_ actual: Float, _ expected: Float, _ message: String,
+                     tolerance: Float = 0.0005, line: Int = #line) {
+        expect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
+    }
+}
+
+
+/// 旧 `LongImageStitcher` / `StitchOutcome` 的测试替身（app 里只剩 `LongCaptureSession` 一条路；
+/// 测试仍用像素帧写法 + 旧结果枚举，删掉 app 里已无调用者的包装）。
+enum StitchOutcome: Equatable {
+    case started
+    case unchanged
+    case limitReached
+    case appended(newLines: Int)
+    case failed(StitchFailure)
+}
+
+/// 像素帧版拼接入口（测试用）：内部走 `LongCaptureSession`（只支持向下）
+struct TestStitcher {
+    let direction: ScrollDirection
+    private var session: LongCaptureSession
+
+    init(direction: ScrollDirection, config: StitchConfig = .default) {
+        self.direction = direction
+        self.session = LongCaptureSession(config: config, candidateDirections: [.down])
+    }
+
+    @discardableResult
+    mutating func add(_ frame: PixelBuffer) -> StitchOutcome {
+        switch session.add(frame) {
+        case .started: return .started
+        case .appended(_, let newLines): return .appended(newLines: newLines)
+        case .ignored: return .unchanged
+        case .limitReached: return .limitReached
+        case .failed(let failure): return .failed(failure)
+        }
+    }
+
+    var image: PixelBuffer? { session.canvas?.toPixelBuffer() }
+}
+
+extension ScrollStitch {
+    /// 像素帧版配准（测试用）：安全借用两块像素数组的指针再走 `CanvasView` 入口
+    static func align(frame: PixelBuffer, canvas: PixelBuffer,
+                      direction: ScrollDirection, config: StitchConfig = .default,
+                      scratch: RegistrationScratch? = nil, hintNewLines: Int? = nil)
+        -> Result<StitchAlignment, StitchFailure> {
+        guard !frame.pixels.isEmpty, !canvas.pixels.isEmpty else {
+            return align(frame: CanvasView(base: CanvasView.emptyPointer, width: frame.width, height: frame.height),
+                         canvas: CanvasView(base: CanvasView.emptyPointer, width: canvas.width, height: canvas.height),
+                         direction: direction, config: config, scratch: scratch, hintNewLines: hintNewLines)
+        }
+        return frame.pixels.withUnsafeBufferPointer { fb in
+            canvas.pixels.withUnsafeBufferPointer { cb in
+                align(frame: CanvasView(base: fb.baseAddress!, width: frame.width, height: frame.height),
+                      canvas: CanvasView(base: cb.baseAddress!, width: canvas.width, height: canvas.height),
+                      direction: direction, config: config, scratch: scratch, hintNewLines: hintNewLines)
+            }
+        }
+    }
+}

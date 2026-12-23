@@ -8,9 +8,6 @@ enum ScrollDirection: Equatable, Sendable {
     case up     // 向上滚：内容下移，新内容从顶部进来
     case right  // 向右滚：内容左移，新内容从右侧进来
     case left   // 向左滚：内容右移，新内容从左侧进来
-
-    /// 是否沿水平轴滚动
-    var isHorizontal: Bool { self == .left || self == .right }
 }
 
 /// 拼接参数
@@ -69,18 +66,4 @@ enum StitchFailure: Error, Equatable, Sendable {
     case lowConfidence(bestCost: Double)
     /// 存在多个同样可信的对齐位置 / 接缝投票分散，宁可不拼也不猜
     case ambiguous
-}
-
-/// 每次喂一帧的结果
-enum StitchOutcome: Equatable, Sendable {
-    /// 第一帧：画布初始化
-    case started
-    /// 匹配成功并拼入了新内容；newLines = 实际位移（像素，沿滚动方向）
-    case appended(newLines: Int)
-    /// 新帧和上一帧一致：画面没动（可能已经滚到底 / 没滚成）
-    case unchanged
-    /// 超过最大长度上限，已忽略这一帧
-    case limitReached
-    /// 配准失败，画布未改动
-    case failed(StitchFailure)
 }

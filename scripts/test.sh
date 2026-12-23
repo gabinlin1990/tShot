@@ -88,7 +88,6 @@ swiftc -O \
   tShot/Capabilities/LongCapture/ScrollStitch.swift \
   tShot/Capabilities/LongCapture/BlockRegistration.swift \
   tShot/Capabilities/LongCapture/DHash.swift \
-  tShot/Capabilities/LongCapture/LongImageStitcher.swift \
   tShot/Capabilities/LongCapture/LongCaptureSession.swift \
   tShot/Capabilities/LongCapture/FixedBand.swift \
   tShot/Capabilities/LongCapture/CapturePacing.swift \
@@ -114,6 +113,7 @@ swiftc -O \
   tShot/Domain/FirstLaunchGuide.swift \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
   tShot/Domain/DiagnosticsReport.swift \
+  Tests/Support/TestBed.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \
   Tests/Domain/HistoryTests.swift \

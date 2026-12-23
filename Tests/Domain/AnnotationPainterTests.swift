@@ -1,19 +1,11 @@
 import Cocoa
 
+private let tb = TestBed("AnnotationPainterTests.swift")
+
 // 统一渲染（AnnotationPainter）单测：
 // - 同一组标注在「预览路径」和「导出路径」下逐像素一致（1:1）
 // - 导出时 CTM 的缩放/平移正确（2x 缩放下的线宽与位置）
 // - 马赛克确实按块取样（同块像素被抹平）
-private var paintFailures = 0
-private var paintChecks = 0
-
-private func paintExpect(_ condition: Bool, _ message: String, line: Int = #line) {
-    paintChecks += 1
-    if !condition {
-        paintFailures += 1
-        print("  ✗ AnnotationPainterTests.swift:\(line)  \(message)")
-    }
-}
 
 /// 生成一张位图（白底 + 自定义绘制），返回像素尺寸的 CGImage
 private func paintMakeImage(width: Int, height: Int, draw: (CGContext) -> Void) -> CGImage {
@@ -61,8 +53,8 @@ private func paintIsWhite(_ p: (r: Int, g: Int, b: Int)) -> Bool {
 }
 
 func runAnnotationPainterTests() -> Int {
-    paintFailures = 0
-    paintChecks = 0
+    tb.failures = 0
+    tb.checks = 0
 
     let red = NSColor(srgbRed: 1, green: 0.23, blue: 0.19, alpha: 1)
     let blue = NSColor(srgbRed: 0.04, green: 0.52, blue: 1, alpha: 1)
@@ -114,7 +106,7 @@ func runAnnotationPainterTests() -> Int {
 
     let previewPixels = paintPixels(of: previewImage)
     let exportPixels = paintPixels(of: exportImage)
-    paintExpect(previewPixels == exportPixels, "预览与导出逐像素一致（5 种标注都参与）")
+    tb.expect(previewPixels == exportPixels, "预览与导出逐像素一致（5 种标注都参与）")
 
     // MARK: 2) 导出 2x：视图 24 点 → 图 48 像素，线宽/位置随 CTM 缩放
 
@@ -128,13 +120,13 @@ func runAnnotationPainterTests() -> Int {
     )
     let scaledPixels = paintPixels(of: scaled)
     // 方框路径（收进半个线宽）= 视图 (5,5)-(13,13)，线宽 2 点 = 4 像素；中点在 (5, 9) → 像素 (10, 18)
-    paintExpect(paintIsRed(paintPixel(scaledPixels, width: 48, height: 48, x: 10, y: 18)),
+    tb.expect(paintIsRed(paintPixel(scaledPixels, width: 48, height: 48, x: 10, y: 18)),
                 "2x 导出：方框左边线落在像素 x=10, y=18")
-    paintExpect(paintIsRed(paintPixel(scaledPixels, width: 48, height: 48, x: 18, y: 26)),
+    tb.expect(paintIsRed(paintPixel(scaledPixels, width: 48, height: 48, x: 18, y: 26)),
                 "2x 导出：方框上边线落在像素 x=18, y=26（y 翻转正确）")
-    paintExpect(paintIsWhite(paintPixel(scaledPixels, width: 48, height: 48, x: 18, y: 18)),
+    tb.expect(paintIsWhite(paintPixel(scaledPixels, width: 48, height: 48, x: 18, y: 18)),
                 "2x 导出：方框内部保持白色")
-    paintExpect(paintIsWhite(paintPixel(scaledPixels, width: 48, height: 48, x: 4, y: 4)),
+    tb.expect(paintIsWhite(paintPixel(scaledPixels, width: 48, height: 48, x: 4, y: 4)),
                 "2x 导出：方框外部保持白色")
 
     // MARK: 3) 马赛克按块取样：源图 40×40 竖条纹（周期 8：白 4 黑 4），格子 8 → 同块内被抹平
@@ -150,7 +142,7 @@ func runAnnotationPainterTests() -> Int {
     let rawStripes = paintPixels(of: stripes)
     let sourcA = paintPixel(rawStripes, width: 40, height: 40, x: 1, y: 20)   // 原来白
     let sourcB = paintPixel(rawStripes, width: 40, height: 40, x: 6, y: 20)   // 原来黑
-    paintExpect(sourcA.r > 230 && sourcB.r < 30, "条纹源图：x=1 白、x=6 黑（对照组）")
+    tb.expect(sourcA.r > 230 && sourcB.r < 30, "条纹源图：x=1 白、x=6 黑（对照组）")
 
     let mosaiced = AnnotationRenderer.render(
         on: stripes,
@@ -162,13 +154,13 @@ func runAnnotationPainterTests() -> Int {
     let mosaicPixels = paintPixels(of: mosaiced)
     let blockA = paintPixel(mosaicPixels, width: 40, height: 40, x: 1, y: 20)
     let blockB = paintPixel(mosaicPixels, width: 40, height: 40, x: 6, y: 20)
-    paintExpect(blockA == blockB, "马赛克：同一格子内 x=1 与 x=6 被抹成同色（\(blockA) vs \(blockB)）")
-    paintExpect(blockA.r > 40 && blockA.r < 220, "马赛克：格子颜色是黑白混合的中间值（\(blockA.r)）")
+    tb.expect(blockA == blockB, "马赛克：同一格子内 x=1 与 x=6 被抹成同色（\(blockA) vs \(blockB)）")
+    tb.expect(blockA.r > 40 && blockA.r < 220, "马赛克：格子颜色是黑白混合的中间值（\(blockA.r)）")
 
-    if paintFailures == 0 {
-        print("✅ AnnotationPainter \(paintChecks) 项断言全部通过")
+    if tb.failures == 0 {
+        print("✅ AnnotationPainter \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ AnnotationPainter \(paintFailures)/\(paintChecks) 项断言失败")
+        print("❌ AnnotationPainter \(tb.failures)/\(tb.checks) 项断言失败")
     }
-    return paintFailures
+    return tb.failures
 }

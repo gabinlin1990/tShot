@@ -1,21 +1,9 @@
 import Foundation
 import CoreGraphics
 
+private let tb = TestBed("StitchTests.swift")
+
 // 长图拼接能力层单测：合成图像 → 算位移 → 拼画布（纯内存，不需要屏幕录制/界面）
-private var stitchFailures = 0
-private var stitchChecks = 0
-
-private func stExpect(_ condition: Bool, _ message: String, line: Int = #line) {
-    stitchChecks += 1
-    if !condition {
-        stitchFailures += 1
-        print("  ✗ StitchTests.swift:\(line)  \(message)")
-    }
-}
-
-private func stExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
-    stExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
-}
 
 /// 生成一张“虚拟长内容”：每个位置的像素都由坐标哈希出来，保证不同位置可区分（平移后能唯一对齐）
 private func makeContent(width: Int, height: Int, seed: Int = 0) -> PixelBuffer {
@@ -68,25 +56,25 @@ private func addNoise(_ buffer: PixelBuffer, amount: Int = 2, seed: Int = 7) -> 
 /// 比较两个 PixelBuffer（不一致时只报首个差异位置，不把整个数组打出来）
 private func stExpectBufferEqual(_ actual: PixelBuffer?, _ expected: PixelBuffer, _ message: String, line: Int = #line) {
     guard let actual else {
-        stExpect(false, "\(message)：实际为 nil", line: line)
+        tb.expect(false, "\(message)：实际为 nil", line: line)
         return
     }
     guard actual.width == expected.width, actual.height == expected.height else {
-        stExpect(false, "\(message)：尺寸期望 \(expected.width)x\(expected.height)，实际 \(actual.width)x\(actual.height)", line: line)
+        tb.expect(false, "\(message)：尺寸期望 \(expected.width)x\(expected.height)，实际 \(actual.width)x\(actual.height)", line: line)
         return
     }
     if let first = actual.pixels.indices.first(where: { actual.pixels[$0] != expected.pixels[$0] }) {
         let pixel = first / 4
-        stExpect(false, "\(message)：像素不一致，首个差异在 (\(pixel % actual.width), \(pixel / actual.width))，实际 \(actual.pixels[first]) 期望 \(expected.pixels[first])", line: line)
+        tb.expect(false, "\(message)：像素不一致，首个差异在 (\(pixel % actual.width), \(pixel / actual.width))，实际 \(actual.pixels[first]) 期望 \(expected.pixels[first])", line: line)
         return
     }
-    stExpect(true, message, line: line)
+    tb.expect(true, message, line: line)
 }
 
 /// 跑长图拼接单测，返回失败断言数（0 = 全过）
 func runStitchTests() -> Int {
-    stitchFailures = 0
-    stitchChecks = 0
+    tb.failures = 0
+    tb.checks = 0
 
     // 帧宽 96、帧高 120；虚拟长内容 96 x 420
     let content = makeContent(width: 96, height: 420)
@@ -104,45 +92,45 @@ func runStitchTests() -> Int {
     let f1 = frame(y: 48)
     switch ScrollStitch.align(frame: f1, canvas: f0, direction: .down) {
     case .success(let alignment):
-        stExpectEqual(alignment.newLines, 48, "向下滚 48 像素 → 算出的位移 = 48（不是我们发的值）")
-        stExpect(alignment.cost <= 0.01, "完全一致的画面重叠区色差 ≈ 0，实际 \(alignment.cost)")
+        tb.expectEqual(alignment.newLines, 48, "向下滚 48 像素 → 算出的位移 = 48（不是我们发的值）")
+        tb.expect(alignment.cost <= 0.01, "完全一致的画面重叠区色差 ≈ 0，实际 \(alignment.cost)")
     case .failure(let failure):
-        stExpect(false, "配准不该失败：\(failure)")
+        tb.expect(false, "配准不该失败：\(failure)")
     }
 
     // ============================================================
     // MARK: - 垂直向下：单步拼接
     // ============================================================
 
-    var stitcher = LongImageStitcher(direction: .down)
-    stExpectEqual(stitcher.add(f0), .started, "第一帧 → started")
-    stExpectEqual(stitcher.add(f1), .appended(newLines: 48), "第二帧 → 拼入 48 行")
+    var stitcher = TestStitcher(direction: .down)
+    tb.expectEqual(stitcher.add(f0), .started, "第一帧 → started")
+    tb.expectEqual(stitcher.add(f1), .appended(newLines: 48), "第二帧 → 拼入 48 行")
     stExpectBufferEqual(stitcher.image, cropBuffer(content, x: 0, y: 0, width: W, height: 168), "拼完的长图 == 内容 0..168 行（逐像素一致）")
 
     // ============================================================
     // MARK: - 垂直向下：多步累加（位移各不相同）
     // ============================================================
 
-    var multi = LongImageStitcher(direction: .down)
-    stExpectEqual(multi.add(frame(y: 0)), .started, "多步：第 1 帧")
-    stExpectEqual(multi.add(frame(y: 45)), .appended(newLines: 45), "多步：第 2 帧位移 45")
-    stExpectEqual(multi.add(frame(y: 90)), .appended(newLines: 45), "多步：第 3 帧位移 45")
-    stExpectEqual(multi.add(frame(y: 140)), .appended(newLines: 50), "多步：第 4 帧位移 50")
+    var multi = TestStitcher(direction: .down)
+    tb.expectEqual(multi.add(frame(y: 0)), .started, "多步：第 1 帧")
+    tb.expectEqual(multi.add(frame(y: 45)), .appended(newLines: 45), "多步：第 2 帧位移 45")
+    tb.expectEqual(multi.add(frame(y: 90)), .appended(newLines: 45), "多步：第 3 帧位移 45")
+    tb.expectEqual(multi.add(frame(y: 140)), .appended(newLines: 50), "多步：第 4 帧位移 50")
     stExpectBufferEqual(multi.image, cropBuffer(content, x: 0, y: 0, width: W, height: 260), "多步拼完 == 内容 0..260 行")
 
     // ============================================================
     // MARK: - 画面没动（到底了 / 没滚成）
     // ============================================================
 
-    var still = LongImageStitcher(direction: .down)
+    var still = TestStitcher(direction: .down)
     still.add(frame(y: 0))
-    stExpectEqual(still.add(frame(y: 0)), .unchanged, "同一帧再喂一次 → unchanged")
+    tb.expectEqual(still.add(frame(y: 0)), .unchanged, "同一帧再喂一次 → unchanged")
     stExpectBufferEqual(still.image, f0, "unchanged 时画布不变")
 
     // 到底：最后一帧重复
-    var atEnd = LongImageStitcher(direction: .down)
+    var atEnd = TestStitcher(direction: .down)
     atEnd.add(frame(y: 240))
-    stExpectEqual(atEnd.add(frame(y: 240)), .unchanged, "滚到底后重复帧 → unchanged")
+    tb.expectEqual(atEnd.add(frame(y: 240)), .unchanged, "滚到底后重复帧 → unchanged")
 
     // ============================================================
     // MARK: - 噪声容忍：轻微渲染差异仍能对齐
@@ -151,11 +139,11 @@ func runStitchTests() -> Int {
     let noisy = addNoise(f1)
     switch ScrollStitch.align(frame: noisy, canvas: f0, direction: .down) {
     case .success(let alignment):
-        stExpectEqual(alignment.newLines, 48, "带 ±2 噪声仍算出 48")
-        stExpect(alignment.cost > 0 && alignment.cost <= StitchConfig.default.maxMeanDiff,
+        tb.expectEqual(alignment.newLines, 48, "带 ±2 噪声仍算出 48")
+        tb.expect(alignment.cost > 0 && alignment.cost <= StitchConfig.default.maxMeanDiff,
                  "噪声后的色差在阈值内，实际 \(alignment.cost)")
     case .failure(let failure):
-        stExpect(false, "带轻微噪声不该失败：\(failure)")
+        tb.expect(false, "带轻微噪声不该失败：\(failure)")
     }
 
     // ============================================================
@@ -182,24 +170,24 @@ func runStitchTests() -> Int {
     // 滚 30 行：重叠区 90 行里大半是空白 —— 旧逻辑看整块平均差会被稀释
     switch ScrollStitch.align(frame: blankFrame(30), canvas: blankFrame(0), direction: .down) {
     case .success(let alignment):
-        stExpectEqual(alignment.newLines, 30, "空白页滚 30 行：不能被空白稀释判成「没动」或拼歪")
+        tb.expectEqual(alignment.newLines, 30, "空白页滚 30 行：不能被空白稀释判成「没动」或拼歪")
     case .failure(let failure):
-        stExpect(false, "空白页滚 30 行不该失败：\(failure)")
+        tb.expect(false, "空白页滚 30 行不该失败：\(failure)")
     }
 
     // 滚 60 行（重叠 60 行，内有 10 行文字）：同样要算出 60
     switch ScrollStitch.align(frame: blankFrame(60), canvas: blankFrame(0), direction: .down) {
     case .success(let alignment):
-        stExpectEqual(alignment.newLines, 60, "空白页滚 60 行要算对")
+        tb.expectEqual(alignment.newLines, 60, "空白页滚 60 行要算对")
     case .failure(let failure):
-        stExpect(false, "空白页滚 60 行不该失败：\(failure)")
+        tb.expect(false, "空白页滚 60 行不该失败：\(failure)")
     }
 
     // 空白页多次累加拼接：拼完要和原页面逐像素一致
-    var blankStitcher = LongImageStitcher(direction: .down)
+    var blankStitcher = TestStitcher(direction: .down)
     blankStitcher.add(blankFrame(0))
-    stExpectEqual(blankStitcher.add(blankFrame(30)), .appended(newLines: 30), "空白页第 2 帧")
-    stExpectEqual(blankStitcher.add(blankFrame(75)), .appended(newLines: 45), "空白页第 3 帧")
+    tb.expectEqual(blankStitcher.add(blankFrame(30)), .appended(newLines: 30), "空白页第 2 帧")
+    tb.expectEqual(blankStitcher.add(blankFrame(75)), .appended(newLines: 45), "空白页第 3 帧")
     stExpectBufferEqual(blankStitcher.image, cropBuffer(blankPage, x: 0, y: 0, width: W, height: 195),
                         "空白页累加拼完 == 原页面 0..195 行")
 
@@ -208,93 +196,46 @@ func runStitchTests() -> Int {
     // ============================================================
 
     // 滚过头：位移 110（重叠只有 10 行 < minOverlap 16）→ 配准不出，判失败，画布不动
-    var overScrolled = LongImageStitcher(direction: .down)
+    var overScrolled = TestStitcher(direction: .down)
     overScrolled.add(f0)
     let overOutcome = overScrolled.add(frame(y: 110))
     if case .failed(let failure) = overOutcome {
-        stExpect(true, "滚过头判失败")
-        if case .lowConfidence = failure { stExpect(true, "滚过头 → lowConfidence") }
-        else { stExpect(false, "滚过头应为 lowConfidence，实际 \(failure)") }
+        tb.expect(true, "滚过头判失败")
+        if case .lowConfidence = failure { tb.expect(true, "滚过头 → lowConfidence") }
+        else { tb.expect(false, "滚过头应为 lowConfidence，实际 \(failure)") }
     } else {
-        stExpect(false, "滚过头应失败，实际 \(overOutcome)")
+        tb.expect(false, "滚过头应失败，实际 \(overOutcome)")
     }
     stExpectBufferEqual(overScrolled.image, f0, "失败时画布不变")
 
     // 帧太小：连最小重叠都凑不够 → insufficientOverlap
     let tinyA = makeContent(width: 20, height: 8, seed: 1)
     let tinyB = makeContent(width: 20, height: 8, seed: 2)
-    stExpectEqual(ScrollStitch.align(frame: tinyB, canvas: tinyA, direction: .down),
+    tb.expectEqual(ScrollStitch.align(frame: tinyB, canvas: tinyA, direction: .down),
                   .failure(.insufficientOverlap), "帧高 8 < minOverlap 16 → insufficientOverlap")
 
     // 不相关画面：完全不同的内容 → lowConfidence
     let unrelated = makeContent(width: W, height: H, seed: 99)
     let unrelatedOutcome = ScrollStitch.align(frame: unrelated, canvas: f0, direction: .down)
     if case .failure(.lowConfidence) = unrelatedOutcome {
-        stExpect(true, "不相关画面 → lowConfidence")
+        tb.expect(true, "不相关画面 → lowConfidence")
     } else {
-        stExpect(false, "不相关画面应 lowConfidence，实际 \(unrelatedOutcome)")
+        tb.expect(false, "不相关画面应 lowConfidence，实际 \(unrelatedOutcome)")
     }
 
     // 尺寸不一致（宽度不同）
     let wrongWidth = makeContent(width: 80, height: H, seed: 5)
-    stExpectEqual(ScrollStitch.align(frame: wrongWidth, canvas: f0, direction: .down),
+    tb.expectEqual(ScrollStitch.align(frame: wrongWidth, canvas: f0, direction: .down),
                   .failure(.sizeMismatch), "宽度对不上 → sizeMismatch")
-
-    // ============================================================
-    // MARK: - 垂直向上：新内容从顶部进来，往前拼
-    // ============================================================
-
-    var up = LongImageStitcher(direction: .up)
-    stExpectEqual(up.add(frame(y: 240)), .started, "向上滚：从 240 开始")
-    stExpectEqual(up.add(frame(y: 192)), .appended(newLines: 48), "向上滚 48 → 顶部拼 48 行")
-    stExpectEqual(up.add(frame(y: 144)), .appended(newLines: 48), "再向上滚 48")
-    stExpectBufferEqual(up.image, cropBuffer(content, x: 0, y: 144, width: W, height: 216), "向上滚拼完 == 内容 144..360 行")
-
-    // ============================================================
-    // MARK: - 水平方向（向右 / 向左）
-    // 虚拟长内容 420 x 96，帧 120 x 96
-    // ============================================================
-
-    let wide = makeContent(width: 420, height: 96)
-
-    func wideFrame(x: Int) -> PixelBuffer {
-        cropBuffer(wide, x: x, y: 0, width: 120, height: 96)
-    }
-
-    var toRight = LongImageStitcher(direction: .right)
-    stExpectEqual(toRight.add(wideFrame(x: 0)), .started, "向右滚：第 1 帧")
-    stExpectEqual(toRight.add(wideFrame(x: 48)), .appended(newLines: 48), "向右滚 48 → 右侧拼 48 列")
-    stExpectEqual(toRight.add(wideFrame(x: 96)), .appended(newLines: 48), "向右再滚 48")
-    stExpectBufferEqual(toRight.image, cropBuffer(wide, x: 0, y: 0, width: 216, height: 96), "向右滚拼完 == 内容 0..216 列")
-
-    var toLeft = LongImageStitcher(direction: .left)
-    stExpectEqual(toLeft.add(wideFrame(x: 240)), .started, "向左滚：从 240 开始")
-    stExpectEqual(toLeft.add(wideFrame(x: 192)), .appended(newLines: 48), "向左滚 48 → 左侧拼 48 列")
-    stExpectEqual(toLeft.add(wideFrame(x: 144)), .appended(newLines: 48), "再向左滚 48")
-    stExpectBufferEqual(toLeft.image, cropBuffer(wide, x: 144, y: 0, width: 216, height: 96), "向左滚拼完 == 内容 144..360 列")
-
-    // 水平方向画面没动
-    var rightStill = LongImageStitcher(direction: .right)
-    rightStill.add(wideFrame(x: 0))
-    stExpectEqual(rightStill.add(wideFrame(x: 0)), .unchanged, "水平同帧 → unchanged")
-
-    // 水平方向配准失败（换了张完全不同的图）
-    let unrelatedWide = makeContent(width: 120, height: 96, seed: 321)
-    let rightFail = ScrollStitch.align(frame: unrelatedWide, canvas: wideFrame(x: 0), direction: .right)
-    if case .failure(.lowConfidence) = rightFail {
-        stExpect(true, "水平不相关画面 → lowConfidence")
-    } else {
-        stExpect(false, "水平不相关画面应 lowConfidence，实际 \(rightFail)")
-    }
 
     // ============================================================
     // MARK: - 最大长度上限
     // ============================================================
 
-    var limited = LongImageStitcher(direction: .down, config: StitchConfig(maxLength: 200))
+    var limited = TestStitcher(direction: .down, config: StitchConfig(maxLength: 200))
     limited.add(frame(y: 0))                                    // 高 120
-    stExpectEqual(limited.add(frame(y: 48)), .appended(newLines: 48), "120 → 168，没超 200")
-    stExpectEqual(limited.add(frame(y: 96)), .limitReached, "168 + 48 = 216 > 200 → limitReached")
+    tb.expectEqual(limited.add(frame(y: 48)), .appended(newLines: 48), "120 → 168，没超 200")
+    tb.expectEqual(limited.add(frame(y: 96)), .limitReached, "168 + 48 = 216 > 200 → limitReached")
     stExpectBufferEqual(limited.image, cropBuffer(content, x: 0, y: 0, width: W, height: 168), "limitReached 时画布保持 168 行")
 
     // ============================================================
@@ -312,36 +253,36 @@ func runStitchTests() -> Int {
                         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
        let buffer = PixelBuffer(cgImage: cg) {
-        stExpectEqual(buffer.width, 2, "CGImage → buffer 宽")
-        stExpectEqual(buffer.height, 2, "CGImage → buffer 高")
-        stExpectEqual(Array(buffer.pixels[0..<3]), [255, 0, 0], "第 0 行是图像顶部（红）")
+        tb.expectEqual(buffer.width, 2, "CGImage → buffer 宽")
+        tb.expectEqual(buffer.height, 2, "CGImage → buffer 高")
+        tb.expectEqual(Array(buffer.pixels[0..<3]), [255, 0, 0], "第 0 行是图像顶部（红）")
         let bottom = buffer.byteOffset(x: 0, y: 1)
-        stExpectEqual(Array(buffer.pixels[bottom..<bottom + 3]), [0, 0, 255], "最后一行是图像底部（蓝）")
+        tb.expectEqual(Array(buffer.pixels[bottom..<bottom + 3]), [0, 0, 255], "最后一行是图像底部（蓝）")
     } else {
-        stExpect(false, "CGImage → PixelBuffer 失败")
+        tb.expect(false, "CGImage → PixelBuffer 失败")
     }
 
     // 往返：buffer → CGImage → buffer 应该逐字节一致（不翻转、不串色）
     let sample = cropBuffer(content, x: 0, y: 0, width: 16, height: 12)
     if let cg = sample.makeCGImage(), let roundTrip = PixelBuffer(cgImage: cg) {
-        stExpectEqual(roundTrip, sample, "PixelBuffer → CGImage → PixelBuffer 往返一致")
-        stExpectEqual(cg.width, 16, "导出的 CGImage 宽")
-        stExpectEqual(cg.height, 12, "导出的 CGImage 高")
+        tb.expectEqual(roundTrip, sample, "PixelBuffer → CGImage → PixelBuffer 往返一致")
+        tb.expectEqual(cg.width, 16, "导出的 CGImage 宽")
+        tb.expectEqual(cg.height, 12, "导出的 CGImage 高")
     } else {
-        stExpect(false, "PixelBuffer → CGImage 失败")
+        tb.expect(false, "PixelBuffer → CGImage 失败")
     }
 
     // 空尺寸保护
-    stExpect(PixelBuffer(width: 0, height: 0, pixels: []).makeCGImage() == nil, "0 尺寸不产出 CGImage")
+    tb.expect(PixelBuffer(width: 0, height: 0, pixels: []).makeCGImage() == nil, "0 尺寸不产出 CGImage")
 
     // ============================================================
     // MARK: - 结果
     // ============================================================
 
-    if stitchFailures == 0 {
-        print("✅ 长图拼接 \(stitchChecks) 项断言全部通过")
+    if tb.failures == 0 {
+        print("✅ 长图拼接 \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ 长图拼接 \(stitchFailures)/\(stitchChecks) 项断言失败")
+        print("❌ 长图拼接 \(tb.failures)/\(tb.checks) 项断言失败")
     }
-    return stitchFailures
+    return tb.failures
 }

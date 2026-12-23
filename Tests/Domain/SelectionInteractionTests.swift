@@ -1,24 +1,12 @@
 import Cocoa
 
+private let tb = TestBed("SelectionInteractionTests.swift")
+
 // 交互 reducer 单测：SelectionInteraction.press 的判定优先级
-private var interFailures = 0
-private var interChecks = 0
-
-private func iExpect(_ condition: Bool, _ message: String, line: Int = #line) {
-    interChecks += 1
-    if !condition {
-        interFailures += 1
-        print("  ✗ SelectionInteractionTests.swift:\(line)  \(message)")
-    }
-}
-
-private func iExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
-    iExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
-}
 
 func runSelectionInteractionTests() -> Int {
-    interFailures = 0
-    interChecks = 0
+    tb.failures = 0
+    tb.checks = 0
 
     let selection = CGRect(x: 100, y: 100, width: 200, height: 150)   // (100..300, 100..250)
     let red = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
@@ -31,134 +19,134 @@ func runSelectionInteractionTests() -> Int {
 
     // MARK: 1) 无标注、无工具：选区内部移动 / 手柄拉伸 / 外部重新框选
 
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 180), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 180), selection: selection,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
                  .movingSelection, "点在选区内部 → 移动选区")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
                  .resizingSelection(handle: .right), "点在右边中点手柄 → 拉伸")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 100, y: 250), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 100, y: 250), selection: selection,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
                  .resizingSelection(handle: .topLeft), "点在左上角手柄 → 拉伸")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 50, y: 60), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 50, y: 60), selection: selection,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
                  .creatingSelection, "点在选区外 → 重新框选")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 180), selection: .null,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 180), selection: .null,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
                  .creatingSelection, "没有选区 → 重新框选")
 
     // MARK: 2) 有标注（无工具）：点中主体 → 移动标注；空白 → 锁定选区
 
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 0), "点中方框主体 → 移动它")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 120), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 120), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .lockedSelection, "有标注时点选区空白 → 锁定选区")
 
     // 叠放：后画的在上层
     let overlap = Annotation(shape: .rectangle(CGRect(x: 150, y: 150, width: 40, height: 30)), color: red, lineWidth: 4)
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
                                             annotations: [rectAnn, overlap], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 1), "重叠处命中后画的标注（下标 1）")
 
     // 各类形态的主体命中
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 150, y: 140), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 150, y: 140), selection: selection,
                                             annotations: [arrowAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 0), "点中箭身 → 移动箭头")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 135, y: 112), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 135, y: 112), selection: selection,
                                             annotations: [brushAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 0), "点中画笔折线附近 → 移动画笔")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 230, y: 212), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 230, y: 212), selection: selection,
                                             annotations: [textAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 0), "点中文本框 → 移动文本")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 130, y: 225), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 130, y: 225), selection: selection,
                                             annotations: [mosaicAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 0), "点中马赛克 → 移动马赛克")
 
     // MARK: 3) 工具激活（iShot 式）：描边命中才选中/拖动，框内/空白 → 继续画新的（可叠加）
 
     // rectAnn = (140,140,60,40)、线宽 4 → 边框带容差 max(4, 2+2)=4；(140,160) 在左边框带，(170,160) 是框内部
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .drawNew(tool: .rectangle), "方框工具激活 + 点在旧方框内部 → 叠加画新方框")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .brush),
                  .drawNew(tool: .brush), "画笔工具激活 + 点在旧方框内部 → drawNew(.brush)")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 140, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 140, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .moveAnnotation(index: 0), "方框工具激活 + 点在旧方框边框上 → 选中/拖动旧方框")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 142), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 142), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .arrow),
                  .moveAnnotation(index: 0), "箭头工具激活 + 点方框下边框 → 选中/拖动旧方框")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 130, y: 225), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 130, y: 225), selection: selection,
                                             annotations: [mosaicAnn], selectedAnnotationIndex: nil, activeTool: .text),
                  .drawNew(tool: .text), "文本工具激活 + 点在马赛克内部 → 叠加写文本")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 110, y: 225), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 110, y: 225), selection: selection,
                                             annotations: [mosaicAnn], selectedAnnotationIndex: nil, activeTool: .text),
                  .moveAnnotation(index: 0), "文本工具激活 + 点马赛克边框 → 选中/拖动马赛克")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 230, y: 212), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 230, y: 212), selection: selection,
                                             annotations: [textAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .drawNew(tool: .rectangle), "方框工具激活 + 点旧文本框内部 → 叠加画方框")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 212), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 212), selection: selection,
                                             annotations: [textAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .moveAnnotation(index: 0), "方框工具激活 + 点旧文本框边框 → 选中/拖动旧文本")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .drawNew(tool: .rectangle), "工具激活 + 点在选区内空白 → 画新标注（方框）")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: .brush),
                  .drawNew(tool: .brush), "画笔工具 + 空白处 → drawNew(.brush)")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 50, y: 60), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 50, y: 60), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .arrow),
                  .lockedSelection, "工具有但点在选区外、且有标注 → 锁定选区")
 
     // 用户场景：箭头工具一直激活，可以直接点选切换不同的箭头（箭头整条线都算"边"）
     let arrowA = Annotation(shape: .arrow(from: CGPoint(x: 110, y: 110), to: CGPoint(x: 150, y: 120)), color: red, lineWidth: 4)
     let arrowB = Annotation(shape: .arrow(from: CGPoint(x: 220, y: 200), to: CGPoint(x: 280, y: 230)), color: red, lineWidth: 4)
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 215), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 215), selection: selection,
                                             annotations: [arrowA, arrowB], selectedAnnotationIndex: 0, activeTool: .arrow),
                  .moveAnnotation(index: 1), "箭头工具激活 + 已选中箭头 A，点箭头 B 线身 → 切到 B（index 1）")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 215), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 215), selection: selection,
                                             annotations: [arrowA, arrowB], selectedAnnotationIndex: 0, activeTool: nil),
                  .moveAnnotation(index: 1), "没工具时点箭头 B → 同样切到 B")
     // 但选中箭头 A 的手柄仍然最优先（即使工具激活）
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 150, y: 120), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 150, y: 120), selection: selection,
                                             annotations: [arrowA, arrowB], selectedAnnotationIndex: 0, activeTool: .arrow),
                  .resizeSelectedAnnotation(handle: .arrowTip), "箭头工具激活 + 拖箭头 A 尖端 → 仍是改指向（手柄优先）")
 
     // MARK: 4) 选中标注的手柄：最高优先级（压过工具激活）
 
     let handlePoint = CGPoint(x: 140, y: 180)   // rectAnn 左边中点不是手柄（手柄只在四角）；用左上角 (140,180)
-    iExpectEqual(SelectionInteraction.press(at: handlePoint, selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: handlePoint, selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: 0, activeTool: .rectangle),
                  .resizeSelectedAnnotation(handle: .rectTopLeft), "选中方框四角手柄 → 改大小（优先于画新标注）")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 140, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 140, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: 0, activeTool: nil),
                  SelectionInteraction.press(at: CGPoint(x: 140, y: 160), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  "选中但不按手柄 → 与未选中同结果（走主体/锁定）")
 
     // 箭头两端手柄
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 180, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 180, y: 160), selection: selection,
                                             annotations: [arrowAnn], selectedAnnotationIndex: 0, activeTool: nil),
                  .resizeSelectedAnnotation(handle: .arrowTip), "选中箭头尖端 → 转指向")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 120, y: 120), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 120, y: 120), selection: selection,
                                             annotations: [arrowAnn], selectedAnnotationIndex: 0, activeTool: nil),
                  .resizeSelectedAnnotation(handle: .arrowTail), "选中箭头尾端 → 改起点")
 
     // 画笔没有手柄：选中时不受手柄分支影响（点主体仍是移动）
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 135, y: 110), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 135, y: 110), selection: selection,
                                             annotations: [brushAnn], selectedAnnotationIndex: 0, activeTool: nil),
                  .moveAnnotation(index: 0), "选中画笔没有手柄 → 仍走主体移动")
-    iExpect(SelectionInteraction.handle(at: CGPoint(x: 110, y: 110), for: brushAnn) == nil, "画笔无手柄")
-    iExpect(SelectionInteraction.handle(at: CGPoint(x: 140, y: 140), for: rectAnn) == .rectBottomLeft, "方框左下角手柄")
-    iExpect(SelectionInteraction.handle(at: CGPoint(x: 260, y: 224), for: textAnn) == nil, "文本自动尺寸，没有手柄")
-    iExpect(SelectionInteraction.handle(at: CGPoint(x: 150, y: 240), for: mosaicAnn) == .rectTopRight, "马赛克四角手柄")
-    iExpect(SelectionInteraction.handle(at: CGPoint(x: 170, y: 160), for: rectAnn) == nil, "主体中间不是手柄")
+    tb.expect(SelectionInteraction.handle(at: CGPoint(x: 110, y: 110), for: brushAnn) == nil, "画笔无手柄")
+    tb.expect(SelectionInteraction.handle(at: CGPoint(x: 140, y: 140), for: rectAnn) == .rectBottomLeft, "方框左下角手柄")
+    tb.expect(SelectionInteraction.handle(at: CGPoint(x: 260, y: 224), for: textAnn) == nil, "文本自动尺寸，没有手柄")
+    tb.expect(SelectionInteraction.handle(at: CGPoint(x: 150, y: 240), for: mosaicAnn) == .rectTopRight, "马赛克四角手柄")
+    tb.expect(SelectionInteraction.handle(at: CGPoint(x: 170, y: 160), for: rectAnn) == nil, "主体中间不是手柄")
 
     // 选中下标越界 → 忽略（不崩、不误判成手柄）
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 180), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 180), selection: selection,
                                             annotations: [], selectedAnnotationIndex: 9, activeTool: nil),
                  .movingSelection, "越界选中下标被忽略")
 
@@ -168,60 +156,60 @@ func runSelectionInteractionTests() -> Int {
                            color: red, lineWidth: 20)
     let textB = Annotation(shape: .text(rect: CGRect(x: 170, y: 150, width: 80, height: 20), text: "B", fontFamily: ""),
                            color: red, lineWidth: 20)
-    iExpectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: [rectAnn, textA]),
+    tb.expectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: [rectAnn, textA]),
                  1, "只认文本标注（同区域的方框不算）")
-    iExpectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 180, y: 160), annotations: [textA, textB]),
+    tb.expectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 180, y: 160), annotations: [textA, textB]),
                  1, "重叠文本取上层（后画的 B）")
-    iExpectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: [textA, textB]),
+    tb.expectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: [textA, textB]),
                  0, "没被 B 盖住的地方命中 A")
-    iExpectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 154, y: 152), annotations: [textA]),
+    tb.expectEqual(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 154, y: 152), annotations: [textA]),
                  0, "贴近框边（容差 4 内）也能双击到")
-    iExpect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 170, y: 160), annotations: [rectAnn]) == nil,
+    tb.expect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 170, y: 160), annotations: [rectAnn]) == nil,
             "只有方框（没有文本）→ nil")
-    iExpect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 290, y: 120), annotations: [textA, textB]) == nil,
+    tb.expect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 290, y: 120), annotations: [textA, textB]) == nil,
             "文本框外 → nil")
-    iExpect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: []) == nil,
+    tb.expect(SelectionInteraction.textAnnotationIndex(at: CGPoint(x: 160, y: 160), annotations: []) == nil,
             "没有标注 → nil")
 
     // MARK: 6) edgeHit：方框/文本/马赛克=边框带；箭头/画笔=整条线
 
-    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 140, y: 160), annotation: rectAnn), "方框左边框带命中")
-    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 136, y: 160), annotation: rectAnn), "方框边框外缘容差 4 内命中")
-    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 170, y: 160), annotation: rectAnn), "方框内部不算边")
-    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 130, y: 160), annotation: rectAnn), "离方框 10 点不算边")
-    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 140), annotation: arrowAnn), "箭头线身上命中边")
-    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 150), annotation: arrowAnn), "箭头线外 ~8 点不算边")
-    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 135, y: 112), annotation: brushAnn), "画笔笔画上命中边")
-    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 135, y: 125), annotation: brushAnn), "画笔笔画外不算边")
-    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 200, y: 212), annotation: textAnn), "文本框边框带命中")
-    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 230, y: 212), annotation: textAnn), "文本框内部不算边")
-    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 110, y: 225), annotation: mosaicAnn), "马赛克边框带命中")
-    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 130, y: 225), annotation: mosaicAnn), "马赛克内部不算边")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 140, y: 160), annotation: rectAnn), "方框左边框带命中")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 136, y: 160), annotation: rectAnn), "方框边框外缘容差 4 内命中")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 170, y: 160), annotation: rectAnn), "方框内部不算边")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 130, y: 160), annotation: rectAnn), "离方框 10 点不算边")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 140), annotation: arrowAnn), "箭头线身上命中边")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 150), annotation: arrowAnn), "箭头线外 ~8 点不算边")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 135, y: 112), annotation: brushAnn), "画笔笔画上命中边")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 135, y: 125), annotation: brushAnn), "画笔笔画外不算边")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 200, y: 212), annotation: textAnn), "文本框边框带命中")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 230, y: 212), annotation: textAnn), "文本框内部不算边")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 110, y: 225), annotation: mosaicAnn), "马赛克边框带命中")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 130, y: 225), annotation: mosaicAnn), "马赛克内部不算边")
 
     // MARK: 7) 悬停光标：边缘/线身/没工具时的框内 → 抓手；其余箭头
 
-    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 140, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 140, y: 160), selection: selection,
                                                   annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .grab, "方框工具激活 + 悬停在旧方框边框带 → 抓手")
-    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 170, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 170, y: 160), selection: selection,
                                                   annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .arrow, "方框工具激活 + 悬停在方框内部 → 箭头（这里按下是画新的）")
-    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 170, y: 160), selection: selection,
+    tb.expectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 170, y: 160), selection: selection,
                                                   annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .grab, "没工具 + 悬停在方框内部 → 抓手（可选中拖动）")
-    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 150, y: 140), selection: selection,
+    tb.expectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 150, y: 140), selection: selection,
                                                   annotations: [arrowAnn], selectedAnnotationIndex: nil, activeTool: .arrow),
                  .grab, "箭头工具激活 + 悬停在箭头线身 → 抓手")
-    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 140, y: 180), selection: selection,
+    tb.expectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 140, y: 180), selection: selection,
                                                   annotations: [rectAnn], selectedAnnotationIndex: 0, activeTool: .rectangle),
                  .grab, "悬停在选中标注的手柄上 → 抓手")
-    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 250, y: 220), selection: selection,
+    tb.expectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 250, y: 220), selection: selection,
                                                   annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .arrow, "选区内空白 → 箭头")
-    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 50, y: 60), selection: selection,
+    tb.expectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 50, y: 60), selection: selection,
                                                   annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .arrow, "选区外 → 箭头")
-    iExpectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 135, y: 110), selection: selection,
+    tb.expectEqual(SelectionInteraction.hoverCursor(at: CGPoint(x: 135, y: 110), selection: selection,
                                                   annotations: [brushAnn], selectedAnnotationIndex: nil, activeTool: .brush),
                  .grab, "画笔工具激活 + 悬停在画笔线身 → 抓手")
 
@@ -229,24 +217,24 @@ func runSelectionInteractionTests() -> Int {
     let highlightAnn = Annotation(shape: .highlighter(points: [CGPoint(x: 110, y: 110), CGPoint(x: 200, y: 110)]),
                                   color: red, lineWidth: 16)
     let stepAnn = Annotation(shape: .step(center: CGPoint(x: 250, y: 220), number: 1), color: red, lineWidth: 32)
-    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 112), annotation: highlightAnn), "高亮笔线身命中")
-    iExpect(SelectionInteraction.bodyHit(at: CGPoint(x: 150, y: 112), annotation: highlightAnn), "高亮笔主体命中")
-    iExpect(SelectionInteraction.edgeHit(at: CGPoint(x: 258, y: 228), annotation: stepAnn), "序号圆内命中")
-    iExpect(!SelectionInteraction.edgeHit(at: CGPoint(x: 250, y: 150), annotation: stepAnn), "序号圆外不命中")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 150, y: 112), selection: selection,
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 150, y: 112), annotation: highlightAnn), "高亮笔线身命中")
+    tb.expect(SelectionInteraction.bodyHit(at: CGPoint(x: 150, y: 112), annotation: highlightAnn), "高亮笔主体命中")
+    tb.expect(SelectionInteraction.edgeHit(at: CGPoint(x: 258, y: 228), annotation: stepAnn), "序号圆内命中")
+    tb.expect(!SelectionInteraction.edgeHit(at: CGPoint(x: 250, y: 150), annotation: stepAnn), "序号圆外不命中")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 150, y: 112), selection: selection,
                                             annotations: [highlightAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .moveAnnotation(index: 0), "高亮笔点中 → 拖动移动")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 170), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 170), selection: selection,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: .highlighter),
                  .drawNew(tool: .highlighter), "高亮笔工具激活、选区内按下 → 画新高亮")
-    iExpectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 170), selection: selection,
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 170), selection: selection,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: .step),
                  .drawNew(tool: .step), "序号工具激活、选区内按下 → 放序号")
 
-    if interFailures == 0 {
-        print("✅ SelectionInteraction \(interChecks) 项断言全部通过")
+    if tb.failures == 0 {
+        print("✅ SelectionInteraction \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ SelectionInteraction \(interFailures)/\(interChecks) 项断言失败")
+        print("❌ SelectionInteraction \(tb.failures)/\(tb.checks) 项断言失败")
     }
-    return interFailures
+    return tb.failures
 }

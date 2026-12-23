@@ -7,29 +7,13 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+private let tb = TestBed("RecordingTrimExportTests.swift")
+
 // 录后裁剪的真实导出单测：
 // - GIF：用 GIFVideoWriter 造一段 1 秒动图 → RecordingTrimmer 裁区间 → 用 ImageIO 读回帧数与总时长
 // - MP4：用 AVAssetWriter 造一段「视频 + 音轨」的 mp4 → RecordingTrimmer 裁区间 →
 //        检查新文件时长、视频轨、**音轨仍在**（音轨保留是验收点）
 // - 区间 = 全程时原样返回（不转码、不复制文件）
-private var rteFailures = 0
-private var rteChecks = 0
-
-private func rteExpect(_ condition: Bool, _ message: String, line: Int = #line) {
-    rteChecks += 1
-    if !condition {
-        rteFailures += 1
-        print("  ✗ RecordingTrimExportTests.swift:\(line)  \(message)")
-    }
-}
-
-private func rteExpectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
-    rteExpect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
-}
-
-private func rteExpectClose(_ actual: Double, _ expected: Double, _ message: String, tolerance: Double, line: Int = #line) {
-    rteExpect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
-}
 
 /// 把 async 操作跑完拿回结果（单测入口是同步顶层代码，用信号量桥接）
 private func rteRun<T>(_ operation: @escaping () async throws -> T) -> Result<T, Error> {
@@ -155,7 +139,7 @@ private func rteMakeMovie(at url: URL, duration: Double, includesAudio: Bool) th
             kCVPixelBufferHeightKey as String: height
         ]
     )
-    rteExpect(writer.canAdd(videoInput), "可以加视频输入")
+    tb.expect(writer.canAdd(videoInput), "可以加视频输入")
     writer.add(videoInput)
 
     var audioInput: AVAssetWriterInput?
@@ -167,7 +151,7 @@ private func rteMakeMovie(at url: URL, duration: Double, includesAudio: Bool) th
             AVEncoderBitRateKey: 128_000
         ])
         input.expectsMediaDataInRealTime = false
-        rteExpect(writer.canAdd(input), "可以加音频输入")
+        tb.expect(writer.canAdd(input), "可以加音频输入")
         writer.add(input)
         audioInput = input
     }
@@ -244,8 +228,8 @@ private func rteInspectMovie(_ url: URL) -> (duration: Double, videoTracks: Int,
 }
 
 func runRecordingTrimExportTests() -> Int {
-    rteFailures = 0
-    rteChecks = 0
+    tb.failures = 0
+    tb.checks = 0
 
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("tShot-trim-\(UUID().uuidString)", isDirectory: true)
@@ -253,9 +237,9 @@ func runRecordingTrimExportTests() -> Int {
     do {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     } catch {
-        rteExpect(false, "创建测试临时目录失败：\(error)")
-        print("❌ RecordingTrimExport \(rteFailures)/\(rteChecks) 项断言失败")
-        return rteFailures
+        tb.expect(false, "创建测试临时目录失败：\(error)")
+        print("❌ RecordingTrimExport \(tb.failures)/\(tb.checks) 项断言失败")
+        return tb.failures
     }
 
     // MARK: GIF 裁剪（ImageIO 真实读写）
@@ -263,17 +247,17 @@ func runRecordingTrimExportTests() -> Int {
         let gifURL = root.appendingPathComponent("source.gif")
         try rteMakeGIF(at: gifURL)
         let before = rteReadGIF(gifURL)
-        rteExpectEqual(before.frames, 10, "源 GIF 有 10 帧")
-        rteExpectClose(before.totalDelay, 1.0, "源 GIF 总时长 1.0 秒", tolerance: 0.02)
+        tb.expectEqual(before.frames, 10, "源 GIF 有 10 帧")
+        tb.expectClose(before.totalDelay, 1.0, "源 GIF 总时长 1.0 秒", tolerance: 0.02)
 
         let source = RecordingResult(url: gifURL, duration: 1.0, frameCount: 10,
                                      pixelSize: RecordingPixelSize(width: 8, height: 8), audioFrameCount: 0)
 
         // 区间 = 全程：原样返回，不生成新文件
         if case .success(let unchanged) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: .full(duration: 1.0), format: .gif) }) {
-            rteExpectEqual(unchanged.url, gifURL, "全程裁剪原样返回原文件")
+            tb.expectEqual(unchanged.url, gifURL, "全程裁剪原样返回原文件")
         } else {
-            rteExpect(false, "全程裁剪不应失败")
+            tb.expect(false, "全程裁剪不应失败")
         }
 
         // 裁剪 0.2...0.7（去头 0.2 秒、去尾 0.3 秒）：剩 5 帧 / 0.5 秒
@@ -281,55 +265,55 @@ func runRecordingTrimExportTests() -> Int {
         let trimmedResult = rteRun { try await RecordingTrimmer.trimmed(source, trim: trim, format: .gif) }
         switch trimmedResult {
         case .success(let result):
-            rteExpect(result.url != gifURL, "裁剪后写到新文件")
-            rteExpect(FileManager.default.fileExists(atPath: gifURL.path), "原 GIF 仍在（由调用方决定何时删）")
-            rteExpect(FileManager.default.fileExists(atPath: result.url.path), "裁剪后的 GIF 已落盘")
-            rteExpectEqual(result.frameCount, 5, "结果帧数按区间等比换算（10 帧 → 5 帧）")
-            rteExpectClose(result.duration, 0.5, "结果时长 = 裁剪区间长度", tolerance: 0.001)
-            rteExpectEqual(result.audioFrameCount, 0, "GIF 没有音轨")
+            tb.expect(result.url != gifURL, "裁剪后写到新文件")
+            tb.expect(FileManager.default.fileExists(atPath: gifURL.path), "原 GIF 仍在（由调用方决定何时删）")
+            tb.expect(FileManager.default.fileExists(atPath: result.url.path), "裁剪后的 GIF 已落盘")
+            tb.expectEqual(result.frameCount, 5, "结果帧数按区间等比换算（10 帧 → 5 帧）")
+            tb.expectClose(result.duration, 0.5, "结果时长 = 裁剪区间长度", tolerance: 0.001)
+            tb.expectEqual(result.audioFrameCount, 0, "GIF 没有音轨")
             let after = rteReadGIF(result.url)
-            rteExpectEqual(after.frames, 5, "裁剪后的 GIF 只有区间内的 5 帧")
-            rteExpectClose(after.totalDelay, 0.5, "裁剪后的 GIF 总时长 0.5 秒", tolerance: 0.02)
-            rteExpectEqual(after.loopCount, 0, "循环次数沿用原 GIF（无限循环）")
+            tb.expectEqual(after.frames, 5, "裁剪后的 GIF 只有区间内的 5 帧")
+            tb.expectClose(after.totalDelay, 0.5, "裁剪后的 GIF 总时长 0.5 秒", tolerance: 0.02)
+            tb.expectEqual(after.loopCount, 0, "循环次数沿用原 GIF（无限循环）")
         case .failure(let error):
-            rteExpect(false, "GIF 裁剪不应失败：\(error)")
+            tb.expect(false, "GIF 裁剪不应失败：\(error)")
         }
 
         // 只去头（0.3...1.0）：剩 7 帧 / 0.7 秒
         if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: RecordingTrim(start: 0.3, end: 1.0), format: .gif) }) {
             let after = rteReadGIF(result.url)
-            rteExpectEqual(after.frames, 7, "只去头：保留 7 帧")
-            rteExpectClose(after.totalDelay, 0.7, "只去头：总时长 0.7 秒", tolerance: 0.02)
+            tb.expectEqual(after.frames, 7, "只去头：保留 7 帧")
+            tb.expectClose(after.totalDelay, 0.7, "只去头：总时长 0.7 秒", tolerance: 0.02)
         } else {
-            rteExpect(false, "GIF 只去头裁剪不应失败")
+            tb.expect(false, "GIF 只去头裁剪不应失败")
         }
 
         // 只去尾（0.0...0.6）：剩 6 帧 / 0.6 秒
         if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: RecordingTrim(start: 0.0, end: 0.6), format: .gif) }) {
             let after = rteReadGIF(result.url)
-            rteExpectEqual(after.frames, 6, "只去尾：保留 6 帧")
-            rteExpectClose(after.totalDelay, 0.6, "只去尾：总时长 0.6 秒", tolerance: 0.02)
+            tb.expectEqual(after.frames, 6, "只去尾：保留 6 帧")
+            tb.expectClose(after.totalDelay, 0.6, "只去尾：总时长 0.6 秒", tolerance: 0.02)
         } else {
-            rteExpect(false, "GIF 只去尾裁剪不应失败")
+            tb.expect(false, "GIF 只去尾裁剪不应失败")
         }
 
         // 区间短于最短保留时长（0.5 秒）会被夹到最短时长，不会裁出空 GIF
         if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: RecordingTrim(start: 0.0, end: 0.2), format: .gif) }) {
             let after = rteReadGIF(result.url)
-            rteExpectEqual(after.frames, 5, "太短的区间被夹到最短时长（5 帧）")
-            rteExpectClose(after.totalDelay, 0.5, "太短的区间被夹到最短时长（0.5 秒）", tolerance: 0.02)
+            tb.expectEqual(after.frames, 5, "太短的区间被夹到最短时长（5 帧）")
+            tb.expectClose(after.totalDelay, 0.5, "太短的区间被夹到最短时长（0.5 秒）", tolerance: 0.02)
         } else {
-            rteExpect(false, "太短区间的 GIF 裁剪不应失败")
+            tb.expect(false, "太短区间的 GIF 裁剪不应失败")
         }
 
         // 越界区间会被夹回原片：超过片长的结束时间 → 全程 → 原样返回
         if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: RecordingTrim(start: 0, end: 99), format: .gif) }) {
-            rteExpectEqual(result.url, gifURL, "区间超出片长夹成全程 → 不裁剪")
+            tb.expectEqual(result.url, gifURL, "区间超出片长夹成全程 → 不裁剪")
         } else {
-            rteExpect(false, "越界区间不应失败")
+            tb.expect(false, "越界区间不应失败")
         }
     } catch {
-        rteExpect(false, "GIF 裁剪测试不应抛错：\(error)")
+        tb.expect(false, "GIF 裁剪测试不应抛错：\(error)")
     }
 
     // MARK: MP4 裁剪（AVFoundation 真实导出，保留音轨）
@@ -337,18 +321,18 @@ func runRecordingTrimExportTests() -> Int {
         let movieURL = root.appendingPathComponent("source.mp4")
         try rteMakeMovie(at: movieURL, duration: 2.0, includesAudio: true)
         let sourceInfo = rteInspectMovie(movieURL)
-        rteExpectEqual(sourceInfo.videoTracks, 1, "源 mp4 有 1 条视频轨")
-        rteExpectEqual(sourceInfo.audioTracks, 1, "源 mp4 有 1 条音轨")
-        rteExpectClose(sourceInfo.duration, 2.0, "源 mp4 时长 2.0 秒", tolerance: 0.2)
+        tb.expectEqual(sourceInfo.videoTracks, 1, "源 mp4 有 1 条视频轨")
+        tb.expectEqual(sourceInfo.audioTracks, 1, "源 mp4 有 1 条音轨")
+        tb.expectClose(sourceInfo.duration, 2.0, "源 mp4 时长 2.0 秒", tolerance: 0.2)
 
         let source = RecordingResult(url: movieURL, duration: sourceInfo.duration, frameCount: 30,
                                      pixelSize: RecordingPixelSize(width: 64, height: 48), audioFrameCount: 60)
 
         // 区间 = 全程：不转码，原样返回
         if case .success(let unchanged) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: .full(duration: source.duration), format: .mp4) }) {
-            rteExpectEqual(unchanged.url, movieURL, "全程裁剪不转码，原样返回")
+            tb.expectEqual(unchanged.url, movieURL, "全程裁剪不转码，原样返回")
         } else {
-            rteExpect(false, "全程裁剪不应失败")
+            tb.expect(false, "全程裁剪不应失败")
         }
 
         // 裁剪 0.4...1.4（留 1 秒）
@@ -356,28 +340,28 @@ func runRecordingTrimExportTests() -> Int {
         let trimResult = rteRun { try await RecordingTrimmer.trimmed(source, trim: trim, format: .mp4) }
         switch trimResult {
         case .success(let result):
-            rteExpect(result.url != movieURL, "裁剪后写到新文件")
-            rteExpectEqual(result.url.pathExtension, "mp4", "裁剪后的文件仍是 mp4")
-            rteExpect(FileManager.default.fileExists(atPath: movieURL.path), "原 mp4 仍在（由调用方决定何时删）")
-            rteExpect(FileManager.default.fileExists(atPath: result.url.path), "裁剪后的 mp4 已落盘")
-            rteExpectClose(result.duration, 1.0, "结果时长 = 裁剪区间长度", tolerance: 0.001)
+            tb.expect(result.url != movieURL, "裁剪后写到新文件")
+            tb.expectEqual(result.url.pathExtension, "mp4", "裁剪后的文件仍是 mp4")
+            tb.expect(FileManager.default.fileExists(atPath: movieURL.path), "原 mp4 仍在（由调用方决定何时删）")
+            tb.expect(FileManager.default.fileExists(atPath: result.url.path), "裁剪后的 mp4 已落盘")
+            tb.expectClose(result.duration, 1.0, "结果时长 = 裁剪区间长度", tolerance: 0.001)
             let info = rteInspectMovie(result.url)
-            rteExpectEqual(info.videoTracks, 1, "裁剪后的 mp4 有 1 条视频轨")
-            rteExpectEqual(info.audioTracks, 1, "裁剪后的 mp4 保留音轨")
-            rteExpectClose(info.duration, 1.0, "裁剪后的 mp4 时长 1.0 秒", tolerance: 0.25)
-            rteExpect(info.duration > 0.6, "裁剪后时长明显短于原来的 2 秒（实际 \(info.duration)）")
+            tb.expectEqual(info.videoTracks, 1, "裁剪后的 mp4 有 1 条视频轨")
+            tb.expectEqual(info.audioTracks, 1, "裁剪后的 mp4 保留音轨")
+            tb.expectClose(info.duration, 1.0, "裁剪后的 mp4 时长 1.0 秒", tolerance: 0.25)
+            tb.expect(info.duration > 0.6, "裁剪后时长明显短于原来的 2 秒（实际 \(info.duration)）")
         case .failure(let error):
-            rteExpect(false, "MP4 裁剪不应失败：\(error)")
+            tb.expect(false, "MP4 裁剪不应失败：\(error)")
         }
 
         // 只去尾（0...1.0）
         if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: RecordingTrim(start: 0, end: 1.0), format: .mp4) }) {
             let info = rteInspectMovie(result.url)
-            rteExpectEqual(info.videoTracks, 1, "只去尾：视频轨在")
-            rteExpectEqual(info.audioTracks, 1, "只去尾：音轨在")
-            rteExpectClose(info.duration, 1.0, "只去尾：时长约 1.0 秒", tolerance: 0.25)
+            tb.expectEqual(info.videoTracks, 1, "只去尾：视频轨在")
+            tb.expectEqual(info.audioTracks, 1, "只去尾：音轨在")
+            tb.expectClose(info.duration, 1.0, "只去尾：时长约 1.0 秒", tolerance: 0.25)
         } else {
-            rteExpect(false, "MP4 只去尾裁剪不应失败")
+            tb.expect(false, "MP4 只去尾裁剪不应失败")
         }
 
         // 没有音轨的 mp4 也能裁（旧录制 / 未开声音）
@@ -387,20 +371,20 @@ func runRecordingTrimExportTests() -> Int {
                                      pixelSize: RecordingPixelSize(width: 64, height: 48), audioFrameCount: 0)
         if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(silent, trim: RecordingTrim(start: 0.5, end: 1.0), format: .mp4) }) {
             let info = rteInspectMovie(result.url)
-            rteExpectEqual(info.videoTracks, 1, "无音轨源：视频轨在")
-            rteExpectEqual(info.audioTracks, 0, "无音轨源：不会凭空多出音轨")
-            rteExpectClose(info.duration, 0.5, "无音轨源：时长约 0.5 秒", tolerance: 0.25)
+            tb.expectEqual(info.videoTracks, 1, "无音轨源：视频轨在")
+            tb.expectEqual(info.audioTracks, 0, "无音轨源：不会凭空多出音轨")
+            tb.expectClose(info.duration, 0.5, "无音轨源：时长约 0.5 秒", tolerance: 0.25)
         } else {
-            rteExpect(false, "无音轨 mp4 裁剪不应失败")
+            tb.expect(false, "无音轨 mp4 裁剪不应失败")
         }
     } catch {
-        rteExpect(false, "MP4 裁剪测试不应抛错：\(error)")
+        tb.expect(false, "MP4 裁剪测试不应抛错：\(error)")
     }
 
-    if rteFailures == 0 {
-        print("✅ RecordingTrimExport \(rteChecks) 项断言全部通过")
+    if tb.failures == 0 {
+        print("✅ RecordingTrimExport \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ RecordingTrimExport \(rteFailures)/\(rteChecks) 项断言失败")
+        print("❌ RecordingTrimExport \(tb.failures)/\(tb.checks) 项断言失败")
     }
-    return rteFailures
+    return tb.failures
 }

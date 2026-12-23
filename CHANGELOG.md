@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 重构（减法）：长截图能力层单向化 + 测试断言统一
+- **长截图只支持向下滚**：`ScrollStitch` 去掉向上/向左/向右与水平分支、`merged()`/`append()`/`appendInPlace()`/`PixelBuffer` 双入口（471 → ~280 行）；`BlockRegistration` 去掉向上接缝 `seamYLeading`/`deltaTop`、水平维度、`zncc()`/`textureScore()`/`windowStats()` 等只剩测试用/已死的公式（824 → ~700 行）；删除 app 零引用的 `LongImageStitcher` 与 `StitchOutcome`（−47 行）
+- 测试侧：旧像素 API 的替身（`TestStitcher`/`StitchOutcome`/`ScrollStitch.align(PixelBuffer…)`）收进 `Tests/Support/TestBed.swift`，只供单测；删除四向/旧公式相关断言（StitchTests 等）
+- **测试断言统一到 `Tests/Support/TestBed.swift`**：46 个测试文件原来各自复制 `xxxExpect/xxxExpectEqual/xxxExpectClose`（共 100+ 个私有函数）和 `xxxFailures/xxxChecks` 计数器，改成每文件 `private let tb = TestBed("文件名")` + `tb.expect(...)`；所有测试全绿（exit 0）
+- 净减 **约 1100 行**（删 4740 行 / 增 3640 行，52 个文件）；剩余可继续减：`FixedBand`/`FrameChange` 的水平分支、9 个 `*Store` 的版本化快照模板
+
 ### UI 打磨
 - **首次启动引导**：权限状态在窗口重新激活时自动刷新（授权后绿点/文案即时变）；已授权时左下按钮改「屏幕录制设置」弱化文案，底部说明补「长截图自动滚动需辅助功能权限」
 - **工具栏悬停说明**：首次悬停延迟 120ms 再出现，快速划过按钮不再闪；气泡已显示时切换按钮/滑块值立即更新，离开立即收起
