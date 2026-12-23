@@ -61,4 +61,4 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 - 提交 / push 前可以启用仓库自带的钩子：`bash scripts/install-git-hooks.sh`（启用后 `git push` 前自动跑 `scripts/test.sh`）
 - 纯逻辑改动请先补单测；AppKit 界面部分至少保证 `swiftc -typecheck` 通过
-- **新增能力（v1.0.30）**：`WindowCapturePickerTests` 23（鼠标下窗口选取 / 遮挡剔除）、`BeautifyTests` 80（美化存储回退 + 离屏渲染画布/圆角/投影/渐变）、`RecordingTrimTests` 47 + `RecordingTrimExportTests` 41（裁剪区间纯逻辑、真实 mp4/gif 导出含音轨）、`AutoScrollPlanTests` 178（自动滚动节奏/自适应/权限/坐标换算）。
+- **新增能力（v1.0.30）**：`WindowCapturePickerTests` 23（鼠标下窗口选取 / 遮挡剔除）、`RecordingTrimTests` 47 + `RecordingTrimExportTests` 41（裁剪区间纯逻辑、真实 mp4/gif 导出含音轨）、`AutoScrollPlanTests` 178（自动滚动节奏/自适应/权限/坐标换算）。

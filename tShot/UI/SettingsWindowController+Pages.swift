@@ -375,42 +375,6 @@ extension SettingsWindowController {
                 hint.frame = NSRect(x: 0, y: 10, width: width, height: 30)
                 section.addSubview(hint)
             },
-            SettingsSectionSpec(title: L10n.t("美化导出", "Beautify Export"), height: 140) { section, width in
-                let current = BeautifyOptionsStore.load()
-
-                let checkbox = self.beautifyCheckbox
-                checkbox.title = L10n.t("复制 / 保存时给截图加留白、圆角、投影与背景",
-                                        "Add padding, rounded corners, shadow and background when copying / saving")
-                checkbox.frame = NSRect(x: 0, y: 84, width: width, height: 24)
-                checkbox.state = current.enabled ? .on : .off
-                checkbox.target = self
-                checkbox.action = #selector(self.beautifyToggled)
-                section.addSubview(checkbox)
-
-                let styleLabel = self.makeLabel(L10n.t("背景风格", "Background"))
-                styleLabel.frame = NSRect(x: 0, y: 50, width: 110, height: 18)
-                section.addSubview(styleLabel)
-
-                self.beautifyStylePopup.frame = NSRect(x: 118, y: 46, width: 200, height: 26)
-                self.beautifyStylePopup.removeAllItems()
-                for style in BeautifyBackgroundStyle.allCases {
-                    self.beautifyStylePopup.addItem(withTitle: style.displayName)
-                }
-                if let index = BeautifyBackgroundStyle.allCases.firstIndex(of: current.backgroundStyle) {
-                    self.beautifyStylePopup.selectItem(at: index)
-                }
-                self.beautifyStylePopup.target = self
-                self.beautifyStylePopup.action = #selector(self.beautifyStyleChanged)
-                self.beautifyStylePopup.isEnabled = current.enabled
-                section.addSubview(self.beautifyStylePopup)
-
-                let hint = self.makeHint(L10n.t(
-                    "默认关闭。开启后只作用于复制 / 保存 / 自动保存的图（原图按原像素贴进更大的画布，清晰度不变）；贴图与长截图不受影响。",
-                    "Off by default. Applies to copied / saved / auto-saved images only (the screenshot is placed at native pixels on a larger canvas, so it stays sharp); pinning and long capture are unaffected."
-                ))
-                hint.frame = NSRect(x: 0, y: 8, width: width, height: 32)
-                section.addSubview(hint)
-            }
         ]
     }
 

@@ -523,15 +523,7 @@ final class CaptureFlowController {
                                       forcedAction: ConfirmAction? = nil) {
         let preferences = OutputPreferencesStore.load()
         let action = forcedAction ?? preferences.confirmAction
-        // 美化导出：只作用于「复制 / 直接保存到目录」（保存面板路径在 promptSave 里统一套）；
-        // 贴图不美化（避免贴到屏幕上的图突然变大），保存面板也在这里先不重复套。
-        let output: (image: CGImage, pointSize: CGSize)
-        switch action {
-        case .copy, .saveToDirectory:
-            output = beautifyIfEnabled(image: image, pointSize: pointSize)
-        case .pin, .save:
-            output = (image, pointSize)
-        }
+        let output = (image: image, pointSize: pointSize)
 
         switch action {
         case .copy:
@@ -803,31 +795,14 @@ final class CaptureFlowController {
         }
     }
 
-    /// 美化导出：设置里开启时把最终图套上留白 / 圆角 / 投影 / 背景，
-    /// 并把屏幕占用尺寸（点）按画布比例同步放大（每点像素密度不变，暂存 / 缩略通知不别扭）。
-    /// 默认关闭时原样返回（输出逐字节不变）；渲染失败也退回原图。
-    private func beautifyIfEnabled(image: CGImage, pointSize: CGSize) -> (image: CGImage, pointSize: CGSize) {
-        let options = BeautifyOptionsStore.load()
-        guard options.enabled,
-              let beautified = ScreenshotBeautifier.beautify(image, options: options) else {
-            return (image, pointSize)
-        }
-        let sourcePixelSize = CGSize(width: image.width, height: image.height)
-        let scaled = ScreenshotBeautifier.scaledPointSize(pointSize, sourcePixelSize: sourcePixelSize)
-        captureLogger.info("已应用美化导出: \(image.width)×\(image.height) → \(beautified.width)×\(beautified.height)")
-        return (beautified, scaled)
-    }
-
     /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑
-    /// 走保存面板的图（回车确认 / 工具栏 ⤓ / 默认保存行为=保存）都在这里套美化
     private func promptSave(_ image: CGImage, pointSize: CGSize,
                             recordSelection: (screen: NSScreen, rect: CGRect)? = nil) {
         isSaving = true
         defer { isSaving = false }
 
-        let output = beautifyIfEnabled(image: image, pointSize: pointSize)
-        let finalImage = output.image
-        let finalPointSize = output.pointSize
+        let finalImage = image
+        let finalPointSize = pointSize
 
         // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消后再恢复
         for target in maskTargets {

@@ -191,7 +191,4 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runWindowCapturePickerTests(), 0, "窗口截图选取断言有失败")
     }
 
-    func testBeautify() {
-        XCTAssertEqual(runBeautifyTests(), 0, "美化导出断言有失败")
-    }
 }

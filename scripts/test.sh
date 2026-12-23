@@ -114,8 +114,6 @@ swiftc -O \
   tShot/Domain/FirstLaunchGuide.swift \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
   tShot/Domain/DiagnosticsReport.swift \
-  tShot/Domain/BeautifyOptions.swift \
-  tShot/Domain/ScreenshotBeautifier.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \
   Tests/Domain/HistoryTests.swift \
@@ -163,7 +161,6 @@ swiftc -O \
   Tests/Domain/CrossScreenStitchTests.swift \
   Tests/Domain/PinOpacityTests.swift \
   Tests/Domain/UpdateTests.swift \
-  Tests/Domain/BeautifyTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 
