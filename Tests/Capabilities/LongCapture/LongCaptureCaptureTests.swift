@@ -190,27 +190,18 @@ func runLongCaptureCaptureTests() -> Int {
     let fcContent = capContent(width: 80, height: 400, seed: 5)
     let fc0 = capCrop(fcContent, x: 0, y: 0, width: 80, height: 100)
     let fc1 = capCrop(fcContent, x: 0, y: 30, width: 80, height: 100)
-    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc0, current: fc0, horizontal: false), 0,
+    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc0, current: fc0), 0,
                    "同一帧 → 位移 0")
-    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc0, current: fc1, horizontal: false), 30,
+    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc0, current: fc1), 30,
                    "向下滚 30 行 → 指纹估出 30")
-    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc1, current: fc0, horizontal: false), 30,
+    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc1, current: fc0), 30,
                    "向上滚 30 行 → 估出 30（绝对值）")
     tb.expect(FrameChangeProbe.estimateShift(previous: fc0,
-                                              current: capContent(width: 80, height: 100, seed: 99),
-                                              horizontal: false) == nil,
+                                              current: capContent(width: 80, height: 100, seed: 99)) == nil,
               "完全不同的画面 → 估不出（nil）")
     tb.expect(FrameChangeProbe.estimateShift(previous: fc0,
-                                              current: capCrop(fcContent, x: 0, y: 0, width: 70, height: 100),
-                                              horizontal: false) == nil,
+                                              current: capCrop(fcContent, x: 0, y: 0, width: 70, height: 100)) == nil,
               "尺寸不一致 → nil")
-    // 水平方向：列指纹
-    let fcWide = capContent(width: 400, height: 60, seed: 8)
-    let fw0 = capCrop(fcWide, x: 0, y: 0, width: 100, height: 60)
-    let fw1 = capCrop(fcWide, x: 25, y: 0, width: 100, height: 60)
-    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fw0, current: fw1, horizontal: true), 25,
-                   "向右滚 25 列 → 指纹估出 25")
-
     // ============================================================
     // MARK: - 固定元素条带检测 FixedBandDetector
     // ============================================================
@@ -224,35 +215,31 @@ func runLongCaptureCaptureTests() -> Int {
     func plain(y: Int) -> PixelBuffer { capCrop(content, x: 0, y: y, width: W, height: H) }
 
     // 吸顶栏：连续两帧在滚 → 数出 40 行固定条带
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), sticky(y: 24)], horizontal: false, maxLines: H / 2),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), sticky(y: 24)], maxLines: H / 2),
                    40, "吸顶栏 40 行 → 检测出 40")
-    tb.expectEqual(FixedBandDetector.trailingBand(frames: [sticky(y: 0), sticky(y: 24)], horizontal: false, maxLines: H / 2),
-                   0, "同两帧的尾侧没有固定条带")
 
     // 画面没动（每帧一样）→ 不算固定元素
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 24), sticky(y: 24)], horizontal: false, maxLines: H / 2),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 24), sticky(y: 24)], maxLines: H / 2),
                    0, "每帧完全一样（没在滚）→ 不判固定元素")
     // 普通内容（没有固定条带）
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [plain(y: 0), plain(y: 24)], horizontal: false, maxLines: H / 2),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [plain(y: 0), plain(y: 24)], maxLines: H / 2),
                    0, "普通滚动内容 → 没有固定条带")
     // 只有一帧 / 尺寸不一致 / 上限为 0
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0)], horizontal: false, maxLines: H / 2), 0, "只有一帧 → 0")
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), plain(y: 24)], horizontal: false, maxLines: H / 2),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0)], maxLines: H / 2), 0, "只有一帧 → 0")
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), plain(y: 24)], maxLines: H / 2),
                    0, "两帧尺寸一样但内容无关 → 0")
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), capCrop(content, x: 0, y: 24, width: 80, height: H)],
-                                                 horizontal: false, maxLines: H / 2),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), capCrop(content, x: 0, y: 24, width: 80, height: H)], maxLines: H / 2),
                    0, "帧宽不一致 → 0")
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), sticky(y: 24)], horizontal: false, maxLines: 0),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), sticky(y: 24)], maxLines: 0),
                    0, "maxLines = 0 → 0")
     // 条带高度被 maxLines 截断
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), sticky(y: 24)], horizontal: false, maxLines: 10),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sticky(y: 0), sticky(y: 24)], maxLines: 10),
                    10, "固定条带被 maxLines 截到 10")
 
     // 纯色空白顶部：逐帧一致但没有内容可比对 → 不算固定条带
     let blankHeader = PixelBuffer(width: W, height: BAND, pixels: [UInt8](repeating: 255, count: W * BAND * 4))
     func stickyBlank(y: Int) -> PixelBuffer { capStickyFrame(content: content, header: blankHeader, y: y, height: H, band: BAND) }
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [stickyBlank(y: 0), stickyBlank(y: 24)],
-                                                 horizontal: false, maxLines: H / 2),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [stickyBlank(y: 0), stickyBlank(y: 24)], maxLines: H / 2),
                    0, "纯色空白顶部逐帧一致 → 不算固定条带")
     // 空白 + 有内容混在一起 → 仍按固定条带算
     var mixedData = [UInt8](repeating: 255, count: W * BAND * 4)
@@ -261,71 +248,16 @@ func runLongCaptureCaptureTests() -> Int {
                               with: header.pixels[(20 * mixedRowBytes)..<(BAND * mixedRowBytes)])
     let mixedHeader = PixelBuffer(width: W, height: BAND, pixels: mixedData)
     func stickyMixed(y: Int) -> PixelBuffer { capStickyFrame(content: content, header: mixedHeader, y: y, height: H, band: BAND) }
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [stickyMixed(y: 0), stickyMixed(y: 24)],
-                                                 horizontal: false, maxLines: H / 2),
+    tb.expectEqual(FixedBandDetector.leadingBand(frames: [stickyMixed(y: 0), stickyMixed(y: 24)], maxLines: H / 2),
                    40, "空白 + 有内容混在一起的固定条带 → 仍检测 40")
 
-    // 底部固定工具栏（向上滚时新内容从顶部进来）
-    func stickyBottom(y: Int) -> PixelBuffer {
-        // 底部 band 行固定，上面是内容 [y, y + H - band)
-        let rowBytes = W * 4
-        var data = [UInt8](repeating: 0, count: W * H * 4)
-        for row in 0..<(H - BAND) {
-            let src = (y + row) * rowBytes
-            let dst = row * rowBytes
-            data.replaceSubrange(dst..<(dst + rowBytes), with: content.pixels[src..<(src + rowBytes)])
-        }
-        data.replaceSubrange((H - BAND) * rowBytes..<(H * rowBytes), with: header.pixels[0..<(BAND * rowBytes)])
-        return PixelBuffer(width: W, height: H, pixels: data)
-    }
-    tb.expectEqual(FixedBandDetector.trailingBand(frames: [stickyBottom(y: 200), stickyBottom(y: 176)],
-                                                  horizontal: false, maxLines: H / 2),
-                   40, "底部固定工具栏 40 行 → 尾侧检测出 40")
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [stickyBottom(y: 200), stickyBottom(y: 176)],
-                                                 horizontal: false, maxLines: H / 2),
-                   0, "底部固定工具栏不影响首侧检测")
-
-    // 水平滚动：最左侧固定侧栏（列）
-    let wideContent = capContent(width: 420, height: 96, seed: 5)
-    let sideBar = capContent(width: 30, height: 96, seed: 888)
-    func sidebarFrame(x: Int) -> PixelBuffer {
-        var data = [UInt8](repeating: 0, count: 120 * 96 * 4)
-        for row in 0..<96 {
-            for col in 0..<30 {
-                let dst = (row * 120 + col) * 4
-                let src = (row * 30 + col) * 4
-                data.replaceSubrange(dst..<(dst + 4), with: sideBar.pixels[src..<(src + 4)])
-            }
-            for col in 30..<120 {
-                let dst = (row * 120 + col) * 4
-                let src = (row * 420 + x + col) * 4
-                data.replaceSubrange(dst..<(dst + 4), with: wideContent.pixels[src..<(src + 4)])
-            }
-        }
-        return PixelBuffer(width: 120, height: 96, pixels: data)
-    }
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sidebarFrame(x: 0), sidebarFrame(x: 24)],
-                                                 horizontal: true, maxLines: 60),
-                   30, "左侧固定侧栏 30 列 → 水平方向检测出 30")
-    tb.expectEqual(FixedBandDetector.leadingBand(frames: [sidebarFrame(x: 0), sidebarFrame(x: 24)],
-                                                 horizontal: false, maxLines: 48),
-                   0, "侧栏画面按垂直方向看不该判成顶部固定条带")
-
     // 指纹版（会话常驻只用指纹、不留整帧）：结论与整帧版一致，不需要水平方向时不计算列指纹
-    let sigA = FrameLineSignature(frame: sticky(y: 0), includeColumns: false)!
-    let sigB = FrameLineSignature(frame: sticky(y: 24), includeColumns: false)!
-    tb.expect(sigA.columnHashes == nil, "不检测水平方向时不算列指纹（省内存省计算）")
-    tb.expectEqual(FixedBandDetector.leadingBand(signatures: [sigA, sigB], horizontal: false, maxLines: H / 2),
+    let sigA = FrameLineSignature(frame: sticky(y: 0))!
+    let sigB = FrameLineSignature(frame: sticky(y: 24))!
+    tb.expectEqual(FixedBandDetector.leadingBand(signatures: [sigA, sigB], maxLines: H / 2),
                    40, "指纹版：吸顶栏 40 行")
-    tb.expectEqual(FixedBandDetector.trailingBand(signatures: [sigA, sigB], horizontal: false, maxLines: H / 2),
-                   0, "指纹版：尾侧没有固定条带")
-    tb.expectEqual(FixedBandDetector.leadingBand(signatures: [sigB, sigB], horizontal: false, maxLines: H / 2),
+    tb.expectEqual(FixedBandDetector.leadingBand(signatures: [sigB, sigB], maxLines: H / 2),
                    0, "指纹版：两帧完全一样（没在滚）→ 0")
-    let sigWideA = FrameLineSignature(frame: sidebarFrame(x: 0), includeColumns: true)!
-    let sigWideB = FrameLineSignature(frame: sidebarFrame(x: 24), includeColumns: true)!
-    tb.expectEqual(FixedBandDetector.leadingBand(signatures: [sigWideA, sigWideB], horizontal: true, maxLines: 60),
-                   30, "指纹版：左侧固定侧栏 30 列")
-
     // ============================================================
     // MARK: - 带吸顶栏的配准：探针避开固定元素
     // ============================================================

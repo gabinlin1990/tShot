@@ -307,7 +307,7 @@ final class LongCaptureController: @unchecked Sendable {
         var shiftHint: Int?
         if let last = lastSeenFrame {
             let frameLines = buffer.height
-            if let shift = FrameChangeProbe.estimateShift(previous: last.view, current: view, horizontal: false),
+            if let shift = FrameChangeProbe.estimateShift(previous: last.view, current: view),
                shift > 0, frameLines > 0 {
                 shiftFraction = Double(shift) / Double(frameLines)
                 shiftHint = shift

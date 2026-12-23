@@ -168,7 +168,7 @@ struct LongCaptureSession {
     /// 把这一帧的逐行指纹记进检测窗口（只留最近几帧，尺寸不一致的帧直接丢掉）。
     /// 只支持向下滚动 → 只需要行指纹，不计算列指纹。
     private mutating func remember(_ frame: CanvasView) {
-        guard let signature = FrameLineSignature(view: frame, includeColumns: false) else { return }
+        guard let signature = FrameLineSignature(view: frame) else { return }
         if let last = recentSignatures.last,
            last.width != signature.width || last.height != signature.height {
             recentSignatures.removeAll()
@@ -190,8 +190,7 @@ struct LongCaptureSession {
         // 固定条带超过半屏就没有可比对的内容了，截一半
         let maxLines = frameLines / 2
         guard maxLines > 0 else { return stored }
-        let detected = FixedBandDetector.leadingBand(signatures: recentSignatures,
-                                                     horizontal: false, maxLines: maxLines)
+        let detected = FixedBandDetector.leadingBand(signatures: recentSignatures, maxLines: maxLines)
         if detected > 0 {
             bandMisses = 0
             leadingBand = detected

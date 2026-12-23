@@ -95,3 +95,29 @@ extension ScrollStitch {
         }
     }
 }
+
+
+// MARK: - 旧像素帧接口的测试便利入口（app 只保留 CanvasView 单向实现）
+
+extension FrameChangeProbe {
+    /// 像素帧版（测试用）：安全借用指针走 `CanvasView` 入口
+    static func estimateShift(previous: PixelBuffer, current: PixelBuffer) -> Int? {
+        previous.pixels.withUnsafeBufferPointer { pb in
+            current.pixels.withUnsafeBufferPointer { cb in
+                estimateShift(previous: CanvasView(base: pb.baseAddress ?? CanvasView.emptyPointer,
+                                                   width: previous.width, height: previous.height),
+                              current: CanvasView(base: cb.baseAddress ?? CanvasView.emptyPointer,
+                                                  width: current.width, height: current.height))
+            }
+        }
+    }
+}
+
+extension FixedBandDetector {
+    /// 整帧像素版（测试用）：转成行指纹再测（app 只用指纹版）
+    static func leadingBand(frames: [PixelBuffer], maxLines: Int) -> Int {
+        let signatures = frames.compactMap { FrameLineSignature(frame: $0) }
+        guard signatures.count == frames.count else { return 0 }
+        return leadingBand(signatures: signatures, maxLines: maxLines)
+    }
+}

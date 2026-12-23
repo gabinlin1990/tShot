@@ -9,22 +9,12 @@ enum FrameChangeProbe {
     /// 每条线抽样多少个像素做指纹
     static let signatureSamples = 24
 
-    /// 每条线的指纹（长度 = 线数）。线 = 行（垂直滚动）/ 列（水平滚动）。
-    static func lineSignatures(_ buffer: PixelBuffer, horizontal: Bool) -> [UInt64] {
-        buffer.pixels.withUnsafeBufferPointer { p in
-            let view = CanvasView(base: p.baseAddress ?? CanvasView.emptyPointer,
-                                  width: buffer.width, height: buffer.height)
-            return lineSignatures(view, horizontal: horizontal)
-        }
-    }
-
-    /// 帧视图版指纹（长截图抓帧用 mmap 帧缓冲时走这里）
-    static func lineSignatures(_ view: CanvasView, horizontal: Bool) -> [UInt64] {
-        let lineCount = horizontal ? view.width : view.height
-        let lineLength = horizontal ? view.height : view.width
+    /// 每条线的指纹（长度 = 行数；只支持垂直滚动的行指纹，每行抽 24 个像素做 FNV 哈希）
+    static func lineSignatures(_ view: CanvasView) -> [UInt64] {
+        let lineCount = view.height
+        let lineLength = view.width
         guard lineCount > 0, lineLength > 0 else { return [] }
-        let posStride = horizontal ? view.width * 4 : 4
-        let lineStride = horizontal ? 4 : view.width * 4
+        let lineStride = view.width * 4
         let samples = max(1, min(signatureSamples, lineLength))
 
         var signatures = [UInt64](repeating: 0, count: lineCount)
@@ -33,7 +23,7 @@ enum FrameChangeProbe {
             var h: UInt64 = 1469598103934665603
             for s in 0..<samples {
                 let pos = samples == 1 ? 0 : s * (lineLength - 1) / (samples - 1)
-                let index = line * lineStride + pos * posStride
+                let index = line * lineStride + pos * 4
                 h = (h ^ UInt64(p[index])) &* 1099511628211
                 h = (h ^ UInt64(p[index + 1])) &* 1099511628211
                 h = (h ^ UInt64(p[index + 2])) &* 1099511628211
@@ -43,27 +33,12 @@ enum FrameChangeProbe {
         return signatures
     }
 
-    /// 快速估位移：这一帧相对上一帧内容移动了多少条线（绝对值）。
+    /// 快速估位移：这一帧相对上一帧内容移动了多少行（绝对值；~0.3ms）。
     /// - Returns: 0 = 没动；nil = 尺寸不一致 / 太短，估不出
-    static func estimateShift(previous: PixelBuffer, current: PixelBuffer,
-                              horizontal: Bool) -> Int? {
-        previous.pixels.withUnsafeBufferPointer { pb in
-            current.pixels.withUnsafeBufferPointer { cb in
-                let p = CanvasView(base: pb.baseAddress ?? CanvasView.emptyPointer,
-                                   width: previous.width, height: previous.height)
-                let c = CanvasView(base: cb.baseAddress ?? CanvasView.emptyPointer,
-                                   width: current.width, height: current.height)
-                return estimateShift(previous: p, current: c, horizontal: horizontal)
-            }
-        }
-    }
-
-    /// 帧视图版位移估计
-    static func estimateShift(previous: CanvasView, current: CanvasView,
-                              horizontal: Bool) -> Int? {
+    static func estimateShift(previous: CanvasView, current: CanvasView) -> Int? {
         guard previous.width == current.width, previous.height == current.height else { return nil }
-        let a = lineSignatures(previous, horizontal: horizontal)
-        let b = lineSignatures(current, horizontal: horizontal)
+        let a = lineSignatures(previous)
+        let b = lineSignatures(current)
         let lines = a.count
         guard lines >= 4, b.count == lines else { return nil }
         if a == b { return 0 }
