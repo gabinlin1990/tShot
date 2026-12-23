@@ -30,7 +30,17 @@ enum OCRHelper {
         var minimumTextHeight: Float
         /// 是否顺带跑一次 Vision 条码检测（默认开）
         var detectBarcodes: Bool = true
+        /// 图像格式："rgba" = 原始 RGBA 预乘字节（主进程省掉 PNG 编解码）；nil / "png" = 兼容旧 PNG 路径
+        var inputFormat: String? = nil
+        var rawWidth: Int? = nil
+        var rawHeight: Int? = nil
+        var rawBytesPerRow: Int? = nil
+        var rawBitmapInfo: UInt32? = nil
     }
+
+    /// 主进程写原始 RGBA 图时用的位图格式（与 `VisionOCRRecognizer` 写入保持一致）
+    static let rawBitmapInfoValue: UInt32 = CGImageAlphaInfo.premultipliedLast.rawValue
+        | CGBitmapInfo.byteOrder32Big.rawValue
 
     struct BarcodePayload: Codable, Equatable {
         var payload: String
@@ -78,6 +88,19 @@ enum OCRHelper {
                 languages: options.languages,
                 minimumTextHeight: options.minimumTextHeight,
                 detectBarcodes: detectBarcodes)
+    }
+
+    /// 原始 RGBA 版本请求（跳过 PNG 编解码；字段与 `rawBitmapInfoValue` 配套）
+    static func makeRawRequest(inputPath: String, options: OCROptions, width: Int, height: Int,
+                               bytesPerRow: Int, bitmapInfo: UInt32 = rawBitmapInfoValue,
+                               detectBarcodes: Bool = true) -> Request {
+        var request = makeRequest(inputPath: inputPath, options: options, detectBarcodes: detectBarcodes)
+        request.inputFormat = "rgba"
+        request.rawWidth = width
+        request.rawHeight = height
+        request.rawBytesPerRow = bytesPerRow
+        request.rawBitmapInfo = bitmapInfo
+        return request
     }
 
     static func options(from request: Request) -> OCROptions {
@@ -153,9 +176,7 @@ enum OCRHelper {
         do {
             let requestData = try Data(contentsOf: URL(fileURLWithPath: requestPath))
             let request = try JSONDecoder().decode(Request.self, from: requestData)
-            let recognized = try recognizeAllDirectly(inputPath: request.inputPath,
-                                                      options: options(from: request),
-                                                      detectBarcodes: request.detectBarcodes)
+            let recognized = try recognizeAll(request: request)
             let data = encodeResponse(lines: recognized.lines, barcodes: recognized.barcodes)
             FileHandle.standardOutput.write(data)
             exit(0)
@@ -172,6 +193,37 @@ enum OCRHelper {
         try recognizeAllDirectly(inputPath: inputPath, options: options, detectBarcodes: true).lines
     }
 
+    /// 按请求读取输入图：优先原始 RGBA（主进程省掉 PNG 编解码），兼容旧 PNG 路径
+    static func loadInputImage(from request: Request) throws -> CGImage {
+        if request.inputFormat == "rgba",
+           let width = request.rawWidth, width > 0,
+           let height = request.rawHeight, height > 0,
+           let rowBytes = request.rawBytesPerRow, rowBytes >= width * 4,
+           let bitmapInfo = request.rawBitmapInfo,
+           let data = try? Data(contentsOf: URL(fileURLWithPath: request.inputPath)),
+           data.count >= rowBytes * height,
+           let space = CGColorSpace(name: CGColorSpace.sRGB),
+           let provider = CGDataProvider(data: data as CFData),
+           let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                               bytesPerRow: rowBytes, space: space,
+                               bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) {
+            return image
+        }
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: request.inputPath) as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw OCRError.invalidImage
+        }
+        return image
+    }
+
+    /// helper 按请求识别（rgba / png 都走这里）
+    static func recognizeAll(request: Request) throws -> Decoded {
+        let image = try loadInputImage(from: request)
+        return try recognizeAll(image: image, options: options(from: request),
+                                detectBarcodes: request.detectBarcodes)
+    }
+
     /// 一次调用识别文字 + 二维码/条码（条码检测失败不影响文字结果）
     static func recognizeAllDirectly(inputPath: String, options: OCROptions,
                                      detectBarcodes: Bool) throws -> Decoded {
@@ -179,6 +231,10 @@ enum OCRHelper {
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw OCRError.invalidImage
         }
+        return try recognizeAll(image: image, options: options, detectBarcodes: detectBarcodes)
+    }
+
+    static func recognizeAll(image: CGImage, options: OCROptions, detectBarcodes: Bool) throws -> Decoded {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = options.level == .accurate ? .accurate : .fast
         request.usesLanguageCorrection = options.usesLanguageCorrection
