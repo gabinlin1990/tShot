@@ -64,10 +64,8 @@ class SelectionView: NSView {
     var styleSaveWorkItem: DispatchWorkItem?
     var styleSavePending = false
 
-    // 取色器（内置 HSV 色盘；开/关状态在 session 里）
-    var pickerHue: CGFloat = 0
-    var pickerSaturation: CGFloat = 0.85
-    var pickerValue: CGFloat = 1
+    // 取色器（内置 HSV 色盘；开/关状态在 session 里，HSV 取值在 picker 里）
+    var picker = ColorPickerState()
 
     // 文本框原位编辑（NSTextView 覆盖在选区上，支持中文输入法）
     var textEditor: NSTextView?

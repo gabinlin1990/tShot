@@ -37,32 +37,24 @@ extension SelectionView {
             var s: CGFloat = 0
             var v: CGFloat = 0
             rgb.getHue(&h, saturation: &s, brightness: &v, alpha: nil)
-            pickerHue = h
-            pickerSaturation = s
-            pickerValue = v
+            picker.set(hue: h, saturation: s, value: v)
         }
         session.setPickerOpen(true)
         needsDisplay = true
     }
 
     func pickColorFromWheel(_ point: CGPoint, layout: SelectionPickerLayout) {
-        let hs = AnnotationGeometry.hueSaturation(
-            inWheelAt: point,
-            center: layout.wheelCenter,
-            radius: layout.wheelRadius
-        )
-        pickerHue = hs.hue
-        pickerSaturation = hs.saturation
+        picker.dragWheel(to: point, center: layout.wheelCenter, radius: layout.wheelRadius)
         applyPickerColor()
     }
 
     func pickValue(_ point: CGPoint, layout: SelectionPickerLayout) {
-        pickerValue = AnnotationGeometry.brightness(inValueBarAt: point, rect: layout.valueRect)
+        picker.dragValueBar(to: point, in: layout.valueRect)
         applyPickerColor()
     }
 
     func applyPickerColor() {
-        let rgb = AnnotationGeometry.rgbFromHSV(h: pickerHue, s: pickerSaturation, v: pickerValue)
+        let rgb = picker.rgb
         let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
         applyColor(color)
     }

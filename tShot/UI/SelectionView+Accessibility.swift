@@ -57,11 +57,11 @@ extension SelectionView {
         }
 
         // 色盘（属性区「自定义颜色」打开时）：色相 / 饱和度 / 明度三个可调滑块
-        if !isRecordingPicker, let picker = pickerLayout() {
-            items += AccessibilityItems.pickerItems(layout: picker,
-                                                    hue: pickerHue,
-                                                    saturation: pickerSaturation,
-                                                    value: pickerValue)
+        if !isRecordingPicker, let layout = pickerLayout() {
+            items += AccessibilityItems.pickerItems(layout: layout,
+                                                    hue: picker.hue,
+                                                    saturation: picker.saturation,
+                                                    value: picker.value)
         }
 
         var children: [Any] = AccessibilityElementFactory.make(items, in: self) { [weak self] action, invocation in
@@ -99,14 +99,7 @@ extension SelectionView {
     /// VoiceOver 调色盘（增 / 减一档）：和拖色轮 / 拖明度条写同一份样式、同样进撤销栈
     func adjustPickerChannel(_ channel: PickerChannel, bySteps steps: Int) {
         let before = currentStyle().color
-        switch channel {
-        case .hue:
-            pickerHue = AccessibilityItems.steppedChannelValue(current: pickerHue, steps: steps)
-        case .saturation:
-            pickerSaturation = AccessibilityItems.steppedChannelValue(current: pickerSaturation, steps: steps)
-        case .brightness:
-            pickerValue = AccessibilityItems.steppedChannelValue(current: pickerValue, steps: steps)
-        }
+        picker.step(channel, bySteps: steps)
         performEdit {
             applyPickerColor()
         }

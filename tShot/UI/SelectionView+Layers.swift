@@ -346,8 +346,8 @@ extension SelectionView {
                 )
                 SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
             }
-            if let picker = pickerLayout() {
-                SelectionToolbarPainter.drawPicker(picker, hue: pickerHue, saturation: pickerSaturation, value: pickerValue)
+            if let layout = pickerLayout() {
+                SelectionToolbarPainter.drawPicker(layout, hue: picker.hue, saturation: picker.saturation, value: picker.value)
             }
             drawMagnifier()
             drawShortcutToast()
