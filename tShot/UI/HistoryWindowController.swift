@@ -1,5 +1,6 @@
 import Cocoa
 import ImageIO
+import Quartz
 
 /// 历史截图窗口：网格展示截图暂存（`ShelfStore`）里的截图，选中后复制到剪贴板或贴到屏幕。
 /// 每次打开都重新读暂存并自动选中最新一张；关闭后控制器保留，再次打开复用。
@@ -89,6 +90,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         collectionView.onDoubleClick = { [weak self] indexPath in self?.doubleClicked(indexPath) }
         collectionView.onMoveSelection = { [weak self] delta in self?.moveSelection(by: delta) }
         collectionView.onDeleteSelection = { [weak self] in self?.deleteSelected() }
+        collectionView.onQuickLook = { [weak self] in self?.toggleQuickLook() }
 
         scrollView.frame = NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width,
                                   height: bounds.height - Self.bottomBarHeight)
@@ -255,11 +257,12 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         emptyContainer.isHidden = !isEmpty
         summaryLabel.stringValue = isEmpty
             ? ""
-            : L10n.t("共 \(entries.count) 张 · 双击复制 · ←→ 切换 · Delete 删除",
-                     "\(entries.count) stored · double-click copies · arrows switch · Delete removes")
+            : L10n.t("共 \(entries.count) 张 · 双击复制 · 空格预览 · Delete 删除",
+                     "\(entries.count) stored · double-click copies · Space previews · Delete removes")
         if let content = window?.contentView {
             layoutChrome(in: content.bounds)
         }
+        refreshQuickLookIfVisible()
     }
 
     private func updateActionButtons() {
@@ -337,6 +340,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         }
         let menu = NSMenu()
         let items: [(String, Selector)] = [
+            (L10n.t("快速预览（空格）", "Quick Look (Space)"), #selector(quickLookSelected)),
             (L10n.t("复制到剪贴板", "Copy to Clipboard"), #selector(copySelected)),
             (L10n.t("贴到屏幕", "Pin to Screen"), #selector(pinSelected)),
             (L10n.t("在 Finder 中显示", "Reveal in Finder"), #selector(revealSelected)),
@@ -360,6 +364,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         collectionView.selectItems(at: [indexPath], scrollPosition: [.nearestHorizontalEdge, .nearestVerticalEdge])
         selectedID = entries[next].id
         updateActionButtons()
+        refreshQuickLookIfVisible()
     }
 
 
@@ -372,7 +377,56 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         copySelected()
     }
 
+    // MARK: - Quick Look（空格预览原图，系统 QLPreviewPanel 按需读取 PNG）
+
+    private func selectedFileURL() -> URL? {
+        guard let entry = selectedEntry else { return nil }
+        return store.directory.appendingPathComponent(entry.fileName)
+    }
+
+    /// 空格 / 右键「快速预览」：弹出或收起系统 Quick Look 预览面板
+    private func toggleQuickLook() {
+        guard selectedFileURL() != nil else {
+            NSSound.beep()
+            return
+        }
+        if let panel = QLPreviewPanel.shared(), panel.isVisible {
+            panel.orderOut(nil)
+            return
+        }
+        guard let panel = QLPreviewPanel.shared() else { return }
+        panel.dataSource = self
+        panel.delegate = self
+        panel.currentPreviewItemIndex = 0
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func quickLookSelected() {
+        toggleQuickLook()
+    }
+
+    /// 选中项变了 / 缓存刷新时，若预览面板正开着就同步刷新或收起
+    private func refreshQuickLookIfVisible() {
+        guard QLPreviewPanel.sharedPreviewPanelExists(),
+              let panel = QLPreviewPanel.shared(), panel.isVisible else { return }
+        if selectedEntry == nil {
+            panel.orderOut(nil)
+        } else {
+            panel.currentPreviewItemIndex = 0
+            panel.reloadData()
+        }
+    }
+
+    private func closeQuickLookIfNeeded() {
+        guard QLPreviewPanel.sharedPreviewPanelExists(),
+              let panel = QLPreviewPanel.shared() else { return }
+        if panel.isVisible { panel.orderOut(nil) }
+        if panel.dataSource === self { panel.dataSource = nil }
+        if panel.delegate === self { panel.delegate = nil }
+    }
+
     @objc private func closeWindow() {
+        closeQuickLookIfNeeded()
         close()
     }
 
@@ -393,6 +447,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     /// 窗口关闭后控制器会被保留复用，缩略图缓存（最多 30 张 480px）不能一直占着内存
     func windowWillClose(_ notification: Notification) {
+        closeQuickLookIfNeeded()
         thumbnailLoadToken &+= 1   // 丢弃还在路上的解码结果
         thumbnails.removeAll()
         entries.removeAll()
@@ -427,6 +482,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
             selectedID = entries[indexPath.item].id
         }
         updateActionButtons()
+        refreshQuickLookIfVisible()
     }
 
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
@@ -437,12 +493,26 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     }
 }
 
+extension HistoryWindowController: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    func numberOfPreviewItems(in panel: QLPreviewPanel) -> Int {
+        selectedEntry == nil ? 0 : 1
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel, previewItemAt index: Int) -> QLPreviewItem {
+        guard let url = selectedFileURL() else {
+            return NSURL(fileURLWithPath: store.directory.path)
+        }
+        return url as NSURL
+    }
+}
+
 /// 历史网格：接管右键菜单（按点击位置选中）与双击（复制并关闭）
 private final class HistoryCollectionView: NSCollectionView {
     var onMenuForEvent: ((NSEvent) -> NSMenu?)?
     var onDoubleClick: ((IndexPath) -> Void)?
     var onMoveSelection: ((Int) -> Void)?
     var onDeleteSelection: (() -> Void)?
+    var onQuickLook: (() -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -454,6 +524,9 @@ private final class HistoryCollectionView: NSCollectionView {
         case 126: onMoveSelection?(-3); return   // ↑
         case 51, 117:                            // Delete / Backspace / 前向删除
             onDeleteSelection?()
+            return
+        case 49:                                 // 空格：Quick Look 预览原图
+            onQuickLook?()
             return
         default:
             super.keyDown(with: event)

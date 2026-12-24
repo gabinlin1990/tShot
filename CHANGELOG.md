@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [Unreleased]
+
+### 系统集成：历史截图 Quick Look 预览
+- 历史截图窗口选中缩略图后按**空格**（或右键「快速预览」）调用系统 `QLPreviewPanel` 预览原 PNG，再按空格/Esc 收起；不复制大图进内存，按需由 Quick Look 读取
+- 方向键切换选中时预览面板同步 `reloadData()`；删空/关窗自动收起并断开 dataSource/delegate
+
 ## [1.0.35] - 2026-12-24
 
 ### 视觉优化（无新增图片/背景资源）
