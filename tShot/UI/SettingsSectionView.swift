@@ -14,8 +14,8 @@ final class SettingsSectionView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// 分区标题区域高度（顶部 30pt 留给标题 + 分隔线）
-    static let headerHeight: CGFloat = 30
+    /// 分区标题区域高度（顶部 30pt 留给标题 + 分隔线）；事实源在 `SettingsFormLayout`
+    static let headerHeight: CGFloat = SettingsFormLayout.sectionHeaderHeight
 
     override func draw(_ dirtyRect: NSRect) {
         // 标题：小号半粗、略加字距，像配置文件里的分区注释

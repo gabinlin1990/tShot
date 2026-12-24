@@ -231,4 +231,8 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runVersionedSnapshotStoreTests(), 0, "版本化快照传输层断言有失败")
     }
 
+    func testSettingsFormLayout() {
+        XCTAssertEqual(runSettingsFormLayoutTests(), 0, "设置页自动排版断言有失败")
+    }
+
 }

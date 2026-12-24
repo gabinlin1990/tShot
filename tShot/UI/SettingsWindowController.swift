@@ -113,10 +113,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// 窗口尺寸（内容坐标）：左侧分区栏 + 右侧当前页表单
     static let windowSize = CGSize(width: 640, height: 460)
     static let sidebarWidth: CGFloat = 150
-    static let sideMargin: CGFloat = 24
-    static let cardGap: CGFloat = 20
-    static let topMargin: CGFloat = 18
-    static let bottomMargin: CGFloat = 16
 
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
          currentFullScreenConfig: @escaping () -> HotKeyConfig,

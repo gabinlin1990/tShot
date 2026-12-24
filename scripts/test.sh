@@ -50,6 +50,7 @@ swiftc -O \
   tShot/Domain/CaptureNamingContext.swift \
   tShot/Domain/ShelfStore.swift \
   tShot/Domain/VersionedSnapshotStore.swift \
+  tShot/Domain/SettingsFormLayout.swift \
   tShot/Domain/AnnotationGeometry.swift \
   tShot/Domain/AnnotationPainter.swift \
   tShot/Domain/AnnotationRenderer.swift \
@@ -183,6 +184,7 @@ swiftc -O \
   Tests/Domain/PinOpacityTests.swift \
   Tests/Domain/UpdateTests.swift \
   Tests/Domain/VersionedSnapshotStoreTests.swift \
+  Tests/Domain/SettingsFormLayoutTests.swift \
   Tests/Domain/ColorToolsTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"

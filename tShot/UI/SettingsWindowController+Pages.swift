@@ -1,14 +1,51 @@
 import Cocoa
 
 // 设置窗口各分区的表单内容。
-// 新功能要加配置：优先挂到已有分区的页里（追加一个 SettingsSectionSpec）；
+// 新功能要加配置：优先挂到已有分区的页里（往该分区的 builder 里 add 行）；
 // 独立成类再在 SettingsPage 加 case + 这里的 switch 接一页。
-// 每页用「分区标题 + 细分隔线 + 若干行」的简洁排版，不做图标 / 插画 / 卡片。
+// 版式：分区 = 标题（30pt）+ 自上而下自动堆叠的行；行高由 AppKit cell 按真实字体测量（文字换行越多行越高），
+// 分区高度与页面高度统一交给 Domain/SettingsFormLayout 计算，不再手填 y 坐标 / 高度常量。
+// 加行一律走 addPopupRow / addCheckboxRow / addHint / addLabelRow 等 helper。
 
+/// 分区里的一行：测量好的高度 + 安装闭包（拿到该行的 Cocoa 矩形后摆控件）。
+private struct SettingsSectionRow {
+    let height: CGFloat
+    let install: (SettingsSectionView, NSRect) -> Void
+}
+
+/// 一个分区：标题 + 已排好的行；高度 = SettingsFormLayout 按行高相加。
 private struct SettingsSectionSpec {
     let title: String
-    let height: CGFloat
-    let build: (SettingsSectionView, CGFloat) -> Void
+    let rows: [SettingsSectionRow]
+
+    var height: CGFloat {
+        SettingsFormLayout.sectionHeight(rowHeights: rows.map(\.height))
+    }
+
+    /// 把行按槽位装进分区视图（槽位是「距分区顶边向下」，AppKit 是左下原点 → 翻 y）。
+    func install(in section: SettingsSectionView) {
+        let totalHeight = height
+        let slots = SettingsFormLayout.rowSlots(rowHeights: rows.map(\.height))
+        for (row, slot) in zip(rows, slots) {
+            let rect = NSRect(x: 0, y: totalHeight - slot.bottom,
+                              width: section.bounds.width, height: slot.height)
+            row.install(section, rect)
+        }
+    }
+}
+
+/// 收集分区里的行（引用类型：页构建闭包里直接 append，行序即自上而下顺序）。
+private final class SettingsSectionBuilder {
+    let width: CGFloat
+    private(set) var rows: [SettingsSectionRow] = []
+
+    init(width: CGFloat) {
+        self.width = width
+    }
+
+    func add(height: CGFloat, install: @escaping (SettingsSectionView, NSRect) -> Void) {
+        rows.append(SettingsSectionRow(height: height, install: install))
+    }
 }
 
 extension SettingsWindowController {
@@ -29,20 +66,23 @@ extension SettingsWindowController {
         shortcutRecorders.removeAll()
         shortcutResetButtons.removeAll()
 
+        let formWidth = max(scrollView.contentSize.width - SettingsFormLayout.pageSideMargin * 2, 200)
+        let specs: [SettingsSectionSpec]
         switch page {
         case .general:
-            renderPage(generalSections())
+            specs = generalSections(width: formWidth)
         case .shortcuts:
-            renderPage(shortcutSections())
+            specs = shortcutSections(width: formWidth)
         case .capture:
-            renderPage(captureSections())
+            specs = captureSections(width: formWidth)
         case .recording:
-            renderPage(recordingOutputSections())
+            specs = recordingOutputSections(width: formWidth)
         case .annotate:
-            renderPage(annotationSections())
+            specs = annotationSections(width: formWidth)
         case .ocr:
-            renderPage(ocrSections())
+            specs = ocrSections(width: formWidth)
         }
+        renderPage(specs, page: page)
         scrollToTop()
         fadeInPage()
     }
@@ -64,51 +104,72 @@ extension SettingsWindowController {
 
     // MARK: - 排版工具
 
-    private func renderPage(_ specs: [SettingsSectionSpec]) {
+    private func renderPage(_ specs: [SettingsSectionSpec], page: SettingsPage) {
         let clipSize = scrollView.contentSize
         let pageWidth = clipSize.width
-        let sectionWidth = pageWidth - Self.sideMargin * 2
-        let headerHeight: CGFloat = 44
-        let headerGap: CGFloat = 14
-        let sectionsHeight = specs.reduce(0) { $0 + $1.height }
-            + Self.cardGap * CGFloat(max(specs.count - 1, 0))
-        let totalHeight = Self.topMargin + headerHeight + headerGap + sectionsHeight + Self.bottomMargin
-        let documentHeight = max(totalHeight, clipSize.height)
+        let sectionWidth = pageWidth - SettingsFormLayout.pageSideMargin * 2
+
+        let sectionHeights = specs.map(\.height)
+        let documentHeight = max(SettingsFormLayout.pageHeight(sectionHeights: sectionHeights), clipSize.height)
         documentView.frame = NSRect(x: 0, y: 0, width: pageWidth, height: documentHeight)
 
         let header = SettingsPageHeaderView(
-            frame: NSRect(x: Self.sideMargin, y: documentHeight - Self.topMargin - headerHeight,
-                          width: sectionWidth, height: headerHeight),
-            title: selectedPage.title,
-            subtitle: selectedPage.subtitle
+            frame: NSRect(x: SettingsFormLayout.pageSideMargin,
+                          y: documentHeight - SettingsFormLayout.pageTopMargin - SettingsFormLayout.pageHeaderHeight,
+                          width: sectionWidth, height: SettingsFormLayout.pageHeaderHeight),
+            title: page.title,
+            subtitle: page.subtitle
         )
         documentView.addSubview(header)
 
-        var cursorTop = documentHeight - Self.topMargin - headerHeight - headerGap
-        for spec in specs {
+        let slots = SettingsFormLayout.sectionSlots(sectionHeights: sectionHeights)
+        for (spec, slot) in zip(specs, slots) {
             let section = SettingsSectionView(
-                frame: NSRect(x: Self.sideMargin, y: cursorTop - spec.height,
-                              width: sectionWidth, height: spec.height),
+                frame: NSRect(x: SettingsFormLayout.pageSideMargin,
+                              y: documentHeight - slot.bottom,
+                              width: sectionWidth, height: slot.height),
                 title: spec.title
             )
             documentView.addSubview(section)
-            spec.build(section, sectionWidth)
-            cursorTop -= spec.height + Self.cardGap
+            spec.install(in: section)
         }
     }
 
-    private func makeLabel(_ text: String, weight: NSFont.Weight = .regular) -> NSTextField {
+    /// 新建一个分区：宽度 = 内容区宽度，行由 build 闭包按顺序添加。
+    private func makeSection(_ title: String, width: CGFloat,
+                             _ build: (SettingsSectionBuilder) -> Void) -> SettingsSectionSpec {
+        let builder = SettingsSectionBuilder(width: width)
+        build(builder)
+        return SettingsSectionSpec(title: title, rows: builder.rows)
+    }
+
+    /// 控件按给定宽度排版需要的高度（交给 AppKit cell 实测，字体 / 换行 / 内边距与真实绘制一致）。
+    private static func measuredHeight(of control: NSControl, width: CGFloat) -> CGFloat {
+        guard let cell = control.cell else { return 0 }
+        let bounds = NSRect(x: 0, y: 0, width: max(width, 1), height: .greatestFiniteMagnitude)
+        return ceil(cell.cellSize(forBounds: bounds).height)
+    }
+
+    /// 普通标签（12pt）；默认允许按宽度换行（popup / 依赖行等窄列英文长词不再被裁掉）。
+    private func makeLabel(_ text: String, weight: NSFont.Weight = .regular, wrapping: Bool = true) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = NSFont.systemFont(ofSize: 12, weight: weight)
+        if wrapping {
+            label.maximumNumberOfLines = 0
+            label.lineBreakMode = .byWordWrapping
+            label.cell?.wraps = true
+        }
         return label
     }
 
+    /// 说明小字（11pt 次级色）：不限行数，完整显示（长英文说明 3–4 行也不会被截断）。
     private func makeHint(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = NSFont.systemFont(ofSize: 11)
         label.textColor = .secondaryLabelColor
-        label.maximumNumberOfLines = 2
+        label.maximumNumberOfLines = 0
         label.lineBreakMode = .byWordWrapping
+        label.cell?.wraps = true
         return label
     }
 
@@ -126,173 +187,235 @@ extension SettingsWindowController {
         return button
     }
 
-    // MARK: - 表单行（统一列宽与内容坐标，少手算、少重复五行配置）
+    // MARK: - 表单行 helper（只声明内容与对齐口径，y / 行高由布局自动算）
 
-    /// 标签 + 下拉框一行：标签列固定 110pt、控件列从 118pt 起（与全页其它行对齐，
-    /// 标签底边比下拉框高 4pt 垂直居中）。填充选项 + 初始选中（nil = 留给 refresh 函数补选）
-    /// + 绑 target/action。返回标签（需要按状态隐藏 / 留引用时用）。
+    /// 标签 + 下拉框一行：标签列 110pt、控件列 118pt 起；标签换行时行自动长高、控件垂直居中。
+    /// 填选项 + 初始选中（nil = 留给 refresh 函数补选）+ 绑 target/action；
+    /// `helpText` 非 nil 时在控件右侧 8pt 放 20×20 的 ? 说明按钮。
     @discardableResult
-    private func addPopupRow(to section: SettingsSectionView,
+    private func addPopupRow(to builder: SettingsSectionBuilder,
                              label: String,
-                             labelY y: CGFloat,
                              popup: NSPopUpButton,
                              popupWidth: CGFloat,
                              titles: [String],
                              selectedIndex: Int? = nil,
-                             action: Selector) -> NSTextField {
-        let labelView = makeLabel(label)
-        labelView.frame = NSRect(x: 0, y: y, width: 110, height: 18)
-        section.addSubview(labelView)
-
-        popup.frame = NSRect(x: 118, y: y - 4, width: popupWidth, height: 26)
+                             helpText: String? = nil,
+                             action: Selector) -> (label: NSTextField, helpButton: NSButton?) {
         popup.removeAllItems()
         popup.addItems(withTitles: titles)
         if let selectedIndex { popup.selectItem(at: selectedIndex) }
         popup.target = self
         popup.action = action
-        section.addSubview(popup)
-        return labelView
+
+        let labelView = makeLabel(label)
+        let labelWidth: CGFloat = 110
+        let labelHeight = max(18, Self.measuredHeight(of: labelView, width: labelWidth))
+        let rowHeight = max(26, labelHeight)
+        if let helpText {
+            let helpButton = makeHelpButton(helpText)
+            builder.add(height: rowHeight) { section, rect in
+                labelView.frame = NSRect(x: rect.minX, y: rect.midY - labelHeight / 2,
+                                         width: labelWidth, height: labelHeight)
+                popup.frame = NSRect(x: rect.minX + 118, y: rect.midY - 13, width: popupWidth, height: 26)
+                helpButton.frame = NSRect(x: rect.minX + 118 + popupWidth + 8, y: rect.midY - 10,
+                                          width: 20, height: 20)
+                section.addSubview(labelView)
+                section.addSubview(popup)
+                section.addSubview(helpButton)
+            }
+            return (labelView, helpButton)
+        }
+        builder.add(height: rowHeight) { section, rect in
+            labelView.frame = NSRect(x: rect.minX, y: rect.midY - labelHeight / 2,
+                                     width: labelWidth, height: labelHeight)
+            popup.frame = NSRect(x: rect.minX + 118, y: rect.midY - 13, width: popupWidth, height: 26)
+            section.addSubview(labelView)
+            section.addSubview(popup)
+        }
+        return (labelView, nil)
     }
 
-    /// 复选框一行：通栏、高 24pt。
-    private func addCheckboxRow(to section: SettingsSectionView,
-                                width: CGFloat,
+    /// 复选框一行：标题按可用宽度换行（按钮 cell 实测高度），英文长句不会被单行裁掉。
+    private func addCheckboxRow(to builder: SettingsSectionBuilder,
                                 checkbox: NSButton,
                                 title: String,
-                                y: CGFloat,
                                 isOn: Bool,
                                 action: Selector) {
         checkbox.title = title
-        checkbox.frame = NSRect(x: 0, y: y, width: width, height: 24)
         checkbox.state = isOn ? .on : .off
         checkbox.target = self
         checkbox.action = action
-        section.addSubview(checkbox)
+        checkbox.cell?.wraps = true
+        checkbox.cell?.lineBreakMode = .byWordWrapping
+        let rowWidth = builder.width
+        let titleHeight = Self.measuredHeight(of: checkbox, width: rowWidth)
+        let rowHeight = max(24, titleHeight + 8)
+        builder.add(height: rowHeight) { section, rect in
+            checkbox.frame = NSRect(x: rect.minX, y: rect.midY - rowHeight / 2, width: rowWidth, height: rowHeight)
+            section.addSubview(checkbox)
+        }
     }
 
-    /// 说明小字（11pt 次级色）：通栏放好并返回（需要留引用 / 改属性时用）。
+    /// 说明小字一行：通栏、按实际换行测高（中英文行数不同各自撑高自己的分区）。
     @discardableResult
-    private func addHint(to section: SettingsSectionView,
-                         width: CGFloat,
-                         _ text: String,
-                         y: CGFloat,
-                         height: CGFloat) -> NSTextField {
+    private func addHint(to builder: SettingsSectionBuilder, _ text: String) -> NSTextField {
         let hint = makeHint(text)
-        hint.frame = NSRect(x: 0, y: y, width: width, height: height)
-        section.addSubview(hint)
+        let hintWidth = builder.width
+        let hintHeight = max(16, Self.measuredHeight(of: hint, width: hintWidth))
+        builder.add(height: hintHeight) { section, rect in
+            hint.frame = NSRect(x: rect.minX, y: rect.midY - hintHeight / 2, width: hintWidth, height: hintHeight)
+            section.addSubview(hint)
+        }
         return hint
     }
 
-    /// 普通标签：放好并返回（需要改字色 / 字重 / 留引用时用）。
+    /// 普通标签一行：默认通栏可换行，返回标签供改字色 / 字重。
     @discardableResult
-    private func addLabel(to section: SettingsSectionView,
-                          _ text: String,
-                          x: CGFloat = 0,
-                          y: CGFloat,
-                          width: CGFloat,
-                          height: CGFloat = 18,
-                          weight: NSFont.Weight = .regular) -> NSTextField {
+    private func addLabelRow(to builder: SettingsSectionBuilder,
+                             _ text: String,
+                             width: CGFloat? = nil,
+                             weight: NSFont.Weight = .regular) -> NSTextField {
         let label = makeLabel(text, weight: weight)
-        label.frame = NSRect(x: x, y: y, width: width, height: height)
-        section.addSubview(label)
+        let columnWidth = width ?? builder.width
+        let height = max(18, Self.measuredHeight(of: label, width: columnWidth))
+        builder.add(height: height) { section, rect in
+            label.frame = NSRect(x: rect.minX, y: rect.midY - height / 2, width: columnWidth, height: height)
+            section.addSubview(label)
+        }
         return label
     }
 
-    /// 圆角按钮：放好并返回（需要改 controlSize / 字体 / 留引用时用）。
+    /// 圆角按钮一行（左对齐，固定尺寸）。
     @discardableResult
-    private func addButton(to section: SettingsSectionView,
-                           title: String,
-                           action: Selector,
-                           x: CGFloat,
-                           y: CGFloat,
-                           width: CGFloat,
-                           height: CGFloat) -> NSButton {
+    private func addButtonRow(to builder: SettingsSectionBuilder,
+                              title: String,
+                              action: Selector,
+                              width: CGFloat,
+                              height: CGFloat = 26) -> NSButton {
         let button = makeResetButton(title: title, action: action)
-        button.frame = NSRect(x: x, y: y, width: width, height: height)
-        section.addSubview(button)
+        builder.add(height: height) { section, rect in
+            button.frame = NSRect(x: rect.minX, y: rect.midY - height / 2, width: width, height: height)
+            section.addSubview(button)
+        }
         return button
     }
 
-    /// 文件类型旁的 ? 说明按钮（20×20）。
-    private func addHelpButton(to section: SettingsSectionView, helpText: String,
-                               x: CGFloat, y: CGFloat) -> NSButton {
-        let button = makeHelpButton(helpText)
-        button.frame = NSRect(x: x, y: y, width: 20, height: 20)
-        section.addSubview(button)
-        return button
+    /// 「标签列 110pt + 值列（118pt 起）」两列文本行：两边都按列宽换行测高，行高取较大者（OCR 依赖 / 状态）。
+    private func addPairRow(to builder: SettingsSectionBuilder,
+                            label: String,
+                            value: String,
+                            valueWeight: NSFont.Weight = .regular,
+                            valueColor: NSColor? = nil) {
+        let labelView = makeLabel(label)
+        let valueView = makeLabel(value, weight: valueWeight)
+        if let valueColor { valueView.textColor = valueColor }
+        let labelWidth: CGFloat = 110
+        let valueWidth = max(builder.width - 118, 120)
+        let labelHeight = max(18, Self.measuredHeight(of: labelView, width: labelWidth))
+        let valueHeight = max(18, Self.measuredHeight(of: valueView, width: valueWidth))
+        let rowHeight = max(labelHeight, valueHeight)
+        builder.add(height: rowHeight) { section, rect in
+            labelView.frame = NSRect(x: rect.minX, y: rect.midY - labelHeight / 2,
+                                     width: labelWidth, height: labelHeight)
+            valueView.frame = NSRect(x: rect.minX + 118, y: rect.midY - valueHeight / 2,
+                                     width: valueWidth, height: valueHeight)
+            section.addSubview(labelView)
+            section.addSubview(valueView)
+        }
     }
 
-    /// 保存目录行：路径标签（上方 `labelY`）+「选择目录… / 恢复默认目录」两按钮（标签下方 32pt）。
-    private func addDirectoryControls(to section: SettingsSectionView,
-                                      width: CGFloat,
-                                      labelY: CGFloat,
+    /// 保存目录：路径标签（单行截断，路径再长也不撑破）+「选择目录… / 恢复默认目录」按钮行。
+    private func addDirectoryControls(to builder: SettingsSectionBuilder,
                                       chooseAction: Selector,
                                       resetAction: Selector) -> (label: PathTextField, resetButton: NSButton) {
         let pathLabel = PathTextField(labelWithString: "")
-        pathLabel.frame = NSRect(x: 0, y: labelY, width: width, height: 16)
         pathLabel.font = NSFont.systemFont(ofSize: 11)
         pathLabel.textColor = .secondaryLabelColor
         pathLabel.lineBreakMode = .byTruncatingMiddle
-        section.addSubview(pathLabel)
+        builder.add(height: 18) { section, rect in
+            pathLabel.frame = rect
+            section.addSubview(pathLabel)
+        }
 
-        addButton(to: section, title: L10n.t("选择目录…", "Choose Folder…"), action: chooseAction,
-                  x: 0, y: labelY - 32, width: 130, height: 26)
-        let resetButton = addButton(to: section, title: L10n.t("恢复默认目录", "Reset Folder"),
-                                    action: resetAction, x: 138, y: labelY - 32, width: 130, height: 26)
+        let chooseButton = makeResetButton(title: L10n.t("选择目录…", "Choose Folder…"), action: chooseAction)
+        let resetButton = makeResetButton(title: L10n.t("恢复默认目录", "Reset Folder"), action: resetAction)
+        builder.add(height: 26) { section, rect in
+            chooseButton.frame = NSRect(x: rect.minX, y: rect.minY, width: 130, height: 26)
+            resetButton.frame = NSRect(x: rect.minX + 138, y: rect.minY, width: 130, height: 26)
+            section.addSubview(chooseButton)
+            section.addSubview(resetButton)
+        }
         return (pathLabel, resetButton)
     }
 
     // MARK: - 通用：语言 / 状态栏 / 启动
 
-    private func generalSections() -> [SettingsSectionSpec] {
+    private func generalSections(width: CGFloat) -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("语言", "Language"), height: 70) { section, _ in
-                self.addPopupRow(to: section, label: L10n.t("界面语言", "Interface language"), labelY: 14,
+            makeSection(L10n.t("语言", "Language"), width: width) { b in
+                self.addPopupRow(to: b, label: L10n.t("界面语言", "Interface language"),
                                  popup: self.languagePopup, popupWidth: 200,
                                  titles: AppLanguage.allCases.map(\.displayName),
                                  selectedIndex: AppLanguage.allCases.firstIndex(of: L10n.language),
                                  action: #selector(self.languageChanged))
             },
-            SettingsSectionSpec(title: L10n.t("状态栏", "Menu Bar"), height: 102) { section, width in
-                self.addCheckboxRow(to: section, width: width, checkbox: self.statusBarCheckbox,
+            makeSection(L10n.t("状态栏", "Menu Bar"), width: width) { b in
+                self.addCheckboxRow(to: b, checkbox: self.statusBarCheckbox,
                                     title: L10n.t("在状态栏显示 tShot 图标",
                                                   "Show tShot icon in the menu bar"),
-                                    y: 44, isOn: StatusBarVisibility.showsIcon,
+                                    isOn: StatusBarVisibility.showsIcon,
                                     action: #selector(self.statusBarVisibilityChanged))
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "默认隐藏（用快捷键即可，双击 App 图标也能打开本设置）；录制时的红色停止按钮是独立状态项，不受这里影响。",
                     "Hidden by default (shortcuts still work; double-click the app icon to open Settings). The red stop button while recording is a separate item and is not affected."
-                ), y: 8, height: 32)
+                ))
             },
-            SettingsSectionSpec(title: L10n.t("启动", "Startup"), height: 102) { section, width in
-                self.addCheckboxRow(to: section, width: width, checkbox: self.launchAtLoginCheckbox,
+            makeSection(L10n.t("启动", "Startup"), width: width) { b in
+                self.addCheckboxRow(to: b, checkbox: self.launchAtLoginCheckbox,
                                     title: L10n.t("登录 macOS 后自动启动 tShot", "Launch tShot at login"),
-                                    y: 44, isOn: self.launchAtLoginCheckbox.state == .on,
+                                    isOn: LaunchAtLoginService.state.isOn,
                                     action: #selector(self.launchAtLoginToggled))
-                self.launchAtLoginHint = self.addHint(to: section, width: width, "", y: 8, height: 32)
+                // 用当前状态的真实文案测高（切开关后文案长度接近，不会溢出）
+                self.launchAtLoginHint = self.addHint(
+                    to: b,
+                    LaunchAtLoginStore.hintText(for: LaunchAtLoginService.state)
+                )
                 self.refreshLaunchAtLogin()
             },
-            SettingsSectionSpec(title: L10n.t("更新", "Updates"), height: 94) { section, width in
-                self.addLabel(to: section,
-                              L10n.t("当前版本 \(self.appVersionText)",
-                                     "Current version \(self.appVersionText)"),
-                              y: 34, width: 220)
-                self.addButton(to: section, title: L10n.t("检查更新…", "Check for Updates…"),
-                               action: #selector(self.checkForUpdatesFromSettings),
-                               x: 230, y: 30, width: 130, height: 26)
-                self.addHint(to: section, width: width, L10n.t(
+            makeSection(L10n.t("更新", "Updates"), width: width) { b in
+                // 版本号（单行截断）左，检查更新按钮贴右；窄宽度 / 长版本号也不会叠在一起
+                let versionLabel = self.makeLabel(
+                    L10n.t("当前版本 \(self.appVersionText)", "Current version \(self.appVersionText)"),
+                    wrapping: false
+                )
+                versionLabel.lineBreakMode = .byTruncatingTail
+                let buttonWidth: CGFloat = 130
+                let labelWidth = max(b.width - buttonWidth - 12, 80)
+                let labelHeight = max(18, Self.measuredHeight(of: versionLabel, width: labelWidth))
+                let rowHeight = max(26, labelHeight)
+                let checkButton = self.makeResetButton(title: L10n.t("检查更新…", "Check for Updates…"),
+                                                       action: #selector(self.checkForUpdatesFromSettings))
+                b.add(height: rowHeight) { section, rect in
+                    versionLabel.frame = NSRect(x: rect.minX, y: rect.midY - labelHeight / 2,
+                                                width: labelWidth, height: labelHeight)
+                    checkButton.frame = NSRect(x: rect.maxX - buttonWidth, y: rect.midY - 13,
+                                               width: buttonWidth, height: 26)
+                    section.addSubview(versionLabel)
+                    section.addSubview(checkButton)
+                }
+                self.addHint(to: b, L10n.t(
                     "启动后 24 小时内最多自动检查一次；也可以随时在这里手动检查。",
                     "Checks automatically at most once every 24 hours after launch; you can also check manually here."
-                ), y: 4, height: 20)
+                ))
             }
         ]
     }
 
     // MARK: - 快捷键：截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色
 
-    private func shortcutSections() -> [SettingsSectionSpec] {
+    private func shortcutSections(width: CGFloat) -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("全局快捷键", "Global Shortcuts"), height: 368) { section, width in
+            makeSection(L10n.t("全局快捷键", "Global Shortcuts"), width: width) { b in
                 let rows: [(title: String, recorder: HotKeyRecorderView, resetAction: Selector, resetTitle: String)] = [
                     (L10n.t("截图", "Capture"), self.captureRecorder, #selector(self.resetCaptureToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("全屏截图", "Full Screen"), self.fullScreenRecorder, #selector(self.resetFullScreenToDefault), L10n.t("恢复默认", "Default")),
@@ -303,214 +426,220 @@ extension SettingsWindowController {
                     (L10n.t("文字识别", "OCR"), self.ocrRecorder, #selector(self.resetOCRToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("取色", "Color picker"), self.colorPickerRecorder, #selector(self.resetColorPickerToDefault), L10n.t("恢复默认", "Default"))
                 ]
-                for (index, row) in rows.enumerated() {
-                    let y = 304 - CGFloat(index) * 36
-                    self.addLabel(to: section, row.title, y: y + 6, width: 110)
-
-                    row.recorder.frame = NSRect(x: 118, y: y, width: 190, height: 30)
-                    section.addSubview(row.recorder)
-
-                    self.addButton(to: section, title: row.resetTitle, action: row.resetAction,
-                                   x: 320, y: y + 1, width: 100, height: 28)
+                for row in rows {
+                    let label = self.makeLabel(row.title, wrapping: false)
+                    label.lineBreakMode = .byTruncatingTail
+                    let labelWidth: CGFloat = 110
+                    let labelHeight = max(18, Self.measuredHeight(of: label, width: labelWidth))
+                    let recorder = row.recorder
+                    let reset = self.makeResetButton(title: row.resetTitle, action: row.resetAction)
+                    let rowHeight = max(30, labelHeight)
+                    b.add(height: rowHeight) { section, rect in
+                        label.frame = NSRect(x: rect.minX, y: rect.midY - labelHeight / 2,
+                                             width: labelWidth, height: labelHeight)
+                        recorder.frame = NSRect(x: rect.minX + 118, y: rect.midY - 15, width: 190, height: 30)
+                        reset.frame = NSRect(x: rect.minX + 320, y: rect.midY - 14, width: 100, height: 28)
+                        section.addSubview(label)
+                        section.addSubview(recorder)
+                        section.addSubview(reset)
+                    }
                 }
-
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "点击录制框后按新组合键（需包含 ⌘ / ⌥ / ⌃ 之一），Esc 取消；与其它槽位冲突会拒绝保存。",
                     "Click a box then press the new combination (must include ⌘ / ⌥ / ⌃); Esc cancels. Conflicts with another slot are rejected."
-                ), y: 10, height: 34)
+                ))
             }
         ]
     }
 
     // MARK: - 截图：输出（保存行为 / 目录 / 图片格式与质量） / 截图暂存
 
-    private func captureSections() -> [SettingsSectionSpec] {
+    private func captureSections(width: CGFloat) -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("截图内容", "Capture Content"), height: 102) { section, width in
-                self.addCheckboxRow(to: section, width: width, checkbox: self.showsCursorCheckbox,
+            makeSection(L10n.t("截图内容", "Capture Content"), width: width) { b in
+                self.addCheckboxRow(to: b, checkbox: self.showsCursorCheckbox,
                                     title: L10n.t("截图时把鼠标指针画进画面",
                                                   "Include the mouse pointer in screenshots"),
-                                    y: 44, isOn: OutputPreferencesStore.load().showsCursorInCapture,
+                                    isOn: OutputPreferencesStore.load().showsCursorInCapture,
                                     action: #selector(self.showsCursorToggled))
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "默认不拍光标（与旧版一致）。开启后选区 / 跨屏 / 全屏 / 窗口 / 延时 / 重复上次选区都会带上系统光标；长截图滚动拼接期间仍不拍（光标会被当成画面变化）。录屏的光标开关是独立设置。",
                     "Off by default (same as before). When on, selection, cross-screen, full screen, window, delayed and repeat-last captures include the system cursor; long scrolling captures still leave it out (the cursor would count as content change). The recording cursor toggle is separate."
-                ), y: 8, height: 34)
+                ))
             },
-            SettingsSectionSpec(title: L10n.t("文件名模板", "File Name Template"), height: 122) { section, width in
-                self.addLabel(to: section, L10n.t("模板", "Template"), y: 78, width: 110)
-
-                self.fileNameTemplateField.frame = NSRect(x: 118, y: 74, width: width - 118, height: 24)
-                self.fileNameTemplateField.font = NSFont.systemFont(ofSize: 12)
-                self.fileNameTemplateField.placeholderString = FileNameTemplate.defaultTemplate
-                self.fileNameTemplateField.stringValue = OutputPreferencesStore.load().fileNameTemplate ?? ""
-                self.fileNameTemplateField.delegate = self
-                section.addSubview(self.fileNameTemplateField)
-
-                let hint = self.makeHint(FileNameTemplate.placeholdersHint())
-                hint.maximumNumberOfLines = 3
-                hint.frame = NSRect(x: 0, y: 8, width: width, height: 56)
-                section.addSubview(hint)
+            makeSection(L10n.t("文件名模板", "File Name Template"), width: width) { b in
+                let templateLabel = self.makeLabel(L10n.t("模板", "Template"))
+                let labelWidth: CGFloat = 110
+                let labelHeight = max(18, Self.measuredHeight(of: templateLabel, width: labelWidth))
+                let rowHeight = max(24, labelHeight)
+                let field = self.fileNameTemplateField
+                field.font = NSFont.systemFont(ofSize: 12)
+                field.placeholderString = FileNameTemplate.defaultTemplate
+                field.stringValue = OutputPreferencesStore.load().fileNameTemplate ?? ""
+                field.delegate = self
+                let fieldWidth = max(b.width - 118, 120)
+                b.add(height: rowHeight) { section, rect in
+                    templateLabel.frame = NSRect(x: rect.minX, y: rect.midY - labelHeight / 2,
+                                                 width: labelWidth, height: labelHeight)
+                    field.frame = NSRect(x: rect.minX + 118, y: rect.midY - 12, width: fieldWidth, height: 24)
+                    section.addSubview(templateLabel)
+                    section.addSubview(field)
+                }
+                self.addHint(to: b, FileNameTemplate.placeholdersHint())
             },
-            SettingsSectionSpec(title: L10n.t("输出", "Output"), height: 280) { section, width in
+            makeSection(L10n.t("输出", "Output"), width: width) { b in
                 let currentPreferences = OutputPreferencesStore.load()
-                self.addPopupRow(to: section, label: L10n.t("默认保存行为", "Save behavior"), labelY: 220,
+                self.addPopupRow(to: b, label: L10n.t("默认保存行为", "Save behavior"),
                                  popup: self.confirmActionPopup, popupWidth: 230,
                                  titles: ConfirmAction.allCases.map(\.title),
                                  selectedIndex: ConfirmAction.allCases.firstIndex(of: currentPreferences.confirmAction),
                                  action: #selector(self.confirmActionChanged))
 
-                self.addCheckboxRow(to: section, width: width, checkbox: self.autoSaveCheckbox,
+                self.addCheckboxRow(to: b, checkbox: self.autoSaveCheckbox,
                                     title: L10n.t("每次确认（手动保存除外）额外自动保存一份到默认目录",
                                                   "Also auto-save a copy to the default folder on every confirm (except manual save)"),
-                                    y: 182, isOn: currentPreferences.autoSaveEnabled,
+                                    isOn: currentPreferences.autoSaveEnabled,
                                     action: #selector(self.autoSaveToggled))
 
-                let directory = self.addDirectoryControls(to: section, width: width, labelY: 164,
+                let directory = self.addDirectoryControls(to: b,
                                                           chooseAction: #selector(self.chooseAutoSaveDirectory),
                                                           resetAction: #selector(self.resetAutoSaveDirectory))
                 self.autoSavePathLabel = directory.label
                 self.autoSaveResetButton = directory.resetButton
                 self.refreshAutoSavePathLabel()
 
-                self.addPopupRow(to: section, label: L10n.t("图片格式", "Image format"), labelY: 90,
-                                 popup: self.imageFormatPopup, popupWidth: 120,
-                                 titles: ImageFormat.allCases.map(\.displayName),
-                                 action: #selector(self.imageFormatChanged))
-                self.imageFormatHelpButton = self.addHelpButton(to: section,
-                                                                helpText: currentPreferences.imageFormat.helpText,
-                                                                x: 246, y: 89)
+                let formatRow = self.addPopupRow(to: b, label: L10n.t("图片格式", "Image format"),
+                                                 popup: self.imageFormatPopup, popupWidth: 120,
+                                                 titles: ImageFormat.allCases.map(\.displayName),
+                                                 helpText: currentPreferences.imageFormat.helpText,
+                                                 action: #selector(self.imageFormatChanged))
+                self.imageFormatHelpButton = formatRow.helpButton
 
-                self.addPopupRow(to: section, label: L10n.t("图片质量", "Image quality"), labelY: 52,
+                self.addPopupRow(to: b, label: L10n.t("图片质量", "Image quality"),
                                  popup: self.imageQualityPopup, popupWidth: 200,
                                  titles: ImageQuality.allCases.map(\.title),
                                  action: #selector(self.imageQualityChanged))
                 self.refreshImageFormatControls()
 
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "PNG / TIFF 固定为无损，不需要质量档位；JPEG / HEIC 使用质量档位。",
                     "PNG / TIFF are always lossless and ignore quality; JPEG / HEIC use the quality level."
-                ), y: 8, height: 32)
+                ))
             },
-            SettingsSectionSpec(title: L10n.t("延时截图", "Capture Delay"), height: 96) { section, width in
-                self.addPopupRow(to: section, label: L10n.t("按下后等待", "Wait before capture"), labelY: 50,
+            makeSection(L10n.t("延时截图", "Capture Delay"), width: width) { b in
+                self.addPopupRow(to: b, label: L10n.t("按下后等待", "Wait before capture"),
                                  popup: self.captureDelayPopup, popupWidth: 150,
                                  titles: CaptureDelay.allCases.map(\.menuTitle),
                                  selectedIndex: CaptureDelay.allCases.firstIndex(of: CaptureDelay.load()),
                                  action: #selector(self.captureDelayChanged))
-
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "用于截 hover 菜单、下拉框等；倒计时浮窗期间再按一次截图热键或点击浮窗可取消。",
                     "Useful for hover menus and popovers; press the capture hotkey again during the countdown to cancel."
-                ), y: 8, height: 34)
+                ))
             },
-            SettingsSectionSpec(title: L10n.t("取色", "Color Picker"), height: 96) { section, width in
-                self.addPopupRow(to: section, label: L10n.t("取色格式", "Color format"), labelY: 50,
+            makeSection(L10n.t("取色", "Color Picker"), width: width) { b in
+                self.addPopupRow(to: b, label: L10n.t("取色格式", "Color format"),
                                  popup: self.colorFormatPopup, popupWidth: 200,
                                  titles: ColorValueFormat.allCases.map(\.title),
                                  selectedIndex: ColorValueFormat.allCases.firstIndex(of: ColorCopyFormatStore.load()),
                                  action: #selector(self.colorFormatChanged))
-
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "选区遮罩按 C 复制、放大镜信息行与全局取色（默认 ⌥⌘C）都按这个格式输出：HEX / RGB / HSL。",
                     "The C shortcut in the capture mask, the magnifier readout and the global color picker (⌥⌘C by default) all copy in this format: HEX / RGB / HSL."
-                ), y: 8, height: 34)
+                ))
             },
-            SettingsSectionSpec(title: L10n.t("截图暂存", "Screenshot Shelf"), height: 106) { section, width in
+            makeSection(L10n.t("截图暂存", "Screenshot Shelf"), width: width) { b in
                 let counts = Array(ShelfStore.minMaxCount...ShelfStore.maxMaxCount)
-                self.addPopupRow(to: section, label: L10n.t("最多保存", "Keep at most"), labelY: 50,
+                self.addPopupRow(to: b, label: L10n.t("最多保存", "Keep at most"),
                                  popup: self.shelfMaxPopup, popupWidth: 150,
                                  titles: counts.map { L10n.t("\($0) 张", "\($0) images") },
                                  selectedIndex: ShelfStore.loadMaxCount() - ShelfStore.minMaxCount,
                                  action: #selector(self.shelfMaxChanged))
-
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "每次截图成功自动存入，最新在前，超出丢最旧；快捷键贴图默认贴最新一张。",
                     "Every successful capture is shelved automatically, newest first; the oldest is dropped past the limit. The pin shortcut pins the newest one."
-                ), y: 10, height: 30)
-            },
+                ))
+            }
         ]
     }
 
     // MARK: - 录屏：输出（保存行为 / 目录 / 视频格式 / GIF 采样率）
 
-    private func recordingOutputSections() -> [SettingsSectionSpec] {
+    private func recordingOutputSections(width: CGFloat) -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("录屏输出", "Recording Output"), height: 260) { section, width in
+            makeSection(L10n.t("录屏输出", "Recording Output"), width: width) { b in
                 let currentPreferences = RecordingOutputPreferencesStore.load()
-                self.addPopupRow(to: section, label: L10n.t("默认保存行为", "Save behavior"), labelY: 200,
+                self.addPopupRow(to: b, label: L10n.t("默认保存行为", "Save behavior"),
                                  popup: self.recordingSaveBehaviorPopup, popupWidth: 230,
                                  titles: RecordingSaveBehavior.allCases.map(\.title),
                                  selectedIndex: RecordingSaveBehavior.allCases.firstIndex(of: currentPreferences.saveBehavior),
                                  action: #selector(self.recordingSaveBehaviorChanged))
 
-                let directory = self.addDirectoryControls(to: section, width: width, labelY: 174,
+                let directory = self.addDirectoryControls(to: b,
                                                           chooseAction: #selector(self.chooseRecordingDirectory),
                                                           resetAction: #selector(self.resetRecordingDirectory))
                 self.recordingPathLabel = directory.label
                 self.recordingResetButton = directory.resetButton
                 self.refreshRecordingPathLabel()
 
-                self.addPopupRow(to: section, label: L10n.t("视频格式", "Video format"), labelY: 98,
-                                 popup: self.videoFormatPopup, popupWidth: 120,
-                                 titles: VideoFormat.allCases.map(\.displayName),
-                                 action: #selector(self.videoFormatChanged))
-                self.videoFormatHelpButton = self.addHelpButton(to: section,
-                                                                helpText: currentPreferences.videoFormat.helpText,
-                                                                x: 246, y: 97)
+                let formatRow = self.addPopupRow(to: b, label: L10n.t("视频格式", "Video format"),
+                                                 popup: self.videoFormatPopup, popupWidth: 120,
+                                                 titles: VideoFormat.allCases.map(\.displayName),
+                                                 helpText: currentPreferences.videoFormat.helpText,
+                                                 action: #selector(self.videoFormatChanged))
+                self.videoFormatHelpButton = formatRow.helpButton
 
-                self.gifSampleRateLabel = self.addPopupRow(to: section,
-                                                           label: L10n.t("采样率", "Sampling rate"), labelY: 58,
-                                                           popup: self.gifSampleRatePopup, popupWidth: 120,
-                                                           titles: [],
-                                                           action: #selector(self.gifSampleRateChanged))
-                self.gifSampleRateHelpButton = self.addHelpButton(
-                    to: section,
+                let sampleRow = self.addPopupRow(
+                    to: b, label: L10n.t("采样率", "Sampling rate"),
+                    popup: self.gifSampleRatePopup, popupWidth: 120,
+                    titles: [],
                     helpText: currentPreferences.videoFormat.samplingRateHelpText ?? "",
-                    x: 246, y: 57
+                    action: #selector(self.gifSampleRateChanged)
                 )
+                self.gifSampleRateLabel = sampleRow.label
+                self.gifSampleRateHelpButton = sampleRow.helpButton
                 self.refreshVideoFormatControls()
 
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选；GIF 不含声音。",
                     "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording; GIF has no audio."
-                ), y: 10, height: 32)
+                ))
             }
         ]
     }
 
     // MARK: - 标注：工具样式 + 工具区快捷键
 
-    private func annotationSections() -> [SettingsSectionSpec] {
+    private func annotationSections(width: CGFloat) -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("工具样式", "Tool Styles"), height: 188) { section, width in
-                self.addLabel(to: section, L10n.t("颜色", "Color"), y: 136, width: 60, weight: .medium)
-
-                self.addHint(to: section, width: width, L10n.t(
+            makeSection(L10n.t("工具样式", "Tool Styles"), width: width) { b in
+                self.addLabelRow(to: b, L10n.t("颜色", "Color"), width: 60, weight: .medium)
+                self.addHint(to: b, L10n.t(
                     "每个工具的颜色在截图工具栏点选，自动记住（下次启动仍生效）。",
                     "Pick each tool's color in the capture toolbar; it is remembered across launches."
-                ), y: 104, height: 30)
+                ))
 
-                self.addLabel(to: section, L10n.t("大小", "Size"), y: 78, width: 60, weight: .medium)
-
-                self.addHint(to: section, width: width, L10n.t(
+                self.addLabelRow(to: b, L10n.t("大小", "Size"), width: 60, weight: .medium)
+                self.addHint(to: b, L10n.t(
                     "线宽 / 字号 / 马赛克格子大小同样自动记住，在工具属性区拖滑块调整。",
                     "Line width / font size / mosaic block size are remembered too; adjust with the slider in the tool options."
-                ), y: 46, height: 30)
+                ))
 
-                self.styleResetButton = self.addButton(
-                    to: section, title: L10n.t("恢复默认工具样式", "Reset tool styles"),
+                self.styleResetButton = self.addButtonRow(
+                    to: b, title: L10n.t("恢复默认工具样式", "Reset tool styles"),
                     action: #selector(self.resetToolStyles),
-                    x: 0, y: 10, width: 150, height: 28
+                    width: 150, height: 28
                 )
             },
             shortcutEditorSection(title: L10n.t("工具区快捷键 · 工具", "Tool Area Shortcuts · Tools"),
-                                  commands: SelectionShortcuts.toolCommands),
+                                  commands: SelectionShortcuts.toolCommands,
+                                  width: width),
             shortcutEditorSection(
                 title: L10n.t("工具区快捷键 · 操作", "Tool Area Shortcuts · Actions"),
                 commands: SelectionShortcuts.actionCommands,
                 footer: L10n.t("点击键位后按下新快捷键（可无修饰键），Esc 取消；与其它命令冲突会拒绝保存。全局热键请在「快捷键」页录制。",
-                               "Click a key to record a new shortcut (modifier optional); Esc cancels. Conflicts are rejected. Record global hotkeys on the Shortcuts page.")
+                               "Click a key to record a new shortcut (modifier optional); Esc cancels. Conflicts are rejected. Record global hotkeys on the Shortcuts page."),
+                width: width
             )
         ]
     }
@@ -518,72 +647,78 @@ extension SettingsWindowController {
     /// 可编辑快捷键表：键位来自 `SelectionShortcuts` 唯一事实源，这里只画键帽录制控件 + 重置按钮
     private func shortcutEditorSection(title: String,
                                        commands: [SelectionShortcuts.Command],
-                                       footer: String? = nil) -> SettingsSectionSpec {
-        let rowHeight: CGFloat = 32
-        let topPadding: CGFloat = 10
-        let bottomPadding: CGFloat = 10
-        let footerHeight: CGFloat = footer == nil ? 0 : 40
-        let height = SettingsSectionView.headerHeight + topPadding
-            + CGFloat(commands.count) * rowHeight + bottomPadding + footerHeight
-        return SettingsSectionSpec(title: title, height: height) { section, width in
-            let contentTop = height - SettingsSectionView.headerHeight - topPadding
+                                       footer: String? = nil,
+                                       width: CGFloat) -> SettingsSectionSpec {
+        makeSection(title, width: width) { b in
+            let rowHeight: CGFloat = 32
             let resetWidth: CGFloat = 64
             let recorderWidth: CGFloat = 160
-            let titleWidth = max(width - resetWidth - recorderWidth - 16, 100)
-            let resetX = width - resetWidth
+            let titleWidth = max(b.width - resetWidth - recorderWidth - 16, 100)
+            let resetX = b.width - resetWidth
             let recorderX = resetX - 8 - recorderWidth
-            for (index, command) in commands.enumerated() {
-                let rowY = contentTop - CGFloat(index + 1) * rowHeight + 3
-                let titleLabel = self.makeLabel(SelectionShortcuts.title(for: command))
+            for command in commands {
+                let titleLabel = self.makeLabel(SelectionShortcuts.title(for: command), wrapping: false)
                 titleLabel.lineBreakMode = .byTruncatingTail
-                titleLabel.frame = NSRect(x: 0, y: rowY + 4, width: titleWidth, height: 18)
-                section.addSubview(titleLabel)
-
                 let recorder = SelectionShortcutRecorderView(command: command)
-                recorder.frame = NSRect(x: recorderX, y: rowY, width: recorderWidth, height: 26)
                 recorder.delegate = self
-                section.addSubview(recorder)
-                self.shortcutRecorders.append(recorder)
-
-                let reset = self.addButton(to: section, title: L10n.t("重置", "Reset"),
-                                           action: #selector(self.resetSelectionShortcut(_:)),
-                                           x: resetX, y: rowY + 1, width: resetWidth, height: 24)
+                let reset = self.makeResetButton(title: L10n.t("重置", "Reset"),
+                                                 action: #selector(self.resetSelectionShortcut(_:)))
                 reset.controlSize = .small
                 reset.font = NSFont.systemFont(ofSize: 11)
                 reset.isEnabled = SelectionShortcuts.binding(for: command)
                     != SelectionShortcuts.defaultBindings[command]
+                b.add(height: rowHeight) { section, rect in
+                    titleLabel.frame = NSRect(x: rect.minX, y: rect.midY - 9, width: titleWidth, height: 18)
+                    recorder.frame = NSRect(x: rect.minX + recorderX, y: rect.midY - 13,
+                                            width: recorderWidth, height: 26)
+                    reset.frame = NSRect(x: rect.minX + resetX, y: rect.midY - 12,
+                                         width: resetWidth, height: 24)
+                    section.addSubview(titleLabel)
+                    section.addSubview(recorder)
+                    section.addSubview(reset)
+                }
+                self.shortcutRecorders.append(recorder)
                 self.shortcutResetButtons.append((command, reset))
             }
             if let footer {
-                self.addHint(to: section, width: width - 124, footer, y: 8, height: 32)
-
-                let resetAll = self.addButton(to: section, title: L10n.t("全部恢复默认", "Reset All"),
-                                              action: #selector(self.resetAllSelectionShortcuts),
-                                              x: width - 116, y: 10, width: 116, height: 24)
+                // 说明在左（宽度让出右侧按钮），「全部恢复默认」贴右；说明换行变高时整行跟着长高
+                let hint = self.makeHint(footer)
+                let hintWidth = max(b.width - 124, 120)
+                let hintHeight = max(16, Self.measuredHeight(of: hint, width: hintWidth))
+                let rowHeight = max(hintHeight, 24)
+                let resetAll = self.makeResetButton(title: L10n.t("全部恢复默认", "Reset All"),
+                                                    action: #selector(self.resetAllSelectionShortcuts))
                 resetAll.controlSize = .small
                 resetAll.font = NSFont.systemFont(ofSize: 11)
+                b.add(height: rowHeight) { section, rect in
+                    hint.frame = NSRect(x: rect.minX, y: rect.midY - hintHeight / 2,
+                                        width: hintWidth, height: hintHeight)
+                    resetAll.frame = NSRect(x: rect.maxX - 116, y: rect.midY - 12, width: 116, height: 24)
+                    section.addSubview(hint)
+                    section.addSubview(resetAll)
+                }
             }
         }
     }
 
     // MARK: - OCR：识别精度 / 运行依赖
 
-    private func ocrSections() -> [SettingsSectionSpec] {
+    private func ocrSections(width: CGFloat) -> [SettingsSectionSpec] {
         [
-            SettingsSectionSpec(title: L10n.t("文字识别", "Text Recognition"), height: 108) { section, width in
-                self.addPopupRow(to: section, label: L10n.t("识别精度", "Recognition accuracy"), labelY: 52,
+            makeSection(L10n.t("文字识别", "Text Recognition"), width: width) { b in
+                self.addPopupRow(to: b, label: L10n.t("识别精度", "Recognition accuracy"),
                                  popup: self.ocrLevelPopup, popupWidth: 210,
                                  titles: OCROptionsStore.selectableLevels.map { OCROptionsStore.title(for: $0) },
                                  selectedIndex: OCROptionsStore.selectableLevels.firstIndex(of: OCROptionsStore.load()),
                                  action: #selector(self.ocrLevelChanged))
 
                 let ocrKey = SelectionShortcuts.displayString(for: .ocr)
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "截图选区后按 \(ocrKey) 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。结果浮窗可复制。",
                     "Press \(ocrKey) or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. Copy from the result panel."
-                ), y: 10, height: 30)
+                ))
             },
-            SettingsSectionSpec(title: L10n.t("运行依赖", "Runtime Dependency"), height: 176) { section, width in
+            makeSection(L10n.t("运行依赖", "Runtime Dependency"), width: width) { b in
                 let current = ProcessInfo.processInfo.operatingSystemVersion
                 let supported = OCRDependency.isSupported(current: current)
                 let rows: [(label: String, value: String)] = [
@@ -591,24 +726,20 @@ extension SettingsWindowController {
                     (L10n.t("最低系统版本", "Minimum macOS"), "macOS \(OCRDependency.minimumOSVersionText)"),
                     (L10n.t("当前系统", "Current macOS"), "macOS \(OCRDependency.versionText(current))")
                 ]
-                for (index, row) in rows.enumerated() {
-                    let y = 120 - CGFloat(index) * 24
-                    self.addLabel(to: section, row.label, y: y, width: 110)
-                    self.addLabel(to: section, row.value, x: 118, y: y, width: width - 118)
+                for row in rows {
+                    self.addPairRow(to: b, label: row.label, value: row.value)
                 }
-
-                self.addLabel(to: section, L10n.t("状态", "Status"), y: 48, width: 110)
-                let statusValue = self.addLabel(
-                    to: section,
-                    supported ? L10n.t("已满足", "Satisfied") : L10n.t("未满足：请升级 macOS", "Not satisfied: upgrade macOS"),
-                    x: 118, y: 48, width: width - 118, weight: .medium
+                self.addPairRow(
+                    to: b,
+                    label: L10n.t("状态", "Status"),
+                    value: supported ? L10n.t("已满足", "Satisfied") : L10n.t("未满足：请升级 macOS", "Not satisfied: upgrade macOS"),
+                    valueWeight: .medium,
+                    valueColor: supported ? .systemGreen : .systemOrange
                 )
-                statusValue.textColor = supported ? .systemGreen : .systemOrange
-
-                self.addHint(to: section, width: width, L10n.t(
+                self.addHint(to: b, L10n.t(
                     "使用系统自带 Vision.framework（本地离线，无需额外安装）。系统版本低于最低要求时，调用 OCR 会弹出升级提示。",
                     "Uses built-in Vision.framework (offline, no extra install). If macOS is older than the minimum, calling OCR shows an upgrade prompt."
-                ), y: 4, height: 36)
+                ))
             }
         ]
     }
