@@ -114,8 +114,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     static let windowSize = CGSize(width: 640, height: 460)
     static let sidebarWidth: CGFloat = 150
     static let sideMargin: CGFloat = 24
-    static let cardGap: CGFloat = 18
-    static let topMargin: CGFloat = 16
+    static let cardGap: CGFloat = 20
+    static let topMargin: CGFloat = 18
     static let bottomMargin: CGFloat = 16
 
     init(currentCaptureConfig: @escaping () -> HotKeyConfig,
@@ -273,6 +273,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let contentWidth = content.bounds.width
         let contentHeight = content.bounds.height
         let sidebarWidth = Self.sidebarWidth
+
+        // 侧栏浅底色（跟随系统深浅色；不引入图片资源），让左右两栏有轻微层次
+        let sidebarBackdrop = SidebarBackdropView(frame: NSRect(x: 0, y: 0, width: sidebarWidth, height: contentHeight))
+        sidebarBackdrop.autoresizingMask = [.height]
+        content.addSubview(sidebarBackdrop)
 
         // 左侧分区导航：单列纯文本列表（后续加分区自动多一行，可滚动）
         sidebarScrollView.frame = NSRect(x: 0, y: 0, width: sidebarWidth, height: contentHeight)
@@ -895,5 +900,14 @@ final class PathTextField: NSTextField {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(fullPath, forType: .string)
+    }
+}
+
+
+/// 设置窗口左侧导航底色：比窗口背景略深/略浅一档（跟随系统深浅色）
+private final class SidebarBackdropView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlBackgroundColor.withAlphaComponent(0.55).setFill()
+        bounds.fill()
     }
 }

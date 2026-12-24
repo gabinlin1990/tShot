@@ -24,11 +24,23 @@ enum PanelStyle {
         NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: cornerRadius, yRadius: cornerRadius)
     }
 
-    /// 画一块统一面板（底色 + 边框）
+    /// 画一块统一面板（底色 + 顶部轻微高光渐变 + 边框；纯矢量绘制，不依赖图片资源）
     static func fillPanel(in rect: CGRect, cornerRadius: CGFloat = PanelStyle.cornerRadius) {
         let path = panelPath(in: rect, cornerRadius: cornerRadius)
         fillColor.setFill()
         path.fill()
+        // 顶部 8% 白 → 底部透明的很轻渐变，让深色浮窗有一点“受光面”，不改变整体明度
+        if let gradient = NSGradient(colors: [
+            NSColor(calibratedWhite: 1, alpha: 0.085),
+            NSColor(calibratedWhite: 1, alpha: 0.0)
+        ]) {
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            gradient.draw(from: CGPoint(x: rect.midX, y: rect.maxY),
+                          to: CGPoint(x: rect.midX, y: rect.midY),
+                          options: [])
+            NSGraphicsContext.restoreGraphicsState()
+        }
         borderColor.setStroke()
         path.lineWidth = borderWidth
         path.stroke()

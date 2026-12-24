@@ -713,7 +713,8 @@ private final class SettingsPageHeaderView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 20, weight: .bold),
-            .foregroundColor: NSColor.labelColor
+            .foregroundColor: NSColor.labelColor,
+            .kern: 0.2
         ]
         let titleSize = (title as NSString).size(withAttributes: titleAttrs)
         (title as NSString).draw(at: CGPoint(x: 0, y: bounds.maxY - titleSize.height),
@@ -725,6 +726,9 @@ private final class SettingsPageHeaderView: NSView {
         let subSize = (subtitle as NSString).size(withAttributes: subAttrs)
         (subtitle as NSString).draw(at: CGPoint(x: 0, y: 2), withAttributes: subAttrs)
         _ = subSize
+        // 页标题区底部分隔线（比下方分区线更淡）
+        NSColor.separatorColor.withAlphaComponent(0.55).setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
     }
 
     override func accessibilityLabel() -> String? { title }
