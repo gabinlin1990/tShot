@@ -287,9 +287,12 @@ extension SelectionView {
         guard let payload = sizeBadgePayload() else { return }
         let frame = payload.frame
         let textSize = payload.attributed.size()
-        let path = NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4)
-        NSColor(white: 0, alpha: 0.74).setFill()
+        let path = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        NSColor(white: 0.07, alpha: 0.88).setFill()
         path.fill()
+        NSColor(white: 1, alpha: 0.22).setStroke()
+        path.lineWidth = 1
+        path.stroke()
         payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
                                             y: frame.midY - textSize.height / 2))
     }
@@ -316,9 +319,12 @@ extension SelectionView {
         guard let payload = transformBadgePayload() else { return }
         let frame = payload.frame
         let textSize = payload.attributed.size()
-        let path = NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4)
-        NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 0.92).setFill()
+        let path = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 0.94).setFill()
         path.fill()
+        NSColor(white: 1, alpha: 0.26).setStroke()
+        path.lineWidth = 1
+        path.stroke()
         payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
                                             y: frame.midY - textSize.height / 2))
     }

@@ -39,8 +39,17 @@ extension SelectionView {
             selectionBorderLayer.fillColor = nil
             selectionBorderLayer.strokeColor = NSColor.white.cgColor
             selectionBorderLayer.lineWidth = 1
+            // 白边给一点黑色柔影：白底页面上也能清楚看出选区边界
+            selectionBorderLayer.shadowColor = NSColor.black.cgColor
+            selectionBorderLayer.shadowOpacity = 0.55
+            selectionBorderLayer.shadowRadius = 2.5
+            selectionBorderLayer.shadowOffset = .zero
 
             handlesFillLayer.fillColor = NSColor.white.cgColor
+            handlesFillLayer.shadowColor = NSColor.black.cgColor
+            handlesFillLayer.shadowOpacity = 0.35
+            handlesFillLayer.shadowRadius = 1.5
+            handlesFillLayer.shadowOffset = .zero
             handlesStrokeLayer.fillColor = nil
             handlesStrokeLayer.strokeColor = NSColor(calibratedWhite: 0, alpha: 0.6).cgColor
             handlesStrokeLayer.lineWidth = 1
@@ -48,6 +57,10 @@ extension SelectionView {
             passiveBorderLayer.fillColor = nil
             passiveBorderLayer.strokeColor = NSColor.white.cgColor
             passiveBorderLayer.lineWidth = 1
+            passiveBorderLayer.shadowColor = NSColor.black.cgColor
+            passiveBorderLayer.shadowOpacity = 0.5
+            passiveBorderLayer.shadowRadius = 2
+            passiveBorderLayer.shadowOffset = .zero
 
             overlayLayer.contentsGravity = .resize
             overlayLayer.masksToBounds = true
