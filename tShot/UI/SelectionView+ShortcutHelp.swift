@@ -58,7 +58,9 @@ extension SelectionView {
 
     /// 工具栏悬停气泡的排版结果（绘制与叠加层包围盒共用）
     func hoverTooltipPayload() -> (text: NSAttributedString, frame: CGRect)? {
-        guard let text = hoverTooltipText, let anchor = hoverTooltipAnchor, !text.isEmpty else { return nil }
+        guard let content = tooltip.shown, !content.text.isEmpty else { return nil }
+        let text = content.text
+        let anchor = content.anchor
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineSpacing = 2

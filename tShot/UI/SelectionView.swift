@@ -183,13 +183,11 @@ class SelectionView: NSView {
     var hoverTrackingArea: NSTrackingArea?
     /// 鼠标当前悬停的工具栏按钮：只用来给按钮加一层高亮底色（不参与点击命中 / tooltip）
     var hoveredToolbarItem: SelectionToolbarItem?
-    /// 自绘的工具栏悬停说明（系统 toolTip 在 screenSaver 层级遮罩下会被压住看不见）
-    var hoverTooltipText: String?
-    var hoverTooltipAnchor: CGRect?
+    /// 自绘的工具栏悬停说明（系统 toolTip 在 screenSaver 层级遮罩下会被压住看不见）：
+    /// 隐藏 / 延迟待上屏 / 已显示三态的状态机见 `SelectionTooltipState`
+    var tooltip = SelectionTooltipState()
     /// 首次悬停的延迟显示任务（避免快速划过工具栏时气泡闪烁；已显示后切换按钮不再延迟）
-    var hoverTooltipWorkItem: DispatchWorkItem?
-    var pendingTooltipText: String?
-    var pendingTooltipAnchor: CGRect?
+    var tooltipWorkItem: DispatchWorkItem?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -241,73 +239,54 @@ class SelectionView: NSView {
         }
     }
 
-    /// 悬停工具栏按钮 / 滑块：记录自绘气泡文案与锚点（中文或英文，随语言设置）；其余清空
+    /// 悬停工具栏按钮 / 滑块：算出候选气泡文案与锚点（中文或英文，随语言设置）交给 `tooltip` 状态机，
+    /// 再按它返回的动作驱动视图侧的延迟任务；候选为空时收起
     func updateHoverTooltip(at point: CGPoint) {
-        guard textEditor == nil, numericEditor == nil, case .none = drag.mode, !isRecordingPicker, !isShortcutHelpVisible,
-              let layout = toolbarLayout(), layout.frame.contains(point) else {
-            clearHoverTooltip()
-            return
-        }
-        var tip: String?
-        var anchor: CGRect?
-        if let item = layout.item(at: point, tools: annotationTools) {
-            // 确认按钮的说明跟随当前「确认动作」设置
-            tip = SelectionToolbarTooltip.tip(for: item,
-                                              confirmAction: OutputPreferencesStore.load().confirmAction)
-            anchor = layout.rect(for: item, tools: annotationTools)
-        } else if let hit = layout.sliderHitRect(), hit.contains(point) {
-            tip = SelectionToolbarTooltip.sliderTip(kind: styleKind(), value: currentStyle().lineWidth)
-            anchor = layout.sliderTrackRect ?? hit
-        }
-        if let tip, let anchor {
-            if hoverTooltipText == tip && hoverTooltipAnchor == anchor {
-                // 当前已显示的就是这条：撤掉旧延迟任务即可
-                hoverTooltipWorkItem?.cancel()
-                hoverTooltipWorkItem = nil
-                pendingTooltipText = nil
-                pendingTooltipAnchor = nil
-            } else if hoverTooltipText != nil {
-                // 气泡已经在屏上：切换按钮 / 滑块值变化立即更新（不重复延迟）
-                hoverTooltipWorkItem?.cancel()
-                hoverTooltipWorkItem = nil
-                pendingTooltipText = nil
-                pendingTooltipAnchor = nil
-                hoverTooltipText = tip
-                hoverTooltipAnchor = anchor
-            } else if pendingTooltipText != tip || pendingTooltipAnchor != anchor {
-                // 首次出现：延迟 120ms 再显示
-                hoverTooltipWorkItem?.cancel()
-                pendingTooltipText = tip
-                pendingTooltipAnchor = anchor
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self,
-                          self.hoverTooltipText == nil,
-                          self.pendingTooltipText == tip,
-                          self.pendingTooltipAnchor == anchor else { return }
-                    self.hoverTooltipText = tip
-                    self.hoverTooltipAnchor = anchor
-                    self.hoverTooltipWorkItem = nil
-                    self.pendingTooltipText = nil
-                    self.pendingTooltipAnchor = nil
+        var candidate: SelectionTooltipState.Content?
+        if textEditor == nil, numericEditor == nil, case .none = drag.mode, !isRecordingPicker, !isShortcutHelpVisible,
+           let layout = toolbarLayout(), layout.frame.contains(point) {
+            if let item = layout.item(at: point, tools: annotationTools) {
+                // 确认按钮的说明跟随当前「确认动作」设置
+                if let anchor = layout.rect(for: item, tools: annotationTools) {
+                    candidate = SelectionTooltipState.Content(
+                        text: SelectionToolbarTooltip.tip(for: item,
+                                                          confirmAction: OutputPreferencesStore.load().confirmAction),
+                        anchor: anchor
+                    )
                 }
-                hoverTooltipWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+            } else if let hit = layout.sliderHitRect(), hit.contains(point) {
+                candidate = SelectionTooltipState.Content(
+                    text: SelectionToolbarTooltip.sliderTip(kind: styleKind(), value: currentStyle().lineWidth),
+                    anchor: layout.sliderTrackRect ?? hit
+                )
             }
-        } else {
+        }
+        switch tooltip.hover(candidate) {
+        case .none:
+            break
+        case .cancelPending, .show:
+            // 同内容 / 立即替换：都不需要延迟任务了，撤掉旧的即可
+            tooltipWorkItem?.cancel()
+            tooltipWorkItem = nil
+        case .schedule(let content):
+            // 首次出现：延迟 120ms 再显示
+            tooltipWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.tooltip.pendingFired(content) != nil else { return }
+                self.tooltipWorkItem = nil
+            }
+            tooltipWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + SelectionTooltipState.delay, execute: work)
+        case .hide:
             clearHoverTooltip()
         }
     }
 
     /// 收起悬停说明（含未到点的延迟任务；系统 toolTip 也一并清掉，避免残留）
     func clearHoverTooltip() {
-        hoverTooltipWorkItem?.cancel()
-        hoverTooltipWorkItem = nil
-        pendingTooltipText = nil
-        pendingTooltipAnchor = nil
-        if hoverTooltipText != nil || hoverTooltipAnchor != nil {
-            hoverTooltipText = nil
-            hoverTooltipAnchor = nil
-        }
+        _ = tooltip.hover(nil)
+        tooltipWorkItem?.cancel()
+        tooltipWorkItem = nil
         if toolTip != nil { toolTip = nil }
     }
 
