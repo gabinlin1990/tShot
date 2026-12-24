@@ -12,8 +12,8 @@ tShot/
 │   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture）
 │   ├── HotKeyCenter.swift、ScreenPermission.swift
 │   └── LaunchAtLoginService.swift、FirstLaunchGuideWindowController.swift
-├── Domain/             # 纯逻辑层（65 个文件，全部有/可写单测）
-│   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionDragState（手势期临时状态）、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
+├── Domain/             # 纯逻辑层（68 个文件，全部有/可写单测）
+│   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionDragState（手势期临时状态）、SelectionTooltipState（悬停气泡状态机）、ColorPickerState（色盘 HSV 取值）、TextEditingState（文本编辑值状态）、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
 │   ├── 跨屏合成：CrossScreenCompose
 │   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
 │   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（低内存冻结快照：降采样预览 + 512 分块 PNG + 按需解码方块）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary

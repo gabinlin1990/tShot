@@ -2,11 +2,17 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.36] - 2026-12-24
 
 ### 系统集成：历史截图 Quick Look 预览
 - 历史截图窗口选中缩略图后按**空格**（或右键「快速预览」）调用系统 `QLPreviewPanel` 预览原 PNG，再按空格/Esc 收起；不复制大图进内存，按需由 Quick Look 读取
 - 方向键切换选中时预览面板同步 `reloadData()`；删空/关窗自动收起并断开 dataSource/delegate
+
+### 重构：选区子状态收进 Domain 值类型（三块）
+- **`SelectionTooltipState`**（`tShot/Domain/SelectionTooltipState.swift`）：工具栏悬停气泡的 4 个字段 + `updateHoverTooltip` 分支链收成三态状态机（隐藏 / 待延迟上屏 / 已显示），`hover(_:)` 返回视图要执行的 `Effect`（none / cancelPending / show / schedule / hide），延迟到点走 `pendingFired(_:)` 校验后上屏；`DispatchWorkItem` 仍留在视图；+47 项断言
+- **`ColorPickerState`**（`tShot/Domain/ColorPickerState.swift`）：色盘的 `pickerHue` / `pickerSaturation` / `pickerValue` 收成值类型（`dragWheel` / `dragValueBar` / `rgb` / `step(_:bySteps:)`）；`openPicker` 的 NSColor→HSV 反推仍留在视图；+120 项断言
+- **`TextEditingState`**（`tShot/Domain/TextEditingState.swift`）：文本编辑的 6 个值字段（框 / 重编辑标注 id / 左上锚点 / 字体 / 字号 / 颜色）收成值类型，带 `begin` / `fitRect` / `clamped` / `endEditing` 纯方法；`NSTextView` 本体与落成标注的编排留在视图；+79 项断言
+- 三组共 14 个存储字段收成 3 个状态值（+1 个延迟任务）；测试 55 组 4762 项
 
 ## [1.0.35] - 2026-12-24
 

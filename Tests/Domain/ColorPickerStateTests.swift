@@ -188,7 +188,7 @@ func runColorPickerStateTests() -> Int {
     tb.expectClose(rounding.hue, 0.38, "步进结果按 0.01 取整")
 
     // 值语义：拷一份互不影响（每个视图各持一份自己的色盘取值）
-    var original = ColorPickerState(hue: 0.1, saturation: 0.2, value: 0.3)
+    let original = ColorPickerState(hue: 0.1, saturation: 0.2, value: 0.3)
     var copy = original
     copy.dragWheel(to: CGPoint(x: 460, y: 408), center: center, radius: radius)
     copy.dragValueBar(to: CGPoint(x: 527, y: 308), in: bar)
