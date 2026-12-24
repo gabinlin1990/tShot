@@ -142,17 +142,9 @@ private final class PinPanel: NSPanel {
 
     init(contentRect: CGRect) {
         super.init(contentRect: contentRect, styleMask: [.borderless], backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        level = Self.panelLevel
+        FloatingPanel.configure(self, level: Self.panelLevel)
         isMovable = false
         isMovableByWindowBackground = false
-        isReleasedWhenClosed = false
-        hidesOnDeactivate = false
-        // canJoinAllSpaces：切 Space 也跟着在；fullScreenAuxiliary：全屏 App 的 Space 里也显示；
-        // stationary：Mission Control / Stage Manager 切舞台时不跟着飘（贴图就该钉在原处）
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
     }
 }
 

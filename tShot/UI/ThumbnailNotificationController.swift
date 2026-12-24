@@ -115,16 +115,7 @@ private final class ThumbnailNotificationPanel: NSPanel {
     init(contentRect: CGRect) {
         super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        // isFloatingPanel 会改写 level（设为 floating）→ 必须放在 level 之前
-        isFloatingPanel = true
-        level = .statusBar
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        // 不参与 ⌘Tab / 窗口循环，跟着当前空间显示
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        FloatingPanel.configure(self, level: .statusBar, ignoresCycle: true, floatingPanel: true)
     }
 }
 

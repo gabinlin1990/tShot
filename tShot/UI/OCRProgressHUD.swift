@@ -91,16 +91,6 @@ private final class OCRProgressPanel: NSPanel {
     init(contentRect: CGRect) {
         super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        // isFloatingPanel 会改写 window level（设为 floating），所以必须先设它、最后再设 level，
-        // 否则会被降回 floating(3)、掉到遮罩（screenSaver=1000）下面看不见
-        isFloatingPanel = true
-        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        ignoresMouseEvents = true
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        FloatingPanel.configure(self, ignoresMouseEvents: true, floatingPanel: true)
     }
 }

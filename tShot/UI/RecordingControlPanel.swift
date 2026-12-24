@@ -28,22 +28,9 @@ final class RecordingControlPanel {
 
     init() {
         controlView = ControlView(frame: NSRect(origin: .zero, size: Self.readySize))
-        panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: Self.readySize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.contentView = controlView
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        // 选区遮罩是 screenSaver 层级 → 控制条比它再高一档，选区时也能点
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.isMovableByWindowBackground = false
+        // 默认层级 = 遮罩之上（选区时也能点）
+        panel = FloatingPanel.make(contentRect: NSRect(origin: .zero, size: Self.readySize),
+                                   contentView: controlView)
         panel.becomesKeyOnlyIfNeeded = true
 
         controlView.onStart = { [weak self] in self?.onStart?() }

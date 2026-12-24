@@ -8,17 +8,9 @@ final class LongCapturePreviewPanel: NSPanel {
     init(frame: CGRect, view: LongCapturePreviewView) {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        // isFloatingPanel 会改写 level（设为 floating）→ 必须放在 level 之前
-        isFloatingPanel = true
-        level = .screenSaver
+        FloatingPanel.configure(self, level: .screenSaver, floatingPanel: true)
         // 兜底：预览面板（选区铺满屏幕时可能压在选区上）不进入采样的画面
         sharingType = .none
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         contentView = view
     }
 }

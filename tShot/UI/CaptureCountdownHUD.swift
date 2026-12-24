@@ -18,22 +18,8 @@ final class CaptureCountdownHUD {
                            y: visible.maxY - size.height - 56,
                            width: size.width, height: size.height)
         contentView = CountdownView(frame: CGRect(origin: .zero, size: size))
-        panel = NSPanel(contentRect: frame,
-                        styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: false)
+        panel = FloatingPanel.make(contentRect: frame, floatingPanel: true, contentView: contentView)
         // 所有存储属性初始化完再挂闭包（提前捕获 self 在 Release 编译会报 used before initialized）
-        contentView.onCancel = { [weak self] in self?.onCancel?() }
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        // isFloatingPanel 会改写 level → 必须先设它再设 level
-        panel.isFloatingPanel = true
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        panel.ignoresMouseEvents = false
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.contentView = contentView
         contentView.onCancel = { [weak self] in self?.onCancel?() }
         panel.orderFrontRegardless()
     }

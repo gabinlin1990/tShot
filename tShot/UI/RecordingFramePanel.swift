@@ -16,21 +16,10 @@ final class RecordingFramePanel {
 
     init() {
         frameView = FrameView(frame: .zero)
-        panel = NSPanel(
-            contentRect: .zero,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.contentView = frameView
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
+        panel = FloatingPanel.make(contentRect: .zero,
+                                   ignoresMouseEvents: true,
+                                   hasShadow: false,
+                                   contentView: frameView)
     }
 
     /// 倒计时期间常驻显示（不闪）：让用户在倒数时一直看得到要录的区域

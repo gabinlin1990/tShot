@@ -59,17 +59,7 @@ final class ClickHighlightController {
 
     private func presentPanel() {
         let view = RippleView(frame: CGRect(origin: .zero, size: region.size))
-        let panel = NSPanel(contentRect: region, styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
-        panel.contentView = view
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
+        let panel = FloatingPanel.make(contentRect: region, ignoresMouseEvents: true, contentView: view)
         panel.setFrame(region, display: true)
         panel.orderFrontRegardless()
         self.panel = panel
