@@ -215,6 +215,13 @@ class SelectionView: NSView {
         refreshWindowCandidates()
     }
 
+    /// 换屏（1x / 2x 不同缩放的显示器）时按新的 backingScaleFactor 重设图层内容缩放并重画
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        setupLayerTree()
+        needsDisplay = true
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
         let previousCursor = cursorPoint

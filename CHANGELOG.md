@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复：截图遮罩还是不够锐利——子图层 contentsScale 没跟 Retina 缩放
+- 根因：`SelectionView` 只给宿主 `layer` 设了 `contentsScale`，手动建的子图层（底图 `baseLayer`、选区边框 / 手柄 / 十字线 / 参考线等 `CAShapeLayer`、标注 / 工具栏 / 气泡位图层）都还是默认 1.0；在 2x 屏上被按 1x 光栅化再放大——1pt 白边 / 手柄发虚，原始分辨率底图也可能被半分辨率采样
+- 修复：`applyContentsScale(scale)` 统一把宿主 + 全部子层设成窗口 `backingScaleFactor`（底图原始像素 1:1、矢量层按 2x 光栅化、叠加位图 1:1 贴回）；`viewDidChangeBackingProperties` 换屏时重设缩放并重画
+- 验证：离线实例化 `SelectionView` 校验 13 个图层 `contentsScale` 全部 = 2.0（与窗口 backingScaleFactor 一致）
+
 ### 修复：「发现新版本」更新说明滚轮发黏 / 阻力大
 - 根因：`NSScrollView.verticalLineScroll` 默认只有 10pt（还不到一行正文高）。传统鼠标滚轮（`hasPreciseScrollingDeltas = false`）按「行」给增量，滚一格只挪约 10pt，长更新说明滚起来明显发黏；触控板 / 妙控鼠标走精确像素增量，不受影响
 - 修复：`UpdateNotesPanelController` 按正文行高 × 3 设置 `verticalLineScroll`（13pt 正文 → 57pt/格，约 3 行）与 `verticalPageScroll`（按可视高度翻页）；不再手改 `scrollableTextView()` 的 containerSize（无穷高度）与 autoresizingMask，交回它自带配置，避免干扰 TextKit 2 视口布局

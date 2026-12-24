@@ -181,7 +181,20 @@ extension SelectionView {
                       selectionBorderLayer, handlesFillLayer, handlesStrokeLayer, passiveBorderLayer] {
             shape.frame = frame
         }
-        host.contentsScale = window?.backingScaleFactor ?? 2
+        applyContentsScale(window?.backingScaleFactor ?? 2)
+    }
+
+    /// 手动建的子图层默认 contentsScale = 1：在 2x 屏上会被按 1x 光栅化再放大（底图 / 矢量手柄 / 边框发虚）。
+    /// 所有内容层统一跟窗口 backingScaleFactor 对齐：底图原始像素 1:1 映射、矢量层按 2x 光栅化、叠加位图 1:1 贴回。
+    private func applyContentsScale(_ scale: CGFloat) {
+        layer?.contentsScale = scale
+        for sub in [baseLayer, dimLayer, windowHighlightLayer, crosshairLayer, guidesLayer,
+                    selectionBorderLayer, handlesFillLayer, handlesStrokeLayer, passiveBorderLayer,
+                    annotationLayer, overlayLayer, tooltipLayer] {
+            if sub.contentsScale != scale {
+                sub.contentsScale = scale
+            }
+        }
     }
 
     private func ensureLayerTree() {
@@ -201,12 +214,12 @@ extension SelectionView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        layer?.contentsScale = window?.backingScaleFactor ?? 2
         let boundsRect = bounds
         let highlight = crossScreenHighlight ?? selection
         let hasHighlight = !highlight.isNull && !highlight.isEmpty
         let passive = isPassiveCrossScreen
         let scale = window?.backingScaleFactor ?? 2
+        applyContentsScale(scale)
 
         // 1) 矢量层（底图按原始分辨率 1:1 显示 / 暗化蒙层 / 光标跟随装饰 / 参考线 / 选区边框与手柄）：按状态键差量更新，
         //    不再每次同步都重建全部 path（带阴影的层重设 path 会重算阴影）
