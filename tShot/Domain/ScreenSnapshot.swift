@@ -23,8 +23,9 @@ final class ScreenSnapshot: @unchecked Sendable {
     static let defaultTileSize = 512
     /// 预览图最长边上限（像素）；1920 → 16:9 约 8 MB
     static let defaultMaxPreviewLongSide = 1920
-    /// 同时缓存的解码方块数上限（512×512×4B ≈ 1 MB/块）
-    static let tileCacheLimit = 4
+    /// 同时缓存的解码方块数上限（512×512×4B ≈ 1 MB/块）：9 块 ≈ 3×3 邻域，
+    /// 光标在分块边界附近来回移动时少反复解码 / 逐出
+    static let tileCacheLimit = 9
 
     let pixelWidth: Int
     let pixelHeight: Int
@@ -52,6 +53,8 @@ final class ScreenSnapshot: @unchecked Sendable {
     /// 已解码方块 LRU（只在主线程 / 单测访问；后台编码不碰）
     private var cachedTiles: [Int: CGImage] = [:]
     private var cacheOrder: [Int] = []
+    /// 最近一次像素取色小缓存（同一像素内微动不重复建 1×1 CGContext 取样；只在主线程 / 单测访问）
+    private var lastSample: (x: Int, y: Int, sample: ColorMagnifier.Sample)?
 
     private struct SendableImage: @unchecked Sendable {
         let image: CGImage
@@ -269,23 +272,32 @@ final class ScreenSnapshot: @unchecked Sendable {
     func releaseCaches() {
         cachedTiles.removeAll()
         cacheOrder.removeAll()
+        lastSample = nil
     }
 
     // MARK: - 按需解码
 
-    /// 取某个像素的 sRGB 颜色（放大镜 / C 取色用；命中缓存不重复解码）
+    /// 取某个像素的 sRGB 颜色（放大镜 / C 取色用；同像素命中采样缓存、同块命中解码缓存）
     func sample(atPixel pixel: (x: Int, y: Int)) -> ColorMagnifier.Sample? {
         guard pixel.x >= 0, pixel.y >= 0,
               pixel.x < pixelWidth, pixel.y < pixelHeight else { return nil }
+        if let last = lastSample, last.x == pixel.x, last.y == pixel.y {
+            return last.sample
+        }
+        let result: ColorMagnifier.Sample?
         // 后台分块尚未就绪：直接读原图兜底，不阻塞主线程
         if let source = fallbackSourceIfNeeded() {
-            return ColorMagnifier.sample(from: source, pixel: pixel)
+            result = ColorMagnifier.sample(from: source, pixel: pixel)
+        } else {
+            let col = pixel.x / tileSize
+            let row = pixel.y / tileSize
+            result = tileImage(at: row * columns + col).flatMap {
+                ColorMagnifier.sample(from: $0, pixel: (x: pixel.x - col * tileSize,
+                                                        y: pixel.y - row * tileSize))
+            }
         }
-        let col = pixel.x / tileSize
-        let row = pixel.y / tileSize
-        guard let tile = tileImage(at: row * columns + col) else { return nil }
-        return ColorMagnifier.sample(from: tile, pixel: (x: pixel.x - col * tileSize,
-                                                          y: pixel.y - row * tileSize))
+        if let result { lastSample = (pixel.x, pixel.y, result) }
+        return result
     }
 
     /// 按原始像素矩形取图（左上原点坐标）：只解码相交的方块并拼成目标尺寸的 CGImage。

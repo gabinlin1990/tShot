@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 性能：放大镜取样微优化
+- `ScreenSnapshot.tileCacheLimit` 4 → 9（≈ 3×3 邻域）：光标在分块边界附近来回移动时少反复解码 / 逐出（+5 MB 缓存上限，遮罩关闭即 `releaseCaches` 释放）
+- `ScreenSnapshot.sample(atPixel:)` 增加「同像素」采样缓存：光标在同一像素内微动时直接复用，不重复建 1×1 CGContext 取样（`releaseCaches` 一并清掉）；解码结果与源图逐像素一致
+- 测试：`ScreenSnapshotTests` 73 项（+3 项采样缓存一致性）；`scripts/test.sh` 56 组 4855 项
+
 ### 性能：遮罩叠加层重绘门控（光标移动 / 悬停不再重画整块 2x 位图）
 - **拆三层叠加位图**：`annotationLayer`（标注 / 草稿 / 选中手柄）、`overlayLayer`（chrome：工具栏 / 色盘 / 放大镜 / 角标 / toast / 速查）、`tooltipLayer`（悬停气泡）各按 `Equatable` 渲染键跳过未变内容——标注层只在标注/草稿/选中/编辑态变化时重画（选区移动、工具栏悬停、放大镜移动都不动它）；chrome 层按工具栏/色盘/放大镜/角标/toast/速查输入键判断；气泡层按内容键判断
 - **`mouseMoved` 只在光标跟随装饰可见（选区未定下来）时标脏**：选区定下来后移动鼠标不再触发 `updateLayer` → 整块叠加层重画；同时修复悬停气泡延迟到点 / 切换内容 / 收起时不主动标脏的隐患（之前依赖 mouseMoved 顺带重画）

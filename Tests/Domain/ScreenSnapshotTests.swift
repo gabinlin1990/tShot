@@ -73,6 +73,13 @@ func runScreenSnapshotTests() -> Int {
         tb.expect(expected != nil && actual == expected,
                  "像素 (\(x),\(y)) 取色与原图一致（期望 \(String(describing: expected))，实际 \(String(describing: actual))）")
     }
+    // 同一像素重复取色命中采样缓存，换像素仍正确
+    let cachedFirst = snapshot.sample(atPixel: (5, 7))
+    let cachedSecond = snapshot.sample(atPixel: (5, 7))
+    tb.expect(cachedFirst != nil && cachedFirst == cachedSecond, "同一像素重复取色一致（命中采样缓存）")
+    tb.expect(cachedFirst == ColorMagnifier.sample(from: original, pixel: (5, 7)), "采样缓存值与源图像素一致")
+    tb.expect(snapshot.sample(atPixel: (6, 7)) == ColorMagnifier.sample(from: original, pixel: (6, 7)),
+              "换一个像素重新取样正确")
     tb.expect(snapshot.sample(atPixel: (-1, 0)) == nil, "越界负坐标 → nil")
     tb.expect(snapshot.sample(atPixel: (width, 0)) == nil, "越界 x → nil")
     tb.expect(snapshot.sample(atPixel: (0, height)) == nil, "越界 y → nil")
