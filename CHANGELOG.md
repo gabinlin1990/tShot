@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.44] - 2026-12-24
 
 ### 修复：发现新版本更新说明滚动不够丝滑（对妙控鼠标 / 触控板更友好）
 - 之前只调了 `NSScrollView.verticalLineScroll`（只影响传统滚轮按行滚动）；妙控鼠标 / 触控板直接吃原始像素增量，小增量会抖、惯性末端顿一下，仍不够顺
