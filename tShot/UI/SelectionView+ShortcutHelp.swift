@@ -1,5 +1,15 @@
 import Cocoa
 
+struct ToastCacheKey: Equatable {
+    let text: String?
+    let bounds: CGRect
+}
+
+struct TooltipPayloadCacheKey: Equatable {
+    let content: SelectionTooltipState.Content?
+    let bounds: CGRect
+}
+
 // 快捷键反馈（AppKit 侧）：不可用轻提示 toast、速查浮层、VoiceOver 播报入口。
 // 纯几何 / 文案分别在 `SelectionOverlayLayout` / `AccessibilityLabels` / `SelectionShortcuts` 里（有单测）。
 extension SelectionView {
@@ -58,6 +68,17 @@ extension SelectionView {
 
     /// 工具栏悬停气泡的排版结果（绘制与叠加层包围盒共用）
     func hoverTooltipPayload() -> (text: NSAttributedString, frame: CGRect)? {
+        let key = TooltipPayloadCacheKey(content: tooltip.shown, bounds: bounds)
+        if let cachedKey = tooltipPayloadCacheKey, cachedKey == key {
+            return tooltipPayloadCacheValue.map { ($0.attributed, $0.frame) }
+        }
+        let payload = computeHoverTooltipPayload()
+        tooltipPayloadCacheKey = key
+        tooltipPayloadCacheValue = payload
+        return payload.map { ($0.attributed, $0.frame) }
+    }
+
+    private func computeHoverTooltipPayload() -> BadgePayload? {
         guard let content = tooltip.shown, !content.text.isEmpty else { return nil }
         let text = content.text
         let anchor = content.anchor
@@ -84,7 +105,7 @@ extension SelectionView {
         )
         let textSize = CGSize(width: ceil(measured.width), height: ceil(measured.height))
         let frame = SelectionToolbarHoverLayout.bubbleFrame(textSize: textSize, anchor: anchor, bounds: bounds)
-        return (composed, frame)
+        return BadgePayload(attributed: composed, frame: frame)
     }
 
     /// 工具栏按钮 / 滑块悬停说明：标题（当前快捷键）+ 本地化工具说明，画在遮罩最上层
@@ -108,6 +129,17 @@ extension SelectionView {
 
     /// 不可用轻提示的文案与位置（绘制与叠加层包围盒共用）
     func shortcutToastPayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+        let key = ToastCacheKey(text: shortcutToastText, bounds: bounds)
+        if let cachedKey = toastCacheKey, cachedKey == key {
+            return toastCacheValue.map { ($0.attributed, $0.frame) }
+        }
+        let payload = computeShortcutToastPayload()
+        toastCacheKey = key
+        toastCacheValue = payload
+        return payload.map { ($0.attributed, $0.frame) }
+    }
+
+    private func computeShortcutToastPayload() -> BadgePayload? {
         guard let text = shortcutToastText, !text.isEmpty else { return nil }
         let attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
@@ -115,7 +147,7 @@ extension SelectionView {
         ])
         let textSize = attributed.size()
         let frame = SelectionOverlayLayout.toastFrame(textSize: textSize, bounds: bounds)
-        return (attributed, frame)
+        return BadgePayload(attributed: attributed, frame: frame)
     }
 
     func drawShortcutToast() {

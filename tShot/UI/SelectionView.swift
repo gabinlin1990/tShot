@@ -31,6 +31,7 @@ class SelectionView: NSView {
     let handlesFillLayer = CAShapeLayer()
     let handlesStrokeLayer = CAShapeLayer()
     let passiveBorderLayer = CAShapeLayer()
+    let annotationLayer = CALayer()
     let overlayLayer = CALayer()
     /// 工具栏悬停气泡独立一层：气泡尺寸随悬停按钮变化，单独渲染才不会撑动工具栏那块叠加层位图
     let tooltipLayer = CALayer()
@@ -182,6 +183,25 @@ class SelectionView: NSView {
     /// 首次悬停的延迟显示任务（避免快速划过工具栏时气泡闪烁；已显示后切换按钮不再延迟）
     var tooltipWorkItem: DispatchWorkItem?
 
+    // MARK: - 渲染缓存（按状态键跳过未变化的叠加层重绘与 payload 重算）
+
+    var toolbarLayoutCacheKey: ToolbarLayoutCacheKey?
+    var toolbarLayoutCacheValue: SelectionToolbarLayout?
+    var magnifierCacheKey: MagnifierRenderCacheKey?
+    var magnifierCacheValue: MagnifierRender?
+    var sizeBadgeCacheKey: SizeBadgeCacheKey?
+    var sizeBadgeCacheValue: BadgePayload?
+    var transformBadgeCacheKey: TransformBadgeCacheKey?
+    var transformBadgeCacheValue: BadgePayload?
+    var toastCacheKey: ToastCacheKey?
+    var toastCacheValue: BadgePayload?
+    var tooltipPayloadCacheKey: TooltipPayloadCacheKey?
+    var tooltipPayloadCacheValue: BadgePayload?
+    var vectorLayerKeys: SelectionVectorKeys?
+    var annotationLayerRenderKey: AnnotationLayerRenderKey?
+    var chromeLayerRenderKey: ChromeLayerRenderKey?
+    var tooltipLayerRenderKey: TooltipLayerRenderKey?
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
     // activeAlways：多屏时非 key 的那几块遮罩也要收到 mouseMoved（十字线 / 放大镜 / 窗口高亮跟着鼠标走）
@@ -197,13 +217,25 @@ class SelectionView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let point = clamped(convert(event.locationInWindow, from: nil))
+        let previousCursor = cursorPoint
         cursorPoint = point
         if !windowCandidatesLoaded { refreshWindowCandidates() }
         updateHighlightedWindow(at: point)
         updateHoverCursor(at: point)
         updateHoverTooltip(at: point)
         updateToolbarHover(at: point)
-        needsDisplay = true                     // 十字线 / 放大镜 / 窗口高亮跟着光标走
+        // 只有光标跟随装饰（十字线 / 放大镜 / 尺寸角标）还可见时才需要重画：
+        // 选区定下来后（hidesMeasuringChrome）移动鼠标不再重画整块叠加层。
+        // 悬停工具栏 / 提示气泡显示状态各自在变化时标脏（updateToolbarHover / updateHoverTooltip）。
+        if previousCursor != cursorPoint, cursorMovementAffectsDrawing() {
+            needsDisplay = true
+        }
+    }
+
+    /// 光标移动是否会改变画面（十字线 / 放大镜 / 尺寸角标都只在选区未定下来时显示）
+    private func cursorMovementAffectsDrawing() -> Bool {
+        guard !isPassiveCrossScreen else { return false }
+        return !hidesMeasuringChrome
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -257,16 +289,22 @@ class SelectionView: NSView {
         switch tooltip.hover(candidate) {
         case .none:
             break
-        case .cancelPending, .show:
-            // 同内容 / 立即替换：都不需要延迟任务了，撤掉旧的即可
+        case .cancelPending:
+            // 同内容已显示：撤掉旧延迟任务即可，画面不用动
             tooltipWorkItem?.cancel()
             tooltipWorkItem = nil
+        case .show:
+            // 已显示的气泡切了内容：立即替换并重画（tooltip 层按内容键单独判断是否真的重画）
+            tooltipWorkItem?.cancel()
+            tooltipWorkItem = nil
+            needsDisplay = true
         case .schedule(let content):
-            // 首次出现：延迟 120ms 再显示
+            // 首次出现：延迟 120ms 再显示；到点变成 shown 后要主动标脏
             tooltipWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.tooltip.pendingFired(content) != nil else { return }
                 self.tooltipWorkItem = nil
+                self.needsDisplay = true
             }
             tooltipWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + SelectionTooltipState.delay, execute: work)
@@ -277,10 +315,12 @@ class SelectionView: NSView {
 
     /// 收起悬停说明（含未到点的延迟任务；系统 toolTip 也一并清掉，避免残留）
     func clearHoverTooltip() {
+        let wasShown = tooltip.shown != nil
         _ = tooltip.hover(nil)
         tooltipWorkItem?.cancel()
         tooltipWorkItem = nil
         if toolTip != nil { toolTip = nil }
+        if wasShown { needsDisplay = true }
     }
 
     /// 悬停光标（形状判定在 `SelectionCursor`，见 SelectionView+Overlay）：

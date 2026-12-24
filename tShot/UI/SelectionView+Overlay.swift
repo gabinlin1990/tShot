@@ -1,5 +1,41 @@
 import Cocoa
 
+/// 带排版文本与 frame 的叠加层 payload（统一缓存形态）
+struct BadgePayload {
+    let attributed: NSAttributedString
+    let frame: CGRect
+}
+
+/// 放大镜渲染缓存键：这些输入不变时 `magnifierRender()` 结果不变（一次同步里包围盒 / 绘制只算一次）
+struct MagnifierRenderCacheKey: Equatable {
+    let cursorPoint: CGPoint?
+    let bounds: CGRect
+    let isDragging: Bool
+    let isTextEditing: Bool
+    let isPickerOpen: Bool
+    let toolbarFrame: CGRect?
+    let pickerFrame: CGRect?
+    let isSelectionSettled: Bool
+    let copiedFlashActive: Bool
+}
+
+struct SizeBadgeCacheKey: Equatable {
+    let selection: CGRect
+    let bounds: CGRect
+    let scale: CGFloat
+    let recordingPicker: Bool
+    let hidesMeasuringChrome: Bool
+    let toolbarFrame: CGRect?
+}
+
+struct TransformBadgeCacheKey: Equatable {
+    let selection: CGRect
+    let bounds: CGRect
+    let outputTransform: OutputTransform
+    let recordingPicker: Bool
+    let passive: Bool
+}
+
 // 选区体验打磨（AppKit 侧）：窗口吸附与高亮 / 十字线 / 实时尺寸角标 / 放大镜取色 / 光标形状。
 // 纯计算都在 SelectionSnap / ColorMagnifier / SelectionCursor / SelectionOverlayLayout 里（有单测）。
 extension SelectionView {
@@ -189,6 +225,27 @@ extension SelectionView {
     }
 
     func magnifierRender() -> MagnifierRender? {
+        let key = MagnifierRenderCacheKey(
+            cursorPoint: cursorPoint,
+            bounds: bounds,
+            isDragging: drag.mode != .none,
+            isTextEditing: textEditor != nil || numericEditor != nil,
+            isPickerOpen: session.isPickerOpen,
+            toolbarFrame: toolbarLayout()?.frame,
+            pickerFrame: pickerLayout()?.frame,
+            isSelectionSettled: hidesMeasuringChrome,
+            copiedFlashActive: isCopiedFlashActive
+        )
+        if let cachedKey = magnifierCacheKey, cachedKey == key {
+            return magnifierCacheValue
+        }
+        let render = computeMagnifierRender()
+        magnifierCacheKey = key
+        magnifierCacheValue = render
+        return render
+    }
+
+    private func computeMagnifierRender() -> MagnifierRender? {
         guard let cursor = cursorPoint,
               ColorMagnifier.shouldShow(magnifierVisibility()),
               let picked = colorSample(atViewPoint: cursor) else { return nil }
@@ -257,6 +314,24 @@ extension SelectionView {
 
     /// 尺寸角标的文案与位置（绘制与叠加层包围盒共用，避免两处口径漂移）
     func sizeBadgePayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+        let key = SizeBadgeCacheKey(
+            selection: selection,
+            bounds: bounds,
+            scale: window?.backingScaleFactor ?? 2,
+            recordingPicker: isRecordingPicker,
+            hidesMeasuringChrome: hidesMeasuringChrome,
+            toolbarFrame: toolbarLayout()?.frame
+        )
+        if let cachedKey = sizeBadgeCacheKey, cachedKey == key {
+            return sizeBadgeCacheValue.map { ($0.attributed, $0.frame) }
+        }
+        let payload = computeSizeBadgePayload()
+        sizeBadgeCacheKey = key
+        sizeBadgeCacheValue = payload
+        return payload.map { ($0.attributed, $0.frame) }
+    }
+
+    private func computeSizeBadgePayload() -> BadgePayload? {
         guard SelectionGeometry.isValid(selection) else { return nil }
         // 选区定下来后收起尺寸角标（拖框 / 移动 / 拉伸时才显示）
         guard !hidesMeasuringChrome else { return nil }
@@ -279,7 +354,7 @@ extension SelectionView {
         let avoiding = isRecordingPicker ? nil : toolbarLayout()?.frame
         let frame = SelectionOverlayLayout.sizeBadgeFrame(textSize: textSize, selection: selection,
                                                         bounds: bounds, avoiding: avoiding)
-        return (attributed, frame)
+        return BadgePayload(attributed: attributed, frame: frame)
     }
 
     /// 实时尺寸角标：深色圆角小标签「W × H」（像素），拖框 / 移动 / 拉伸时实时更新
@@ -302,6 +377,23 @@ extension SelectionView {
     /// 变换角标的文案与位置（绘制与叠加层包围盒共用，避免两处口径漂移）。
     /// 没有变换 / 录制选区 / 被动跨屏高亮视图都不显示。
     func transformBadgePayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+        let key = TransformBadgeCacheKey(
+            selection: selection,
+            bounds: bounds,
+            outputTransform: outputTransform,
+            recordingPicker: isRecordingPicker,
+            passive: isPassiveCrossScreen
+        )
+        if let cachedKey = transformBadgeCacheKey, cachedKey == key {
+            return transformBadgeCacheValue.map { ($0.attributed, $0.frame) }
+        }
+        let payload = computeTransformBadgePayload()
+        transformBadgeCacheKey = key
+        transformBadgeCacheValue = payload
+        return payload.map { ($0.attributed, $0.frame) }
+    }
+
+    private func computeTransformBadgePayload() -> BadgePayload? {
         guard !isRecordingPicker, !isPassiveCrossScreen,
               SelectionGeometry.isValid(selection),
               let text = outputTransform.badgeText else { return nil }
@@ -311,7 +403,7 @@ extension SelectionView {
         ])
         let frame = SelectionOverlayLayout.transformBadgeFrame(textSize: attributed.size(),
                                                               selection: selection, bounds: bounds)
-        return (attributed, frame)
+        return BadgePayload(attributed: attributed, frame: frame)
     }
 
     /// 变换角标：蓝底小胶囊贴在选区左上角内侧，提示「导出会旋转 / 翻转」

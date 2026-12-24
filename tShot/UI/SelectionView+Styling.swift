@@ -1,26 +1,49 @@
 import Cocoa
 
+/// 工具栏布局缓存键：这些输入不变时 `SelectionToolbarLayout.make` 结果不变（一次事件内多处调用只算一次）
+struct ToolbarLayoutCacheKey: Equatable {
+    let selection: CGRect
+    let bounds: CGRect
+    let showsAttributes: Bool
+    let styleKind: AnnotationTool
+    let hiddenByDrag: Bool
+}
+
 // 工具栏交互、属性/样式同步、色盘、撤销/重做（SelectionView 的样式与历史部分）
 extension SelectionView {
     // MARK: - 工具栏布局 / 绘制
 
-    func toolbarLayout() -> SelectionToolbarLayout? {
-        // 拖框 / 拉伸选区期间不算「定下来」：先不摆工具栏，免得它跟着光标一路飘（x 跟着移动的边、贴边来回翻）。
-        // 松手定下来后再算一次，固定贴在选区下方（放不下才翻到上方）。
+    /// 拖框 / 拉伸选区期间不算「定下来」：先不摆工具栏，免得它跟着光标一路飘（x 跟着移动的边、贴边来回翻）。
+    var toolbarHiddenByDrag: Bool {
         switch drag.mode {
         case .creating, .resizing:
-            return nil
+            return true
         default:
-            break
+            return false
         }
-        return SelectionToolbarLayout.make(
+    }
+
+    func toolbarLayout() -> SelectionToolbarLayout? {
+        let kind = styleKind()
+        let key = ToolbarLayoutCacheKey(selection: selection, bounds: bounds,
+                                        showsAttributes: session.showsAttributes,
+                                        styleKind: kind,
+                                        hiddenByDrag: toolbarHiddenByDrag)
+        if let cachedKey = toolbarLayoutCacheKey, cachedKey == key {
+            return toolbarLayoutCacheValue
+        }
+        // 松手定下来后再算一次，固定贴在选区下方（放不下才翻到上方）。
+        let layout: SelectionToolbarLayout? = key.hiddenByDrag ? nil : SelectionToolbarLayout.make(
             selection: selection,
             bounds: bounds,
             showsAttributes: session.showsAttributes,
-            styleKind: styleKind(),
+            styleKind: kind,
             toolCount: annotationTools.count,
             colorCount: annotationColors.count
         )
+        toolbarLayoutCacheKey = key
+        toolbarLayoutCacheValue = layout
+        return layout
     }
 
     // MARK: - 色盘

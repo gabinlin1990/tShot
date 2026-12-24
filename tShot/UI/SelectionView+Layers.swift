@@ -4,10 +4,99 @@ import QuartzCore
 // 选区视图的分层渲染（低内存核心）：
 // - 底图（冻结屏预览）直接进 CALayer.contents，不占整屏窗口位图 backing；
 // - 暗化蒙层 / 选区边框 / 手柄 / 十字线 / 窗口高亮 / 参考线 / 被动跨屏边框 全部是矢量 CAShapeLayer（WindowServer 直接合成，无位图）；
-// - 只有标注、工具栏、色盘、放大镜、角标、toast、速查面板这些「局部内容」画进一块
-//   按内容包围盒裁剪的离屏 2x 位图，作为 overlayLayer.contents 叠在最上层；
-//   工具栏悬停气泡尺寸随按钮变化，单独走 tooltipLayer，不参与 overlayLayer 的包围盒（避免悬停时工具栏跟着变形）。
+// - 只有标注、工具栏、色盘、放大镜、角标、toast、速查面板这些「局部内容」画进离屏 2x 位图：
+//   annotationLayer：标注 / 草稿 / 选中手柄（按内容键跳过重画；选区移动、工具栏悬停都不动它）
+//   overlayLayer：其余 chrome（工具栏 / 色盘 / 放大镜 / 角标 / toast / 速查；按渲染键跳过未变内容）
+//   tooltipLayer：工具栏悬停气泡（单独一层，按内容键跳过重画）
+//   每层只画自己的包围盒，避免光标移动 / 悬停时整块叠加层重画，也避免标注包围盒撑大工具栏位图。
 // 之前整屏窗口 backing 在 4K Retina 屏上是 32 MB；现在一块屏通常只剩几 MB 的局部叠加位图。
+
+// MARK: - 渲染缓存的键（Equatable：输入不变就跳过重画）
+
+/// 矢量层状态键：按类差量更新，避免每次同步都重建全部 CAShapeLayer.path（带阴影的层重建代价高）
+struct SelectionVectorKeys: Equatable {
+    struct Dim: Equatable {
+        let bounds: CGRect
+        let highlight: CGRect?
+    }
+    struct Border: Equatable {
+        let selection: CGRect
+        let activeHighlight: CGRect?
+        let passive: Bool
+    }
+    struct WindowHighlight: Equatable {
+        let rect: CGRect?
+    }
+    struct Crosshair: Equatable {
+        let cursor: CGPoint?
+        let bounds: CGRect
+    }
+    struct Guides: Equatable {
+        let x: CGFloat?
+        let y: CGFloat?
+        let bounds: CGRect
+    }
+    let dim: Dim
+    let border: Border
+    let windowHighlight: WindowHighlight
+    let crosshair: Crosshair
+    let guides: Guides
+}
+
+/// 标注层渲染键：标注数组 / 草稿 / 选中 / 正在编辑的文本不变时，不重画标注位图
+struct AnnotationLayerRenderKey: Equatable {
+    let box: CGRect
+    let scale: CGFloat
+    let annotations: [Annotation]
+    let draft: Annotation?
+    let selectedAnnotationID: Annotation.ID?
+    let editingID: Annotation.ID?
+}
+
+/// 其余叠加层（chrome）渲染键：清单覆盖所有影响绘制结果的输入
+struct ChromeLayerRenderKey: Equatable {
+    let box: CGRect
+    let scale: CGFloat
+    let bounds: CGRect
+    let selection: CGRect
+    let hasHighlight: Bool
+    let recordingPicker: Bool
+    let hidesMeasuringChrome: Bool
+    let toolbarHiddenByDrag: Bool
+    let activeTool: AnnotationTool?
+    let selectedAnnotationID: Annotation.ID?
+    let showsAttributes: Bool
+    let styleKind: AnnotationTool
+    let style: ToolStyle
+    let textFontFamily: String
+    let isPickerOpen: Bool
+    let pickerHue: CGFloat
+    let pickerSaturation: CGFloat
+    let pickerValue: CGFloat
+    let hoveredToolbarItem: SelectionToolbarItem?
+    let canUndo: Bool
+    let canRedo: Bool
+    let isShortcutHelpVisible: Bool
+    let shortcutToastText: String?
+    let sizeBadgeText: String?
+    let sizeBadgeFrame: CGRect?
+    let transformBadgeText: String?
+    let transformBadgeFrame: CGRect?
+    let magnifierPanel: CGRect?
+    let magnifierPixelX: Int?
+    let magnifierPixelY: Int?
+    let magnifierSample: ColorMagnifier.Sample?
+    let magnifierCopied: Bool?
+    let magnifierRegion: CGRect?
+}
+
+/// 悬停气泡层渲染键
+struct TooltipLayerRenderKey: Equatable {
+    let text: String
+    let frame: CGRect
+    let bounds: CGRect
+}
+
 extension SelectionView {
     // MARK: - 图层树
 
@@ -62,6 +151,10 @@ extension SelectionView {
             passiveBorderLayer.shadowRadius = 2
             passiveBorderLayer.shadowOffset = .zero
 
+            annotationLayer.contentsGravity = .resize
+            annotationLayer.masksToBounds = true
+            annotationLayer.isHidden = true
+
             overlayLayer.contentsGravity = .resize
             overlayLayer.masksToBounds = true
             overlayLayer.isHidden = true
@@ -72,9 +165,14 @@ extension SelectionView {
 
             for sub in [baseLayer, dimLayer, windowHighlightLayer, crosshairLayer, guidesLayer,
                         selectionBorderLayer, handlesFillLayer, handlesStrokeLayer,
-                        passiveBorderLayer, overlayLayer, tooltipLayer] {
+                        passiveBorderLayer, annotationLayer, overlayLayer, tooltipLayer] {
                 host.addSublayer(sub)
             }
+            // 图层树重建（换窗口等）后清掉渲染键，保证下一帧重新填充 contents
+            vectorLayerKeys = nil
+            annotationLayerRenderKey = nil
+            chromeLayerRenderKey = nil
+            tooltipLayerRenderKey = nil
             layerTreeReady = true
         }
         let frame = bounds
@@ -108,118 +206,229 @@ extension SelectionView {
         let highlight = crossScreenHighlight ?? selection
         let hasHighlight = !highlight.isNull && !highlight.isEmpty
         let passive = isPassiveCrossScreen
-
-        // 1) 底图（降采样预览，1x；CA 直接合成，不分配 4K 窗口 backing）
-        baseLayer.contents = snapshot.previewImage
-
-        // 2) 暗化蒙层（偶奇规则：大矩形 + 选区 → 选区保持原亮度）
-        let dimPath = CGMutablePath()
-        dimPath.addRect(boundsRect)
-        if hasHighlight { dimPath.addRect(highlight) }
-        dimLayer.path = dimPath
-        dimLayer.fillRule = hasHighlight ? .evenOdd : .nonZero
-
-        // 3) 光标跟随装饰（压在选区/标注之下；被动跨屏视图不画）
-        if !passive, let frame = highlightedWindow, frame.width > 1, frame.height > 1 {
-            windowHighlightLayer.isHidden = false
-            windowHighlightLayer.path = CGPath(rect: frame, transform: nil)
-        } else {
-            windowHighlightLayer.isHidden = true
-            windowHighlightLayer.path = nil
-        }
-        if !passive, !hidesMeasuringChrome, let cursor = cursorPoint {
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: boundsRect.minX, y: cursor.y))
-            path.addLine(to: CGPoint(x: boundsRect.maxX, y: cursor.y))
-            path.move(to: CGPoint(x: cursor.x, y: boundsRect.minY))
-            path.addLine(to: CGPoint(x: cursor.x, y: boundsRect.maxY))
-            crosshairLayer.isHidden = false
-            crosshairLayer.path = path
-        } else {
-            crosshairLayer.isHidden = true
-            crosshairLayer.path = nil
-        }
-
-        // 4) 吸附参考线
-        if !passive, hasHighlight, snapGuideX != nil || snapGuideY != nil {
-            let path = CGMutablePath()
-            if let x = snapGuideX {
-                path.move(to: CGPoint(x: x, y: boundsRect.minY))
-                path.addLine(to: CGPoint(x: x, y: boundsRect.maxY))
-            }
-            if let y = snapGuideY {
-                path.move(to: CGPoint(x: boundsRect.minX, y: y))
-                path.addLine(to: CGPoint(x: boundsRect.maxX, y: y))
-            }
-            guidesLayer.isHidden = false
-            guidesLayer.path = path
-        } else {
-            guidesLayer.isHidden = true
-            guidesLayer.path = nil
-        }
-
-        // 5) 选区边框 + 八个小手柄（矢量）；被动跨屏只画高亮边框
-        if !passive, hasHighlight {
-            selectionBorderLayer.isHidden = false
-            selectionBorderLayer.path = CGPath(rect: selection, transform: nil)
-            let handles = Self.handlesPath(for: selection)
-            handlesFillLayer.isHidden = false
-            handlesStrokeLayer.isHidden = false
-            handlesFillLayer.path = handles
-            handlesStrokeLayer.path = handles
-            passiveBorderLayer.isHidden = true
-            passiveBorderLayer.path = nil
-        } else if passive, hasHighlight {
-            selectionBorderLayer.isHidden = true
-            selectionBorderLayer.path = nil
-            handlesFillLayer.isHidden = true
-            handlesStrokeLayer.isHidden = true
-            handlesFillLayer.path = nil
-            handlesStrokeLayer.path = nil
-            passiveBorderLayer.isHidden = false
-            passiveBorderLayer.path = CGPath(rect: highlight, transform: nil)
-        } else {
-            selectionBorderLayer.isHidden = true
-            selectionBorderLayer.path = nil
-            handlesFillLayer.isHidden = true
-            handlesStrokeLayer.isHidden = true
-            handlesFillLayer.path = nil
-            handlesStrokeLayer.path = nil
-            passiveBorderLayer.isHidden = true
-            passiveBorderLayer.path = nil
-        }
-
-        // 6) 局部叠加层：只渲染内容包围盒（标注 / 工具栏 / 色盘 / 放大镜 / 角标 / toast / 速查）
         let scale = window?.backingScaleFactor ?? 2
-        if let box = overlayContentBounds(hasHighlight: hasHighlight, passive: passive) {
-            if let image = renderOverlay(bounds: box, scale: scale,
-                                         hasHighlight: hasHighlight, passive: passive) {
-                overlayLayer.isHidden = false
-                overlayLayer.frame = box
-                overlayLayer.contents = image
+
+        // 1) 矢量层（底图 / 暗化蒙层 / 光标跟随装饰 / 参考线 / 选区边框与手柄）：按状态键差量更新，
+        //    不再每次同步都重建全部 path（带阴影的层重设 path 会重算阴影）
+        if vectorLayerKeys == nil {
+            baseLayer.contents = snapshot.previewImage
+        }
+        let highlightedRect: CGRect? = {
+            guard !passive, let frame = highlightedWindow, frame.width > 1, frame.height > 1 else { return nil }
+            return frame
+        }()
+        let guidesActive = !passive && hasHighlight && (snapGuideX != nil || snapGuideY != nil)
+        let crosshairCursor: CGPoint? = (!passive && !hidesMeasuringChrome) ? cursorPoint : nil
+        let keys = SelectionVectorKeys(
+            dim: .init(bounds: boundsRect, highlight: hasHighlight ? highlight : nil),
+            border: .init(selection: selection, activeHighlight: hasHighlight ? highlight : nil, passive: passive),
+            windowHighlight: .init(rect: highlightedRect),
+            crosshair: .init(cursor: crosshairCursor, bounds: boundsRect),
+            guides: .init(x: guidesActive ? snapGuideX : nil, y: guidesActive ? snapGuideY : nil, bounds: boundsRect)
+        )
+        let old = vectorLayerKeys
+        if old?.dim != keys.dim {
+            // 暗化蒙层（偶奇规则：大矩形 + 选区 → 选区保持原亮度）
+            let dimPath = CGMutablePath()
+            dimPath.addRect(keys.dim.bounds)
+            if let highlight = keys.dim.highlight { dimPath.addRect(highlight) }
+            dimLayer.path = dimPath
+            dimLayer.fillRule = keys.dim.highlight != nil ? .evenOdd : .nonZero
+        }
+        if old?.windowHighlight != keys.windowHighlight {
+            if let frame = keys.windowHighlight.rect {
+                windowHighlightLayer.isHidden = false
+                windowHighlightLayer.path = CGPath(rect: frame, transform: nil)
             } else {
-                overlayLayer.isHidden = true
-                overlayLayer.contents = nil
+                windowHighlightLayer.isHidden = true
+                windowHighlightLayer.path = nil
             }
+        }
+        if old?.crosshair != keys.crosshair {
+            if let cursor = keys.crosshair.cursor {
+                let b = keys.crosshair.bounds
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: b.minX, y: cursor.y))
+                path.addLine(to: CGPoint(x: b.maxX, y: cursor.y))
+                path.move(to: CGPoint(x: cursor.x, y: b.minY))
+                path.addLine(to: CGPoint(x: cursor.x, y: b.maxY))
+                crosshairLayer.isHidden = false
+                crosshairLayer.path = path
+            } else {
+                crosshairLayer.isHidden = true
+                crosshairLayer.path = nil
+            }
+        }
+        if old?.guides != keys.guides {
+            if keys.guides.x != nil || keys.guides.y != nil {
+                let b = keys.guides.bounds
+                let path = CGMutablePath()
+                if let x = keys.guides.x {
+                    path.move(to: CGPoint(x: x, y: b.minY))
+                    path.addLine(to: CGPoint(x: x, y: b.maxY))
+                }
+                if let y = keys.guides.y {
+                    path.move(to: CGPoint(x: b.minX, y: y))
+                    path.addLine(to: CGPoint(x: b.maxX, y: y))
+                }
+                guidesLayer.isHidden = false
+                guidesLayer.path = path
+            } else {
+                guidesLayer.isHidden = true
+                guidesLayer.path = nil
+            }
+        }
+        if old?.border != keys.border {
+            if !keys.border.passive, keys.border.activeHighlight != nil {
+                selectionBorderLayer.isHidden = false
+                selectionBorderLayer.path = CGPath(rect: keys.border.selection, transform: nil)
+                let handles = Self.handlesPath(for: keys.border.selection)
+                handlesFillLayer.isHidden = false
+                handlesStrokeLayer.isHidden = false
+                handlesFillLayer.path = handles
+                handlesStrokeLayer.path = handles
+                passiveBorderLayer.isHidden = true
+                passiveBorderLayer.path = nil
+            } else if keys.border.passive, let highlight = keys.border.activeHighlight {
+                selectionBorderLayer.isHidden = true
+                selectionBorderLayer.path = nil
+                handlesFillLayer.isHidden = true
+                handlesStrokeLayer.isHidden = true
+                handlesFillLayer.path = nil
+                handlesStrokeLayer.path = nil
+                passiveBorderLayer.isHidden = false
+                passiveBorderLayer.path = CGPath(rect: highlight, transform: nil)
+            } else {
+                selectionBorderLayer.isHidden = true
+                selectionBorderLayer.path = nil
+                handlesFillLayer.isHidden = true
+                handlesStrokeLayer.isHidden = true
+                handlesFillLayer.path = nil
+                handlesStrokeLayer.path = nil
+                passiveBorderLayer.isHidden = true
+                passiveBorderLayer.path = nil
+            }
+        }
+        vectorLayerKeys = keys
+
+        // 2) 标注层：标注 / 草稿 / 选中不变时跳过重画（选区移动、工具栏悬停都不动它）
+        syncAnnotationLayer(hasHighlight: hasHighlight, passive: passive, scale: scale)
+
+        // 3) 其余局部叠加层（工具栏 / 色盘 / 放大镜 / 角标 / toast / 速查）：按渲染键跳过未变内容
+        syncChromeLayer(hasHighlight: hasHighlight, passive: passive, scale: scale)
+
+        // 4) 悬停气泡独立一层：只覆盖气泡自己的 frame，悬停切换时不动工具栏位图
+        syncTooltipLayer(hasHighlight: hasHighlight, passive: passive, scale: scale)
+    }
+
+    // MARK: - 分层叠加（按内容键跳过未变重绘）
+
+    private func syncAnnotationLayer(hasHighlight: Bool, passive: Bool, scale: CGFloat) {
+        guard !passive, hasHighlight, let box = annotationContentBounds(), !box.isEmpty else {
+            annotationLayer.isHidden = true
+            annotationLayer.contents = nil
+            annotationLayerRenderKey = nil
+            return
+        }
+        let key = AnnotationLayerRenderKey(
+            box: box, scale: scale,
+            annotations: annotations,
+            draft: drag.draftAnnotation,
+            selectedAnnotationID: session.selectedAnnotationID,
+            editingID: textEditing.editingAnnotationID
+        )
+        if annotationLayerRenderKey == key, !annotationLayer.isHidden { return }
+        if let image = renderBitmap(box: box, scale: scale, draw: { self.drawAnnotationsOverlay() }) {
+            annotationLayer.isHidden = false
+            annotationLayer.frame = box
+            annotationLayer.contents = image
+            annotationLayerRenderKey = key
+        } else {
+            annotationLayer.isHidden = true
+            annotationLayer.contents = nil
+            annotationLayerRenderKey = nil
+        }
+    }
+
+    private func syncChromeLayer(hasHighlight: Bool, passive: Bool, scale: CGFloat) {
+        guard !passive, let box = chromeContentBounds(hasHighlight: hasHighlight), !box.isEmpty else {
+            overlayLayer.isHidden = true
+            overlayLayer.contents = nil
+            chromeLayerRenderKey = nil
+            return
+        }
+        let sizeBadge = sizeBadgePayload()
+        let transformBadge = transformBadgePayload()
+        let magnifier = magnifierRender()
+        let key = ChromeLayerRenderKey(
+            box: box, scale: scale, bounds: bounds, selection: selection,
+            hasHighlight: hasHighlight, recordingPicker: isRecordingPicker,
+            hidesMeasuringChrome: hidesMeasuringChrome,
+            toolbarHiddenByDrag: toolbarHiddenByDrag,
+            activeTool: session.activeTool,
+            selectedAnnotationID: session.selectedAnnotationID,
+            showsAttributes: session.showsAttributes,
+            styleKind: styleKind(),
+            style: currentStyle(),
+            textFontFamily: styleStore.textFontFamily,
+            isPickerOpen: session.isPickerOpen,
+            pickerHue: picker.hue,
+            pickerSaturation: picker.saturation,
+            pickerValue: picker.value,
+            hoveredToolbarItem: hoveredToolbarItem,
+            canUndo: history.canUndo,
+            canRedo: history.canRedo,
+            isShortcutHelpVisible: isShortcutHelpVisible,
+            shortcutToastText: shortcutToastText,
+            sizeBadgeText: sizeBadge?.attributed.string,
+            sizeBadgeFrame: sizeBadge?.frame,
+            transformBadgeText: transformBadge?.attributed.string,
+            transformBadgeFrame: transformBadge?.frame,
+            magnifierPanel: magnifier?.panel,
+            magnifierPixelX: magnifier?.pixelX,
+            magnifierPixelY: magnifier?.pixelY,
+            magnifierSample: magnifier?.sample,
+            magnifierCopied: magnifier?.copied,
+            magnifierRegion: magnifier?.region
+        )
+        if chromeLayerRenderKey == key, !overlayLayer.isHidden { return }
+        if let image = renderChromeBitmap(box: box, scale: scale, hasHighlight: hasHighlight) {
+            overlayLayer.isHidden = false
+            overlayLayer.frame = box
+            overlayLayer.contents = image
+            chromeLayerRenderKey = key
         } else {
             overlayLayer.isHidden = true
             overlayLayer.contents = nil
+            chromeLayerRenderKey = nil
         }
+    }
 
-        // 7) 悬停气泡独立一层：只覆盖气泡自己的 frame，悬停切换时不动上面的工具栏位图
-        if hasHighlight, !passive, !isRecordingPicker, let payload = hoverTooltipPayload() {
-            let box = payload.frame.insetBy(dx: -2, dy: -2).intersection(bounds)
-            if !box.isEmpty, let image = renderBitmap(box: box, scale: scale, draw: drawHoverTooltip) {
-                tooltipLayer.isHidden = false
-                tooltipLayer.frame = box
-                tooltipLayer.contents = image
-            } else {
-                tooltipLayer.isHidden = true
-                tooltipLayer.contents = nil
-            }
+    private func syncTooltipLayer(hasHighlight: Bool, passive: Bool, scale: CGFloat) {
+        guard hasHighlight, !passive, !isRecordingPicker, let payload = hoverTooltipPayload() else {
+            tooltipLayer.isHidden = true
+            tooltipLayer.contents = nil
+            tooltipLayerRenderKey = nil
+            return
+        }
+        let box = payload.frame.insetBy(dx: -2, dy: -2).intersection(bounds)
+        guard !box.isEmpty else {
+            tooltipLayer.isHidden = true
+            tooltipLayer.contents = nil
+            tooltipLayerRenderKey = nil
+            return
+        }
+        let key = TooltipLayerRenderKey(text: payload.text.string, frame: payload.frame, bounds: bounds)
+        if tooltipLayerRenderKey == key, !tooltipLayer.isHidden { return }
+        if let image = renderBitmap(box: box, scale: scale, draw: drawHoverTooltip) {
+            tooltipLayer.isHidden = false
+            tooltipLayer.frame = box
+            tooltipLayer.contents = image
+            tooltipLayerRenderKey = key
         } else {
             tooltipLayer.isHidden = true
             tooltipLayer.contents = nil
+            tooltipLayerRenderKey = nil
         }
     }
 
@@ -274,15 +483,38 @@ extension SelectionView {
         return rect.insetBy(dx: -pad, dy: -pad)
     }
 
-    /// 叠加层要渲染的包围盒（nil = 不需要叠加层）
-    func overlayContentBounds(hasHighlight: Bool, passive: Bool) -> CGRect? {
-        guard !passive else { return nil }
+    /// 标注层要渲染的包围盒（只算标注 / 草稿 / 选中手柄；nil = 没有标注可画）
+    func annotationContentBounds() -> CGRect? {
+        guard !isRecordingPicker else { return nil }
         var union: CGRect?
         func add(_ rect: CGRect?) {
             guard let rect, !rect.isNull, rect.width > 0, rect.height > 0 else { return }
             union = union.map { $0.union(rect) } ?? rect
         }
+        let editingID = textEditing.editingAnnotationID
+        let visible = editingID == nil
+            ? annotations
+            : annotations.filter { $0.id != editingID }
+        for annotation in visible {
+            add(annotationOverlayBounds(annotation))
+        }
+        if let draft = drag.draftAnnotation {
+            add(annotationOverlayBounds(draft))
+        }
+        if let index = selectedAnnotationIndex, annotations[index].id != editingID {
+            add(annotationOverlayBounds(annotations[index], includeHandles: true))
+        }
+        guard let result = union else { return nil }
+        return result.insetBy(dx: -2, dy: -2).intersection(bounds)
+    }
 
+    /// chrome 层（工具栏 / 色盘 / 放大镜 / 角标 / toast / 速查）的包围盒（nil = 不需要）
+    func chromeContentBounds(hasHighlight: Bool) -> CGRect? {
+        var union: CGRect?
+        func add(_ rect: CGRect?) {
+            guard let rect, !rect.isNull, rect.width > 0, rect.height > 0 else { return }
+            union = union.map { $0.union(rect) } ?? rect
+        }
         if !hasHighlight {
             add(magnifierRender()?.panel)
             add(shortcutToastPayload()?.frame)
@@ -290,21 +522,6 @@ extension SelectionView {
                 add(ShortcutHelpLayoutBuilder.layout(in: bounds).panel)
             }
         } else {
-            if !isRecordingPicker {
-                let editingID = textEditing.editingAnnotationID
-                let visible = editingID == nil
-                    ? annotations
-                    : annotations.filter { $0.id != editingID }
-                for annotation in visible {
-                    add(annotationOverlayBounds(annotation))
-                }
-                if let draft = drag.draftAnnotation {
-                    add(annotationOverlayBounds(draft))
-                }
-                if let index = selectedAnnotationIndex, annotations[index].id != editingID {
-                    add(annotationOverlayBounds(annotations[index], includeHandles: true))
-                }
-            }
             add(sizeBadgePayload()?.frame)
             add(transformBadgePayload()?.frame)
             if !isRecordingPicker {
@@ -325,8 +542,8 @@ extension SelectionView {
 
     // MARK: - 叠加层离屏渲染（局部 2x 位图）
 
-    func renderOverlay(bounds box: CGRect, scale: CGFloat,
-                       hasHighlight: Bool, passive: Bool) -> CGImage? {
+    /// chrome 层的绘制（标注在 annotationLayer 里单独画，不在这里）
+    func renderChromeBitmap(box: CGRect, scale: CGFloat, hasHighlight: Bool) -> CGImage? {
         renderBitmap(box: box, scale: scale) {
             if !hasHighlight {
                 drawMagnifier()
@@ -334,19 +551,13 @@ extension SelectionView {
                 if isShortcutHelpVisible { drawShortcutHelp() }
                 return
             }
-
-            if !isRecordingPicker {
-                drawAnnotationsOverlay()
-            }
             drawSizeBadge()
             drawTransformBadge()
-
             if isRecordingPicker {
                 drawMagnifier()
                 drawShortcutToast()
                 return
             }
-
             if let layout = toolbarLayout() {
                 let state = SelectionToolbarRenderState(
                     activeTool: session.activeTool,

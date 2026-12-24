@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 性能：遮罩叠加层重绘门控（光标移动 / 悬停不再重画整块 2x 位图）
+- **拆三层叠加位图**：`annotationLayer`（标注 / 草稿 / 选中手柄）、`overlayLayer`（chrome：工具栏 / 色盘 / 放大镜 / 角标 / toast / 速查）、`tooltipLayer`（悬停气泡）各按 `Equatable` 渲染键跳过未变内容——标注层只在标注/草稿/选中/编辑态变化时重画（选区移动、工具栏悬停、放大镜移动都不动它）；chrome 层按工具栏/色盘/放大镜/角标/toast/速查输入键判断；气泡层按内容键判断
+- **`mouseMoved` 只在光标跟随装饰可见（选区未定下来）时标脏**：选区定下来后移动鼠标不再触发 `updateLayer` → 整块叠加层重画；同时修复悬停气泡延迟到点 / 切换内容 / 收起时不主动标脏的隐患（之前依赖 mouseMoved 顺带重画）
+- **矢量层差量更新**：暗化蒙层 / 十字线 / 参考线 / 选区边框与手柄 / 窗口高亮 / 被动跨屏边框按 `SelectionVectorKeys` 只更新变化的那类 path（带阴影的层不再每帧重设 path）
+- **payload / 布局缓存**：`toolbarLayout()` 按状态键缓存；`magnifierRender` / `sizeBadgePayload` / `transformBadgePayload` / `shortcutToastPayload` / `hoverTooltipPayload` 增加输入键缓存，一次同步里包围盒计算与绘制复用同一份结果
+- 验证：离线实例化 `SelectionView` 跑 37 项图层/门控检查（分层裁剪、同状态 contents 复用、悬停只动 chrome、拖框只动 chrome、暗化/边框 path 复用、气泡层开合、图层顺序）全过；`scripts/test.sh` 56 组 4852 项、`xcodebuild test` 57 用例全绿
+
 ### 性能：热键 → 遮罩上屏（冻结抓屏不再阻塞主线程）
 - **`ScreenSnapshot.makeWithBackgroundTiles`**：同步只做降采样预览（一次 CG draw），512×512 分块 PNG 编码改后台 `Task.detached(priority: .utility)`；编码就绪前的 `sample(atPixel:)` / `croppedImage(pixelRect:)` 直接用原图兜底（与分块路径逐像素一致），就绪后一次性安装 `TileStore` 并释放原图；`deinit` 取消未完成编码（状态锁保护；解码 LRU 仍仅主线程访问）
 - **`ScreenCapturer.captureFrozenScreens`**：多屏冻结抓取共享一次 `SCShareableContent.excludingDesktopWindows`（原来每屏各枚举一次）、各屏并发 `SCScreenshotManager.captureImage`、拿到图立刻在后台任务里做降采样预览与分块编码；`captureFullScreen` 增加可选 `shareableContent` 参数；选区截图 / 录屏选区铺遮罩改走该入口，取色遮罩也改用后台分块快照
