@@ -2,11 +2,13 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [1.0.42] - 2026-12-24
+## [1.0.43] - 2026-12-24
 
 ### 修复：录屏后预览窗 MP4 黑屏（保存出来的文件正常）
 - 根因：录后预览的 GIF 帧视图 `imageView` 默认可见且是黑底，层级叠在 `AVPlayerLayer` 的 `videoView` 上面；MP4 模式只附着了 player、没隐藏 `imageView`，预览区被黑色 `imageView` 整个盖住——临时 mp4 文件本身正常，所以保存后播放没问题
 - 修复：`PreviewView` 默认两个画面都隐藏；`attach(player:)` 只显示 `videoView` 并隐藏/清空 `imageView`，`attachFrame(_:)` 只显示 `imageView` 并隐藏 `videoView`；`VideoView` 在 `attach / setFrameSize / layout / viewDidMoveToWindow` 同步 `AVPlayerLayer` 的 frame 与 Retina contentsScale（顺手排除子层零尺寸 / 发虚）
+
+## [1.0.42] - 2026-12-24
 
 ### 修复：截图工具栏左侧工具按钮被横向拉宽
 - 根因：`SelectionToolbarMetrics.toolWidth = 44`（行高 24）而右侧动作按钮是 30×24——左侧 9 个工具按钮显得宽扁、像被拉伸，和右侧不协调
