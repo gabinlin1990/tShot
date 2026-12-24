@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.39] - 2026-12-24
 
 ### 性能：放大镜取样缓存
 - `ScreenSnapshot.sample(atPixel:)` 增加「同像素」采样缓存：光标在同一像素内微动时直接复用，不重复建 1×1 CGContext 取样；解码结果与源图逐像素一致
