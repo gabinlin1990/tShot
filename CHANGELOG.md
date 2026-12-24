@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.40] - 2026-12-24
 
 ### 修复：截图遮罩还是不够锐利——子图层 contentsScale 没跟 Retina 缩放
 - 根因：`SelectionView` 只给宿主 `layer` 设了 `contentsScale`，手动建的子图层（底图 `baseLayer`、选区边框 / 手柄 / 十字线 / 参考线等 `CAShapeLayer`、标注 / 工具栏 / 气泡位图层）都还是默认 1.0；在 2x 屏上被按 1x 光栅化再放大——1pt 白边 / 手柄发虚，原始分辨率底图也可能被半分辨率采样
