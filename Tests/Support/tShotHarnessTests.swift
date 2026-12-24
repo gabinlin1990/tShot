@@ -144,7 +144,7 @@ final class tShotHarnessTests: XCTestCase {
     }
 
     func testScreenSnapshot() {
-        XCTAssertEqual(runScreenSnapshotTests(), 0, "低内存冻结快照断言有失败")
+        XCTAssertEqual(runScreenSnapshotTests(), 0, "冻结快照断言有失败")
     }
 
     func testL10nTooltip() {

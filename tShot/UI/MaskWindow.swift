@@ -9,7 +9,7 @@ class MaskWindow: NSWindow {
 
     /// - Parameters:
     ///   - screen: 这块遮罩盖哪块屏
-    ///   - snapshot: 触发时抓到的"冻结画面"低内存快照（预览图显示 + 分块原图按需解码）
+    ///   - snapshot: 触发时抓到的"冻结画面"快照（原始分辨率遮罩底图）
     init(screen: NSScreen, snapshot: ScreenSnapshot) {
         super.init(
             contentRect: screen.frame,

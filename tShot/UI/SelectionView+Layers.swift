@@ -1,8 +1,8 @@
 import Cocoa
 import QuartzCore
 
-// 选区视图的分层渲染（低内存核心）：
-// - 底图（冻结屏预览）直接进 CALayer.contents，不占整屏窗口位图 backing；
+// 选区视图的分层渲染（低内存核心，底图按原始分辨率 1:1 显示）：
+// - 底图（冻结屏原始像素）直接进 CALayer.contents，不占整屏窗口位图 backing；
 // - 暗化蒙层 / 选区边框 / 手柄 / 十字线 / 窗口高亮 / 参考线 / 被动跨屏边框 全部是矢量 CAShapeLayer（WindowServer 直接合成，无位图）；
 // - 只有标注、工具栏、色盘、放大镜、角标、toast、速查面板这些「局部内容」画进离屏 2x 位图：
 //   annotationLayer：标注 / 草稿 / 选中手柄（按内容键跳过重画；选区移动、工具栏悬停都不动它）
@@ -208,7 +208,7 @@ extension SelectionView {
         let passive = isPassiveCrossScreen
         let scale = window?.backingScaleFactor ?? 2
 
-        // 1) 矢量层（底图 / 暗化蒙层 / 光标跟随装饰 / 参考线 / 选区边框与手柄）：按状态键差量更新，
+        // 1) 矢量层（底图按原始分辨率 1:1 显示 / 暗化蒙层 / 光标跟随装饰 / 参考线 / 选区边框与手柄）：按状态键差量更新，
         //    不再每次同步都重建全部 path（带阴影的层重设 path 会重算阴影）
         if vectorLayerKeys == nil {
             baseLayer.contents = snapshot.previewImage

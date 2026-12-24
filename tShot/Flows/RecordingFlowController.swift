@@ -70,7 +70,7 @@ final class RecordingFlowController {
             defer { self.isPreparing = false }
             do {
                 // 先把每块屏截成冻结画面（铺遮罩前，用户看到的原始画面）：
-                // 共享内容只列一次、各屏并发抓；预览就绪后立刻铺遮罩，分块编码在后台补齐
+                // 共享可共享内容只列一次、各屏并发抓，每屏立刻生成原始分辨率快照
                 let frozen = try await ScreenCapturer.captureFrozenScreens()
                 self.presentMask(frozen: frozen)
             } catch {

@@ -122,8 +122,8 @@ enum ScreenCapturer {
     /// 多屏「冻结画面」批量抓取（选区截图 / 录屏选区共用）：
     /// - `SCShareableContent` 只列一次（原来每块屏各列一次）；
     /// - 各屏并发调 `SCScreenshotManager.captureImage`；
-    /// - 每块图拿到后立刻做降采样预览并起后台分块编码任务（`ScreenSnapshot.makeWithBackgroundTiles`），
-    ///   返回顺序与 `NSScreen.screens` 一致；调用方拿到即可铺遮罩，分块 PNG 编码在后台补齐。
+    /// - 每块图拿到后立刻生成原始分辨率快照（mmap 存像素，遮罩直接按原生像素显示），
+    ///   返回顺序与 `NSScreen.screens` 一致；调用方拿到即可铺遮罩。
     static func captureFrozenScreens(
         includingOwnWindowNumbers: Set<CGWindowID> = [],
         showsCursor: Bool = false
@@ -142,7 +142,7 @@ enum ScreenCapturer {
                         showsCursor: showsCursor,
                         shareableContent: content.content
                     )
-                    guard let snapshot = ScreenSnapshot.makeWithBackgroundTiles(image: image) else {
+                    guard let snapshot = ScreenSnapshot(image: image) else {
                         throw CaptureError.encodeFailed
                     }
                     return CapturedScreen(index: index, screen: boxedScreen.screen, snapshot: snapshot)

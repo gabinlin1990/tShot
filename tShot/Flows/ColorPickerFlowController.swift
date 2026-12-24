@@ -56,8 +56,8 @@ final class ColorPickerFlowController {
                     screen,
                     includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
                 )
-                // 预览同步就绪、分块 PNG 后台编码（放大镜取样在就绪前走原图兜底）
-                guard let snapshot = ScreenSnapshot.makeWithBackgroundTiles(image: image) else {
+                // 生成原始分辨率冻结快照（遮罩底图 1:1 显示）
+                guard let snapshot = ScreenSnapshot(image: image) else {
                     throw CaptureError.encodeFailed
                 }
                 self.present(screen: screen, snapshot: snapshot, cursor: point)
@@ -117,12 +117,11 @@ final class ColorPickerFlowController {
         close()
     }
 
-    /// 收遮罩（Esc / 右键 / 复制完成都走这里）：断开回调、释放快照缓存、把焦点还给原 App
+    /// 收遮罩（Esc / 右键 / 复制完成都走这里）：断开回调、释放快照、把焦点还给原 App
     private func close() {
         guard let window else { return }
         view?.onCopy = nil
         view?.onCancel = nil
-        view?.snapshot.releaseCaches()
         window.makeFirstResponder(nil)
         window.close()
         window.contentView = nil

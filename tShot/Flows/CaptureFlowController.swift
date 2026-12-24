@@ -13,7 +13,7 @@ private let captureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "t
 /// 本控制器负责把选区广播给其它屏的遮罩做高亮（`broadcastCrossScreenSelection`），
 /// 并在确认 / 保存 / 贴图时按 `CrossScreenCompose.plan` 逐屏裁剪再拼成一张图。
 final class CaptureFlowController {
-    /// 一块屏的遮罩上下文：屏 + 它的低内存冻结快照 + 遮罩窗口/视图
+    /// 一块屏的遮罩上下文：屏 + 它的冻结快照 + 遮罩窗口/视图
     private struct MaskTarget {
         let screen: NSScreen
         let snapshot: ScreenSnapshot
@@ -117,12 +117,9 @@ final class CaptureFlowController {
                 self.isCountingDown = false
             }
             do {
-                // 1. 逐屏截成"冻结画面"并立刻压成低内存快照（预览图 + 分块 PNG）；
-                //    每屏处理完就释放整屏原图，避免把所有屏的原图同时留在内存里
-                // 逐屏抓取（含跨屏各屏）：是否把鼠标指针画进画面跟着设置走（默认关）。
-                // SCShareableContent 只列一次、各屏并发抓；降采样预览同步就绪后立刻铺遮罩，
-                // 512 分块 PNG 编码在后台补齐（编码完成前取样 / 裁剪走原图兜底）。
-                // 贴图窗口算进画面：二次截图能把贴在屏幕上的图一起框进去。
+                // 1. 逐屏截成"冻结画面"并立刻生成原始分辨率快照（映射区直接给遮罩显示）；
+                //    SCShareableContent 只列一次、各屏并发抓。
+                //    贴图窗口算进画面：二次截图能把贴在屏幕上的图一起框进去。
                 let frozen = try await ScreenCapturer.captureFrozenScreens(
                     includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
                     showsCursor: self.showsCursorInCapture
@@ -326,7 +323,7 @@ final class CaptureFlowController {
         }
     }
 
-    /// 用冻结快照铺遮罩：窗口不透明，画的就是刚才截到的降采样预览，底下没有真实窗口可点
+    /// 用冻结快照铺遮罩：窗口不透明，画的就是刚才截到的原始分辨率画面，底下没有真实窗口可点
     private func presentMask(frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)]) {
         // 把 App 真正顶到前台，遮罩窗口才能成为 key window 接到 ESC / 回车。
         // 注意：macOS 14 新的 NSApp.activate() 在热键唤起这种后台时机不生效（实测 isActive 仍 false），
@@ -639,7 +636,7 @@ final class CaptureFlowController {
 
     // MARK: - 全局 OCR 选区
 
-    /// OCR 选区模式：框选松手 → 按选区从快照方块解码出裁剪图，立刻收遮罩，
+    /// OCR 选区模式：框选松手 → 按选区从快照裁剪出原分辨率裁剪图，立刻收遮罩，
     /// 再交给 `OCRSelectionService` 识别（结果浮窗 / 失败提示都显示在真实桌面上）。
     @MainActor
     private func performOCR(ownerIndex: Int, viewRect: CGRect) {
@@ -691,7 +688,7 @@ final class CaptureFlowController {
 
     private func closeMaskWindows() {
         for target in maskTargets {
-            // 断开视图上的全部回调，并清掉按需解码的方块缓存，帮整屏快照 / 预览图尽快释放
+            // 断开视图上的全部回调，帮整屏快照 / 冻结图尽快释放
             let view = target.view
             view.onConfirm = nil
             view.onSave = nil
@@ -703,7 +700,6 @@ final class CaptureFlowController {
             view.onCancel = nil
             view.onSelectionChanged = nil
             view.onSelectionSettled = nil
-            view.snapshot.releaseCaches()
             target.window.makeFirstResponder(nil)
             target.window.close()
             // 立刻断开窗口对 SelectionView（整屏截图 + 遮罩位图）的引用，不等 AppKit 释放窗口
@@ -787,7 +783,7 @@ final class CaptureFlowController {
             return finishedComposition(image: image, selection: plan.selection, transform: transform)
         }
 
-        // ② 跨屏（或多屏里只有一块被选中）：逐屏从快照方块裁剪 → 按方案拼接
+        // ② 跨屏（或多屏里只有一块被选中）：逐屏从快照裁剪 → 按方案拼接
         var pieces: [CGImage] = []
         for piece in plan.pieces {
             guard targets.indices.contains(piece.screenIndex),

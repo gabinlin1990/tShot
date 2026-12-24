@@ -16,7 +16,7 @@ class SelectionView: NSView {
         NSColor(srgbRed: 1.00, green: 1.00, blue: 1.00, alpha: 1)    // 白
     ]
 
-    /// 冻结屏低内存快照：显示用降采样预览，取色 / 放大镜 / 裁剪按需解码原图方块
+    /// 冻结屏快照：遮罩底图按原始分辨率显示，取色 / 放大镜 / 裁剪直接读同一份原始像素
     let snapshot: ScreenSnapshot
     /// 取色值格式（HEX / RGB / HSL）：进遮罩时读一次当前设置，放大镜信息行与 `C` 复制都按它输出
     let copyFormat: ColorValueFormat
@@ -360,7 +360,7 @@ class SelectionView: NSView {
         syncSelectionLayers()
     }
 
-    /// 预览的马赛克源：降采样预览图 + 「视图坐标 → 源图像素（左上原点）」映射
+    /// 预览的马赛克源：原始分辨率冻结图 + 「视图坐标 → 源图像素（左上原点）」映射
     /// （最终导出仍用原分辨率裁剪图重新渲染，预览只看位置/风格）
     func previewMosaicSource() -> AnnotationPainter.MosaicSource? {
         guard bounds.width > 0, bounds.height > 0 else { return nil }

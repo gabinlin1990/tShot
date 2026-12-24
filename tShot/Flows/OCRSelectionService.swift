@@ -38,7 +38,7 @@ final class OCRSelectionService {
                   onSuccess: onSuccess, onError: onError)
     }
 
-    /// 直接识别已裁剪好的选区图（低内存快照按选区解码后传入，不必把整屏原图解码进内存）
+    /// 直接识别已裁剪好的选区图（冻结快照按选区裁剪后传入，不必再拷整屏原图）
     func recognize(croppedImage: CGImage?,
                    screenRect: CGRect? = nil,
                    screen: NSScreen? = nil,

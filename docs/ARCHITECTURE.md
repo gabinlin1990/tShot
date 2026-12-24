@@ -18,7 +18,7 @@ tShot/
 │   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
 │   ├── 持久化：VersionedSnapshotStore（版本化 JSON 快照唯一传输层：protocol VersionedSnapshot + encode/decode/load/save/clear，11 个 store 共用，不碰字段语义）
 │   ├── 设置页排版：SettingsFormLayout（行高由界面按字体实测传入；分区高度 / 页面高度 / 行与分区槽位自上而下计算，文案换行自动撑高、不重叠）
-│   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（低内存冻结快照：降采样预览 + 512 分块 PNG + 按需解码方块）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
+│   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（原始分辨率冻结快照：整屏原图 1:1 存 mmap 临时映射、遮罩底图原生像素显示）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
 │   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 中英标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
 ├── UI/                 # AppKit 视图与窗口控制器
@@ -65,7 +65,7 @@ docs/                   # 文档（本目录）
 ⌥⌘A / 菜单「截图」
   → 权限检查（无权限则引导去系统设置）
   → ScreenCapturer.captureFullScreen：逐屏抓一张冻结截图（此时还没弹遮罩）
-  → 每屏立即压成 ScreenSnapshot（降采样预览 + 512 分块 PNG）并释放整屏原图
+  → 每屏立即拷成 ScreenSnapshot（原始分辨率 mmap 快照）并释放整屏原图
   → 激活 App，presentMask：每块屏建一个透明 MaskWindow（CALayer 分层合成：底图 contents + 矢量遮罩/选区层 + 局部 2x 叠加位图），contentView = SelectionView(快照)
   → 用户拖选 / 移动 / 拉伸 → 回车
   → 视图坐标 → 窗口坐标 → 全局屏幕坐标（convert → convertToScreen）

@@ -34,7 +34,7 @@ final class ColorPickerOverlayWindow: NSWindow {
 
 /// 全局取色视图：冻结画面铺底 + 十字线 + 跟随光标的放大镜（坐标 + 当前格式色值）+ 最近取色色块行。
 /// 纯计算在 `ColorMagnifier` / `ColorPickerOverlayLayout`（有单测），这里只做事件与绘制。
-/// 内存：底图进 `CALayer.contents`（降采样预览），放大镜 / 色块行 / 提示条都是小尺寸子视图，
+/// 内存：底图进 `CALayer.contents`（原始分辨率冻结图），放大镜 / 色块行 / 提示条都是小尺寸子视图，
 /// 不分配整屏窗口位图 backing。
 final class ColorPickerOverlayView: NSView {
     let snapshot: ScreenSnapshot
