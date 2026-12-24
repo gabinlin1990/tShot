@@ -82,6 +82,21 @@ func runSelectionCursorTests() -> Int {
                                        selectedAnnotationIndex: 0, activeTool: .line),
                  .openHand, "选中直线端点手柄 → 抓手")
 
+    // MARK: 2.5) 有标注后仍可拖选区手柄 → 手柄点给拉伸光标（光标跟着 press 的优先级走）
+
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 300, y: 180), selection: selection, annotations: [rectAnn],
+                                       selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizeHorizontal, "有标注 + 右边中点手柄 → 左右拉伸光标（可拉选区大小）")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 100, y: 250), selection: selection, annotations: [rectAnn],
+                                       selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizeDiagonalDownRight, "有标注 + 左上角手柄 → ＼ 对角拉伸光标")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 300, y: 180), selection: selection, annotations: [rectAnn],
+                                       selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .resizeHorizontal, "有标注 + 工具激活 + 手柄点 → 拉伸光标（不是十字准星）")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 250, y: 220), selection: selection, annotations: [rectAnn],
+                                       selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .crosshair, "有标注 + 工具激活 + 选区内非手柄空白 → 十字准星（画新标注）")
+
     // MARK: 3) 手柄 → 光标方向（八向 + 标注手柄）
 
     tb.expectEqual(SelectionCursor.shape(for: SelectionGeometry.Handle.left), .resizeHorizontal, "左 → ↔")

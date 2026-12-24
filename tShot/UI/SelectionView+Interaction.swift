@@ -163,7 +163,7 @@ extension SelectionView {
             drag.annotationDragStart = point
 
         case .lockedSelection:
-            // 已有标注 → 大选区锁定：只取消选中，不允许移动 / 拉伸 / 重新框选
+            // 已有标注 + 没点手柄 → 大选区锁定：只取消选中，不允许移动 / 重新框选（拉伸走手柄，上面已是 resizingSelection）
             session.deselectAnnotation()
             needsDisplay = true
 
@@ -176,11 +176,11 @@ extension SelectionView {
             drag.draftAnnotation = nil
 
         case .resizingSelection(let handle):
+            // 已有标注也照拉：标注原样留着（超出选区的部分不裁剪、不缩放）
             session.deselectAnnotation()
             beginEdit()
             drag.mode = .resizing(handle)
             drag.resizeBaseRect = selection
-            annotations.removeAll()
             drag.draftAnnotation = nil
 
         case .creatingSelection:

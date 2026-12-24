@@ -29,7 +29,7 @@ extension SelectionView {
             super.keyDown(with: event)
             return
         }
-        // Tab：打开选区数值精确输入面板（选区已定下来 + 没有标注；有标注则大选区锁定）。
+        // Tab：打开选区数值精确输入面板（选区已定下来 + 没有标注；有标注则数值输入锁定，要改大小请拖手柄）。
         // 键位被用户绑成别的命令时让位给快捷键表（唯一事实源）。
         if numericEditor == nil,
            SelectionNumericEdit.isOpenEditorKey(
@@ -42,8 +42,8 @@ extension SelectionView {
             }
             if !isPassiveCrossScreen, SelectionGeometry.isValid(selection), !annotations.isEmpty {
                 NSSound.beep()
-                showShortcutToast(L10n.t("已有标注时不能改选区，先撤销或删除标注",
-                                         "Can't edit the selection while annotations exist — undo or delete them first"))
+                showShortcutToast(L10n.t("已有标注时不能用数值输入改选区，先撤销或删除标注",
+                                         "Can't edit the selection numerically while annotations exist — undo or delete them first"))
                 return
             }
         }
