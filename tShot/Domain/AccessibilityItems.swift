@@ -526,8 +526,9 @@ enum AccessibilityItems {
                              statusText: String,
                              warningText: String?,
                              direction: ScrollDirection?,
-                             isAutoScrolling: Bool = false) -> [AccessibilityItem] {
-        let rects = LongCapturePreviewLayout.rects(in: bounds)
+                             isAutoScrolling: Bool = false,
+                             showsAutoScroll: Bool = true) -> [AccessibilityItem] {
+        let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
         var items: [AccessibilityItem] = [
             AccessibilityItem(id: "preview.title",
                               role: .staticText,
@@ -549,16 +550,18 @@ enum AccessibilityItems {
                                            frame: rects.warning))
         }
 
-        // 自动滚动开关：一直可用（还没拼出图也能先开滚），标签随状态在「自动滚动 / 停止滚动」间切换
-        items.append(AccessibilityItem(
-            id: "preview.autoScroll",
-            role: .button,
-            label: AccessibilityLabels.previewAutoScrollButton(isScrolling: isAutoScrolling),
-            help: AccessibilityLabels.previewAutoScrollHelp(isScrolling: isAutoScrolling),
-            value: isAutoScrolling ? AccessibilityLabels.previewAutoScrollValue() : nil,
-            frame: rects.autoScrollButton,
-            action: .preview(.autoScroll)
-        ))
+        // 自动滚动开关：默认隐藏（试验功能，后台开关打开才出现）；显示时一直可用
+        if showsAutoScroll {
+            items.append(AccessibilityItem(
+                id: "preview.autoScroll",
+                role: .button,
+                label: AccessibilityLabels.previewAutoScrollButton(isScrolling: isAutoScrolling),
+                help: AccessibilityLabels.previewAutoScrollHelp(isScrolling: isAutoScrolling),
+                value: isAutoScrolling ? AccessibilityLabels.previewAutoScrollValue() : nil,
+                frame: rects.autoScrollButton,
+                action: .preview(.autoScroll)
+            ))
+        }
 
         let buttons: [(PreviewButton, CGRect, Bool)] = [
             (.finish, rects.finishButton, canFinish),

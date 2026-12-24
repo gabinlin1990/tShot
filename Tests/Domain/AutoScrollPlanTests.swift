@@ -236,6 +236,45 @@ func runAutoScrollPlanTests() -> Int {
     tb.expect(flippedRect.contains(inside), "翻转后的落点仍落在选区内部")
 
     // ============================================================
+    // MARK: - 功能开关（默认隐藏，后台可配置） + 隐藏布局/无障碍
+    // ============================================================
+
+    let suiteName = "AutoScrollFeatureTests.\(UUID().uuidString)"
+    if let defaults = UserDefaults(suiteName: suiteName) {
+        defaults.removePersistentDomain(forName: suiteName)
+        tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: [:]), "默认关闭（不显示自动滚动按钮）")
+        AutoScrollFeature.setEnabled(true, defaults: defaults)
+        tb.expect(AutoScrollFeature.isEnabled(defaults: defaults, environment: [:]), "defaults 开启后生效")
+        tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "0"]),
+                  "环境变量 0 覆盖关闭")
+        AutoScrollFeature.setEnabled(false, defaults: defaults)
+        tb.expect(AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "1"]),
+                  "环境变量 1 覆盖开启")
+        tb.expect(AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "TRUE"]),
+                  "环境变量 true/大小写不敏感")
+        tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "off"]),
+                  "环境变量 off = 关")
+        defaults.removePersistentDomain(forName: suiteName)
+    } else {
+        tb.expect(false, "创建独立 UserDefaults suite 失败")
+    }
+
+    let hiddenSize = LongCapturePreviewLayout.panelSize(showsAutoScroll: false)
+    tb.expectEqual(hiddenSize.width, LongCapturePreviewLayout.panelSize.width, "隐藏自动滚动不改面板宽")
+    tb.expectClose(hiddenSize.height, LongCapturePreviewLayout.panelSize.height - LongCapturePreviewLayout.autoScrollRowHeight,
+                   "隐藏自动滚动的面板高 = 少一行自动滚动")
+    let hiddenRects = LongCapturePreviewLayout.rects(in: CGRect(origin: .zero, size: hiddenSize), showsAutoScroll: false)
+    tb.expectEqual(hiddenRects.autoScrollButton, .zero, "隐藏时自动滚动按钮为零矩形")
+    tb.expectClose(hiddenRects.preview.height, 240, "隐藏自动滚动后预览视口仍 240 高")
+    tb.expect(hiddenRects.status.minY > hiddenRects.finishButton.maxY, "状态行仍在按钮行上方")
+    let hiddenItems = AccessibilityItems.previewItems(bounds: CGRect(origin: .zero, size: hiddenSize),
+                                                      canFinish: false, statusText: "等待画面…",
+                                                      warningText: nil, direction: nil,
+                                                      showsAutoScroll: false)
+    tb.expect(!hiddenItems.contains { $0.id == "preview.autoScroll" }, "隐藏时无障碍元素清单不含自动滚动")
+    tb.expectEqual(hiddenItems.count, 7, "隐藏时：标题 + 方向 + 状态 + 4 个按钮 = 7 个元素")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

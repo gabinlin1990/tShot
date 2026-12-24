@@ -25,6 +25,18 @@ final class LongCapturePreviewPanel: NSPanel {
 
 /// 预览面板内容：方向 / 实时拼接预览 / 状态 / 警告 / 自动滚动开关 + 完成·保存·取消 按钮（全部自绘 + 自己命中）
 final class LongCapturePreviewView: NSView {
+    /// 是否显示「自动滚动 / 停止滚动」按钮（默认隐藏，后台开关控制）
+    let showsAutoScroll: Bool
+
+    init(frame: NSRect, showsAutoScroll: Bool = true) {
+        self.showsAutoScroll = showsAutoScroll
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
     struct State {
         /// 当前拼好的长图（还没首帧时为 nil）
         var canvas: CGImage?
@@ -85,7 +97,8 @@ final class LongCapturePreviewView: NSView {
                                                     statusText: state.statusText,
                                                     warningText: state.warningText,
                                                     direction: state.direction,
-                                                    isAutoScrolling: state.isAutoScrolling)
+                                                    isAutoScrolling: state.isAutoScrolling,
+                                                    showsAutoScroll: showsAutoScroll)
         return AccessibilityElementFactory.make(items, in: self) { [weak self] action, _ in
             guard case .preview(let button) = action else { return }
             self?.press(button)
@@ -95,7 +108,7 @@ final class LongCapturePreviewView: NSView {
     // MARK: - 绘制
 
     override func draw(_ dirtyRect: NSRect) {
-        let rects = LongCapturePreviewLayout.rects(in: bounds)
+        let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
 
         // 底板：统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
         PanelStyle.fillPanel(in: bounds)
@@ -155,13 +168,15 @@ final class LongCapturePreviewView: NSView {
                      color: .systemOrange)
         }
 
-        // 按钮（悬停高亮）：自动滚动开关（进行中高亮 + ■，未开始是 ▼）+ 完成 / 贴图 / 保存 / 取消
-        drawButton(rects.autoScrollButton,
-                   title: AccessibilityLabels.previewAutoScrollButton(isScrolling: state.isAutoScrolling),
-                   primary: state.isAutoScrolling,
-                   enabled: true,
-                   hovered: hoveredButton == .autoScroll,
-                   glyph: state.isAutoScrolling ? "■" : "▼")
+        // 按钮（悬停高亮）：自动滚动开关（开启时显示；默认隐藏）+ 完成 / 贴图 / 保存 / 取消
+        if showsAutoScroll {
+            drawButton(rects.autoScrollButton,
+                       title: AccessibilityLabels.previewAutoScrollButton(isScrolling: state.isAutoScrolling),
+                       primary: state.isAutoScrolling,
+                       enabled: true,
+                       hovered: hoveredButton == .autoScroll,
+                       glyph: state.isAutoScrolling ? "■" : "▼")
+        }
         drawButton(rects.finishButton, title: AccessibilityLabels.previewButton(.finish),
                    primary: true, enabled: state.canFinish, hovered: hoveredButton == .finish)
         drawButton(rects.pinButton, title: AccessibilityLabels.previewButton(.pin),
@@ -199,8 +214,8 @@ final class LongCapturePreviewView: NSView {
     }
 
     private func button(at point: CGPoint) -> PreviewButton? {
-        let rects = LongCapturePreviewLayout.rects(in: bounds)
-        if rects.autoScrollButton.contains(point) { return .autoScroll }
+        let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
+        if showsAutoScroll, rects.autoScrollButton.contains(point) { return .autoScroll }
         if state.canFinish {
             if rects.finishButton.contains(point) { return .finish }
             if rects.pinButton.contains(point) { return .pin }
@@ -214,8 +229,8 @@ final class LongCapturePreviewView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let rects = LongCapturePreviewLayout.rects(in: bounds)
-        if rects.autoScrollButton.contains(point) {
+        let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
+        if showsAutoScroll, rects.autoScrollButton.contains(point) {
             press(.autoScroll)
         } else if rects.finishButton.contains(point) {
             press(.finish)
@@ -236,7 +251,8 @@ final class LongCapturePreviewView: NSView {
         case .pin: if state.canFinish { onPin?() }
         case .save: if state.canFinish { onSave?() }
         case .cancel: onCancel?()
-        case .autoScroll: onToggleAutoScroll?()
+        case .autoScroll:
+            if showsAutoScroll { onToggleAutoScroll?() }
         }
     }
 
