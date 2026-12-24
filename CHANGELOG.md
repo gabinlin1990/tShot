@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [Unreleased]
+
+### 修复：截图工具栏左侧工具按钮被横向拉宽
+- 根因：`SelectionToolbarMetrics.toolWidth = 44`（行高 24）而右侧动作按钮是 30×24——左侧 9 个工具按钮显得宽扁、像被拉伸，和右侧不协调
+- 修复：`toolWidth` 改为 30（与右侧动作按钮同宽）、`minToolWidth` 改为 26；9 个工具整行宽度 694 → 568pt，图标仍按按钮中心对齐；`ToolbarLayoutTests` 宽度 / 窄屏断言同步更新（91 项全过）
+
 ## [1.0.41] - 2026-12-24
 
 ### 修复：遮罩仍然发虚 + 上屏像从中间铺开

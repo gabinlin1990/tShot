@@ -30,8 +30,8 @@ func runToolbarLayoutTests() -> Int {
     tb.expectEqual(layout.toolRects.count, 5, "5 个工具按钮")
     tb.expectClose(layout.frame.maxY, selection.minY - 8, "默认贴在选区下方 8 点")
     tb.expectClose(layout.frame.minX, selection.minX, "默认左对齐选区")
-    // toolsWidth=5*44+4*4=236; rightWidth=30*7+4*6=234（贴图+OCR+长截图+撤销+重做+保存+确认）; content=236+16+234=486; +padding*2=502
-    tb.expectClose(layout.frame.width, 502, "属性区收起时宽 502")
+    // toolsWidth=5*30+4*4=166; rightWidth=30*7+4*6=234（贴图+OCR+长截图+撤销+重做+保存+确认）; content=166+16+234=416; +padding*2=432
+    tb.expectClose(layout.frame.width, 432, "属性区收起时宽 432")
     tb.expectClose(layout.frame.height, 36, "单行高 6+24+6=36")
     tb.expect(layout.colorRects.isEmpty && layout.customColorRect == nil, "属性区收起 → 没有颜色区")
     tb.expect(layout.fontButtonRect == nil && layout.typeButtonRect == nil, "属性区收起 → 没有字体/类型按钮")
@@ -80,8 +80,8 @@ func runToolbarLayoutTests() -> Int {
     tb.expect(t.toolRects[0].midY > t.colorRects[0].midY, "工具行在上、属性行在下")
     tb.expect(t.fontButtonRect!.midX > t.customColorRect!.midX, "字体按钮在色盘按钮右边")
     tb.expect(t.sliderTrackRect!.midX > t.fontButtonRect!.midX, "滑块在字体按钮右边")
-    // attrsWidth=146+94+10+110+6+34=400 < toolsRowWidth=486 → width=8+486+8=502
-    tb.expectClose(t.frame.width, 502, "文本属性区宽 502（toolsRowWidth 更大）")
+    // attrsWidth=146+94+10+110+6+34=400 < toolsRowWidth=416 → width=8+416+8=432
+    tb.expectClose(t.frame.width, 432, "文本属性区宽 432（toolsRowWidth 更大）")
 
     let mosaicLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                    styleKind: .mosaic, toolCount: 5, colorCount: 5)
@@ -90,7 +90,7 @@ func runToolbarLayoutTests() -> Int {
     tb.expect(m.fontButtonRect == nil, "马赛克不显示字体按钮")
     tb.expect(m.typeButtonRect != nil, "马赛克显示类型按钮")
     tb.expect(m.sliderTrackRect != nil, "马赛克有格子大小滑块")
-    tb.expectClose(m.frame.width, 502, "马赛克属性区宽 502（toolsRowWidth 更大）")
+    tb.expectClose(m.frame.width, 432, "马赛克属性区宽 432（toolsRowWidth 更大）")
 
     let rectLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                   styleKind: .rectangle, toolCount: 5, colorCount: 5)
@@ -160,9 +160,9 @@ func runToolbarLayoutTests() -> Int {
                                            styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
     guard let nineLayout = nine else { tb.expect(false, "9 个工具应能布局"); return tb.failures }
     tb.expectEqual(nineLayout.toolRects.count, 9, "9 个工具按钮")
-    // toolsWidth = 9*44 + 8*4 = 428；+16 + rightWidth 234 = 678；+padding 16 = 694（1000 宽屏放得下）
-    tb.expectClose(nineLayout.frame.width, 694, "9 个工具行宽 694（宽屏不收窄）")
-    tb.expectClose(nineLayout.toolRects[0].width, SelectionToolbarMetrics.toolWidth, "宽屏下工具宽度保持 44")
+    // toolsWidth = 9*30 + 8*4 = 302；+16 + rightWidth 234 = 552；+padding 16 = 568（1000 宽屏放得下）
+    tb.expectClose(nineLayout.frame.width, 568, "9 个工具行宽 568（宽屏不收窄）")
+    tb.expectClose(nineLayout.toolRects[0].width, SelectionToolbarMetrics.toolWidth, "宽屏下工具宽度保持 30（与右侧按钮同宽）")
     tb.expectClose(nineLayout.toolRects[1].minX - nineLayout.toolRects[0].maxX, 4, "椭圆按钮紧挨方框（间距 4）")
     tb.expect(nineLayout.toolRects[8].maxX < nineLayout.pinRect.minX, "第 9 个工具（马赛克）不与右侧按钮重叠")
     tb.expectEqual(nineLayout.item(at: CGPoint(x: nineLayout.toolRects[1].midX, y: nineLayout.toolRects[1].midY),
@@ -170,8 +170,8 @@ func runToolbarLayoutTests() -> Int {
     tb.expectEqual(nineLayout.item(at: CGPoint(x: nineLayout.toolRects[3].midX, y: nineLayout.toolRects[3].midY),
                                  tools: allTools), .tool(.line), "点第 4 个工具 → 直线")
 
-    // 窄屏（放不下 694 + 两侧 8）：工具按钮收窄，整行不溢出屏幕
-    let narrowBounds = CGRect(x: 0, y: 0, width: 700, height: 800)
+    // 窄屏（放不下 568 + 两侧 8）：工具按钮收窄，整行不溢出屏幕
+    let narrowBounds = CGRect(x: 0, y: 0, width: 560, height: 800)
     let narrow = SelectionToolbarLayout.make(selection: CGRect(x: 100, y: 300, width: 80, height: 60),
                                              bounds: narrowBounds, showsAttributes: false,
                                              styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
@@ -188,7 +188,7 @@ func runToolbarLayoutTests() -> Int {
     if let tiny = SelectionToolbarLayout.make(selection: CGRect(x: 20, y: 300, width: 60, height: 60),
                                                bounds: tinyBounds, showsAttributes: false,
                                                styleKind: .rectangle, toolCount: allTools.count, colorCount: 5) {
-        tb.expectClose(tiny.toolRects[0].width, SelectionToolbarMetrics.minToolWidth, "极窄屏：工具按钮收到最小宽度 30")
+        tb.expectClose(tiny.toolRects[0].width, SelectionToolbarMetrics.minToolWidth, "极窄屏：工具按钮收到最小宽度 26")
         tb.expect(tiny.frame.minX >= 8, "极窄屏：左边距不小于 8")
     } else {
         tb.expect(false, "极窄屏也应能布局")

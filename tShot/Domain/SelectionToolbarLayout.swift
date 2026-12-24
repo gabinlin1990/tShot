@@ -22,9 +22,10 @@ enum SelectionToolbarMetrics {
     static let paddingV: CGFloat = 6
     static let rowHeight: CGFloat = 24
     static let rowGap: CGFloat = 4
-    static let toolWidth: CGFloat = 44
+    /// 工具按钮与右侧动作按钮同宽（30×24），避免左侧 9 个工具按钮看起来被横向拉伸
+    static let toolWidth: CGFloat = 30
     /// 屏幕太窄放不下整行时，工具按钮最多收窄到这里（保证工具栏不溢出屏幕）
-    static let minToolWidth: CGFloat = 30
+    static let minToolWidth: CGFloat = 26
     static let toolSpacing: CGFloat = 4
     static let colorDotSize: CGFloat = 22
     static let colorDotSpacing: CGFloat = 2

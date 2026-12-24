@@ -35,7 +35,7 @@ enum SelectionToolbarPainter {
         // 底板：统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
         PanelStyle.fillPanel(in: layout.frame)
 
-        // 工具按钮（方框 / 箭头 / 画笔 / 文本 / 马赛克）——鼠标悬停时底色变亮一档
+        // 工具按钮（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 高亮笔 / 文本 / 序号 / 马赛克）——鼠标悬停时底色变亮一档
         for (index, rect) in layout.toolRects.enumerated() where tools.indices.contains(index) {
             let isActive = state.activeTool == tools[index]
             let isHovered = state.hoveredItem == .tool(tools[index])
