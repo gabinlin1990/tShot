@@ -513,10 +513,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             imageQualityPopup.selectItem(at: index)
         }
         imageQualityPopup.isEnabled = preferences.imageFormat.supportsQuality
-        let helpText = preferences.imageFormat.helpText
-        imageFormatHelpButton?.toolTip = helpText
-        imageFormatHelpButton?.setAccessibilityLabel(helpText)
-        imageFormatHelpButton?.setAccessibilityHelp(helpText)
+        imageFormatHelpButton?.setHelp(preferences.imageFormat.helpText)
     }
 
     @objc func recordingSaveBehaviorChanged() {
@@ -577,10 +574,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         if let index = VideoFormat.allCases.firstIndex(of: preferences.videoFormat) {
             videoFormatPopup.selectItem(at: index)
         }
-        let helpText = preferences.videoFormat.helpText
-        videoFormatHelpButton?.toolTip = helpText
-        videoFormatHelpButton?.setAccessibilityLabel(helpText)
-        videoFormatHelpButton?.setAccessibilityHelp(helpText)
+        videoFormatHelpButton?.setHelp(preferences.videoFormat.helpText)
 
         let supportsSampling = preferences.videoFormat.supportsSamplingRate
         let options = RecordingGeometry.gifSampleRateOptions(current: preferences.gifSampleRate)
@@ -596,17 +590,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         gifSampleRatePopup.isHidden = !supportsSampling
         gifSampleRateLabel?.isHidden = !supportsSampling
 
-        if let samplingHelp = preferences.videoFormat.samplingRateHelpText {
-            gifSampleRateHelpButton?.isHidden = false
-            gifSampleRateHelpButton?.toolTip = samplingHelp
-            gifSampleRateHelpButton?.setAccessibilityLabel(samplingHelp)
-            gifSampleRateHelpButton?.setAccessibilityHelp(samplingHelp)
-        } else {
-            gifSampleRateHelpButton?.isHidden = true
-            gifSampleRateHelpButton?.toolTip = nil
-            gifSampleRateHelpButton?.setAccessibilityLabel("")
-            gifSampleRateHelpButton?.setAccessibilityHelp("")
-        }
+        // 非 GIF：隐藏按钮并清掉说明（tooltip 置 nil，读屏文本置空）
+        gifSampleRateHelpButton?.isHidden = !(preferences.videoFormat.samplingRateHelpText != nil)
+        gifSampleRateHelpButton?.setHelp(preferences.videoFormat.samplingRateHelpText)
     }
 
     @objc func gifSampleRateChanged() {
@@ -909,5 +895,14 @@ private final class SidebarBackdropView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.controlBackgroundColor.withAlphaComponent(0.55).setFill()
         bounds.fill()
+    }
+}
+
+extension NSButton {
+    /// ? 说明按钮：悬停 tooltip 与读屏器朗读文本共用同一份说明（nil = 清掉说明）
+    func setHelp(_ helpText: String?) {
+        toolTip = helpText
+        setAccessibilityLabel(helpText ?? "")
+        setAccessibilityHelp(helpText ?? "")
     }
 }
