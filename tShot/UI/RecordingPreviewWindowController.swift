@@ -302,6 +302,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         init(frame: NSRect, summary: String) {
             super.init(frame: frame)
+            // 默认两个画面都隐藏；MP4 走 attach(player:) 只显示 videoView，GIF 走 attachFrame(_:) 只显示 imageView。
+            // 之前 imageView 在 MP4 模式下也可见（黑底盖在 AVPlayerLayer 上面）→ 预览窗黑屏但文件本身正常。
+            videoView.isHidden = true
+            imageView.isHidden = true
             layoutSubviews()
 
             summaryLabel.stringValue = summary
@@ -406,6 +410,11 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         func attach(_ player: AVPlayer?) {
             videoView.attach(player)
             videoView.isHidden = player == nil
+            if player != nil {
+                // MP4 预览：隐藏 GIF 帧视图，避免黑底 imageView 盖住 AVPlayerLayer
+                imageView.image = nil
+                imageView.isHidden = true
+            }
         }
 
         /// GIF 流式预览：每次只换当前帧（NSImageView 不开 animates，避免整段动图解码常驻）
@@ -413,6 +422,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             imageView.animates = false
             imageView.image = image.map { NSImage(cgImage: $0, size: CGSize(width: $0.width, height: $0.height)) }
             imageView.isHidden = image == nil
+            if image != nil {
+                videoView.isHidden = true
+            }
         }
 
         private func layoutSubviews() {
@@ -714,6 +726,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             playerLayer.videoGravity = .resizeAspect
             layer?.backgroundColor = NSColor.black.cgColor
             layer?.addSublayer(playerLayer)
+            syncPlayerLayerMetrics()
         }
 
         required init?(coder: NSCoder) {
@@ -722,13 +735,34 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         func attach(_ player: AVPlayer?) {
             playerLayer.player = player
+            if player != nil { syncPlayerLayerMetrics() }
         }
 
         override func layout() {
             super.layout()
+            syncPlayerLayerMetrics()
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            syncPlayerLayerMetrics()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            syncPlayerLayerMetrics()
+        }
+
+        /// AVPlayerLayer 手动子层不会跟着 NSView frame 自动变：每次 frame / 窗口 / 附着变化都同步尺寸与 Retina 缩放
+        private func syncPlayerLayerMetrics() {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            playerLayer.frame = bounds
+            if playerLayer.frame != bounds {
+                playerLayer.frame = bounds
+            }
+            if let scale = window?.backingScaleFactor, playerLayer.contentsScale != scale {
+                playerLayer.contentsScale = scale
+            }
             CATransaction.commit()
         }
     }
