@@ -12,7 +12,7 @@ final class TestBed {
         self.file = file
     }
 
-    func expect(_ condition: Bool, _ message: String, line: Int = #line) {
+    func expect(_ condition: Bool, _ message: String = "", line: Int = #line) {
         checks += 1
         if !condition {
             failures += 1
@@ -20,21 +20,21 @@ final class TestBed {
         }
     }
 
-    func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, line: Int = #line) {
+    func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String = "", line: Int = #line) {
         expect(actual == expected, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
     }
 
-    func expectClose(_ actual: Double, _ expected: Double, _ message: String,
+    func expectClose(_ actual: Double, _ expected: Double, _ message: String = "",
                      tolerance: Double = 0.0001, line: Int = #line) {
         expect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
     }
 
-    func expectClose(_ actual: CGFloat, _ expected: CGFloat, _ message: String,
+    func expectClose(_ actual: CGFloat, _ expected: CGFloat, _ message: String = "",
                      tolerance: CGFloat = 0.0001, line: Int = #line) {
         expect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
     }
 
-    func expectClose(_ actual: Float, _ expected: Float, _ message: String,
+    func expectClose(_ actual: Float, _ expected: Float, _ message: String = "",
                      tolerance: Float = 0.0005, line: Int = #line) {
         expect(abs(actual - expected) <= tolerance, "\(message) 期望 \(expected)，实际 \(actual)", line: line)
     }
