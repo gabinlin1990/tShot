@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 private let tb = TestBed("SelectionDragStateTests.swift")
 

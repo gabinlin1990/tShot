@@ -8,7 +8,7 @@
 - **版本化快照传输层 `Domain/VersionedSnapshotStore.swift`**：`VersionedSnapshot` 协议（`currentVersion` + `version` 信封）+ `encode / decode / load / save / clear`；11 个版本化快照 store（OutputPreferences / ToolStyle / RecentColor / OCR / RecordingOptions / RecordingOutputPreferences / LastCaptureSelection / ColorCopyFormat / CaptureDelay / SelectionShortcuts / ShelfStore）改走同一份传输层；磁盘仍是各自原来的扁平 JSON + `version`，老数据完全兼容；字段映射 / 默认回退 / 越界夹取 / legacy key 迁移仍留在各 store
 - **无边框浮窗 `UI/FloatingPanel.swift`**：`configure / make` 收口 9 处 NSPanel 的 borderless + nonactivating、阴影差异、`hidesOnDeactivate` / `isReleasedWhenClosed`、`collectionBehavior` 三件套；「`isFloatingPanel` 必须早于 `level`」的顺序坑固化一处
 - **设置页表单行 helper**：`SettingsWindowController+Pages` 新增 `addPopupRow` / `addCheckboxRow` / `addHint` / `addLabel` / `addButton` / `addHelpButton` / `addDirectoryControls`，统一标签列 110pt、控件列 118pt（下拉行、复选行、提示行、目录段）；`NSButton.setHelp` 统一 `?` 说明按钮的 tooltip + 无障碍标签；保持每处像素坐标不变（`+Pages` 736 → 658 行）
-- **测试侧**：5 个遗留测试文件（Geometry / OutputTransform / ColorTools / SelectionNumericEdit / FileNameTemplate）迁到 `TestBed`；`Tests/Support/main.swift` 改为 `testRunners` 数组；新增 `VersionedSnapshotStoreTests`（17 项）；测试 55 组 4785 项
+- **测试侧**：5 个遗留测试文件（Geometry / OutputTransform / ColorTools / SelectionNumericEdit / FileNameTemplate）迁到 `TestBed`；`Tests/Support/main.swift` 改为 `testRunners` 数组；新增 `VersionedSnapshotStoreTests`（17 项）；补齐 `tShotTests` 目标缺的测试文件与显式 import（ColorPickerState / SelectionDragState / SelectionTooltipState / TextEditingState 测试 + `FrameChange.swift`）；`scripts/test.sh` 55 组 4785 项、`xcodebuild test` 56 用例全绿
 
 ## [1.0.38] - 2026-12-24
 

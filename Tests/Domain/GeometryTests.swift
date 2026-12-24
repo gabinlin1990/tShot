@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import AppKit
 
 private let tb = TestBed("GeometryTests.swift")
 
