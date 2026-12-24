@@ -1,4 +1,5 @@
 import Cocoa
+import QuartzCore
 
 /// 「发现新版本」面板：**固定尺寸**（不随更新说明长短伸缩）、可滚动、原生富文本排版。
 /// 跨版本更新时把当前版本之后每个版本的说明都列出来（`UpdateFeed.notesSince`）。
@@ -15,6 +16,9 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var choice: Choice = .later
+    /// 更新说明正文的丝滑滚动（妙控鼠标 / 触控板精确像素增量 + 传统滚轮共用缓动）
+    private var smoothScroll: UpdateNotesSmoothScroller?
+    private var scrollMonitor: Any?
 
     /// 同步弹窗（模态），返回用户的选择
     static func run(version: String, currentVersion: String,
@@ -42,8 +46,18 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         window.orderOut(nil)
         window.delegate = nil
         window.close()
+        tearDownSmoothScroll()
         self.window = nil
         return choice
+    }
+
+    private func tearDownSmoothScroll() {
+        if let scrollMonitor {
+            NSEvent.removeMonitor(scrollMonitor)
+            self.scrollMonitor = nil
+        }
+        smoothScroll?.stop()
+        smoothScroll = nil
     }
 
     // MARK: - 内容
@@ -95,11 +109,13 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         scroll.drawsBackground = false
         // 滚轮速度：NSScrollView 的 verticalLineScroll 默认只有 10pt（不到一行正文高），
         // 传统滚轮（hasPreciseScrollingDeltas = false，按「行」给增量）滚一格只挪约 10pt，
-        // 长更新说明会明显发黏、「阻力大」。按正文行高 × 3 设置（与常见原生文本视图一致）；
-        // 触控板 / 妙控鼠标的精确像素增量不走这条路径，不受影响。
+        // 长更新说明会明显发黏、「阻力大」。按正文行高 × 3 设置（如走原生兜底也有 3 行/格）；
+        // 实际滚动由 UpdateNotesSmoothScroller 统一接管：妙控鼠标 / 触控板的精确像素增量和
+        // 传统滚轮都在同一个目标偏移上做 60fps 缓动，不再是一格一格硬跳。
         let bodyFont = NSFont.systemFont(ofSize: UpdateNotesFormatter.bodyFontSize)
         let bodyLineHeight = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading) + 3
-        scroll.verticalLineScroll = bodyLineHeight * 3
+        let lineStep = bodyLineHeight * 3
+        scroll.verticalLineScroll = lineStep
         scroll.verticalPageScroll = max(scrollFrame.height - bodyLineHeight * 2, bodyLineHeight)
         if let textView = scroll.documentView as? NSTextView {
             textView.drawsBackground = false
@@ -122,6 +138,20 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
             textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
         }
         content.addSubview(scroll)
+
+        // 丝滑滚动：本地面板事件监听（只吃鼠标在正文区域内的 scrollWheel，自己驱动 NSClipView 缓动）
+        let smooth = UpdateNotesSmoothScroller(scrollView: scroll, lineStep: lineStep)
+        smoothScroll = smooth
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak scroll] event in
+            MainActor.assumeIsolated {
+                guard let self, let scroll, let window = scroll.window, event.window === window else {
+                    return event
+                }
+                let point = scroll.convert(event.locationInWindow, from: nil)
+                guard scroll.bounds.contains(point) else { return event }
+                return self.smoothScroll?.handle(event) == true ? nil : event
+            }
+        }
 
         // 底部按钮：稍后 / 打开发布页 / 下载并安装（默认）
         let buttonHeight: CGFloat = 30
@@ -184,6 +214,100 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         choice = .later
         NSApp.stopModal()
         return false
+    }
+}
+
+/// 更新说明正文的丝滑滚动：
+/// - 妙控鼠标 / 触控板：`hasPreciseScrollingDeltas` 为 true，按系统像素增量累加到目标偏移，
+///   再用 60fps 指数缓动追过去（消除小增量抖动 / 惯性末端顿一下）；
+/// - 传统滚轮：按行增量 × `lineStep` 换算成目标偏移，同样缓动推进，不再一格一格硬跳；
+/// - 缓动在两端夹紧，滚动条由 `reflectScrolledClipView` 同步；不用改 NSTextView / TextKit 2 的布局配置。
+@MainActor
+private final class UpdateNotesSmoothScroller {
+    private weak var scrollView: NSScrollView?
+    private let lineStep: CGFloat
+    /// 缓动时间常数（秒）：越小越跟手，越大越绵；0.055 兼顾妙控鼠标跟手与滚轮一格的柔和收尾
+    private let timeConstant: CFTimeInterval = 0.055
+    private var targetOffset: CGFloat = 0
+    private var timer: Timer?
+    private var lastTickTime: CFTimeInterval = 0
+
+    init(scrollView: NSScrollView, lineStep: CGFloat) {
+        self.scrollView = scrollView
+        self.lineStep = lineStep
+    }
+
+    deinit {
+        timer?.invalidate()
+    }
+
+    /// 消费一次滚轮事件；返回 false 表示交给系统默认处理（内容不足一屏 / 横向滚动等）
+    func handle(_ event: NSEvent) -> Bool {
+        guard let scrollView, let documentView = scrollView.documentView,
+              let clip = scrollView.contentView as? NSClipView else { return false }
+        let maxOffset = max(0, documentView.frame.height - clip.bounds.height)
+        guard maxOffset > 0 else { return false }
+        let rawDelta = event.scrollingDeltaY
+        guard rawDelta != 0 else { return false }
+        let delta = event.hasPreciseScrollingDeltas ? rawDelta : rawDelta * lineStep
+        if timer == nil {
+            targetOffset = clip.bounds.origin.y
+        }
+        // NSEvent 正 delta = 向上滚（内容下移 / 偏移减小），与 NSScrollView 一致
+        targetOffset = min(max(targetOffset - delta, 0), maxOffset)
+        if abs(targetOffset - clip.bounds.origin.y) < 0.2 {
+            stop()
+        } else {
+            start()
+        }
+        return true
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        lastTickTime = 0
+    }
+
+    private func start() {
+        guard timer == nil else { return }
+        lastTickTime = 0
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.tick()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func tick() {
+        guard let scrollView, let documentView = scrollView.documentView,
+              let clip = scrollView.contentView as? NSClipView else {
+            stop()
+            return
+        }
+        let maxOffset = max(0, documentView.frame.height - clip.bounds.height)
+        let target = min(max(targetOffset, 0), maxOffset)
+        let current = clip.bounds.origin.y
+        let diff = target - current
+        if abs(diff) < 0.2 {
+            applyScroll(to: target, clip: clip, scrollView: scrollView)
+            stop()
+            return
+        }
+        let now = CACurrentMediaTime()
+        let dt = lastTickTime > 0
+            ? min(max(now - lastTickTime, 1.0 / 240.0), 1.0 / 30.0)
+            : 1.0 / 60.0
+        lastTickTime = now
+        let factor = 1 - exp(-dt / timeConstant)
+        applyScroll(to: current + diff * factor, clip: clip, scrollView: scrollView)
+    }
+
+    private func applyScroll(to y: CGFloat, clip: NSClipView, scrollView: NSScrollView) {
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+        scrollView.reflectScrolledClipView(clip)
     }
 }
 
