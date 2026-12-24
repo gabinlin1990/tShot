@@ -477,8 +477,15 @@ final class LongCaptureController: @unchecked Sendable {
             autoScrollPermissionNotice = nil
             autoScrollStopNotice = nil
             autoScrollActive = true
+            // 点按钮时前台还是底层 App；再让出一次激活，保证滚轮落在它身上
+            restorePreviousApp()
             let plan = AutoScrollPlan()
             let poster = AutoScrollEventPoster(location: selectionEventLocation())
+            // 鼠标点击事件（mouseDown/mouseUp）收尾后再把光标停进选区，避免 mouseUp 落到别的窗口
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                guard let self, self.autoScrollActive, !self.isFinished else { return }
+                poster.parkCursor()
+            }
             autoScrollQueue.async { [weak self] in
                 guard let self else { return }
                 self.autoScrollPlan = plan
@@ -487,8 +494,8 @@ final class LongCaptureController: @unchecked Sendable {
                 let timer = DispatchSource.makeTimerSource(queue: self.autoScrollQueue)
                 timer.setEventHandler { [weak self] in self?.autoScrollTick() }
                 self.autoScrollTimer = timer
-                // 立刻发第一步，点上就有反应；之后每一拍按 AutoScrollPlan 给的间隔重新排期
-                timer.schedule(deadline: .now(), repeating: .never, leeway: .milliseconds(5))
+                // 等光标挪到选区中心后发第一步（约 0.15s），之后每一拍按 AutoScrollPlan 给的间隔重新排期
+                timer.schedule(deadline: .now() + 0.15, repeating: .never, leeway: .milliseconds(5))
                 timer.activate()
             }
             refreshPreview()
@@ -505,6 +512,7 @@ final class LongCaptureController: @unchecked Sendable {
             self.autoScrollTimer?.cancel()
             self.autoScrollTimer = nil
             self.autoScrollPlan = nil
+            self.autoScrollPoster?.restoreCursorIfUnmoved()
             self.autoScrollPoster = nil
         }
         refreshPreview()
