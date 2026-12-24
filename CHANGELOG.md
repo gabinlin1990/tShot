@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 性能：热键 → 遮罩上屏（冻结抓屏不再阻塞主线程）
+- **`ScreenSnapshot.makeWithBackgroundTiles`**：同步只做降采样预览（一次 CG draw），512×512 分块 PNG 编码改后台 `Task.detached(priority: .utility)`；编码就绪前的 `sample(atPixel:)` / `croppedImage(pixelRect:)` 直接用原图兜底（与分块路径逐像素一致），就绪后一次性安装 `TileStore` 并释放原图；`deinit` 取消未完成编码（状态锁保护；解码 LRU 仍仅主线程访问）
+- **`ScreenCapturer.captureFrozenScreens`**：多屏冻结抓取共享一次 `SCShareableContent.excludingDesktopWindows`（原来每屏各枚举一次）、各屏并发 `SCScreenshotManager.captureImage`、拿到图立刻在后台任务里做降采样预览与分块编码；`captureFullScreen` 增加可选 `shareableContent` 参数；选区截图 / 录屏选区铺遮罩改走该入口，取色遮罩也改用后台分块快照
+- 测试：ScreenSnapshotTests 补异步快照（预览同步就绪 / 兜底取样裁剪 / 就绪后分块数 4 / 像素一致 / 释放缓存重解 / tileSize=0），共 70 项；`scripts/test.sh` 56 组 4852 项、`xcodebuild test` 57 用例全绿
+
 ### 修复：设置页文案截断 / 重叠（表单改「自动测高 + 自上而下堆叠」）
 - **新增 `Domain/SettingsFormLayout`**（纯逻辑，43 项断言）：分区高度 = 标题区 + 上下留白 + 各行实测高度 + 行距；页面高度 = 页头 + 各分区 + 分区间距；行 / 分区槽位统一按「距顶边向下」计算，界面侧翻成 Cocoa 左下原点。布局常量（页边距 / 间距 / 分区标题区高度）收进这一处，`SettingsSectionView.headerHeight` 指向同一事实源
 - **`SettingsWindowController+Pages` 删除全部手填 `height:` 与 `y` 坐标**：`makeSection` 收集行，`addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls` 按 AppKit cell 实测内容高度（字体 / 换行与真实绘制一致）；说明小字不再限 2/3 行、标签按 110pt 列宽换行、复选框长标题可换行、版本号与「检查更新」按钮左右分列贴边、OCR 依赖 / 状态改两列对行、快捷键表统一行距。中英文文案各自撑高所在分区，后续行 / 分区整体下移，不再截断或重叠（顺带修掉英文长提示 4 行被裁 2 行、`Recognition accuracy` 标签 2 行被裁 1 行）

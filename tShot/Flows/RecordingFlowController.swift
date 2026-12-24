@@ -69,15 +69,9 @@ final class RecordingFlowController {
         Task { @MainActor in
             defer { self.isPreparing = false }
             do {
-                // 先把每块屏截成冻结画面（铺遮罩前，用户看到的原始画面），并立刻压成低内存快照
-                var frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)] = []
-                for screen in NSScreen.screens {
-                    let image = try await ScreenCapturer.captureFullScreen(screen)
-                    guard let snapshot = ScreenSnapshot(image: image) else {
-                        throw CaptureError.encodeFailed
-                    }
-                    frozen.append((screen: screen, snapshot: snapshot))
-                }
+                // 先把每块屏截成冻结画面（铺遮罩前，用户看到的原始画面）：
+                // 共享内容只列一次、各屏并发抓；预览就绪后立刻铺遮罩，分块编码在后台补齐
+                let frozen = try await ScreenCapturer.captureFrozenScreens()
                 self.presentMask(frozen: frozen)
             } catch {
                 self.showError(error)

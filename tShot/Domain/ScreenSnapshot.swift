@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
 /// 这样遮罩开着时也不占堆内存 / footprint（页可回收），关遮罩后整体映射立即释放。
 ///
 /// 纯 CoreGraphics / ImageIO，不依赖 AppKit，可单测。
-final class ScreenSnapshot {
+final class ScreenSnapshot: @unchecked Sendable {
     /// 分块大小（像素）；512 兼顾随机访问解码速度与缓存体积
     static let defaultTileSize = 512
     /// 预览图最长边上限（像素）；1920 → 16:9 约 8 MB
@@ -33,29 +33,55 @@ final class ScreenSnapshot {
     let tileSize: Int
     let columns: Int
     let rows: Int
-    /// 分块 PNG 压缩数据的只读映射（临时文件 unlink 后仍有效）
-    private let tilesMapping: MappedMemory
-    /// 每块在映射区里的偏移 / 长度
-    private let tileRanges: [(offset: Int, length: Int)]
-    /// 所有分块压缩后的总字节数
-    private let compressedBytes: Int
     private let colorSpace: CGColorSpace
+
+    /// 分块压缩数据（后台编码完一次性安装）
+    private struct TileStore {
+        let mapping: MappedMemory
+        let ranges: [(offset: Int, length: Int)]
+        let totalBytes: Int
+    }
+
+    /// 保护 tileStore / fallbackSource（后台编码线程写入；主线程读取）
+    private let stateLock = NSLock()
+    private var tileStore: TileStore?
+    /// 后台分块还没就绪时保留原图做取样 / 裁剪兜底；就绪后立刻置 nil 释放
+    private var fallbackSource: CGImage?
+    private var pendingTileTask: Task<Void, Never>?
+
+    /// 已解码方块 LRU（只在主线程 / 单测访问；后台编码不碰）
     private var cachedTiles: [Int: CGImage] = [:]
     private var cacheOrder: [Int] = []
 
-    var pixelSize: CGSize { CGSize(width: pixelWidth, height: pixelHeight) }
-    /// 压缩后的方块总数 / 总字节数（诊断 / 单测用）
-    var tileCount: Int { tileRanges.count }
-    var compressedByteCount: Int { compressedBytes }
+    private struct SendableImage: @unchecked Sendable {
+        let image: CGImage
+    }
 
-    /// 从整屏截图生成低内存快照。
-    /// - Parameters:
-    ///   - image: 原始像素尺寸的冻结截图（初始化完成后调用方即可释放它）
-    ///   - maxPreviewLongSide: 预览图最长边像素上限（默认 1920）
-    ///   - tileSize: 分块大小（默认 512）
-    init?(image: CGImage,
-          maxPreviewLongSide: Int = ScreenSnapshot.defaultMaxPreviewLongSide,
-          tileSize: Int = ScreenSnapshot.defaultTileSize) {
+    var pixelSize: CGSize { CGSize(width: pixelWidth, height: pixelHeight) }
+    /// 压缩后的方块总数 / 总字节数（诊断 / 单测用；后台分块未就绪时是 0）
+    var tileCount: Int {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return tileStore?.ranges.count ?? 0
+    }
+    var compressedByteCount: Int {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return tileStore?.totalBytes ?? 0
+    }
+
+    // MARK: - 构造
+
+    /// 预览部分（一次降采样 CG draw，几毫秒级）
+    private struct PreviewSpec {
+        let pixelWidth: Int
+        let pixelHeight: Int
+        let previewImage: CGImage
+        let tileSize: Int
+        let columns: Int
+        let rows: Int
+        let colorSpace: CGColorSpace
+    }
+
+    private static func makePreview(image: CGImage, maxPreviewLongSide: Int, tileSize: Int) -> PreviewSpec? {
         guard image.width > 0, image.height > 0, tileSize > 0 else { return nil }
         let width = image.width
         let height = image.height
@@ -90,10 +116,112 @@ final class ScreenSnapshot {
         guard let preview = previewMap.makeCGImage(width: previewW, height: previewH, colorSpace: space) else {
             return nil
         }
+        return PreviewSpec(
+            pixelWidth: width,
+            pixelHeight: height,
+            previewImage: preview,
+            tileSize: tileSize,
+            columns: (width + tileSize - 1) / tileSize,
+            rows: (height + tileSize - 1) / tileSize,
+            colorSpace: space
+        )
+    }
 
-        // 分块压缩：每块独立 PNG，顺序写到临时文件里，再只读映射（不驻堆内存）
-        let cols = (width + tileSize - 1) / tileSize
-        let rowCount = (height + tileSize - 1) / tileSize
+    private init(spec: PreviewSpec, tileStore: TileStore?, fallbackSource: CGImage?) {
+        self.pixelWidth = spec.pixelWidth
+        self.pixelHeight = spec.pixelHeight
+        self.previewImage = spec.previewImage
+        self.tileSize = spec.tileSize
+        self.columns = spec.columns
+        self.rows = spec.rows
+        self.colorSpace = spec.colorSpace
+        self.tileStore = tileStore
+        self.fallbackSource = fallbackSource
+    }
+
+    /// 从整屏截图生成低内存快照（同步版：分块 PNG 在当前线程全部编码完；单测 / 需要立刻拿到分块数据的场景）。
+    /// - Parameters:
+    ///   - image: 原始像素尺寸的冻结截图（初始化完成后调用方即可释放它）
+    ///   - maxPreviewLongSide: 预览图最长边像素上限（默认 1920）
+    ///   - tileSize: 分块大小（默认 512）
+    convenience init?(image: CGImage,
+                      maxPreviewLongSide: Int = ScreenSnapshot.defaultMaxPreviewLongSide,
+                      tileSize: Int = ScreenSnapshot.defaultTileSize) {
+        guard let spec = Self.makePreview(image: image, maxPreviewLongSide: maxPreviewLongSide, tileSize: tileSize) else {
+            return nil
+        }
+        guard let store = Self.encodeTiles(from: image, spec: spec, isCancelled: { false }) else { return nil }
+        self.init(spec: spec, tileStore: store, fallbackSource: nil)
+    }
+
+    /// 热路径异步版：同步只做降采样预览（遮罩立刻能上屏），512×512 分块 PNG 编码丢到后台线程；
+    /// 编码完成前的取样 / 裁剪直接用原图兜底（结果与分块路径逐像素一致），完成后释放原图。
+    static func makeWithBackgroundTiles(image: CGImage,
+                                        maxPreviewLongSide: Int = ScreenSnapshot.defaultMaxPreviewLongSide,
+                                        tileSize: Int = ScreenSnapshot.defaultTileSize) -> ScreenSnapshot? {
+        guard let spec = makePreview(image: image, maxPreviewLongSide: maxPreviewLongSide, tileSize: tileSize) else {
+            return nil
+        }
+        let snapshot = ScreenSnapshot(spec: spec, tileStore: nil, fallbackSource: image)
+        snapshot.startBackgroundTileEncoding(from: image, spec: spec)
+        return snapshot
+    }
+
+    deinit {
+        pendingTileTask?.cancel()
+    }
+
+    private func startBackgroundTileEncoding(from image: CGImage, spec: PreviewSpec) {
+        let boxed = SendableImage(image: image)
+        pendingTileTask = Task.detached(priority: .utility) { [weak self] in
+            let store = Self.encodeTiles(from: boxed.image, spec: spec, isCancelled: { Task.isCancelled })
+            guard !Task.isCancelled, let store else { return }
+            self?.installTileStore(store)
+        }
+    }
+
+    private func installTileStore(_ store: TileStore) {
+        stateLock.lock()
+        tileStore = store
+        fallbackSource = nil
+        stateLock.unlock()
+    }
+
+    /// 等后台分块编码完成（单测 / 诊断用）；返回是否就绪。
+    @discardableResult
+    func waitUntilTilesReady(timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            stateLock.lock()
+            let ready = tileStore != nil
+            stateLock.unlock()
+            if ready { return true }
+            usleep(2_000)
+        }
+        stateLock.lock(); defer { stateLock.unlock() }
+        return tileStore != nil
+    }
+
+    /// 分块还没就绪时拿到原图兜底引用（就绪后返回 nil）
+    private func fallbackSourceIfNeeded() -> CGImage? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard tileStore == nil else { return nil }
+        return fallbackSource
+    }
+
+    private func currentTileStore() -> TileStore? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return tileStore
+    }
+
+    /// 分块压缩：每块独立 PNG，顺序写到临时文件里，再只读映射（不驻堆内存）
+    private static func encodeTiles(from image: CGImage, spec: PreviewSpec,
+                                    isCancelled: () -> Bool) -> TileStore? {
+        let width = image.width
+        let height = image.height
+        let tileSize = spec.tileSize
+        let cols = spec.columns
+        let rowCount = spec.rows
         let tilesPath = FileManager.default.temporaryDirectory
             .appendingPathComponent("tshot-tiles-\(UUID().uuidString).bin").path
         let fd = open(tilesPath, O_RDWR | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
@@ -101,29 +229,31 @@ final class ScreenSnapshot {
         var ranges: [(offset: Int, length: Int)] = []
         ranges.reserveCapacity(cols * rowCount)
         var totalBytes = 0
-        var writeFailed = false
+        var failed = false
         for row in 0..<rowCount {
+            if isCancelled() { failed = true; break }
             for col in 0..<cols {
+                if isCancelled() { failed = true; break }
                 let x = col * tileSize
                 let y = row * tileSize
                 let w = min(tileSize, width - x)
                 let h = min(tileSize, height - y)
                 guard let tile = image.cropping(to: CGRect(x: x, y: y, width: w, height: h)),
                       let data = Self.pngData(tile) else {
-                    writeFailed = true
+                    failed = true
                     break
                 }
                 let written = data.withUnsafeBytes { Self.writeAll(fd: fd, bytes: $0) }
                 guard written else {
-                    writeFailed = true
+                    failed = true
                     break
                 }
                 ranges.append((offset: totalBytes, length: data.count))
                 totalBytes += data.count
             }
-            if writeFailed { break }
+            if failed { break }
         }
-        if writeFailed || totalBytes <= 0 {
+        if failed || totalBytes <= 0 {
             close(fd)
             unlink(tilesPath)
             return nil
@@ -132,17 +262,7 @@ final class ScreenSnapshot {
                                                              unlinkPath: tilesPath) else {
             return nil
         }
-
-        self.pixelWidth = width
-        self.pixelHeight = height
-        self.previewImage = preview
-        self.tileSize = tileSize
-        self.columns = cols
-        self.rows = rowCount
-        self.tilesMapping = mapping
-        self.tileRanges = ranges
-        self.compressedBytes = totalBytes
-        self.colorSpace = space
+        return TileStore(mapping: mapping, ranges: ranges, totalBytes: totalBytes)
     }
 
     /// 丢弃已解码的方块缓存（遮罩关掉 / 不再取色时调用；压缩分块映射保留给合成裁剪用）
@@ -157,6 +277,10 @@ final class ScreenSnapshot {
     func sample(atPixel pixel: (x: Int, y: Int)) -> ColorMagnifier.Sample? {
         guard pixel.x >= 0, pixel.y >= 0,
               pixel.x < pixelWidth, pixel.y < pixelHeight else { return nil }
+        // 后台分块尚未就绪：直接读原图兜底，不阻塞主线程
+        if let source = fallbackSourceIfNeeded() {
+            return ColorMagnifier.sample(from: source, pixel: pixel)
+        }
         let col = pixel.x / tileSize
         let row = pixel.y / tileSize
         guard let tile = tileImage(at: row * columns + col) else { return nil }
@@ -178,6 +302,10 @@ final class ScreenSnapshot {
         let outW = maxX - minX
         let outH = maxY - minY
         guard outW > 0, outH > 0 else { return nil }
+        // 后台分块尚未就绪：直接从原图裁（与分块拼接结果逐像素一致），不阻塞主线程
+        if let source = fallbackSourceIfNeeded() {
+            return source.cropping(to: CGRect(x: minX, y: minY, width: outW, height: outH))
+        }
 
         let colStart = minX / tileSize
         let colEnd = (maxX - 1) / tileSize
@@ -229,10 +357,11 @@ final class ScreenSnapshot {
 
     private func tileImage(at index: Int) -> CGImage? {
         if let hit = cachedTiles[index] { return hit }
-        guard index >= 0, tileRanges.indices.contains(index) else { return nil }
-        let range = tileRanges[index]
+        guard let store = currentTileStore(),
+              index >= 0, store.ranges.indices.contains(index) else { return nil }
+        let range = store.ranges[index]
         // 从 mmap 分区拷出这一小块（压缩后只有几十 KB）再交给 ImageIO 解码
-        let data = Data(bytes: tilesMapping.raw + range.offset, count: range.length)
+        let data = Data(bytes: store.mapping.raw + range.offset, count: range.length)
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         cachedTiles[index] = image

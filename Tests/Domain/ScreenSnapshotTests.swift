@@ -137,9 +137,54 @@ func runScreenSnapshotTests() -> Int {
         tb.expect(false, "放大镜跨块取样窗应成功")
     }
 
-    // MARK: 4) 无效输入
+    // MARK: 4) 热路径异步版：预览同步可用，分块后台编码；就绪前后取样 / 裁剪一致
+
+    if let deferred = ScreenSnapshot.makeWithBackgroundTiles(image: original, maxPreviewLongSide: 1920, tileSize: 512) {
+        tb.expectEqual(deferred.previewImage.width, width, "异步快照预览同步就绪（宽 700）")
+        tb.expectEqual(deferred.previewImage.height, height, "异步快照预览同步就绪（高 540）")
+        tb.expectEqual(deferred.pixelSize, CGSize(width: width, height: height), "异步快照像素尺寸与原图一致")
+
+        // 就绪前走原图兜底，就绪后走分块解码：两条路径像素都必须与原图一致
+        for (x, y) in samplePoints {
+            let expected = ColorMagnifier.sample(from: original, pixel: (x, y))
+            tb.expect(expected != nil && deferred.sample(atPixel: (x, y)) == expected,
+                      "异步快照像素 (\(x),\(y)) 与原图一致")
+        }
+        if let preCrop = deferred.croppedImage(pixelRect: CGRect(x: 480, y: 460, width: 80, height: 80)) {
+            tb.expectEqual(preCrop.width, 80, "异步快照跨块裁剪宽 80（就绪前兜底）")
+            let expected = ColorMagnifier.sample(from: original, pixel: (531, 460))
+            let actual = ColorMagnifier.sample(from: preCrop, pixel: (51, 0))
+            tb.expect(expected != nil && actual == expected, "异步快照跨块裁剪像素正确（就绪前兜底）")
+        } else {
+            tb.expect(false, "异步快照跨块裁剪应成功（就绪前兜底）")
+        }
+
+        tb.expect(deferred.waitUntilTilesReady(timeout: 5), "后台分块编码应完成")
+        tb.expectEqual(deferred.tileCount, 4, "后台编码完成后分块数 = 4")
+        tb.expect(deferred.compressedByteCount > 0, "后台编码完成后有压缩数据")
+        tb.expectEqual(deferred.sample(atPixel: (512, 512)),
+                       ColorMagnifier.sample(from: original, pixel: (512, 512)),
+                       "分块就绪后取色仍与原图一致")
+        if let postCrop = deferred.croppedImage(pixelRect: CGRect(x: 480, y: 460, width: 80, height: 80)) {
+            let expected = ColorMagnifier.sample(from: original, pixel: (512, 512))
+            let actual = ColorMagnifier.sample(from: postCrop, pixel: (32, 52))
+            tb.expect(expected != nil && actual == expected, "分块就绪后跨块裁剪像素一致")
+        } else {
+            tb.expect(false, "分块就绪后跨块裁剪应成功")
+        }
+        deferred.releaseCaches()
+        tb.expectEqual(deferred.sample(atPixel: (0, 0)),
+                       ColorMagnifier.sample(from: original, pixel: (0, 0)),
+                       "释放缓存后仍能按块重新解码取色")
+    } else {
+        tb.expect(false, "异步快照应能生成")
+    }
+
+    // MARK: 5) 无效输入
 
     tb.expect(ScreenSnapshot(image: original, tileSize: 0) == nil, "tileSize=0 → nil")
+    tb.expect(ScreenSnapshot.makeWithBackgroundTiles(image: original, tileSize: 0) == nil,
+              "异步快照 tileSize=0 → nil")
 
     if tb.failures == 0 {
         print("✅ ScreenSnapshot \(tb.checks) 项断言全部通过")

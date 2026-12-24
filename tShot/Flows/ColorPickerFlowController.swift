@@ -56,7 +56,8 @@ final class ColorPickerFlowController {
                     screen,
                     includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
                 )
-                guard let snapshot = ScreenSnapshot(image: image) else {
+                // 预览同步就绪、分块 PNG 后台编码（放大镜取样在就绪前走原图兜底）
+                guard let snapshot = ScreenSnapshot.makeWithBackgroundTiles(image: image) else {
                     throw CaptureError.encodeFailed
                 }
                 self.present(screen: screen, snapshot: snapshot, cursor: point)

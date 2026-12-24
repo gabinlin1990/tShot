@@ -119,21 +119,14 @@ final class CaptureFlowController {
             do {
                 // 1. 逐屏截成"冻结画面"并立刻压成低内存快照（预览图 + 分块 PNG）；
                 //    每屏处理完就释放整屏原图，避免把所有屏的原图同时留在内存里
-                var frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)] = []
-                // 逐屏抓取（含跨屏各屏）：是否把鼠标指针画进画面跟着设置走（默认关）
-                let showsCursor = self.showsCursorInCapture
-                for screen in NSScreen.screens {
-                    // 贴图窗口算进画面：二次截图能把贴在屏幕上的图一起框进去
-                    let image = try await ScreenCapturer.captureFullScreen(
-                        screen,
-                        includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
-                        showsCursor: showsCursor
-                    )
-                    guard let snapshot = ScreenSnapshot(image: image) else {
-                        throw CaptureError.encodeFailed
-                    }
-                    frozen.append((screen: screen, snapshot: snapshot))
-                }
+                // 逐屏抓取（含跨屏各屏）：是否把鼠标指针画进画面跟着设置走（默认关）。
+                // SCShareableContent 只列一次、各屏并发抓；降采样预览同步就绪后立刻铺遮罩，
+                // 512 分块 PNG 编码在后台补齐（编码完成前取样 / 裁剪走原图兜底）。
+                // 贴图窗口算进画面：二次截图能把贴在屏幕上的图一起框进去。
+                let frozen = try await ScreenCapturer.captureFrozenScreens(
+                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+                    showsCursor: self.showsCursorInCapture
+                )
                 // 2. 再用快照铺遮罩
                 self.presentMask(frozen: frozen)
             } catch {

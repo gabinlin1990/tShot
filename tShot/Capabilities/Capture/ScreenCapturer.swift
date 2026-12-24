@@ -61,20 +61,31 @@ struct OwnWindowExclusion: Equatable, Sendable {
 }
 
 enum ScreenCapturer {
+    /// 列一次系统可共享内容（枚举系统窗口较贵）：多屏冻结抓取只调一次，逐屏复用同一份快照。
+    static func shareableContent() async throws -> SCShareableContent {
+        do {
+            return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
+            throw CaptureError.captureFailed(error.localizedDescription)
+        }
+    }
+
     /// 抓取整块屏幕（冻结画面）。
     /// 遮罩显示前先调这个；之后遮罩窗口里画的就是这张不透明图片，底下没有任何真实窗口。
     /// - Parameter includingOwnWindowNumbers: 自家窗口里要算进画面的那些（贴图窗口）：
     ///   默认排除全部自家窗口（遮罩/控制条/提示等不入画），贴图窗口要能被二次截图框进去就传它们的 windowNumber。
     /// - Parameter showsCursor: 是否把系统光标画进画面（设置 → 截图「截图包含鼠标指针」，默认关 = 与旧版一致）。
     ///   走 SCStreamConfiguration.showsCursor，不需要额外权限；录屏的光标开关是独立设置，互不影响。
+    /// - Parameter shareableContent: 已经列好的系统可共享内容（多屏批量抓取时复用；nil = 现列一次）。
     static func captureFullScreen(_ screen: NSScreen,
                                   includingOwnWindowNumbers: Set<CGWindowID> = [],
-                                  showsCursor: Bool = false) async throws -> CGImage {
+                                  showsCursor: Bool = false,
+                                  shareableContent: SCShareableContent? = nil) async throws -> CGImage {
         let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        } catch {
-            throw CaptureError.captureFailed(error.localizedDescription)
+        if let shareableContent {
+            content = shareableContent
+        } else {
+            content = try await Self.shareableContent()
         }
 
         guard let displayID = screen.displayID,
@@ -106,6 +117,57 @@ enum ScreenCapturer {
         } catch {
             throw CaptureError.captureFailed(error.localizedDescription)
         }
+    }
+
+    /// 多屏「冻结画面」批量抓取（选区截图 / 录屏选区共用）：
+    /// - `SCShareableContent` 只列一次（原来每块屏各列一次）；
+    /// - 各屏并发调 `SCScreenshotManager.captureImage`；
+    /// - 每块图拿到后立刻做降采样预览并起后台分块编码任务（`ScreenSnapshot.makeWithBackgroundTiles`），
+    ///   返回顺序与 `NSScreen.screens` 一致；调用方拿到即可铺遮罩，分块 PNG 编码在后台补齐。
+    static func captureFrozenScreens(
+        includingOwnWindowNumbers: Set<CGWindowID> = [],
+        showsCursor: Bool = false
+    ) async throws -> [(screen: NSScreen, snapshot: ScreenSnapshot)] {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return [] }
+        let content = SendableShareableContent(content: try await shareableContent())
+        let ownWindowIDs = includingOwnWindowNumbers
+        return try await withThrowingTaskGroup(of: CapturedScreen.self) { group in
+            for (index, screen) in screens.enumerated() {
+                let boxedScreen = SendableScreen(screen: screen)
+                group.addTask {
+                    let image = try await captureFullScreen(
+                        boxedScreen.screen,
+                        includingOwnWindowNumbers: ownWindowIDs,
+                        showsCursor: showsCursor,
+                        shareableContent: content.content
+                    )
+                    guard let snapshot = ScreenSnapshot.makeWithBackgroundTiles(image: image) else {
+                        throw CaptureError.encodeFailed
+                    }
+                    return CapturedScreen(index: index, screen: boxedScreen.screen, snapshot: snapshot)
+                }
+            }
+            var items: [CapturedScreen] = []
+            items.reserveCapacity(screens.count)
+            for try await item in group { items.append(item) }
+            return items.sorted { $0.index < $1.index }.map { (screen: $0.screen, snapshot: $0.snapshot) }
+        }
+    }
+
+    /// 并发抓取时跨 TaskGroup 边界的结果包装（返回调用方后只在主线程使用）
+    private struct CapturedScreen: @unchecked Sendable {
+        let index: Int
+        let screen: NSScreen
+        let snapshot: ScreenSnapshot
+    }
+
+    private struct SendableScreen: @unchecked Sendable {
+        let screen: NSScreen
+    }
+
+    private struct SendableShareableContent: @unchecked Sendable {
+        let content: SCShareableContent
     }
 
     /// 抓取单个窗口（窗口截图入口用）。
