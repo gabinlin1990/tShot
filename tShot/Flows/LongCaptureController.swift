@@ -86,6 +86,8 @@ final class LongCaptureController: @unchecked Sendable {
     /// workQueue 刷预览时不再碰 NSScreen）
     private let previewPixelWidth: Int
     private let previewViewportAspect: CGFloat
+    /// 是否启用自动滚动（默认隐藏；后台 UserDefaults/环境变量开启）
+    private let autoScrollEnabled: Bool
     /// 命名上下文（`{app}` / `{title}` / `{seq}`）：进长截图那一刻的，保存面板用（`{seq}` 保留原值，不重复计数）
     private let naming: FileNameContext
 
@@ -135,8 +137,11 @@ final class LongCaptureController: @unchecked Sendable {
         self.naming = naming
         self.config = config
         self.session = LongCaptureSession(config: config)
+        let autoScrollEnabled = AutoScrollFeature.isEnabled()
+        self.autoScrollEnabled = autoScrollEnabled
         let previewRect = LongCapturePreviewLayout.rects(
-            in: CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize)
+            in: CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize(showsAutoScroll: autoScrollEnabled)),
+            showsAutoScroll: autoScrollEnabled
         ).preview
         let backingScale = max(1, screen.backingScaleFactor)
         self.previewPixelWidth = max(1, Int((previewRect.width * backingScale).rounded()))
@@ -177,9 +182,11 @@ final class LongCaptureController: @unchecked Sendable {
         // 2. 左侧预览面板（非激活面板，点按钮不抢焦点）
         let panelFrame = LongCapturePreviewLayout.panelFrame(
             selectionScreen: selectionScreenRect,
-            screen: screen.frame
+            screen: screen.frame,
+            showsAutoScroll: autoScrollEnabled
         )
-        let previewView = LongCapturePreviewView(frame: CGRect(origin: .zero, size: panelFrame.size))
+        let previewView = LongCapturePreviewView(frame: CGRect(origin: .zero, size: panelFrame.size),
+                                                 showsAutoScroll: autoScrollEnabled)
         previewView.onFinish = { [weak self] in self?.complete() }
         previewView.onPin = { [weak self] in self?.pinToScreen() }
         previewView.onSave = { [weak self] in self?.promptSave() }
@@ -447,6 +454,7 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 面板上的「自动滚动 / 停止滚动」开关（主线程）
     private func toggleAutoScroll() {
+        guard autoScrollEnabled else { return }
         if autoScrollActive {
             stopAutoScroll(reason: .userRequested)
         } else {
@@ -457,7 +465,7 @@ final class LongCaptureController: @unchecked Sendable {
     /// 开始自动滚动：先查「辅助功能」权限。没权限就只做引导（弹一次系统弹窗 / 开系统设置页），
     /// 一个事件都不发；有权限才起计时器，按 `AutoScrollPlan` 一小步一小步往下滚。
     private func startAutoScroll() {
-        guard !isFinished else { return }
+        guard autoScrollEnabled, !isFinished else { return }
         let outcome = AutoScrollStartOutcome.resolve(isAccessibilityTrusted: AccessibilityPermission.isGranted,
                                                     didPromptBefore: didPromptAccessibility)
         switch outcome {

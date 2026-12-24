@@ -105,6 +105,7 @@ swiftc -O \
   tShot/Domain/RecordingTrim.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/AutoScrollPlan.swift \
+  tShot/Domain/AutoScrollFeature.swift \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/SemVer.swift \
   tShot/Domain/UpdateFeed.swift \

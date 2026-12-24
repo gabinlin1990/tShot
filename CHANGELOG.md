@@ -8,6 +8,11 @@
 - **滚动事件落点修正**：全局滚轮事件按真实光标所在窗口派发，之前光标停在预览面板上，事件落到 tShot 自己导致滚不动；现在开始自动滚动前先把光标临时停到选区中心（延迟 80ms 避开点击收尾），停止 / 完成 / 取消时若光标没被用户动过再挪回原位（`AutoScrollEventPoster` 释放时也有兜底恢复）
 - 开始前再让出一次前台激活给进入长截图前的 App；首个滚动步延后到光标挪好之后（约 0.15s）
 
+### 功能开关：自动滚动默认隐藏、后台可配置
+- 新增 `AutoScrollFeature`：默认关闭，预览面板不再显示「自动滚动 / 停止滚动」按钮；面板高度相应 426 → 392，预览视口仍 240 高，无障碍元素清单不含该按钮
+- 后台开启（二选一）：`defaults write io.github.gablinlin1990.tshot tShot.longCapture.autoScrollEnabled -bool true`，或启动环境变量 `TSHOT_AUTO_SCROLL=1`（环境变量优先，便于调试）；`docs/FEATURES.md` / `docs/USAGE.md` 同步说明
+- 测试：AutoScrollPlanTests 补开关默认值/环境变量覆盖/隐藏布局/隐藏无障碍断言；55 组 4775 项
+
 ## [1.0.36] - 2026-12-24
 
 ### 系统集成：历史截图 Quick Look 预览
