@@ -291,16 +291,17 @@ extension SelectionView {
             }
         } else {
             if !isRecordingPicker {
-                let visible = editingTextAnnotationID == nil
+                let editingID = textEditing.editingAnnotationID
+                let visible = editingID == nil
                     ? annotations
-                    : annotations.filter { $0.id != editingTextAnnotationID }
+                    : annotations.filter { $0.id != editingID }
                 for annotation in visible {
                     add(annotationOverlayBounds(annotation))
                 }
                 if let draft = drag.draftAnnotation {
                     add(annotationOverlayBounds(draft))
                 }
-                if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
+                if let index = selectedAnnotationIndex, annotations[index].id != editingID {
                     add(annotationOverlayBounds(annotations[index], includeHandles: true))
                 }
             }
@@ -359,8 +360,8 @@ extension SelectionView {
                 )
                 SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
             }
-            if let picker = pickerLayout() {
-                SelectionToolbarPainter.drawPicker(picker, hue: pickerHue, saturation: pickerSaturation, value: pickerValue)
+            if let layout = pickerLayout() {
+                SelectionToolbarPainter.drawPicker(layout, hue: picker.hue, saturation: picker.saturation, value: picker.value)
             }
             drawMagnifier()
             drawShortcutToast()
@@ -398,14 +399,15 @@ extension SelectionView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let mosaic = previewMosaicSource()
         // 正在原位重编辑的文本先不画（下面盖着 NSTextView，免得旧字透出来）
-        let visible = editingTextAnnotationID == nil
+        let editingID = textEditing.editingAnnotationID
+        let visible = editingID == nil
             ? annotations
-            : annotations.filter { $0.id != editingTextAnnotationID }
+            : annotations.filter { $0.id != editingID }
         AnnotationPainter.draw(visible, mosaic: mosaic, in: context)
         if let draft = drag.draftAnnotation {
             AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
         }
-        if let index = selectedAnnotationIndex, annotations[index].id != editingTextAnnotationID {
+        if let index = selectedAnnotationIndex, annotations[index].id != editingID {
             drawAnnotationHandles(for: annotations[index])
         }
     }

@@ -111,6 +111,18 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runSelectionDragStateTests(), 0, "手势临时状态断言有失败")
     }
 
+    func testSelectionTooltipState() {
+        XCTAssertEqual(runSelectionTooltipStateTests(), 0, "悬停气泡状态机断言有失败")
+    }
+
+    func testColorPickerState() {
+        XCTAssertEqual(runColorPickerStateTests(), 0, "色盘 HSV 状态断言有失败")
+    }
+
+    func testTextEditingState() {
+        XCTAssertEqual(runTextEditingStateTests(), 0, "文本编辑状态断言有失败")
+    }
+
     func testSelectionSnap() {
         XCTAssertEqual(runSelectionSnapTests(), 0, "选区吸附断言有失败")
     }

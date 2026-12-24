@@ -72,29 +72,18 @@ extension SelectionView {
         endTextEditing(commit: false)
 
         // 已有标注用自己的字体/字号/颜色；新建文本用文本工具的当前属性
-        let family: String
-        let size: CGFloat
-        let color: NSColor
-        if let existing {
-            family = familyOverride ?? styleStore.textFontFamily
-            size = existing.lineWidth
-            color = existing.color
-        } else {
-            let textStyle = style(for: .text)
-            family = styleStore.textFontFamily
-            size = textStyle.lineWidth
-            color = textStyle.color
-        }
+        // 属性解析 + 自动尺寸框 + 锚点都在 TextEditingState.begin（纯逻辑，有单测）
+        let state = TextEditingState.begin(rect: rect,
+                                           initialText: initialText,
+                                           existing: existing,
+                                           familyOverride: familyOverride,
+                                           textFontFamily: styleStore.textFontFamily,
+                                           textToolStyle: style(for: .text))
+        let family = state.fontFamily
+        let size = state.fontSize
+        let color = state.color
 
-        // 固定左上角锚点：文字变长向右扩、换行向下扩（不自动换行）
-        let anchor = CGPoint(x: rect.minX, y: rect.maxY)
-        let fitted = TextBoxRenderer.boundingRect(originTopLeft: anchor, text: initialText, family: family, size: size)
-        textEditorTopLeft = anchor
-        textEditorFontFamily = family
-        textEditorFontSize = size
-        textEditorColor = color
-
-        let editor = TextEditorView(frame: fitted)
+        let editor = TextEditorView(frame: state.rect)
         editor.owner = self
         editor.isRichText = false
         editor.importsGraphics = false
@@ -132,31 +121,20 @@ extension SelectionView {
         editor.setSelectedRange(NSRange(location: (initialText as NSString).length, length: 0))   // 光标放末尾
         addSubview(editor)
         textEditor = editor
-        textEditorRect = fitted
-        editingTextAnnotationID = existing?.id
+        textEditing = state
         window?.makeFirstResponder(editor)
     }
 
     /// 编辑中内容变化（NSTextView 回调）：按「不换行，只按显式换行分行」重算框 —— 文字多长就多宽、回车换行就向下长
     func textEditorDidChange() {
         guard let editor = textEditor else { return }
-        let rect = TextBoxRenderer.boundingRect(originTopLeft: textEditorTopLeft,
-                                                text: editor.string,
-                                                family: textEditorFontFamily,
-                                                size: textEditorFontSize)
-        editor.frame = rect
-        textEditorRect = rect
+        editor.frame = textEditing.fitRect(toText: editor.string)
         needsDisplay = true
     }
 
     /// 最终文本量出来的框夹回选区内：右边/下边超出就往左/往上推
     func clampedTextRect(_ rect: CGRect) -> CGRect {
-        guard !selection.isNull else { return rect }
-        var r = rect
-        if r.maxX > selection.maxX { r.origin.x = max(selection.minX, selection.maxX - r.width) }
-        if r.minY < selection.minY { r.origin.y = selection.minY }
-        if r.maxY > selection.maxY { r.origin.y = selection.maxY - r.height }
-        return r
+        TextEditingState.clamped(rect, within: selection)
     }
 
     /// 结束文字编辑：
@@ -165,16 +143,15 @@ extension SelectionView {
     /// 框 = 按最终文字量出来的自动尺寸（不自动换行），最终夹在选区内
     func endTextEditing(commit: Bool) {
         guard let editor = textEditor else { return }
-        let editingID = editingTextAnnotationID
+        let editingID = textEditing.editingAnnotationID
         let text = editor.string
-        let rect = clampedTextRect(textEditorRect)
-        let family = textEditorFontFamily
-        let size = textEditorFontSize
-        let color = textEditorColor
+        let rect = clampedTextRect(textEditing.rect)
+        let family = textEditing.fontFamily
+        let size = textEditing.fontSize
+        let color = textEditing.color
         editor.removeFromSuperview()
         textEditor = nil
-        textEditorRect = .null
-        editingTextAnnotationID = nil
+        textEditing.endEditing()
         window?.makeFirstResponder(self)
         needsDisplay = true
 

@@ -55,6 +55,9 @@ swiftc -O \
   tShot/Domain/AnnotationSession.swift \
   tShot/Domain/SelectionInteraction.swift \
   tShot/Domain/SelectionDragState.swift \
+  tShot/Domain/SelectionTooltipState.swift \
+  tShot/Domain/ColorPickerState.swift \
+  tShot/Domain/TextEditingState.swift \
   tShot/Domain/SelectionSnap.swift \
   tShot/Domain/WindowCapturePicker.swift \
   tShot/Domain/ColorMagnifier.swift \
@@ -145,6 +148,9 @@ swiftc -O \
   Tests/Domain/StylePersistenceTests.swift \
   Tests/Domain/SelectionInteractionTests.swift \
   Tests/Domain/SelectionDragStateTests.swift \
+  Tests/Domain/SelectionTooltipStateTests.swift \
+  Tests/Domain/ColorPickerStateTests.swift \
+  Tests/Domain/TextEditingStateTests.swift \
   Tests/Domain/SelectionSnapTests.swift \
   Tests/Domain/SelectionNumericEditTests.swift \
   Tests/Domain/WindowCapturePickerTests.swift \
