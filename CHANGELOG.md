@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
-## [Unreleased]
+## [1.0.41] - 2026-12-24
 
 ### 修复：遮罩仍然发虚 + 上屏像从中间铺开
 - **发虚根因（抓屏尺寸只抓了 1x）**：`SCDisplay.width/height` / `SCContentFilter` 是**点**不是像素（实测 1920×1080 点 @2x），`ScreenCapturer.captureFullScreen` 直接把它当 `SCStreamConfiguration.width/height`，2x 屏只抓回 1920×1080 的 1x 图，铺满屏再放大 2 倍 → 整屏发虚（保存/裁剪也跟着只有 1x）。改为乘 `filter.pointPixelScale`（取不到回退 `screen.backingScaleFactor`）→ 3840×2160 原生像素；新增纯函数 `CaptureGeometry.capturePixelSize` + 单测 4 项
