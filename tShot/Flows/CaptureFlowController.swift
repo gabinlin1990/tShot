@@ -434,6 +434,10 @@ final class CaptureFlowController {
                 target.window.orderFrontRegardless()
             }
         }
+        // 系统权限弹窗 / 切 App 后 tShot 失去激活时，Esc 也能退出整屏遮罩（回到 active 即恢复普通键盘分发）
+        MaskEscapeMonitor.shared.start { [weak self] in
+            self?.closeMaskWindows()
+        }
     }
 
     // MARK: - 跨屏遮罩的释放
@@ -689,6 +693,7 @@ final class CaptureFlowController {
     }
 
     private func closeMaskWindows() {
+        MaskEscapeMonitor.shared.stop()
         for target in maskTargets {
             // 断开视图上的全部回调，帮整屏快照 / 冻结图尽快释放
             let view = target.view
@@ -840,6 +845,8 @@ final class CaptureFlowController {
         let finalPointSize = pointSize
 
         // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消后再恢复
+        // 隐藏期间注销全局 Esc 兜底，避免吞掉保存面板自己的 Esc 取消
+        MaskEscapeMonitor.shared.stop()
         for target in maskTargets {
             target.window.orderOut(nil)
         }
@@ -891,6 +898,9 @@ final class CaptureFlowController {
             } else {
                 target.window.orderFrontRegardless()
             }
+        }
+        MaskEscapeMonitor.shared.start { [weak self] in
+            self?.closeMaskWindows()
         }
     }
 

@@ -8,6 +8,12 @@
 - 根因：`SelectionToolbarMetrics.toolWidth = 44`（行高 24）而右侧动作按钮是 30×24——左侧 9 个工具按钮显得宽扁、像被拉伸，和右侧不协调
 - 修复：`toolWidth` 改为 30（与右侧动作按钮同宽）、`minToolWidth` 改为 26；9 个工具整行宽度 694 → 568pt，图标仍按按钮中心对齐；`ToolbarLayoutTests` 宽度 / 窄屏断言同步更新（91 项全过）
 
+### 修复：弹出权限等系统提示后，截图遮罩按 Esc 退不出
+- 原因：系统权限提示（屏幕录制 / 辅助功能等）或别的 App 抢走激活后，tShot 不再 active，遮罩窗口收不到 `keyDown`，Esc 被发到别的进程；遮罩铺满屏停在原处
+- 新增 `App/MaskEscapeMonitor`：遮罩存续期间监听 `NSApplication.didResignActive / didBecomeActive`——失去激活时临时注册全局 Esc 热键（Carbon `RegisterEventHotKey`，不需要辅助功能权限），重新激活立即注销把 Esc 还给正常分发；截图遮罩 / 录屏选区 / 取色遮罩接入；保存面板临时隐藏遮罩期间停用，避免吞掉保存面板自己的 Esc
+- `SelectionView` 补 `cancelOperation(_:)`：Esc 走 responder 链（控件持有焦点等）时同样按「数值输入 → 速查浮层 → 文本编辑 → 取消遮罩」优先级处理
+- 验证：离线实例化验证失活/恢复时全局热键注册/注销状态切换、`cancelOperation` 触发 `onCancel`；`scripts/test.sh` 56 组 4839 项
+
 ## [1.0.41] - 2026-12-24
 
 ### 修复：遮罩仍然发虚 + 上屏像从中间铺开

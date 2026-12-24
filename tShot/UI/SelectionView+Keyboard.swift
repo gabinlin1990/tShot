@@ -83,6 +83,24 @@ extension SelectionView {
         performShortcut(command)
     }
 
+    /// Esc 的另一条系统路径（控件 / 焦点不在本视图时 AppKit 走 `cancelOperation:`）：
+    /// 与 keyDown 里的取消键保持同一套优先级，避免提示弹窗抢焦点后按 Esc 没反应。
+    override func cancelOperation(_ sender: Any?) {
+        if numericEditor != nil {
+            closeNumericEditor()
+            return
+        }
+        if isShortcutHelpVisible {
+            hideShortcutHelp()
+            return
+        }
+        guard textEditor == nil else {
+            super.cancelOperation(sender)
+            return
+        }
+        onCancel?()
+    }
+
     /// 工具区快捷键 → 现有操作（与点工具栏按钮 / 点 ✓ / 按方向键走同一批方法，不另起逻辑）。
     /// 行前先查 `SelectionShortcuts.blockReason`：录制选区只放行确认 / 取消，无有效选区 / 不可撤销等给轻提示。
     func performShortcut(_ command: SelectionShortcuts.Command) {

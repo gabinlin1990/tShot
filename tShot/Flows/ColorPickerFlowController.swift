@@ -101,6 +101,9 @@ final class ColorPickerFlowController {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         PanelStyle.fadeIn(window, duration: PanelStyle.fadeInDuration)
+        MaskEscapeMonitor.shared.start { [weak self] in
+            self?.close()
+        }
         // 初始光标位置（窗口坐标 = 全局屏幕坐标 - 屏幕原点）
         let local = CGPoint(x: cursor.x - screen.frame.minX, y: cursor.y - screen.frame.minY)
         view.updateCursor(local)
@@ -120,6 +123,7 @@ final class ColorPickerFlowController {
     /// 收遮罩（Esc / 右键 / 复制完成都走这里）：断开回调、释放快照、把焦点还给原 App
     private func close() {
         guard let window else { return }
+        MaskEscapeMonitor.shared.stop()
         view?.onCopy = nil
         view?.onCancel = nil
         window.makeFirstResponder(nil)
