@@ -76,6 +76,19 @@ enum SelectionGeometry {
         return r.contains(point) ? .inside : .outside
     }
 
+    /// 是否**严格**在矩形内部：`x > minX && x < maxX && y > minY && y < maxY`。
+    /// 矩形边界线上算外侧（返回 false）；`.null` 和宽或高为 0 的退化矩形一律 false。
+    ///
+    /// 用途：选区手柄只从「外侧 / 边框线上」起手 —— 严格在选区内侧按下不拉伸选区
+    /// （内侧按下的那 8pt 容差带该画标注就画标注、该移动就移动、该锁定就锁定）。
+    /// 注意这里跟 `hitTest` 的 `handleHitRadius` 无关：`hitTest` 的 `.handle` 内外两侧都算手柄，
+    /// 它的语义保持不变，是否算"外侧起手"由这个函数另外判定。
+    static func isStrictlyInside(_ point: CGPoint, in rect: CGRect) -> Bool {
+        guard !rect.isNull, rect.width > 0, rect.height > 0 else { return false }
+        return point.x > rect.minX && point.x < rect.maxX
+            && point.y > rect.minY && point.y < rect.maxY
+    }
+
     /// 移动：选区原点跟着鼠标走，尺寸不变，夹在 bounds 内（不许移出屏幕）。
     /// 跨屏选区时选区可能比本屏还宽/还高：这时两个夹取边界会交叉（`maxX - width < minX`），
     /// 直接夹会算出离谱的坐标让选区"跳走"，所以比屏还大的方向改成居中（位置全由用户拖的屏幕决定）。

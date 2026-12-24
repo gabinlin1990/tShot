@@ -277,7 +277,8 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: .line),
                  .drawNew(tool: .line), "直线工具激活、选区内按下 → 画新直线")
 
-    // MARK: 8) 有标注后仍可拖选区手柄（选区手柄优先级排在「工具激活 + 选区内画新标注」之前）
+    // MARK: 8) 有标注后仍可拖选区手柄，但**只吃外侧 / 边框线**
+    //（选区手柄排在「工具激活 + 选区内画新标注」之前；严格在选区内侧按下不拉伸，归画标注 / 锁定 / 移动）
 
     // 已有标注、没工具：点选区手柄 → 拉伸（不再被 lockedSelection 拦住）
     tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
@@ -298,17 +299,54 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
                  .lockedSelection, "有标注 + 无工具 + 选区内空白 → 仍是锁定选区")
 
-    // 无标注 + 工具激活：手柄带（含边框内 8 点）也是拉伸，只有更靠里才是画新标注
+    // 无标注 + 工具激活：外侧手柄（含边框线上）仍是拉伸，只有更靠里才是画新标注
     tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .resizingSelection(handle: .right), "无标注 + 工具激活 + 手柄点 → 拉伸选区")
+    // 严格在选区内侧、离角 4 点（在 hitTest 的 8pt 手柄容差带里）：不算手柄 → 工具激活时是画新标注
     tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 104, y: 246), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
-                 .resizingSelection(handle: .topLeft),
-                 "工具激活 + 点在选区边框带（手柄容差内）→ 拉伸选区，不再画新标注")
+                 .drawNew(tool: .rectangle),
+                 "工具激活 + 点在选区**内侧**近角（容差带内）→ 画新标注，不拉伸选区")
     tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 120, y: 180), selection: selection,
                                             annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .drawNew(tool: .rectangle), "工具激活 + 离选区边框够远（非手柄带）→ 画新标注")
+
+    // --- 选区手柄只吃外侧 / 边框线 ---
+
+    // 外侧点：仍是拉伸
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 303, y: 180), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizingSelection(handle: .right), "选区外侧 3 点（右边手柄带）→ 拉伸右边")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 303, y: 180), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .resizingSelection(handle: .right),
+                 "有标注 + 工具激活 + 选区外侧手柄点 → 仍是拉伸（外侧优先于 drawNew）")
+
+    // 边框线上（边界线算外侧）：照样能拉伸
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizingSelection(handle: .right), "边框线上（右边）→ 拉伸")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 100, y: 250), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizingSelection(handle: .topLeft), "边框线上（左上角）→ 拉伸")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 200, y: 100), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizingSelection(handle: .bottom), "边框线上（下边中点）→ 拉伸")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 100, y: 175), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizingSelection(handle: .left), "边框线上（左边中点）→ 拉伸")
+
+    // 内侧近角点 (104,246)：hitTest 仍返回 .handle(.topLeft)，但不拉伸
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 104, y: 246), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
+                 .movingSelection, "无标注 + 无工具 + 内侧近角点 → 移动选区（不是拉伸、也不重新框选）")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 104, y: 246), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
+                 .lockedSelection, "有标注 + 无工具 + 内侧近角点 → 锁定选区（不是拉伸）")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 104, y: 246), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .drawNew(tool: .rectangle), "无标注 + 工具激活 + 内侧近角点 → 画新标注（不是拉伸）")
 
     // 选中标注的手柄仍然排在选区手柄前面（两处重合时先改标注大小）
     let cornerAnn = Annotation(shape: .rectangle(CGRect(x: 240, y: 190, width: 60, height: 60)),

@@ -97,6 +97,29 @@ func runSelectionCursorTests() -> Int {
                                        selectedAnnotationIndex: nil, activeTool: .rectangle),
                  .crosshair, "有标注 + 工具激活 + 选区内非手柄空白 → 十字准星（画新标注）")
 
+    // MARK: 2.6) 选区手柄只吃外侧 / 边框线：内侧近角点是移动 / 画标注，不是拉伸光标
+
+    // (104,246) 在选区内侧、离左上角 4 点（hitTest 的 8pt 手柄容差带里）
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 104, y: 246), selection: selection, annotations: [],
+                                       selectedAnnotationIndex: nil, activeTool: nil),
+                 .openHand, "内侧近角点 + 无标注无工具 → 张开抓手（按下是移动选区）")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 104, y: 246), selection: selection, annotations: [],
+                                       selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .crosshair, "内侧近角点 + 工具激活 → 十字准星（按下是画新标注）")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 104, y: 246), selection: selection, annotations: [rectAnn],
+                                       selectedAnnotationIndex: nil, activeTool: nil),
+                 .arrow, "内侧近角点 + 有标注无工具 → 箭头（大选区锁定）")
+    // 外侧 / 边框线上仍是拉伸光标
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 303, y: 180), selection: selection, annotations: [],
+                                       selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizeHorizontal, "选区外侧（右边手柄带）→ 左右拉伸光标")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 200, y: 96), selection: selection, annotations: [],
+                                       selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizeVertical, "选区外侧（下边手柄带）→ 上下拉伸光标")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 300, y: 180), selection: selection, annotations: [],
+                                       selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .resizeHorizontal, "边框线上 + 工具激活 → 仍是拉伸光标（外侧优先于 drawNew）")
+
     // MARK: 3) 手柄 → 光标方向（八向 + 标注手柄）
 
     tb.expectEqual(SelectionCursor.shape(for: SelectionGeometry.Handle.left), .resizeHorizontal, "左 → ↔")

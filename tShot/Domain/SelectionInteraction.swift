@@ -17,7 +17,7 @@ enum SelectionInteraction {
     /// 按下点 → 交互结果。判定顺序即优先级（iShot 式：描边选中/拖动，框内继续叠加画）：
     /// ② 选中标注的手柄 > ③ 已有标注的**边缘**命中（方框/文本/马赛克=边框带；箭头/画笔=整条线；后画的在上）
     /// > ④ 没工具时点中标注主体（框内也认）→ 选中/拖动
-    /// > ⑤ 选区手柄（有标注也能拉，标注不动）> ⑥ 激活工具 + 选区内（空白或旧框内部）→ 画新的
+    /// > ⑤ 选区手柄（只吃外侧 / 边框线；有标注也能拉，标注不动）> ⑥ 激活工具 + 选区内（空白或旧框内部）→ 画新的
     /// > ⑦ 有标注则锁定大选区 > ⑧ 选区内部整体移动 > ⑨ 空白处重新拉选区
     static func press(at point: CGPoint,
                       selection: CGRect,
@@ -44,9 +44,13 @@ enum SelectionInteraction {
             }
         }
 
-        // ⑤ 选区手柄：已经有标注也能拖手柄改选区大小（标注不删，超出选区的部分不裁剪）。
-        //    排在「激活工具 + 选区内」前面：工具还开着（画完不退出）时拖手柄是拉伸选区，不是画新标注
-        if !selection.isNull, case .handle(let handle) = SelectionGeometry.hitTest(point, in: selection) {
+        // ⑤ 选区手柄（**只吃外侧 / 边框线**）：已经有标注也能拖手柄改选区大小（标注不删，超出选区的部分不裁剪）。
+        //    排在「激活工具 + 选区内」前面：工具还开着（画完不退出）时拖外侧手柄是拉伸选区，不是画新标注。
+        //    但严格在选区内侧按下不算手柄（`hitTest` 的 8pt 容差内外两侧都返回 `.handle`，这里再筛掉内侧）：
+        //    内侧近角 / 近边的点放行给 ⑥ 画标注 / ⑦ 锁定 / ⑧ 移动选区
+        if !selection.isNull,
+           case .handle(let handle) = SelectionGeometry.hitTest(point, in: selection),
+           !SelectionGeometry.isStrictlyInside(point, in: selection) {
             return .resizingSelection(handle: handle)
         }
 
@@ -55,14 +59,19 @@ enum SelectionInteraction {
             return .drawNew(tool: tool)
         }
 
-        // ⑦ 已经有标注（且没点手柄）→ 大选区锁定：不允许移动 / 重新框选
+        // ⑦ 已经有标注（且没点外侧手柄）→ 大选区锁定：不允许移动 / 重新框选
         if !annotations.isEmpty {
             return .lockedSelection
         }
 
-        // ⑧ 没点手柄、点在选区内部 → 整体移动选区
-        if !selection.isNull, case .inside = SelectionGeometry.hitTest(point, in: selection) {
-            return .movingSelection
+        // ⑧ 点在外侧手柄之外、选区内部（含内侧的 8pt 手柄带）→ 整体移动选区。
+        //    内侧近手柄的点在 ⑤ 被放行下来时 `hitTest` 仍返回 `.handle`（不是 `.inside`），这里一并算内部，
+        //    否则会掉到 ⑨ 把选区重置成新建
+        if !selection.isNull {
+            switch SelectionGeometry.hitTest(point, in: selection) {
+            case .inside, .handle: return .movingSelection
+            case .outside: break
+            }
         }
 
         // ⑨ 空白处（或选区外）按下 → 重新拉一个选区
