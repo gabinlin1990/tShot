@@ -6,7 +6,7 @@ enum SelectionPress: Equatable {
     case resizeSelectedAnnotation(handle: AnnotationHandle)   // 抓住选中标注的手柄
     case drawNew(tool: AnnotationTool)                         // 激活工具 + 点在选区内 → 画新标注
     case moveAnnotation(index: Int)                            // 没工具 + 点中已有标注主体
-    case lockedSelection                                       // 已有标注 → 大选区锁定（只取消选中）
+    case lockedSelection                                       // 已有标注 + 没点手柄 → 大选区锁定（只取消选中）
     case resizingSelection(handle: SelectionGeometry.Handle)  // 选区手柄（八向拉伸）
     case movingSelection                                       // 选区内部（整体移动）
     case creatingSelection                                     // 空白处 / 选区外 → 重新框选
@@ -16,8 +16,9 @@ enum SelectionPress: Equatable {
 enum SelectionInteraction {
     /// 按下点 → 交互结果。判定顺序即优先级（iShot 式：描边选中/拖动，框内继续叠加画）：
     /// ② 选中标注的手柄 > ③ 已有标注的**边缘**命中（方框/文本/马赛克=边框带；箭头/画笔=整条线；后画的在上）
-    /// > ④ 没工具时点中标注主体（框内也认）→ 选中/拖动 > ⑤ 激活工具 + 选区内（空白或旧框内部）→ 画新的
-    /// > ⑥ 有标注则锁定大选区 > ⑦ 选区手柄 / 内部 > ⑧ 重新拉选区
+    /// > ④ 没工具时点中标注主体（框内也认）→ 选中/拖动
+    /// > ⑤ 选区手柄（有标注也能拉，标注不动）> ⑥ 激活工具 + 选区内（空白或旧框内部）→ 画新的
+    /// > ⑦ 有标注则锁定大选区 > ⑧ 选区内部整体移动 > ⑨ 空白处重新拉选区
     static func press(at point: CGPoint,
                       selection: CGRect,
                       annotations: [Annotation],
@@ -43,29 +44,28 @@ enum SelectionInteraction {
             }
         }
 
-        // ⑤ 选着工具 + 点在选区内（空白或旧标注框内部都行）→ 按当前工具效果画新标注（可叠加）
+        // ⑤ 选区手柄：已经有标注也能拖手柄改选区大小（标注不删，超出选区的部分不裁剪）。
+        //    排在「激活工具 + 选区内」前面：工具还开着（画完不退出）时拖手柄是拉伸选区，不是画新标注
+        if !selection.isNull, case .handle(let handle) = SelectionGeometry.hitTest(point, in: selection) {
+            return .resizingSelection(handle: handle)
+        }
+
+        // ⑥ 选着工具 + 点在选区内（空白或旧标注框内部都行）→ 按当前工具效果画新标注（可叠加）
         if let tool = activeTool, !selection.isNull, selection.contains(point) {
             return .drawNew(tool: tool)
         }
 
-        // ⑤ 已经开始标注（有标注存在）→ 大选区锁定：不允许移动 / 拉伸 / 重新框选
+        // ⑦ 已经有标注（且没点手柄）→ 大选区锁定：不允许移动 / 重新框选
         if !annotations.isEmpty {
             return .lockedSelection
         }
 
-        // ⑥ 还没开始标注：选区可以移动 / 拉伸 / 重新框
-        if !selection.isNull {
-            switch SelectionGeometry.hitTest(point, in: selection) {
-            case .handle(let handle):
-                return .resizingSelection(handle: handle)
-            case .inside:
-                return .movingSelection
-            case .outside:
-                break
-            }
+        // ⑧ 没点手柄、点在选区内部 → 整体移动选区
+        if !selection.isNull, case .inside = SelectionGeometry.hitTest(point, in: selection) {
+            return .movingSelection
         }
 
-        // ⑦ 空白处（或选区外）按下 → 重新拉一个选区
+        // ⑨ 空白处（或选区外）按下 → 重新拉一个选区
         return .creatingSelection
     }
 

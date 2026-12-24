@@ -277,6 +277,47 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: .line),
                  .drawNew(tool: .line), "直线工具激活、选区内按下 → 画新直线")
 
+    // MARK: 8) 有标注后仍可拖选区手柄（选区手柄优先级排在「工具激活 + 选区内画新标注」之前）
+
+    // 已有标注、没工具：点选区手柄 → 拉伸（不再被 lockedSelection 拦住）
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizingSelection(handle: .right), "有标注 + 无工具 + 点右边中点手柄 → 拉伸选区")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 100, y: 250), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
+                 .resizingSelection(handle: .topLeft), "有标注 + 无工具 + 点左上角手柄 → 拉伸选区")
+
+    // 工具还激活（画完不退出）也照样是拉伸，不是画新标注
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .resizingSelection(handle: .right), "有标注 + 工具激活 + 点右边中点手柄 → 拉伸（压过 drawNew）")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 220), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .drawNew(tool: .rectangle), "有标注 + 工具激活 + 选区内非手柄空白 → 仍是画新标注")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 250, y: 120), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: nil),
+                 .lockedSelection, "有标注 + 无工具 + 选区内空白 → 仍是锁定选区")
+
+    // 无标注 + 工具激活：手柄带（含边框内 8 点）也是拉伸，只有更靠里才是画新标注
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
+                                            annotations: [], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .resizingSelection(handle: .right), "无标注 + 工具激活 + 手柄点 → 拉伸选区")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 104, y: 246), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .resizingSelection(handle: .topLeft),
+                 "工具激活 + 点在选区边框带（手柄容差内）→ 拉伸选区，不再画新标注")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 120, y: 180), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil, activeTool: .rectangle),
+                 .drawNew(tool: .rectangle), "工具激活 + 离选区边框够远（非手柄带）→ 画新标注")
+
+    // 选中标注的手柄仍然排在选区手柄前面（两处重合时先改标注大小）
+    let cornerAnn = Annotation(shape: .rectangle(CGRect(x: 240, y: 190, width: 60, height: 60)),
+                               color: red, lineWidth: 4)
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 250), selection: selection,
+                                            annotations: [cornerAnn], selectedAnnotationIndex: 0, activeTool: nil),
+                 .resizeSelectedAnnotation(handle: .rectTopRight),
+                 "标注手柄与选区手柄重合 → 仍先认选中标注的手柄")
+
     if tb.failures == 0 {
         print("✅ SelectionInteraction \(tb.checks) 项断言全部通过")
     } else {
