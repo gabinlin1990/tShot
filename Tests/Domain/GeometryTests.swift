@@ -76,6 +76,33 @@ func runGeometryTests() -> Int {
     expectEqual(SelectionGeometry.hitTest(CGPoint(x: 104, y: 104), in: mediumBox), .handle(.bottomLeft),
                 "20×20 角落 4 点内 → 角手柄")
 
+    // --- 严格内部判定（选区手柄只吃外侧 / 边框线，内侧按下不拉伸） ---
+    expect(SelectionGeometry.isStrictlyInside(CGPoint(x: 650, y: 500), in: sel), "中心 → 严格内部")
+    expect(SelectionGeometry.isStrictlyInside(CGPoint(x: 401, y: 301), in: sel), "离左下角 1 点（内侧）→ 严格内部")
+    expect(SelectionGeometry.isStrictlyInside(CGPoint(x: 894, y: 694), in: sel), "离右上角 6 点（内侧容差带内）→ 严格内部")
+    // 四条边线上都算外侧
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 400, y: 500), in: sel), "左边线上 → 外侧（false）")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 900, y: 500), in: sel), "右边线上 → 外侧（false）")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 650, y: 300), in: sel), "下边线上 → 外侧（false）")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 650, y: 700), in: sel), "上边线上 → 外侧（false）")
+    // 四个角上也算外侧
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 400, y: 300), in: sel), "左下角 → 外侧（false）")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 900, y: 300), in: sel), "右下角 → 外侧（false）")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 400, y: 700), in: sel), "左上角 → 外侧（false）")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 900, y: 700), in: sel), "右上角 → 外侧（false）")
+    // 外侧
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 100, y: 100), in: sel), "矩形外 → 外侧（false）")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 399, y: 500), in: sel), "左边外 1 点 → 外侧（false）")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 901, y: 500), in: sel), "右边外 1 点 → 外侧（false）")
+    // 退化矩形
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 650, y: 500), in: .null), "没有选区（.null）→ false")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 400, y: 300), in: CGRect(x: 400, y: 300, width: 0, height: 0)),
+           "零尺寸矩形 → false")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 650, y: 300), in: CGRect(x: 400, y: 300, width: 500, height: 0)),
+           "零高矩形 → false")
+    expect(!SelectionGeometry.isStrictlyInside(CGPoint(x: 400, y: 500), in: CGRect(x: 400, y: 300, width: 0, height: 400)),
+           "零宽矩形 → false")
+
     // --- 移动：尺寸不变、坐标平移、夹在 bounds 内 ---
     let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
 
