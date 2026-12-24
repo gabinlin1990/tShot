@@ -2,6 +2,13 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [Unreleased]
+
+### 修复：「发现新版本」更新说明滚轮发黏 / 阻力大
+- 根因：`NSScrollView.verticalLineScroll` 默认只有 10pt（还不到一行正文高）。传统鼠标滚轮（`hasPreciseScrollingDeltas = false`）按「行」给增量，滚一格只挪约 10pt，长更新说明滚起来明显发黏；触控板 / 妙控鼠标走精确像素增量，不受影响
+- 修复：`UpdateNotesPanelController` 按正文行高 × 3 设置 `verticalLineScroll`（13pt 正文 → 57pt/格，约 3 行）与 `verticalPageScroll`（按可视高度翻页）；不再手改 `scrollableTextView()` 的 containerSize（无穷高度）与 autoresizingMask，交回它自带配置，避免干扰 TextKit 2 视口布局
+- 验证：离线实例化面板实测 `verticalLineScroll = 57pt`（原 10pt）、文档宽度仍为 472、正文按 444pt 换行无裁切、合成行滚动事件每行 57pt
+
 ## [1.0.39] - 2026-12-24
 
 ### 性能：放大镜取样缓存

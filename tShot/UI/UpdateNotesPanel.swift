@@ -93,17 +93,21 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false
+        // 滚轮速度：NSScrollView 的 verticalLineScroll 默认只有 10pt（不到一行正文高），
+        // 传统滚轮（hasPreciseScrollingDeltas = false，按「行」给增量）滚一格只挪约 10pt，
+        // 长更新说明会明显发黏、「阻力大」。按正文行高 × 3 设置（与常见原生文本视图一致）；
+        // 触控板 / 妙控鼠标的精确像素增量不走这条路径，不受影响。
+        let bodyFont = NSFont.systemFont(ofSize: UpdateNotesFormatter.bodyFontSize)
+        let bodyLineHeight = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading) + 3
+        scroll.verticalLineScroll = bodyLineHeight * 3
+        scroll.verticalPageScroll = max(scrollFrame.height - bodyLineHeight * 2, bodyLineHeight)
         if let textView = scroll.documentView as? NSTextView {
             textView.drawsBackground = false
             textView.isEditable = false
             textView.isSelectable = true
             textView.textContainerInset = NSSize(width: 14, height: 12)
-            textView.isVerticallyResizable = true
-            textView.isHorizontallyResizable = false
-            textView.autoresizingMask = [.width]
-            textView.textContainer?.widthTracksTextView = true
-            textView.textContainer?.containerSize = NSSize(width: scrollFrame.width - 20,
-                                                           height: .greatestFiniteMagnitude)
+            // 其余（isVerticallyResizable / 宽度跟随 / containerSize）保持 scrollableTextView 自带配置；
+            // 不手改 containerSize（无穷高度会干扰 TextKit 2 视口布局）
             let body: NSAttributedString
             if entries.isEmpty {
                 body = NSAttributedString(string: L10n.t("本次更新没有附带说明。", "No update notes were provided."),
