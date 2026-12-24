@@ -68,15 +68,10 @@ class SelectionView: NSView {
     var picker = ColorPickerState()
 
     // 文本框原位编辑（NSTextView 覆盖在选区上，支持中文输入法）
+    /// 覆盖式编辑框本体：AppKit 视图留在视图层，`textEditor == nil` 仍是「没在编辑」的唯一事实源
     var textEditor: NSTextView?
-    var textEditorRect: CGRect = .null
-    /// 正在重新编辑的已有文本标注 id（双击进入）；nil = 正在新建文本框。编辑期间该标注不重复绘制
-    var editingTextAnnotationID: Annotation.ID?
-    /// 文本编辑框的固定左上角锚点（视图坐标）与编辑所用的字体/字号/颜色（随字数向右下扩时锚点不动）
-    var textEditorTopLeft: CGPoint = .zero
-    var textEditorFontFamily: String = ""
-    var textEditorFontSize: CGFloat = 24
-    var textEditorColor: NSColor = .white
+    /// 文本编辑的值状态（编辑框矩形 / 正在重编辑的标注 id / 锚点 / 字体 / 字号 / 颜色；纯状态，有单测）
+    var textEditing = TextEditingState()
 
     // 选区数值精确输入（Tab / 双击选区内部打开；见 SelectionView+NumericEdit）
     /// 内联数值编辑面板（宽 / 高 / X / Y，像素）；nil = 没在编辑

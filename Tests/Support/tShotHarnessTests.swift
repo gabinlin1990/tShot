@@ -119,6 +119,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runColorPickerStateTests(), 0, "色盘 HSV 状态断言有失败")
     }
 
+    func testTextEditingState() {
+        XCTAssertEqual(runTextEditingStateTests(), 0, "文本编辑状态断言有失败")
+    }
+
     func testSelectionSnap() {
         XCTAssertEqual(runSelectionSnapTests(), 0, "选区吸附断言有失败")
     }
