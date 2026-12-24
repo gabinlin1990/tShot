@@ -30,7 +30,8 @@ enum RecordingOutputPreferencesStore {
     static let defaultPersistenceKey = "tShot.recordingOutputPreferences.v1"
     static let currentSnapshotVersion = 1
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = RecordingOutputPreferencesStore.currentSnapshotVersion
         var version: Int
         var saveBehavior: String
         var directoryPath: String?
@@ -49,19 +50,18 @@ enum RecordingOutputPreferencesStore {
     static func save(_ preferences: RecordingOutputPreferences,
                      defaults: UserDefaults = .standard,
                      key: String = RecordingOutputPreferencesStore.defaultPersistenceKey) {
-        guard let data = snapshotData(preferences) else { return }
-        defaults.set(data, forKey: key)
+        VersionedSnapshotStore.save(snapshot(preferences), to: defaults, key: key)
     }
 
     static func clearPersistence(defaults: UserDefaults = .standard,
                                  key: String = RecordingOutputPreferencesStore.defaultPersistenceKey) {
-        defaults.removeObject(forKey: key)
+        VersionedSnapshotStore.clear(in: defaults, key: key)
     }
 
     // MARK: - 纯编解码（可单测）
 
-    static func snapshotData(_ preferences: RecordingOutputPreferences) -> Data? {
-        let snapshot = Snapshot(
+    private static func snapshot(_ preferences: RecordingOutputPreferences) -> Snapshot {
+        Snapshot(
             version: currentSnapshotVersion,
             saveBehavior: preferences.saveBehavior.rawValue,
             directoryPath: preferences.directoryPath,
@@ -69,13 +69,14 @@ enum RecordingOutputPreferencesStore {
             videoFormat: preferences.videoFormat.rawValue,
             gifSampleRate: RecordingGeometry.normalizedGIFSampleRate(preferences.gifSampleRate)
         )
-        return try? JSONEncoder().encode(snapshot)
+    }
+
+    static func snapshotData(_ preferences: RecordingOutputPreferences) -> Data? {
+        VersionedSnapshotStore.encode(snapshot(preferences))
     }
 
     static func preferences(from data: Data?) -> RecordingOutputPreferences {
-        guard let data,
-              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion else {
+        guard let snapshot = VersionedSnapshotStore.decode(Snapshot.self, from: data) else {
             return .default
         }
         var preferences = RecordingOutputPreferences.default

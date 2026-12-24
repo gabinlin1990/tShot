@@ -16,7 +16,8 @@ enum RecentColorStore {
         var blue: Int
     }
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = RecentColorStore.currentSnapshotVersion
         var version: Int
         var colors: [Entry]
     }
@@ -69,31 +70,32 @@ enum RecentColorStore {
     static func save(_ samples: [ColorMagnifier.Sample],
                      defaults: UserDefaults = .standard,
                      key: String = RecentColorStore.defaultPersistenceKey) {
-        guard let data = snapshotData(samples) else { return }
-        defaults.set(data, forKey: key)
+        VersionedSnapshotStore.save(snapshot(samples), to: defaults, key: key)
     }
 
     /// 清掉历史（回到空）
     static func clearPersistence(defaults: UserDefaults = .standard,
                                  key: String = RecentColorStore.defaultPersistenceKey) {
-        defaults.removeObject(forKey: key)
+        VersionedSnapshotStore.clear(in: defaults, key: key)
     }
 
     // MARK: - 纯编解码（可单测）
 
-    static func snapshotData(_ samples: [ColorMagnifier.Sample]) -> Data? {
+    private static func snapshot(_ samples: [ColorMagnifier.Sample]) -> Snapshot {
         let entries = normalize(samples).map {
             Entry(red: Int($0.red), green: Int($0.green), blue: Int($0.blue))
         }
-        return try? JSONEncoder().encode(Snapshot(version: currentSnapshotVersion, colors: entries))
+        return Snapshot(version: currentSnapshotVersion, colors: entries)
+    }
+
+    static func snapshotData(_ samples: [ColorMagnifier.Sample]) -> Data? {
+        VersionedSnapshotStore.encode(snapshot(samples))
     }
 
     /// 从快照 Data 还原历史：非 JSON / 版本不对 → 空；单个元素越界（不在 0...255）就跳过它；
     /// 读出后再去重 + 截断（防止手改 / 旧数据带重复条目）
     static func colors(from data: Data?) -> [ColorMagnifier.Sample] {
-        guard let data,
-              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion else {
+        guard let snapshot = VersionedSnapshotStore.decode(Snapshot.self, from: data) else {
             return []
         }
         var samples: [ColorMagnifier.Sample] = []

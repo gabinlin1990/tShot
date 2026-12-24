@@ -14,7 +14,8 @@ enum LastCaptureSelectionStore {
     static let persistenceKey = "tShot.lastCaptureSelection.v1"
     static let currentSnapshotVersion = 1
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = LastCaptureSelectionStore.currentSnapshotVersion
         var version: Int
         var displayID: UInt32
         var x: Double
@@ -24,9 +25,7 @@ enum LastCaptureSelectionStore {
     }
 
     static func load(defaults: UserDefaults = .standard) -> LastCaptureSelection? {
-        guard let data = defaults.data(forKey: persistenceKey),
-              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion,
+        guard let snapshot = VersionedSnapshotStore.load(Snapshot.self, from: defaults, key: persistenceKey),
               snapshot.width.isFinite, snapshot.height.isFinite,
               snapshot.x.isFinite, snapshot.y.isFinite,
               snapshot.width >= 4, snapshot.height >= 4 else {
@@ -45,11 +44,10 @@ enum LastCaptureSelectionStore {
         let snapshot = Snapshot(version: currentSnapshotVersion, displayID: displayID,
                                 x: Double(rect.origin.x), y: Double(rect.origin.y),
                                 width: Double(rect.size.width), height: Double(rect.size.height))
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        defaults.set(data, forKey: persistenceKey)
+        VersionedSnapshotStore.save(snapshot, to: defaults, key: persistenceKey)
     }
 
     static func clear(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: persistenceKey)
+        VersionedSnapshotStore.clear(in: defaults, key: persistenceKey)
     }
 }

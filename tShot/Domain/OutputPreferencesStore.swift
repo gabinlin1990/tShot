@@ -60,7 +60,8 @@ enum OutputPreferencesStore {
     static let currentSnapshotVersion = 1
 
     /// 存放的快照（version = 1；后加的字段都是可选的，老数据解码为 nil 后回退默认）
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = OutputPreferencesStore.currentSnapshotVersion
         var version: Int
         var confirmAction: String
         var autoSaveEnabled: Bool
@@ -86,20 +87,19 @@ enum OutputPreferencesStore {
     static func save(_ preferences: OutputPreferences,
                      defaults: UserDefaults = .standard,
                      key: String = OutputPreferencesStore.defaultPersistenceKey) {
-        guard let data = snapshotData(preferences) else { return }
-        defaults.set(data, forKey: key)
+        VersionedSnapshotStore.save(snapshot(preferences), to: defaults, key: key)
     }
 
     /// 清除持久化（回到默认）
     static func clearPersistence(defaults: UserDefaults = .standard,
                                  key: String = OutputPreferencesStore.defaultPersistenceKey) {
-        defaults.removeObject(forKey: key)
+        VersionedSnapshotStore.clear(in: defaults, key: key)
     }
 
     // MARK: - 纯编解码（可单测）
 
-    static func snapshotData(_ preferences: OutputPreferences) -> Data? {
-        let snapshot = Snapshot(
+    private static func snapshot(_ preferences: OutputPreferences) -> Snapshot {
+        Snapshot(
             version: currentSnapshotVersion,
             confirmAction: preferences.confirmAction.rawValue,
             autoSaveEnabled: preferences.autoSaveEnabled,
@@ -110,14 +110,15 @@ enum OutputPreferencesStore {
             showsCursorInCapture: preferences.showsCursorInCapture,
             fileNameTemplate: FileNameTemplate.normalized(preferences.fileNameTemplate)
         )
-        return try? JSONEncoder().encode(snapshot)
+    }
+
+    static func snapshotData(_ preferences: OutputPreferences) -> Data? {
+        VersionedSnapshotStore.encode(snapshot(preferences))
     }
 
     /// 从快照 Data 还原偏好：任何一步不认（非 JSON / 版本不对 / 动作未知）都回退默认
     static func preferences(from data: Data?) -> OutputPreferences {
-        guard let data,
-              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion,
+        guard let snapshot = VersionedSnapshotStore.decode(Snapshot.self, from: data),
               let action = ConfirmAction(rawValue: snapshot.confirmAction) else {
             return .default
         }

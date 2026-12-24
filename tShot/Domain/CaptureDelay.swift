@@ -12,7 +12,8 @@ enum CaptureDelay: Int, CaseIterable, Sendable {
     static let persistenceKey = "tShot.captureDelay.v1"
     static let currentSnapshotVersion = 1
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = CaptureDelay.currentSnapshotVersion
         var version: Int
         var seconds: Int
     }
@@ -29,9 +30,7 @@ enum CaptureDelay: Int, CaseIterable, Sendable {
 
     /// 读出延时秒数；缺失 / 损坏 / 未知版本 / 非法值 → 关闭
     static func load(defaults: UserDefaults = .standard) -> CaptureDelay {
-        guard let data = defaults.data(forKey: persistenceKey),
-              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion,
+        guard let snapshot = VersionedSnapshotStore.load(Snapshot.self, from: defaults, key: persistenceKey),
               let delay = CaptureDelay(rawValue: snapshot.seconds) else {
             return .off
         }
@@ -39,12 +38,11 @@ enum CaptureDelay: Int, CaseIterable, Sendable {
     }
 
     static func save(_ delay: CaptureDelay, defaults: UserDefaults = .standard) {
-        let snapshot = Snapshot(version: currentSnapshotVersion, seconds: delay.rawValue)
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        defaults.set(data, forKey: persistenceKey)
+        VersionedSnapshotStore.save(Snapshot(version: currentSnapshotVersion, seconds: delay.rawValue),
+                                    to: defaults, key: persistenceKey)
     }
 
     static func clearPersistence(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: persistenceKey)
+        VersionedSnapshotStore.clear(in: defaults, key: persistenceKey)
     }
 }

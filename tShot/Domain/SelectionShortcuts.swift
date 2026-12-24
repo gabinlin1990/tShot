@@ -409,25 +409,28 @@ enum SelectionShortcuts {
         var modifiers: UInt
     }
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = SelectionShortcuts.currentSnapshotVersion
         var version: Int
         var bindings: [String: StoredBinding]
     }
 
-    static func snapshotData(_ configuration: Configuration) -> Data? {
+    private static func snapshot(_ configuration: Configuration) -> Snapshot {
         var stored: [String: StoredBinding] = [:]
         for command in allCommands {
             let entry = configuration.binding(for: command)
             stored[command.persistenceKey] = StoredBinding(keyCode: entry.keyCode, modifiers: entry.modifiers.rawValue)
         }
-        return try? JSONEncoder().encode(Snapshot(version: currentSnapshotVersion, bindings: stored))
+        return Snapshot(version: currentSnapshotVersion, bindings: stored)
+    }
+
+    static func snapshotData(_ configuration: Configuration) -> Data? {
+        VersionedSnapshotStore.encode(snapshot(configuration))
     }
 
     /// 从快照还原：版本不对 / 键位非法 / 有重复键位 → 整体回退默认；未知键忽略、缺失命令补默认
     static func configuration(from data: Data?) -> Configuration {
-        guard let data,
-              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion else {
+        guard let snapshot = VersionedSnapshotStore.decode(Snapshot.self, from: data) else {
             return .default
         }
         var merged = defaultBindings
@@ -454,16 +457,15 @@ enum SelectionShortcuts {
                      defaults: UserDefaults = .standard,
                      key: String = SelectionShortcuts.defaultPersistenceKey) {
         if configuration == .default {
-            defaults.removeObject(forKey: key)
+            VersionedSnapshotStore.clear(in: defaults, key: key)
             return
         }
-        guard let data = snapshotData(configuration) else { return }
-        defaults.set(data, forKey: key)
+        VersionedSnapshotStore.save(snapshot(configuration), to: defaults, key: key)
     }
 
     static func clearPersistence(defaults: UserDefaults = .standard,
                                  key: String = SelectionShortcuts.defaultPersistenceKey) {
-        defaults.removeObject(forKey: key)
+        VersionedSnapshotStore.clear(in: defaults, key: key)
     }
 
     // MARK: - 当前生效配置（App 运行期缓存）

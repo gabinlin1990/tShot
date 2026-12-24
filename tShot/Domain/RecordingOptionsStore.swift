@@ -28,7 +28,8 @@ enum RecordingOptionsStore {
     static let maxCountdownSeconds = 60
 
     /// 快照内容（version = 1）
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = RecordingOptionsStore.currentSnapshotVersion
         var version: Int
         var frameRate: Int
         var showsCursor: Bool
@@ -48,15 +49,14 @@ enum RecordingOptionsStore {
     }
 
     static func save(_ options: RecordingOptions, defaults: UserDefaults = .standard) {
-        guard let data = snapshotData(options) else { return }
-        defaults.set(data, forKey: persistenceKey)
+        VersionedSnapshotStore.save(snapshot(options), to: defaults, key: persistenceKey)
         // 老 key 已迁进快照：清掉免得两份打架
         for key in LegacyKey.all { defaults.removeObject(forKey: key) }
     }
 
     /// 清掉持久化（回到默认选项）
     static func clearPersistence(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: persistenceKey)
+        VersionedSnapshotStore.clear(in: defaults, key: persistenceKey)
         for key in LegacyKey.all { defaults.removeObject(forKey: key) }
     }
 
@@ -72,8 +72,8 @@ enum RecordingOptionsStore {
 
     // MARK: - 快照解析（纯逻辑，可单测）
 
-    static func snapshotData(_ options: RecordingOptions) -> Data? {
-        let snapshot = Snapshot(
+    private static func snapshot(_ options: RecordingOptions) -> Snapshot {
+        Snapshot(
             version: currentSnapshotVersion,
             frameRate: options.frameRate,
             showsCursor: options.showsCursor,
@@ -82,13 +82,15 @@ enum RecordingOptionsStore {
             capturesSystemAudio: options.capturesSystemAudio,
             capturesMicrophone: options.capturesMicrophone
         )
-        return try? JSONEncoder().encode(snapshot)
+    }
+
+    static func snapshotData(_ options: RecordingOptions) -> Data? {
+        VersionedSnapshotStore.encode(snapshot(options))
     }
 
     /// 解析快照 Data：非 JSON / 版本不认 → nil（调用方回退）；单个字段不认只丢那个字段
     static func options(fromSnapshot data: Data) -> RecordingOptions? {
-        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion else {
+        guard let snapshot = VersionedSnapshotStore.decode(Snapshot.self, from: data) else {
             return nil
         }
         return normalized(RecordingOptions(

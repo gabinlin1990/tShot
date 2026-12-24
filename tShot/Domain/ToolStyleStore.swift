@@ -196,7 +196,8 @@ extension ToolStyleStore {
     }
 
     /// 整份持久化快照（version = 1）
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = ToolStyleStore.currentSnapshotVersion
         var version: Int
         var styles: [String: StyleRecord]
         var textFontFamily: String
@@ -218,33 +219,34 @@ extension ToolStyleStore {
     /// 编码当前样式为版本化 JSON Data（纯值：颜色是 NSColor.usingColorSpace(.sRGB) 的 r,g,b,a）。
     /// 某个颜色无法转 sRGB（例如图案色）时跳过该工具，该工具载入时回退默认。
     func snapshotData() -> Data? {
+        VersionedSnapshotStore.encode(snapshot())
+    }
+
+    private func snapshot() -> Snapshot {
         var records: [String: StyleRecord] = [:]
         for (tool, style) in styles {
             guard let record = Self.record(for: style) else { continue }
             records[tool.persistenceKey] = record
         }
-        let snapshot = Snapshot(
+        return Snapshot(
             version: Self.currentSnapshotVersion,
             styles: records,
             textFontFamily: textFontFamily,
             lastTool: lastTool.persistenceKey
         )
-        return try? JSONEncoder().encode(snapshot)
     }
 
     /// 写入 UserDefaults；失败静默（持久化不该影响编辑）。返回是否写入成功。
     @discardableResult
     func save(to defaults: UserDefaults = .standard,
               key: String = ToolStyleStore.defaultPersistenceKey) -> Bool {
-        guard let data = snapshotData() else { return false }
-        defaults.set(data, forKey: key)
-        return true
+        VersionedSnapshotStore.save(snapshot(), to: defaults, key: key)
     }
 
     /// 清除持久化快照（恢复默认工具样式时调用；下次启动读到缺失 → 默认值）。
     static func clearPersistence(defaults: UserDefaults = .standard,
                                  key: String = ToolStyleStore.defaultPersistenceKey) {
-        defaults.removeObject(forKey: key)
+        VersionedSnapshotStore.clear(in: defaults, key: key)
     }
 
     // MARK: 私有编解码
@@ -262,9 +264,7 @@ extension ToolStyleStore {
     }
 
     private static func load(from defaults: UserDefaults, key: String) -> ToolStyleStore? {
-        guard let data = defaults.data(forKey: key),
-              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion else {
+        guard let snapshot = VersionedSnapshotStore.load(Snapshot.self, from: defaults, key: key) else {
             return nil
         }
 

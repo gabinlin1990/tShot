@@ -49,7 +49,8 @@ struct ShelfStore {
     // MARK: - 最多保存张数（配置：版本化快照 + 损坏回退）
 
     /// 快照内容（version = 1）
-    private struct SettingsSnapshot: Codable {
+    private struct SettingsSnapshot: Codable, VersionedSnapshot {
+        static let currentVersion = ShelfStore.currentSnapshotVersion
         var version: Int
         var maxCount: Int
     }
@@ -62,9 +63,7 @@ struct ShelfStore {
     /// 读配置：版本化快照 → 老版本裸 Int key（迁移兜底）→ 默认 10。
     /// 数据缺失 / 损坏 / 版本不认 / 数字越界一律回退默认（不崩）。
     static func loadMaxCount(defaults: UserDefaults = .standard) -> Int {
-        if let data = defaults.data(forKey: settingsKey),
-           let snapshot = try? JSONDecoder().decode(SettingsSnapshot.self, from: data),
-           snapshot.version == currentSnapshotVersion {
+        if let snapshot = VersionedSnapshotStore.load(SettingsSnapshot.self, from: defaults, key: settingsKey) {
             return clampedMaxCount(snapshot.maxCount)
         }
         // 老 key（裸 Int）迁移兜底：类型不对（比如被写成字符串）当没配过
@@ -76,24 +75,22 @@ struct ShelfStore {
 
     static func saveMaxCount(_ value: Int, defaults: UserDefaults = .standard) {
         let snapshot = SettingsSnapshot(version: currentSnapshotVersion, maxCount: clampedMaxCount(value))
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        defaults.set(data, forKey: settingsKey)
+        VersionedSnapshotStore.save(snapshot, to: defaults, key: settingsKey)
         // 老 key 已迁进快照：清掉免得两份打架
         defaults.removeObject(forKey: maxCountKey)
     }
 
     /// 解析快照 Data（纯函数，单测用）：非 JSON / 版本不认 → nil
     static func maxCount(fromSnapshot data: Data) -> Int? {
-        guard let snapshot = try? JSONDecoder().decode(SettingsSnapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion else {
+        guard let snapshot = VersionedSnapshotStore.decode(SettingsSnapshot.self, from: data) else {
             return nil
         }
         return clampedMaxCount(snapshot.maxCount)
     }
 
     static func snapshotData(maxCount: Int) -> Data? {
-        try? JSONEncoder().encode(SettingsSnapshot(version: currentSnapshotVersion,
-                                                  maxCount: clampedMaxCount(maxCount)))
+        VersionedSnapshotStore.encode(SettingsSnapshot(version: currentSnapshotVersion,
+                                                       maxCount: clampedMaxCount(maxCount)))
     }
 
     // MARK: - 暂存条目

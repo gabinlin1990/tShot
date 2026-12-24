@@ -227,4 +227,8 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runColorToolsTests(), 0, "取色格式 / 最近取色历史断言有失败")
     }
 
+    func testVersionedSnapshotStore() {
+        XCTAssertEqual(runVersionedSnapshotStoreTests(), 0, "版本化快照传输层断言有失败")
+    }
+
 }

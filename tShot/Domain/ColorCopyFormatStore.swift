@@ -8,7 +8,8 @@ enum ColorCopyFormatStore {
     /// 当前快照格式版本
     static let currentSnapshotVersion = 1
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = ColorCopyFormatStore.currentSnapshotVersion
         var version: Int
         var format: String
     }
@@ -25,27 +26,25 @@ enum ColorCopyFormatStore {
     static func save(_ format: ColorValueFormat,
                      defaults: UserDefaults = .standard,
                      key: String = ColorCopyFormatStore.defaultPersistenceKey) {
-        guard let data = snapshotData(format) else { return }
-        defaults.set(data, forKey: key)
+        VersionedSnapshotStore.save(Snapshot(version: currentSnapshotVersion, format: format.rawValue),
+                                    to: defaults, key: key)
     }
 
     /// 清除持久化（回到默认 HEX）
     static func clearPersistence(defaults: UserDefaults = .standard,
                                  key: String = ColorCopyFormatStore.defaultPersistenceKey) {
-        defaults.removeObject(forKey: key)
+        VersionedSnapshotStore.clear(in: defaults, key: key)
     }
 
     // MARK: - 纯编解码（可单测）
 
     static func snapshotData(_ format: ColorValueFormat) -> Data? {
-        try? JSONEncoder().encode(Snapshot(version: currentSnapshotVersion, format: format.rawValue))
+        VersionedSnapshotStore.encode(Snapshot(version: currentSnapshotVersion, format: format.rawValue))
     }
 
     /// 从快照 Data 还原格式：任何一步不认（非 JSON / 版本不对 / 格式未知）都回退 HEX
     static func format(from data: Data?) -> ColorValueFormat {
-        guard let data,
-              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion,
+        guard let snapshot = VersionedSnapshotStore.decode(Snapshot.self, from: data),
               let format = ColorValueFormat(rawValue: snapshot.format) else {
             return .hex
         }

@@ -15,7 +15,8 @@ enum OCROptionsStore {
     static let selectableLevels: [OCRRecognitionLevel] = [.accurate, .fast]
 
     /// 快照内容（version = 1）
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, VersionedSnapshot {
+        static let currentVersion = OCROptionsStore.currentSnapshotVersion
         var version: Int
         var level: String
     }
@@ -69,16 +70,15 @@ enum OCROptionsStore {
     }
 
     static func save(_ level: OCRRecognitionLevel, defaults: UserDefaults = .standard) {
-        let snapshot = Snapshot(version: currentSnapshotVersion, level: string(from: level))
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        defaults.set(data, forKey: persistenceKey)
+        VersionedSnapshotStore.save(Snapshot(version: currentSnapshotVersion, level: string(from: level)),
+                                    to: defaults, key: persistenceKey)
         // 老 key 已迁到快照里：清掉免得以后两份打架
         defaults.removeObject(forKey: legacyLevelKey)
     }
 
     /// 清掉持久化（回到默认精度）
     static func clearPersistence(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: persistenceKey)
+        VersionedSnapshotStore.clear(in: defaults, key: persistenceKey)
         defaults.removeObject(forKey: legacyLevelKey)
     }
 
@@ -93,14 +93,13 @@ enum OCROptionsStore {
 
     /// 解析快照 Data：非 JSON / 版本不认 / 值不认 → nil（调用方回退）
     static func level(fromSnapshot data: Data) -> OCRRecognitionLevel? {
-        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == currentSnapshotVersion else {
+        guard let snapshot = VersionedSnapshotStore.decode(Snapshot.self, from: data) else {
             return nil
         }
         return level(from: snapshot.level)
     }
 
     static func snapshotData(_ level: OCRRecognitionLevel) -> Data? {
-        try? JSONEncoder().encode(Snapshot(version: currentSnapshotVersion, level: string(from: level)))
+        VersionedSnapshotStore.encode(Snapshot(version: currentSnapshotVersion, level: string(from: level)))
     }
 }
