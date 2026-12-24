@@ -43,7 +43,7 @@ docs/                 项目文档
 
 ## 约定
 
-- **持久化**：UserDefaults 存带 `version` 的 Codable 快照（参考 `OutputPreferencesStore` / `ToolStyleStore` / `OCROptionsStore`）。缺失、损坏、未知版本、越界值一律回退默认，不要崩。
+- **持久化**：UserDefaults 存带 `version` 的 Codable 快照，编解码 / 版本信封 / 读写统一走 `Domain/VersionedSnapshotStore`（各 store 只留自己的 Snapshot 结构与字段回退 / 迁移规则；参考 `OutputPreferencesStore` / `ToolStyleStore` / `OCROptionsStore`）。缺失、损坏、未知版本、越界值一律回退默认，不要崩。
 - **坐标**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点），换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数。
 - **快捷键**：键位唯一事实源是 `Domain/SelectionShortcuts`，别再另起一套。
 - **注释/文档**：中文为主；引号、命名跟现有文件保持一致。
@@ -53,7 +53,7 @@ docs/                 项目文档
 
 - `tShot/` 下新增 `.swift` 文件**不需要**改工程（Xcode 用同步文件夹引用）。
 - 例外：被测试用到的 `Capabilities/` 纯逻辑文件，要同时加进 `scripts/test.sh` 的编译列表和 `tShot.xcodeproj/project.xcproj` 里 `tShotTests` 的 `file-reference` 列表。
-- 加测试组：新建 `Tests/XxxTests.swift`，提供 `func runXxxTests() -> Int`（返回失败断言数）→ 在 `Tests/main.swift` 的 `failedCount` 里加上 → 在 `tShotTests/tShotHarnessTests.swift` 加一个 `testXxx()`。
+- 加测试组：新建 `Tests/XxxTests.swift`，提供 `func runXxxTests() -> Int`（返回失败断言数）→ 在 `Tests/Support/main.swift` 的 `testRunners` 数组里加上 `runXxxTests` → 在 `Tests/Support/tShotHarnessTests.swift` 加一个 `testXxx()` → 把测试文件加进 `scripts/test.sh` 编译列表与 `project.xcproj` 的 `tShotTests` 文件表。
 
 ## 改完别忘了
 

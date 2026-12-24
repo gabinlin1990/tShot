@@ -16,7 +16,7 @@
 
 - **纯逻辑放 `tShot/Domain/`**：不依赖窗口/全局状态，能写单测的都放这里；AppKit 视图放 `tShot/UI/`，流程编排放 `tShot/Flows/`，能力层放 `tShot/Capabilities/<能力>/`（对外只暴露窄协议 + 纯数据模型，界面侧不直接 import 引擎框架）
 - **文案**：界面文案一律 `L10n.t("中文", "English")`（见 `tShot/Domain/L10n.swift`）；日志可用中文或英文
-- **持久化**：UserDefaults 用带 `version` 的 Codable 快照（参考 `OutputPreferencesStore`（含沙盒 security-scoped bookmark）/ `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
+- **持久化**：UserDefaults 用带 `version` 的 Codable 快照，编解码 / 版本信封 / 读写统一走 `Domain/VersionedSnapshotStore`（各 store 只声明自己的 `private struct Snapshot: Codable, VersionedSnapshot` 与字段映射，字段默认回退 / 越界夹取 / legacy key 迁移留在各自文件；参考 `OutputPreferencesStore`（含沙盒 security-scoped bookmark）/ `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
 - **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
 - **不要引入第三方依赖**（保持零依赖；除「检查更新」访问 GitHub Releases 外不发任何网络请求，不上传任何数据）
 
@@ -24,13 +24,13 @@
 
 设置窗口是「左侧分区导航 + 右侧表单」：`SettingsPage`（`UI/SettingsWindowController.swift`）决定侧栏分区，`UI/SettingsWindowController+Pages.swift` 里每页由 `SettingsSectionSpec`（标题 + 高度 + 构建闭包）拼装，样式是平铺分区标题 + 细线，不做卡片。
 
-- **给已有分区加一项**：在对应 `xxxSections()` 里追加一个 `SettingsSectionSpec`（或往现有 spec 里加一行），持久化走 `Domain/` 的版本化存储，文案用 `L10n.t`
+- **给已有分区加一项**：在对应 `xxxSections()` 里追加一个 `SettingsSectionSpec`，行内直接用 `+Pages.swift` 的表单行 helper（`addPopupRow` / `addCheckboxRow` / `addHint` / `addLabel` / `addButton` / `addDirectoryControls`，标签列 110pt、控件列 118pt 起），持久化走 `Domain/` 的版本化存储，文案用 `L10n.t`
 - **新增独立分区**（如后续录屏 / 翻译 / 二维码）：`SettingsPage` 加 case 与中英文标题 → `buildPage` 的 `switch` 接一页 → 侧栏自动生成，不用动布局代码
 
 ## 加一个测试组
 
 1. 新建 `Tests/XxxTests.swift`，提供 `func runXxxTests() -> Int`（返回失败断言数，全过时打印 `✅ … 项断言全部通过`）
-2. 在 `Tests/Support/main.swift` 的 `failedCount` 表达式里加上 `runXxxTests()`
+2. 在 `Tests/Support/main.swift` 的 `testRunners` 数组里加上 `runXxxTests`
 3. 在 `Tests/Support/tShotHarnessTests.swift` 加一个对应 `func testXxx()`（`XCTAssertEqual(runXxxTests(), 0)`）
 4. 若测试用到的纯逻辑文件不在 `tShot/Domain/`，把它加进 `scripts/test.sh` 和 `project.xcproj` 的 `tShotTests` 文件表
 
