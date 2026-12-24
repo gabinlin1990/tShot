@@ -421,17 +421,19 @@ final class CaptureFlowController {
                 self.beginLongCapture(screen: ownerScreen, screenRect: onOwnerScreen)
             }
 
-            if index == 0 {
-                window.makeKeyAndOrderFront(nil)
-                window.makeFirstResponder(view)
-            } else {
-                window.orderFrontRegardless()
-            }
-            // 轻微淡入（0.12s）：窗口此时已经是 key window，回车 / ESC / 拖动立刻可用，不拖慢手感
-            window.fadeIn()
             targets.append(MaskTarget(screen: item.screen, snapshot: item.snapshot, window: window, view: view))
         }
         maskTargets = targets
+        // 遮罩不做淡入 / 窗口动画：MaskWindow.init 里已把首帧 display + CATransaction.flush 提交好，
+        // 这里直接把整屏遮罩瞬开（像 iShot 一样），不会看到画面从中间往外铺开的过渡。
+        for (index, target) in targets.enumerated() {
+            if index == 0 {
+                target.window.makeKeyAndOrderFront(nil)
+                target.window.makeFirstResponder(target.view)
+            } else {
+                target.window.orderFrontRegardless()
+            }
+        }
     }
 
     // MARK: - 跨屏遮罩的释放

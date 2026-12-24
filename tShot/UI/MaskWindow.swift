@@ -1,4 +1,5 @@
 import Cocoa
+import QuartzCore
 
 /// 一块屏的截图遮罩：整屏不透明、画的是一张冻结的屏幕截图。
 /// 多屏时**每块屏一个**（各自盖住自己那块 `screen.frame`，1x / 2x 混用也各按自己的 backingScale 画，
@@ -27,6 +28,7 @@ class MaskWindow: NSWindow {
         hasShadow = false
         isMovable = false
         isReleasedWhenClosed = false
+        animationBehavior = .none
         // canJoinAllSpaces + fullScreenAuxiliary：全屏 App 的 Space 里也能截（否则那块屏上没有遮罩）；
         // stationary：切 Space / 进 Mission Control 时遮罩不跟着动画位移，
         // 多屏遮罩始终严丝合缝地贴着各自的屏幕，跨屏选区的坐标换算才不会对不上
@@ -37,11 +39,10 @@ class MaskWindow: NSWindow {
             frame: CGRect(origin: .zero, size: screen.frame.size),
             snapshot: snapshot
         )
-    }
-
-    /// 轻微淡入（0.12s，alpha 0 → 1）：只是视觉过渡，不阻塞事件循环——
-    /// 窗口在动画开始前就已经是 key window，回车 / ESC / 拖动立刻可用，手感不打折。
-    func fadeIn(duration: TimeInterval = PanelStyle.fadeInDuration) {
-        PanelStyle.fadeIn(self, duration: duration)
+        // 上屏前先把首帧排好版、画完并提交到窗口服务器：orderFront 时整屏内容已经就绪，
+        // 不会出现「先空窗、画面再从中间一块块铺到边角」的可见分帧。
+        contentView?.layoutSubtreeIfNeeded()
+        contentView?.displayIfNeeded()
+        CATransaction.flush()
     }
 }

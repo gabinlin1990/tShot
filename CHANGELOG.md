@@ -2,6 +2,13 @@
 
 本项目遵循语义化版本（[SemVer](https://semver.org/lang/zh-CN/)）。日期为 Asia/Shanghai。
 
+## [Unreleased]
+
+### 修复：遮罩仍然发虚 + 上屏像从中间铺开
+- **发虚根因（抓屏尺寸只抓了 1x）**：`SCDisplay.width/height` / `SCContentFilter` 是**点**不是像素（实测 1920×1080 点 @2x），`ScreenCapturer.captureFullScreen` 直接把它当 `SCStreamConfiguration.width/height`，2x 屏只抓回 1920×1080 的 1x 图，铺满屏再放大 2 倍 → 整屏发虚（保存/裁剪也跟着只有 1x）。改为乘 `filter.pointPixelScale`（取不到回退 `screen.backingScaleFactor`）→ 3840×2160 原生像素；新增纯函数 `CaptureGeometry.capturePixelSize` + 单测 4 项
+- **「从中间铺开」**：遮罩上屏前没提交首帧，且走 0.12s `fadeIn` + 窗口默认出现动画，画面在窗口出现后才提交、看起来像从中心往边角刷开。`MaskWindow` 禁用窗口动画（`animationBehavior = .none`）、init 里先 `layoutSubtreeIfNeeded + displayIfNeeded + CATransaction.flush` 预热首帧；`presentMask` 等所有屏建好再一起 `orderFront`，去掉淡入
+- 验证：离线实例化 `MaskWindow` 校验 orderFront 前 `layerTreeReady=true` / `baseLayer.contents != nil` / 所有层 `contentsScale=2.0` / `animationBehavior=.none`；`scripts/test.sh` 56 组 4839 项
+
 ## [1.0.40] - 2026-12-24
 
 ### 修复：截图遮罩还是不够锐利——子图层 contentsScale 没跟 Retina 缩放

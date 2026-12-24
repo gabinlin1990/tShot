@@ -352,6 +352,16 @@ func runGeometryTests() -> Int {
     tb.expect(!AnnotationGeometry.hitTestStep(at: CGPoint(x: 90, y: 60), center: CGPoint(x: 50, y: 60), lineWidth: 40),
            "序号圆外不命中")
 
+    // 整屏抓取输出像素尺寸：SCDisplay 是点，@2x 要乘 2 才是原生像素
+    let p2 = CaptureGeometry.capturePixelSize(pointSize: CGSize(width: 1920, height: 1080), pixelScale: 2)
+    tb.expect(p2.width == 3840 && p2.height == 2160, "1920×1080 点 @2x → 3840×2160 像素（不能只抓 1x）")
+    let p1 = CaptureGeometry.capturePixelSize(pointSize: CGSize(width: 1440, height: 900), pixelScale: 1)
+    tb.expect(p1.width == 1440 && p1.height == 900, "1440×900 点 @1x → 1440×900 像素")
+    let pFrac = CaptureGeometry.capturePixelSize(pointSize: CGSize(width: 100.5, height: 50), pixelScale: 2)
+    tb.expect(pFrac.width == 201 && pFrac.height == 100, "非整数点 × 缩放四舍五入")
+    let pBad = CaptureGeometry.capturePixelSize(pointSize: CGSize(width: 800, height: 600), pixelScale: 0)
+    tb.expect(pBad.width == 800 && pBad.height == 600, "非法缩放（0/NaN）回退 1x，不产出 0 尺寸")
+
     // ============================================================
     // MARK: - 结果
     // ============================================================

@@ -30,4 +30,13 @@ enum CaptureGeometry {
         guard !clamped.isNull, clamped.width >= 1, clamped.height >= 1 else { return nil }
         return clamped
     }
+
+    /// 整屏抓取的输出像素尺寸：`SCDisplay.width/height` 是**点**，必须乘屏幕内容缩放（`SCContentFilter.pointPixelScale` / `backingScaleFactor`）
+    /// 才是原生像素。1920×1080 点 @2x → 3840×2160 像素；之前直接把点当像素设给 `SCStreamConfiguration`
+    /// 会只抓回 1x 图，再在全屏遮罩上放大 2 倍 → 整屏发糊。
+    static func capturePixelSize(pointSize: CGSize, pixelScale: CGFloat) -> (width: Int, height: Int) {
+        let scale = pixelScale > 0 && pixelScale.isFinite ? pixelScale : 1
+        return (width: max(Int((pointSize.width * scale).rounded()), 1),
+                height: max(Int((pointSize.height * scale).rounded()), 1))
+    }
 }

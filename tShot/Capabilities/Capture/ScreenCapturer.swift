@@ -106,9 +106,17 @@ enum ScreenCapturer {
 
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
 
+        // SCDisplay.width/height 是**点**（日志实测 1920×1080 点 @2x 的屏 width=1920），
+        // 必须乘 pointPixelScale（= 2）才是原生像素 3840×2160；直接拿点当像素会把 1x 图拉大全屏发糊。
+        var pixelScale = CGFloat(filter.pointPixelScale)
+        if !(pixelScale > 0) || !pixelScale.isFinite { pixelScale = screen.backingScaleFactor }
+        let pixelSize = CaptureGeometry.capturePixelSize(
+            pointSize: CGSize(width: display.width, height: display.height),
+            pixelScale: pixelScale
+        )
         let config = SCStreamConfiguration()
-        config.width = display.width      // SCDisplay 的宽高就是像素
-        config.height = display.height
+        config.width = pixelSize.width
+        config.height = pixelSize.height
         config.captureResolution = .best  // Retina 不降采样
         config.showsCursor = showsCursor  // 默认不拍鼠标；设置里开了「截图包含鼠标指针」才拍
 
