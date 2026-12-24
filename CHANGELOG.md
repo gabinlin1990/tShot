@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 重构：选区子状态收进 Domain 值类型（三块）
+- **`SelectionTooltipState`**（`tShot/Domain/SelectionTooltipState.swift`）：工具栏悬停气泡的 4 个字段 + `updateHoverTooltip` 分支链收成三态状态机（隐藏 / 待延迟上屏 / 已显示），`hover(_:)` 返回视图要执行的 `Effect`（none / cancelPending / show / schedule / hide），延迟到点走 `pendingFired(_:)` 校验后上屏；`DispatchWorkItem` 仍留在视图；+47 项断言
+- **`ColorPickerState`**（`tShot/Domain/ColorPickerState.swift`）：色盘的 `pickerHue` / `pickerSaturation` / `pickerValue` 收成值类型（`dragWheel` / `dragValueBar` / `rgb` / `step(_:bySteps:)`）；`openPicker` 的 NSColor→HSV 反推仍留在视图；+120 项断言
+- **`TextEditingState`**（`tShot/Domain/TextEditingState.swift`）：文本编辑的 6 个值字段（框 / 重编辑标注 id / 左上锚点 / 字体 / 字号 / 颜色）收成值类型，带 `begin` / `fitRect` / `clamped` / `endEditing` 纯方法；`NSTextView` 本体与落成标注的编排留在视图；+79 项断言
+- 三组共 14 个存储字段收成 3 个状态值（+1 个延迟任务）；测试 55 组 4762 项
+
 ### 视觉优化（无新增图片/背景资源）
 - **浮层/工具栏面板**：`PanelStyle.fillPanel` 增加顶部轻微白色高光渐变（纯矢量绘制），统一工具栏 / 录屏控制条 / 长截图预览 / 倒计时 HUD / 通知等深色浮窗的受光层次
 - **设置窗口**：左侧导航加一层随深浅色变化的浅底色（与右侧表单拉开层次）；页头加细分隔线、标题微增字距；分区标题加字距、分隔线左端加短 accent 强调线；分区间距 18→20、顶边距 16→18

@@ -14,11 +14,11 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 也可以在 Xcode 打开工程按 ⌘U。测试入口有两处、共享同一份断言代码：
 - `scripts/test.sh` → `Tests/Support/main.swift`（命令行）
-- `Tests/Support/tShotHarnessTests.swift`（XCTest，52 个 `func`，内部断言 `runXxxTests() == 0`）
+- `Tests/Support/tShotHarnessTests.swift`（XCTest，55 个 `func`，内部断言 `runXxxTests() == 0`）
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 52 个测试组、4516 项断言。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 55 个测试组、4762 项断言。
 - 覆盖：拖框方向归一化、手柄/内部/外部命中（含 8 点容差与角优先、小 / 细长选区容差按短边 1/4 收窄）、移动与边界夹紧、拉伸与越界翻转、有效选区判定、手柄点位、1x/2x/多屏/越界/非法输入的像素换算、箭头头部几何（±25°、线宽比例、短箭头夹紧、零长度）、标注角/箭头端点手柄命中、方框变形翻转、箭身命中、箭头平移夹紧、HSV→RGB（红/绿/蓝/橙/灰/黑/绕圈）、色盘点→(色相,饱和度)（右/上/左/下/半半径/圆心/圆外夹紧）、明度条位置→明度（含上下夹紧、零高度）。
 - **无障碍元素清单**（`AccessibilityItemsTests`，216 项）：选区帮助文案动态取自快捷键事实源、工具栏元素标签 / 工具说明 / 确认动作跟随确认按钮标签、元素可用状态与 frame 换算、色盘通道步进、操作反馈播报文案（切工具 / 取色 / OCR / 速查 / 不可用原因）中英与无中文残留。
 - **`HotKeyConfig`**（`Tests/Domain/HotKeyConfigTests.swift`，44 项）：截图默认 ⌥⌘A、录屏默认 ⌥⌘R、贴图默认 ⌥⌘P、历史截图默认 ⌥⌘H、文字识别默认 ⌥⌘O（5 个槽位独立及默认值）、修饰键显示顺序 ⌃⌥⇧⌘、F 键/方向键的菜单 keyEquivalent 换算、⚠️校验（无修饰/仅 Shift/未知键拒绝）、从 NSEvent 录制（合法/非法）。
@@ -45,6 +45,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - **样式持久化**（`Tests/Domain/StylePersistenceTests.swift`，180 项）：默认载入=默认值、改颜色/线宽/字体/lastTool 保存后重载一致且其它工具不受影响、快照 JSON 与稳定字符串键、损坏/缺字段/类型错/未知版本回退默认、clearPersistence、缺失工具补默认与越界夹取。
 - **交互 reducer**（`Tests/Domain/SelectionInteractionTests.swift`，64 项）：按下判定优先级（选中标注手柄 > 标注边缘命中（iShot 式：方框/文本/马赛克=边框带，箭头/画笔=线身）> 无工具时点框内主体 > 激活工具 + 选区内（空白或框内）叠加画新的 > 有标注锁定选区 > 选区手柄/内部 > 重新框选）、边框带/线身/主体命中与手柄命中、工具激活时描边选中切换箭头、框内叠加（马赛克上写文本等）、越界选中下标忽略、双击文本标注的命中（只认文本、重叠取上层、框边容差）、悬停光标语义（可抓位置 → 抓手，框内工具激活时 → 箭头）。
 - **手势临时状态**（`Tests/Domain/SelectionDragStateTests.swift`，30 项）：`SelectionDragState.Mode` 默认值与相等性（含关联值手柄不同则不等）、`isAdjustingSelection` 只在 creating/moving/resizing 为真、值语义（拷贝后互不影响）。
+- **选区子状态**（`SelectionTooltipStateTests` 47 / `ColorPickerStateTests` 120 / `TextEditingStateTests` 79 项）：悬停气泡三态机（首现延迟排期 / pending 相同不重排 / 换内容重排 / 到点先校验再上屏 / 已显示立即切换 / 收起 / 过期丢弃）、色盘 HSV（拖色轮与明度条夹取、RGB 换算、VoiceOver 通道步进、值语义）、文本编辑值状态（按内容算框、选区内夹取、结束只清 rect 与 editingID、begin 属性解析）。
 - **OCR 选区裁剪**（`Tests/Capabilities/OCR/OCRCropTests.swift`，28 项）：1x / 2x / 非零原点选区 → 图像像素矩形、Y 翻转（视图底边 = 图像最下面几行）、越界夹取、完全在图外 / 宽高不足 1 像素 / 零尺寸 / 空选区 / 视图或图像尺寸为 0 → nil、小数像素取整（1.5x）、`crop` 尺寸与位置（右下角涂绿验证没把 Y 搞反）。
 - **长图拼接**（`Tests/Capabilities/LongCapture/StitchTests.swift`，51 项）：合成内容 + 确定性噪声 → 帧间配准算真实位移（发给滚动多少无关）、向下单步/多步累加、向上从顶部拼、水平向右/向左拼、画面没动（unchanged）、滚过头 lowConfidence、帧太小 insufficientOverlap、不相关画面 lowConfidence、尺寸不一致 sizeMismatch、噪声容忍、最大长度上限 limitReached、`PixelBuffer` ⇄ `CGImage` 往返与顶行方向。1856×1916 选区每帧配准 ≈ 40–50ms。
 - **块级 ZNCC 配准**（`Tests/Capabilities/LongCapture/BlockRegistrationTests.swift`，57 项）：`seamY`/`deltaBottom` 公式与几何校验（跨底边/越界舍弃）、梯度纹理筛选（纯色块剔除）、ZNCC 对整体亮度/对比度不变与反相/无纹理拒绝、dHash 汉明距离与近似静止；降采样粗定位 + 全分辨率精修（ds=2 精确对齐 47）、暗色稀疏文字页连续滚动逐像素一致、顶部窄带失手后整帧兜底精确对齐 100、dx 偏移超标拒绝/放宽后对齐、吸顶栏固定条带不重影、周期重复内容判 `ambiguous` + `hasAlignmentRisk` 标记与唯一纹理恢复清除。
