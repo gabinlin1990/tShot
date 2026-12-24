@@ -22,9 +22,9 @@
 
 ## 加一个设置项 / 设置分区
 
-设置窗口是「左侧分区导航 + 右侧表单」：`SettingsPage`（`UI/SettingsWindowController.swift`）决定侧栏分区，`UI/SettingsWindowController+Pages.swift` 里每页由 `SettingsSectionSpec`（标题 + 高度 + 构建闭包）拼装，样式是平铺分区标题 + 细线，不做卡片。
+设置窗口是「左侧分区导航 + 右侧表单」：`SettingsPage`（`UI/SettingsWindowController.swift`）决定侧栏分区，`UI/SettingsWindowController+Pages.swift` 里每页由 `SettingsSectionSpec`（标题 + 若干行）拼装；样式是平铺分区标题 + 细线，不做卡片。分区高度与 y 坐标**不手填**：行高由 AppKit cell 按当前字体 / 文案宽度实测，`Domain/SettingsFormLayout` 自上而下算槽位（文案换行自动撑高分区，后续行 / 分区整体下移，中英文都不会截断或重叠）。
 
-- **给已有分区加一项**：在对应 `xxxSections()` 里追加一个 `SettingsSectionSpec`，行内直接用 `+Pages.swift` 的表单行 helper（`addPopupRow` / `addCheckboxRow` / `addHint` / `addLabel` / `addButton` / `addDirectoryControls`，标签列 110pt、控件列 118pt 起），持久化走 `Domain/` 的版本化存储，文案用 `L10n.t`
+- **给已有分区加一项**：在对应 `xxxSections(width:)` 的 `makeSection` 闭包里追加一行——`addPopupRow` / `addCheckboxRow` / `addHint` / `addLabelRow` / `addButtonRow` / `addPairRow` / `addDirectoryControls`（标签列 110pt、控件列 118pt 起；需要新行型就在 helper 区加一个 `builder.add(height: 实测高度)` 的行方法，不要在页面里写死 y / 高度）；持久化走 `Domain/` 的版本化存储，文案用 `L10n.t`
 - **新增独立分区**（如后续录屏 / 翻译 / 二维码）：`SettingsPage` 加 case 与中英文标题 → `buildPage` 的 `switch` 接一页 → 侧栏自动生成，不用动布局代码
 
 ## 加一个测试组

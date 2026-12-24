@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复：设置页文案截断 / 重叠（表单改「自动测高 + 自上而下堆叠」）
+- **新增 `Domain/SettingsFormLayout`**（纯逻辑，43 项断言）：分区高度 = 标题区 + 上下留白 + 各行实测高度 + 行距；页面高度 = 页头 + 各分区 + 分区间距；行 / 分区槽位统一按「距顶边向下」计算，界面侧翻成 Cocoa 左下原点。布局常量（页边距 / 间距 / 分区标题区高度）收进这一处，`SettingsSectionView.headerHeight` 指向同一事实源
+- **`SettingsWindowController+Pages` 删除全部手填 `height:` 与 `y` 坐标**：`makeSection` 收集行，`addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls` 按 AppKit cell 实测内容高度（字体 / 换行与真实绘制一致）；说明小字不再限 2/3 行、标签按 110pt 列宽换行、复选框长标题可换行、版本号与「检查更新」按钮左右分列贴边、OCR 依赖 / 状态改两列对行、快捷键表统一行距。中英文文案各自撑高所在分区，后续行 / 分区整体下移，不再截断或重叠（顺带修掉英文长提示 4 行被裁 2 行、`Recognition accuracy` 标签 2 行被裁 1 行）
+- `renderPage` 显式接收当前 `page`（不再依赖 `selectedPage` 赋值时序）；`SettingsWindowController` 上的旧布局常量删除
+- 验证：`SettingsFormLayoutTests` 43 项；另用全量 App 源码离线实例化 6 页 × 中英文检查 652 项几何不变量（无越界 / 无行间重叠 / 同行无横向重叠 / 文字实测需高 ≤ 框高）全过；`scripts/test.sh` 56 组 4828 项、`xcodebuild test` 57 用例全绿
+
 ### 重构（减法）：复用层收敛（行为不变）
 - **版本化快照传输层 `Domain/VersionedSnapshotStore.swift`**：`VersionedSnapshot` 协议（`currentVersion` + `version` 信封）+ `encode / decode / load / save / clear`；11 个版本化快照 store（OutputPreferences / ToolStyle / RecentColor / OCR / RecordingOptions / RecordingOutputPreferences / LastCaptureSelection / ColorCopyFormat / CaptureDelay / SelectionShortcuts / ShelfStore）改走同一份传输层；磁盘仍是各自原来的扁平 JSON + `version`，老数据完全兼容；字段映射 / 默认回退 / 越界夹取 / legacy key 迁移仍留在各 store
 - **无边框浮窗 `UI/FloatingPanel.swift`**：`configure / make` 收口 9 处 NSPanel 的 borderless + nonactivating、阴影差异、`hidesOnDeactivate` / `isReleasedWhenClosed`、`collectionBehavior` 三件套；「`isFloatingPanel` 必须早于 `level`」的顺序坑固化一处
