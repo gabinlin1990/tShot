@@ -549,6 +549,48 @@ func runLongCaptureStreamTests() -> Int {
     tb.expectEqual(paused.pendingCount, 1, "位移 0 的帧留在环里（够位移之前一直留着）")
 
     // ============================================================
+    // MARK: - 静止画面不攥住 SCStream 的采样缓冲（没选中帧时环里只留最新两帧）
+    // 回归：环里的帧每帧攥着一块 CVPixelBuffer，采样缓冲池被占满后 SCStream 直接停摆 ——
+    // 画面静止时 shift == 0 全被 skip、一帧都不会被消费，环里越攒越多，之后怎么滚都没帧进来
+    // ============================================================
+
+    let idle = StreamHarness()
+    idle.receive(pts: pts(1), frame: simFrame(0))
+    tb.expectEqual(idle.drain(), 1, "静止画面：基准帧被消费")
+    // 画面不动：后面几帧一模一样 → 位移 0 → 全被跳过，一帧都不会被消费
+    for index in 2...7 {
+        idle.receive(pts: pts(index), frame: simFrame(0))
+    }
+    tb.expectEqual(idle.drain(), 0, "静止画面：位移 0 的帧全部跳过（不喂会话）")
+    tb.expectEqual(idle.pendingCount, 2, "没选中帧时环里只留最新两帧（不把 CVPixelBuffer 攒满缓冲池）")
+    tb.expectEqual(idle.stats.processed, 1, "静止期间只处理过基准帧")
+    // 静止之后画面终于动了：留着的最新两帧 + 新帧照着原逻辑选帧拼入
+    idle.receive(pts: pts(8), frame: simFrame(40))
+    tb.expectEqual(idle.drain(), 1, "静止之后画面动了：位移攒够 → 照常选中")
+    tb.expectEqual(idle.lastResult, .appended(direction: .down, newLines: 40), "静止之后照常拼入 40 行")
+    tb.expectEqual(idle.pendingCount, 0, "拼完环里不留帧")
+    tb.expectBufferEqual(idle.canvas, streamCrop(simContent, y: 0, width: simW, height: 40 + simH),
+                         "静止之后画布 = 内容 0..200 逐像素一致")
+
+    // 只留最新两帧仍够给大跳当补拼素材：4 帧都太密（位移 4/8/12/16 < 20 = 1/8 帧高）→ 只留位移 12、16 两帧
+    let trimmed = StreamHarness()
+    trimmed.receive(pts: pts(1), frame: simFrame(0))
+    trimmed.drain()
+    for (offset, y) in [4, 8, 12, 16].enumerated() {
+        trimmed.receive(pts: pts(offset + 2), frame: simFrame(y))
+    }
+    tb.expectEqual(trimmed.drain(), 0, "4 帧都太密 → 一帧都不选")
+    tb.expectEqual(trimmed.pendingCount, 2, "只留最新两帧（位移 12、16 的两帧）")
+    trimmed.receive(pts: pts(6), frame: simFrame(152))
+    tb.expectEqual(trimmed.drain(), 1, "大跳帧（位移 152）被选中")
+    tb.expect(trimmed.lastResult?.grewCanvas == true,
+              "留下的两帧够补拼：大跳照样拼回（实际 \(String(describing: trimmed.lastResult))）")
+    tb.expectEqual(trimmed.stats.backfillFrames, 2, "补拼喂了留下的 2 帧")
+    tb.expectEqual(trimmed.stats.backfillRecovered, 1, "补拼后重试原帧成功")
+    tb.expectBufferEqual(trimmed.canvas, streamCrop(simContent, y: 0, width: simW, height: 152 + simH),
+                         "补拼后画布 = 内容 0..312 逐像素一致")
+
+    // ============================================================
     // MARK: - 横向滚动：会话锁定 .right 后按列指纹选帧，流程与垂直一致
     // ============================================================
 
