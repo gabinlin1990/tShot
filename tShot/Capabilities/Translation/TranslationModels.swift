@@ -106,7 +106,14 @@ enum TranslationDirectionPolicy {
         case .some(.korean):
             return TranslationDirection(source: .korean, target: .simplifiedChinese)
         case .none:
-            let target: TranslationLanguage = uiLanguage == .english ? .english : .simplifiedChinese
+            let target: TranslationLanguage
+            switch uiLanguage {
+            case .simplifiedChinese: target = .simplifiedChinese
+            case .traditionalChinese: target = .traditionalChinese
+            case .japanese: target = .japanese
+            case .korean: target = .korean
+            default: target = .english
+            }
             return TranslationDirection(source: nil, target: target)
         }
     }
@@ -159,7 +166,7 @@ extension TranslationFailure {
 
     /// 其它失败：带上底层描述
     static func failed(_ message: String) -> TranslationFailure {
-        TranslationFailure(message: L10n.t("翻译失败：\(message)", "Translation failed: \(message)"))
+        TranslationFailure(message: L10n.t("翻译失败：%@", "Translation failed: %@", String(describing: (message))))
     }
 }
 

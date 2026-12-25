@@ -14,7 +14,7 @@ enum ScreenshotOutput {
             case .encodeFailed:
                 return L10n.t("无法把截图编码成图片。", "Could not encode the screenshot.")
             case .writeFailed(let message):
-                return L10n.t("保存文件失败：\(message)", "Failed to save file: \(message)")
+                return L10n.t("保存文件失败：%@", "Failed to save file: %@", String(describing: (message)))
             }
         }
     }

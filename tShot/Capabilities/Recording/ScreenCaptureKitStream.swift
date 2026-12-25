@@ -29,7 +29,7 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         } catch {
-            throw RecordingError.streamFailed(L10n.t("读取屏幕内容失败：\(error.localizedDescription)", "Failed to read screen contents: \(error.localizedDescription)"))
+            throw RecordingError.streamFailed(L10n.t("读取屏幕内容失败：%@", "Failed to read screen contents: %@", String(describing: (error.localizedDescription))))
         }
         guard let display = content.displays.first(where: { $0.displayID == region.displayID }) else {
             throw RecordingError.displayUnavailable(region.displayID)
@@ -87,7 +87,7 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
             }
             try await stream.startCapture()
         } catch {
-            throw RecordingError.streamFailed(L10n.t("启动录屏失败：\(error.localizedDescription)", "Failed to start screen capture: \(error.localizedDescription)"))
+            throw RecordingError.streamFailed(L10n.t("启动录屏失败：%@", "Failed to start screen capture: %@", String(describing: (error.localizedDescription))))
         }
         self.stream = stream
     }

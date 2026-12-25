@@ -65,6 +65,7 @@ extension SettingsWindowController {
         launchAtLoginHint = nil
         shortcutRecorders.removeAll()
         shortcutResetButtons.removeAll()
+        ocrLanguageCheckboxes.removeAll()
 
         let formWidth = max(scrollView.contentSize.width - SettingsFormLayout.pageSideMargin * 2, 200)
         let specs: [SettingsSectionSpec]
@@ -252,6 +253,41 @@ extension SettingsWindowController {
         }
     }
 
+    /// 复选框网格一行：多列排布、每格高度相同；返回按传入顺序创建的复选框（供接线 tag / 读取勾选状态）
+    @discardableResult
+    private func addCheckboxGridRow(to builder: SettingsSectionBuilder,
+                                    items: [(title: String, isOn: Bool)],
+                                    columns: Int = 2,
+                                    action: Selector) -> [NSButton] {
+        guard !items.isEmpty else { return [] }
+        let columnCount = max(columns, 1)
+        let gap: CGFloat = 10
+        let cellWidth = max((builder.width - gap * CGFloat(columnCount - 1)) / CGFloat(columnCount), 80)
+        let cellHeight: CGFloat = 24
+        let rows = Int(ceil(Double(items.count) / Double(columnCount)))
+        let totalHeight = CGFloat(rows) * cellHeight
+        var buttons: [NSButton] = []
+        for (index, item) in items.enumerated() {
+            let checkbox = NSButton(checkboxWithTitle: item.title, target: self, action: action)
+            checkbox.font = NSFont.systemFont(ofSize: 12)
+            checkbox.state = item.isOn ? .on : .off
+            checkbox.tag = index
+            checkbox.cell?.lineBreakMode = .byTruncatingTail
+            buttons.append(checkbox)
+        }
+        builder.add(height: totalHeight) { section, rect in
+            for (index, checkbox) in buttons.enumerated() {
+                let row = index / columnCount
+                let column = index % columnCount
+                let x = rect.minX + CGFloat(column) * (cellWidth + gap)
+                let y = rect.maxY - CGFloat(row + 1) * cellHeight + (cellHeight - 18) / 2
+                checkbox.frame = NSRect(x: x, y: y, width: cellWidth, height: 18)
+                section.addSubview(checkbox)
+            }
+        }
+        return buttons
+    }
+
     /// 说明小字一行：通栏、按实际换行测高（中英文行数不同各自撑高自己的分区）。
     @discardableResult
     private func addHint(to builder: SettingsSectionBuilder, _ text: String) -> NSTextField {
@@ -380,7 +416,7 @@ extension SettingsWindowController {
             makeSection(L10n.t("更新", "Updates"), width: width) { b in
                 // 版本号（单行截断）左，检查更新按钮贴右；窄宽度 / 长版本号也不会叠在一起
                 let versionLabel = self.makeLabel(
-                    L10n.t("当前版本 \(self.appVersionText)", "Current version \(self.appVersionText)"),
+                    L10n.t("当前版本 %@", "Current version %@", String(describing: (self.appVersionText))),
                     wrapping: false
                 )
                 versionLabel.lineBreakMode = .byTruncatingTail
@@ -569,7 +605,7 @@ extension SettingsWindowController {
                 let counts = Array(ShelfStore.minMaxCount...ShelfStore.maxMaxCount)
                 self.addPopupRow(to: b, label: L10n.t("最多保存", "Keep at most"),
                                  popup: self.shelfMaxPopup, popupWidth: 150,
-                                 titles: counts.map { L10n.t("\($0) 张", "\($0) images") },
+                                 titles: counts.map { L10n.t("%@ 张", "%@ images", String(describing: ($0))) },
                                  selectedIndex: ShelfStore.loadMaxCount() - ShelfStore.minMaxCount,
                                  action: #selector(self.shelfMaxChanged))
                 self.addHint(to: b, L10n.t(
@@ -730,9 +766,21 @@ extension SettingsWindowController {
                                  action: #selector(self.ocrLevelChanged))
 
                 let ocrKey = SelectionShortcuts.displayString(for: .ocr)
+                self.addHint(to: b, L10n.t("截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。结果浮窗可复制。", "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. Copy from the result panel.", String(describing: (ocrKey))))
+            },
+            makeSection(L10n.t("识别语言", "Recognition Languages"), width: width) { b in
+                let saved = Set(OCROptionsStore.loadLanguages())
+                let items = OCRLanguage.allCases.map { language in
+                    (title: language.displayName, isOn: saved.contains(language.rawValue))
+                }
+                let buttons = self.addCheckboxGridRow(to: b, items: items, columns: 2,
+                                                      action: #selector(self.ocrLanguageToggled))
+                self.ocrLanguageCheckboxes = zip(OCRLanguage.allCases, buttons).map {
+                    (language: $0, checkbox: $1)
+                }
                 self.addHint(to: b, L10n.t(
-                    "截图选区后按 \(ocrKey) 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。结果浮窗可复制。",
-                    "Press \(ocrKey) or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. Copy from the result panel."
+                    "默认全选主流语言；只识别固定语种时可取消不需要的（至少保留一种）。所选语言会按当前系统 Vision 支持范围自动过滤。",
+                    "All major languages are selected by default; uncheck languages you don't need (keep at least one). Selections are filtered by what Vision supports on this macOS version."
                 ))
             },
             makeSection(L10n.t("运行依赖", "Runtime Dependency"), width: width) { b in

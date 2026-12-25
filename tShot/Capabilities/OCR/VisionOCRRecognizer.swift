@@ -116,8 +116,7 @@ struct VisionOCRRecognizer: OCRRecognizing {
                         if data.isEmpty {
                             let reason = process.terminationReason == .uncaughtSignal
                                 ? L10n.t("文字识别子进程被终止。", "The OCR helper was terminated.")
-                                : L10n.t("文字识别子进程没有输出（状态 \(process.terminationStatus)）。",
-                                         "The OCR helper produced no output (status \(process.terminationStatus)).")
+                                : L10n.t("文字识别子进程没有输出（状态 %@）。", "The OCR helper produced no output (status %@).", String(describing: (process.terminationStatus)))
                             continuation.resume(throwing: OCRError.recognitionFailed(reason))
                             return
                         }

@@ -163,8 +163,7 @@ extension SelectionView {
         guard multiWindowOutputMode != mode else { return }
         multiWindowOutputMode = mode
         needsDisplay = true
-        announceAccessibility(L10n.t("多窗口出图方式：\(mode.title)",
-                                     "Multi-window output: \(mode.title)"))
+        announceAccessibility(L10n.t("多窗口出图方式：%@", "Multi-window output: %@", String(describing: (mode.title))))
     }
 
     /// 画顶部出图方式选择条（用当前 NSGraphicsContext，由叠加层离屏位图调用）

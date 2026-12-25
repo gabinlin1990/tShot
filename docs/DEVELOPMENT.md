@@ -15,7 +15,7 @@
 ## 代码组织约定
 
 - **纯逻辑放 `tShot/Domain/`**：不依赖窗口/全局状态，能写单测的都放这里；AppKit 视图放 `tShot/UI/`，流程编排放 `tShot/Flows/`，能力层放 `tShot/Capabilities/<能力>/`（对外只暴露窄协议 + 纯数据模型，界面侧不直接 import 引擎框架）
-- **文案**：界面文案一律 `L10n.t("中文", "English")`（见 `tShot/Domain/L10n.swift`）；日志可用中文或英文
+- **文案**：界面文案一律 `L10n.t("中文", "English")`（见 `tShot/Domain/L10n.swift`）；带变量用占位符 `L10n.t("已保存 %@", "Saved %@", name)`（支持 `%1$@` 位置引用，译文可调整语序）；繁體 / 日 / 韩 / 法 / 德 / 西 / 葡 / 意 / 俄 走 `L10nCatalog` 译文表（key = 中文 + `\u{1F}` + English，缺译文回退英文），新增或改动中文/英文文案时同步更新对应 `L10nCatalog<Lang>.swift`；日志可用中文或英文
 - **持久化**：UserDefaults 用带 `version` 的 Codable 快照，编解码 / 版本信封 / 读写统一走 `Domain/VersionedSnapshotStore`（各 store 只声明自己的 `private struct Snapshot: Codable, VersionedSnapshot` 与字段映射，字段默认回退 / 越界夹取 / legacy key 迁移留在各自文件；参考 `OutputPreferencesStore`（含沙盒 security-scoped bookmark）/ `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
 - **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
 - **不要引入第三方依赖**（保持零依赖；除「检查更新」访问 GitHub / Gitee Releases 外不发任何网络请求，不上传任何数据）
@@ -24,8 +24,8 @@
 
 设置窗口是「左侧分区导航 + 右侧表单」：`SettingsPage`（`UI/SettingsWindowController.swift`）决定侧栏分区，`UI/SettingsWindowController+Pages.swift` 里每页由 `SettingsSectionSpec`（标题 + 若干行）拼装；样式是平铺分区标题 + 细线，不做卡片。分区高度与 y 坐标**不手填**：行高由 AppKit cell 按当前字体 / 文案宽度实测，`Domain/SettingsFormLayout` 自上而下算槽位（文案换行自动撑高分区，后续行 / 分区整体下移，中英文都不会截断或重叠）。
 
-- **给已有分区加一项**：在对应 `xxxSections(width:)` 的 `makeSection` 闭包里追加一行——`addPopupRow` / `addCheckboxRow` / `addHint` / `addLabelRow` / `addButtonRow` / `addPairRow` / `addDirectoryControls`（标签列 110pt、控件列 118pt 起；需要新行型就在 helper 区加一个 `builder.add(height: 实测高度)` 的行方法，不要在页面里写死 y / 高度）；持久化走 `Domain/` 的版本化存储，文案用 `L10n.t`
-- **新增独立分区**（如后续录屏 / 翻译 / 二维码）：`SettingsPage` 加 case 与中英文标题 → `buildPage` 的 `switch` 接一页 → 侧栏自动生成，不用动布局代码
+- **给已有分区加一项**：在对应 `xxxSections(width:)` 的 `makeSection` 闭包里追加一行——`addPopupRow` / `addCheckboxRow` / `addCheckboxGridRow` / `addHint` / `addLabelRow` / `addButtonRow` / `addPairRow` / `addDirectoryControls`（标签列 110pt、控件列 118pt 起；需要新行型就在 helper 区加一个 `builder.add(height: 实测高度)` 的行方法，不要在页面里写死 y / 高度）；持久化走 `Domain/` 的版本化存储，文案用 `L10n.t`
+- **新增独立分区**（如后续录屏 / 翻译 / 二维码）：`SettingsPage` 加 case 与各语言标题 → `buildPage` 的 `switch` 接一页 → 侧栏自动生成，不用动布局代码
 
 ## 加一个测试组
 
@@ -44,7 +44,7 @@
 - [x] `MACOSX_DEPLOYMENT_TARGET` 改为 14.0（构建 / 测试已按 14.0 验证）
 - [x] 添加 `PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults `CA92.1`、文件时间戳 `C617.1`/`3B52.1`）
 - [x] `LSApplicationCategoryType`（`public.app-category.productivity`）、`NSHumanReadableCopyright`
-- [x] `InfoPlist.strings` 中英本地化（`zh-Hans.lproj` / `en.lproj`：显示名、麦克风用途）
+- [x] `InfoPlist.strings` 本地化（`zh-Hans` / `zh-Hant` / `en` / `ja` / `ko` / `fr` / `de` / `es` / `pt-BR` / `it` / `ru` 的 `.lproj`：显示名、麦克风用途）
 - [x] 开启 App Sandbox + entitlements（`tShot.entitlements`：app-sandbox / files.user-selected.read-write / files.bookmarks.app-scope / files.downloads.read-write / device.audio-input）；自动保存目录改 security-scoped bookmark、沙盒默认目录改真实 Downloads、bookmark 过期自刷新（见 [SANDBOX.md](SANDBOX.md) 手动验证清单）
 - [x] 通用二进制：Release 默认 `ARCHS = arm64 x86_64`（`ONLY_ACTIVE_ARCH = NO`），已实测编出 x86_64+arm64 双架构（App 体积约 3.8 MB）；代码无任何架构相关 API/指令
 - [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（测试 target 为 `io.github.gabinlin1990.tshotTests`）；改 ID 会切一次配置域/授权

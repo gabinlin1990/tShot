@@ -87,9 +87,8 @@ final class UpdateController {
                     updateLogger.info("检查更新：\(feed.version, privacy: .public) 需要更高系统")
                     if force {
                         showAlert(
-                            title: L10n.t("发现新版本 \(feed.version)", "Update Available: \(feed.version)"),
-                            message: L10n.t("这个版本需要 macOS \(feed.minOS ?? "?")，当前系统是 \(systemVersionProvider())。",
-                                            "This version requires macOS \(feed.minOS ?? "?"); you are on \(systemVersionProvider())."),
+                            title: L10n.t("发现新版本 %@", "Update Available: %@", String(describing: (feed.version))),
+                            message: L10n.t("这个版本需要 macOS %@，当前系统是 %@。", "This version requires macOS %@; you are on %@.", String(describing: (feed.minOS ?? "?")), String(describing: (systemVersionProvider()))),
                             buttons: [L10n.t("打开发布页", "Open Releases Page"), L10n.t("取消", "Cancel")],
                             primaryOpensReleases: true
                         )
@@ -323,7 +322,7 @@ final class UpdateController {
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         let alert = NSAlert()
         alert.messageText = L10n.t("已是最新版本", "You're Up to Date")
-        alert.informativeText = L10n.t("当前版本 \(current)", "Current version \(current)")
+        alert.informativeText = L10n.t("当前版本 %@", "Current version %@", String(describing: (current)))
         alert.addButton(withTitle: L10n.t("好", "OK"))
         alert.addButton(withTitle: L10n.t("打开发布页", "Open Releases Page"))
         if alert.runModal() == .alertSecondButtonReturn {

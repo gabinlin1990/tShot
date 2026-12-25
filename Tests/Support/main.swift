@@ -14,6 +14,7 @@ private let testRunners: [() -> Int] = [
     runColorPickerStateTests, runTextEditingStateTests, runSelectionSnapTests,
     runSelectionNumericEditTests, runColorMagnifierTests, runSelectionCursorTests,
     runSelectionOverlayLayoutTests, runScreenSnapshotTests, runAccessibilityItemsTests,
+    runL10nTooltipTests,
     runRecordingTests, runRecordingAudioTests, runRecordingTimelineTests,
     runShelfStoreTests, runCrossScreenComposeTests, runCrossScreenStitchTests,
     runCrossScreenCombineTests, runMultiWindowCaptureTests,

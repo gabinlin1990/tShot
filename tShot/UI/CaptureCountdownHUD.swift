@@ -25,7 +25,7 @@ final class CaptureCountdownHUD {
     }
 
     func update(seconds: Int) {
-        contentView.text = L10n.t("\(seconds) 秒后截图", "Capturing in \(seconds)s")
+        contentView.text = L10n.t("%@ 秒后截图", "Capturing in %@s", String(describing: (seconds)))
         contentView.needsDisplay = true
     }
 

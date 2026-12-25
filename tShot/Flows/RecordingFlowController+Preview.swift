@@ -114,7 +114,7 @@ extension RecordingFlowController {
             recordingFlowLogger.info("录屏已复制到剪贴板：\(result.url.lastPathComponent, privacy: .public)")
             RecordingOutputToastPresenter.shared.show(
                 title: L10n.t("录屏已复制到剪贴板", "Recording copied to clipboard"),
-                detail: L10n.t("\(preferences.videoFormat.displayName) · 可直接粘贴", "\(preferences.videoFormat.displayName) · ready to paste"),
+                detail: L10n.t("%@ · 可直接粘贴", "%@ · ready to paste", String(describing: (preferences.videoFormat.displayName))),
                 fileURL: nil
             )
         } catch {

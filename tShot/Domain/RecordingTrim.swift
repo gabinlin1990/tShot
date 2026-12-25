@@ -120,6 +120,6 @@ struct RecordingTrim: Equatable, Sendable {
     /// 保留时长文案：`保留 3.5 秒` / `3.5s kept`
     var durationText: String {
         let seconds = String(format: "%.1f", duration)
-        return L10n.t("保留 \(seconds) 秒", "\(seconds)s kept")
+        return L10n.t("保留 %@ 秒", "%@s kept", String(describing: (seconds)))
     }
 }

@@ -228,7 +228,7 @@ extension SelectionView {
             ? NSColor(srgbRed: 0.35, green: 0.92, blue: 0.52, alpha: 1)
             : NSColor(white: 1, alpha: 0.92)
         let text = copied
-            ? L10n.t("已复制 \(colorText)", "Copied \(colorText)")
+            ? L10n.t("已复制 %@", "Copied %@", String(describing: (colorText)))
             : "\(pixelX), \(pixelY)   \(colorText)"
         let result = NSMutableAttributedString(string: text, attributes: [
             .font: SelectionView.magnifierInfoFont,
@@ -237,7 +237,7 @@ extension SelectionView {
         // 取色时给个操作提示：按「复制颜色」快捷键把当前像素色值拷到剪贴板（录制选区时该键被屏蔽，不提示）
         if !copied && !isRecordingPicker {
             let key = SelectionShortcuts.displayString(for: .copyColor)
-            result.append(NSAttributedString(string: "   " + L10n.t("按 \(key) 复制", "Press \(key) to copy"),
+            result.append(NSAttributedString(string: "   " + L10n.t("按 %@ 复制", "Press %@ to copy", String(describing: (key))),
                                              attributes: [
                 .font: SelectionView.magnifierInfoFont,
                 .foregroundColor: NSColor(white: 1, alpha: 0.55)
@@ -380,8 +380,7 @@ extension SelectionView {
         if isRecordingPicker {
             let confirm = SelectionShortcuts.displayString(for: .confirm)
             let cancel = SelectionShortcuts.displayString(for: .cancel)
-            text = L10n.t("\(sizeText) · \(confirm) 开始录制 · \(cancel) 取消",
-                          "\(sizeText) · \(confirm) to record · \(cancel) to cancel")
+            text = L10n.t("%@ · %@ 开始录制 · %@ 取消", "%@ · %@ to record · %@ to cancel", String(describing: (sizeText)), String(describing: (confirm)), String(describing: (cancel)))
         } else {
             text = sizeText + (sizeBadgeCrossScreenHint() ?? "")
         }
