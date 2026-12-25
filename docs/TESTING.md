@@ -4,6 +4,7 @@
 
 ```bash
 bash scripts/test.sh          # CLI：typecheck 全部源码 + 编译纯逻辑与 Tests/*.swift 跑断言
+bash scripts/ci-local.sh      # 本地 CI：scripts/test.sh + xcodebuild test（与线上 CI 同口径）
 ```
 
 或直接用 Xcode 跑同一套断言（`tShotTests` 是独立的逻辑测试 bundle，不启动 App，与 `scripts/test.sh` 同构）：
@@ -18,7 +19,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 67 个测试组、7346 项断言（所有测试文件统一用 `TestBed`，不再各自复制 expect 断言函数；`TestBed` 的 message 参数默认空串）。发版时 `scripts/release.sh` 会用 `bash scripts/test.sh --check-docs` 校验这里的数字与实际输出一致，不一致会中止发版。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 67 个测试组、7471 项断言（所有测试文件统一用 `TestBed`，不再各自复制 expect 断言函数；`TestBed` 的 message 参数默认空串）。发版时 `scripts/release.sh` 会用 `bash scripts/test.sh --check-docs` 校验这里的数字与实际输出一致，不一致会中止发版。
 - **系统级自动化入口**（`Tests/Domain/AutomationCommandTests.swift`，84 项）：8 个动作表与 URL 往返、kebab-case ID、是否需要空闲流程；URL 大小写 / 尾斜杠 / 省略 host 合法变体，非 tshot scheme / 未知动作 / 空动作 / query / fragment / 额外路径 / 端口 / user 拒绝；互斥矩阵（截图 / 录屏 / 取色任一忙时 6 个占用动作拒绝、贴图 / 历史窗口放行）；中英错误文案且英文无中文残留。
 - **设置页自动排版**（`Tests/Domain/SettingsFormLayoutTests.swift`，43 项）：空 / 多行分区高度公式、行槽位自顶向下递增与行距、行不越出上下留白、文案换行（行高变高）时后续行与分区整体下移且不重叠、页面高度 / 分区槽位 / 底边距保留。界面侧的行高由 AppKit cell 实测，不依赖此单测覆盖绘制。
 - **版本化快照传输层**（`Tests/Domain/VersionedSnapshotStoreTests.swift`，17 项）：`VersionedSnapshotStore` 编码→解码往返、扁平 JSON 带 `version` 不套嵌套层、nil / 非 JSON / 缺字段 / 字段类型不对 / 旧版本 / 未知版本 → nil、UserDefaults 读 / 写 / clear 与 key 隔离。
@@ -44,9 +45,10 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - **多窗口截图**（`MultiWindowCaptureTests` 107）：选中集合切换 / 前后层级顺序 / 窗口 + 桌面底板画布；合成方案（画布像素、原位摆放、后→前绘制顺序、屏外部分只取可见、壁纸底板）；单位矩形 → 抓图像素裁剪；独立截图网格平铺（2 窗左右并排 / 3 窗 2 列网格 / 完整屏外窗口 / 桌面壁纸底板 / 空白透明 / 缺抓图留空 / 按屏幕上→下左→右排序）；真实拼图读像素；按实际遮罩出图（选中窗口矩形内保留实际像素 / 窗口外透明 / 桌面底板整屏保留）；出图方式选择条布局与命中；独立截图文档映射（平铺画布点尺寸、窗口视图 → 平铺画布变换、标注归属命中窗口 / 窗口外丢弃、id / 线宽保留、未知窗口与零尺寸拒绝）。
 - **贴图透明度 / 摘要**（`PinOpacityTests` 40）：步进夹取（20–100%）、档位标题、UserDefaults 记忆；多贴图摘要与关闭/穿透状态。
 - **长截图抓帧**（`LongCaptureCaptureTests` 149）：自适应间隔、**有界帧队列**（容量 / FIFO / 满队列不覆盖不丢旧帧 / 取走后腾位 / removeAll）、固定条带检测（顶部吸顶栏 + 底部底栏 + 向上/双栏组合 + 没在滚/尺寸变化）、固定条带下配准不重影（底栏从长图裁掉、不重复拼入）、向上滚动（吸顶栏留在最顶、新内容插其下、反向忽略）、**暗色稀疏文字页回归**（背景占比 >90% 下连续滚动逐像素一致、无重叠跳屏判失败不硬拼）；**预览布局/自家窗口排除** 88 项（含贴图按钮、悬浮遮罩几何、浮窗 ID 并集排除）。
+- **长截图流式抓帧**（`Tests/Capabilities/LongCapture/LongCaptureStreamTests.swift`，135 项）：隐藏调试开关 `LongCaptureStreamFeature`（环境变量 > defaults > 默认 true、空白环境变量回落 defaults）、PTS 环 `StreamFrameRing`（有界 8 帧挤掉最旧 / 入环序号 / `pending` / 中间帧 `intermediates` 时间序 / `dropUpTo` / `removeAll` 保留累计收帧数 / 同 PTS 可区分）、选帧决策 `StreamFramePolicy.decide`（1/8 帧高门槛、0 位移跳过、估不出交给会话、<0 与帧高 0 的边界）、补拼决策 `shouldBackfill`（重叠不足 / 置信不足才补，`ambiguous` / `sizeMismatch` 不补，无中间帧不补）、会话诊断 `LongCaptureStats`（拼入 / 失败分类 / 跳过 = 收帧 − 选中 / 一行汇总字段齐全）、行 / 列指纹版位移估计（32BGRA 像素区直接抽样、带行填充与紧凑布局一致、非法 bytesPerRow / 宽度拒绝、指纹数组版带符号位移（负 = 向上/向左）与 nil 分支）、列指纹（列号当线号、向右滚为正、按列宽算幅度）；**端到端模拟**：太密的帧跳过不拷像素 → 大跳帧拼不上 → 按时间顺序补拼 2 个中间帧 → 重试原帧成功，画布与源内容逐像素一致（无重复 / 无错位），无中间帧时失败不硬拼（画布一字不动），暂停丢弃环里旧帧后恢复不把暂停期画面拼进去。
 - **自动滚动闭环仿真**（`Tests/Domain/AutoScrollLoopTests.swift`，371 项）：虚拟时钟把 `AutoScrollPlan` + `CapturePacer` 与滚动生效延迟 / 串行配准耗时与失败 / 反馈发布滞后闭环跑起来——健康页滚到底由无进度停、步长按实测换算收敛到「选区帧高×目标比例÷每行像素」目标（±2 行）、反馈滞后 0–250ms × 配准 45–80ms 各档不误停不超时、每行像素 20/40/60 与短页面都能滚完、偶发单帧/两帧拼不上不卡死（回归：曾会停一拍后一直等失败清零 → 无进度误停）、连续拼不上及时 `tooManyFailures` 不空转；另覆盖 `pixelsPerLine` 换算只在停顿后结算（途中的在途行不算进分母）与异常样本（临近底部被夹住的窗口）丢弃。
-- **自动滚动一拍接线**（`Tests/Domain/AutoScrollTickerTests.swift`，23 项）：控制器 `autoScrollTick` 抽出的纯决策层 `AutoScrollTicker`——优先级（已结束 > 暂停重试 0.3s > 光标移出停止 > 计划决策）、暂停/光标移出不推进计划状态、失败减半停顿与同失败数第二拍小步试探原样透传、无进度累计到阈值停止、计划动作与下一拍间隔一一对应。
-- **自动滚动像素级闭环**（`Tests/Capabilities/LongCapture/PixelClosedLoopTests.swift`，10 项）：把真实 `LongCaptureSession` 配准接进闭环——合成长页面（确定性纹理）按虚拟时钟裁视口帧 → 真配准拼接 → 真 `AutoScrollPlan` 按真实结果调速 → 页面滚动；断言真实位移被实测换算对齐、全程零失败帧/无对齐歧义、多段拼入、滚到底由无进度停、真实画布高度接近文档高。
+- **自动滚动一拍接线**（`Tests/Domain/AutoScrollTickerTests.swift`，24 项）：控制器 `autoScrollTick` 抽出的纯决策层 `AutoScrollTicker`——优先级（已结束 > 暂停重试 0.3s > 光标移出停止 > 计划决策）、暂停/光标移出不推进计划状态、失败减半停顿与同失败数第二拍小步试探原样透传、无进度累计到阈值停止、计划动作与下一拍间隔一一对应。
+- **自动滚动像素级闭环**（`Tests/Capabilities/LongCapture/PixelClosedLoopTests.swift`，10 项）：把真实 `LongCaptureSession` 配准接进闭环——确定性纹理长页按虚拟时钟裁视口帧 → 真配准拼接 → 真 `AutoScrollPlan` 按真实结果调速 → 页面滚动；断言零失败帧 / 无对齐歧义、多段拼入、滚到底由无进度停、真实画布高度贴近文档高。
 - **录屏时间轴 / 暂停**（`RecordingTimelineTests` 58）：暂停跨度扣减、恢复帧 PTS 平移、mock 生命周期（暂停丢帧丢音频、cancel）；**录屏音频** `RecordingAudioTests` 280 项（混音、麦克风策略、PCM 编解码）。
 - **输出偏好 / 通知 / 快捷键冲突 / 配置健壮性 / 引导诊断**（`OutputPreferencesTests` 81 / `OutputFormatTests` 236 / `ThumbnailNotificationTests` 68 / `HotKeyConflictTests` 69 / `ConfigRobustnessTests` 76 / `LaunchGuideDiagnosticsTests` 103）：确认动作（直存目录 / 复制 / 保存 / 贴图）与自动保存重名后缀、通知布局与面板样式（含 Reduce Motion 时淡入淡出时长归零、通知「编辑」按钮布局与细节文案让位）、10 槽位冲突检测与提示文案、三处版本化快照损坏/未知版本/越界回退、自启 store、首次引导标记与文案（10 个快捷键行、菜单栏图标可显示 / 设置入口 / 权限授权步骤）、诊断文本（含历史截图 / OCR 快捷键与输出格式 / 录屏输出）。
 - **输出格式与录屏输出**（`Tests/Domain/OutputFormatTests.swift`，236 项）：`ImageFormat`（PNG/JPEG/HEIC/TIFF 扩展名 / UTType / `supportsQuality` / 去重）、`ImageQuality`（低中高压缩率递增）、`VideoFormat`（MP4 (H.264) / MP4 (HEVC) / GIF / HEIC 的扩展名 / UTType / `supportsAudio` / `supportsSamplingRate` / 去重；HEICS 采样率 1–10 fps 归一化与下拉档位；快照 key `hevc` / `heics` 与 `formatSummary`）、`RecordingSaveBehavior` 三选；中英 `helpText` 全部非空且互不相同（GIF 写明不含声音）、GIF 采样率 `?` 说明中英文、停止确认文案按保存行为 / 格式切换（含 GIF，中英）；输出偏好 v1 快照往返 / 老快照缺格式字段保持 PNG + 高质量 / 未知格式回退；多格式编码真实解码（魔数与宽高）、JPEG / HEIC 低质量体积更小、文件名扩展名跟随格式、按格式写文件与自动保存重名 `-2.jpg`；录屏输出偏好快照往返（GIF + 采样率）/ 缺 key / 损坏 / 非 Data / 未来版本 / 未知枚举 / 缺失或越界采样率（15 默认、0→1、99→30、非标准 12 保留）/ 空白路径回退、`formatSummary`（MP4 / GIF 20 fps / 归一化）、目录解析与 `~` 展开、默认目录及只设 bookmark 判定；`RecordingGeometry` GIF 采样率归一化 / 下拉选项（补非标准当前值、去重）/ 帧延迟量化（10 fps 0.1s、15 fps 0.06/0.07 交替且 15 帧正好 1s、30 fps 0.03/0.04 且 30 帧正好 1s）、默认文件名与输出路径格式参数（含 `.gif`）；`RecordingOutput.save` 直存默认名 / 重名 `-2` / GIF `.gif` 命名与 `-2.gif` / 移动后删临时文件 / 非法目录 `writeFailed`、`copyToPasteboard` 按格式 UTType + MP4 附 `public.movie` / GIF 不附 `public.movie` 与缺文件 `readFailed`；`OutputNotice.saveToDirectory` 标题与文件名、诊断新字段（含 `GIF 15 fps`）。
@@ -72,7 +74,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 ## 开发时建议
 
-- 提交 / push 前可以启用仓库自带的钩子：`bash scripts/install-git-hooks.sh`（启用后 `git push` 前自动跑 `scripts/test.sh`）
+- 提交 / push 前可以启用仓库自带的钩子：`bash scripts/install-git-hooks.sh`（启用后 `git push` 前自动跑 `scripts/ci-local.sh`，包含 `xcodebuild test`）
 - 纯逻辑改动请先补单测；AppKit 界面部分至少保证 `swiftc -typecheck` 通过
 - **新增能力（v1.0.30）**：`WindowCapturePickerTests` 23（鼠标下窗口选取 / 遮挡剔除）、`RecordingTrimTests` 108 + `RecordingTrimExportTests` 80（裁剪区间纯逻辑：单段夹取拖动、多段分割 / 删段 / 拖动微调 / 播放跳过空隙 / 多段文案与帧数；真实 mp4 / HEVC / gif / HEIC 动图导出（HEVC 保留 hvc1 与音轨）、2 秒 GIF 多段拼接与边界帧截断、MP4 多段拼接保留音轨）、`AutoScrollPlanTests` 178（自动滚动节奏/自适应/权限/坐标换算）。
 - **录屏叠加增强**（`Tests/Domain/RecordingOverlayTests.swift`，74 项）：键盘按键文字拼装（字母 / 组合键修饰顺序 / 空格 / 回车 / 方向键 / 功能键 / 无字符回退 / 纯修饰键不显示）、淡出曲线与可见条目过滤（过期剔除、最多 4 条）；叠加几何（标注视图坐标 → 输出像素变换、右下角画中画宽高比 / 留白 / 竖构图限高 / 圆角、按键字号夹取 / 胶囊尺寸 / 整排居中不重叠）；音量表（dB 归一化、点亮段数、警示段、上升快回落慢）；`RecordingOverlayState`（标注增删撤销清空、按键、reset）；`RecordingOptionsStore` 新字段往返与老快照回退；`RecordingCompositor` 像素级验证（无叠加原样返回、标注只描边且上下方向正确、摄像头画中画与外部不变、按键胶囊底色、过期按键不合成）；`AccessibilityItemsTests` / `AccessibilityAuditTests` 同步控制条新增「标注 / 按键 / 镜头」开关（3 开关、11 个焦点控件）

@@ -310,6 +310,16 @@ enum ScreenCapturer {
     }
 }
 
+/// 长截图抓帧的「选区 filter + 流 / 截图配置」共用品：
+/// 轮询抓帧（`ScreenRegionCapturer`）与流式抓帧（`ScreenRegionStreamCapturer`）都由
+/// `ScreenRegionCapturer.preparePlan` 建同一份 plan，保证两条路径的排除窗口 / 尺寸 / 像素口径一致。
+struct ScreenRegionCapturePlan {
+    let filter: SCContentFilter
+    let configuration: SCStreamConfiguration
+    /// 选区像素尺寸（= 选区点数 × 缩放，取偶）
+    let pixelSize: CGSize
+}
+
 /// 连续抓「同一块选区」的抓帧源（长截图用）。
 /// 比每帧都调 `ScreenCapturer.captureFullScreen` 快得多，因为它：
 /// 1. 把 SCContentFilter（要用 SCShareableContent 枚举系统里所有窗口，很贵）缓存起来，不再每帧重建；
@@ -318,12 +328,6 @@ enum ScreenCapturer {
 ///
 /// 自家 App 的窗口照旧排除，贴图窗口（`includingOwnWindowNumbers`）照常入画 —— 与整屏抓帧口径一致。
 final class ScreenRegionCapturer {
-    private struct Prepared {
-        let filter: SCContentFilter
-        let configuration: SCStreamConfiguration
-        let pixelSize: CGSize
-    }
-
     private let screen: NSScreen
     private let selection: CGRect
     private let includingOwnWindowNumbers: Set<CGWindowID>
@@ -333,7 +337,7 @@ final class ScreenRegionCapturer {
     /// 每帧位置相对画面乱跑的光标会被当成「新内容」，留下重影 / 错位；
     /// 参数留着是为了口径统一（与 `captureFullScreen` 同签名），别在长截图里打开。
     private let showsCursor: Bool
-    private var prepared: Prepared?
+    private var prepared: ScreenRegionCapturePlan?
 
     init(screen: NSScreen,
          selection: CGRect,
@@ -372,7 +376,7 @@ final class ScreenRegionCapturer {
     }
 
     /// 按已备好的 filter/配置抓一帧；sourceRect 没生效（拿回来的是整屏）就按选区裁
-    private func grab(_ ready: Prepared) async throws -> CGImage {
+    private func grab(_ ready: ScreenRegionCapturePlan) async throws -> CGImage {
         let image = try await SCScreenshotManager.captureImage(contentFilter: ready.filter,
                                                               configuration: ready.configuration)
         if CGFloat(image.width) == ready.pixelSize.width, CGFloat(image.height) == ready.pixelSize.height {
@@ -412,7 +416,8 @@ final class ScreenRegionCapturer {
 
     /// 拉 SCShareableContent，等「显式要排除的自家窗口」都被 SCK 列到（上限 0.3s）：
     /// CGWindowList 已上屏 ≠ SCK 窗口清单已同步，列表没列到就建 filter 会漏排除，整轮长截图缓存沿用带边框画面。
-    private func shareableContentWaitingForOwnWindows(timeout: TimeInterval = 0.3) async throws -> SCShareableContent {
+    static func shareableContentWaitingForOwnWindows(excluding ownWindows: Set<CGWindowID>,
+                                                     timeout: TimeInterval = 0.3) async throws -> SCShareableContent {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
             let content: SCShareableContent
@@ -421,17 +426,24 @@ final class ScreenRegionCapturer {
             } catch {
                 throw CaptureError.captureFailed(error.localizedDescription)
             }
-            if excludingOwnWindowNumbers.isEmpty { return content }
+            if ownWindows.isEmpty { return content }
             let listed = Set(content.windows.map(\.windowID))
-            if excludingOwnWindowNumbers.isSubset(of: listed) || Date() >= deadline { return content }
+            if ownWindows.isSubset(of: listed) || Date() >= deadline { return content }
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
     }
 
-    private func preparation() async throws -> Prepared {
-        if let prepared { return prepared }
+    /// 构建选区 filter + 配置（轮询抓帧缓存它；流式抓帧建流前调一次）：
+    /// - 等自家浮窗被 SCK 列出来（`shareableContentWaitingForOwnWindows`）；
+    /// - 排除自家 App 的窗口（显式浮窗 ID ∪ CGWindowList PID ∪ bundleID 兜底），贴图窗口照常入画；
+    /// - `sourceRect` 只抓选区、`captureResolution = .best`、默认不拍鼠标（长截图恒不拍）。
+    static func preparePlan(screen: NSScreen,
+                            selection: CGRect,
+                            includingOwnWindowNumbers: Set<CGWindowID> = [],
+                            excludingOwnWindowNumbers: Set<CGWindowID> = [],
+                            showsCursor: Bool = false) async throws -> ScreenRegionCapturePlan {
         guard let displayID = screen.displayID else { throw CaptureError.displayNotFound }
-        let content = try await shareableContentWaitingForOwnWindows()
+        let content = try await shareableContentWaitingForOwnWindows(excluding: excludingOwnWindowNumbers)
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw CaptureError.displayNotFound
         }
@@ -460,9 +472,17 @@ final class ScreenRegionCapturer {
         configuration.captureResolution = .best   // Retina 不降采样
         configuration.showsCursor = showsCursor   // 默认不拍鼠标（跟着光标移动会出现大块无效变化）
 
-        let ready = Prepared(filter: filter, configuration: configuration,
-                             pixelSize: CGSize(width: pixelSize.width, height: pixelSize.height))
-        prepared = ready
-        return ready
+        return ScreenRegionCapturePlan(filter: filter, configuration: configuration,
+                                       pixelSize: CGSize(width: pixelSize.width, height: pixelSize.height))
+    }
+
+    private func preparation() async throws -> ScreenRegionCapturePlan {
+        if let prepared { return prepared }
+        let plan = try await Self.preparePlan(screen: screen, selection: selection,
+                                              includingOwnWindowNumbers: includingOwnWindowNumbers,
+                                              excludingOwnWindowNumbers: excludingOwnWindowNumbers,
+                                              showsCursor: showsCursor)
+        prepared = plan
+        return plan
     }
 }

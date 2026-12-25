@@ -4,6 +4,34 @@
 
 ## [Unreleased]
 
+### 修复：长截图自动滚动反馈滞后 / 单帧拼不上时卡死与闭环换算失真
+- 闭环调速：同一失败数下试探滚动只发一次；按实测「画布高度增量 ÷ 已发滚轮行数」平滑缩放步长，底部截断 / 反馈滞后时不再失真；单帧没拼上且无在途滚动时不再误判「到底」而中途停滚
+- 新增 `AutoScrollTicker` 把每拍接线（发滚轮 / 读反馈 / 判停）抽成可测层，`LongCaptureController` 改走该层；新增虚拟时钟闭环仿真 `AutoScrollLoopTests`（随机世界 + 参数扫掠）与 `AutoScrollTickerTests`，`AutoScrollPlanTests` 对齐闭环调速语义
+- 测试：全量 `scripts/test.sh --check-docs` 通过
+
+### 开发：本地 CI 脚本（与线上 CI 同口径）
+- 新增 `scripts/ci-local.sh`：依次跑 `scripts/test.sh`（typecheck + 断言）与 `xcodebuild test`（验证 Xcode 工程 / `tShotTests` target 配置），零第三方依赖、不联网、`CODE_SIGNING_ALLOWED=NO`
+- 自动定位 Xcode：优先 `DEVELOPER_DIR`，其次 `xcode-select -p`，兜底 `/Applications/Xcode.app`（系统仅装 Command Line Tools 时也能跑）
+- `.githooks/pre-push` 改为执行 `scripts/ci-local.sh`；同步 `AGENTS.md`、`docs/TESTING.md`、`docs/DEVELOPMENT.md`
+
+### 修复：摄像头画中画补 App Sandbox 摄像头 entitlement
+- `tShot.entitlements` 增加 `com.apple.security.device.camera`（沙盒访问摄像头必需；配合 `Config/Info.plist` 的 `NSCameraUsageDescription` 与 11 份 `InfoPlist.strings`）
+- 权限口径同步：`SECURITY.md` 补摄像头（录制画中画）与输入监控（按键显示 / 点击光圈等全局监听，未授权降级）；`docs/SANDBOX.md` 补 entitlement 与真机验证项（摄像头授权 / 拒绝降级、按键显示未授权只记 tShot 内按键）；`docs/USAGE.md` 新增「权限速查」表
+
+### 开发：发版前事实源健康检查 + CI 小修
+- README / README.en 功能摘要同步本轮：标注多选 / 图层 / 橡皮擦 / 线型 / 不透明度 / 文本装饰、历史重编辑、四向长截图与自动滚动、录屏增强 / HEVC / HEIC / 多段裁剪 / 全屏窗口直达、快捷指令与权限说明；选区快捷键补 `E` 橡皮擦与 `⌘]` / `⌘[` 图层
+- `docs/FEATURES.md` 去掉重复的长截图已知限制条目，修正「长截图不支持标注」为模式内不支持、完成 / 保存入库后可在历史窗口补标注，控制条就绪宽度更新为 752；`docs/RELEASE_NOTES.md` 补本轮用户可见发版说明
+- CI：`actions/checkout` v4 → v5（消 Node.js 20 弃用警告）；本地已验证 `xcodebuild -project tShot.xcodeproj -scheme tShot -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build` 通过
+
+### 变更：长截图抓帧改用 SCStream 连续抓帧（PTS 环缓冲 + 中间帧补拼 + 自动回退）
+- **流式抓帧（默认）**：长截图会话期间用一条 `SCStream` 连续抓选区（`sourceRect` 只抓选区 / 32BGRA / `captureResolution = .best` / 不拍光标 / `minimumFrameInterval` 1/60 / `queueDepth` 3），只取 `SCFrameStatus == .complete` 的帧并带上 `CMSampleBuffer` PTS；filter / 配置与轮询抓帧共用 `ScreenRegionCapturer.preparePlan`（同一套自家窗口排除：显式浮窗 windowNumber ∪ CGWindowList PID ∪ bundleID，贴图窗照常入画；等自家窗口被 SCK 列出；同样做首帧边框蓝线自检）
+- **帧不逐帧全量拷贝**：流回调只把 `(PTS, CVPixelBuffer)` 塞进有界 PTS 环（`StreamFrameRing`，容量 8，满了挤掉最旧，避免滞留过多像素缓冲）；`workQueue` 上按需挑帧——用行指纹 / 列指纹估带符号位移（垂直滚动用行指纹、横向滚动用列指纹；直接在锁住的像素区抽样，不拷像素；正 = 向下/向右、负 = 向上/向左，按幅度挑帧），位移攒到约 1/8 帧高（目标仍是 1/4 帧高）才把那一帧画进两块轮换复用的 mmap 帧缓冲喂 `LongCaptureSession`，去重（逐字节相同 / `DHash` 近似静止）与配准判定与轮询路径完全共用
+- **中间帧补拼**：某帧 `add` 返回 `.failed`（重叠不足 / 置信不足）且环里还有「上次已处理帧之后、当前帧之前」的未处理中间帧时，按时间顺序把这些中间帧逐帧喂给 `LongCaptureSession`（每帧都走正常配准 / 校验，不猜位移、不做链式位置推断），中间帧真的补上内容后再重试原来那帧；`ambiguous`（重复内容）/ `sizeMismatch` 不补拼。失败提示语义不变（仍是「滚慢一点」/「对齐存在风险」，未拼上的部分不入图）
+- **自动回退 + 生命周期**：起流失败（权限 / 系统错误 / 首帧重建 filter 后仍失败）或中途 `didStopWithError` → 自动回退到原 `ScreenRegionCapturer` 轮询抓帧，画布与会话状态不丢；结束 / 取消立刻停流；暂停（保存面板）期间帧直接丢弃，恢复前清掉环里陈旧帧与「上一帧 / 已处理 PTS」状态，暂停期旧帧不会被拼进去；配准仍在 `workQueue`，主线程只刷预览
+- **诊断**：每会话只在结束用现有 Logger 打一条汇总（收帧 / 跳过 / 处理 / 拼入 / 失败分类计数 / 中间帧补回 / 回退次数），不再逐帧打「这一帧没拼上」日志
+- **隐藏调试开关**：`Domain/LongCaptureStreamFeature`（`tShot.longCapture.streamCapture` / `TSHOT_LONG_CAPTURE_STREAM`，优先级环境变量 > defaults > 默认 true），置 false 强制走原轮询路径做 A/B 对比；不新增用户可见设置项
+- 测试：新增测试组 `LongCaptureStreamTests`（开关解析、PTS 环有界与中间帧挑选、选帧与补拼决策、会话诊断汇总、行 / 列指纹版位移估计（带符号、带行填充像素区），以及端到端模拟：太密的帧跳过 → 大跳失败 → 中间帧补拼 → 重试成功、画布逐像素一致无重复无错位，暂停后丢帧不拼旧画面）；文档同步 `docs/FEATURES.md` / `docs/ARCHITECTURE.md` / `docs/TESTING.md`
+
 ### 新增：录屏增强（实时标注 / 按键显示 / 摄像头画中画 / 麦克风设备选择 / 音量表）
 - **实时标注**：控制条新增 `✓ 标注`（默认关）；开启后录制中出现小工具条（操作 / 箭头 / 方框 / 椭圆 / 画笔 / 撤销 / 清空），选绘图工具后可在录屏区拖拽画标注，`操作` 恢复点击穿透；标注通过 `AnnotationPainter` 烧进视频帧（录制期间可多笔累积 / 逐笔撤销）
 - **键盘按键显示**：控制条新增 `✓ 按键`（默认关）；录制中用全局 + 本地 NSEvent 监听 keyDown，拼成 `⌘ C` / `⇧⌘ A` / `Space` / `←` 等键名，底部居中显示按键胶囊（停留 2.4 秒、最后 0.45 秒淡出、最多同时 4 个）；无输入监控权限时静默降级为只记 tShot 内按键
@@ -12,6 +40,8 @@
 - **输入音量表**：录制中开了系统声音或麦克风（且格式支持音频）时，录屏区旁出现 12 段电平小浮窗（前 8 段绿、后 4 段警示色；-50dB 起算，上升快回落慢，点击穿透）；峰值由 `ScreenRecorder.onAudioLevel` 给出
 - 架构：新增 `RecordingOverlayState`（线程安全叠加层状态）、`RecordingCompositor`（有叠加内容才复制帧并合成，32BGRA 像素缓冲 + CoreGraphics/CoreText，抓屏流固定 32BGRA）、`RecordingOverlayLayout` / `RecordingKeystroke` / `AudioLevelMeter`（纯逻辑），`CameraCapture`（摄像头采样）；`RecordingOptions` 新增 `microphoneDeviceID` / `liveAnnotation` / `displaysKeystrokes` / `showsCamera`；控制条就绪态加宽到 752（新增 3 个开关，键盘焦点顺序与 VoiceOver 同步）
 - 测试：新增 `RecordingOverlayTests`（按键文字 / 淡出、叠加几何、音量表、状态柜、选项持久化与老快照回退、合成器像素级验证：标注方向 / 画中画 / 按键胶囊）；`AccessibilityItemsTests` / `AccessibilityAuditTests` 同步控制条新控件
+
+## [1.0.54] - 2026-12-25
 
 ### 新增：箭头 / 直线样式（实线·虚线·点线 + 单向 / 双向箭头）
 - `Annotation` 增加 `lineStyle`（`LineDashStyle`: 实线 / 虚线 / 点线；`ArrowHeadStyle`: 单向 / 双向）；`AnnotationPainter` 按线型设置虚线模式（点线用短实段 + 圆头），箭头头部始终实线，双向在尾端展开反向箭头翼；`AnnotationGeometry.arrowHeads` 统一计算两端头部，叠加层包围盒 / 无障碍 frame 同步覆盖尾端箭头
@@ -29,6 +59,8 @@
 - **画笔橡皮擦工具**：新增第 10 个标注工具 `.eraser`（工具栏图标 + 默认快捷键 **E**，属性区只显示橡皮大小滑块 8–48 点、不显示颜色区，样式独立持久化）；沿拖动路径擦除画笔 / 高亮笔笔迹（`AnnotationGeometry.erasing`：剔除半径内点，擦断拆成多段并沿用颜色 / 线宽，整段擦空丢弃，方框/箭头/文本等不参与）；一次拖动从按下前快照重算、松手整体记一步撤销，支持点击擦除
 - 本地化：新增橡皮擦 / 上移一层 / 下移一层 / 先选中标注 / 橡皮大小等 8 条文案，9 份译文表同步补齐（每语言 544 条）
 - 测试：`AnnotationSessionTests` / `DocumentModelTests` / `AnnotationToolsTests` / `SelectionInteractionTests` / `SelectionDragStateTests` / `SelectionShortcutsTests` / `ToolbarLayoutTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言（合并 main 后 62 组 / 5685 项）
+
+## [1.0.53] - 2026-12-25
 
 ### 新增：长截图支持向左 / 向右横向滚动（转置复用纵向管线 + 水平固定栏处理）
 - `LongCaptureSession` 默认候选四向；水平方向在会话内把每帧裁掉原画面顶/底固定栏后转置成内部纵向帧（向右 = 内部 `.down`、向左 = 内部 `.up`），直接复用既有配准 / 追加 / 向上前插 / 反向忽略逻辑，锁定后保存内部条带高度与转置帧复用缓冲
@@ -83,6 +115,8 @@
 - 权限引导：全屏 / 窗口录屏直达也接入「授权后自动继续」（`PermissionResumeAction.fullScreenRecording` / `.windowRecording`）
 - 纯逻辑：`RecordingGeometry.fullScreenRegion` / `windowRegion`（窗口与所在屏可见交集 / 非法回退 nil）；`WindowCandidateProvider.topmostWindow` 新增 `includeOwnWindows`（窗口录屏排除自家窗口，窗口截图行为不变）
 - 测试：`HotKeyConfigTests` / `HotKeyConflictTests` / `LaunchGuideDiagnosticsTests` / `L10nTooltipTests` 同步新槽位与译文计数；`RecordingTests` 补全屏 / 窗口录屏区域（完整 / 部分出屏 / 屏外 / 非法）
+
+## [1.0.52] - 2026-12-25
 
 ### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
 - 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
@@ -151,6 +185,8 @@
 
 ### 修复：长截图自动滚动到页面底部后空转
 - 页面滚到底后画布高度不再增长，原先 `AutoScrollPlan` 只认「拼不上 / 到上限 / 对齐歧义」，会一直发滚轮事件空转；现在 `Feedback` 带上 `canvasHeight`，`AutoScrollPlan` 每拍比对——连续 `noProgressStopBeats`（默认 12 拍，约 1.6 秒）画布高度没有增长就自动停止（`AutoScrollStopReason.noProgress`，警告行提示「可能已滚到底」），中途画布长高则计数清零，拿不到画布尺寸（`nil`）不参与判断
+
+## [1.0.51] - 2026-12-25
 
 ### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure
