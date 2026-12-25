@@ -21,6 +21,8 @@
 - 本地化：新增橡皮擦 / 上移一层 / 下移一层 / 先选中标注 / 橡皮大小等 8 条文案，9 份译文表同步补齐（每语言 544 条）
 - 测试：`AnnotationSessionTests` / `DocumentModelTests` / `AnnotationToolsTests` / `SelectionInteractionTests` / `SelectionDragStateTests` / `SelectionShortcutsTests` / `ToolbarLayoutTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言（合并 main 后 62 组 / 5685 项）
 
+## [1.0.53] - 2026-12-25
+
 ### 新增：长截图支持向左 / 向右横向滚动（转置复用纵向管线 + 水平固定栏处理）
 - `LongCaptureSession` 默认候选四向；水平方向在会话内把每帧裁掉原画面顶/底固定栏后转置成内部纵向帧（向右 = 内部 `.down`、向左 = 内部 `.up`），直接复用既有配准 / 追加 / 向上前插 / 反向忽略逻辑，锁定后保存内部条带高度与转置帧复用缓冲
 - `CanvasBuffer.replaceTransposed` 把源帧裁边转置写入内部画布；原画面左/右侧栏在两帧转置指纹里表现为顶部/底部条带（左侧栏留最左一份、右侧栏从首帧裁掉且后续不追加）；`LongCaptureModels.ScrollDirection` 新增 `isHorizontal`
@@ -74,6 +76,8 @@
 - 权限引导：全屏 / 窗口录屏直达也接入「授权后自动继续」（`PermissionResumeAction.fullScreenRecording` / `.windowRecording`）
 - 纯逻辑：`RecordingGeometry.fullScreenRegion` / `windowRegion`（窗口与所在屏可见交集 / 非法回退 nil）；`WindowCandidateProvider.topmostWindow` 新增 `includeOwnWindows`（窗口录屏排除自家窗口，窗口截图行为不变）
 - 测试：`HotKeyConfigTests` / `HotKeyConflictTests` / `LaunchGuideDiagnosticsTests` / `L10nTooltipTests` 同步新槽位与译文计数；`RecordingTests` 补全屏 / 窗口录屏区域（完整 / 部分出屏 / 屏外 / 非法）
+
+## [1.0.52] - 2026-12-25
 
 ### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
 - 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
@@ -142,6 +146,8 @@
 
 ### 修复：长截图自动滚动到页面底部后空转
 - 页面滚到底后画布高度不再增长，原先 `AutoScrollPlan` 只认「拼不上 / 到上限 / 对齐歧义」，会一直发滚轮事件空转；现在 `Feedback` 带上 `canvasHeight`，`AutoScrollPlan` 每拍比对——连续 `noProgressStopBeats`（默认 12 拍，约 1.6 秒）画布高度没有增长就自动停止（`AutoScrollStopReason.noProgress`，警告行提示「可能已滚到底」），中途画布长高则计数清零，拿不到画布尺寸（`nil`）不参与判断
+
+## [1.0.51] - 2026-12-25
 
 ### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure
