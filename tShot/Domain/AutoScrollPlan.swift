@@ -7,15 +7,20 @@ import Foundation
 /// - 现有配准靠「相邻两帧找重叠」，一次滚太多 → 两帧没重叠 → 拼不上；
 /// - 所以一次只滚一小步（约 1/4 视口高，和 `CapturePacer` 的目标位移对上），
 ///   连续几步之后停一下（等现有抓帧循环把这一拨位移都拼进画布）再继续；
-/// - 会话状态不好（上一帧没拼上 / 出现对齐歧义 / 到最大长度上限）就跟着放慢或停下。
+/// - 会话状态不好（上一帧没拼上 / 出现对齐歧义 / 到最大长度上限）就跟着放慢或停下；
+/// - 步长不是写死的：按选区帧高 × 目标位移比例，再用「实际拼进画布的像素 / 已发滚轮行数」
+///   实测校正 CGEvent `.line` 到像素的换算，不同系统滚动速度 / 不同选区高度都能对上；
+/// - 画布高度连续多拍不再增长（页面已滚到底）：自动停止，不再空转发滚轮事件。
 /// 这些判断全在这里，控制器只照着 `AutoScrollPlan.Action` 做（发事件 / 等 / 收工）。
 struct AutoScrollPolicy: Equatable, Sendable {
-    /// 基准步长（CGEvent 的 `.line` 单位）
+    /// 基准步长（CGEvent 的 `.line` 单位；还没测出 lines→像素换算时用）
     var baseLines: Int32 = 8
     /// 最小步长（连续失败把步长减半时的底线）
     var minLines: Int32 = 2
-    /// 最大步长（恢复时的上限）
+    /// 最大步长（恢复 / 闭环换算时的上限）
     var maxLines: Int32 = 24
+    /// 目标单步位移占选区帧高的比例（和 `CapturePacer.targetShiftFraction` 对齐：1/4 帧高，留 3/4 重叠）
+    var targetShiftFraction: Double = 0.25
     /// 连续发几步小步滚动后短暂停顿
     var burstSteps: Int = 4
     /// 一步与下一步之间的间隔（秒）
@@ -60,6 +65,8 @@ enum AutoScrollStopReason: Equatable, Sendable {
     case tooManyFailures(Int)
     /// 连续 N 拍画布高度没再增长（页面多半已经滚到底）
     case noProgress(Int)
+    /// 用户把鼠标挪出了选区（滚轮事件会按真实光标落到别的窗口，不能再发）
+    case cursorLeftSelection
 }
 
 /// 自动滚动的决策状态机（纯逻辑）：喂进当前会话状态，吐出「这一拍发多少 / 等多久 / 收工」。
@@ -73,15 +80,19 @@ struct AutoScrollPlan: Equatable, Sendable {
         var isAtLimit: Bool
         /// 是否出现过对齐歧义
         var hasAlignmentRisk: Bool
-        /// 画布当前高度（像素）；nil = 这一拍拿不到画布尺寸（不参与「无进度」判断）
-        var canvasHeight: Int?
+        /// 当前已拼接画布高度（像素）：和上一次比较的差值 = 这期间实际拼进画布的像素数；
+        /// 0 = 这一拍拿不到画布尺寸（不参与闭环换算 / 无进度判断）
+        var canvasHeightPx: Int
+        /// 选区帧高（像素）：用来把「目标位移 = 帧高 × targetShiftFraction」换算成像素
+        var viewportHeightPx: Int
 
-        init(consecutiveFailures: Int = 0, isAtLimit: Bool = false,
-             hasAlignmentRisk: Bool = false, canvasHeight: Int? = nil) {
+        init(consecutiveFailures: Int = 0, isAtLimit: Bool = false, hasAlignmentRisk: Bool = false,
+             canvasHeightPx: Int = 0, viewportHeightPx: Int = 0) {
             self.consecutiveFailures = consecutiveFailures
             self.isAtLimit = isAtLimit
             self.hasAlignmentRisk = hasAlignmentRisk
-            self.canvasHeight = canvasHeight
+            self.canvasHeightPx = canvasHeightPx
+            self.viewportHeightPx = viewportHeightPx
         }
     }
 
@@ -102,8 +113,14 @@ struct AutoScrollPlan: Equatable, Sendable {
     private(set) var stepsInBurst: Int = 0
     /// 一共发了几步（诊断 / 单测用）
     private(set) var totalSteps: Int = 0
-    /// 上一拍看到的画布高度（nil = 还没看到画布，只记基准不计数）
-    private(set) var lastCanvasHeight: Int?
+    /// 实测换算：一「行」滚轮事件实际滚动多少像素（nil = 还没量到）
+    private(set) var pixelsPerLine: Double?
+    /// 上一次看到的画布高度（像素）
+    private(set) var lastCanvasHeightPx: Int?
+    /// 自上次量到画布增长以来共发出去多少行
+    private var linesSinceMeasurement: Int32 = 0
+    /// 失败后半步长退避中：恢复期间不直接跳回闭环目标步长
+    private var backedOff = false
     /// 连续多少拍画布高度没再增长
     private(set) var noProgressBeats: Int = 0
 
@@ -114,7 +131,7 @@ struct AutoScrollPlan: Equatable, Sendable {
 
     /// 下一拍：按会话状态决定「滚 / 等 / 停」
     mutating func next(_ feedback: Feedback) -> Action {
-        observeProgress(feedback.canvasHeight)
+        observeProgress(feedback)
         // 到上限 / 有歧义：再滚也拼不出东西，直接停
         if feedback.isAtLimit { return .stop(.reachedLimit) }
         if feedback.hasAlignmentRisk { return .stop(.alignmentRisk) }
@@ -128,34 +145,65 @@ struct AutoScrollPlan: Equatable, Sendable {
         // 有失败：这一轮作废、步长减半、停久一点等配准追上（不直接停）
         if feedback.consecutiveFailures > 0 {
             stepsInBurst = 0
+            backedOff = true
             lines = policy.clampLines(lines / 2)
+            linesSinceMeasurement = 0
             return .wait(after: policy.holdAfterFailure)
         }
-        // 一轮发满 → 停顿一下，并让步长慢慢恢复到基准
+        // 一轮发满 → 停顿一下，并让步长慢慢恢复到目标
         if stepsInBurst >= policy.burstSteps {
             stepsInBurst = 0
-            lines = min(policy.recoveryCap, lines + policy.recoveryStep)
+            let cap = calibratedLines(for: feedback) ?? policy.recoveryCap
+            lines = min(cap, lines + policy.recoveryStep)
+            if lines >= cap { backedOff = false }
             return .wait(after: policy.pauseAfterBurst)
+        }
+        // 没在退避：按闭环目标步长（选区帧高 × 目标比例 / 实测 lines→像素）走
+        if !backedOff, let calibrated = calibratedLines(for: feedback) {
+            lines = calibrated
         }
         stepsInBurst += 1
         totalSteps += 1
+        linesSinceMeasurement += lines
         return .scroll(lines: lines, after: policy.stepInterval)
     }
 
-    /// 每一拍记一下画布高度：长高了 → 无进度计数清零；没长 → 累加。
-    /// 第一拍只记基准（之前没有可比的高度），`nil`（拿不到画布）不参与判断。
-    private mutating func observeProgress(_ height: Int?) {
-        guard let height else { return }
-        if let last = lastCanvasHeight {
-            if height > last {
+    /// 每一拍记一下画布高度：
+    /// - 长高了 → 无进度计数清零，并用「高度增量 / 已发滚轮行数」校正 lines→像素 换算（1/2 平滑，抗抖动）
+    /// - 没长 → 无进度计数累加（第一拍只记基准；`canvasHeightPx == 0` 拿不到画布尺寸时整拍不参与判断）
+    private mutating func observeProgress(_ feedback: Feedback) {
+        guard feedback.canvasHeightPx > 0 else { return }
+        if let previous = lastCanvasHeightPx {
+            let height = feedback.canvasHeightPx
+            if height > previous {
                 noProgressBeats = 0
             } else {
                 noProgressBeats += 1
             }
-            lastCanvasHeight = max(last, height)
+            let delta = height - previous
+            if delta > 0, linesSinceMeasurement > 0 {
+                let observed = Double(delta) / Double(linesSinceMeasurement)
+                if let current = pixelsPerLine {
+                    pixelsPerLine = (current + observed) * 0.5
+                } else {
+                    pixelsPerLine = observed
+                }
+                linesSinceMeasurement = 0
+            }
+            lastCanvasHeightPx = max(previous, height)
         } else {
-            lastCanvasHeight = height
+            lastCanvasHeightPx = feedback.canvasHeightPx
         }
+    }
+
+    /// 闭环目标步长（行）：选区帧高 × 目标位移比例 ÷ 实测每行像素；还没量到换算 / 没有帧高时返回 nil
+    private func calibratedLines(for feedback: Feedback) -> Int32? {
+        guard let pixelsPerLine, pixelsPerLine > 0, feedback.viewportHeightPx > 0 else { return nil }
+        let targetPx = Double(feedback.viewportHeightPx) * policy.targetShiftFraction
+        let desired = (targetPx / pixelsPerLine).rounded()
+        guard desired.isFinite, desired > 0 else { return nil }
+        let clamped = min(Double(Int32.max), max(1, desired))
+        return policy.clampLines(Int32(clamped))
     }
 }
 
@@ -181,5 +229,14 @@ enum AutoScrollGeometry {
     /// - Parameter primaryScreenHeight: 主屏高度（`NSScreen.screens` 里原点为 0,0 那块屏的 frame 高）
     static func eventLocation(forCocoaGlobalRect rect: CGRect, primaryScreenHeight: CGFloat) -> CGPoint {
         CGPoint(x: rect.midX, y: primaryScreenHeight - rect.midY)
+    }
+
+    /// 选区矩形（Cocoa 全局坐标，左下原点）→ CGEvent 坐标系的矩形（左上原点，y 向下），
+    /// 用来判断用户是否把鼠标挪出了选区（自动滚动依赖真实光标所在窗口，移出后必须停）。
+    static func eventRect(forCocoaGlobalRect rect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
+        CGRect(x: rect.minX,
+               y: primaryScreenHeight - rect.maxY,
+               width: rect.width,
+               height: rect.height)
     }
 }

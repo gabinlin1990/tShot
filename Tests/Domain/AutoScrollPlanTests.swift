@@ -19,6 +19,7 @@ func runAutoScrollPlanTests() -> Int {
     tb.expect(policy.minLines >= 1, "最小步长至少 1 行")
     tb.expect(policy.minLines <= policy.baseLines, "最小步长不超过基准步长")
     tb.expect(policy.baseLines <= policy.maxLines, "基准步长不超过最大步长")
+    tb.expectClose(policy.targetShiftFraction, 0.25, "目标单步位移 = 帧高 1/4（与 CapturePacer 对齐）")
     tb.expect(policy.burstSteps >= 1, "一轮至少 1 步")
     tb.expect(policy.stepInterval > 0, "步间隔为正")
     tb.expect(policy.pauseAfterBurst > policy.stepInterval, "一轮之后的停顿比步间隔长（让配准追上）")
@@ -118,7 +119,7 @@ func runAutoScrollPlanTests() -> Int {
     var stuckBeats = 0
     while stuckStop == nil, stuckBeats < noProgressThreshold + 10 {
         stuckBeats += 1
-        let action = stuck.next(.init(canvasHeight: 1000))
+        let action = stuck.next(.init(canvasHeightPx: 1000))
         if case .scroll = action { stuckSawScroll = true }
         if case .stop = action { stuckStop = action }
     }
@@ -129,12 +130,12 @@ func runAutoScrollPlanTests() -> Int {
 
     // 中途长高一次 → 计数清零，重新开始
     var progressRecovering = AutoScrollPlan()
-    _ = progressRecovering.next(.init(canvasHeight: 1000))
+    _ = progressRecovering.next(.init(canvasHeightPx: 1000))
     for _ in 0..<(noProgressThreshold - 1) {
-        _ = progressRecovering.next(.init(canvasHeight: 1000))
+        _ = progressRecovering.next(.init(canvasHeightPx: 1000))
     }
     tb.expectEqual(progressRecovering.noProgressBeats, noProgressThreshold - 1, "没长高的拍在累加")
-    let afterGrowth = progressRecovering.next(.init(canvasHeight: 1200))
+    let afterGrowth = progressRecovering.next(.init(canvasHeightPx: 1200))
     tb.expectEqual(progressRecovering.noProgressBeats, 0, "画布长高 → 无进度清零")
     if case .stop = afterGrowth { tb.expect(false, "刚长高不该停") }
 
@@ -144,7 +145,7 @@ func runAutoScrollPlanTests() -> Int {
     var growingHeight = 1000
     for _ in 0..<200 {
         growingHeight += 16
-        if case .stop = growing.next(.init(canvasHeight: growingHeight)) { growingStopped = true }
+        if case .stop = growing.next(.init(canvasHeightPx: growingHeight)) { growingStopped = true }
     }
     tb.expect(!growingStopped, "画布一直在长 → 不因无进度停止")
     tb.expectEqual(growing.noProgressBeats, 0, "一直在长时无进度计数始终为 0")
@@ -195,6 +196,47 @@ func runAutoScrollPlanTests() -> Int {
     tb.expectEqual(recovering.lines, policy.recoveryCap, "多轮之后回到基准步长")
 
     // ============================================================
+    // MARK: - 闭环步长：按选区帧高定目标，实测 lines→像素 校正
+    // ============================================================
+
+    // 还没实测换算：先用基准步长 8 行
+    var closed = AutoScrollPlan()
+    let viewportH = 1000
+    tb.expectEqual(closed.next(.init(canvasHeightPx: viewportH, viewportHeightPx: viewportH)),
+                   .scroll(lines: policy.baseLines, after: policy.stepInterval),
+                   "还没实测换算 → 先用基准步长")
+    tb.expectEqual(closed.pixelsPerLine, nil, "第一次推进前还没量到换算")
+    // 8 行发了之后画布涨了 200px → 实测 25px/行；目标位移 = 1000 × 1/4 = 250px → 10 行/步
+    let closedMeasured = AutoScrollPlan.Feedback(canvasHeightPx: viewportH + 200,
+                                                 viewportHeightPx: viewportH)
+    tb.expectEqual(closed.next(closedMeasured), .scroll(lines: 10, after: policy.stepInterval),
+                   "实测 25px/行 + 1000px 帧高 → 目标 250px → 10 行/步")
+    tb.expectClose(closed.pixelsPerLine ?? 0, 25, "lines→像素 = 200px / 8 行 = 25")
+    // 失败：步长减半，恢复期间不直接跳回闭环目标
+    tb.expectEqual(closed.next(.init(consecutiveFailures: 1, canvasHeightPx: viewportH + 200,
+                                     viewportHeightPx: viewportH)),
+                   .wait(after: policy.holdAfterFailure), "失败 → 停顿（步长减半）")
+    tb.expectEqual(closed.lines, 5, "10 行失败 → 减半到 5 行")
+    tb.expectEqual(closed.next(closedMeasured), .scroll(lines: 5, after: policy.stepInterval),
+                   "退避中先按减半步长 5 行继续")
+    for _ in 0..<(policy.burstSteps - 1) { _ = closed.next(closedMeasured) }
+    tb.expectEqual(closed.next(closedMeasured), .wait(after: policy.pauseAfterBurst), "发满一轮 → 停顿")
+    tb.expectEqual(closed.lines, 7, "一轮没失败：5 + recoveryStep 2 = 7（逐步回到闭环目标 10）")
+
+    // 同一换算（25px/行）下更大选区：2000px 帧高 → 目标 500px → 20 行/步
+    var bigViewport = AutoScrollPlan()
+    _ = bigViewport.next(.init(canvasHeightPx: 2000, viewportHeightPx: 2000))
+    tb.expectEqual(bigViewport.next(.init(canvasHeightPx: 2200, viewportHeightPx: 2000)),
+                   .scroll(lines: 20, after: policy.stepInterval),
+                   "2000px 选区（同一 25px/行）→ 目标 500px → 20 行/步")
+    // 超过最大步长时夹到 maxLines
+    var cappedViewport = AutoScrollPlan()
+    _ = cappedViewport.next(.init(canvasHeightPx: 4000, viewportHeightPx: 4000))
+    tb.expectEqual(cappedViewport.next(.init(canvasHeightPx: 4200, viewportHeightPx: 4000)),
+                   .scroll(lines: policy.maxLines, after: policy.stepInterval),
+                   "4000px 选区目标 1000px（40 行）→ 夹到 maxLines")
+
+    // ============================================================
     // MARK: - 步长夹取（参数被调歪也不越界）
     // ============================================================
 
@@ -236,6 +278,8 @@ func runAutoScrollPlanTests() -> Int {
              "中文：对齐风险提示")
     tb.expect(AccessibilityLabels.autoScrollStopReason(.tooManyFailures(4))?.contains("4") == true,
              "中文：连续失败提示带次数")
+    tb.expect(AccessibilityLabels.autoScrollStopReason(.cursorLeftSelection)?.contains("移出选区") == true,
+             "中文：光标离开选区提示")
     tb.expect(AccessibilityLabels.autoScrollStopReason(.noProgress(12))?.contains("12") == true,
              "中文：无进度提示带拍数")
     tb.expect(AccessibilityLabels.autoScrollStopReason(.noProgress(12))?.contains("滚到底") == true,
@@ -256,6 +300,8 @@ func runAutoScrollPlanTests() -> Int {
              "英文：缺权限提示说清 Accessibility")
     tb.expect(AccessibilityLabels.autoScrollStopReason(.reachedLimit)?.contains("Max length") == true,
              "英文：到上限提示")
+    tb.expect(AccessibilityLabels.autoScrollStopReason(.cursorLeftSelection)?.contains("selection") == true,
+             "英文：光标离开选区提示")
     tb.expect(AccessibilityLabels.autoScrollStopReason(.noProgress(12))?.contains("bottom") == true,
              "英文：无进度提示说明可能已滚到底")
     L10n.language = .simplifiedChinese
@@ -293,6 +339,12 @@ func runAutoScrollPlanTests() -> Int {
                              y: screenHeight - selection.maxY,
                              width: selection.width, height: selection.height)
     tb.expect(flippedRect.contains(inside), "翻转后的落点仍落在选区内部")
+    let eventRect = AutoScrollGeometry.eventRect(forCocoaGlobalRect: selection,
+                                                 primaryScreenHeight: screenHeight)
+    tb.expectEqual(eventRect, flippedRect, "选区矩形换算到 CG 坐标与翻转后的矩形一致")
+    tb.expect(eventRect.contains(inside), "换算后的选区矩形包含事件落点")
+    tb.expect(!eventRect.contains(CGPoint(x: selection.minX - 1, y: inside.y)),
+              "选区左侧 1pt 已在选区外（判断光标移出选区）")
 
     // ============================================================
     // MARK: - 功能开关（默认隐藏，后台可配置） + 隐藏布局/无障碍
@@ -301,14 +353,18 @@ func runAutoScrollPlanTests() -> Int {
     let suiteName = "AutoScrollFeatureTests.\(UUID().uuidString)"
     if let defaults = UserDefaults(suiteName: suiteName) {
         defaults.removePersistentDomain(forName: suiteName)
-        tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: [:]), "默认关闭（不显示自动滚动按钮）")
-        AutoScrollFeature.setEnabled(true, defaults: defaults)
-        tb.expect(AutoScrollFeature.isEnabled(defaults: defaults, environment: [:]), "defaults 开启后生效")
-        tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "0"]),
-                  "环境变量 0 覆盖关闭")
+        tb.expect(AutoScrollFeature.isEnabled(defaults: defaults, environment: [:]),
+                  "默认开启（预览面板显示自动滚动按钮）")
         AutoScrollFeature.setEnabled(false, defaults: defaults)
+        tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: [:]),
+                  "defaults 关闭后隐藏按钮")
         tb.expect(AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "1"]),
                   "环境变量 1 覆盖开启")
+        AutoScrollFeature.setEnabled(true, defaults: defaults)
+        tb.expect(AutoScrollFeature.isEnabled(defaults: defaults, environment: [:]),
+                  "defaults 开启后生效")
+        tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "0"]),
+                  "环境变量 0 覆盖关闭")
         tb.expect(AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "TRUE"]),
                   "环境变量 true/大小写不敏感")
         tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "off"]),

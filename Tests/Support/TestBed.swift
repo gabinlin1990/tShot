@@ -154,4 +154,10 @@ extension FixedBandDetector {
         guard signatures.count == frames.count else { return 0 }
         return leadingBand(signatures: signatures, maxLines: maxLines)
     }
+
+    static func trailingBand(frames: [PixelBuffer], maxLines: Int) -> Int {
+        let signatures = frames.compactMap { FrameLineSignature(frame: $0) }
+        guard signatures.count == frames.count else { return 0 }
+        return trailingBand(signatures: signatures, maxLines: maxLines)
+    }
 }
