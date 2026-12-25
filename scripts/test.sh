@@ -116,6 +116,7 @@ swiftc -O \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/SemVer.swift \
   tShot/Domain/UpdateFeed.swift \
+  tShot/Domain/UpdateSources.swift \
   tShot/Domain/UpdateNotesFormatter.swift \
   tShot/Domain/UpdateInstall.swift \
   tShot/Domain/OutputFormat.swift \

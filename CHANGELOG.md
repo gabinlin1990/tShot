@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 开发：更新器支持 GitHub / Gitee 多源 + appcast Ed25519 签名
+- 多源检查（`Domain/UpdateSources.swift` 唯一出处）：并发查 GitHub `releases/latest/download/appcast.json` 与 Gitee `api/v5/repos/gabinlin/tShop/releases/latest`（实测公开仓库免令牌 HTTP 200）→ 取 assets 里 `appcast.json` 下载地址；每个源先验签，任一源成功即可、都成功取最高版本，同版本 `sha256` / `minOS` 不一致整次拒绝；发布页跟随唯一成功源（`TSHOTReleasesPageURL` 可覆盖）
+- 多源下载：`make-release.sh` 在配置 `GITEE_REPO` 时把 Gitee 同版本 zip 写进 `appcast.json` 的 `zipMirrors`；客户端并发下载 `zipURL` + `zipMirrors`，第一个 SHA-256 校验通过者胜出
+- 防中间人：`appcast.json` 增 `signature`（Ed25519，`signingPayload` 长度前缀编码覆盖 version / minOS / zipURL / zipMirrors / sha256 / notes / history）；App 内置固定公钥，验签失败或缺签名拒绝该源（带签名的 feed 才可信，避免只靠 HTTPS + appcast 自带 sha256 被整包替换）；`scripts/appcast-sign.swift` 提供 keygen / sign（CryptoKit，零第三方依赖），私钥默认 `~/.config/tshot/appcast-signing-key`（已生成并备份提示写进 `docs/RELEASE.md`），`make-release.sh` 找不到私钥直接失败
+- 调试覆盖 `-TSHOTAppcastURL` 保持单源、不查 Gitee、不要求签名；同步 `docs/RELEASE.md` / `docs/DEVELOPMENT.md` / `.opencode/skills/release/SKILL.md`
+- 测试：`UpdateTests` 补 Gitee Release 解析、zipMirrors 过滤去重、多源合并/冲突拒绝、Ed25519 签名验签与篡改（notes / zipMirrors / sha256 / history）拒绝（更新器共 144 项断言）
+
 ## [1.0.48] - 2026-12-25
 
 ### 新增：多窗口截图支持切换出图方式（独立截图 / 按实际遮罩出图）

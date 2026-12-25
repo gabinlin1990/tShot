@@ -252,6 +252,9 @@ step "升版本号并归档文档"
 export RELEASE_VERSION="$NEXT_VERSION"
 export RELEASE_NOTES_PATH="$NOTES_TMP"
 export PROJECT_NAME REPO
+if [ "$GITEE_ENABLED" = "1" ]; then
+  export GITEE_REPO GITEE_API_BASE
+fi
 
 python3 - "$VERSION_FILE" "$VERSION_KEY" "${BUILD_KEY:-}" "$NEXT_VERSION" <<'PY'
 import re

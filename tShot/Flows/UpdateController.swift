@@ -4,10 +4,10 @@ import os
 
 private let updateLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Update")
 
-/// 轻量自建更新器（GitHub Releases）：
-/// - 更新源：`releases/latest/download/appcast.json`（version / zipURL / sha256 / notes / minOS）
-/// - 启动后延迟自动检查（24h 一次，失败静默、不阻塞启动）+ 状态栏菜单「检查更新…」强制检查
-/// - 发现新版：弹窗显示更新说明 → 下载 zip → SHA-256 校验 → ditto 解压 → bundle id 校验 →
+/// 轻量自建更新器（GitHub + Gitee 多源）：
+/// - 更新源：同时检查 GitHub `releases/latest/download/appcast.json` 与 Gitee 最新 Release 里的 `appcast.json`，
+///   每个源的 appcast 先用固定在 App 里的 Ed25519 公钥验签，再选版本最高的；任一源成功即可，全部失败才算失败
+/// - 发现新版：弹窗显示更新说明 → 并发尝试所有下载镜像（GitHub / Gitee）→ SHA-256 校验 → ditto 解压 → bundle id 校验 →
 ///   自动安装（替换当前 App，见 `UpdateInstall`）→ 重启新版本。
 ///   沙盒下写不了 App 所在目录，所以第一次会弹一次目录授权（NSOpenPanel，存 security-scoped bookmark），之后直接一键更新；
 ///   用户不授权 / 失败 → 退回旧的手动安装：Finder 里显示新 App，自己拖到「应用程序」覆盖
@@ -15,10 +15,12 @@ private let updateLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tS
 final class UpdateController {
     static let shared = UpdateController()
 
-    /// 更新源 appcast.json（默认 GitHub Releases 最新版本的资产；调试时可改为本地 file:// 或本地 http）
-    var appcastURL = URL(string: "https://github.com/gabinlin1990/tShot/releases/latest/download/appcast.json")!
-    /// 发布页（检查失败 / 用户想看全部版本时打开）
-    var releasesPageURL = URL(string: "https://github.com/gabinlin1990/tShot/releases/latest")!
+    /// 发布页（检查失败 / 用户想看全部版本时打开；默认 GitHub，调试覆盖或只成功 Gitee 源时可能切换）
+    var releasesPageURL = UpdateSourceCatalog.githubReleasesPageURL
+    /// 调试覆盖的单个 appcast 地址（`-TSHOTAppcastURL ...`；设置后只用它，不查 Gitee，且不要求签名）
+    private var overrideAppcastURL: URL?
+    /// 是否用 `-TSHOTReleasesPageURL` 固定了发布页（固定后不再随可用源切换）
+    private var releasesPageOverridden = false
     /// 24 小时内自动检查过就不再查（手动「检查更新…」不受限）
     let lastCheckedKey = "tShot.update.lastCheckedAt"
     let autoCheckInterval: TimeInterval = 24 * 3600
@@ -43,10 +45,11 @@ final class UpdateController {
     private init() {
         let defaults = UserDefaults.standard
         if let raw = defaults.string(forKey: Self.appcastOverrideKey), let url = URL(string: raw) {
-            appcastURL = url
+            overrideAppcastURL = url
         }
         if let raw = defaults.string(forKey: Self.releasesPageOverrideKey), let url = URL(string: raw) {
             releasesPageURL = url
+            releasesPageOverridden = true
         }
     }
 
@@ -103,41 +106,163 @@ final class UpdateController {
 
     // MARK: - 网络
 
+    private struct SourceLoadOutcome: Sendable {
+        let releasesPageURL: URL
+        let feed: UpdateFeed?
+        let failureError: UpdateError?
+    }
+
+    /// 拉取 appcast：调试覆盖走单源不验签；生产并发查 GitHub + Gitee 两源，选验签通过且版本最高的一份
+    @MainActor
     private func fetchFeed() async throws -> UpdateFeed {
+        if let overrideAppcastURL {
+            return try await Self.fetchFeed(kind: .appcast(overrideAppcastURL), requireSignature: false)
+        }
+        let outcomes = await withTaskGroup(of: SourceLoadOutcome.self) { group -> [SourceLoadOutcome] in
+            for source in UpdateSourceCatalog.productionSources {
+                group.addTask { await Self.loadSource(source) }
+            }
+            var collected: [SourceLoadOutcome] = []
+            for await outcome in group {
+                collected.append(outcome)
+            }
+            return collected
+        }
+        let feeds = outcomes.compactMap(\.feed)
+        if !releasesPageOverridden, feeds.count == 1,
+           let only = outcomes.first(where: { $0.feed != nil }) {
+            releasesPageURL = only.releasesPageURL
+        }
+        if let best = UpdateFeedSelection.select(from: feeds) {
+            return best
+        }
+        if feeds.count > 1 {
+            throw UpdateError.sourceConflict
+        }
+        let errors = outcomes.compactMap(\.failureError)
+        if errors.contains(.signatureInvalid) {
+            throw UpdateError.signatureInvalid
+        }
+        throw errors.first ?? URLError(.badServerResponse)
+    }
+
+    private static func loadSource(_ source: UpdateCheckSource) async -> SourceLoadOutcome {
+        do {
+            let feed = try await fetchFeed(kind: source.kind, requireSignature: true)
+            updateLogger.info("更新源成功：\(source.releasesPageURL.absoluteString, privacy: .public) → v\(feed.version, privacy: .public)")
+            return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: feed, failureError: nil)
+        } catch let error as UpdateError {
+            updateLogger.info("更新源失败：\(source.releasesPageURL.absoluteString, privacy: .public)（\(String(describing: error), privacy: .public)）")
+            return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: error)
+        } catch {
+            updateLogger.info("更新源失败：\(source.releasesPageURL.absoluteString, privacy: .public)（\(error.localizedDescription, privacy: .public)）")
+            return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: nil)
+        }
+    }
+
+    private static func fetchFeed(kind: UpdateCheckSourceKind, requireSignature: Bool) async throws -> UpdateFeed {
+        switch kind {
+        case .appcast(let url):
+            let data = try await fetchData(url)
+            return try decodeFeed(data, requireSignature: requireSignature)
+        case .giteeLatestRelease(let apiURL):
+            let releaseData = try await fetchData(apiURL)
+            guard let appcastURL = GiteeReleaseLookup.appcastURL(fromLatestReleaseJSON: releaseData) else {
+                throw URLError(.cannotParseResponse)
+            }
+            let data = try await fetchData(appcastURL)
+            return try decodeFeed(data, requireSignature: requireSignature)
+        }
+    }
+
+    private static func decodeFeed(_ data: Data, requireSignature: Bool) throws -> UpdateFeed {
+        guard let feed = UpdateFeed.parse(data) else {
+            throw URLError(.cannotParseResponse)
+        }
+        if requireSignature {
+            guard UpdateSignature.verifyPinned(feed: feed) else {
+                updateLogger.error("appcast 签名校验失败（v\(feed.version, privacy: .public)）")
+                throw UpdateError.signatureInvalid
+            }
+        }
+        return feed
+    }
+
+    private static func fetchData(_ url: URL) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 5
         config.timeoutIntervalForResource = 12
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        var request = URLRequest(url: appcastURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
         request.setValue("tShot-Updater", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession(configuration: config).data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw URLError(.badServerResponse)
         }
-        guard let feed = UpdateFeed.parse(data) else {
-            throw URLError(.cannotParseResponse)
-        }
-        return feed
+        return data
     }
 
-    /// 下载 zip 并校验 SHA-256；返回临时文件 URL
+    private enum DownloadOutcome: Sendable {
+        case success(URL)
+        case checksumMismatch
+        case failed
+    }
+
+    /// 并发尝试所有下载地址（GitHub 主地址 + Gitee 镜像），第一个 SHA-256 校验通过的胜出；返回临时文件 URL
     func downloadAndVerify(_ feed: UpdateFeed) async throws -> URL {
+        let candidates = feed.downloadURLs
+        let outcome = await withTaskGroup(of: DownloadOutcome.self) { group -> DownloadOutcome in
+            for url in candidates {
+                group.addTask { await Self.downloadCandidate(from: url, expectedSHA: feed.sha256) }
+            }
+            var sawChecksumMismatch = false
+            for await item in group {
+                switch item {
+                case .success(let url):
+                    group.cancelAll()
+                    return .success(url)
+                case .checksumMismatch:
+                    sawChecksumMismatch = true
+                case .failed:
+                    break
+                }
+            }
+            return sawChecksumMismatch ? .checksumMismatch : .failed
+        }
+        switch outcome {
+        case .success(let url):
+            updateLogger.info("更新包下载并校验通过")
+            return url
+        case .checksumMismatch:
+            throw UpdateError.checksumMismatch
+        case .failed:
+            throw URLError(.badServerResponse)
+        }
+    }
+
+    private static func downloadCandidate(from url: URL, expectedSHA: String) async -> DownloadOutcome {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 300
-        var request = URLRequest(url: feed.zipURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         request.setValue("tShot-Updater", forHTTPHeaderField: "User-Agent")
-        let (temporaryURL, response) = try await URLSession(configuration: config).download(for: request)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
+        do {
+            let (temporaryURL, response) = try await URLSession(configuration: config).download(for: request)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                updateLogger.info("候选下载失败（HTTP \(http.statusCode, privacy: .public)）：\(url.absoluteString, privacy: .public)")
+                return .failed
+            }
+            let data = try Data(contentsOf: temporaryURL, options: .mappedIfSafe)
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard digest == expectedSHA else {
+                updateLogger.error("候选包校验失败：\(url.absoluteString, privacy: .public) 期望 \(expectedSHA, privacy: .public)，实际 \(digest, privacy: .public)")
+                return .checksumMismatch
+            }
+            return .success(temporaryURL)
+        } catch {
+            updateLogger.info("候选下载失败：\(url.absoluteString, privacy: .public)（\(error.localizedDescription, privacy: .public)）")
+            return .failed
         }
-        let data = try Data(contentsOf: temporaryURL, options: .mappedIfSafe)
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        guard digest == feed.sha256 else {
-            updateLogger.error("更新包校验失败：期望 \(feed.sha256, privacy: .public)，实际 \(digest, privacy: .public)")
-            throw UpdateError.checksumMismatch
-        }
-        return temporaryURL
     }
 
     /// ditto 解压到临时目录并校验解出来的 App 的 bundle id；返回新 App 的 URL

@@ -14,6 +14,7 @@ description: tShot 发版 / 发布新版本流程。用户说发版、发布、r
 | 版本号 / 分支 / 打包与发布命令 | `scripts/release.conf` |
 | 发版流程脚本 | `scripts/release.sh`（通用流程） + `scripts/make-release.sh`（本项目打包 / appcast） |
 | Gitee 镜像配置 | `scripts/release.conf`（`GITEE_REPO` 留空则只发 GitHub；令牌放 `GITEE_TOKEN` 或 `~/.config/tshot/gitee-token`） |
+| appcast 签名私钥 | `~/.config/tshot/appcast-signing-key`（`TSHOT_APPCAST_SIGNING_KEY` 可覆盖；公钥固定在 `UpdateSignature.pinnedPublicKeyBase64`，私钥务必备份、不进仓库） |
 
 GitHub Release / Gitee Release 正文、App 内更新弹窗、appcast `history` 都来自 `docs/RELEASE_NOTES.md`，不要从 `CHANGELOG.md` 复制技术条目。
 
@@ -59,4 +60,5 @@ GitHub Release / Gitee Release 正文、App 内更新弹窗、appcast `history` 
 - 只想本地打包不发布：`bash scripts/release.sh --skip-publish`（或单独跑 `bash scripts/make-release.sh` 后手动上传）。
 - 发版前如需检查 `gh` 登录态：`gh auth status`。
 - Gitee 镜像已在本项目配置（`GITEE_REPO="gabinlin/tShop"`），发版前确认令牌可用：`GITEE_TOKEN` 或 `~/.config/tshot/gitee-token`（令牌需勾选 `projects` 读写仓库权限），且 `git ls-remote git@gitee.com:gabinlin/tShop.git` 可通。
+- 发版前确认 appcast 签名私钥存在：`~/.config/tshot/appcast-signing-key`（`TSHOT_APPCAST_SIGNING_KEY` 可覆盖；缺失时 `make-release.sh` 会失败，不会产出未签名 appcast）；私钥不进仓库、务必备份。
 - 脚本报「发版说明偏技术」是在提醒重写成产品表述，不要为了绕过而删掉真正的变更。

@@ -1,8 +1,9 @@
 import Foundation
+import CryptoKit
 
 /// 更新源清单（appcast.json）：纯数据 + 严格解析，可单测。
-/// 约定 JSON 字段：version / minOS(可选) / zipURL / sha256 / notes(可选)。
-struct UpdateFeed: Equatable {
+/// 约定 JSON 字段：version / minOS(可选) / zipURL / sha256 / notes(可选) / history(可选) / zipMirrors(可选) / signature(可选)。
+struct UpdateFeed: Equatable, Sendable {
     /// 目标版本号（如 "1.0.1"；必须能被 SemVer 解析）
     let version: String
     /// 可选：最低 macOS 版本（如 "14.0"）；nil / 解析失败当不限制
@@ -15,11 +16,48 @@ struct UpdateFeed: Equatable {
     let notes: String
     /// 历史版本说明（新→旧；来自 appcast.json 的 history；旧 appcast 没有则空）
     var history: [HistoryEntry] = []
+    /// 同版本 zip 的其它镜像下载地址（如 Gitee Release 资产；必须 http/https）
+    var zipMirrors: [URL] = []
+    /// appcast 签名（Ed25519 base64；对所有字段签名，防中间人篡改）
+    var signature: String? = nil
 
     /// 单个版本的更新说明（markdown-lite 正文）
-    struct HistoryEntry: Equatable {
+    struct HistoryEntry: Equatable, Sendable {
         let version: String
         let notes: String
+    }
+
+    /// 下载候选地址：主地址在前 + 去重后的镜像
+    var downloadURLs: [URL] {
+        var urls: [URL] = [zipURL]
+        for mirror in zipMirrors where !urls.contains(mirror) {
+            urls.append(mirror)
+        }
+        return urls
+    }
+
+    /// 签名原文（v1）：字段顺序固定、每个字段「UTF-8 字节数:值」+ 换行，避免分隔符歧义。
+    /// 与 `scripts/make-release.sh` 里的 Python 生成逻辑保持一致。
+    func signingPayload() -> Data {
+        var payload = "tShot-appcast-v1\n"
+        func appendField(_ value: String) {
+            payload += "\(value.utf8.count):"
+            payload += value
+            payload += "\n"
+        }
+        appendField(version)
+        appendField(minOS ?? "")
+        appendField(zipURL.absoluteString)
+        appendField(sha256)
+        appendField(notes)
+        appendField(String(zipMirrors.count))
+        for mirror in zipMirrors { appendField(mirror.absoluteString) }
+        appendField(String(history.count))
+        for entry in history {
+            appendField(entry.version)
+            appendField(entry.notes)
+        }
+        return Data(payload.utf8)
     }
 
     /// 跨版本更新：给用户看的说明 = 当前版本(不含) → 目标版本(含) 之间每个版本的说明（新→旧）。
@@ -64,6 +102,17 @@ struct UpdateFeed: Equatable {
 
         let notes = raw.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
+        // 可选 zipMirrors：只保留合法 http(s) 地址（非法条目忽略，不挡主字段解析）
+        var mirrors: [URL] = []
+        for rawMirror in raw.zipMirrors ?? [] {
+            let text = rawMirror.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let mirror = URL(string: text),
+                  let scheme = mirror.scheme?.lowercased(), scheme == "https" || scheme == "http",
+                  let host = mirror.host, !host.isEmpty,
+                  !mirrors.contains(mirror) else { continue }
+            mirrors.append(mirror)
+        }
+
         // 可选 history：版本号不合法 / 没正文的条目直接忽略（不影响主字段解析）
         var history: [HistoryEntry] = []
         for item in raw.history ?? [] {
@@ -73,8 +122,11 @@ struct UpdateFeed: Equatable {
             guard !entryNotes.isEmpty else { continue }
             history.append(HistoryEntry(version: entryVersion, notes: entryNotes))
         }
-        return UpdateFeed(version: version, minOS: raw.minOS, zipURL: url, sha256: digest,
-                          notes: notes, history: history)
+        let minOS = raw.minOS?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let signature = raw.signature?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return UpdateFeed(version: version, minOS: minOS, zipURL: url, sha256: digest,
+                          notes: notes, history: history, zipMirrors: mirrors,
+                          signature: signature?.isEmpty == true ? nil : signature)
     }
 
     /// 当前系统版本是否满足 minOS：没写 minOS / 任一边解析失败 → true（不挡更新）
@@ -92,6 +144,8 @@ struct UpdateFeed: Equatable {
         var sha256: String
         var notes: String?
         var history: [RawHistory]?
+        var zipMirrors: [String]?
+        var signature: String?
     }
 
     private struct RawHistory: Decodable {
@@ -100,11 +154,32 @@ struct UpdateFeed: Equatable {
     }
 }
 
+/// appcast 签名验证（Ed25519 / CryptoKit；公钥固定在 App 里，防中间人替换更新源或篡改 zip/sha256）
+enum UpdateSignature {
+    /// 固定公钥（base64 原始 32 字节）；私钥只在本机 ~/.config/tshot/appcast-signing-key，不进仓库
+    static let pinnedPublicKeyBase64 = "ismfqPviw/1FlVylhPvWoWZ0JEsXt7qfNdfdwqG1UzM="
+
+    static func verify(feed: UpdateFeed, publicKeyBase64: String) -> Bool {
+        guard let signatureText = feed.signature, let signature = Data(base64Encoded: signatureText),
+              let keyData = Data(base64Encoded: publicKeyBase64),
+              let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData) else {
+            return false
+        }
+        return publicKey.isValidSignature(signature, for: feed.signingPayload())
+    }
+
+    static func verifyPinned(feed: UpdateFeed) -> Bool {
+        verify(feed: feed, publicKeyBase64: pinnedPublicKeyBase64)
+    }
+}
+
 /// 更新器错误（面向用户的中文/英文描述）
 enum UpdateError: LocalizedError, Equatable {
     case checksumMismatch
     case unzipFailed
     case bundleMismatch
+    case signatureInvalid
+    case sourceConflict
 
     var errorDescription: String? {
         switch self {
@@ -114,6 +189,10 @@ enum UpdateError: LocalizedError, Equatable {
             return L10n.t("无法解压更新包。", "Could not unzip the update package.")
         case .bundleMismatch:
             return L10n.t("更新包里的 App 与当前应用不匹配。", "The app inside the update does not match this application.")
+        case .signatureInvalid:
+            return L10n.t("更新信息签名校验失败，已取消。", "The update feed failed signature verification.")
+        case .sourceConflict:
+            return L10n.t("多个更新源对同一版本给出的信息不一致，已取消。", "The update sources disagree about the same version.")
         }
     }
 }

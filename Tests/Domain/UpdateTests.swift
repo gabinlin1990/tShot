@@ -1,15 +1,18 @@
 import Foundation
 import AppKit
+import CryptoKit
 
 private let tb = TestBed("UpdateTests.swift")
 
-// 自建更新器纯逻辑单测：SemVer 解析/比较、UpdateFeed（appcast.json）解析校验、minOS 兼容判断
+// 自建更新器纯逻辑单测：SemVer 解析/比较、UpdateFeed（appcast.json）解析校验、minOS 兼容判断、
+// Gitee 多源解析 / 多源合并 / appcast 签名验签
 
 private let upSha = String(repeating: "a1", count: 32)   // 64 位 hex
 
 private func upFeedJSON(version: String = "1.0.1", zipURL: String = "https://example.com/tShot-1.0.1.zip",
                         sha: String = upSha, minOS: String? = "14.0", notes: String? = "修复问题",
-                        history: String? = nil) -> Data {
+                        history: String? = nil, zipMirrors: [String]? = nil,
+                        signature: String? = nil) -> Data {
     var fields: [String] = [
         "\"version\":\"\(version)\"",
         "\"zipURL\":\"\(zipURL)\"",
@@ -18,6 +21,10 @@ private func upFeedJSON(version: String = "1.0.1", zipURL: String = "https://exa
     if let minOS { fields.append("\"minOS\":\"\(minOS)\"") }
     if let notes { fields.append("\"notes\":\"\(notes)\"") }
     if let history { fields.append("\"history\":\(history)") }
+    if let zipMirrors {
+        fields.append("\"zipMirrors\":[\(zipMirrors.map { "\"\($0)\"" }.joined(separator: ","))]")
+    }
+    if let signature { fields.append("\"signature\":\"\(signature)\"") }
     return Data("{\n\(fields.joined(separator: ",\n"))\n}".utf8)
 }
 
@@ -205,6 +212,156 @@ func runUpdateTests() -> Int {
     } else {
         tb.expect(false, "找不到版本小标题")
     }
+
+    // ============================================================
+    // MARK: - 3.6) 多源（Gitee 最新 Release / 镜像下载 / 合并）+ appcast 签名
+    // ============================================================
+
+    // Gitee latest Release API：公开仓库免令牌访问，从 assets 里找 appcast.json 的公开下载地址
+    let giteeJSON = Data("""
+    {
+      "id": 1,
+      "tag_name": "v1.0.49",
+      "assets": [
+        {"name": "tShot-1.0.49.zip", "browser_download_url": "https://gitee.com/gabinlin/tShop/releases/download/v1.0.49/tShot-1.0.49.zip"},
+        {"name": "appcast.json", "browser_download_url": "https://gitee.com/gabinlin/tShop/releases/download/v1.0.49/appcast.json"}
+      ]
+    }
+    """.utf8)
+    tb.expectEqual(GiteeReleaseLookup.appcastURL(fromLatestReleaseJSON: giteeJSON)?.absoluteString,
+                   "https://gitee.com/gabinlin/tShop/releases/download/v1.0.49/appcast.json",
+                   "Gitee latest Release 里找到 appcast.json 资产")
+    tb.expect(GiteeReleaseLookup.appcastURL(fromLatestReleaseJSON: Data(#"{"assets":[]}"#.utf8)) == nil,
+              "Gitee assets 没有 appcast.json → nil")
+    tb.expect(GiteeReleaseLookup.appcastURL(fromLatestReleaseJSON: Data(#"{"assets":[{"name":"appcast.json","browser_download_url":"ftp://x/appcast.json"}]}"#.utf8)) == nil,
+              "Gitee appcast 非 http(s) → nil")
+    tb.expect(GiteeReleaseLookup.appcastURL(fromLatestReleaseJSON: Data("not json".utf8)) == nil,
+              "Gitee 非 JSON → nil")
+
+    // 更新源清单：生产环境 GitHub + Gitee 双源
+    tb.expectEqual(UpdateSourceCatalog.productionSources.count, 2, "生产更新源 = GitHub + Gitee 双源")
+    let mirrorFeed = UpdateFeed.parse(upFeedJSON(zipMirrors: [
+        " https://gitee.com/gabinlin/tShop/releases/download/v1.0.1/tShot-1.0.1.zip ",
+        "ftp://bad/x.zip",
+        "file:///tmp/x.zip",
+        "https://gitee.com/gabinlin/tShop/releases/download/v1.0.1/tShot-1.0.1.zip"
+    ]))
+    tb.expect(mirrorFeed != nil, "带 zipMirrors 的 appcast 可解析")
+    tb.expectEqual(mirrorFeed?.zipMirrors.map(\.absoluteString),
+                   ["https://gitee.com/gabinlin/tShop/releases/download/v1.0.1/tShot-1.0.1.zip"],
+                   "zipMirrors 过滤非法地址并去重")
+    tb.expectEqual(mirrorFeed?.downloadURLs.map(\.absoluteString), [
+        "https://example.com/tShot-1.0.1.zip",
+        "https://gitee.com/gabinlin/tShop/releases/download/v1.0.1/tShot-1.0.1.zip"
+    ], "下载候选 = 主地址 + 镜像（去重保序）")
+
+    // 多源合并：选最高版本；同版本安全字段一致则合并镜像；不一致返回 nil
+    let newGitHub = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                zipURL: "https://github.com/x-1.0.50.zip",
+                                                zipMirrors: ["https://gitee.com/x-1.0.50.zip"]))!
+    let oldGitee = UpdateFeed.parse(upFeedJSON(version: "1.0.49",
+                                               zipURL: "https://gitee.com/x-1.0.49.zip"))!
+    tb.expectEqual(UpdateFeedSelection.select(from: [oldGitee, newGitHub])?.version, "1.0.50",
+                   "双源返回不同版本 → 取最高版本")
+    tb.expectEqual(UpdateFeedSelection.select(from: [oldGitee])?.version, "1.0.49",
+                   "只有 Gitee 源成功 → 用 Gitee 的")
+    tb.expect(UpdateFeedSelection.select(from: []) == nil, "没有可用源 → nil")
+
+    let sameVersionGitee = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                       zipURL: "https://gitee.com/x-1.0.50.zip"))!
+    let mergedSame = UpdateFeedSelection.select(from: [newGitHub, sameVersionGitee])
+    tb.expect(mergedSame != nil, "同版本同 sha256 → 可合并")
+    tb.expectEqual(mergedSame?.downloadURLs.map(\.absoluteString), [
+        "https://github.com/x-1.0.50.zip",
+        "https://gitee.com/x-1.0.50.zip"
+    ], "同版本合并下载地址（去重保序）")
+
+    let conflictFeed = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                   zipURL: "https://gitee.com/x-1.0.50.zip",
+                                                   sha: String(repeating: "b2", count: 32)))!
+    tb.expect(UpdateFeedSelection.select(from: [newGitHub, conflictFeed]) == nil,
+              "同版本但 sha256 不一致 → 整次拒绝（nil）")
+    let conflictMinOS = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                    zipURL: "https://gitee.com/x-1.0.50.zip",
+                                                    minOS: "15.0"))!
+    tb.expect(UpdateFeedSelection.select(from: [newGitHub, conflictMinOS]) == nil,
+              "同版本但 minOS 不一致 → 整次拒绝（nil）")
+
+    // appcast 签名（Ed25519）：签名覆盖 version / minOS / zipURL / sha256 / notes / 镜像 / history
+    tb.expectEqual(Data(base64Encoded: UpdateSignature.pinnedPublicKeyBase64)?.count, 32,
+                   "内置公钥是合法 32 字节 Ed25519 公钥")
+    tb.expect(!UpdateSignature.pinnedPublicKeyBase64.contains("REPLACE"),
+              "内置公钥已替换为真实公钥")
+
+    let signingKey = Curve25519.Signing.PrivateKey()
+    let publicKeyBase64 = signingKey.publicKey.rawRepresentation.base64EncodedString()
+    let unsignedFeed = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                   zipURL: "https://github.com/x-1.0.50.zip",
+                                                   notes: "修复问题",
+                                                   history: historyJSON,
+                                                   zipMirrors: ["https://gitee.com/x-1.0.50.zip"]))!
+    guard let validSignature = try? signingKey.signature(for: unsignedFeed.signingPayload()) else {
+        tb.expect(false, "测试签名生成失败")
+        return tb.failures
+    }
+    let signatureBase64 = validSignature.base64EncodedString()
+    let signedFeed = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                 zipURL: "https://github.com/x-1.0.50.zip",
+                                                 notes: "修复问题",
+                                                 history: historyJSON,
+                                                 zipMirrors: ["https://gitee.com/x-1.0.50.zip"],
+                                                 signature: signatureBase64))!
+    tb.expect(UpdateSignature.verify(feed: signedFeed, publicKeyBase64: publicKeyBase64),
+              "正确 Ed25519 签名验签通过")
+    tb.expect(!UpdateSignature.verify(feed: signedFeed,
+                                      publicKeyBase64: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()),
+              "换一把公钥验签失败")
+    tb.expect(!UpdateSignature.verify(feed: unsignedFeed, publicKeyBase64: publicKeyBase64),
+              "缺 signature → 验签失败")
+    let tamperedNotes = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                    zipURL: "https://github.com/x-1.0.50.zip",
+                                                    notes: "被篡改的说明",
+                                                    history: historyJSON,
+                                                    zipMirrors: ["https://gitee.com/x-1.0.50.zip"],
+                                                    signature: signatureBase64))!
+    tb.expect(!UpdateSignature.verify(feed: tamperedNotes, publicKeyBase64: publicKeyBase64),
+              "篡改 notes → 验签失败")
+    let tamperedMirror = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                     zipURL: "https://github.com/x-1.0.50.zip",
+                                                     notes: "修复问题",
+                                                     history: historyJSON,
+                                                     zipMirrors: ["https://evil.example/x-1.0.50.zip"],
+                                                     signature: signatureBase64))!
+    tb.expect(!UpdateSignature.verify(feed: tamperedMirror, publicKeyBase64: publicKeyBase64),
+              "篡改 zipMirrors → 验签失败")
+    let tamperedSha = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                  zipURL: "https://github.com/x-1.0.50.zip",
+                                                  sha: String(repeating: "c3", count: 32),
+                                                  notes: "修复问题",
+                                                  history: historyJSON,
+                                                  zipMirrors: ["https://gitee.com/x-1.0.50.zip"],
+                                                  signature: signatureBase64))!
+    tb.expect(!UpdateSignature.verify(feed: tamperedSha, publicKeyBase64: publicKeyBase64),
+              "篡改 sha256 → 验签失败")
+    let tamperedHistory = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                      zipURL: "https://github.com/x-1.0.50.zip",
+                                                      notes: "修复问题",
+                                                      history: "[{\"version\":\"1.0.50\",\"notes\":\"篡改历史\"}]",
+                                                      zipMirrors: ["https://gitee.com/x-1.0.50.zip"],
+                                                      signature: signatureBase64))!
+    tb.expect(!UpdateSignature.verify(feed: tamperedHistory, publicKeyBase64: publicKeyBase64),
+              "篡改 history → 验签失败")
+    let badSignatureFeed = UpdateFeed.parse(upFeedJSON(version: "1.0.50",
+                                                       zipURL: "https://github.com/x-1.0.50.zip",
+                                                       notes: "修复问题",
+                                                       history: historyJSON,
+                                                       zipMirrors: ["https://gitee.com/x-1.0.50.zip"],
+                                                       signature: "not-base64!!"))!
+    tb.expect(!UpdateSignature.verify(feed: badSignatureFeed, publicKeyBase64: publicKeyBase64),
+              "signature 不是合法 base64 → 验签失败")
+
+    tb.expect(UpdateError.signatureInvalid.errorDescription?.isEmpty == false, "签名失败有描述")
+    tb.expect(UpdateError.sourceConflict.errorDescription?.isEmpty == false, "多源冲突有描述")
 
     // ============================================================
     // MARK: - 4) minOS 兼容判断

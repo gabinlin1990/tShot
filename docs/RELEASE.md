@@ -60,7 +60,22 @@ export GITEE_TOKEN='<你的 Gitee 私人令牌>'
 
 同时本机需要能通过 SSH 推 `git@gitee.com:<GITEE_REPO>.git`（`git ls-remote` 可通）。
 
-说明：Gitee 是**代码 + Release 资产镜像**，`appcast.json` 里的 `zipURL` 和 App 内检查更新源仍指向 GitHub Releases；Gitee 发布失败时脚本会报错退出，GitHub Release 不受影响，可照提示手动补传。
+说明：Gitee 是**代码 + Release 资产镜像**，同时也是 App 内的第二个更新源：`appcast.json` 的 `zipURL` 仍指 GitHub 主源，`zipMirrors` 指向 Gitee 同版本 zip；Gitee latest Release API 公开仓库免令牌可读。Gitee 发布失败时脚本会报错退出，GitHub Release 不受影响，可照提示手动补传。
+
+### appcast 签名私钥（防中间人）
+
+更新器对每个更新源的 `appcast.json` 做 Ed25519 验签，公钥固定在 App 里（`UpdateSignature.pinnedPublicKeyBase64`）：只改 `zipURL` / `sha256` 而不动签名、或替换成伪造 appcast，都会验签失败并被拒绝。仅靠 HTTPS + appcast 里的 sha256 不够——中间人若能替换 appcast 就能同时改包地址和校验和。
+
+- 私钥默认 `~/.config/tshot/appcast-signing-key`（`TSHOT_APPCAST_SIGNING_KEY` 可覆盖），不进仓库
+- 首次生成一次（Xcode 自带 swift / CryptoKit，无第三方依赖）：
+
+```bash
+swift scripts/appcast-sign.swift generate-key "$HOME/.config/tshot/appcast-signing-key"
+# stdout 打印公钥（base64），填进 tShot/Domain/UpdateFeed.swift 的 pinnedPublicKeyBase64
+```
+
+- **私钥务必备份**；换了私钥必须同步更新内置公钥，已安装的旧版客户端只认旧公钥（要先把新公钥随一次正常更新送出去）
+- `scripts/make-release.sh` 找不到私钥会直接失败，不会产出未签名的 `appcast.json`
 
 ### 本项目打包脚本
 
@@ -73,7 +88,7 @@ bash scripts/make-release.sh --notes-file <当前版本说明.md>
 
 输出：
 - `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；Apple Development 签名保留 TCC 授权；设 `TSHOT_ADHOC=1` 退回 ad-hoc）
-- `build/release/appcast.json`（`version` / `minOS` / `zipURL` / `sha256` / `notes` / `history`；`history` 从 `docs/RELEASE_NOTES.md` 已归档版本生成）
+- `build/release/appcast.json`（`version` / `minOS` / `zipURL` / `zipMirrors` / `sha256` / `notes` / `history` / `signature`；`zipMirrors` 在配置了 `GITEE_REPO` 时写入 Gitee 同版本 zip 地址，`history` 从 `docs/RELEASE_NOTES.md` 已归档版本生成，`signature` 由私钥签名）
 
 ## 2) 手动发版（备用 / 网页上传）
 
@@ -89,9 +104,14 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 
 > 没在 `tShot.entitlements` 之外的构建：`make-release.sh` 用 ad-hoc 时 `CODE_SIGN_IDENTITY="-"`，不要改成 `CODE_SIGNING_ALLOWED=NO`，否则沙盒 entitlements 不入包。
 
-## 3) 自建更新器（App 内）
+## 3) 自建更新器（App 内，GitHub / Gitee 多源）
 
-- 更新源：`https://github.com/gabinlin1990/tShot/releases/latest/download/appcast.json`（`UpdateController.appcastURL`）
+- 更新源（唯一出处 `Domain/UpdateSources.swift`，每次检查并发拉两源）：
+  - GitHub：`https://github.com/gabinlin1990/tShot/releases/latest/download/appcast.json`
+  - Gitee：`https://gitee.com/api/v5/repos/gabinlin/tShop/releases/latest`（公开仓库免令牌，实测 HTTP 200）→ 从 `assets` 找 `appcast.json` 的 `browser_download_url`
+  - 每个 appcast 先用内置 Ed25519 公钥验签；任一源成功即可，都成功时取版本最高的一份；同版本 `sha256` / `minOS` 不一致则整次拒绝；全部失败才算检查失败
+  - 下载：并发尝试 `zipURL` + `zipMirrors`（GitHub / Gitee 同版本 zip），第一个 SHA-256 校验通过的胜出
+  - 发布页跟随唯一成功的源（都成功默认 GitHub）；调试覆盖 `TSHOTReleasesPageURL` 可固定
 - 启动后延迟 5 秒自动检查（24 小时内只查一次、失败静默）；状态栏菜单「检查更新…」强制检查
 - 发现新版：弹窗显示更新说明 →「下载并安装」→ 下载 zip → SHA-256 校验 → `ditto` 解压 → bundle id 校验 →
   **自动安装**（`UpdateInstall` 把新 App 换到当前 App 位置、旧 App 备份进临时目录）→ 重启新版本
@@ -103,7 +123,7 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
   - **App Translocation**：从下载目录 / 磁盘映像直接双击 tShot 时，系统会把它挂到只读的 `/private/var/folders/.../AppTranslocation/<uuid>/d/tShot.app`，原位替换不了。`UpdateInstall.installTarget(runningApp:applicationsFolder:)` 识别到移植副本（路径带 `/AppTranslocation/`）时改为替换「应用程序」里的同名 App（存在且 bundle id 一致）；找不到就退回手动安装并提示把 tShot 拖进「应用程序」
   - 相关代码：`tShot/Domain/UpdateInstall.swift`、单测 `Tests/Domain/UpdateTests.swift`（假 App bundle 实测替换 / 暂存清理 / 备份清理 / quarantine 清理）
 - 任何失败都提供「打开发布页」降级入口；沙盒下需要 `com.apple.security.network.client`（已加在 `tShot.entitlements`，只用于更新检查 / 下载）
-- 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/Domain/UpdateTests.swift`
+- 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Domain/UpdateSources.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/Domain/UpdateTests.swift`
 
 ### 本地调试更新器
 
@@ -111,7 +131,7 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 2. `cd build/release && python3 -m http.server 8000`，
 3. 启动 Debug 版时用覆盖参数指向本地源（不用改代码）：
    `tShot.app/Contents/MacOS/tShot -TSHOTAppcastURL http://127.0.0.1:8000/appcast.json`
-   （`TSHOTReleasesPageURL` 可覆盖「打开发布页」的地址；生产环境不传就走 GitHub Releases）
+   （覆盖模式下只查这一个源、不查 Gitee、不要求签名，便于本地造 feed；`TSHOTReleasesPageURL` 可覆盖「打开发布页」的地址；生产环境不传就走 GitHub + Gitee 双源）
 
 ## 4) 用户安装
 

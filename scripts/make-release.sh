@@ -10,7 +10,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+PROJECT_NAME="${PROJECT_NAME:-tShot}"
 REPO="${TSHOT_REPO:-gabinlin1990/tShot}"
+# Gitee 镜像仓库（release.sh 会 export GITEE_REPO；单独跑本脚本时从 release.conf 读）
+if [ -z "${GITEE_REPO:-}" ] && [ -f scripts/release.conf ]; then
+  GITEE_REPO="$(. scripts/release.conf >/dev/null 2>&1; printf '%s' "${GITEE_REPO:-}")"
+fi
 if [ "${1:-}" = "--notes-file" ]; then
   [ -n "${2:-}" ] && [ -f "$2" ] || { echo "找不到更新说明文件：${2:-}" >&2; exit 1; }
   NOTES="$(cat "$2")"
@@ -60,11 +65,19 @@ ZIP_NAME="tShot-${VER}.zip"
 ditto -c -k --keepParent "$APP" "build/release/${ZIP_NAME}"
 SHA=$(shasum -a 256 "build/release/${ZIP_NAME}" | awk '{print $1}')
 ZIP_URL="https://github.com/${REPO}/releases/download/v${VER}/${ZIP_NAME}"
+GITEE_ZIP_URL=""
+if [ -n "${GITEE_REPO:-}" ]; then
+  GITEE_ZIP_URL="https://gitee.com/${GITEE_REPO}/releases/download/v${VER}/${ZIP_NAME}"
+fi
 
 echo "==> 生成 appcast.json"
-python3 - "$VER" "$ZIP_URL" "$SHA" "$NOTES" > build/release/appcast.json <<'PY'
+APPCAST_PAYLOAD="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-appcast-payload.XXXXXX")"
+trap 'rm -f "$APPCAST_PAYLOAD"' EXIT
+python3 - "$VER" "$ZIP_URL" "$GITEE_ZIP_URL" "$SHA" "$NOTES" "$APPCAST_PAYLOAD" > build/release/appcast.json <<'PY'
 import json, re, sys
-version, zip_url, sha, notes = sys.argv[1:5]
+version, zip_url, gitee_zip_url, sha, notes, payload_path = sys.argv[1:7]
+notes = notes.strip()
+zip_mirrors = [gitee_zip_url] if gitee_zip_url else []
 # history：从 docs/RELEASE_NOTES.md 摘出每个已发布版本的**用户可见**说明（新→旧），
 # 跨版本更新时客户端会把「当前版本之后到目标版本」的所有版本说明都列出来（UpdateFeed.notesSince）。
 # 技术细节只写 CHANGELOG.md，不进 appcast（避免把内部实现暴露给用户）。
@@ -79,14 +92,62 @@ try:
             history.append({"version": entry_version, "notes": body})
 except OSError:
     pass
-print(json.dumps({
+doc = {
     "version": version,
     "minOS": "14.0",
     "zipURL": zip_url,
     "sha256": sha,
     "notes": notes,
-    "history": history,
-}, ensure_ascii=False, indent=2))
+}
+if zip_mirrors:
+    doc["zipMirrors"] = zip_mirrors
+doc["history"] = history
+
+# 签名原文（与 UpdateFeed.signingPayload 逐字节一致）：
+# 版本头 + 每字段「UTF-8 字节数:值\n」；顺序：version / minOS / zipURL / sha256 / notes /
+# zipMirrors 数量与各地址 / history 数量与各条 version+notes
+def field(value):
+    data = str(value).encode("utf-8")
+    return f"{len(data)}:".encode("utf-8") + data + b"\n"
+
+parts = [b"tShot-appcast-v1\n"]
+parts.append(field(version))
+parts.append(field("14.0"))
+parts.append(field(zip_url))
+parts.append(field(sha))
+parts.append(field(notes))
+parts.append(field(len(zip_mirrors)))
+for mirror in zip_mirrors:
+    parts.append(field(mirror))
+parts.append(field(len(history)))
+for entry in history:
+    parts.append(field(entry["version"]))
+    parts.append(field(entry["notes"]))
+with open(payload_path, "wb") as fh:
+    fh.write(b"".join(parts))
+
+print(json.dumps(doc, ensure_ascii=False, indent=2))
+PY
+
+echo "==> 签名 appcast.json（Ed25519，公钥固定在 App 内）"
+SIGN_KEY="${TSHOT_APPCAST_SIGNING_KEY:-$HOME/.config/tshot/appcast-signing-key}"
+if [ ! -f "$SIGN_KEY" ]; then
+  echo "找不到 appcast 签名私钥：$SIGN_KEY" >&2
+  echo "生成一次：swift scripts/appcast-sign.swift generate-key \"$SIGN_KEY\"，把输出的公钥填进 tShot/Domain/UpdateFeed.swift 的 pinnedPublicKeyBase64；私钥务必备份、不要提交进仓库。" >&2
+  exit 1
+fi
+command -v swift >/dev/null || { echo "缺少 swift（签名 appcast 需要，Xcode 自带）" >&2; exit 1; }
+SIGNATURE="$(swift scripts/appcast-sign.swift sign "$SIGN_KEY" "$APPCAST_PAYLOAD")"
+[ -n "$SIGNATURE" ] || { echo "appcast 签名为空" >&2; exit 1; }
+python3 - build/release/appcast.json "$SIGNATURE" <<'PY'
+import json, sys
+path, signature = sys.argv[1:3]
+with open(path, encoding="utf-8") as fh:
+    doc = json.load(fh)
+doc["signature"] = signature.strip()
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(doc, fh, ensure_ascii=False, indent=2)
+    fh.write("\n")
 PY
 
 echo
@@ -94,6 +155,7 @@ echo "完成："
 echo "  build/release/${ZIP_NAME}"
 echo "  build/release/appcast.json"
 echo "  sha256 = ${SHA}"
+[ -n "$GITEE_ZIP_URL" ] && echo "  镜像 = ${GITEE_ZIP_URL}"
 echo
 echo "下一步："
 echo "  - 完整一键发版（自动升版本 / 提交 / tag / 推送 / GitHub Release）：bash scripts/release.sh"

@@ -18,7 +18,7 @@
 - **文案**：界面文案一律 `L10n.t("中文", "English")`（见 `tShot/Domain/L10n.swift`）；日志可用中文或英文
 - **持久化**：UserDefaults 用带 `version` 的 Codable 快照，编解码 / 版本信封 / 读写统一走 `Domain/VersionedSnapshotStore`（各 store 只声明自己的 `private struct Snapshot: Codable, VersionedSnapshot` 与字段映射，字段默认回退 / 越界夹取 / legacy key 迁移留在各自文件；参考 `OutputPreferencesStore`（含沙盒 security-scoped bookmark）/ `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
 - **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
-- **不要引入第三方依赖**（保持零依赖；除「检查更新」访问 GitHub Releases 外不发任何网络请求，不上传任何数据）
+- **不要引入第三方依赖**（保持零依赖；除「检查更新」访问 GitHub / Gitee Releases 外不发任何网络请求，不上传任何数据）
 
 ## 加一个设置项 / 设置分区
 
