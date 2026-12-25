@@ -18,7 +18,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 62 个测试组、5541 项断言（所有测试文件统一用 `TestBed`，不再各自复制 expect 断言函数；`TestBed` 的 message 参数默认空串）。发版时 `scripts/release.sh` 会用 `bash scripts/test.sh --check-docs` 校验这里的数字与实际输出一致，不一致会中止发版。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 63 个测试组、5732 项断言（所有测试文件统一用 `TestBed`，不再各自复制 expect 断言函数；`TestBed` 的 message 参数默认空串）。发版时 `scripts/release.sh` 会用 `bash scripts/test.sh --check-docs` 校验这里的数字与实际输出一致，不一致会中止发版。
 - **系统级自动化入口**（`Tests/Domain/AutomationCommandTests.swift`，84 项）：8 个动作表与 URL 往返、kebab-case ID、是否需要空闲流程；URL 大小写 / 尾斜杠 / 省略 host 合法变体，非 tshot scheme / 未知动作 / 空动作 / query / fragment / 额外路径 / 端口 / user 拒绝；互斥矩阵（截图 / 录屏 / 取色任一忙时 6 个占用动作拒绝、贴图 / 历史窗口放行）；中英错误文案且英文无中文残留。
 - **设置页自动排版**（`Tests/Domain/SettingsFormLayoutTests.swift`，43 项）：空 / 多行分区高度公式、行槽位自顶向下递增与行距、行不越出上下留白、文案换行（行高变高）时后续行与分区整体下移且不重叠、页面高度 / 分区槽位 / 底边距保留。界面侧的行高由 AppKit cell 实测，不依赖此单测覆盖绘制。
 - **版本化快照传输层**（`Tests/Domain/VersionedSnapshotStoreTests.swift`，17 项）：`VersionedSnapshotStore` 编码→解码往返、扁平 JSON 带 `version` 不套嵌套层、nil / 非 JSON / 缺字段 / 字段类型不对 / 旧版本 / 未知版本 → nil、UserDefaults 读 / 写 / clear 与 key 隔离。
@@ -60,6 +60,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - **长截图预览布局与悬浮遮罩几何**（`Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift`，88 项）：面板优先放选区左侧、左边放不下放右侧、两侧都不行夹回屏幕、垂直夹紧、第二块屏坐标、预览图等比缩放/贴顶/贴底/非法输入、面板内部区域不重叠与按钮顺序（完成→保存→取消）；悬浮遮罩边框/压暗镂空严格落在选区外（2x 屏距边界 2px、分数坐标同样包住），保证自身 overlay 不会被采进长图；自家窗口排除策略 `OwnWindowExclusion`（显式窗口号 / CGWindowList PID 列表 / bundleID 取并集，其它 App 不误排除）。
 - **工具栏布局** 新增长截图按钮断言（在撤销左边、点击命中 → `.longCapture`）。
 - **状态栏图标开关**（`Tests/Domain/StatusBarVisibilityTests.swift`，8 项）：默认隐藏、打开/关闭读回一致、值变化才发通知、UserDefaults 键名固定、开关文案（设置与首次引导共用）非空。
+- **授权后自动继续**（`Tests/Domain/PermissionResumeTests.swift`，37 项）：偏好默认开启 / 版本化快照写读 / 损坏与未知版本回退；等待状态机 arm / 未授权保留 / 授权消费一次 / 取消 / 覆盖 / 超时边界丢弃。
 - **状态栏 logo 图标**（`Tests/Domain/StatusBarIconTests.swift`，9 项）：尺寸 18×18、template（随菜单栏深浅色灰色着色）、2x 位图验证「水」「丁」两处有墨且中间留白、`makeImage(size:)` 自定义尺寸仍为 template。
 - **本地化 & 悬停说明**（`Tests/Domain/L10nTooltipTests.swift`，110 项）：语言解析（跟随系统简繁中文 / 英 / 日 / 韩 / 法 / 德 / 西 / 葡 / 意 / 俄与回退、显式语言覆盖）、取文案与 `%@` / `%1$@` 占位符替换、9 份译文表完整性（每语言 538 条、非空、占位符数量一致）、工具栏各按钮与滑块悬停说明（中/英、标题 + 当前快捷键 + 本地化工具说明、确认按钮跟随确认动作、色点越界回退、滑块带当前值）、简洁无障碍标签、语言选项名。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。

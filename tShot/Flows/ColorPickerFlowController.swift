@@ -28,18 +28,8 @@ final class ColorPickerFlowController {
         guard !isBusy else { return }
         previousApp = NSWorkspace.shared.frontmostApplication
 
-        guard ScreenPermission.isGranted else {
-            if !NSApp.isActive {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            // 与截图一致：系统授权弹窗只弹一次（用户拒绝过就只给自家提示）
-            if ScreenPermission.shouldRequest {
-                ScreenPermission.request()
-            }
-            ScreenPermissionAlert.present()
-            return
-        }
-        ScreenPermission.noteGranted()
+        // 与截图同一套权限引导：首次系统弹窗 / 之后打开系统设置；授权完回来自动继续取色
+        guard ensureScreenRecordingPermission(.colorPicker) else { return }
 
         let point = NSEvent.mouseLocation
         guard let screen = screen(containing: point) else {
