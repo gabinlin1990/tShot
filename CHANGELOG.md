@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 开发：本地 CI 脚本（与线上 CI 同口径）
+- 新增 `scripts/ci-local.sh`：依次跑 `scripts/test.sh`（typecheck + 断言）与 `xcodebuild test`（验证 Xcode 工程 / `tShotTests` target 配置），零第三方依赖、不联网、`CODE_SIGNING_ALLOWED=NO`
+- 自动定位 Xcode：优先 `DEVELOPER_DIR`，其次 `xcode-select -p`，兜底 `/Applications/Xcode.app`（系统仅装 Command Line Tools 时也能跑）
+- `.githooks/pre-push` 改为执行 `scripts/ci-local.sh`；同步 `AGENTS.md`、`docs/TESTING.md`、`docs/DEVELOPMENT.md`
+
 ### 修复：摄像头画中画补 App Sandbox 摄像头 entitlement
 - `tShot.entitlements` 增加 `com.apple.security.device.camera`（沙盒访问摄像头必需；配合 `Config/Info.plist` 的 `NSCameraUsageDescription` 与 11 份 `InfoPlist.strings`）
 - 权限口径同步：`SECURITY.md` 补摄像头（录制画中画）与输入监控（按键显示 / 点击光圈等全局监听，未授权降级）；`docs/SANDBOX.md` 补 entitlement 与真机验证项（摄像头授权 / 拒绝降级、按键显示未授权只记 tShot 内按键）；`docs/USAGE.md` 新增「权限速查」表

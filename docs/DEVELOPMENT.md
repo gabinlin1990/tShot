@@ -5,8 +5,9 @@
 ## 环境与构建
 
 - macOS 14+，Xcode 27（开发环境：macOS 27.3 / Xcode 27.3 / Swift 6.4）
-- 打开 `tShot.xcodeproj` 按 ⌘R 运行；命令行跑断言 `bash scripts/test.sh` 或
+- 打开 `tShot.xcodeproj` 按 ⌘R 运行；命令行跑断言 `bash scripts/test.sh`、本地 CI `bash scripts/ci-local.sh`（含 `xcodebuild test`）或
   `xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test`
+- `scripts/ci-local.sh` 会自动找 Xcode（优先 `DEVELOPER_DIR`，其次 `xcode-select -p`，兜底 `/Applications/Xcode.app`），不联网、不签名
 - 工程使用 Xcode 新格式 `project.xcproj`（JSON）+ 同步文件夹引用：`tShot/` 下新增 `.swift` 文件**无需改工程**；但被单测用到的 `tShot/Capabilities/` 纯逻辑文件需要同时加入：
   1. `scripts/test.sh` 编译列表
   2. `tShot.xcodeproj/project.xcproj` 里 `tShotTests` target 的 `file-reference` 列表（`kind: "file-reference"`，membership 形如 `"tShotTests/compile-sources"`）
@@ -36,7 +37,7 @@
 
 ## 提交与本地护栏
 
-- 启用仓库自带钩子：`bash scripts/install-git-hooks.sh`（`git push` 前自动执行 `scripts/test.sh`）
+- 启用仓库自带钩子：`bash scripts/install-git-hooks.sh`（`git push` 前自动执行 `scripts/ci-local.sh`）
 - 引号风格、命名尽量跟随现有文件；改动较大时同步更新对应 `docs/*.md`
 
 ## 状态 / 发布待办（App Store 上架前）

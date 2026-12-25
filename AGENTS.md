@@ -18,7 +18,8 @@ tShot 是一款 macOS 原生截图 / 录屏工具。Swift + AppKit + ScreenCaptu
 
 ```bash
 bash scripts/test.sh      # 类型检查全部源码 + 编译运行测试断言（必跑）
-bash scripts/install-git-hooks.sh   # 可选：push 前自动跑测试
+bash scripts/ci-local.sh  # 本地 CI：test.sh + xcodebuild test（与线上 CI 同口径）
+bash scripts/install-git-hooks.sh   # 可选：push 前自动跑 scripts/ci-local.sh
 open tShot.xcodeproj      # Xcode 里 ⌘R 运行 / ⌘U 跑测试
 xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
 ```
@@ -35,7 +36,7 @@ tShot/Flows/          流程编排（截图 / 录屏 / 长截图）
 tShot/Capabilities/   能力层：OCR / Recording / LongCapture，对外只暴露窄协议 + 纯数据模型
 Tests/                断言代码（CLI + XCTest 共用）
 tShotTests/           XCTest 入口包装
-scripts/              test.sh、release.sh（通用发版）、release.conf、make-release.sh、install-git-hooks.sh
+scripts/              test.sh、ci-local.sh、release.sh（通用发版）、release.conf、make-release.sh、install-git-hooks.sh
 docs/                 项目文档
 ```
 

@@ -4,6 +4,7 @@
 
 ```bash
 bash scripts/test.sh          # CLI：typecheck 全部源码 + 编译纯逻辑与 Tests/*.swift 跑断言
+bash scripts/ci-local.sh      # 本地 CI：scripts/test.sh + xcodebuild test（与线上 CI 同口径）
 ```
 
 或直接用 Xcode 跑同一套断言（`tShotTests` 是独立的逻辑测试 bundle，不启动 App，与 `scripts/test.sh` 同构）：
@@ -71,7 +72,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 ## 开发时建议
 
-- 提交 / push 前可以启用仓库自带的钩子：`bash scripts/install-git-hooks.sh`（启用后 `git push` 前自动跑 `scripts/test.sh`）
+- 提交 / push 前可以启用仓库自带的钩子：`bash scripts/install-git-hooks.sh`（启用后 `git push` 前自动跑 `scripts/ci-local.sh`，包含 `xcodebuild test`）
 - 纯逻辑改动请先补单测；AppKit 界面部分至少保证 `swiftc -typecheck` 通过
 - **新增能力（v1.0.30）**：`WindowCapturePickerTests` 23（鼠标下窗口选取 / 遮挡剔除）、`RecordingTrimTests` 108 + `RecordingTrimExportTests` 80（裁剪区间纯逻辑：单段夹取拖动、多段分割 / 删段 / 拖动微调 / 播放跳过空隙 / 多段文案与帧数；真实 mp4 / HEVC / gif / HEIC 动图导出（HEVC 保留 hvc1 与音轨）、2 秒 GIF 多段拼接与边界帧截断、MP4 多段拼接保留音轨）、`AutoScrollPlanTests` 178（自动滚动节奏/自适应/权限/坐标换算）。
 - **录屏叠加增强**（`Tests/Domain/RecordingOverlayTests.swift`，74 项）：键盘按键文字拼装（字母 / 组合键修饰顺序 / 空格 / 回车 / 方向键 / 功能键 / 无字符回退 / 纯修饰键不显示）、淡出曲线与可见条目过滤（过期剔除、最多 4 条）；叠加几何（标注视图坐标 → 输出像素变换、右下角画中画宽高比 / 留白 / 竖构图限高 / 圆角、按键字号夹取 / 胶囊尺寸 / 整排居中不重叠）；音量表（dB 归一化、点亮段数、警示段、上升快回落慢）；`RecordingOverlayState`（标注增删撤销清空、按键、reset）；`RecordingOptionsStore` 新字段往返与老快照回退；`RecordingCompositor` 像素级验证（无叠加原样返回、标注只描边且上下方向正确、摄像头画中画与外部不变、按键胶囊底色、过期按键不合成）；`AccessibilityItemsTests` / `AccessibilityAuditTests` 同步控制条新增「标注 / 按键 / 镜头」开关（3 开关、11 个焦点控件）
