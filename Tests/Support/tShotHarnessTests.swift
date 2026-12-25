@@ -79,6 +79,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runAutoScrollPlanTests(), 0, "自动滚动决策断言有失败")
     }
 
+    func testAutoScrollLoop() {
+        XCTAssertEqual(runAutoScrollLoopTests(), 0, "自动滚动闭环仿真断言有失败")
+    }
+
     func testOCRCrop() {
         XCTAssertEqual(runOCRCropTests(), 0, "OCR 裁剪断言有失败")
     }
@@ -258,6 +262,4 @@ final class tShotHarnessTests: XCTestCase {
     func testPermissionResume() {
         XCTAssertEqual(runPermissionResumeTests(), 0, "授权后自动继续（偏好 / 等待状态机）断言有失败")
     }
-    }
-
 }

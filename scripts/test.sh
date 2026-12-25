@@ -177,6 +177,7 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
   Tests/Domain/AutoScrollPlanTests.swift \
+  Tests/Domain/AutoScrollLoopTests.swift \
   Tests/Capabilities/LongCapture/CanvasBufferTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/DocumentModelTests.swift \

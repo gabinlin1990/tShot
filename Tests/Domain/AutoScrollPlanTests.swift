@@ -78,19 +78,54 @@ func runAutoScrollPlanTests() -> Int {
                   "上一帧没拼上 → 这一拍不发事件，停顿更久")
     tb.expectEqual(failing.stepsInBurst, 0, "失败后这一轮作废")
     tb.expectEqual(failing.lines, policy.baseLines / 2, "失败一次步长减半")
-    tb.expectEqual(failing.next(healthy), .scroll(lines: policy.baseLines / 2, after: policy.stepInterval),
-                  "恢复后用更小的步长继续")
+    tb.expectEqual(failing.respondedFailureCount, 1, "记住已经为第 1 次连续失败停过一拍")
 
-    tb.expectEqual(failing.next(.init(consecutiveFailures: 1)), .wait(after: policy.holdAfterFailure),
-                  "再失败一次：继续停")
-    tb.expectEqual(failing.lines, max(policy.minLines, policy.baseLines / 4), "步长再减半")
+    // 同一个失败数第二拍（停过一拍但画面没动、没有新帧来清失败）：
+    // 必须用减半后的步长试探，不能一直等 —— 不滚 → 画面不动 → 永远等不到新帧清零失败 → 卡死
+    tb.expectEqual(failing.next(.init(consecutiveFailures: 1)),
+                  .scroll(lines: policy.baseLines / 2, after: policy.stepInterval),
+                  "同一个失败数不再干等 → 用当前（已减半）步长探一步")
+    tb.expectEqual(failing.lines, policy.baseLines / 2, "试探那一拍不再重复减半")
+    tb.expectEqual(failing.respondedFailureCount, 1, "试探不改变失败计数记忆")
 
-    // 继续失败：步长不会掉到 minLines 以下，也不会提前停
-    for _ in 0..<(policy.failureStopThreshold - 1) {
-        let action = failing.next(.init(consecutiveFailures: 1))
-        tb.expectEqual(action, .wait(after: policy.holdAfterFailure), "没到阈值只停顿不停止")
-        tb.expect(failing.lines >= policy.minLines, "步长不低于 minLines")
+    tb.expectEqual(failing.next(.init(consecutiveFailures: 2)), .wait(after: policy.holdAfterFailure),
+                  "试探又拼不上（失败数 1→2）：新的失败数 → 再停一拍")
+    tb.expectEqual(failing.lines, max(policy.minLines, policy.baseLines / 4), "新失败再减半")
+    tb.expectEqual(failing.next(.init(consecutiveFailures: 2)),
+                  .scroll(lines: max(policy.minLines, policy.baseLines / 4), after: policy.stepInterval),
+                  "同一个第 2 次失败也只停一拍，接着用小步长试探")
+    tb.expectEqual(failing.next(healthy),
+                  .scroll(lines: max(policy.minLines, policy.baseLines / 4), after: policy.stepInterval),
+                  "拼上了（失败清零）→ 用当前小步长继续")
+    tb.expectEqual(failing.respondedFailureCount, 0, "失败清零后失败记忆归零")
+
+    // 失败数逐次累加（每次都是新失败）：每档都是「先停一拍、再试探」，步长不低于 minLines、不到阈值不停
+    var climbing = AutoScrollPlan()
+    _ = climbing.next(healthy)
+    var probes = 0
+    for failures in 1...(policy.failureStopThreshold - 1) {
+        let first = climbing.next(.init(consecutiveFailures: failures))
+        tb.expectEqual(first, .wait(after: policy.holdAfterFailure), "第 \(failures) 次失败：先停一拍")
+        tb.expect(climbing.lines >= policy.minLines, "第 \(failures) 次失败：步长不低于 minLines")
+        let second = climbing.next(.init(consecutiveFailures: failures))
+        if case .scroll(let lines, let after) = second {
+            tb.expectEqual(lines, climbing.lines, "第 \(failures) 次失败：试探用的就是当前步长")
+            tb.expectEqual(after, policy.stepInterval, "第 \(failures) 次失败：试探间隔 = stepInterval")
+            probes += 1
+        } else {
+            tb.expect(false, "第 \(failures) 次失败：同一失败数第二拍应是小步试探，实际 \(second)")
+        }
     }
+    tb.expectEqual(probes, policy.failureStopThreshold - 1, "不到阈值前每档失败都还能试探滚动")
+
+    // 失败清零后记忆归零：下一次再失败仍然是「先停一拍」而不是直接试探
+    var relapsed = AutoScrollPlan()
+    _ = relapsed.next(healthy)
+    _ = relapsed.next(.init(consecutiveFailures: 1))
+    _ = relapsed.next(healthy)
+    tb.expectEqual(relapsed.respondedFailureCount, 0, "拼上（失败清零）后失败记忆归零")
+    tb.expectEqual(relapsed.next(.init(consecutiveFailures: 1)), .wait(after: policy.holdAfterFailure),
+                  "下一次单次失败仍先停一拍，不直接试探")
 
     // ============================================================
     // MARK: - 连续失败到阈值 → 自动停止
@@ -179,9 +214,9 @@ func runAutoScrollPlanTests() -> Int {
     // ============================================================
 
     var recovering = AutoScrollPlan()
-    _ = recovering.next(.init(consecutiveFailures: 1))   // lines → 4
+    _ = recovering.next(.init(consecutiveFailures: 1))   // lines → 4（第 1 次失败：停一拍）
     tb.expectEqual(recovering.lines, policy.baseLines / 2, "先掉到一半")
-    _ = recovering.next(.init(consecutiveFailures: 1))   // lines → 2（minLines）
+    _ = recovering.next(.init(consecutiveFailures: 2))   // lines → 2（新失败 2：再停一拍、减半）
     tb.expectEqual(recovering.lines, policy.minLines, "再掉到 minLines")
     // 跑完整的一轮（burstSteps 步 + 1 拍停顿）→ 步长 +recoveryStep
     for _ in 0..<policy.burstSteps { _ = recovering.next(healthy) }

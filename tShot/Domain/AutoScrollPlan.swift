@@ -106,6 +106,10 @@ struct AutoScrollPlan: Equatable, Sendable {
     private(set) var lastCanvasHeight: Int?
     /// 连续多少拍画布高度没再增长
     private(set) var noProgressBeats: Int = 0
+    /// 上一次「减半 + 停顿」是对第几次连续失败做的（0 = 最近没在处理失败）。
+    /// 用来区分「新的失败」和「停过一拍、反馈里还是同一个失败数」——后者必须发一小步试探，
+    /// 否则不滚动 → 画面不动 → 永远等不到新帧来把 consecutiveFailures 清零 → 卡死到无进度误停
+    private(set) var respondedFailureCount: Int = 0
 
     init(policy: AutoScrollPolicy = .default) {
         self.policy = policy
@@ -127,10 +131,20 @@ struct AutoScrollPlan: Equatable, Sendable {
         }
         // 有失败：这一轮作废、步长减半、停久一点等配准追上（不直接停）
         if feedback.consecutiveFailures > 0 {
+            if feedback.consecutiveFailures == respondedFailureCount {
+                // 已经为这个失败数停过一拍，反馈里还是同一个数（没有新帧拼上把它清零）：
+                // 不能再接着等 —— 不滚就没有画面位移、就没有新帧、失败永远清不掉。
+                // 用减半后的步长发一小步试探：拼上了自然清零，拼不上失败数会累加到阈值
+                stepsInBurst += 1
+                totalSteps += 1
+                return .scroll(lines: lines, after: policy.stepInterval)
+            }
+            respondedFailureCount = feedback.consecutiveFailures
             stepsInBurst = 0
             lines = policy.clampLines(lines / 2)
             return .wait(after: policy.holdAfterFailure)
         }
+        respondedFailureCount = 0
         // 一轮发满 → 停顿一下，并让步长慢慢恢复到基准
         if stepsInBurst >= policy.burstSteps {
             stepsInBurst = 0

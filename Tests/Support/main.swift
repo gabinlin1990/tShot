@@ -22,6 +22,7 @@ private let testRunners: [() -> Int] = [
     runThumbnailNotificationTests, runHotKeyConflictTests, runConfigRobustnessTests,
     runLaunchGuideDiagnosticsTests, runUpdateTests, runWindowCapturePickerTests,
     runRecordingTrimTests, runRecordingTrimExportTests, runAutoScrollPlanTests,
+    runAutoScrollLoopTests,
     runOutputTransformTests, runFileNameTemplateTests, runColorToolsTests,
     runVersionedSnapshotStoreTests, runSettingsFormLayoutTests, runTranslationTests,
     runAutomationCommandTests,
