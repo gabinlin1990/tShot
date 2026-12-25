@@ -65,6 +65,13 @@ struct CapturePacer: Equatable, Sendable {
         min(max(value, fastest), slowest)
     }
 
+    /// 下一轮真正该睡多久：抓帧节奏给的是「两次抓帧起点之间」的目标周期，
+    /// 抓屏 + 转像素 + 配准已经花掉 `workElapsed`，睡眠只补剩余部分。
+    /// 开销已经超过目标时返回 0（立刻抓下一帧），别把目标周期变成「目标 + 开销」。
+    static func remainingDelay(target: TimeInterval, workElapsed: TimeInterval) -> TimeInterval {
+        max(0, target - max(0, workElapsed))
+    }
+
     /// 用「快速对比出来的位移比例」+ 距上一帧过了多久，算下一次的采样间隔（中庸的那一档）。
     /// 位移比例 = 这一帧内容移动的线数 / 帧长 → 速度 = 比例 / elapsed
     /// → 想让每帧移动 targetShiftFraction 帧长 → 间隔 = elapsed * targetShiftFraction / 比例

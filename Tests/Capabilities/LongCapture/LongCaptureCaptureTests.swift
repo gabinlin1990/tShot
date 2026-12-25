@@ -139,6 +139,16 @@ func runLongCaptureCaptureTests() -> Int {
     tb.expectEqual(CapturePacer.clamp(0), CapturePacer.fastest, "clamp 下限")
     tb.expectEqual(CapturePacer.clamp(99), CapturePacer.slowest, "clamp 上限")
 
+    // 睡眠扣掉抓帧 + 配准耗时：真实周期 = 目标间隔（而不是目标 + 开销）
+    tb.expectClose(CapturePacer.remainingDelay(target: 0.045, workElapsed: 0.02), 0.025,
+                   "目标 45ms、抓帧+配准花了 20ms → 只补睡 25ms")
+    tb.expectEqual(CapturePacer.remainingDelay(target: 0.045, workElapsed: 0.045), 0,
+                   "开销刚好等于目标 → 不睡")
+    tb.expectEqual(CapturePacer.remainingDelay(target: 0.045, workElapsed: 0.08), 0,
+                   "开销超过目标 → 不睡，立刻下一帧")
+    tb.expectClose(CapturePacer.remainingDelay(target: 0.045, workElapsed: -1), 0.045,
+                   "负耗时按 0 处理")
+
     // ============================================================
     // MARK: - 速度自适应采样（快速对比位移 → 中庸的采样间隔）
     // ============================================================

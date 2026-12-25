@@ -263,17 +263,25 @@ final class LongCaptureController: @unchecked Sendable {
             let elapsed = lastTickDate.map { now.timeIntervalSince($0) } ?? CapturePacer.normal
             lastTickDate = now
             // 滚动中：用「快速对比出来的位移比例」估速度，按中庸的目标位移（≈1/4 帧长）定采样间隔
+            let target: TimeInterval
             if let fraction = outcome.shiftFraction {
-                return pacer.adapt(toShiftFraction: fraction, elapsed: elapsed)
+                target = pacer.adapt(toShiftFraction: fraction, elapsed: elapsed)
+            } else {
+                // 没新画面（和上一帧一模一样）按「没动」处理：节奏会自己放慢，省电
+                target = pacer.adapt(to: outcome.result ?? .ignored)
             }
-            // 没新画面（和上一帧一模一样）按「没动」处理：节奏会自己放慢，省电
-            return pacer.adapt(to: outcome.result ?? .ignored)
+            // 目标间隔是两次抓帧的周期：抓屏+配准已经花掉的时间要从睡眠里扣掉
+            return CapturePacer.remainingDelay(target: target,
+                                               workElapsed: Date().timeIntervalSince(now))
         } catch {
             if !isPaused, !isFinished {
-                let message = L10n.t("抓帧失败：%@", "Frame capture failed: %@", String(describing: (error.localizedDescription)))
+                let message = L10n.t("抓帧失败：%@", "Frame capture failed: %@",
+                                     String(describing: (error.localizedDescription)))
                 await MainActor.run { self.reportCaptureError(message) }
             }
-            return pacer.adapt(to: .failed(.lowConfidence(bestCost: .infinity)))
+            let target = pacer.adapt(to: .failed(.lowConfidence(bestCost: .infinity)))
+            return CapturePacer.remainingDelay(target: target,
+                                               workElapsed: Date().timeIntervalSince(now))
         }
     }
 

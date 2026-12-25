@@ -27,6 +27,10 @@
 - 打码样式存入 `ToolStyleStore` 版本化快照（老快照缺失或未知值回退马赛克），选中已有打码标注时显示/编辑它自己的类型
 - 测试：`AnnotationPainterTests` 补纯色色块像素与高斯模糊平滑 / 边缘断言（预览与导出一致覆盖三种打码）；`ToolbarLayoutTests` / `AccessibilityItemsTests` / `DocumentModelTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言
 
+### 修复：长截图抓帧节拍把抓屏+配准开销叠加到间隔上（实际周期偏长）
+- `CapturePacer.remainingDelay(target:workElapsed:)`：`CapturePacer` 给的是两次抓帧起点之间的目标周期，之前控制器在「抓屏 + 转像素 + 配准」之后又整段睡满目标间隔，真实周期 = 目标 + 开销（约 2 倍），快滚时更容易丢帧；现在睡眠只补 `max(0, 目标 - 本轮耗时)`，开销超过目标就立刻抓下一帧
+- 测试：`LongCaptureCaptureTests` 补 `remainingDelay` 断言（扣开销 / 刚好用完 / 超支 / 负耗时）
+
 ### 文档：README 支持中英文切换
 - 新增 `README.en.md` 英文版（与中文版内容同步：安装与首次打开、快捷键与用法、功能、自行编译、文档索引、许可证）；`README.md` 顶部加 `简体中文 | English` 切换链接，英文版顶部可切回中文
 - 注：`docs/` 下详细文档目前仍为中文
