@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>tShot 自动滚动标定台</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  /* ?smooth=1 时开启 CSS 平滑滚动，用来模拟带滚动动画的 App */
+  html.smooth { scroll-behavior: smooth; }
+  #topbar {
+    position: sticky; top: 0; z-index: 2;
+    background: #1d2733; color: #dce6f2;
+    font: 600 14px/34px -apple-system, "PingFang SC", sans-serif;
+    padding: 0 14px;
+    border-bottom: 2px solid #4b5a6c;
+  }
+  #rows { font: 15px/24px ui-monospace, "SF Mono", Menlo, monospace; color: #1b2430; }
+  .row { height: 24px; white-space: nowrap; padding: 0 12px; }
+  .row:nth-child(even) { background: #f3f6fa; }
+  .row b { color: #0a4d8c; }
+</style>
+</head>
+<body>
+<div id="topbar">tShot 自动滚动标定台 · <span id="status">等待滚动</span></div>
+<div id="rows"></div>
+<script>
+(function () {
+  "use strict";
+  const q = new URLSearchParams(location.search);
+  const rowCount = Math.max(50, parseInt(q.get("rows") || "1500", 10) || 1500);
+  if (q.get("smooth") === "1") document.documentElement.classList.add("smooth");
+
+  // 确定性伪随机词：同一行号永远同一个词，保证配准有纹理且可重复
+  const words = ["alpha","bravo","carry","delta","echo","flint","gamma","hotel","ivory","juliet",
+                 "kilo","lemon","metro","north","olive","piano","quartz","river","sigma","tango"];
+  function rowText(i) {
+    let s = (i * 2654435761) >>> 0;
+    const a = words[s % words.length];
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const b = words[s % words.length];
+    s = (s * 22695477 + 1) >>> 0;
+    const c = words[s % words.length];
+    const n = (s % 90000) + 10000;
+    return "ROW " + String(i).padStart(5, "0") + " · " + a + " " + b + " " + c + " · " + n + " · " + (i * 7919 % 100000);
+  }
+  const frag = document.createDocumentFragment();
+  for (let i = 1; i <= rowCount; i++) {
+    const d = document.createElement("div");
+    d.className = "row";
+    d.id = "r" + i;
+    d.textContent = rowText(i);
+    frag.appendChild(d);
+  }
+  document.getElementById("rows").appendChild(frag);
+  document.getElementById("topbar").textContent +=
+    " · " + rowCount + " 行 · 视口 " + window.innerHeight + "px · 文档 " + document.documentElement.scrollHeight + "px";
+
+  // —— 遥测：每个 scroll 事件的 (浏览器墙钟 ms, scrollY)，50ms 一批 beacon 回传 ——
+  const pending = [];
+  let lastY = Math.round(window.scrollY);
+  window.addEventListener("scroll", function () {
+    const y = Math.round(window.scrollY);
+    if (y !== lastY) {
+      pending.push([Date.now(), y]);
+      lastY = y;
+    }
+  }, { passive: true });
+
+  function flush() {
+    const batch = pending.splice(0);
+    if (batch.length) {
+      navigator.sendBeacon("/scroll", JSON.stringify({ t: Date.now(), events: batch }));
+    }
+  }
+  setInterval(flush, 50);
+  window.addEventListener("beforeunload", flush);
+  setInterval(function () {
+    if (!pending.length && performance.now() > 500) {
+      navigator.sendBeacon("/meta", JSON.stringify({
+        t: Date.now(), innerHeight: window.innerHeight,
+        scrollHeight: document.documentElement.scrollHeight,
+        scrollY: Math.round(window.scrollY), dpr: window.devicePixelRatio,
+        smooth: document.documentElement.classList.contains("smooth")
+      }));
+    }
+  }, 1000);
+  navigator.sendBeacon("/meta", JSON.stringify({
+    t: Date.now(), innerHeight: window.innerHeight,
+    scrollHeight: document.documentElement.scrollHeight,
+    scrollY: Math.round(window.scrollY), dpr: window.devicePixelRatio,
+    smooth: document.documentElement.classList.contains("smooth"),
+    ua: navigator.userAgent
+  }));
+})();
+</script>
+</body>
+</html>

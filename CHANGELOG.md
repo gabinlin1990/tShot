@@ -20,6 +20,44 @@
 - UI / 文档：选区边框提示与预览空态改为「支持向下 / 向上」；README / FEATURES / USAGE / ARCHITECTURE / TESTING 同步；横向滚动仍不支持
 - 测试：`LongCaptureSessionTests` 补向上识别 / 续拼 / 反向忽略 / 带符号 hint 快路径；`LongCaptureCaptureTests` 补向上吸顶栏、底栏、双栏与反向滚回；`CanvasBufferTests` 补 `prepareUpward` / `appendUp` / 头部保持 / 顶部预览 / 内存后端向上前插
 
+### 优化：长截图自动滚动默认显示 + 闭环步长 + 光标离开选区自动停止
+- `AutoScrollFeature.isEnabled` 默认改为显示（`false` 仍可用 defaults / `TSHOT_AUTO_SCROLL=0` 隐藏），预览面板默认出现「自动滚动 / 停止滚动」按钮
+- `AutoScrollPlan` 闭环步长：`Feedback` 增加 `canvasHeightPx` / `viewportHeightPx`；`AutoScrollPolicy.targetShiftFraction = 0.25`；用「画布高度增量 ÷ 已发滚轮行数」实测 lines→像素（1/2 平滑），按「选区帧高 × 目标比例 ÷ 每行像素」定步长；失败步长减半并退避，一轮后逐档恢复；未量到换算时保持原基准步长行为
+- `LongCaptureController` 把画布高度 + 选区帧高同步进反馈；`AutoScrollEventPoster` 带选区矩形，`cursorLeftSelection()` 检测到用户鼠标移出选区即停滚；新增 `AutoScrollStopReason.cursorLeftSelection` 及中英文提示
+- 测试：`AutoScrollPlanTests` 补闭环步长 / 实测换算 / 失败退避 / 最大步长夹取 / 默认开启 / 光标离开提示与选区矩形换算断言
+
+### 修复：长截图补齐底部固定栏（底栏不再重复拼进长图 / 不再污染重叠区）
+- `FixedBandDetector.trailingBand`：从尾侧检测逐帧不变的底部工具栏（与吸顶栏共用同一套判定：至少一条非纯色线、没在滚不算、超过半屏截半）；`StitchConfig` 新增 `trailingFixedBandLines` 与 `withFixedBands(leading:trailing:)`
+- `ScrollStitch` / `BlockRegistration` 按「有效帧高 = 帧高 − 底栏高」配准（底栏不参与探针与整段比对）；`CanvasBuffer.appendDown(..., trailingBand:)` 从内容区底部追加新行、跳过帧尾底栏
+- `LongCaptureSession` 同时检测顶部 / 底部条带（各自 miss 计数、连续 3 帧检测不到清零）；方向锁定前识别到底栏时裁掉首帧误收的底栏（`CanvasBuffer.dropTrailingRows`），后续追加都不含底栏
+- 文档：`docs/FEATURES.md` 修正「底栏 / 侧栏」口径（当前支持顶部吸顶栏 + 底部固定栏，不含侧栏）
+- 测试：`LongCaptureCaptureTests` 补底栏检测 / 配准 / 会话拼接断言，`CanvasBufferTests` 补带 trailingBand 追加与裁行断言
+
+### 修复：长截图抓帧节拍把抓屏+配准开销叠加到间隔上（实际周期偏长）
+- `CapturePacer.remainingDelay(target:workElapsed:)`：`CapturePacer` 给的是两次抓帧起点之间的目标周期，之前控制器在「抓屏 + 转像素 + 配准」之后又整段睡满目标间隔，真实周期 = 目标 + 开销（约 2 倍），快滚时更容易丢帧；现在睡眠只补 `max(0, 目标 - 本轮耗时)`，开销超过目标就立刻抓下一帧
+- 测试：`LongCaptureCaptureTests` 补 `remainingDelay` 断言（扣开销 / 刚好用完 / 超支 / 负耗时）
+
+### 优化：长截图帧间位移估计提速并带符号 + 快滚提示窗口自适应
+- `FrameChangeProbe.estimateShift` 从「逐位移 × 整帧重叠扫描」O(行数²) 改为唯一行指纹投票 O(行数)（只对得票最高的少数候选用 overlap 比例复核；重复行过多时退回原逐位移兜底），并返回带符号位移（正数 = 向下滚，负数 = 向上滚）
+- `BlockRegistration.focusRadius(forHint:frameLines:)`：帧间位移提示的搜索半径不再固定（旧 64 行），基准 96 行、按提示一半放大、最多半帧，避免快滚时提示超出窗口直接退化到完整搜索
+- 测试：`LongCaptureCaptureTests` 补带符号位移与搜索半径断言
+
+### 新增：录屏后期裁剪支持多段保留 / 剪掉中段 / 拼接
+- 裁剪区间从「只留一段」扩为**多段保留**：`RecordingTrim` 改存 `segments: [RecordingTrimSegment]`（按时间升序、每段不短于 0.5 秒；相邻两段 = 切口还没拉开，拼满全程仍算未裁剪、不重复转码），`start` / `end` / `duration`（各段合计）等旧接口保持可用
+- 多段编辑纯逻辑（`Domain/RecordingTrim.swift`）：`splitting(at:totalDuration:)` 在播放头处把所在保留段切成两段；`removingSegment(at:)` / `removingSegment(containing:totalDuration:)` 剪掉某段（其余段自动接起来，只剩一段时不可剪）；`dragging` / `nudging` 按 `(段下标, 起点/终点)` 把手调整、不越过相邻段并保持每段最短时长；`clamped` 多段夹取（越界夹回、重叠合并、太短补足）
+- 预览窗裁剪条升级为多段：每段高亮显示、各有起止把手；新增「分割」按钮（在播放头处切开）与「剪掉此段」按钮（剪掉播放头所在的保留段）；刚分割开时贴合在接缝上的把手按拖动方向自动选择收左段终点 / 右段起点；`Tab` / `Shift+Tab` 在全部把手间依次切换，`←/→` 微调，`↑/↓` 上/下一个把手；VoiceOver 每段起止各暴露一个滑块（`recording.trim.<段>.<start|end>`，单段沿用旧 id / 标签）
+- 预览播放按保留段跳过剪掉的空隙（MP4 周期观察者与 GIF 逐帧播放器共用 `playbackJump`：落到空隙 / 段尾跳到下一段开头，最后一段播完回到第一段循环）；点裁剪条跳转改走 `nearestKeptTime`（空隙里贴到最近一段）；GIF 预览也更新播放头时间并支持分割 / 剪掉此段
+- 导出拼接（`Capabilities/Recording/RecordingTrimmer`）：MP4（H.264 / HEVC）把各保留段依次插入同一条视频轨 / 音轨后按对应编码器重编码导出（音轨按段截取并和视频对齐）；GIF / HEIC 动图按保留段顺序写出各段重叠帧（边界帧按重叠时长截断、输出延迟按容器精度量化不漂移），结果时长 = 各段时长之和
+- 测试：`RecordingTrimTests` 补多段（时长合计 / 夹取合并 / 分割 / 删段 / 多段拖动与微调 / 播放跳转 / 最近保留位置 / 多段文案与帧数换算）；`RecordingTrimExportTests` 补真实 2 秒 GIF 多段导出（含边界帧切开）与 MP4 多段拼接导出（保留音轨）；`AccessibilityAuditTests` 补多段滑块 id / 标签 / 动作 / 几何
+
+### 新增：全屏 / 窗口录屏直达
+- 状态栏菜单新增「全屏录屏」「窗口录屏」，并新增两个独立全局热键槽位：全屏录屏默认 ⌥⇧⌘R、窗口录屏默认 ⌥⇧⌘W；不进选区遮罩，直接录鼠标所在屏整屏 / 鼠标下最前面的可见普通窗口（排除自家 App 窗口；窗口按所在屏上的可见交集录制，不随窗口移动）
+- 直达入口沿用上次控制条保存的采集选项（帧率 / 清晰度 / 倒计时 / 光标 / 声音 / 麦克风），开倒计时会先显示红框并逐秒倒数、可点 ✕ 取消；停止确认 / 暂停 / 保存 / 预览与选区录屏共用同一链路
+- 快捷键配置同步：`HotKeySlot` 增至 10 个槽位（含持久化 key 与默认值）、设置 → 快捷键新增两个录制框与恢复默认、冲突检测覆盖新槽位（⌥⌘R / ⌥⌘W 加 Shift 区分）、录制新快捷键时一并 suspend / 重新注册、状态栏菜单快捷键显示、首次引导（10 行热键 + 窗口高度按行数算）、诊断信息与 9 份译文表同步更新
+- 权限引导：全屏 / 窗口录屏直达也接入「授权后自动继续」（`PermissionResumeAction.fullScreenRecording` / `.windowRecording`）
+- 纯逻辑：`RecordingGeometry.fullScreenRegion` / `windowRegion`（窗口与所在屏可见交集 / 非法回退 nil）；`WindowCandidateProvider.topmostWindow` 新增 `includeOwnWindows`（窗口录屏排除自家窗口，窗口截图行为不变）
+- 测试：`HotKeyConfigTests` / `HotKeyConflictTests` / `LaunchGuideDiagnosticsTests` / `L10nTooltipTests` 同步新槽位与译文计数；`RecordingTests` 补全屏 / 窗口录屏区域（完整 / 部分出屏 / 屏外 / 非法）
+
 ### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
 - 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
 - 源图容量预算：`ShelfStore` 设置快照增可选 `sourceBudgetBytes`（默认 512 MB，选项 256 MB / 512 MB / 1 GB / 2 GB / 4 GB，与最多保存张数互不覆盖，旧快照缺字段默认）；`sourceStorageBytes` / `pruneSourcesIfNeeded` / `enforceSourceBudget`：超预算从最旧独立源图 / 合成底图开始清理（连 doc 一起删、成品保留降级只读），最新一张与刚挂载 / 更新条目始终保留；`attachDocument` / `updateDocument` 自动执行；设置 → 截图 →「截图暂存」加「源图容量上限」下拉，调整即清理
@@ -60,7 +98,7 @@
 - 测试：`LongCaptureCaptureTests` 补有界帧队列 18 项断言（容量下限 / FIFO / 满队列投递返回 false 且不覆盖 / 取走后腾位 / removeAll / 空队列 dequeue 为 nil）
 
 ### 新增：权限引导「授权后自动继续」+ 设置页开关
-- 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
+- 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 全屏录屏 / 窗口录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
 - 设置 → 通用 新增「权限」分区：「授权后自动继续刚才的操作」开关（默认开，`PermissionResumePreferencesStore` 版本化快照，损坏 / 未知版本回退默认开）；关掉后恢复旧行为（只提示，不自动继续）
 - 架构：新增 `Domain/PermissionResume`（`PermissionResumeAction` / 偏好存储 / `PermissionResumeState` 等待状态机，纯逻辑）+ `App/PermissionResumeCenter`（0.5s 轻量轮询 + App 重新激活监听，授权后异步回调 AppDelegate 现有入口）；截图 / 录屏 / 取色 / OCR 权限检查统一走 `ensureScreenRecordingPermission`（系统授权弹窗只弹一次的策略不变），`ScreenPermissionAlert` / 录屏权限弹窗返回用户是否点了「打开系统设置」
 - 测试：新增 `PermissionResumeTests` 37 项（偏好默认值 / 版本化快照 / 损坏与未知版本回退 / 状态机 arm / 未授权保留 / 授权消费一次 / 取消 / 覆盖 / 超时边界）
@@ -99,12 +137,6 @@
 - 新增 GitHub issue 表单（Bug 报告 / 功能建议 / 安全私下报告链接）与 PR 模板；CONTRIBUTING 行为准则保留
 - 文档同步：`docs/DEVELOPMENT.md` 上架待办里的「不联网」表述改为「联网说明」
 
-### 优化：长截图自动滚动默认显示 + 闭环步长 + 光标离开选区自动停止
-- `AutoScrollFeature.isEnabled` 默认改为显示（`false` 仍可用 defaults / `TSHOT_AUTO_SCROLL=0` 隐藏），预览面板默认出现「自动滚动 / 停止滚动」按钮
-- `AutoScrollPlan` 闭环步长：`Feedback` 增加 `canvasHeightPx` / `viewportHeightPx`；`AutoScrollPolicy.targetShiftFraction = 0.25`；用「画布高度增量 ÷ 已发滚轮行数」实测 lines→像素（1/2 平滑），按「选区帧高 × 目标比例 ÷ 每行像素」定步长；失败步长减半并退避，一轮后逐档恢复；未量到换算时保持原基准步长行为
-- `LongCaptureController` 把画布高度 + 选区帧高同步进反馈；`AutoScrollEventPoster` 带选区矩形，`cursorLeftSelection()` 检测到用户鼠标移出选区即停滚；新增 `AutoScrollStopReason.cursorLeftSelection` 及中英文提示
-- 测试：`AutoScrollPlanTests` 补闭环步长 / 实测换算 / 失败退避 / 最大步长夹取 / 默认开启 / 光标离开提示与选区矩形换算断言
-
 ### 新增：系统级自动化入口（快捷指令 App Intents + `tshot://` URL Scheme）
 - URL Scheme：`Config/Info.plist` 注册 `tshot`（`CFBundleURLTypes`）；`tshot://<动作>` 支持 `capture` / `capture-fullscreen` / `capture-window` / `ocr` / `color-picker` / `pin-latest` / `history` / `repeat-last`。只接受单个动作，不带参数（带 query / fragment / 额外路径 / 未知动作会明确拒绝）；未启动时先缓存，`applicationDidFinishLaunching` 后补发
 - 快捷指令：新增 8 个 App Intents（每个动作一个 `AppIntent`，`openAppWhenRun = true`）+ `AutomationShortcutsProvider` 中英短语；动作标题 / 描述由系统本地化资源（`en.lproj` / `zh-Hans.lproj` 的 `Localizable.strings`）提供
@@ -112,26 +144,10 @@
 - 范围：fire-and-forget 触发，不等待截图 / OCR 完成、不回传结果；不包含录屏控制（避免任意本地进程通过 URL 静默开录）
 - 测试：新增 `AutomationCommandTests` 84 项（动作表 / URL 解析 / 互斥矩阵 / 中英错误文案）；`scripts/test.sh` 62 组 5541 项全过；同步 `docs/FEATURES.md` / `USAGE.md` / `ARCHITECTURE.md` / `TESTING.md`
 
-### 修复：长截图补齐底部固定栏（底栏不再重复拼进长图 / 不再污染重叠区）
-- `FixedBandDetector.trailingBand`：从尾侧检测逐帧不变的底部工具栏（与吸顶栏共用同一套判定：至少一条非纯色线、没在滚不算、超过半屏截半）；`StitchConfig` 新增 `trailingFixedBandLines` 与 `withFixedBands(leading:trailing:)`
-- `ScrollStitch` / `BlockRegistration` 按「有效帧高 = 帧高 − 底栏高」配准（底栏不参与探针与整段比对）；`CanvasBuffer.appendDown(..., trailingBand:)` 从内容区底部追加新行、跳过帧尾底栏
-- `LongCaptureSession` 同时检测顶部 / 底部条带（各自 miss 计数、连续 3 帧检测不到清零）；方向锁定前识别到底栏时裁掉首帧误收的底栏（`CanvasBuffer.dropTrailingRows`），后续追加都不含底栏
-- 文档：`docs/FEATURES.md` 修正「底栏 / 侧栏」口径（当前支持顶部吸顶栏 + 底部固定栏，不含侧栏）
-- 测试：`LongCaptureCaptureTests` 补底栏检测 / 配准 / 会话拼接断言，`CanvasBufferTests` 补带 trailingBand 追加与裁行断言
-
 ### 新增：隐私打码补高斯模糊与纯色色块
 - 打码工具（原马赛克）的「打码类型」菜单现可选 **马赛克 / 高斯模糊 / 纯色色块**：高斯模糊走 CoreImage（半径 4–40 点滑块，源图 clamp 扩展避免边缘透明），纯色色块用当前颜色实心填充（此时属性区显示颜色圆点 + 色盘、隐藏大小滑块）；三种打码统一预览与导出渲染，坐标手柄 / 拖动 / 复制 / 撤销 / 无障碍描述同步
 - 打码样式存入 `ToolStyleStore` 版本化快照（老快照缺失或未知值回退马赛克），选中已有打码标注时显示/编辑它自己的类型
 - 测试：`AnnotationPainterTests` 补纯色色块像素与高斯模糊平滑 / 边缘断言（预览与导出一致覆盖三种打码）；`ToolbarLayoutTests` / `AccessibilityItemsTests` / `DocumentModelTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言
-
-### 修复：长截图抓帧节拍把抓屏+配准开销叠加到间隔上（实际周期偏长）
-- `CapturePacer.remainingDelay(target:workElapsed:)`：`CapturePacer` 给的是两次抓帧起点之间的目标周期，之前控制器在「抓屏 + 转像素 + 配准」之后又整段睡满目标间隔，真实周期 = 目标 + 开销（约 2 倍），快滚时更容易丢帧；现在睡眠只补 `max(0, 目标 - 本轮耗时)`，开销超过目标就立刻抓下一帧
-- 测试：`LongCaptureCaptureTests` 补 `remainingDelay` 断言（扣开销 / 刚好用完 / 超支 / 负耗时）
-
-### 优化：长截图帧间位移估计提速并带符号 + 快滚提示窗口自适应
-- `FrameChangeProbe.estimateShift` 从「逐位移 × 整帧重叠扫描」O(行数²) 改为唯一行指纹投票 O(行数)（只对得票最高的少数候选用 overlap 比例复核；重复行过多时退回原逐位移兜底），并返回带符号位移（正数 = 向下滚，负数 = 向上滚）
-- `BlockRegistration.focusRadius(forHint:frameLines:)`：帧间位移提示的搜索半径不再固定（旧 64 行），基准 96 行、按提示一半放大、最多半帧，避免快滚时提示超出窗口直接退化到完整搜索
-- 测试：`LongCaptureCaptureTests` 补带符号位移与搜索半径断言
 
 ### 文档：README 支持中英文切换
 - 新增 `README.en.md` 英文版（与中文版内容同步：安装与首次打开、快捷键与用法、功能、自行编译、文档索引、许可证）；`README.md` 顶部加 `简体中文 | English` 切换链接，英文版顶部可切回中文

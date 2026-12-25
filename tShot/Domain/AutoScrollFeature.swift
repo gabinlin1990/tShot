@@ -28,4 +28,24 @@ enum AutoScrollFeature {
     static func parseBool(_ raw: String) -> Bool {
         ["1", "true", "yes", "on", "y"].contains(raw.lowercased())
     }
+
+    // MARK: - 闭环调参用的调试钩子（遥测脚本用，正常使用不设环境变量就完全不生效）
+
+    /// 长截图开始后自动开滚的延迟（秒）：`TSHOT_AUTO_SCROLL_AUTOSTART=1` → 1 秒后自动开始；
+    /// 不设 / 非法值 = 不自动开始（用户照旧点面板按钮）。
+    static let autostartEnvironmentKey = "TSHOT_AUTO_SCROLL_AUTOSTART"
+    /// 自动滚动跑多少秒后自己停：`TSHOT_AUTO_SCROLL_SECONDS=20`；不设 / 非正数 = 一直跑到会话自己停。
+    static let autostopEnvironmentKey = "TSHOT_AUTO_SCROLL_SECONDS"
+
+    static func debugAutostartDelay(environment: [String: String] = ProcessInfo.processInfo.environment) -> TimeInterval? {
+        guard let raw = environment[autostartEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let seconds = TimeInterval(raw), seconds >= 0 else { return nil }
+        return seconds
+    }
+
+    static func debugAutostopSeconds(environment: [String: String] = ProcessInfo.processInfo.environment) -> TimeInterval? {
+        guard let raw = environment[autostopEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let seconds = TimeInterval(raw), seconds > 0 else { return nil }
+        return seconds
+    }
 }

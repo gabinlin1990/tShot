@@ -31,15 +31,20 @@ enum FirstLaunchGuide {
     /// 引导窗标题 / 副标题
     static func title() -> String { L10n.t("欢迎使用 tShot", "Welcome to tShot") }
     static func subtitle() -> String {
-        L10n.t("八个全局快捷键，任何界面按下都能用（可在 设置… 里改）：",
-               "Eight global shortcuts that work anywhere (change them in Settings…):")
+        L10n.t("十个全局快捷键，任何界面按下都能用（可在 设置… 里改）：",
+               "Ten global shortcuts that work anywhere (change them in Settings…):")
     }
 
-    /// 八个热键行（截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色）
+    /// 引导窗列出的全局热键行数（与 `hotkeyRows` 行数一致，窗口高度也按它算）
+    static let hotkeyRowCount = 10
+
+    /// 十个热键行（截图 / 全屏截图 / 窗口截图 / 录屏 / 全屏录屏 / 窗口录屏 / 贴图 / 历史截图 / 文字识别 / 取色）
     static func hotkeyRows(capture: HotKeyConfig,
                            fullScreen: HotKeyConfig = .fullScreenDefaultValue,
                            window: HotKeyConfig = .windowDefaultValue,
                            recording: HotKeyConfig,
+                           fullScreenRecording: HotKeyConfig = .fullScreenRecordingDefaultValue,
+                           windowRecording: HotKeyConfig = .windowRecordingDefaultValue,
                            pin: HotKeyConfig,
                            history: HotKeyConfig = .historyDefaultValue,
                            ocr: HotKeyConfig = .ocrDefaultValue,
@@ -49,6 +54,8 @@ enum FirstLaunchGuide {
             Row(title: L10n.t("全屏截图", "Full screen"), value: fullScreen.displayString),
             Row(title: L10n.t("窗口截图", "Window"), value: window.displayString),
             Row(title: L10n.t("录屏", "Record screen"), value: recording.displayString),
+            Row(title: L10n.t("全屏录屏", "Full screen recording"), value: fullScreenRecording.displayString),
+            Row(title: L10n.t("窗口录屏", "Window recording"), value: windowRecording.displayString),
             Row(title: L10n.t("贴图", "Pin latest"), value: pin.displayString),
             Row(title: L10n.t("历史截图", "History"), value: history.displayString),
             Row(title: L10n.t("文字识别", "OCR"), value: ocr.displayString),

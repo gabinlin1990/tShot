@@ -82,13 +82,13 @@ private func rteImageSampleBuffer(ptsSeconds: Double, width: Int = 8, height: In
     return status == noErr ? sampleBuffer : nil
 }
 
-/// 造一段 10 帧 × 0.1 秒 = 1.0 秒的 GIF（10 fps）
-private func rteMakeGIF(at url: URL) throws {
+/// 造一段 frames 帧 × 0.1 秒的 GIF（默认 10 帧 = 1.0 秒，10 fps）
+private func rteMakeGIF(at url: URL, frames: Int = 10) throws {
     let writer = AnimatedImageVideoWriter()
     try writer.start(writingTo: url, pixelSize: RecordingPixelSize(width: 8, height: 8),
                      frameRate: 10, includesAudio: false, format: .gif)
-    for index in 0..<10 {
-        guard let buffer = rteImageSampleBuffer(ptsSeconds: Double(index) / 10.0, gray: UInt8(index * 20)) else {
+    for index in 0..<frames {
+        guard let buffer = rteImageSampleBuffer(ptsSeconds: Double(index) / 10.0, gray: UInt8((index * 20) % 256)) else {
             throw RecordingError.writerFailed("测试 GIF 帧构造失败")
         }
         writer.append(buffer)
@@ -358,6 +358,58 @@ func runRecordingTrimExportTests() -> Int {
         } else {
             tb.expect(false, "越界区间不应失败")
         }
+
+        // 两段都短于最短时长：各自补足到最后互相重叠 → 合并成一段（[0.1, 1.0]）
+        let tooShortTrim = RecordingTrim(segments: [
+            RecordingTrimSegment(start: 0.1, end: 0.3),
+            RecordingTrimSegment(start: 0.9, end: 0.95)
+        ])
+        if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: tooShortTrim, format: .gif) }) {
+            tb.expectClose(result.duration, 0.9, "太短的多段补足后重叠合并成一段（时长 0.9 秒）", tolerance: 0.001)
+            let after = rteReadGIF(result.url)
+            tb.expectEqual(after.frames, 9, "合并后 GIF 保留 9 帧")
+            tb.expectClose(after.totalDelay, 0.9, "合并后 GIF 总时长 0.9 秒", tolerance: 0.02)
+        } else {
+            tb.expect(false, "太短多段 GIF 裁剪不应失败")
+        }
+
+        // 多段裁剪 / 拼接（2 秒 GIF，每段不短于最短 0.5 秒）：[0.2,0.9) + [1.2,1.9) → 7 + 7 帧拼成 1.4 秒
+        let longGIFURL = root.appendingPathComponent("source-long.gif")
+        try rteMakeGIF(at: longGIFURL, frames: 20)
+        let longBefore = rteReadGIF(longGIFURL)
+        tb.expectEqual(longBefore.frames, 20, "长 GIF 有 20 帧")
+        tb.expectClose(longBefore.totalDelay, 2.0, "长 GIF 总时长 2.0 秒", tolerance: 0.05)
+        let longSource = RecordingResult(url: longGIFURL, duration: 2.0, frameCount: 20,
+                                         pixelSize: RecordingPixelSize(width: 8, height: 8), audioFrameCount: 0)
+        let multiLong = RecordingTrim(segments: [
+            RecordingTrimSegment(start: 0.2, end: 0.9),
+            RecordingTrimSegment(start: 1.2, end: 1.9)
+        ])
+        if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(longSource, trim: multiLong, format: .gif) }) {
+            tb.expect(result.url != longGIFURL, "多段裁剪写到新文件")
+            tb.expectClose(result.duration, 1.4, "多段结果时长 = 各段时长之和（0.7 + 0.7）", tolerance: 0.001)
+            tb.expectEqual(result.frameCount, 14, "多段结果帧数按保留总时长等比（20 帧 × 1.4/2.0）")
+            let after = rteReadGIF(result.url)
+            tb.expectEqual(after.frames, 14, "多段 GIF 共 14 帧（7 + 7 拼接）")
+            tb.expectClose(after.totalDelay, 1.4, "多段 GIF 总时长 1.4 秒", tolerance: 0.05)
+            tb.expectEqual(after.loopCount, 0, "多段 GIF 循环次数沿用原动图")
+        } else {
+            tb.expect(false, "GIF 多段裁剪不应失败")
+        }
+
+        // 多段且边界切在帧中间：[0.25,0.85) + [1.15,1.75) → 14 帧 / 1.2 秒（边界帧按重叠时长截断）
+        let partialMulti = RecordingTrim(segments: [
+            RecordingTrimSegment(start: 0.25, end: 0.85),
+            RecordingTrimSegment(start: 1.15, end: 1.75)
+        ])
+        if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(longSource, trim: partialMulti, format: .gif) }) {
+            tb.expectClose(result.duration, 1.2, "多段边界帧裁剪：时长 = 1.2 秒", tolerance: 0.001)
+            let after = rteReadGIF(result.url)
+            tb.expectEqual(after.frames, 14, "多段边界帧裁剪：14 帧（7 + 7）")
+            tb.expectClose(after.totalDelay, 1.2, "多段边界帧裁剪：总时长 1.2 秒", tolerance: 0.05)
+        } else {
+            tb.expect(false, "GIF 多段边界帧裁剪不应失败")
+        }
     } catch {
         tb.expect(false, "GIF 裁剪测试不应抛错：\(error)")
     }
@@ -408,6 +460,25 @@ func runRecordingTrimExportTests() -> Int {
             tb.expectClose(info.duration, 1.0, "只去尾：时长约 1.0 秒", tolerance: 0.25)
         } else {
             tb.expect(false, "MP4 只去尾裁剪不应失败")
+        }
+
+        // 多段裁剪 / 拼接：[0.2,0.7) + [1.2,1.7) → 拼成 1.0 秒，保留视频轨与音轨
+        let multiTrim = RecordingTrim(segments: [
+            RecordingTrimSegment(start: 0.2, end: 0.7),
+            RecordingTrimSegment(start: 1.2, end: 1.7)
+        ])
+        if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: multiTrim, format: .mp4) }) {
+            tb.expect(result.url != movieURL, "多段裁剪写到新文件")
+            tb.expectEqual(result.url.pathExtension, "mp4", "多段裁剪后的文件仍是 mp4")
+            tb.expect(FileManager.default.fileExists(atPath: movieURL.path), "多段裁剪原 mp4 仍在（由调用方决定何时删）")
+            tb.expectClose(result.duration, 1.0, "多段结果时长 = 各段时长之和（0.5 + 0.5）", tolerance: 0.001)
+            tb.expectEqual(result.frameCount, 15, "多段结果帧数按保留总时长等比（30 帧 × 1.0/2.0）")
+            let info = rteInspectMovie(result.url)
+            tb.expectEqual(info.videoTracks, 1, "多段裁剪后的 mp4 有 1 条视频轨")
+            tb.expectEqual(info.audioTracks, 1, "多段裁剪后的 mp4 保留音轨")
+            tb.expectClose(info.duration, 1.0, "多段裁剪后的 mp4 时长约 1.0 秒（两段拼在一起）", tolerance: 0.3)
+        } else {
+            tb.expect(false, "MP4 多段裁剪不应失败")
         }
 
         // 没有音轨的 mp4 也能裁（旧录制 / 未开声音）
