@@ -11,6 +11,8 @@ extension AppDelegate {
                 currentFullScreenConfig: { [weak self] in self?.fullScreenHotKeyCenter.config ?? .fullScreenDefaultValue },
                 currentWindowConfig: { [weak self] in self?.windowHotKeyCenter.config ?? .windowDefaultValue },
                 currentRecordingConfig: { [weak self] in self?.recordingHotKeyCenter.config ?? .recordingDefaultValue },
+                currentFullScreenRecordingConfig: { [weak self] in self?.fullScreenRecordingHotKeyCenter.config ?? .fullScreenRecordingDefaultValue },
+                currentWindowRecordingConfig: { [weak self] in self?.windowRecordingHotKeyCenter.config ?? .windowRecordingDefaultValue },
                 currentPinConfig: { [weak self] in self?.pinHotKeyCenter.config ?? .pinDefaultValue },
                 currentHistoryConfig: { [weak self] in self?.historyHotKeyCenter.config ?? .historyDefaultValue },
                 currentOCRConfig: { [weak self] in self?.ocrHotKeyCenter.config ?? .ocrDefaultValue },
@@ -23,6 +25,8 @@ extension AppDelegate {
                         self.fullScreenHotKeyCenter.suspend()
                         self.windowHotKeyCenter.suspend()
                         self.recordingHotKeyCenter.suspend()
+                        self.fullScreenRecordingHotKeyCenter.suspend()
+                        self.windowRecordingHotKeyCenter.suspend()
                         self.pinHotKeyCenter.suspend()
                         self.historyHotKeyCenter.suspend()
                         self.ocrHotKeyCenter.suspend()
@@ -32,6 +36,8 @@ extension AppDelegate {
                         self.fullScreenHotKeyCenter.register()
                         self.windowHotKeyCenter.register()
                         self.recordingHotKeyCenter.register()
+                        self.fullScreenRecordingHotKeyCenter.register()
+                        self.windowRecordingHotKeyCenter.register()
                         self.pinHotKeyCenter.register()
                         self.historyHotKeyCenter.register()
                         self.ocrHotKeyCenter.register()
@@ -49,6 +55,12 @@ extension AppDelegate {
                 },
                 onRecordingConfigChange: { [weak self] config in
                     self?.applyRecordingHotKey(config)
+                },
+                onFullScreenRecordingConfigChange: { [weak self] config in
+                    self?.applyFullScreenRecordingHotKey(config)
+                },
+                onWindowRecordingConfigChange: { [weak self] config in
+                    self?.applyWindowRecordingHotKey(config)
                 },
                 onPinConfigChange: { [weak self] config in
                     self?.applyPinHotKey(config)
@@ -100,6 +112,20 @@ extension AppDelegate {
         updateRecordingMenuShortcut()
     }
 
+    /// 应用新全屏录屏快捷键
+    func applyFullScreenRecordingHotKey(_ config: HotKeyConfig) {
+        fullScreenRecordingHotKeyCenter.update(config)
+        config.save(slot: .fullScreenRecording)
+        updateFullScreenRecordingMenuShortcut()
+    }
+
+    /// 应用新窗口录屏快捷键
+    func applyWindowRecordingHotKey(_ config: HotKeyConfig) {
+        windowRecordingHotKeyCenter.update(config)
+        config.save(slot: .windowRecording)
+        updateWindowRecordingMenuShortcut()
+    }
+
     /// 应用新贴图快捷键
     func applyPinHotKey(_ config: HotKeyConfig) {
         pinHotKeyCenter.update(config)
@@ -144,6 +170,8 @@ extension AppDelegate {
                 fullScreen: fullScreenHotKeyCenter.config,
                 window: windowHotKeyCenter.config,
                 recording: recordingHotKeyCenter.config,
+                fullScreenRecording: fullScreenRecordingHotKeyCenter.config,
+                windowRecording: windowRecordingHotKeyCenter.config,
                 pin: pinHotKeyCenter.config,
                 history: historyHotKeyCenter.config,
                 ocr: ocrHotKeyCenter.config,
@@ -189,6 +217,8 @@ extension AppDelegate {
         input.fullScreen = fullScreenHotKeyCenter.config
         input.window = windowHotKeyCenter.config
         input.recording = recordingHotKeyCenter.config
+        input.fullScreenRecording = fullScreenRecordingHotKeyCenter.config
+        input.windowRecording = windowRecordingHotKeyCenter.config
         input.pin = pinHotKeyCenter.config
         input.history = historyHotKeyCenter.config
         input.ocr = ocrHotKeyCenter.config

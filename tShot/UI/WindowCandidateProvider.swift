@@ -88,9 +88,11 @@ enum WindowCandidateProvider {
         SelectionSnap.topmostWindow(at: point, in: frames)
     }
 
-    /// 光标下最前面的可见普通窗口（窗口截图入口用）：窗口号 + 全局 frame（Cocoa 坐标、点）。
+    /// 光标下最前面的可见普通窗口（窗口截图 / 窗口录屏入口用）：窗口号 + 全局 frame（Cocoa 坐标、点）。
     /// 过滤与遮挡剔除的纯逻辑在 `WindowCapturePicker`（有单测），这里只负责读窗口列表 / 屏信息。
-    static func topmostWindow(at point: CGPoint) -> WindowCapturePicker.Candidate? {
+    /// `includeOwnWindows` 默认 true（窗口截图允许截自家窗口）；窗口录屏必须传 false：
+    /// 录屏流会排除自家 App 的全部窗口，选到自家窗口只会录到背后内容。
+    static func topmostWindow(at point: CGPoint, includeOwnWindows: Bool = true) -> WindowCapturePicker.Candidate? {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
 
@@ -98,7 +100,7 @@ enum WindowCandidateProvider {
         // 遮罩 / 浮窗 / 状态栏项都是非 0 层，仍由 WindowCapturePicker 的 layer 过滤排除。
         let candidates = WindowCapturePicker.candidates(
             from: list,
-            ownPIDs: [],
+            ownPIDs: includeOwnWindows ? [] : [ProcessInfo.processInfo.processIdentifier],
             ownOwnerName: nil,
             primaryScreenHeight: primaryScreenHeight()
         )

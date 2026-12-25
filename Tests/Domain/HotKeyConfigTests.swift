@@ -32,6 +32,24 @@ func runHotKeyConfigTests() -> Int {
     tb.expectEqual(HotKeySlot.recording.defaultConfig, HotKeyConfig.recordingDefaultValue, "slot.recording 默认值")
     tb.expectEqual(HotKeySlot.capture.defaultConfig, HotKeyConfig.defaultValue, "slot.capture 默认值")
 
+    // 全屏录屏 ⌥⇧⌘R / 窗口录屏 ⌥⇧⌘W：与录屏（⌥⌘R）/ 窗口截图（⌥⌘W）同键位加 Shift 区分
+    let fullScreenRecordingDefault = HotKeyConfig.fullScreenRecordingDefaultValue
+    tb.expectEqual(fullScreenRecordingDefault.displayString, "⌥⇧⌘R", "全屏录屏默认显示 ⌥⇧⌘R")
+    tb.expect(fullScreenRecordingDefault.isValid, "全屏录屏默认配置有效")
+    tb.expectEqual(fullScreenRecordingDefault.menuKeyEquivalent, "r", "全屏录屏默认菜单 keyEquivalent = r")
+    tb.expectEqual(fullScreenRecordingDefault.menuModifierFlags, [.option, .shift, .command], "全屏录屏默认菜单修饰键 = ⌥⇧⌘")
+    tb.expectEqual(HotKeySlot.fullScreenRecording.defaultConfig, HotKeyConfig.fullScreenRecordingDefaultValue, "slot.fullScreenRecording 默认值")
+    let windowRecordingDefault = HotKeyConfig.windowRecordingDefaultValue
+    tb.expectEqual(windowRecordingDefault.displayString, "⌥⇧⌘W", "窗口录屏默认显示 ⌥⇧⌘W")
+    tb.expect(windowRecordingDefault.isValid, "窗口录屏默认配置有效")
+    tb.expectEqual(windowRecordingDefault.menuKeyEquivalent, "w", "窗口录屏默认菜单 keyEquivalent = w")
+    tb.expectEqual(windowRecordingDefault.menuModifierFlags, [.option, .shift, .command], "窗口录屏默认菜单修饰键 = ⌥⇧⌘")
+    tb.expectEqual(HotKeySlot.windowRecording.defaultConfig, HotKeyConfig.windowRecordingDefaultValue, "slot.windowRecording 默认值")
+    tb.expect(fullScreenRecordingDefault != recordingDefault && fullScreenRecordingDefault != def
+                && windowRecordingDefault != recordingDefault && windowRecordingDefault != def
+                && fullScreenRecordingDefault != windowRecordingDefault,
+              "全屏 / 窗口录屏默认与录屏、截图及彼此不同")
+
     // 贴图热键默认 ⌥⌘P，与截图 / 录屏独立
     let pinDefault = HotKeyConfig.pinDefaultValue
     tb.expectEqual(pinDefault.displayString, "⌥⌘P", "贴图默认显示 ⌥⌘P")
@@ -76,11 +94,11 @@ func runHotKeyConfigTests() -> Int {
                 && colorPickerDefault != windowDefault && colorPickerDefault != recordingDefault
                 && colorPickerDefault != pinDefault && colorPickerDefault != historyDefault
                 && colorPickerDefault != ocrDefault, "取色默认与其它槽位默认都不同")
-    tb.expectEqual(Set(HotKeySlot.allCases.map { $0.defaultConfig.displayString }).count, 8,
-                  "八个槽位的默认组合互不相同")
+    tb.expectEqual(Set(HotKeySlot.allCases.map { $0.defaultConfig.displayString }).count, 10,
+                  "十个槽位的默认组合互不相同")
     tb.expect(fullScreenDefault != windowDefault && windowDefault != recordingDefault
                 && fullScreenDefault != def, "全屏 / 窗口默认与截图、录屏默认不同")
-    tb.expectEqual(HotKeySlot.allCases.count, 8, "共 8 个快捷键槽位")
+    tb.expectEqual(HotKeySlot.allCases.count, 10, "共 10 个快捷键槽位")
     tb.expect(historyDefault != ocrDefault, "历史截图与 OCR 默认不同")
 
     let cmdShiftS = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey))
