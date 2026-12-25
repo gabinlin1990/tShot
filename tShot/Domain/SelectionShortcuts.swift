@@ -210,6 +210,8 @@ enum SelectionShortcuts {
         case rotateClockwise
         case flipHorizontal
         case flipVertical
+        case bringForward
+        case sendBackward
         case save
         case confirm
         case copy
@@ -229,6 +231,8 @@ enum SelectionShortcuts {
             case .rotateClockwise: return "rotateClockwise"
             case .flipHorizontal: return "flipHorizontal"
             case .flipVertical: return "flipVertical"
+            case .bringForward: return "bringForward"
+            case .sendBackward: return "sendBackward"
             case .save: return "save"
             case .confirm: return "confirm"
             case .copy: return "copy"
@@ -253,6 +257,8 @@ enum SelectionShortcuts {
             case "rotateClockwise": self = .rotateClockwise
             case "flipHorizontal": self = .flipHorizontal
             case "flipVertical": self = .flipVertical
+            case "bringForward": self = .bringForward
+            case "sendBackward": self = .sendBackward
             case "save": self = .save
             case "confirm": self = .confirm
             case "copy": self = .copy
@@ -267,12 +273,13 @@ enum SelectionShortcuts {
     /// 设置页 / 测试的稳定展示顺序（工具按工具栏从左到右）
     static let toolCommands: [Command] = [
         .tool(.rectangle), .tool(.ellipse), .tool(.arrow), .tool(.line),
-        .tool(.brush), .tool(.highlighter), .tool(.text), .tool(.step), .tool(.mosaic)
+        .tool(.brush), .tool(.highlighter), .tool(.eraser), .tool(.text), .tool(.step), .tool(.mosaic)
     ]
 
     static let actionCommands: [Command] = [
         .pin, .undo, .redo, .ocr, .longCapture,
         .rotateClockwise, .flipHorizontal, .flipVertical,
+        .bringForward, .sendBackward,
         .save, .confirm, .copy, .copyColor, .help, .cancel
     ]
 
@@ -286,6 +293,7 @@ enum SelectionShortcuts {
         .tool(.line): Binding(kVK_ANSI_3),
         .tool(.brush): Binding(kVK_ANSI_5),
         .tool(.highlighter): Binding(kVK_ANSI_9),
+        .tool(.eraser): Binding(kVK_ANSI_E),
         .tool(.text): Binding(kVK_ANSI_7),
         .tool(.step): Binding(kVK_ANSI_8),
         .tool(.mosaic): Binding(kVK_ANSI_6),
@@ -297,6 +305,8 @@ enum SelectionShortcuts {
         .rotateClockwise: Binding(kVK_ANSI_R),
         .flipHorizontal: Binding(kVK_ANSI_H),
         .flipVertical: Binding(kVK_ANSI_V),
+        .bringForward: Binding(kVK_ANSI_RightBracket, .command),
+        .sendBackward: Binding(kVK_ANSI_LeftBracket, .command),
         .save: Binding(kVK_ANSI_U),
         .confirm: Binding(kVK_Return),
         .copy: Binding(kVK_ANSI_C, .command),
@@ -543,13 +553,15 @@ enum SelectionShortcuts {
         case nothingToUndo
         case nothingToRedo
         case noColorUnderCursor
+        case noSelectedAnnotation
     }
 
     static func blockReason(for command: Command,
                             isRecordingPicker: Bool,
                             hasValidSelection: Bool,
                             canUndo: Bool,
-                            canRedo: Bool) -> BlockReason? {
+                            canRedo: Bool,
+                            hasSelectedAnnotation: Bool = true) -> BlockReason? {
         if isRecordingPicker {
             switch command {
             case .cancel:
@@ -569,6 +581,9 @@ enum SelectionShortcuts {
             return canUndo ? nil : .nothingToUndo
         case .redo:
             return canRedo ? nil : .nothingToRedo
+        case .bringForward, .sendBackward:
+            guard hasValidSelection else { return .noValidSelection }
+            return hasSelectedAnnotation ? nil : .noSelectedAnnotation
         case .tool, .pin, .ocr, .longCapture, .save, .confirm, .copy,
              .rotateClockwise, .flipHorizontal, .flipVertical:
             return hasValidSelection ? nil : .noValidSelection
@@ -604,6 +619,7 @@ enum SelectionShortcuts {
             case .text: return L10n.t("文本", "Text")
             case .step: return L10n.t("序号", "Numbered Step")
             case .mosaic: return L10n.t("马赛克", "Mosaic")
+            case .eraser: return L10n.t("橡皮擦", "Eraser")
             }
         case .pin: return L10n.t("贴图（钉在屏幕上）", "Pin to screen")
         case .undo: return L10n.t("撤销", "Undo")
@@ -613,6 +629,8 @@ enum SelectionShortcuts {
         case .rotateClockwise: return L10n.t("顺时针旋转 90°", "Rotate 90° clockwise")
         case .flipHorizontal: return L10n.t("水平翻转", "Flip horizontally")
         case .flipVertical: return L10n.t("垂直翻转", "Flip vertically")
+        case .bringForward: return L10n.t("上移一层", "Bring Forward")
+        case .sendBackward: return L10n.t("下移一层", "Send Backward")
         case .save: return L10n.t("保存为文件", "Save to File")
         case .confirm: return L10n.t("确认", "Confirm")
         case .copy: return L10n.t("复制到剪贴板", "Copy to clipboard")
@@ -653,6 +671,8 @@ enum SelectionShortcuts {
             return L10n.t("点击输入文字", "Click to type text")
         case .tool(.mosaic):
             return L10n.t("拖拽遮挡敏感内容", "Drag to blur sensitive content")
+        case .tool(.eraser):
+            return L10n.t("拖动擦除画笔 / 高亮笔笔迹", "Drag to erase brush / highlighter strokes")
         case .pin:
             return L10n.t("把选区钉在屏幕上", "Pin the selection on screen")
         case .undo:
@@ -670,6 +690,12 @@ enum SelectionShortcuts {
             return L10n.t("把整张截图（含标注）左右镜像", "Mirror the whole screenshot (annotations included) left to right")
         case .flipVertical:
             return L10n.t("把整张截图（含标注）上下镜像", "Mirror the whole screenshot (annotations included) top to bottom")
+        case .bringForward:
+            return L10n.t("把选中的标注往上移一层（更靠上层，盖住前面的标注）",
+                          "Move the selected annotation(s) one layer forward (higher on top)")
+        case .sendBackward:
+            return L10n.t("把选中的标注往下移一层（更靠底层，被前面的标注盖住）",
+                          "Move the selected annotation(s) one layer backward (lower)")
         case .save:
             return L10n.t("把选区保存为 PNG 文件", "Save the selection as a PNG file")
         case .confirm:

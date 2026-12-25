@@ -38,6 +38,13 @@ enum AnnotationPainter {
         context.saveGState()
         defer { context.restoreGState() }
 
+        // 整体不透明度：打码区域保持完全不透明（避免淡开露出被遮挡内容）
+        if case .redaction = annotation.shape {
+            // 不应用 opacity
+        } else {
+            context.setAlpha(Annotation.clampedOpacity(annotation.opacity))
+        }
+
         let lineWidth = annotation.lineWidth
         switch annotation.shape {
         case .rectangle(let rect):
@@ -47,10 +54,12 @@ enum AnnotationPainter {
             drawEllipse(rect, color: annotation.color, lineWidth: lineWidth, in: context)
 
         case .arrow(let tail, let tip):
-            drawArrow(from: tail, to: tip, color: annotation.color, lineWidth: lineWidth, in: context)
+            drawArrow(from: tail, to: tip, color: annotation.color, lineWidth: lineWidth,
+                      lineStyle: annotation.lineStyle, in: context)
 
         case .line(let start, let end):
-            drawLine(from: start, to: end, color: annotation.color, lineWidth: lineWidth, in: context)
+            drawLine(from: start, to: end, color: annotation.color, lineWidth: lineWidth,
+                     dash: annotation.lineStyle.dash, in: context)
 
         case .brush(let points):
             drawBrush(points, color: annotation.color, lineWidth: lineWidth, in: context)
@@ -61,7 +70,8 @@ enum AnnotationPainter {
         case .text(let rect, let text, let family):
             // lineWidth 对文本 = 字号
             TextBoxRenderer.draw(text: text, family: family, size: lineWidth,
-                                 color: annotation.color, in: rect, context: context)
+                                 color: annotation.color, decoration: annotation.textDecoration,
+                                 in: rect, context: context)
 
         case .step(let center, let number):
             drawStep(center: center, number: number, color: annotation.color, lineWidth: lineWidth, in: context)
@@ -100,39 +110,61 @@ enum AnnotationPainter {
         context.strokeEllipse(in: inner)
     }
 
+    // MARK: - 线型虚线
+
+    /// 线型对应的 CGContext 虚线模式（空数组 = 实线）
+    static func dashLengths(for dash: LineDashStyle, lineWidth: CGFloat) -> [CGFloat] {
+        let width = max(lineWidth, 1)
+        switch dash {
+        case .solid: return []
+        case .dashed: return [max(width * 2.5, 6), max(width * 2, 5)]
+        case .dotted: return [max(width * 0.15, 0.5), max(width * 1.8, 4)]
+        }
+    }
+
     // MARK: - 直线
 
-    /// 直线段（和箭头线身同一套：圆头圆角，只是没有箭头头部）
+    /// 直线段（和箭头线身同一套：圆头圆角，可虚线 / 点线；没有箭头头部）
     private static func drawLine(from start: CGPoint, to end: CGPoint,
-                                 color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+                                 color: NSColor, lineWidth: CGFloat,
+                                 dash: LineDashStyle = .solid, in context: CGContext) {
         guard start != end else { return }
         context.setStrokeColor(color.cgColor)
         context.setLineWidth(lineWidth)
         context.setLineCap(.round)
         context.setLineJoin(.round)
+        context.setLineDash(phase: 0, lengths: dashLengths(for: dash, lineWidth: lineWidth))
         context.beginPath()
         context.move(to: start)
         context.addLine(to: end)
         context.strokePath()
+        context.setLineDash(phase: 0, lengths: [])
     }
 
     // MARK: - 箭头
 
     private static func drawArrow(from tail: CGPoint, to tip: CGPoint,
-                                  color: NSColor, lineWidth: CGFloat, in context: CGContext) {
+                                  color: NSColor, lineWidth: CGFloat,
+                                  lineStyle: LineStyle = .plain, in context: CGContext) {
         guard tail != tip else { return }
         context.setStrokeColor(color.cgColor)
         context.setLineWidth(lineWidth)
         context.setLineCap(.round)
         context.setLineJoin(.round)
+        // 箭身：按线型（实线 / 虚线 / 点线）
+        context.setLineDash(phase: 0, lengths: dashLengths(for: lineStyle.dash, lineWidth: lineWidth))
         context.beginPath()
-        // 箭身
         context.move(to: tail)
         context.addLine(to: tip)
-        // 箭头（两条短边）
-        if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip, lineWidth: lineWidth) {
+        context.strokePath()
+        // 箭头头部始终实线（虚线箭身也不会把箭头切碎）；双向时尾端再加一个反向箭头
+        context.setLineDash(phase: 0, lengths: [])
+        let heads = AnnotationGeometry.arrowHeads(from: tail, to: tip, lineWidth: lineWidth,
+                                                  style: lineStyle.arrowHead)
+        context.beginPath()
+        for head in heads {
             context.move(to: head.left)
-            context.addLine(to: tip)
+            context.addLine(to: head.apex)
             context.addLine(to: head.right)
         }
         context.strokePath()

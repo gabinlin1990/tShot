@@ -93,7 +93,7 @@ extension SelectionView {
     /// 当前属性归属哪种工具：选中标注的类型优先，其次当前激活的工具，都没有就回退到「上次用的工具」
     /// （属性区已经展开但既无工具也无选中时，仍然显示并编辑上次那套属性）
     func styleKind() -> AnnotationTool {
-        let selectedKind = selectedAnnotationIndex.map { ToolStyleStore.kind(of: annotations[$0].shape) }
+        let selectedKind = selectedAnnotationIndices.first.map { ToolStyleStore.kind(of: annotations[$0].shape) }
         return styleStore.styleKind(selectedKind: selectedKind, activeTool: session.activeTool)
     }
 
@@ -103,9 +103,10 @@ extension SelectionView {
 
     /// 当前选中的打码样式：选中打码标注时以它的样式为准，否则用打码工具记住的样式
     func currentRedactionStyle() -> RedactionStyle {
-        if let index = selectedAnnotationIndex,
-           case .redaction(_, let style) = annotations[index].shape {
-            return style
+        for index in selectedAnnotationIndices {
+            if case .redaction(_, let style) = annotations[index].shape {
+                return style
+            }
         }
         return styleStore.redactionStyle
     }
@@ -115,9 +116,9 @@ extension SelectionView {
         styleStore.style(for: styleKind())
     }
 
-    /// 改颜色：选中标注时改它（并记为该类型的当前属性），否则改当前工具的默认
+    /// 改颜色：选中标注时改所有选中的（并记为该类型的当前属性），否则改当前工具的默认
     func applyColor(_ color: NSColor) {
-        if let index = selectedAnnotationIndex {
+        for index in selectedAnnotationIndices {
             annotations[index].color = color
         }
         styleStore.setColor(color, for: styleKind())
@@ -125,12 +126,73 @@ extension SelectionView {
         needsDisplay = true
     }
 
-    /// 改线宽 / 字号 / 打码大小（格子或模糊半径）：同上（夹在该工具自己的滑块范围内）
+    /// 改整体不透明度（0.2–1）：选中标注时改所有选中的非打码标注，否则改当前工具默认
+    func applyOpacity(_ opacity: CGFloat) {
+        let kind = styleKind()
+        let clamped = styleStore.setOpacity(opacity, for: kind)
+        for index in selectedAnnotationIndices {
+            if case .redaction = annotations[index].shape { continue }
+            annotations[index].opacity = clamped
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+    }
+
+    /// 改文本装饰（背景 / 边框 / 阴影）：选中文本标注时改所有选中的文本，否则改文本工具默认
+    func applyTextDecoration(_ decoration: TextDecoration) {
+        performEdit {
+            for index in selectedAnnotationIndices {
+                if case .text = annotations[index].shape {
+                    annotations[index].textDecoration = decoration
+                }
+            }
+            styleStore.setTextDecoration(decoration)
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+    }
+
+    /// 改箭头 / 直线线型（实线 / 虚线 / 点线）：选中箭头或直线时改它们，否则改当前工具默认
+    func applyLineDash(_ dash: LineDashStyle) {
+        let kind = styleKind()
+        performEdit {
+            for index in selectedAnnotationIndices {
+                switch annotations[index].shape {
+                case .arrow, .line:
+                    annotations[index].lineStyle.dash = dash
+                default:
+                    break
+                }
+            }
+            styleStore.setLineDash(dash, for: kind)
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+    }
+
+    /// 改箭头端数（单向 / 双向）：选中箭头时改它，否则改箭头工具默认
+    func applyArrowHead(_ arrowHead: ArrowHeadStyle) {
+        let kind = styleKind()
+        performEdit {
+            for index in selectedAnnotationIndices {
+                if case .arrow = annotations[index].shape {
+                    annotations[index].lineStyle.arrowHead = arrowHead
+                }
+            }
+            styleStore.setArrowHead(arrowHead, for: kind)
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+    }
+
+    /// 改线宽 / 字号 / 打码大小（格子或模糊半径）：对所有选中标注生效（各自夹在自己工具类型的范围）
     func applyLineWidth(_ width: CGFloat) {
         let kind = styleKind()
         let clamped = styleStore.setLineWidth(width, for: kind)
-        if let index = selectedAnnotationIndex {
-            annotations[index].lineWidth = clamped
+        for index in selectedAnnotationIndices {
+            let annotationKind = ToolStyleStore.kind(of: annotations[index].shape)
+            let range = ToolStyleStore.sliderRange(for: annotationKind)
+            annotations[index].lineWidth = min(max(clamped, range.lowerBound), range.upperBound)
         }
         scheduleStyleSave()
         needsDisplay = true
@@ -143,9 +205,9 @@ extension SelectionView {
         needsDisplay = true
     }
 
-    /// 让该类型自己的属性跟随选中的标注（切回另一种类型时还是它自己的属性）
+    /// 让该类型自己的属性跟随选中的标注（切回另一种类型时还是它自己的属性；多选取第一个选中）
     func syncStyleFromSelectedAnnotation() {
-        guard let index = selectedAnnotationIndex else { return }
+        guard let index = selectedAnnotationIndices.first else { return }
         styleStore.adopt(annotations[index])
         scheduleStyleSave()
     }
@@ -225,10 +287,8 @@ extension SelectionView {
         // 只替换文档内容；工具/选中/颜色线宽/色盘等工具栏状态一律不动
         selection = state.selection
         annotations = state.annotations
-        // 唯一例外：选中的那个标注被撤没了 → 清掉选中（按稳定 id 判断，不受数组顺序影响）
-        if let id = session.selectedAnnotationID, !annotations.contains(where: { $0.id == id }) {
-            session.setSelectedAnnotation(nil)
-        }
+        // 唯一例外：选中的标注被撤没了 → 从选中集合移除（按稳定 id 判断，不受数组顺序影响）
+        session.retainSelection(in: Set(annotations.map(\.id)))
         drag.draftAnnotation = nil
         drag.annotationDragBase = nil
         drag.mode = .none
@@ -274,6 +334,29 @@ extension SelectionView {
             if let rect = toolbarLayout()?.typeButtonRect {
                 showMosaicTypeMenu(from: rect)
             }
+        case .opacity:
+            if let rect = toolbarLayout()?.opacityButtonRect {
+                showOpacityMenu(from: rect)
+            }
+        case .textBackground:
+            var decoration = currentStyle().textDecoration
+            decoration.background.toggle()
+            applyTextDecoration(decoration)
+        case .textBorder:
+            var decoration = currentStyle().textDecoration
+            decoration.border.toggle()
+            applyTextDecoration(decoration)
+        case .textShadow:
+            var decoration = currentStyle().textDecoration
+            decoration.shadow.toggle()
+            applyTextDecoration(decoration)
+        case .lineDash:
+            if let rect = toolbarLayout()?.lineDashButtonRect {
+                showLineDashMenu(from: rect)
+            }
+        case .arrowHead:
+            let next: ArrowHeadStyle = currentStyle().lineStyle.arrowHead == .double ? .single : .double
+            applyArrowHead(next)
         case .customColor:
             if session.isPickerOpen {
                 session.setPickerOpen(false)

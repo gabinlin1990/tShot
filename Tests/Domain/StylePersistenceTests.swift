@@ -14,7 +14,7 @@ private func spColorsMatch(_ lhs: NSColor, _ rhs: NSColor) -> Bool {
 }
 
 private let spAllTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
-                                           .brush, .highlighter, .text, .step, .mosaic]
+                                           .brush, .highlighter, .eraser, .text, .step, .mosaic]
 
 private func spExpectStoreMatchesDefault(_ store: ToolStyleStore, _ message: String, line: Int = #line) {
     let def = ToolStyleStore()
@@ -23,6 +23,10 @@ private func spExpectStoreMatchesDefault(_ store: ToolStyleStore, _ message: Str
                  "\(message)：\(tool) 颜色应为默认", line: line)
         tb.expectClose(store.style(for: tool).lineWidth, def.style(for: tool).lineWidth,
                       "\(message)：\(tool) 线宽应为默认", line: line)
+        tb.expectClose(store.style(for: tool).opacity, def.style(for: tool).opacity,
+                      "\(message)：\(tool) 不透明度应为默认", line: line)
+        tb.expectEqual(store.style(for: tool).textDecoration, def.style(for: tool).textDecoration,
+                       "\(message)：\(tool) 文本装饰应为默认", line: line)
     }
     tb.expectEqual(store.textFontFamily, def.textFontFamily, "\(message)：字体家族应为默认", line: line)
     tb.expectEqual(store.lastTool, def.lastTool, "\(message)：lastTool 应为默认", line: line)
@@ -71,6 +75,10 @@ func runStylePersistenceTests() -> Int {
     store.adopt(brushAnn)                     // adopt 改画笔 + lastTool = 画笔
     store.setTextFontFamily("Menlo")
     store.noteUsed(.mosaic)                   // 最后 lastTool = 马赛克
+    store.setOpacity(0.5, for: .rectangle)
+    store.setTextDecoration(TextDecoration(background: true, border: true, shadow: true))
+    store.setLineDash(.dashed, for: .arrow)
+    store.setArrowHead(.double, for: .arrow)
 
     tb.expect(store.save(to: defaults, key: ToolStyleStore.defaultPersistenceKey), "save(to:key:) 返回 true")
     tb.expect(store.save(to: defaults), "save(to:) 默认 key 返回 true")
@@ -85,15 +93,29 @@ func runStylePersistenceTests() -> Int {
     tb.expectEqual(json?["lastTool"] as? String, "mosaic", "快照 lastTool 用稳定字符串键")
     let stylesJSON = json?["styles"] as? [String: Any]
     tb.expect(stylesJSON != nil, "快照含 styles 字典")
-    for key in ["rectangle", "ellipse", "arrow", "line", "brush", "highlighter", "text", "step", "mosaic"] {
+    for key in ["rectangle", "ellipse", "arrow", "line", "brush", "highlighter", "eraser", "text", "step", "mosaic"] {
         tb.expect(stylesJSON?[key] != nil, "styles 用稳定字符串键 \(key)")
     }
     let rectRecord = stylesJSON?["rectangle"] as? [String: Any]
     tb.expect(rectRecord?["r"] != nil && rectRecord?["g"] != nil && rectRecord?["b"] != nil
              && rectRecord?["a"] != nil, "每种工具存 r/g/b/a 四个 sRGB 分量")
     tb.expect(rectRecord?["lineWidth"] != nil, "每种工具存 lineWidth")
+    tb.expectClose((rectRecord?["opacity"] as? Double) ?? -1, 0.5, "快照记录不透明度 0.5")
+    let textRecord = stylesJSON?["text"] as? [String: Any]
+    tb.expectEqual(textRecord?["textBackground"] as? Bool, true, "快照记录文本背景开关")
+    tb.expectEqual(textRecord?["textBorder"] as? Bool, true, "快照记录文本边框开关")
+    tb.expectEqual(textRecord?["textShadow"] as? Bool, true, "快照记录文本阴影开关")
+    let arrowRecord = stylesJSON?["arrow"] as? [String: Any]
+    tb.expectEqual(arrowRecord?["lineDash"] as? String, "dashed", "快照记录箭头线型 dashed")
+    tb.expectEqual(arrowRecord?["arrowHead"] as? String, "double", "快照记录箭头端数 double")
 
     let reloaded = ToolStyleStore(persistingTo: defaults)
+    tb.expectClose(reloaded.style(for: .rectangle).opacity, 0.5, "方框不透明度往返一致")
+    tb.expectEqual(reloaded.style(for: .text).textDecoration,
+                   TextDecoration(background: true, border: true, shadow: true), "文本装饰往返一致")
+    tb.expectEqual(reloaded.style(for: .arrow).lineStyle, LineStyle(dash: .dashed, arrowHead: .double),
+                   "箭头线型 / 端数往返一致")
+    tb.expectEqual(reloaded.style(for: .line).lineStyle, .plain, "未改的直线保持实线 + 单向")
     tb.expect(spColorsMatch(reloaded.style(for: .rectangle).color, blue), "方框颜色往返一致")
     tb.expectClose(reloaded.style(for: .rectangle).lineWidth, 9, "方框线宽往返一致")
     tb.expect(spColorsMatch(reloaded.style(for: .ellipse).color, green), "椭圆颜色往返一致")
@@ -131,13 +153,34 @@ func runStylePersistenceTests() -> Int {
                    "未知 redactionStyle → 回退马赛克")
     defaults.removeObject(forKey: legacyKey)
 
+    // 老快照没有 opacity / 文本装饰字段 → 回退 1 / 全关；越界不透明度夹回 0.2–1
+    let legacyStyleKey = "tShot.toolStyleStore.legacyStyle"
+    defaults.set(Data("{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}".utf8),
+                 forKey: legacyStyleKey)
+    let legacyLoaded = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)
+    tb.expectEqual(legacyLoaded.style(for: .rectangle).opacity, 1, "老样式快照缺 opacity → 默认 1")
+    tb.expectEqual(legacyLoaded.style(for: .rectangle).textDecoration, .none, "老样式快照缺文本装饰 → 全关")
+    tb.expectEqual(legacyLoaded.style(for: .rectangle).lineStyle, .plain, "老样式快照缺线型 → 实线 + 单向")
+    defaults.set(Data("{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4,\"opacity\":99,\"textBackground\":true}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}".utf8),
+                 forKey: legacyStyleKey)
+    let clampedLoaded = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)
+    tb.expectEqual(clampedLoaded.style(for: .rectangle).opacity, 1, "越界 opacity 载入夹回上限 1")
+    tb.expectEqual(clampedLoaded.style(for: .rectangle).textDecoration,
+                   TextDecoration(background: true, border: false, shadow: false),
+                   "只开的文本装饰开关按字段载入")
+    defaults.set(Data("{\"version\":1,\"styles\":{\"arrow\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4,\"lineDash\":\"wavy\",\"arrowHead\":\"triple\"}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"arrow\"}".utf8),
+                 forKey: legacyStyleKey)
+    let unknownLineStyle = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)
+    tb.expectEqual(unknownLineStyle.style(for: .arrow).lineStyle, .plain, "未知线型 / 箭头端数字符串回退默认")
+    defaults.removeObject(forKey: legacyStyleKey)
+
     // 没改过的工具保持默认（各工具互不影响）
     let def = ToolStyleStore()
     tb.expect(spColorsMatch(reloaded.style(for: .arrow).color, def.style(for: .arrow).color), "未改的箭头颜色保持默认")
     tb.expectClose(reloaded.style(for: .arrow).lineWidth, def.style(for: .arrow).lineWidth, "未改的箭头线宽保持默认")
     tb.expect(spColorsMatch(reloaded.style(for: .mosaic).color, def.style(for: .mosaic).color), "未改的马赛克颜色保持默认")
     tb.expectClose(reloaded.style(for: .mosaic).lineWidth, def.style(for: .mosaic).lineWidth, "未改的马赛克格子保持默认")
-    tb.expectEqual(reloaded.styles.count, def.styles.count, "九种工具样式都在")
+    tb.expectEqual(reloaded.styles.count, def.styles.count, "十种工具样式都在")
 
     // 不同 key 互不干扰
     let otherKey = "tShot.toolStyleStore.other"

@@ -29,16 +29,26 @@ enum StreamFrameImage {
     /// 流帧的行指纹（选帧估位移用）：不拷像素，直接在锁住的像素区上抽样。
     /// 32BGRA 的字节序与 mmap 帧缓冲（RGBA）不同，但同一路流内部布局一致，比位移没问题。
     static func lineSignatures(_ pixelBuffer: CVPixelBuffer) -> [UInt64]? {
+        signatures(pixelBuffer, horizontal: false)
+    }
+
+    /// 流帧的列指纹（横向滚动选帧估位移用）：列索引当「线号」，向右滚为正。
+    static func columnSignatures(_ pixelBuffer: CVPixelBuffer) -> [UInt64]? {
+        signatures(pixelBuffer, horizontal: true)
+    }
+
+    private static func signatures(_ pixelBuffer: CVPixelBuffer, horizontal: Bool) -> [UInt64]? {
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else { return nil }
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
-        let signatures = FrameChangeProbe.lineSignatures(
-            base: base.assumingMemoryBound(to: UInt8.self),
-            width: CVPixelBufferGetWidth(pixelBuffer),
-            height: CVPixelBufferGetHeight(pixelBuffer),
-            bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer)
-        )
+        let pointer = base.assumingMemoryBound(to: UInt8.self)
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let signatures = horizontal
+            ? FrameChangeProbe.columnSignatures(base: pointer, width: width, height: height, bytesPerRow: bytesPerRow)
+            : FrameChangeProbe.lineSignatures(base: pointer, width: width, height: height, bytesPerRow: bytesPerRow)
         return signatures.isEmpty ? nil : signatures
     }
 

@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot использует микрофон для записи голосового комментария во время записи экрана.";
+"NSCameraUsageDescription" = "tShot использует камеру для наложения окна с камеры во время записи экрана.";

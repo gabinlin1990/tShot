@@ -93,13 +93,14 @@ enum StreamFramePolicy {
     }
 
     /// 选帧决策
-    /// - Parameter shiftLines: 相对「上次已处理帧」的位移估计（行，绝对值）；nil = 估不出 / 还没处理过帧
-    /// - Parameter frameLines: 帧高（行）
+    /// - Parameter shiftLines: 相对「上次已处理帧」的**带符号**位移估计（正 = 向下 / 向右滚，负 = 向上 / 向左滚）；
+    ///   只看幅度（`abs`），方向交给会话；nil = 估不出 / 还没处理过帧
+    /// - Parameter frameLines: 滚动轴方向的帧长（行高 / 列宽）
     static func decide(shiftLines: Int?, frameLines: Int) -> Decision {
         guard frameLines > 0 else { return .process }
         guard let shiftLines else { return .process }   // 估不出（内容变化太大 / 尺寸变了）：交给会话判断
-        guard shiftLines > 0 else { return .skip }     // 和上次已处理的帧一模一样
-        let fraction = Double(shiftLines) / Double(frameLines)
+        let fraction = Double(abs(shiftLines)) / Double(frameLines)
+        guard fraction > 0 else { return .skip }       // 和上次已处理的帧一模一样
         if fraction >= maximumShiftFraction { return .process }
         return fraction >= minimumShiftFraction ? .process : .skip
     }

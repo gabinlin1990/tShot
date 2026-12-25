@@ -36,6 +36,34 @@ func runSelectionInteractionTests() -> Int {
                                             annotations: [], selectedAnnotationIndex: nil, activeTool: nil),
                  .creatingSelection, "没有选区 → 重新框选")
 
+    // MARK: 1.5) 多选命中辅助 + 橡皮擦优先级
+
+    let overlapTop = Annotation(shape: .rectangle(CGRect(x: 150, y: 150, width: 40, height: 30)), color: red, lineWidth: 4)
+    tb.expectEqual(SelectionInteraction.annotationIndex(at: CGPoint(x: 170, y: 160), annotations: [rectAnn, overlapTop]),
+                   1, "annotationIndex 倒序命中最上层重叠标注")
+    tb.expectEqual(SelectionInteraction.annotationIndex(at: CGPoint(x: 160, y: 160), annotations: [rectAnn]),
+                   0, "annotationIndex 命中框内主体")
+    tb.expect(SelectionInteraction.annotationIndex(at: CGPoint(x: 250, y: 220), annotations: [rectAnn]) == nil,
+              "annotationIndex 空白处 → nil")
+    let brushStroke = Annotation(shape: .brush(points: [CGPoint(x: 110, y: 110), CGPoint(x: 160, y: 110)]),
+                                 color: red, lineWidth: 4)
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 140, y: 110), selection: selection,
+                                            annotations: [brushStroke], selectedAnnotationIndex: nil,
+                                            activeTool: .eraser),
+                   .drawNew(tool: .eraser), "橡皮擦激活 + 点在画笔笔迹上 → 擦除（不移动画笔）")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 140, y: 140), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil,
+                                            activeTool: .eraser),
+                   .drawNew(tool: .eraser), "橡皮擦激活 + 点在方框边框上 → 仍走擦除（不移动方框）")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 300, y: 180), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil,
+                                            activeTool: .eraser),
+                   .resizingSelection(handle: .right), "橡皮擦激活 + 拖选区外侧手柄 → 仍拉伸选区")
+    tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 50, y: 60), selection: selection,
+                                            annotations: [rectAnn], selectedAnnotationIndex: nil,
+                                            activeTool: .eraser),
+                   .lockedSelection, "橡皮擦激活 + 点在选区外且有标注 → 锁定选区")
+
     // MARK: 2) 有标注（无工具）：点中主体 → 移动标注；空白 → 锁定选区
 
     tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 170, y: 160), selection: selection,

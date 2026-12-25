@@ -54,7 +54,7 @@ struct AnnotationLayerRenderKey: Equatable {
     let scale: CGFloat
     let annotations: [Annotation]
     let draft: Annotation?
-    let selectedAnnotationID: Annotation.ID?
+    let selectedAnnotationIDs: Set<Annotation.ID>
     let editingID: Annotation.ID?
 }
 
@@ -69,7 +69,7 @@ struct ChromeLayerRenderKey: Equatable {
     let hidesMeasuringChrome: Bool
     let toolbarHiddenByDrag: Bool
     let activeTool: AnnotationTool?
-    let selectedAnnotationID: Annotation.ID?
+    let selectedAnnotationIDs: Set<Annotation.ID>
     let showsAttributes: Bool
     let styleKind: AnnotationTool
     let style: ToolStyle
@@ -386,7 +386,7 @@ extension SelectionView {
             box: box, scale: scale,
             annotations: annotations,
             draft: drag.draftAnnotation,
-            selectedAnnotationID: session.selectedAnnotationID,
+            selectedAnnotationIDs: session.selectedAnnotationIDs,
             editingID: textEditing.editingAnnotationID
         )
         if annotationLayerRenderKey == key, !annotationLayer.isHidden { return }
@@ -418,7 +418,7 @@ extension SelectionView {
             hidesMeasuringChrome: hidesMeasuringChrome,
             toolbarHiddenByDrag: toolbarHiddenByDrag,
             activeTool: session.activeTool,
-            selectedAnnotationID: session.selectedAnnotationID,
+            selectedAnnotationIDs: session.selectedAnnotationIDs,
             showsAttributes: session.showsAttributes,
             styleKind: styleKind(),
             style: currentStyle(),
@@ -512,9 +512,9 @@ extension SelectionView {
         case .arrow(let tail, let tip):
             rect = CGRect(x: min(tail.x, tip.x), y: min(tail.y, tip.y),
                           width: abs(tip.x - tail.x), height: abs(tip.y - tail.y))
-            if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip,
-                                                             lineWidth: annotation.lineWidth) {
-                for point in [head.left, head.right] {
+            for head in AnnotationGeometry.arrowHeads(from: tail, to: tip, lineWidth: annotation.lineWidth,
+                                                      style: annotation.lineStyle.arrowHead) {
+                for point in [head.left, head.right, head.apex] {
                     rect = rect.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
                 }
             }
@@ -555,7 +555,7 @@ extension SelectionView {
         if let draft = drag.draftAnnotation {
             add(annotationOverlayBounds(draft))
         }
-        if let index = selectedAnnotationIndex, annotations[index].id != editingID {
+        for index in selectedAnnotationIndices where annotations[index].id != editingID {
             add(annotationOverlayBounds(annotations[index], includeHandles: true))
         }
         guard let result = union else { return nil }
@@ -677,8 +677,13 @@ extension SelectionView {
         if let draft = drag.draftAnnotation {
             AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
         }
-        if let index = selectedAnnotationIndex, annotations[index].id != editingID {
-            drawAnnotationHandles(for: annotations[index])
+        let selected = selectedAnnotationIndices.filter { annotations[$0].id != editingID }
+        if selected.count == 1 {
+            drawAnnotationHandles(for: annotations[selected[0]])
+        } else if selected.count > 1 {
+            for index in selected {
+                drawAnnotationSelectionOutline(for: annotations[index])
+            }
         }
     }
 }

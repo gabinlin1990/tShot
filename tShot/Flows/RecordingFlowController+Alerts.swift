@@ -59,6 +59,30 @@ extension RecordingFlowController {
         }
     }
 
+    /// 摄像头权限被拒绝 / 受限：提示去系统设置；本次录制不叠画中画继续录
+    func showCameraPermissionAlert() {
+        panel?.close()
+        panel = nil
+        let alert = NSAlert()
+        alert.messageText = L10n.t("没有摄像头权限", "Camera permission needed")
+        alert.informativeText = L10n.t("""
+            tShot 没有访问摄像头的权限，本次录制不会叠加摄像头画中画（画面和声音照常录制）。
+
+            如需录制画中画，请在 系统设置 → 隐私与安全性 → 摄像头 中勾选 tShot。
+            """, """
+            tShot can't access the camera, so this recording continues without the camera picture-in-picture (screen and audio are still recorded).
+
+            To include the camera overlay, enable tShot in System Settings → Privacy & Security → Camera.
+            """)
+        alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
+        alert.addButton(withTitle: L10n.t("继续录制", "Continue"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
     func showError(_ error: Error) {
         let alert = NSAlert()
         alert.messageText = L10n.t("录屏失败", "Recording failed")

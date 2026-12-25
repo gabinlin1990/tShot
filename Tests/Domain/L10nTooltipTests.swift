@@ -84,6 +84,7 @@ func runL10nTooltipTests() -> Int {
     tb.expectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "Font size: 24 (drag)", "英文：文本滑块说明带字号")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "Mosaic block size: 12 (drag)", "英文：马赛克滑块说明带格子大小")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .eraser, value: 24), "Eraser size: 24 (drag)", "英文：橡皮擦滑块说明带大小")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, redactionStyle: .gaussianBlur, value: 12),
                    "Blur radius: 12 (drag)", "英文：高斯模糊滑块说明带模糊半径")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "Line width: 4 (drag)", "英文：线宽滑块说明")
@@ -104,6 +105,7 @@ func runL10nTooltipTests() -> Int {
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "马赛克格子大小：12（拖动调整）", "中文：马赛克滑块说明")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .eraser, value: 24), "橡皮大小：24（拖动调整）", "中文：橡皮擦滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, redactionStyle: .gaussianBlur, value: 12),
                    "模糊半径：12（拖动调整）", "中文：高斯模糊滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.label(for: .mosaicType), "打码类型", "中文：打码类型按钮标签")
@@ -143,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 559 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 584 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 559, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 584, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -174,6 +176,26 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .russian
     tb.expectEqual(L10n.effectiveLanguage, "ru", "切到Русский后生效语言 = ru")
     tb.expect(L10n.t("截图", "Capture") != "Capture", "俄文界面取译文而不是英文")
+    L10n.language = .simplifiedChinese
+
+    // MARK: 新增控件文案（不透明度 / 文本装饰）
+    L10n.language = .simplifiedChinese
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .opacity), "不透明度", "中文：不透明度按钮标签")
+    tb.expectEqual(SelectionToolbarTooltip.tip(for: .opacity),
+                   "不透明度（点击选择 100% / 75% / 50% / 25%）", "中文：不透明度悬停说明")
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .textBackground), "文本背景", "中文：文本背景标签")
+    tb.expectEqual(SelectionToolbarTooltip.tip(for: .textBorder), "文本边框（点击开关）", "中文：文本边框悬停说明")
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .lineDash), "线型", "中文：线型按钮标签")
+    tb.expectEqual(SelectionToolbarTooltip.tip(for: .arrowHead), "箭头方向（点击切换单向 / 双向）", "中文：箭头方向悬停说明")
+    tb.expectEqual(LineDashStyle.dashed.displayName, "虚线", "中文：虚线显示名")
+    tb.expectEqual(ArrowHeadStyle.double.displayName, "双向", "中文：双向显示名")
+    L10n.language = .english
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .textShadow), "Text shadow", "英文：文本阴影标签")
+    tb.expectEqual(SelectionToolbarTooltip.tip(for: .textBackground), "Text background (click to toggle)",
+                   "英文：文本背景悬停说明")
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .lineDash), "Line style", "英文：线型按钮标签")
+    tb.expectEqual(LineDashStyle.dotted.displayName, "Dotted", "英文：点线显示名")
+    tb.expectEqual(ArrowHeadStyle.single.displayName, "Single", "英文：单向显示名")
     L10n.language = .simplifiedChinese
 
     if tb.failures == 0 {

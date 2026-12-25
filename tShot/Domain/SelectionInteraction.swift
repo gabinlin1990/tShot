@@ -31,6 +31,15 @@ enum SelectionInteraction {
             return .resizeSelectedAnnotation(handle: handle)
         }
 
+        // ②.5 橡皮擦工具：选区内按下优先擦（不被已有标注的边缘 / 主体命中抢走）
+        if activeTool == .eraser, !selection.isNull, selection.contains(point) {
+            if case .handle(let handle) = SelectionGeometry.hitTest(point, in: selection),
+               !SelectionGeometry.isStrictlyInside(point, in: selection) {
+                return .resizingSelection(handle: handle)
+            }
+            return .drawNew(tool: .eraser)
+        }
+
         // ③ 边缘命中已有标注 → 选中并拖动它（倒序：后画的在上层）。
         //    方框/文本/马赛克只有**边框带**算命中，框内部留给叠加画（比如在马赛克上写文本）；
         //    箭头/画笔本身是线条，整条都算边。
@@ -78,6 +87,17 @@ enum SelectionInteraction {
 
         // ⑨ 空白处（或选区外）按下 → 重新拉一个选区
         return .creatingSelection
+    }
+
+    /// 点中的已有标注下标（倒序：后画的在上层；先判边缘再判主体）——⌘/⇧ 多选切换用
+    static func annotationIndex(at point: CGPoint, annotations: [Annotation]) -> Int? {
+        for index in annotations.indices.reversed() where edgeHit(at: point, annotation: annotations[index]) {
+            return index
+        }
+        for index in annotations.indices.reversed() where bodyHit(at: point, annotation: annotations[index]) {
+            return index
+        }
+        return nil
     }
 
     /// 标注手柄命中：方框/椭圆/马赛克 → 四角；箭头/直线 → 两端；画笔没有手柄；文本自动尺寸（随字数长）也没有手柄

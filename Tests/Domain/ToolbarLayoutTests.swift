@@ -76,17 +76,39 @@ func runToolbarLayoutTests() -> Int {
     tb.expect(t.customColorRect != nil, "有「＋」色盘按钮")
     tb.expect(t.fontButtonRect != nil, "文本工具显示字体按钮")
     tb.expect(t.typeButtonRect == nil, "文本工具不显示马赛克类型按钮")
+    tb.expect(t.opacityButtonRect != nil, "文本工具显示不透明度按钮")
+    tb.expect(t.textBackgroundRect != nil && t.textBorderRect != nil && t.textShadowRect != nil,
+              "文本工具显示背景 / 边框 / 阴影三个开关")
     tb.expect(t.sliderTrackRect != nil && t.sliderValueRect != nil, "有大小滑块与数值")
     tb.expect(t.toolRects[0].midY > t.colorRects[0].midY, "工具行在上、属性行在下")
     tb.expect(t.fontButtonRect!.midX > t.customColorRect!.midX, "字体按钮在色盘按钮右边")
-    tb.expect(t.sliderTrackRect!.midX > t.fontButtonRect!.midX, "滑块在字体按钮右边")
-    // attrsWidth=146+94+10+110+6+34=400 < toolsRowWidth=416 → width=8+416+8=432
-    tb.expectClose(t.frame.width, 432, "文本属性区宽 432（toolsRowWidth 更大）")
+    tb.expect(t.opacityButtonRect!.midX > t.fontButtonRect!.midX, "不透明度按钮在字体按钮右边")
+    tb.expect(t.textBackgroundRect!.midX > t.opacityButtonRect!.midX, "背景开关在不透明度右边")
+    tb.expect(t.textBorderRect!.minX > t.textBackgroundRect!.maxX, "边框开关在背景开关右边")
+    tb.expect(t.textShadowRect!.minX > t.textBorderRect!.maxX, "阴影开关在边框开关右边")
+    tb.expect(t.sliderTrackRect!.midX > t.textShadowRect!.midX, "滑块在文本装饰开关右边")
+    tb.expectEqual(t.item(at: CGPoint(x: t.opacityButtonRect!.midX, y: t.opacityButtonRect!.midY), tools: tools),
+                   .opacity, "点不透明度按钮 → opacity")
+    tb.expectEqual(t.item(at: CGPoint(x: t.textBackgroundRect!.midX, y: t.textBackgroundRect!.midY), tools: tools),
+                   .textBackground, "点背景开关 → textBackground")
+    tb.expectEqual(t.item(at: CGPoint(x: t.textBorderRect!.midX, y: t.textBorderRect!.midY), tools: tools),
+                   .textBorder, "点边框开关 → textBorder")
+    tb.expectEqual(t.item(at: CGPoint(x: t.textShadowRect!.midX, y: t.textShadowRect!.midY), tools: tools),
+                   .textShadow, "点阴影开关 → textShadow")
+    tb.expectEqual(t.rect(for: .opacity, tools: tools), t.opacityButtonRect, "opacity rect 走命中矩形")
+    tb.expectEqual(t.rect(for: .textBackground, tools: tools), t.textBackgroundRect, "textBackground rect")
+    tb.expectEqual(t.rect(for: .textBorder, tools: tools), t.textBorderRect, "textBorder rect")
+    tb.expectEqual(t.rect(for: .textShadow, tools: tools), t.textShadowRect, "textShadow rect")
+    // attrsWidth=146+94+(6+50)+(6+26*3+4*2)+160=548；比 432 的工具行宽更大 → width=8+548+8=564
+    tb.expectClose(t.frame.width, 564, "文本属性区宽 564（含不透明度 + 三个文本装饰开关）")
 
     let mosaicLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                    styleKind: .mosaic, toolCount: 5, colorCount: 5)
     guard let m = mosaicLayout else { tb.expect(false, "马赛克工具应能布局"); return tb.failures }
     tb.expect(m.colorRects.isEmpty && m.customColorRect == nil, "马赛克不显示颜色区（颜色对它无意义）")
+    tb.expect(m.opacityButtonRect == nil, "马赛克不显示不透明度按钮（避免淡开暴露内容）")
+    tb.expect(m.textBackgroundRect == nil && m.textBorderRect == nil && m.textShadowRect == nil,
+              "马赛克不显示文本装饰开关")
     tb.expect(m.fontButtonRect == nil, "马赛克不显示字体按钮")
     tb.expect(m.typeButtonRect != nil, "马赛克显示类型按钮")
     tb.expect(m.sliderTrackRect != nil, "马赛克有格子大小滑块")
@@ -119,7 +141,43 @@ func runToolbarLayoutTests() -> Int {
     guard let r = rectLayout else { tb.expect(false, "方框工具应能布局"); return tb.failures }
     tb.expectEqual(r.colorRects.count, 5, "方框显示 5 个色点")
     tb.expect(r.fontButtonRect == nil && r.typeButtonRect == nil, "方框不显示字体/类型按钮")
+    tb.expect(r.opacityButtonRect != nil, "方框显示不透明度按钮")
+    tb.expect(r.textBackgroundRect == nil && r.textBorderRect == nil && r.textShadowRect == nil,
+              "方框不显示文本装饰开关")
     tb.expect(r.sliderTrackRect != nil, "方框有线宽滑块")
+    tb.expectEqual(r.item(at: CGPoint(x: r.opacityButtonRect!.midX, y: r.opacityButtonRect!.midY), tools: tools),
+                   .opacity, "方框点不透明度按钮 → opacity")
+
+    // 箭头：不透明度 + 线型 + 箭头端数 + 滑块；直线只有线型（没有箭头端数）
+    let arrowLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                  styleKind: .arrow, toolCount: 5, colorCount: 5)
+    guard let arrow = arrowLayout else { tb.expect(false, "箭头工具应能布局"); return tb.failures }
+    tb.expect(arrow.opacityButtonRect != nil && arrow.lineDashButtonRect != nil && arrow.arrowHeadButtonRect != nil,
+              "箭头显示不透明度 / 线型 / 箭头端数按钮")
+    tb.expect(arrow.fontButtonRect == nil && arrow.typeButtonRect == nil && arrow.textBackgroundRect == nil,
+              "箭头不显示文本装饰 / 字体 / 类型按钮")
+    tb.expect(arrow.opacityButtonRect!.midX > arrow.customColorRect!.midX, "箭头不透明度在色盘右边")
+    tb.expect(arrow.lineDashButtonRect!.midX > arrow.opacityButtonRect!.midX, "线型按钮在不透明度右边")
+    tb.expect(arrow.arrowHeadButtonRect!.midX > arrow.lineDashButtonRect!.midX, "箭头端数按钮在线型右边")
+    tb.expect(arrow.sliderTrackRect!.midX > arrow.arrowHeadButtonRect!.midX, "滑块在箭头端数右边")
+    tb.expectEqual(arrow.item(at: CGPoint(x: arrow.lineDashButtonRect!.midX, y: arrow.lineDashButtonRect!.midY),
+                              tools: tools), .lineDash, "点线型按钮 → lineDash")
+    tb.expectEqual(arrow.item(at: CGPoint(x: arrow.arrowHeadButtonRect!.midX, y: arrow.arrowHeadButtonRect!.midY),
+                              tools: tools), .arrowHead, "点箭头端数按钮 → arrowHead")
+    tb.expectEqual(arrow.rect(for: .lineDash, tools: tools), arrow.lineDashButtonRect, "lineDash rect")
+    tb.expectEqual(arrow.rect(for: .arrowHead, tools: tools), arrow.arrowHeadButtonRect, "arrowHead rect")
+    // attrsWidth=146+56+60+54+160=476 > toolsRowWidth 416 → width=8+476+8=492
+    tb.expectClose(arrow.frame.width, 492, "箭头属性区宽 492")
+
+    let lineLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                 styleKind: .line, toolCount: 5, colorCount: 5)
+    guard let lineL = lineLayout else { tb.expect(false, "直线工具应能布局"); return tb.failures }
+    tb.expect(lineL.lineDashButtonRect != nil, "直线显示线型按钮")
+    tb.expect(lineL.arrowHeadButtonRect == nil, "直线不显示箭头端数按钮")
+    tb.expect(lineL.opacityButtonRect != nil && lineL.sliderTrackRect != nil, "直线显示不透明度与滑块")
+    // attrsWidth=146+56+60+160=422 > 416 → width=8+422+8=438
+    tb.expectClose(lineL.frame.width, 438, "直线属性区宽 438")
+    tb.expect(layout.lineDashButtonRect == nil && layout.arrowHeadButtonRect == nil, "方框不显示线型 / 箭头端数")
 
     // MARK: 5) 命中：各按钮 / 色点 / 滑块加宽区
 
@@ -177,33 +235,45 @@ func runToolbarLayoutTests() -> Int {
     // MARK: 7) 9 个工具（椭圆 / 直线加入）：整行宽度 + 窄屏不溢出屏幕
 
     let allTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
-                                      .brush, .highlighter, .text, .step, .mosaic]
-    let nine = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: false,
-                                           styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
-    guard let nineLayout = nine else { tb.expect(false, "9 个工具应能布局"); return tb.failures }
-    tb.expectEqual(nineLayout.toolRects.count, 9, "9 个工具按钮")
-    // toolsWidth = 9*30 + 8*4 = 302；+16 + rightWidth 234 = 552；+padding 16 = 568（1000 宽屏放得下）
-    tb.expectClose(nineLayout.frame.width, 568, "9 个工具行宽 568（宽屏不收窄）")
-    tb.expectClose(nineLayout.toolRects[0].width, SelectionToolbarMetrics.toolWidth, "宽屏下工具宽度保持 30（与右侧按钮同宽）")
-    tb.expectClose(nineLayout.toolRects[1].minX - nineLayout.toolRects[0].maxX, 4, "椭圆按钮紧挨方框（间距 4）")
-    tb.expect(nineLayout.toolRects[8].maxX < nineLayout.pinRect.minX, "第 9 个工具（马赛克）不与右侧按钮重叠")
-    tb.expectEqual(nineLayout.item(at: CGPoint(x: nineLayout.toolRects[1].midX, y: nineLayout.toolRects[1].midY),
+                                      .brush, .highlighter, .eraser, .text, .step, .mosaic]
+    let ten = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: false,
+                                          styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
+    guard let tenLayout = ten else { tb.expect(false, "10 个工具应能布局"); return tb.failures }
+    tb.expectEqual(tenLayout.toolRects.count, 10, "10 个工具按钮")
+    // toolsWidth = 10*30 + 9*4 = 336；+16 + rightWidth 234 = 586；+padding 16 = 602（1000 宽屏放得下）
+    tb.expectClose(tenLayout.frame.width, 602, "10 个工具行宽 602（宽屏不收窄）")
+    tb.expectClose(tenLayout.toolRects[0].width, SelectionToolbarMetrics.toolWidth, "宽屏下工具宽度保持 30（与右侧按钮同宽）")
+    tb.expectClose(tenLayout.toolRects[1].minX - tenLayout.toolRects[0].maxX, 4, "椭圆按钮紧挨方框（间距 4）")
+    tb.expect(tenLayout.toolRects[9].maxX < tenLayout.pinRect.minX, "第 10 个工具（马赛克）不与右侧按钮重叠")
+    tb.expectEqual(tenLayout.item(at: CGPoint(x: tenLayout.toolRects[1].midX, y: tenLayout.toolRects[1].midY),
                                  tools: allTools), .tool(.ellipse), "点第 2 个工具 → 椭圆")
-    tb.expectEqual(nineLayout.item(at: CGPoint(x: nineLayout.toolRects[3].midX, y: nineLayout.toolRects[3].midY),
+    tb.expectEqual(tenLayout.item(at: CGPoint(x: tenLayout.toolRects[3].midX, y: tenLayout.toolRects[3].midY),
                                  tools: allTools), .tool(.line), "点第 4 个工具 → 直线")
+    tb.expectEqual(tenLayout.item(at: CGPoint(x: tenLayout.toolRects[6].midX, y: tenLayout.toolRects[6].midY),
+                                 tools: allTools), .tool(.eraser), "点第 7 个工具 → 橡皮擦")
 
-    // 窄屏（放不下 568 + 两侧 8）：工具按钮收窄，整行不溢出屏幕
-    let narrowBounds = CGRect(x: 0, y: 0, width: 560, height: 800)
+    // 窄屏（放不下 602 + 两侧 8）：工具按钮收窄，整行不溢出屏幕
+    let narrowBounds = CGRect(x: 0, y: 0, width: 600, height: 800)
     let narrow = SelectionToolbarLayout.make(selection: CGRect(x: 100, y: 300, width: 80, height: 60),
                                              bounds: narrowBounds, showsAttributes: false,
                                              styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
     guard let narrowLayout = narrow else { tb.expect(false, "窄屏也能布局"); return tb.failures }
-    tb.expectEqual(narrowLayout.toolRects.count, 9, "窄屏下 9 个工具都在（不丢工具）")
+    tb.expectEqual(narrowLayout.toolRects.count, 10, "窄屏下 10 个工具都在（不丢工具）")
     tb.expect(narrowLayout.toolRects[0].width < SelectionToolbarMetrics.toolWidth, "窄屏：工具按钮收窄")
     tb.expect(narrowLayout.toolRects[0].width >= SelectionToolbarMetrics.minToolWidth, "窄屏：工具按钮不低于最小宽度")
     tb.expect(narrowLayout.frame.minX >= 8, "窄屏：左边距不小于 8（不溢出屏幕左侧）")
     tb.expect(narrowLayout.frame.maxX <= narrowBounds.width - 8, "窄屏：右边不溢出屏幕")
-    tb.expect(narrowLayout.toolRects[8].maxX < narrowLayout.pinRect.minX, "窄屏：工具仍不与右侧按钮重叠")
+    tb.expect(narrowLayout.toolRects[9].maxX < narrowLayout.pinRect.minX, "窄屏：工具仍不与右侧按钮重叠")
+
+    // 橡皮擦属性区：不显示颜色圆点 / 字体 / 类型，只留橡皮大小滑块
+    let eraserLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                   styleKind: .eraser, toolCount: allTools.count, colorCount: 5)
+    guard let eraser = eraserLayout else { tb.expect(false, "橡皮擦应能布局"); return tb.failures }
+    tb.expect(eraser.colorRects.isEmpty && eraser.customColorRect == nil, "橡皮擦不显示颜色区")
+    tb.expect(eraser.fontButtonRect == nil && eraser.typeButtonRect == nil, "橡皮擦不显示字体 / 类型按钮")
+    tb.expect(eraser.opacityButtonRect == nil, "橡皮擦不显示不透明度按钮")
+    tb.expect(eraser.textBackgroundRect == nil, "橡皮擦不显示文本装饰开关")
+    tb.expect(eraser.sliderTrackRect != nil && eraser.sliderValueRect != nil, "橡皮擦保留大小滑块")
 
     // 极窄屏：工具按钮收到最小宽度，至少不溢出屏幕左侧
     let tinyBounds = CGRect(x: 0, y: 0, width: 300, height: 800)

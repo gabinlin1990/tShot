@@ -14,6 +14,15 @@ enum SelectionToolbarTooltip {
         case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
         case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
         case .mosaicType: return L10n.t("打码类型", "Redaction type")
+        case .opacity: return L10n.t("不透明度（点击选择 100% / 75% / 50% / 25%）",
+                                     "Opacity (choose 100% / 75% / 50% / 25%)")
+        case .textBackground: return L10n.t("文本背景（点击开关）", "Text background (click to toggle)")
+        case .textBorder: return L10n.t("文本边框（点击开关）", "Text border (click to toggle)")
+        case .textShadow: return L10n.t("文本阴影（点击开关）", "Text shadow (click to toggle)")
+        case .lineDash: return L10n.t("线型（点击选择实线 / 虚线 / 点线）",
+                                      "Line style (choose solid / dashed / dotted)")
+        case .arrowHead: return L10n.t("箭头方向（点击切换单向 / 双向）",
+                                       "Arrow ends (click to toggle single / double)")
         case .undo: return SelectionShortcuts.tip(for: .undo)
         case .redo: return SelectionShortcuts.tip(for: .redo)
         case .pin: return SelectionShortcuts.tip(for: .pin)
@@ -33,6 +42,12 @@ enum SelectionToolbarTooltip {
         case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
         case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
         case .mosaicType: return L10n.t("打码类型", "Redaction type")
+        case .opacity: return L10n.t("不透明度", "Opacity")
+        case .textBackground: return L10n.t("文本背景", "Text background")
+        case .textBorder: return L10n.t("文本边框", "Text border")
+        case .textShadow: return L10n.t("文本阴影", "Text shadow")
+        case .lineDash: return L10n.t("线型", "Line style")
+        case .arrowHead: return L10n.t("箭头方向", "Arrow ends")
         case .undo: return SelectionShortcuts.label(for: .undo)
         case .redo: return SelectionShortcuts.label(for: .redo)
         case .pin: return SelectionShortcuts.label(for: .pin)
@@ -70,6 +85,7 @@ enum SelectionToolbarTooltip {
                 return L10n.t("马赛克格子大小：%@（拖动调整）", "Mosaic block size: %@ (drag)", text)
             }
         case .highlighter: return L10n.t("高亮粗细：%@（拖动调整）", "Highlighter width: %@ (drag)", text)
+        case .eraser: return L10n.t("橡皮大小：%@（拖动调整）", "Eraser size: %@ (drag)", text)
         case .step: return L10n.t("序号大小：%@（拖动调整）", "Step size: %@ (drag)", text)
         default: return L10n.t("线宽：%@（拖动调整）", "Line width: %@ (drag)", text)
         }

@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot は、画面を録画する際にナレーションの音声を録音するためにマイクを使用します。";
+"NSCameraUsageDescription" = "tShot は、画面収録中にカメラのピクチャインピクチャを重ねるためにカメラを使用します。";

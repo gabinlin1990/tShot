@@ -99,10 +99,17 @@ final class LongCaptureController: @unchecked Sendable {
     private var streamPixelSize: CGSize?
     /// 上次真正喂给会话的那一帧的 PTS：中间帧补拼只认它之后、当前帧之前的帧（只在 workQueue 上读写）
     private var lastProcessedPTS: CMTime?
-    /// 上次处理帧的行指纹（同一路流的 32BGRA 布局）：估下一帧位移用（只在 workQueue 上读写）
+    /// 上次处理帧的指纹（同一路流的 32BGRA 布局）：估下一帧位移用；`lastStreamSignaturesHorizontal`
+    /// 记住它是行指纹（垂直滚动）还是列指纹（横向滚动）——换了轴向就当没有基准，下一帧直接处理
+    /// （只在 workQueue 上读写）
     private var lastStreamSignatures: [UInt64]?
-    /// 行指纹缓存（按入环序号存，避免 60fps 下反复重算同一帧；只在 workQueue 上读写）
-    private var streamSignatureCache: [Int: [UInt64]] = [:]
+    private var lastStreamSignaturesHorizontal = false
+    /// 指纹缓存（按入环序号 + 轴向存，避免 60fps 下反复重算同一帧；只在 workQueue 上读写）
+    private var streamSignatureCache: [StreamSignatureKey: [UInt64]] = [:]
+    private struct StreamSignatureKey: Hashable {
+        let frameID: Int
+        let horizontal: Bool
+    }
     /// 每会话诊断计数（只在 workQueue 上读写，`finish()` 里同步取一次打汇总）
     private var stats = LongCaptureStats()
 
@@ -136,6 +143,8 @@ final class LongCaptureController: @unchecked Sendable {
     /// workQueue 刷预览时不再碰 NSScreen）
     private let previewPixelWidth: Int
     private let previewViewportAspect: CGFloat
+    /// 选区帧高（像素）：自动滚动按「帧高 × 目标比例」估每步该滚多少行
+    private let viewportPixelHeight: Int
     /// 是否启用自动滚动（默认隐藏；后台 UserDefaults/环境变量开启）
     private let autoScrollEnabled: Bool
     /// 命名上下文（`{app}` / `{title}` / `{seq}`）：进长截图那一刻的，保存面板用（`{seq}` 保留原值，不重复计数）
@@ -203,6 +212,7 @@ final class LongCaptureController: @unchecked Sendable {
         let backingScale = max(1, screen.backingScaleFactor)
         self.previewPixelWidth = max(1, Int((previewRect.width * backingScale).rounded()))
         self.previewViewportAspect = previewRect.width > 0 ? previewRect.height / previewRect.width : 1
+        self.viewportPixelHeight = max(1, Int((selectionScreenRect.height * backingScale).rounded()))
     }
 
     func start() {
@@ -461,15 +471,19 @@ final class LongCaptureController: @unchecked Sendable {
     /// 从待处理帧里挑一帧：位移攒到 ≥ 1/8 帧高才拷像素（太密的帧留在环里当补拼素材）。
     /// - Returns: nil = 都还太密（等后面的帧攒够位移）
     private func selectStreamFrame(from pending: [StreamFrame]) -> StreamFrame? {
+        // 垂直滚动用行指纹（行号当「线号」）；横向滚动用列指纹（列号当「线号」，向右 = 正）
+        let horizontal = session.direction?.isHorizontal == true
         for frame in pending {
-            guard let signatures = streamSignatures(for: frame) else { continue }
+            guard let signatures = streamSignatures(for: frame, horizontal: horizontal) else { continue }
             let shift: Int?
-            if let previous = lastStreamSignatures {
+            if let previous = lastStreamSignatures, lastStreamSignaturesHorizontal == horizontal {
                 shift = FrameChangeProbe.estimateShift(previous: previous, current: signatures)
             } else {
                 shift = nil
             }
-            let frameLines = CVPixelBufferGetHeight(frame.payload)
+            let frameLines = horizontal
+                ? CVPixelBufferGetWidth(frame.payload)
+                : CVPixelBufferGetHeight(frame.payload)
             if StreamFramePolicy.decide(shiftLines: shift, frameLines: frameLines) == .process { return frame }
         }
         return nil
@@ -509,7 +523,11 @@ final class LongCaptureController: @unchecked Sendable {
     private func feedStreamFrame(_ frame: StreamFrame) -> FrameOutcome {
         let skipped = FrameOutcome(result: nil, snapshot: CanvasSnapshot())
         guard !isPaused, !isFinished else { return skipped }
-        if let signatures = streamSignatures(for: frame) { lastStreamSignatures = signatures }
+        let horizontal = session.direction?.isHorizontal == true
+        if let signatures = streamSignatures(for: frame, horizontal: horizontal) {
+            lastStreamSignatures = signatures
+            lastStreamSignaturesHorizontal = horizontal
+        }
         guard let buffer = acquireFrameBuffer(from: frame) else { return skipped }
         let outcome = stitchOnWorkQueue(buffer)
         // 和轮询路径一样：只有真的拼出东西 / 报错才回主线程刷预览（.ignored 的空闲帧不打扰 UI）
@@ -540,11 +558,15 @@ final class LongCaptureController: @unchecked Sendable {
         return buffer
     }
 
-    /// 流帧的行指纹（估位移用；缓存按入环序号存，60fps 下同一帧不重复算）
-    private func streamSignatures(for frame: StreamFrame) -> [UInt64]? {
-        if let cached = streamSignatureCache[frame.id] { return cached }
-        guard let signatures = StreamFrameImage.lineSignatures(frame.payload) else { return nil }
-        streamSignatureCache[frame.id] = signatures
+    /// 流帧的指纹（估位移用；缓存按入环序号 + 轴向存，60fps 下同一帧不重复算）
+    private func streamSignatures(for frame: StreamFrame, horizontal: Bool) -> [UInt64]? {
+        let key = StreamSignatureKey(frameID: frame.id, horizontal: horizontal)
+        if let cached = streamSignatureCache[key] { return cached }
+        let signatures = horizontal
+            ? StreamFrameImage.columnSignatures(frame.payload)
+            : StreamFrameImage.lineSignatures(frame.payload)
+        guard let signatures else { return nil }
+        streamSignatureCache[key] = signatures
         return signatures
     }
 
@@ -552,7 +574,7 @@ final class LongCaptureController: @unchecked Sendable {
     private func pruneStreamSignatureCache(keeping frames: [StreamFrame]) {
         guard streamSignatureCache.count > frames.count else { return }
         let alive = Set(frames.map(\.id))
-        streamSignatureCache = streamSignatureCache.filter { alive.contains($0.key) }
+        streamSignatureCache = streamSignatureCache.filter { alive.contains($0.key.frameID) }
     }
 
     /// 丢掉 PTS 环里的帧 + 流式抓帧的「上一帧」状态（暂停 / 恢复 / 结束 / 回退时用：
@@ -564,6 +586,7 @@ final class LongCaptureController: @unchecked Sendable {
         ringLock.unlock()
         lastProcessedPTS = nil
         lastStreamSignatures = nil
+        lastStreamSignaturesHorizontal = false
         streamSignatureCache.removeAll()
     }
 
@@ -704,14 +727,15 @@ final class LongCaptureController: @unchecked Sendable {
             stats.record(result)
             return FrameOutcome(result: result, snapshot: makeSnapshot())
         }
-        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔 + 给配准一个搜索窗口提示（只支持向下滚动）
+        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔 + 给配准一个搜索窗口提示（带符号，正数 = 向下滚）
         var shiftFraction: Double?
         var shiftHint: Int?
         if let last = lastSeenFrame {
             let frameLines = buffer.height
             if let shift = FrameChangeProbe.estimateShift(previous: last.view, current: view),
-               shift > 0, frameLines > 0 {
-                shiftFraction = Double(shift) / Double(frameLines)
+               shift != 0, frameLines > 0 {
+                // 带符号：正 = 向下滚，负 = 向上滚；速度按位移绝对值，提示原样交给会话试方向
+                shiftFraction = Double(abs(shift)) / Double(frameLines)
                 shiftHint = shift
             }
         }
@@ -724,10 +748,10 @@ final class LongCaptureController: @unchecked Sendable {
         switch result {
         case .started, .appended:
             canvasVersion += 1
-            // 预览按面板视口像素尺寸输出（只取底部可见那段，约 1MB），别把整幅画布再拷一份当预览；
-            // 也不能按「最长边」压成小图，否则细长画布拉满视口会糊掉
-            previewCache = session.canvas?.makePreviewCGImage(pixelWidth: previewPixelWidth,
-                                                               viewportAspect: previewViewportAspect)
+            // 预览按面板视口像素尺寸输出（只取最新那一段，约 1MB），别把整幅画布再拷一份当预览；
+            // 也不能按「最长边」压成小图，否则细长画布拉满视口会糊掉——向下看底 / 向上看顶 / 水平换向回原方向
+            previewCache = session.makePreviewCGImage(pixelWidth: previewPixelWidth,
+                                                      viewportAspect: previewViewportAspect)
         default:
             break
         }
@@ -792,11 +816,12 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 工作队列上：按当前会话状态做一个预览快照（只带缩略预览图 + 尺寸，不带画布像素）
     private func makeSnapshot() -> CanvasSnapshot {
-        // 自动滚动要看同一份会话状态（连续失败 / 到上限 / 对齐风险）：顺手同步给它的队列
+        // 自动滚动要看同一份会话状态（连续失败 / 到上限 / 对齐风险）以及实测进度（画布高度）
         let feedback = AutoScrollPlan.Feedback(consecutiveFailures: session.consecutiveFailures,
                                                isAtLimit: session.isAtLimit,
                                                hasAlignmentRisk: session.hasAlignmentRisk,
-                                               canvasHeight: session.canvas?.height)
+                                               canvasHeightPx: session.canvas?.height ?? 0,
+                                               viewportHeightPx: viewportPixelHeight)
         autoScrollFeedbackLock.lock()
         autoScrollFeedback = feedback
         autoScrollFeedbackLock.unlock()
@@ -811,8 +836,8 @@ final class LongCaptureController: @unchecked Sendable {
             ])
         }
         return CanvasSnapshot(preview: previewCache,
-                              pixelWidth: session.canvas?.width ?? 0,
-                              pixelHeight: session.canvas?.height ?? 0,
+                              pixelWidth: session.outputPixelWidth,
+                              pixelHeight: session.outputPixelHeight,
                               direction: session.direction,
                               isAtLimit: session.isAtLimit,
                               consecutiveFailures: session.consecutiveFailures,
@@ -915,7 +940,8 @@ final class LongCaptureController: @unchecked Sendable {
             // 点按钮时前台还是底层 App；再让出一次激活，保证滚轮落在它身上
             restorePreviousApp()
             let plan = AutoScrollPlan()
-            let poster = AutoScrollEventPoster(location: selectionEventLocation())
+            let poster = AutoScrollEventPoster(location: selectionEventLocation(),
+                                               selectionRect: selectionEventRect())
             let policy = plan.policy
             AutoScrollTrace.shared.emit("start", [
                 "selW": Double(selectionScreenRect.width),
@@ -984,6 +1010,15 @@ final class LongCaptureController: @unchecked Sendable {
             autoScrollTimer?.schedule(deadline: .now() + 0.3, repeating: .never, leeway: .milliseconds(20))
             return
         }
+        // 用户把鼠标挪出选区：滚轮事件会按真实光标落到别的窗口，立刻停（不再发事件）
+        if poster.cursorLeftSelection() {
+            autoScrollTimer?.cancel()
+            autoScrollTimer = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.stopAutoScroll(reason: .cursorLeftSelection)
+            }
+            return
+        }
         let feedback = currentAutoScrollFeedback()
         let linesBefore = plan.lines
         let stepsBefore = plan.stepsInBurst
@@ -994,7 +1029,8 @@ final class LongCaptureController: @unchecked Sendable {
             "fbFailures": feedback.consecutiveFailures,
             "fbAtLimit": feedback.isAtLimit,
             "fbAlignRisk": feedback.hasAlignmentRisk,
-            "fbCanvasH": feedback.canvasHeight ?? -1,
+            "fbCanvasH": feedback.canvasHeightPx,
+            "fbViewportH": feedback.viewportHeightPx,
             "linesBefore": Int(linesBefore),
             "stepsBefore": stepsBefore,
             "linesAfter": Int(plan.lines),
@@ -1032,17 +1068,27 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 滚动事件落点：选区中心（CGEvent 全局坐标，左上原点），不挪用户的鼠标光标
     private func selectionEventLocation() -> CGPoint {
-        let primaryHeight = NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height
+        AutoScrollGeometry.eventLocation(forCocoaGlobalRect: selectionScreenRect,
+                                         primaryScreenHeight: primaryScreenHeight())
+    }
+
+    /// 选区在 CGEvent 坐标系里的矩形（判断光标是否移出选区用）
+    private func selectionEventRect() -> CGRect {
+        AutoScrollGeometry.eventRect(forCocoaGlobalRect: selectionScreenRect,
+                                     primaryScreenHeight: primaryScreenHeight())
+    }
+
+    /// 主屏高度（CGEvent 左上原点换算用）
+    private func primaryScreenHeight() -> CGFloat {
+        NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height
             ?? NSScreen.screens.first?.frame.height
             ?? screen.frame.height
-        return AutoScrollGeometry.eventLocation(forCocoaGlobalRect: selectionScreenRect,
-                                                primaryScreenHeight: primaryHeight)
     }
 
     /// 当前画布图片（导出用）：在工作队列上同步拿（CGImage 零拷贝借画布内存，provider 会 retain 画布对象，
     /// 所以 `finish()` 清掉会话后图像仍可安全编码读取）
     private func currentCanvasImage() -> CGImage? {
-        workQueue.sync { session.canvas?.makeCGImage() }
+        workQueue.sync { session.makeOutputCGImage() }
     }
 
 
@@ -1256,8 +1302,8 @@ private final class LongCaptureBorderView: NSView {
         border.stroke()
 
         // 提示文字：选区上方，放不下放下面；带深色小底板，什么背景上都看得清
-        let text = L10n.t("向下滚动页面自动拼接（仅支持向下）· 左侧实时预览",
-                          "Scroll down to auto-stitch (down only) · live preview on the left")
+        let text = L10n.t("滚动页面自动拼接（支持上下 / 左右）· 左侧实时预览",
+                          "Scroll to auto-stitch (any direction) · live preview on the left")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white

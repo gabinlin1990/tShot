@@ -1,10 +1,16 @@
 import Cocoa
 
 /// 一种标注工具自己的属性（各工具独立，不共用）。
-/// lineWidth 的含义随工具：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径。
+/// lineWidth 的含义随工具：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径；橡皮擦 = 橡皮直径。
 struct ToolStyle: Equatable {
     var color: NSColor
     var lineWidth: CGFloat
+    /// 新标注默认不透明度（0.2–1；打码工具固定 1）
+    var opacity: CGFloat = 1
+    /// 文本工具默认装饰（背景 / 边框 / 阴影；其它工具忽略）
+    var textDecoration: TextDecoration = .none
+    /// 箭头 / 直线默认样式（线型 + 箭头端数；其它工具忽略）
+    var lineStyle: LineStyle = .plain
 }
 
 /// 每种工具各自的属性 + 文本字体家族 + 「上次用的工具」。
@@ -38,7 +44,8 @@ struct ToolStyleStore: Equatable {
         .highlighter: ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.86, blue: 0.12, alpha: 1), lineWidth: 16),
         .text: ToolStyle(color: defaultColor, lineWidth: 24),
         .step: ToolStyle(color: defaultColor, lineWidth: 32),
-        .mosaic: ToolStyle(color: .white, lineWidth: 12)
+        .mosaic: ToolStyle(color: .white, lineWidth: 12),
+        .eraser: ToolStyle(color: defaultColor, lineWidth: 24)
     ]
 
     private(set) var styles: [AnnotationTool: ToolStyle]
@@ -69,13 +76,14 @@ struct ToolStyleStore: Equatable {
 
     // MARK: - 纯规则
 
-    /// 该工具滑块的取值范围：方框/椭圆/箭头/直线/画笔 1–20（线宽），文本 8–72（字号），打码 4–40（格子大小 / 模糊半径）
+    /// 该工具滑块的取值范围：方框/椭圆/箭头/直线/画笔 1–20（线宽），文本 8–72（字号），打码 4–40（格子大小 / 模糊半径），橡皮 8–48（直径）
     static func sliderRange(for tool: AnnotationTool) -> ClosedRange<CGFloat> {
         switch tool {
         case .text: return 8...72
         case .mosaic: return 4...40
         case .highlighter: return 6...36
         case .step: return 16...72
+        case .eraser: return 8...48
         default: return minLineWidth...maxLineWidth
         }
     }
@@ -126,11 +134,45 @@ struct ToolStyleStore: Equatable {
         redactionStyle = style
     }
 
+    /// 改某工具默认不透明度：夹到 0.2–1，返回夹完的值
+    @discardableResult
+    mutating func setOpacity(_ opacity: CGFloat, for tool: AnnotationTool) -> CGFloat {
+        let clamped = Annotation.clampedOpacity(opacity)
+        var style = style(for: tool)
+        style.opacity = clamped
+        styles[tool] = style
+        return clamped
+    }
+
+    /// 改文本工具默认装饰（背景 / 边框 / 阴影）
+    mutating func setTextDecoration(_ decoration: TextDecoration, for tool: AnnotationTool = .text) {
+        var style = style(for: tool)
+        style.textDecoration = decoration
+        styles[tool] = style
+    }
+
+    /// 改箭头 / 直线线型（实线 / 虚线 / 点线）
+    mutating func setLineDash(_ dash: LineDashStyle, for tool: AnnotationTool) {
+        var style = style(for: tool)
+        style.lineStyle.dash = dash
+        styles[tool] = style
+    }
+
+    /// 改箭头端数（单向 / 双向）
+    mutating func setArrowHead(_ arrowHead: ArrowHeadStyle, for tool: AnnotationTool) {
+        var style = style(for: tool)
+        style.lineStyle.arrowHead = arrowHead
+        styles[tool] = style
+    }
+
     /// 把选中/刚画的标注的属性记为该类型的当前属性（并记下「上次用的工具」）
     mutating func adopt(_ annotation: Annotation) {
         let kind = Self.kind(of: annotation.shape)
         lastTool = kind
-        styles[kind] = ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth)
+        styles[kind] = ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth,
+                                 opacity: kind == .mosaic ? 1 : Annotation.clampedOpacity(annotation.opacity),
+                                 textDecoration: annotation.textDecoration,
+                                 lineStyle: annotation.lineStyle)
         if case .text(_, _, let family) = annotation.shape {
             textFontFamily = family
         }
@@ -174,6 +216,7 @@ extension AnnotationTool {
         case .text: return "text"
         case .step: return "step"
         case .mosaic: return "mosaic"
+        case .eraser: return "eraser"
         }
     }
 
@@ -188,6 +231,7 @@ extension AnnotationTool {
         case "text": self = .text
         case "step": self = .step
         case "mosaic": self = .mosaic
+        case "eraser": self = .eraser
         default: return nil
         }
     }
@@ -199,13 +243,20 @@ extension ToolStyleStore {
     /// 当前快照格式版本
     static let currentSnapshotVersion = 1
 
-    /// 单种工具的样式记录：颜色存 sRGB 分量（r,g,b,a），线宽原样存。
+    /// 单种工具的样式记录：颜色存 sRGB 分量（r,g,b,a），线宽原样存；
+    /// opacity / 文本装饰为 v1 可选字段（老快照缺失 → 1 / 全关）。
     private struct StyleRecord: Codable {
         var r: Double
         var g: Double
         var b: Double
         var a: Double
         var lineWidth: Double
+        var opacity: Double?
+        var textBackground: Bool?
+        var textBorder: Bool?
+        var textShadow: Bool?
+        var lineDash: String?
+        var arrowHead: String?
     }
 
     /// 整份持久化快照（version = 1）
@@ -274,9 +325,16 @@ extension ToolStyleStore {
         var b: CGFloat = 0
         var a: CGFloat = 0
         srgb.getRed(&r, green: &g, blue: &b, alpha: &a)
-        guard r.isFinite, g.isFinite, b.isFinite, a.isFinite, style.lineWidth.isFinite else { return nil }
+        let opacity = Double(Annotation.clampedOpacity(style.opacity))
+        guard r.isFinite, g.isFinite, b.isFinite, a.isFinite, style.lineWidth.isFinite, opacity.isFinite else { return nil }
         return StyleRecord(r: Double(r), g: Double(g), b: Double(b), a: Double(a),
-                           lineWidth: Double(style.lineWidth))
+                           lineWidth: Double(style.lineWidth),
+                           opacity: opacity,
+                           textBackground: style.textDecoration.background,
+                           textBorder: style.textDecoration.border,
+                           textShadow: style.textDecoration.shadow,
+                           lineDash: style.lineStyle.dash.rawValue,
+                           arrowHead: style.lineStyle.arrowHead.rawValue)
     }
 
     private static func load(from defaults: UserDefaults, key: String) -> ToolStyleStore? {
@@ -288,19 +346,32 @@ extension ToolStyleStore {
         var styles = ToolStyleStore.defaultStyles
         for (rawKey, record) in snapshot.styles {
             guard let tool = AnnotationTool(persistenceKey: rawKey) else { continue }
+            if let rawOpacity = record.opacity, !rawOpacity.isFinite {
+                return nil    // 数值损坏：整份快照不信，回退默认
+            }
             guard record.r.isFinite, record.g.isFinite, record.b.isFinite,
                   record.a.isFinite, record.lineWidth.isFinite else {
                 return nil    // 数值损坏：整份快照不信，回退默认
             }
             let range = sliderRange(for: tool)
             let lineWidth = min(max(CGFloat(record.lineWidth), range.lowerBound), range.upperBound)
+            let opacity = record.opacity.map { Annotation.clampedOpacity(CGFloat($0)) } ?? 1
+            let decoration = TextDecoration(background: record.textBackground ?? false,
+                                            border: record.textBorder ?? false,
+                                            shadow: record.textShadow ?? false)
+            let lineStyle = LineStyle(
+                dash: record.lineDash.flatMap(LineDashStyle.init(rawValue:)) ?? .solid,
+                arrowHead: record.arrowHead.flatMap(ArrowHeadStyle.init(rawValue:)) ?? .single
+            )
             let color = NSColor(
                 srgbRed: CGFloat(min(max(record.r, 0), 1)),
                 green: CGFloat(min(max(record.g, 0), 1)),
                 blue: CGFloat(min(max(record.b, 0), 1)),
                 alpha: CGFloat(min(max(record.a, 0), 1))
             )
-            styles[tool] = ToolStyle(color: color, lineWidth: lineWidth)
+            styles[tool] = ToolStyle(color: color, lineWidth: lineWidth,
+                                     opacity: opacity, textDecoration: decoration,
+                                     lineStyle: lineStyle)
         }
 
         guard let lastTool = AnnotationTool(persistenceKey: snapshot.lastTool) else { return nil }

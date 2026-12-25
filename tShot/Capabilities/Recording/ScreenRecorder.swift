@@ -12,17 +12,28 @@ final class ScreenRecorder {
     private let stream: any ScreenStreaming
     /// 按输出格式选择写入器：.mp4 / .hevc → AssetWriterVideoWriter，.gif / .heics → AnimatedImageVideoWriter
     private let makeWriter: (VideoFormat) -> any VideoFrameWriting
-    /// 麦克风采集工厂（nil = 没接线，开了麦克风选项也只能降级为不带麦克风）
-    private let makeMicrophone: (() -> any MicrophoneCapturing)?
+    /// 麦克风采集工厂（nil = 没接线，开了麦克风选项也只能降级为不带麦克风）；参数是所选设备 ID（nil = 系统默认）
+    private let makeMicrophone: ((String?) -> any MicrophoneCapturing)?
+    /// 摄像头采集工厂（nil = 没接线，开了画中画选项也只能降级为不叠画中画）
+    private let makeCamera: (() -> any CameraCapturing)?
+    /// 录制中叠加层状态（实时标注 / 键盘按键 / 摄像头帧），UI 与合成器共用
+    let overlay: RecordingOverlayState
     /// 帧写入串行队列：抓屏回调 / 麦克风回调 → 混音器 + 写入器 append 全部排队在这里
     private let frameQueue = DispatchQueue(label: "tShot.recording.writer")
 
     private var writer: (any VideoFrameWriting)?
     private var microphone: (any MicrophoneCapturing)?
+    private var camera: (any CameraCapturing)?
+    /// 把叠加层烧进视频帧的合成器（没开任何叠加功能时为 nil，零开销）
+    private var compositor: RecordingCompositor?
     private var mixer: RecordingAudioMixer?
     private(set) var isRecording = false
     /// 最近一次 start 里麦克风没能启用的原因（nil = 正常采了麦克风，或选项没开）；失败时录制继续但不带麦克风
     private(set) var microphoneStartFailureDescription: String?
+    /// 最近一次 start 里摄像头没能启用的原因；失败时录制继续但不带画中画
+    private(set) var cameraStartFailureDescription: String?
+    /// 输入音量峰值回调（0...1，音量表用；在 frameQueue 上回调）
+    var onAudioLevel: ((Float) -> Void)?
     /// 是否处于暂停（暂停期间进来的帧 / 音频全部丢弃，不写进文件）
     private(set) var isPaused = false
     /// 时间轴（只在 frameQueue 上读写）：累计暂停时长，并给恢复后的帧重新打时间戳
@@ -30,10 +41,14 @@ final class ScreenRecorder {
 
     init(stream: any ScreenStreaming,
          makeWriter: @escaping (VideoFormat) -> any VideoFrameWriting,
-         makeMicrophone: (() -> any MicrophoneCapturing)? = nil) {
+         makeMicrophone: ((String?) -> any MicrophoneCapturing)? = nil,
+         makeCamera: (() -> any CameraCapturing)? = nil,
+         overlay: RecordingOverlayState = RecordingOverlayState()) {
         self.stream = stream
         self.makeWriter = makeWriter
         self.makeMicrophone = makeMicrophone
+        self.makeCamera = makeCamera
+        self.overlay = overlay
     }
 
     /// 开始录制到 outputURL。
@@ -51,6 +66,7 @@ final class ScreenRecorder {
         guard RecordingGeometry.isValid(region: region) else { throw RecordingError.invalidRegion }
 
         microphoneStartFailureDescription = nil
+        cameraStartFailureDescription = nil
         let supportsAudio = format.supportsAudio
         let systemAudioOn = supportsAudio && options.capturesSystemAudio
         let microphoneRequested = supportsAudio && options.capturesMicrophone
@@ -58,7 +74,7 @@ final class ScreenRecorder {
         // 1. 先起麦克风（如果选项开了且格式支持音频）：失败就降级为不带麦克风，不让整次录制黄掉
         var activeMicrophone: (any MicrophoneCapturing)?
         if microphoneRequested {
-            if let candidate = makeMicrophone?() {
+            if let candidate = makeMicrophone?(options.microphoneDeviceID) {
                 candidate.onSample = { [weak self] sampleBuffer in
                     self?.handleMicrophone(sampleBuffer)
                 }
@@ -79,6 +95,30 @@ final class ScreenRecorder {
         }
         let microphoneActive = activeMicrophone != nil
 
+        // 1.5 再起摄像头（画中画）：失败同样降级，不影响整次录制
+        var activeCamera: (any CameraCapturing)?
+        if options.showsCamera {
+            if let candidate = makeCamera?() {
+                let overlay = self.overlay
+                candidate.onFrame = { image in
+                    overlay.setCameraFrame(image)
+                }
+                do {
+                    try candidate.start()
+                    activeCamera = candidate
+                } catch {
+                    let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    cameraStartFailureDescription = message
+                    recordingRecorderLogger.error("摄像头采集启动失败，本次录制不带画中画：\(message, privacy: .public)")
+                    candidate.stop()
+                }
+            } else {
+                let message = L10n.t("没有接上摄像头采集", "Camera capture is not available")
+                cameraStartFailureDescription = message
+                recordingRecorderLogger.error("摄像头采集未接线，本次录制不带画中画")
+            }
+        }
+
         // 2. 写入器：系统声音 / 麦克风任一路开就加一条 AAC 音轨（两路同时开时先混成这一路）；
         //    GIF 不支持音频，includesAudio 强制 false，帧率参数传 GIF 采样率
         let includesAudio = supportsAudio && (systemAudioOn || microphoneActive)
@@ -92,6 +132,7 @@ final class ScreenRecorder {
                              includesAudio: includesAudio, format: format)
         } catch {
             activeMicrophone?.stop()
+            activeCamera?.stop()
             if let error = error as? RecordingError { throw error }
             throw RecordingError.writerFailed(error.localizedDescription)
         }
@@ -114,6 +155,7 @@ final class ScreenRecorder {
         } catch {
             writer.cancel()
             activeMicrophone?.stop()
+            activeCamera?.stop()
             if let error = error as? RecordingError { throw error }
             throw RecordingError.streamFailed(error.localizedDescription)
         }
@@ -122,6 +164,13 @@ final class ScreenRecorder {
         timeline = RecordingTimeline(frameInterval: RecordingGeometry.frameInterval(forFrameRate: options.normalizedFrameRate))
         self.writer = writer
         self.microphone = activeMicrophone
+        self.camera = activeCamera
+        // 叠加层合成器：开了实时标注 / 按键显示 / 摄像头画中画任一才建（否则每帧零开销）
+        if options.liveAnnotation || options.displaysKeystrokes || options.showsCamera {
+            self.compositor = RecordingCompositor(regionSize: region.selection.size, overlay: overlay)
+        } else {
+            self.compositor = nil
+        }
         if includesAudio {
             let mode: RecordingAudioMixer.Mode
             if systemAudioOn && microphoneActive {
@@ -168,11 +217,16 @@ final class ScreenRecorder {
         self.writer = nil
         let activeMicrophone = microphone
         microphone = nil
+        let activeCamera = camera
+        camera = nil
         await stream.stop()
         activeMicrophone?.stop()
+        activeCamera?.stop()
         frameQueue.sync {}   // 等排队的视频帧 / 混音输出都 append 完（暂停期间排队的帧照样被丢掉）
         isPaused = false
         mixer = nil
+        compositor = nil
+        overlay.clearCameraFrame()
         return try await writer.finish()
     }
 
@@ -183,10 +237,15 @@ final class ScreenRecorder {
         self.writer = nil
         let activeMicrophone = microphone
         microphone = nil
+        let activeCamera = camera
+        camera = nil
         await stream.stop()
         activeMicrophone?.stop()
+        activeCamera?.stop()
         frameQueue.sync {}
         mixer = nil
+        compositor = nil
+        overlay.clearCameraFrame()
         isPaused = false
         writer.cancel()
     }
@@ -203,7 +262,9 @@ final class ScreenRecorder {
             // 暂停期间抓到的帧直接丢掉（不写进文件，也不占时间轴）
             guard !self.isPaused else { return }
             if let ready = self.retimed(sampleBuffer) {
-                activeWriter.append(ready)
+                // 实时标注 / 按键显示 / 摄像头画中画：合成进画面（没叠加内容时原样返回）
+                let output = self.compositor?.composite(ready) ?? ready
+                activeWriter.append(output)
             }
         }
     }
@@ -224,6 +285,7 @@ final class ScreenRecorder {
             if let output = activeMixer.process(sampleBuffer, source: .system),
                let ready = self.retimed(output) {
                 activeWriter.appendAudio(ready)
+                self.reportAudioLevel(from: ready)
             }
         }
     }
@@ -243,8 +305,15 @@ final class ScreenRecorder {
             if let output = activeMixer.process(sampleBuffer, source: .microphone),
                let ready = self.retimed(output) {
                 activeWriter.appendAudio(ready)
+                self.reportAudioLevel(from: ready)
             }
         }
+    }
+
+    /// 把这一小段音频的峰值报给音量表（没接回调就不解析，零开销）
+    private func reportAudioLevel(from sampleBuffer: CMSampleBuffer) {
+        guard let onAudioLevel else { return }
+        onAudioLevel(RecordingAudioPCM.peakAmplitude(of: sampleBuffer))
     }
 
     // MARK: - 暂停 / 时间轴（只在 frameQueue 上调用）

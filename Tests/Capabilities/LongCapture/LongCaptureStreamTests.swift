@@ -41,6 +41,20 @@ private func streamCrop(_ buffer: PixelBuffer, y: Int, width: Int, height: Int) 
     return PixelBuffer(width: width, height: height, pixels: data)
 }
 
+/// 从大图里按列裁一块（横向滚动测试用）：列 x..<x+width，整高 height
+private func streamColumnCrop(_ buffer: PixelBuffer, x: Int, width: Int, height: Int) -> PixelBuffer {
+    var data = [UInt8](repeating: 0, count: width * height * 4)
+    let fullRowBytes = buffer.width * 4
+    let rowBytes = width * 4
+    for row in 0..<height {
+        let src = row * fullRowBytes + x * 4
+        let dst = row * rowBytes
+        data.replaceSubrange(dst..<(dst + rowBytes), with: buffer.pixels[src..<(src + rowBytes)])
+    }
+    return PixelBuffer(width: width, height: height, pixels: data)
+}
+
+
 /// 消费端模拟：与 `LongCaptureController` 的流式消费逻辑一一对应（只是把 `CVPixelBuffer` 换成 `PixelBuffer`）：
 /// 按位移挑帧 → 只处理选中的帧 → 拼不上时按时间顺序用环里的中间帧补拼 → 再重试原帧。
 private struct StreamSimulation {
@@ -246,7 +260,11 @@ func runLongCaptureStreamTests() -> Int {
     tb.expectEqual(StreamFramePolicy.decide(shiftLines: 1190, frameLines: 1200), .process,
                    "位移接近整帧 → 照样处理（让会话判失败再用中间帧补拼）")
     tb.expectEqual(StreamFramePolicy.decide(shiftLines: -30, frameLines: 1200), .skip,
-                   "负位移（不会出现）→ 跳过而不是崩")
+                   "负位移（向上 / 向左滚）幅度太小 → 照样跳过")
+    tb.expectEqual(StreamFramePolicy.decide(shiftLines: -150, frameLines: 1200), .process,
+                   "负位移刚好 1/8 帧高 → 处理（按幅度挑帧，方向交给会话）")
+    tb.expectEqual(StreamFramePolicy.decide(shiftLines: -900, frameLines: 1200), .process,
+                   "负位移 3/4 帧高 → 处理")
     tb.expectEqual(StreamFramePolicy.decide(shiftLines: 30, frameLines: 0), .process,
                    "帧高非法（0）→ 照样处理，交给会话报 sizeMismatch")
 
@@ -356,7 +374,7 @@ func runLongCaptureStreamTests() -> Int {
     let sigB = FrameChangeProbe.lineSignatures(probeB.view)
     tb.expectEqual(FrameChangeProbe.estimateShift(previous: sigA, current: sigA), 0, "同一帧指纹 → 位移 0")
     tb.expectEqual(FrameChangeProbe.estimateShift(previous: sigA, current: sigB), 30, "指纹版：位移 30 行")
-    tb.expectEqual(FrameChangeProbe.estimateShift(previous: sigB, current: sigA), 30, "指纹版：反向位移取绝对值")
+    tb.expectEqual(FrameChangeProbe.estimateShift(previous: sigB, current: sigA), -30, "指纹版：反向位移带符号（负 = 向上 / 向左）")
     let sigOther = FrameChangeProbe.lineSignatures(streamContent(width: 64, height: 120, seed: 99).view)
     tb.expect(FrameChangeProbe.estimateShift(previous: sigA, current: sigOther) == nil,
               "完全不同的画面 → 估不出（nil）")
@@ -364,6 +382,31 @@ func runLongCaptureStreamTests() -> Int {
               "行数不一致 → nil")
     tb.expect(FrameChangeProbe.estimateShift(previous: Array(sigA.prefix(3)), current: Array(sigA.prefix(3))) == nil,
               "行数太少（<4）→ nil")
+
+    // ---- 列指纹（横向滚动用）：列号当「线号」，向右滚为正 ----
+    let wideContent = streamContent(width: 400, height: 64, seed: 17)
+    let colPrev = streamColumnCrop(wideContent, x: 0, width: 120, height: 64)
+    let colCur = streamColumnCrop(wideContent, x: 30, width: 120, height: 64)
+    let colViewSigs = FrameChangeProbe.columnSignatures(colPrev.view)
+    let colRawSigs: [UInt64] = colPrev.pixels.withUnsafeBufferPointer { buf in
+        FrameChangeProbe.columnSignatures(base: buf.baseAddress!, width: 120, height: 64, bytesPerRow: 120 * 4)
+    }
+    tb.expectEqual(colViewSigs.count, 120, "列指纹条数 = 列数（不是行数）")
+    tb.expect(colRawSigs == colViewSigs, "像素区版与视图版列指纹完全一致")
+    tb.expect(FrameChangeProbe.columnSignatures(base: padded.withUnsafeBufferPointer { $0.baseAddress! },
+                                                width: 64, height: 120, bytesPerRow: 8).isEmpty,
+              "列指纹同样拒绝 bytesPerRow < width*4")
+    let colSigA = FrameChangeProbe.columnSignatures(colPrev.view)
+    let colSigB = FrameChangeProbe.columnSignatures(colCur.view)
+    tb.expectEqual(FrameChangeProbe.estimateShift(previous: colSigA, current: colSigB), 30,
+                   "列指纹版：向右滚 30 列 → +30")
+    tb.expectEqual(FrameChangeProbe.estimateShift(previous: colSigB, current: colSigA), -30,
+                   "列指纹版：向左滚 30 列 → -30")
+    tb.expectEqual(StreamFramePolicy.decide(
+        shiftLines: FrameChangeProbe.estimateShift(previous: colSigA, current: colSigB),
+        frameLines: 120), .process, "横向滚动位移 30/120 列 → 按列宽算幅度处理")
+    tb.expectEqual(StreamFramePolicy.decide(shiftLines: -2, frameLines: 120), .skip,
+                   "横向只挪 2/120 列 → 太密跳过（带符号按幅度判）")
 
     // ============================================================
     // MARK: - 端到端模拟：太密的帧跳过 → 大跳失败 → 中间帧补拼 → 重试成功，无重复 / 无错位

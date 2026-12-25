@@ -15,13 +15,18 @@ enum ScrollStitch {
     // MARK: - 对外接口
 
     /// 只做配准（帧 / 画布都是只读视图：长截图 mmap 帧缓冲 + CanvasBuffer 画布，零拷贝）
+    /// - `direction`: 只支持 `.down`（新内容从底部进）/ `.up`（新内容从顶部进）
+    /// - `hintNewLines`: 带符号帧间位移提示（`FrameChangeProbe`：正 = 向下滚，负 = 向上滚）；
+    ///   只在与 `direction` 一致时走提示快路径，猜错 / 没命中照旧退回完整搜索
     static func align(frame: CanvasView, canvas: CanvasView,
                       direction: ScrollDirection, config: StitchConfig = .default,
                       scratch: RegistrationScratch? = nil, hintNewLines: Int? = nil)
         -> Result<StitchAlignment, StitchFailure> {
-        // 只支持向下滚动（新内容从底部进）
-        guard direction == .down else { return .failure(.sizeMismatch) }
-        let frameLines = frame.height
+        guard direction == .down || direction == .up else { return .failure(.sizeMismatch) }
+        // 底部固定条带（底部工具栏）不属于滚动内容：有效帧高 = 帧高 - 底部条带，之后全部按有效帧高配准。
+        let trailingBand = max(0, config.trailingFixedBandLines)
+        guard trailingBand < frame.height else { return .failure(.sizeMismatch) }
+        let frameLines = frame.height - trailingBand
         let canvasLines = canvas.height
         let frameLineLength = frame.width
         let canvasLineLength = canvas.width
@@ -32,16 +37,17 @@ enum ScrollStitch {
             return .failure(.sizeMismatch)
         }
 
-        let trailing = true
+        // 向下滚：新内容从底部进，与画布尾部对齐；
+        // 向上滚：新内容从顶部进，与画布头部对齐（吸顶栏留在最顶，新内容插在其下方）
+        let trailing = direction == .down
 
-        // 固定元素条带（检测出来的吸顶栏 / 底部工具栏）高度：比对的每一处都要跳过它
+        // 顶部固定元素条带（吸顶栏）高度：比对的每一处都要跳过它；底部条带已从有效帧高里扣掉
         let band = max(0, config.fixedBandLines)
 
         // 0. 画面完全没动：整帧和「上一帧区域」（画布重叠侧）一致（固定条带那几行不比）。
         //    允许最多 1 行差异（光标闪烁之类的微小变化），避免停着阅读时被误判成失败。
-        let edgeStart = trailing ? canvasLines - frameLines : 0
-        let sameFrameStart = trailing ? band : 0
-        let sameCanvasStart = edgeStart + (trailing ? band : 0)
+        let sameFrameStart = band
+        let sameCanvasStart = trailing ? canvasLines - frameLines + band : band
         let sameLineCount = frameLines - band
         if sameLineCount > 0 {
             let sameCost = regionCost(frame: frame, frameStart: sameFrameStart,
@@ -64,14 +70,25 @@ enum ScrollStitch {
             return .failure(.lowConfidence(bestCost: .infinity))
         }
 
-        // 2a. 有「快速位移估计」提示（帧间指纹，~0.3ms）时：先只在提示 ±96 行里做同样的块级预检。
+        // 与方向一致的带符号提示 → 正向位移行数（向下滚提示为正，向上滚提示为负取反）
+        let directionHint: Int? = {
+            guard let hintNewLines else { return nil }
+            if direction == .down, hintNewLines > 0 { return hintNewLines }
+            if direction == .up, hintNewLines < 0 { return -hintNewLines }
+            return nil
+        }()
+
+        // 2a. 有「快速位移估计」提示（帧间指纹）时：先在提示附近（半径随提示大小自适应）做同样的块级预检。
         //     命中且过了全分辨率复核就直接用；没命中退回下面完整窄带 → 全图兜底
         //     （结论与不开提示完全一致，只是快路径的搜索范围小 3~8 倍）
-        if let hintNewLines, hintNewLines > 0,
+        if let hint = directionHint,
            case .matched(let approx, let radius, let crossShift) =
-               context.search(mode: .narrow, focusNewLines: hintNewLines),
+               context.search(mode: .narrow, focusNewLines: hint,
+                              focusRadius: BlockRegistration.focusRadius(forHint: hint,
+                                                                         frameLines: frameLines)),
            let alignment = refineAndValidate(frame: frame, canvas: canvas,
-                                             config: config, approxNewLines: approx,
+                                             config: config, direction: direction,
+                                             approxNewLines: approx,
                                              radius: radius, crossShift: crossShift,
                                              band: band,
                                              frameLines: frameLines, canvasLines: canvasLines,
@@ -79,10 +96,11 @@ enum ScrollStitch {
             return .success(alignment)
         }
 
-        // 2. 顶部窄带 ZNCC 预检 + 投票；可信则全分辨率精修 + 逐行色差复核
+        // 2. 前缘窄带 ZNCC 预检 + 投票；可信则全分辨率精修 + 逐行色差复核
         if case .matched(let approx, let radius, let crossShift) = context.search(mode: .narrow),
            let alignment = refineAndValidate(frame: frame, canvas: canvas,
-                                             config: config, approxNewLines: approx,
+                                             config: config, direction: direction,
+                                             approxNewLines: approx,
                                              radius: radius, crossShift: crossShift,
                                              band: band,
                                              frameLines: frameLines, canvasLines: canvasLines,
@@ -90,11 +108,12 @@ enum ScrollStitch {
             return .success(alignment)
         }
 
-        // 3. 预检存疑 / 失败：取消顶部限制，整帧多模板兜底匹配，再做同一套全分辨率复核
+        // 3. 预检存疑 / 失败：取消方向前缘限制，整帧多模板兜底匹配，再做同一套全分辨率复核
         switch context.search(mode: .full) {
         case .matched(let approx, let radius, let crossShift):
             if let alignment = refineAndValidate(frame: frame, canvas: canvas,
-                                                 config: config, approxNewLines: approx,
+                                                 config: config, direction: direction,
+                                                 approxNewLines: approx,
                                                  radius: radius, crossShift: crossShift,
                                                  band: band,
                                                  frameLines: frameLines, canvasLines: canvasLines,
@@ -112,7 +131,7 @@ enum ScrollStitch {
     /// 全分辨率精修：在块级粗定位 ±radius 内找真正让「逐行色差 + 坏行占比」达标的位移。
     /// 降采样只用来定位，真正落地前必须过这道关（防止 1 像素量化误差拼重 / 吞行）。
     private static func refineAndValidate(frame: CanvasView, canvas: CanvasView,
-                                          config: StitchConfig,
+                                          config: StitchConfig, direction: ScrollDirection,
                                           approxNewLines: Int, radius: Int, crossShift: Int,
                                           band: Int,
                                           frameLines: Int, canvasLines: Int,
@@ -129,8 +148,11 @@ enum ScrollStitch {
             guard k >= minK, k <= maxK, k > band else { continue }
             let contentCount = k - band
             guard contentCount > 0 else { continue }
-            let frameStart = band
-            let canvasStart = canvasLines - k + band
+            let (frameStart, canvasStart) = overlapStart(direction: direction,
+                                                         band: band, newLines: newLines,
+                                                         contentCount: contentCount,
+                                                         frameLines: frameLines,
+                                                         canvasLines: canvasLines, k: k)
             let mean = sampledMeanDiff(frame: frame, canvas: canvas,
                                        frameStart: frameStart, canvasStart: canvasStart,
                                        lineCount: contentCount,
@@ -146,10 +168,13 @@ enum ScrollStitch {
         var best: StitchAlignment?
         for candidate in ranked.prefix(5) {
             let k = frameLines - candidate.newLines
-            let frameStart = band
-            let canvasStart = canvasLines - k + band
             let contentCount = k - band
             guard contentCount > 0 else { continue }
+            let (frameStart, canvasStart) = overlapStart(direction: direction,
+                                                         band: band, newLines: candidate.newLines,
+                                                         contentCount: contentCount,
+                                                         frameLines: frameLines,
+                                                         canvasLines: canvasLines, k: k)
             let allowedBad = max(1, Int(Double(contentCount) * config.badLineRatioLimit))
             // 坏行数超过容忍上限就直接早停（错候选通常前几十行就超限，整段扫描省掉）
             let detail = regionCost(frame: frame, frameStart: frameStart,
@@ -165,6 +190,34 @@ enum ScrollStitch {
             if detail.mean <= 0.01 { break }   // 已经逐像素完全对齐，不用再试其它候选
         }
         return best
+    }
+
+    /// 重叠区起点的两套坐标：
+    /// - 向下滚：帧从顶部跳过吸顶栏，画布对齐到尾部（画布尾 `frameLines` 行 = 上一帧视口，同样跳过吸顶栏）
+    /// - 向上滚：帧跳过顶部吸顶栏与本次新内容（`band + newLines`），画布对齐到吸顶栏之后的内容头部
+    private static func overlapStart(direction: ScrollDirection, band: Int, newLines: Int,
+                                     contentCount: Int, frameLines: Int,
+                                     canvasLines: Int, k: Int) -> (frameStart: Int, canvasStart: Int) {
+        if direction == .down {
+            return (band, canvasLines - k + band)
+        }
+        return (frameLines - contentCount, band)
+    }
+
+    /// 帧的一段内容与画布指定位置是否逐行对得上（「已拼过的内容」判定用；与配准同一套全分辨率复核门槛）
+    static func regionsMatch(frame: CanvasView, frameStart: Int,
+                             canvas: CanvasView, canvasStart: Int,
+                             lineCount: Int, config: StitchConfig) -> Bool {
+        guard lineCount > 0, frame.width == canvas.width, frame.width > 0,
+              frameStart >= 0, canvasStart >= 0,
+              frameStart + lineCount <= frame.height,
+              canvasStart + lineCount <= canvas.height else { return false }
+        let allowedBad = max(1, Int(Double(lineCount) * config.badLineRatioLimit))
+        let detail = regionCost(frame: frame, frameStart: frameStart,
+                                canvas: canvas, canvasStart: canvasStart,
+                                lineCount: lineCount, config: config,
+                                badLineLimit: allowedBad)
+        return detail.badLines <= allowedBad && detail.mean <= config.maxMeanDiff
     }
 
     /// 精修排序用的快速抽查：最多均匀抽 64 条线算平均色差（全分辨率、不降采样；只用于排序，最终由 regionCost 全量复核）

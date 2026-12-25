@@ -19,4 +19,38 @@ struct AnnotationDocument: Equatable {
     func contains(id: Annotation.ID) -> Bool {
         index(of: id) != nil
     }
+
+    // MARK: - 图层顺序（上移 / 下移一层）
+
+    /// 调整选中标注在数组里的顺序（数组末尾 = 最上层 = 最后画、命中优先）：
+    /// - `.forward`：选中的标注各往上移一层（越过紧邻其上的未选中标注；连续多选作为一组整体越过）
+    /// - `.backward`：选中的标注各往下移一层
+    /// 未选中标注之间、选中标注之间的相对顺序保持不变。
+    static func reordered(_ annotations: [Annotation],
+                          selectedIDs: Set<Annotation.ID>,
+                          move: AnnotationZOrderMove) -> [Annotation] {
+        guard !selectedIDs.isEmpty, annotations.count > 1 else { return annotations }
+        var result = annotations
+        switch move {
+        case .forward:
+            guard result.count >= 2 else { return result }
+            for index in stride(from: result.count - 2, through: 0, by: -1)
+            where selectedIDs.contains(result[index].id) && !selectedIDs.contains(result[index + 1].id) {
+                result.swapAt(index, index + 1)
+            }
+        case .backward:
+            guard result.count >= 2 else { return result }
+            for index in 1..<result.count
+            where selectedIDs.contains(result[index].id) && !selectedIDs.contains(result[index - 1].id) {
+                result.swapAt(index, index - 1)
+            }
+        }
+        return result
+    }
+}
+
+/// 图层顺序调整方向
+enum AnnotationZOrderMove: Equatable {
+    case forward    // 上移一层（更靠近顶层）
+    case backward   // 下移一层（更靠近底层）
 }

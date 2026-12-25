@@ -65,6 +65,14 @@ struct RecordingOptions: Equatable, Sendable {
     var quality: RecordingQuality = .ultra
     /// 倒计时秒数（0 = 立刻开始；>0 时控制条先倒数再开录）
     var countdownSeconds: Int = 0
+    /// 麦克风设备唯一 ID（nil = 系统默认输入设备；设备不在了自动回退默认）
+    var microphoneDeviceID: String?
+    /// 录制中是否显示实时标注工具条（默认关）
+    var liveAnnotation: Bool = false
+    /// 录制中是否把键盘按键显示烧进画面（默认关；全局监听需辅助功能权限）
+    var displaysKeystrokes: Bool = false
+    /// 录制中是否叠加摄像头画中画（默认关；右下角，需要摄像头权限）
+    var showsCamera: Bool = false
 
     static let `default` = RecordingOptions()
 
@@ -114,6 +122,10 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
     case microphoneUnavailable
     /// 麦克风采集启动 / 运行失败
     case microphoneFailed(String)
+    /// 找不到可用的摄像头
+    case cameraUnavailable
+    /// 摄像头采集启动 / 运行失败
+    case cameraFailed(String)
     /// 录后裁剪失败（导出新文件 / 重写 GIF 出错）
     case trimFailed(String)
 
@@ -137,6 +149,10 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
             return L10n.t("找不到可用的麦克风", "No microphone available")
         case .microphoneFailed(let message):
             return L10n.t("麦克风采集失败：%@", "Microphone capture failed: %@", String(describing: (message)))
+        case .cameraUnavailable:
+            return L10n.t("找不到可用的摄像头", "No camera available")
+        case .cameraFailed(let message):
+            return L10n.t("摄像头采集失败：%@", "Camera capture failed: %@", String(describing: (message)))
         case .trimFailed(let message):
             return L10n.t("裁剪失败：%@", "Trim failed: %@", String(describing: (message)))
         }

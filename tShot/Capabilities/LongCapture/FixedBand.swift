@@ -92,8 +92,17 @@ struct FrameLineSignature: Equatable {
 enum FixedBandDetector {
 
     /// 顶部（首侧）固定条带高度（线数）：垂直滚动时是顶部条带（吸顶栏）。
-    /// 只支持向下滚动 → 只保留首侧、只保留行指纹版（会话常驻的就是 `FrameLineSignature`）。
     static func leadingBand(signatures: [FrameLineSignature], maxLines: Int) -> Int {
+        band(signatures: signatures, maxLines: maxLines, fromTrailing: false)
+    }
+
+    /// 底部（尾侧）固定条带高度（线数）：底部工具栏 / 悬浮按钮条。
+    static func trailingBand(signatures: [FrameLineSignature], maxLines: Int) -> Int {
+        band(signatures: signatures, maxLines: maxLines, fromTrailing: true)
+    }
+
+    private static func band(signatures: [FrameLineSignature], maxLines: Int,
+                             fromTrailing: Bool) -> Int {
         guard signatures.count >= 2, maxLines > 0 else { return 0 }
         let first = signatures[0]
         let lines = first.height
@@ -106,7 +115,8 @@ enum FixedBandDetector {
         guard signatures.dropFirst().allSatisfy({ $0.rowHashes.count == lines }) else { return 0 }
 
         var band = 0
-        for line in 0..<lines {
+        for offset in 0..<lines {
+            let line = fromTrailing ? lines - 1 - offset : offset
             let reference = firstRows[line]
             var isStatic = true
             for signature in signatures.dropFirst() where signature.rowHashes[line] != reference {
@@ -121,7 +131,8 @@ enum FixedBandDetector {
         let effective = min(band, maxLines)
         // 条带范围内至少一条线在参考帧里不是纯色（有真实内容可比对）；整段纯空白不算固定条带
         guard first.rowUniform.count == lines else { return effective }
-        guard (0..<effective).contains(where: { !first.rowUniform[$0] }) else { return 0 }
+        let bandRange = fromTrailing ? (lines - effective)..<lines : 0..<effective
+        guard bandRange.contains(where: { !first.rowUniform[$0] }) else { return 0 }
         return effective
     }
 }

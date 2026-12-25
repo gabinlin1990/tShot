@@ -51,10 +51,14 @@ func runSelectionShortcutsTests() -> Int {
     // MARK: 1) 表完整性：每个命令都有唯一个默认绑定，没有重复键位
 
     let commands = SC.allCommands
-    tb.expectEqual(commands.count, 23, "工具 9 + 操作 14（含速查/旋转/翻转）= 23 条命令")
+    tb.expectEqual(commands.count, 26, "工具 10 + 操作 16（含速查/旋转/翻转/层级）= 26 条命令")
     tb.expectEqual(SC.toolCommands, [.tool(.rectangle), .tool(.ellipse), .tool(.arrow), .tool(.line),
-                                    .tool(.brush), .tool(.highlighter), .tool(.text), .tool(.step), .tool(.mosaic)],
-                  "工具顺序 = 工具栏从左到右：方框/椭圆/箭头/直线/画笔/高亮/文本/序号/马赛克")
+                                    .tool(.brush), .tool(.highlighter), .tool(.eraser), .tool(.text),
+                                    .tool(.step), .tool(.mosaic)],
+                  "工具顺序 = 工具栏从左到右：方框/椭圆/箭头/直线/画笔/高亮/橡皮擦/文本/序号/马赛克")
+    tb.expectEqual(SC.displayString(for: .tool(.eraser)), "E", "橡皮擦默认快捷键 E")
+    tb.expectEqual(SC.displayString(for: .bringForward), "⌘]", "上移一层默认 ⌘]")
+    tb.expectEqual(SC.displayString(for: .sendBackward), "⌘[", "下移一层默认 ⌘[")
     tb.expectEqual(SC.defaultBindings.count, commands.count, "每个命令都有默认绑定")
     var seenDefaults: Set<SC.Binding> = []
     for command in commands {
@@ -76,6 +80,9 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_7), modifiers: []), .tool(.text), "7 = 文本")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_8), modifiers: []), .tool(.step), "8 = 序号")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_9), modifiers: []), .tool(.highlighter), "9 = 高亮笔")
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_E), modifiers: []), .tool(.eraser), "E = 橡皮擦")
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_RightBracket), modifiers: .command), .bringForward, "⌘] = 上移一层")
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_LeftBracket), modifiers: .command), .sendBackward, "⌘[ = 下移一层")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_T), modifiers: []), .pin, "T = 贴图")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_O), modifiers: []), .ocr, "O = OCR")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_S), modifiers: []), .longCapture, "S = 长截图")
@@ -146,6 +153,7 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.displayString(for: .tool(.brush)), "5", "画笔显示 5")
     tb.expectEqual(SC.displayString(for: .tool(.text)), "7", "文本显示 7")
     tb.expectEqual(SC.displayString(for: .tool(.mosaic)), "6", "马赛克显示 6")
+    tb.expectEqual(SC.displayString(for: .tool(.eraser)), "E", "橡皮擦显示 E")
     tb.expectEqual(SC.displayString(for: .pin), "T", "贴图显示 T")
     tb.expectEqual(SC.displayString(for: .ocr), "O", "OCR 显示 O")
     tb.expectEqual(SC.displayString(for: .longCapture), "S", "长截图显示 S")
@@ -187,21 +195,21 @@ func runSelectionShortcutsTests() -> Int {
 
     // MARK: 5) 配置：替换 / 冲突 / 恢复默认级联
 
-    // 自定义键位用空闲键 E（2 = 椭圆、3 = 直线已被默认占用）
-    let movedRectangle = SC.Configuration.default.replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_E))
-    tb.expectEqual(movedRectangle.displayString(for: .tool(.rectangle)), "E", "替换后方框显示 E")
+    // 自定义键位用空闲键 Q（E 已被橡皮擦占用）
+    let movedRectangle = SC.Configuration.default.replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_Q))
+    tb.expectEqual(movedRectangle.displayString(for: .tool(.rectangle)), "Q", "替换后方框显示 Q")
     tb.expectEqual(movedRectangle.command(forKeyCode: UInt16(kVK_ANSI_1), modifiers: []), nil,
                   "替换后方框原键 1 不再触发")
-    tb.expectEqual(movedRectangle.command(forKeyCode: UInt16(kVK_ANSI_E), modifiers: []), .tool(.rectangle),
-                  "替换后 E 触发方框")
+    tb.expectEqual(movedRectangle.command(forKeyCode: UInt16(kVK_ANSI_Q), modifiers: []), .tool(.rectangle),
+                  "替换后 Q 触发方框")
     tb.expectEqual(movedRectangle.conflict(for: SC.Binding(kVK_ANSI_O), excluding: .tool(.rectangle)), .ocr,
                   "候选 O 与 OCR 冲突")
     tb.expectEqual(movedRectangle.conflict(for: SC.Binding(kVK_ANSI_2), excluding: .tool(.rectangle)),
                   .tool(.ellipse), "候选 2 与椭圆冲突")
-    tb.expect(movedRectangle.conflict(for: SC.Binding(kVK_ANSI_E), excluding: .tool(.rectangle)) == nil,
+    tb.expect(movedRectangle.conflict(for: SC.Binding(kVK_ANSI_Q), excluding: .tool(.rectangle)) == nil,
              "自己的键位不算冲突")
 
-    var custom = SC.Configuration.default.replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_E))
+    var custom = SC.Configuration.default.replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_Q))
     custom = custom.replacing(.tool(.arrow), with: SC.Binding(kVK_ANSI_1))
     tb.expectEqual(custom.displayString(for: .tool(.arrow)), "1", "箭头可占用已空出的 1")
     let cascaded = custom.resetting(.tool(.rectangle))
@@ -223,12 +231,12 @@ func runSelectionShortcutsTests() -> Int {
 
     let customConfig = SC.Configuration.default
         .replacing(.save, with: SC.Binding(kVK_ANSI_S, .command))
-        .replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_E))
+        .replacing(.tool(.rectangle), with: SC.Binding(kVK_ANSI_Q))
     SC.save(customConfig, defaults: defaults, key: testKey)
     let loaded = SC.load(defaults: defaults, key: testKey)
     tb.expectEqual(loaded, customConfig, "保存自定义配置后能原样读回")
     tb.expectEqual(loaded.displayString(for: .save), "⌘S", "自定义保存键 ⌘S 生效")
-    tb.expectEqual(loaded.displayString(for: .tool(.rectangle)), "E", "自定义方框键 E 生效")
+    tb.expectEqual(loaded.displayString(for: .tool(.rectangle)), "Q", "自定义方框键 Q 生效")
     tb.expectEqual(loaded.command(forKeyCode: UInt16(kVK_ANSI_S), modifiers: .command), .save,
                   "自定义后 ⌘S 触发保存")
     tb.expectEqual(loaded.command(forKeyCode: UInt16(kVK_ANSI_U), modifiers: []), nil,
@@ -292,13 +300,13 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.update(SC.Binding(kVK_ANSI_2), for: .tool(.rectangle)), .conflict(.tool(.ellipse)),
                   "update 抢椭圆默认键 2 被拒绝")
     tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "1", "冲突被拒后原键不变")
-    tb.expectEqual(SC.update(SC.Binding(kVK_ANSI_E), for: .tool(.rectangle)), .updated,
+    tb.expectEqual(SC.update(SC.Binding(kVK_ANSI_Q), for: .tool(.rectangle)), .updated,
                   "update 合法键位成功")
-    tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "E", "update 后立即生效")
+    tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "Q", "update 后立即生效")
     tb.expect(SC.hasCustomBindings, "有自定义键位 → hasCustomBindings = true")
-    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_E), modifiers: []), .tool(.rectangle),
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_Q), modifiers: []), .tool(.rectangle),
                   "update 后新键位参与匹配")
-    tb.expectEqual(SC.load().displayString(for: .tool(.rectangle)), "E", "update 已落盘")
+    tb.expectEqual(SC.load().displayString(for: .tool(.rectangle)), "Q", "update 已落盘")
     SC.resetBinding(for: .tool(.rectangle))
     tb.expectEqual(SC.displayString(for: .tool(.rectangle)), "1", "单条重置恢复默认")
     tb.expect(!SC.hasCustomBindings, "重置后无自定义键位")
@@ -358,6 +366,14 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.blockReason(for: .undo, isRecordingPicker: false,
                                  hasValidSelection: true, canUndo: true, canRedo: false), nil,
                   "可撤销时放行")
+    tb.expectEqual(SC.blockReason(for: .bringForward, isRecordingPicker: false,
+                                 hasValidSelection: true, canUndo: true, canRedo: false,
+                                 hasSelectedAnnotation: false), .noSelectedAnnotation,
+                  "没选中标注时上移被拦（轻提示）")
+    tb.expectEqual(SC.blockReason(for: .sendBackward, isRecordingPicker: false,
+                                 hasValidSelection: true, canUndo: true, canRedo: false,
+                                 hasSelectedAnnotation: true), nil,
+                  "选中标注时可下移")
 
     // MARK: 9) 标题 / 工具说明 / 悬停提示（中英，临时切语言，结束恢复）
 
@@ -375,6 +391,9 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.title(for: .tool(.rectangle)), "方框", "中文：方框标题")
     tb.expectEqual(SC.title(for: .tool(.ellipse)), "椭圆", "中文：椭圆标题")
     tb.expectEqual(SC.title(for: .tool(.line)), "直线", "中文：直线标题")
+    tb.expectEqual(SC.title(for: .tool(.eraser)), "橡皮擦", "中文：橡皮擦标题")
+    tb.expectEqual(SC.title(for: .bringForward), "上移一层", "中文：上移一层标题")
+    tb.expectEqual(SC.title(for: .sendBackward), "下移一层", "中文：下移一层标题")
     tb.expectEqual(SC.detail(for: .tool(.ellipse)), "拖拽绘制椭圆标注", "中文：椭圆说明")
     tb.expectEqual(SC.detail(for: .tool(.line)), "拖拽绘制直线标注", "中文：直线说明")
     tb.expectEqual(SC.displayString(for: .tool(.ellipse)), "2", "中文：椭圆键位 2")

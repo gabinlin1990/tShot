@@ -22,6 +22,9 @@ enum RecordButton: Equatable, CaseIterable {
     case sound
     case microphone
     case cursor
+    case liveAnnotation
+    case keystrokes
+    case camera
 }
 
 /// 录制控制条当前状态（UI 侧的 `RecordingControlPanel.Mode` 映射到这里，Domain 不依赖 UI 类型）
@@ -197,6 +200,8 @@ enum AccessibilityLabels {
             return L10n.t("没有可撤销的操作", "Nothing to undo")
         case .nothingToRedo:
             return L10n.t("没有可重做的操作", "Nothing to redo")
+        case .noSelectedAnnotation:
+            return L10n.t("先选中标注", "Select an annotation first")
         case .noColorUnderCursor:
             return L10n.t("光标下没有可取的颜色", "No color under the cursor")
         }
@@ -319,6 +324,9 @@ enum AccessibilityLabels {
                           "Alignment risk — auto scroll stopped")
         case .tooManyFailures(let count):
             return L10n.t("连续 %@ 帧没拼上，自动滚动已停止", "%@ frames failed — auto scroll stopped", String(describing: (count)))
+        case .cursorLeftSelection:
+            return L10n.t("鼠标移出选区，自动滚动已停止",
+                          "Cursor left the selection — auto scroll stopped")
         case .noProgress(let count):
             return L10n.t("连续 %@ 拍没有新内容（可能已滚到底），自动滚动已停止",
                           "%@ beats with no new content (may have reached the bottom) — auto scroll stopped",
@@ -378,6 +386,12 @@ enum AccessibilityLabels {
             return options.capturesMicrophone ? L10n.t("麦克风：开", "Microphone: on") : L10n.t("麦克风：关", "Microphone: off")
         case .cursor:
             return options.showsCursor ? L10n.t("光标：开", "Cursor: on") : L10n.t("光标：关", "Cursor: off")
+        case .liveAnnotation:
+            return options.liveAnnotation ? L10n.t("实时标注：开", "Live annotation: on") : L10n.t("实时标注：关", "Live annotation: off")
+        case .keystrokes:
+            return options.displaysKeystrokes ? L10n.t("按键显示：开", "Keystrokes: on") : L10n.t("按键显示：关", "Keystrokes: off")
+        case .camera:
+            return options.showsCamera ? L10n.t("摄像头画中画：开", "Camera: on") : L10n.t("摄像头画中画：关", "Camera: off")
         }
     }
 
@@ -537,7 +551,10 @@ enum AccessibilityItems {
                              selectedColorIndex: Int?,
                              isPickerOpen: Bool,
                              confirmAction: ConfirmAction = .copy,
-                             redactionStyle: RedactionStyle = .mosaic) -> [AccessibilityItem] {
+                             redactionStyle: RedactionStyle = .mosaic,
+                             opacity: CGFloat = 1,
+                             textDecoration: TextDecoration = .none,
+                             lineStyle: LineStyle = .plain) -> [AccessibilityItem] {
         var items: [AccessibilityItem] = []
 
         // 第一行：5 个工具
@@ -616,6 +633,67 @@ enum AccessibilityItems {
                 action: .toolbar(.mosaicType)
             ))
         }
+        if let rect = layout.opacityButtonRect {
+            let percent = Annotation.opacityPercent(opacity)
+            items.append(AccessibilityItem(
+                id: "toolbar.opacity",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .opacity),
+                value: "\(percent)%",
+                frame: rect,
+                action: .toolbar(.opacity)
+            ))
+        }
+        if let rect = layout.textBackgroundRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.textBackground",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .textBackground),
+                value: textDecoration.background ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.textBackground)
+            ))
+        }
+        if let rect = layout.textBorderRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.textBorder",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .textBorder),
+                value: textDecoration.border ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.textBorder)
+            ))
+        }
+        if let rect = layout.textShadowRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.textShadow",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .textShadow),
+                value: textDecoration.shadow ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.textShadow)
+            ))
+        }
+        if let rect = layout.lineDashButtonRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.lineDash",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .lineDash),
+                value: lineStyle.dash.displayName,
+                frame: rect,
+                action: .toolbar(.lineDash)
+            ))
+        }
+        if let rect = layout.arrowHeadButtonRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.arrowHead",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .arrowHead),
+                value: lineStyle.arrowHead.displayName,
+                frame: rect,
+                action: .toolbar(.arrowHead)
+            ))
+        }
         if let track = layout.sliderTrackRect {
             // 滑块热区比轨道宽一点（好拖），无障碍元素用同一个命中区
             let frame = layout.sliderHitRect() ?? track
@@ -644,6 +722,12 @@ enum AccessibilityItems {
         case .tool(let tool): return "tool.\(tool.persistenceKey)"
         case .font: return "font"
         case .mosaicType: return "mosaicType"
+        case .opacity: return "opacity"
+        case .textBackground: return "textBackground"
+        case .textBorder: return "textBorder"
+        case .textShadow: return "textShadow"
+        case .lineDash: return "lineDash"
+        case .arrowHead: return "arrowHead"
         case .color(let index): return "color.\(index)"
         case .customColor: return "customColor"
         case .undo: return "undo"
@@ -748,6 +832,9 @@ enum AccessibilityItems {
                 (.sound, RecordingControlLayout.soundRect(in: size)),
                 (.microphone, RecordingControlLayout.microphoneRect(in: size)),
                 (.cursor, RecordingControlLayout.cursorRect(in: size)),
+                (.liveAnnotation, RecordingControlLayout.liveAnnotationRect(in: size)),
+                (.keystrokes, RecordingControlLayout.keystrokesRect(in: size)),
+                (.camera, RecordingControlLayout.cameraRect(in: size)),
                 (.cancel, RecordingControlLayout.cancelRect(in: size))
             ]
             return buttons.map { button, rect in
@@ -803,6 +890,9 @@ enum AccessibilityItems {
         case .sound: return "sound"
         case .microphone: return "microphone"
         case .cursor: return "cursor"
+        case .liveAnnotation: return "liveAnnotation"
+        case .keystrokes: return "keystrokes"
+        case .camera: return "camera"
         }
     }
 
@@ -866,7 +956,17 @@ enum AccessibilityItems {
             return rect
         case .step(let center, _):
             return AnnotationGeometry.stepRect(center: center, lineWidth: annotation.lineWidth)
-        case .arrow(let from, let to), .line(let from, let to):
+        case .arrow(let from, let to):
+            var box = CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
+                             width: abs(to.x - from.x), height: abs(to.y - from.y))
+            for head in AnnotationGeometry.arrowHeads(from: from, to: to, lineWidth: annotation.lineWidth,
+                                                      style: annotation.lineStyle.arrowHead) {
+                for point in [head.left, head.right] {
+                    box = box.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
+                }
+            }
+            return box
+        case .line(let from, let to):
             return CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
                           width: abs(to.x - from.x), height: abs(to.y - from.y))
         case .brush(let points), .highlighter(let points):
