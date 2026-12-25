@@ -505,6 +505,9 @@ final class RecordingFlowController {
                 }
                 self.showPreview(result, preferences: preferences)
             } catch {
+                // 走到这里说明 ScreenRecorder.stop() 自己抛了错：出片成功后不再有可抛错步骤，
+                // 抛错只可能是「写入器失败 / 一帧都没录到（写入器已自行删掉半成品）」「其实没在录（没有成品）」，
+                // 清理的只是空占位或半成品，不会误删唯一成品
                 if let url = self.recordingURL {
                     try? FileManager.default.removeItem(at: url)
                 }

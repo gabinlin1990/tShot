@@ -42,6 +42,27 @@ private func oftContainsBytes(_ data: Data, _ needle: [UInt8]) -> Bool {
     return false
 }
 
+/// 注入给 `RecordingOutput.install` 的 FileManager 桩：
+/// 记下每一次 `removeItem`（旧实现「先删目标再 move」的护栏），并能让 `moveItem` 直接失败
+/// （验证落盘失败时目标已有文件与源录像都不被删）。
+private final class OFTFailingFileManager: FileManager {
+    var removes: [URL] = []
+    var failMove = false
+
+    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+        if failMove {
+            throw NSError(domain: "tShotTest", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "injected move failure"])
+        }
+        try super.moveItem(at: srcURL, to: dstURL)
+    }
+
+    override func removeItem(at URL: URL) throws {
+        removes.append(URL)
+        try super.removeItem(at: URL)
+    }
+}
+
 func runOutputFormatTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -497,6 +518,78 @@ func runOutputFormatTests() -> Int {
         try payload.write(to: gifSource2)
         let savedGif2 = try RecordingOutput.save(gifSource2, to: outDir, format: .gif, date: fixedDate, timeZone: utc)
         tb.expect(savedGif2.lastPathComponent.contains("-2.gif"), "GIF 重名自动 -2 后缀（实际 \(savedGif2.lastPathComponent)）")
+
+        // install（落盘 helper）：目标已存在必须原子替换，不能「先删目标再 move」——
+        // 后者在 move 失败（磁盘满 / 外置卷拔出 / 权限不足）时会把用户已有文件和唯一录像一起毁掉
+        let replaceDir = recordingRoot.appendingPathComponent("replace", isDirectory: true)
+        try fm.createDirectory(at: replaceDir, withIntermediateDirectories: true)
+        let existing = replaceDir.appendingPathComponent("existing.mp4")
+        try Data([0xAA, 0xBB, 0xCC]).write(to: existing)
+        let replaceSource = recordingRoot.appendingPathComponent("replace-source.tmp")
+        try payload.write(to: replaceSource)
+        try RecordingOutput.install(replaceSource, at: existing)
+        tb.expectEqual(try Data(contentsOf: existing), payload, "install 覆盖已存在目标：内容换成源文件")
+        tb.expect(!fm.fileExists(atPath: replaceSource.path), "install 覆盖成功后源临时文件被移动")
+        tb.expectEqual(try fm.contentsOfDirectory(atPath: replaceDir.path).sorted(), ["existing.mp4"],
+                       "install 原子替换不在目标目录留临时文件")
+
+        let fresh = replaceDir.appendingPathComponent("fresh.mp4")
+        let freshSource = recordingRoot.appendingPathComponent("fresh-source.tmp")
+        try payload.write(to: freshSource)
+        try RecordingOutput.install(freshSource, at: fresh)
+        tb.expectEqual(try Data(contentsOf: fresh), payload, "install 目标不存在：直接 move 落盘")
+        tb.expect(!fm.fileExists(atPath: freshSource.path), "install 直接 move 后源临时文件被移走")
+
+        // 落盘失败（目标父目录不存在）：抛 writeFailed，源录像必须还在
+        let orphanSource = recordingRoot.appendingPathComponent("orphan-source.tmp")
+        try payload.write(to: orphanSource)
+        do {
+            try RecordingOutput.install(orphanSource, at: recordingRoot.appendingPathComponent("no-such-dir/x.mp4"))
+            tb.expect(false, "目标父目录不存在时 install 应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "install 失败抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "install 应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "install 应抛 OutputError，实际 \(type(of: error))")
+        }
+        tb.expectEqual(try Data(contentsOf: orphanSource), payload, "install 失败后源录像内容不变（唯一成品保留）")
+
+        // moveItem 被注入失败：目标已有文件保持原样、源录像原封不动、全过程不 delete 任何文件
+        let stubManager = OFTFailingFileManager()
+        let stubSource = recordingRoot.appendingPathComponent("stub-source.tmp")
+        try payload.write(to: stubSource)
+        stubManager.failMove = true
+        do {
+            try RecordingOutput.install(stubSource, at: existing, fileManager: stubManager)
+            tb.expect(false, "moveItem 失败时 install 应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "moveItem 失败抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "应抛 OutputError，实际 \(type(of: error))")
+        }
+        tb.expectEqual(try Data(contentsOf: existing), payload, "moveItem 失败时目标已有文件不被删改")
+        tb.expectEqual(try Data(contentsOf: stubSource), payload, "moveItem 失败时源录像原封不动")
+        tb.expect(stubManager.removes.isEmpty, "install 失败路径不调用 removeItem（实际 \(stubManager.removes.count) 次）")
+
+        // 成功覆盖路径同样一次 removeItem 都不调用（「先删目标再 move」的回归护栏）
+        stubManager.failMove = false
+        stubManager.removes.removeAll()
+        let stubSource2 = recordingRoot.appendingPathComponent("stub-source2.tmp")
+        try Data([0x11, 0x22]).write(to: stubSource2)
+        do {
+            try RecordingOutput.install(stubSource2, at: existing, fileManager: stubManager)
+            tb.expect(stubManager.removes.isEmpty, "install 成功覆盖也不调用 removeItem（实际 \(stubManager.removes.count) 次）")
+            tb.expectEqual(try Data(contentsOf: existing), Data([0x11, 0x22]), "install 成功后目标内容为源内容")
+        } catch {
+            tb.expect(false, "install 覆盖已存在目标不应抛错：\(error)")
+        }
 
         let badDir = URL(fileURLWithPath: "/dev/null/nope")
         let source3 = recordingRoot.appendingPathComponent("source3.tmp")

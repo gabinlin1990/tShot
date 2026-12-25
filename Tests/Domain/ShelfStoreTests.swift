@@ -4,11 +4,34 @@ import Foundation
 
 private let tb = TestBed("ShelfStoreTests.swift")
 
-// 截图暂存（ShelfStore）单测：张数配置夹取 / 存取顺序 / 超上限淘汰 / 删文件 / 索引损坏回退
+// 截图暂存（ShelfStore）单测：张数配置夹取 / 存取顺序 / 超上限淘汰 / 删文件 /
+// 索引损坏回退 + 坏索引先备份 / 逐条容错 / 路径安全 / 重复 id 去重
 
 /// 通知回调计数盒（类引用避免闭包捕获可变局部变量）
 private final class ShelfChangeCounter {
     var count = 0
+}
+
+/// 列出暂存目录里的坏索引备份文件（`index.corrupt-*.json`）
+private func shelfCorruptBackups(in dir: URL) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+        .filter { $0.hasPrefix("index.corrupt-") && $0.hasSuffix(".json") }
+        .sorted()
+}
+
+/// 手写一条索引记录 JSON（createdAt 按 JSONEncoder 默认的「2001 起秒数」写数值），
+/// 用来构造索引损坏 / 路径穿越 / 数值非法的各种现场
+private func shelfEntryJSON(id: String, fileName: String, createdAt: Double = 700_000_000,
+                            pixelWidth: Int = 40, pixelHeight: Int = 24,
+                            pointWidth: Double = 20, pointHeight: Double = 12,
+                            revision: Int? = nil) -> String {
+    var json = """
+    {"id":"\(id)","fileName":"\(fileName)","createdAt":\(createdAt),\
+    "pixelWidth":\(pixelWidth),"pixelHeight":\(pixelHeight),\
+    "pointWidth":\(pointWidth),"pointHeight":\(pointHeight)
+    """
+    if let revision { json += ",\"revision\":\(revision)" }
+    return json + "}"
 }
 
 /// 生成一张确定性的纯色/条纹 CGImage（宽高像素）
@@ -140,19 +163,144 @@ func runShelfStoreTests() -> Int {
     tb.expect(!fm.fileExists(atPath: dir.appendingPathComponent(entryB?.fileName ?? "").path), "清空同时删文件")
 
     // ============================================================
-    // MARK: - 索引损坏回退（不崩）
+    // MARK: - 索引损坏回退（不崩）+ 覆盖前先备份坏索引
     // ============================================================
 
     try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-    try? Data("not json".utf8).write(to: dir.appendingPathComponent("index.json"))
-    tb.expectEqual(store.entries().count, 0, "索引损坏 → 当空列表")
+    let garbageIndex = Data("not json".utf8)
+    try? garbageIndex.write(to: dir.appendingPathComponent("index.json"))
+    tb.expectEqual(store.entries().count, 0, "索引损坏 → 当空列表（整份不是 JSON 数组）")
     let afterCorrupt = store.add(image: imgA, pointSize: CGSize(width: 20, height: 12), createdAt: t0, maxCount: 5)
     tb.expect(afterCorrupt != nil, "损坏后仍能继续存入")
     tb.expectEqual(store.entries().count, 1, "损坏后新索引 1 条")
+    // 覆盖坏索引前必须先另存原始证据：不然旧条目的图片 / 文档会永久成孤儿且无从追查
+    tb.expectEqual(shelfCorruptBackups(in: dir).count, 1, "坏索引被另存为 index.corrupt-<ts>.json")
+    let corruptBackupData = shelfCorruptBackups(in: dir).first
+        .flatMap { try? Data(contentsOf: dir.appendingPathComponent($0)) }
+    tb.expect(corruptBackupData == garbageIndex, "备份内容与原始坏索引逐字节一致（证据没丢）")
 
     // 默认目录路径以 tShot/shelf 结尾
     let defPath = ShelfStore.defaultDirectory.path
     tb.expect(defPath.hasSuffix("/tShot/shelf"), "默认目录在 Application Support/tShot/shelf")
+
+    // ============================================================
+    // MARK: - 索引抗损坏：逐条容错 / 路径安全 / 重复 id 去重 / 写失败回滚
+    // ============================================================
+
+    // 纯文件名判定（索引里的 id / fileName 会被直接拼成暂存目录内的路径）
+    tb.expect(ShelfStore.isSafeFileName("abc.png"), "纯文件名合法")
+    tb.expect(!ShelfStore.isSafeFileName("../x.png"), "含 ../ 不合法")
+    tb.expect(!ShelfStore.isSafeFileName("a/b.png"), "含 / 不合法")
+    tb.expect(!ShelfStore.isSafeFileName(""), "空串不合法")
+    tb.expect(!ShelfStore.isSafeFileName("."), ". 不合法")
+    tb.expect(!ShelfStore.isSafeFileName(".."), ".. 不合法")
+
+    let hardDir = root.appendingPathComponent("hardening", isDirectory: true)
+    try? fm.createDirectory(at: hardDir, withIntermediateDirectories: true)
+    let hardStore = ShelfStore(directory: hardDir)
+    let hardIndex = hardDir.appendingPathComponent("index.json")
+    func writeHardIndex(_ json: String) { try? Data(json.utf8).write(to: hardIndex) }
+
+    // 一点坏数据（缺字段 / 类型不对 / 根本不是对象）只丢它自己，其余条目照旧可用 ——
+    // 以前一条坏记录就让整表解码失败返回 []，下次存入把索引覆盖成只剩新条目，旧文件全成孤儿
+    writeHardIndex("""
+    [
+      {"id":"missing-fields","fileName":"missing-fields.png"},
+      {"id":"wrong-type","fileName":"wrong-type.png","createdAt":10,"pixelWidth":"40","pixelHeight":24,"pointWidth":20,"pointHeight":12},
+      "not-an-object",
+      \(shelfEntryJSON(id: "keep-a", fileName: "keep-a.png")),
+      \(shelfEntryJSON(id: "keep-b", fileName: "keep-b.png"))
+    ]
+    """)
+    tb.expectEqual(hardStore.entries().map(\.id), ["keep-a", "keep-b"],
+                   "单条坏数据只丢自己（缺字段 / 类型不对 / 非对象），好条目照旧保留")
+
+    // 路径穿越的 id / fileName 整条丢弃（否则能读写 / 删到暂存目录之外）
+    writeHardIndex("""
+    [
+      \(shelfEntryJSON(id: "../escape", fileName: "escape.png")),
+      \(shelfEntryJSON(id: "subdir", fileName: "sub/escape.png")),
+      \(shelfEntryJSON(id: "dotdot", fileName: "..")),
+      \(shelfEntryJSON(id: "dot", fileName: ".")),
+      \(shelfEntryJSON(id: "abs", fileName: "/etc/passwd")),
+      \(shelfEntryJSON(id: "empty", fileName: "")),
+      \(shelfEntryJSON(id: "safe", fileName: "safe.png"))
+    ]
+    """)
+    tb.expectEqual(hardStore.entries().map(\.id), ["safe"],
+                   "非纯文件名的 id / fileName 整条丢弃，只留合法条目")
+    // 越界 id 拼出来的文档 / 源图路径也不能跑出暂存目录
+    tb.expect(!hardStore.documentURL(id: "../escape").path.contains(".."),
+              "越界 id 的文档路径不越出暂存目录")
+    tb.expect(!hardStore.sourceImageURL(id: "../escape").path.contains(".."),
+              "越界 id 的源图路径不越出暂存目录")
+
+    // 数值非法：负尺寸 / 非有限值按 0 处理（条目不丢），别让负尺寸流进布局与渲染
+    writeHardIndex("""
+    [
+      {"id":"negative","fileName":"negative.png","createdAt":10,"pixelWidth":-40,"pixelHeight":-24,"pointWidth":-1.5,"pointHeight":-0.5,"revision":-3}
+    ]
+    """)
+    let clampedEntry = hardStore.entries().first
+    tb.expectEqual(clampedEntry?.id ?? "", "negative", "负尺寸条目不丢弃（钳制后仍可用）")
+    tb.expectEqual(clampedEntry?.pixelWidth ?? -1, 0, "负像素宽钳到 0")
+    tb.expectEqual(clampedEntry?.pixelHeight ?? -1, 0, "负像素高钳到 0")
+    tb.expectEqual(clampedEntry?.pointWidth ?? -1, 0, "负点宽钳到 0")
+    tb.expectEqual(clampedEntry?.pointHeight ?? -1, 0, "负点高钳到 0")
+    tb.expectEqual(clampedEntry?.revision ?? -1, 1, "revision 写坏成负数 → 归 1")
+    tb.expectEqual(ShelfStore.sanitizedPoint(.nan), 0, "NaN 点尺寸钳到 0")
+    tb.expectEqual(ShelfStore.sanitizedPoint(.infinity), 0, "+inf 点尺寸钳到 0")
+    tb.expectEqual(ShelfStore.sanitizedPoint(-.infinity), 0, "-inf 点尺寸钳到 0")
+
+    // 重复 id 去重（保留先出现的 = 最新在前）→ 下游按 id 建字典不会 trap
+    writeHardIndex("""
+    [
+      \(shelfEntryJSON(id: "dup", fileName: "dup-new.png", revision: 5)),
+      \(shelfEntryJSON(id: "dup", fileName: "dup-old.png", revision: 1)),
+      \(shelfEntryJSON(id: "other", fileName: "other.png"))
+    ]
+    """)
+    let deduped = hardStore.entries()
+    tb.expectEqual(deduped.map(\.id), ["dup", "other"], "重复 id 去重，只留一条")
+    tb.expectEqual(deduped.first?.fileName ?? "", "dup-new.png", "重复 id 保留先出现的那条（索引最新在前）")
+    tb.expectEqual(deduped.first?.revision ?? -1, 5, "重复 id 保留先出现那条的 revision")
+    let dedupedByID = Dictionary(deduped.map { ($0.id, $0.revision) }, uniquingKeysWith: { first, _ in first })
+    tb.expectEqual(dedupedByID.count, 2, "按 id 建字典：重复 id 不 trap（历史窗口同款写法）")
+
+    // 部分损坏（有一条被丢弃）时：覆写前同样先备份，且好条目不能丢
+    let partialDir = root.appendingPathComponent("partial", isDirectory: true)
+    try? fm.createDirectory(at: partialDir, withIntermediateDirectories: true)
+    try? Data("""
+    [\(shelfEntryJSON(id: "keep-me", fileName: "keep-me.png")),{"id":"broken"}]
+    """.utf8).write(to: partialDir.appendingPathComponent("index.json"))
+    let partialStore = ShelfStore(directory: partialDir)
+    tb.expectEqual(partialStore.entries().map(\.id), ["keep-me"], "部分损坏：好条目仍在")
+    let partialAdded = partialStore.add(image: imgA, pointSize: CGSize(width: 20, height: 12),
+                                       createdAt: t0, maxCount: 5)
+    tb.expect(partialAdded != nil, "部分损坏索引后仍能存入")
+    tb.expectEqual(partialStore.entries().count, 2, "存入后旧好条目 + 新条目都在（不再整表覆盖）")
+    tb.expect(partialStore.entries().contains(where: { $0.id == "keep-me" }), "旧好条目没被覆盖丢")
+    tb.expectEqual(shelfCorruptBackups(in: partialDir).count, 1, "有条目被丢弃时覆写前也备份原索引")
+
+    // 索引写盘失败：add 返回 nil 并回滚刚写的 PNG，不留孤儿文件
+    let failDir = root.appendingPathComponent("writefail", isDirectory: true)
+    try? fm.createDirectory(at: failDir, withIntermediateDirectories: true)
+    // 用同名目录占住 index.json → 索引写盘必失败，PNG 仍能正常落盘
+    try? fm.createDirectory(at: failDir.appendingPathComponent("index.json"), withIntermediateDirectories: true)
+    let failStore = ShelfStore(directory: failDir)
+    let failedAdd = failStore.add(image: imgA, pointSize: CGSize(width: 20, height: 12),
+                                  createdAt: t0, maxCount: 5)
+    tb.expect(failedAdd == nil, "索引写盘失败 → add 返回 nil（不静默假装成功）")
+    let orphanPNGs = ((try? fm.contentsOfDirectory(atPath: failDir.path)) ?? [])
+        .filter { $0.hasSuffix(".png") }
+    tb.expectEqual(orphanPNGs.count, 0, "索引写盘失败 → 回滚刚写的 PNG，不留孤儿文件")
+
+    // 兜底：就算手工造出越界 fileName 的条目，读图也不再落到暂存目录之外
+    let escapeEntry = ShelfEntry(id: "../escape", fileName: "../escape.png", createdAt: t0,
+                                 pixelWidth: 40, pixelHeight: 24, pointWidth: 20, pointHeight: 12)
+    tb.expect(hardStore.image(for: escapeEntry) == nil, "越界 fileName → image(for:) 返回 nil（不读目录外的文件）")
+    tb.expect(!fm.fileExists(atPath: root.appendingPathComponent("escape.png").path),
+              "没有文件被写到暂存目录之外")
 
     // ============================================================
     // MARK: - 变更通知（历史截图窗口等视图据此实时刷新）

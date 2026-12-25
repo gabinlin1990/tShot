@@ -141,7 +141,7 @@ enum UpdateInstall {
 
     /// 清掉解压出来的 App 上的 quarantine（隔离）属性 —— 沙盒里 NSURLSession 下载的 zip 会自动带
     /// `com.apple.quarantine`，`ditto` 解压会把它带到 .app 上，替换安装后启动会被 Gatekeeper 拦成「打不开」。
-    /// 包内容已由 appcast.json 的 SHA-256 校验过，可以安全清掉。
+    /// 包内容已由 appcast.json 的 SHA-256 校验 + 调用方的代码签名校验过，可以安全清掉。
     ///
     /// ⚠️ App Sandbox 里 `removexattr` 可能被拒（实测 macOS 26/27 沙盒里对本容器文件也返回 EPERM），
     /// 而且沙盒进程写出的文件还会自动再带一层 quarantine —— 清不掉时**不能假装清掉了**：
@@ -157,12 +157,42 @@ enum UpdateInstall {
         }
         var remaining = 0
         for path in paths {
-            if removexattr(path, "com.apple.quarantine", 0) != 0,
-               getxattr(path, "com.apple.quarantine", nil, 0, 0, 0) >= 0 {
+            // `XATTR_NOFOLLOW`（Darwin 里的 `<sys/xattr.h>` 常量，Swift 直接可见）：不跟随符号链接。
+            // 包里的软链如果指向包外（比如 /Applications 里的别的 App、或 ~/Library 下的文件），
+            // 不带这个标志就会把**外面**那个路径的隔离属性也清掉 —— 只清我们自己解压出来的文件。
+            if removexattr(path, "com.apple.quarantine", XATTR_NOFOLLOW) != 0,
+               getxattr(path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) >= 0 {
                 remaining += 1
             }
         }
         return remaining
+    }
+
+    /// zip 条目路径是否安全（`ditto -x -k` 解压**之前**逐条检查）：
+    /// 拒绝绝对路径（以 `/` 开头）和含 `..` 上跳组件的条目。
+    /// `ditto` 按 zip 里写的相对路径原样落盘，`../../foo` 能写到解压目录之外 —— 更新流程还拿过「App 所在目录」的
+    /// 目录授权，等于给了往别处写文件的口子，所以清单里有可疑条目就整包拒掉，别解。
+    static func isSafeArchiveEntry(_ entry: String) -> Bool {
+        guard !entry.isEmpty, !entry.hasPrefix("/") else { return false }
+        // 只有整段等于 `..` 才是上跳（`a..b`、`..foo` 是普通文件名）；空段（`a//b`）忽略
+        return !entry.split(separator: "/").contains("..")
+    }
+
+    /// `candidate` 解析符号链接之后是否仍落在 `directory` 里面。
+    /// zip 里可以塞一个指向目录外的软链（或直接把整个 .app 做成软链），不检查的话后面安装 / 清隔离属性都会作用到目录外的路径。
+    /// 用 `realpath(3)` 而不是 `URL.resolvingSymlinksInPath()`：后者对**悬空**软链原样返回（看起来还在目录里），
+    /// `realpath` 解不出来就返回 nil → 直接当越界拒掉。
+    static func isInside(_ candidate: URL, directory: URL) -> Bool {
+        guard let root = realPath(of: directory), let target = realPath(of: candidate) else { return false }
+        if target == root { return true }
+        return target.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
+
+    /// `realpath(3)` 解析出的规范绝对路径（把符号链接走到底）；路径不存在 / 软链悬空 → nil
+    private static func realPath(of url: URL) -> String? {
+        guard let resolved = realpath(url.path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     /// 单实例守卫：同 bundle id 的其它正在运行的实例 PID（新进程启动时把它们收掉，

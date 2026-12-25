@@ -101,7 +101,9 @@ extension RecordingFlowController {
                 fileURL: saved
             )
         } catch {
-            try? FileManager.default.removeItem(at: result.url)
+            // 保存失败不删临时成品：磁盘满 / bookmark 失效 / 外置卷拔出时这份可能是唯一一份录像，
+            // 删掉就彻底没了；留在临时目录里还有机会人工找回（路径见日志）
+            recordingFlowLogger.error("录屏保存到默认目录失败，临时文件保留在：\(result.url.path, privacy: .public)")
             showError(error)
         }
     }
@@ -118,7 +120,8 @@ extension RecordingFlowController {
                 fileURL: nil
             )
         } catch {
-            try? FileManager.default.removeItem(at: result.url)
+            // 复制失败（读盘出错 / 内存不够）同样不删临时成品，录像还能从临时目录找回
+            recordingFlowLogger.error("录屏复制到剪贴板失败，临时文件保留在：\(result.url.path, privacy: .public)")
             showError(error)
         }
     }
@@ -139,16 +142,17 @@ extension RecordingFlowController {
 
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                if FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
-                }
-                try FileManager.default.moveItem(at: result.url, to: url)
+                // 覆盖用户选中的已有文件走原子替换（同目录临时名 + replaceItemAt），
+                // 不先删目标：目标那份是用户既有文件，move 失败不能把它一起毁掉
+                try RecordingOutput.install(result.url, at: url)
                 recordingFlowLogger.info("录屏已保存：\(url.path, privacy: .public)")
             } catch {
-                try? FileManager.default.removeItem(at: result.url)
+                // 落盘失败不删临时成品：这份录像可能是唯一一份，留在临时目录里还能人工找回
+                recordingFlowLogger.error("录屏保存失败，临时文件保留在：\(result.url.path, privacy: .public)")
                 showError(error)
             }
         } else {
+            // 用户点取消 = 明确不要这次录像，这时才删临时文件
             try? FileManager.default.removeItem(at: result.url)
         }
     }

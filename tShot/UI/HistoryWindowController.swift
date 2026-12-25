@@ -252,8 +252,9 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         let previousID = preservingSelection ? selectedID : nil
         let all = store.entries()
         entries = all
-        // 同一 id 且 revision 未变的缩略图缓存复用；已删除 / 被重编辑过的失效重解
-        let revisionsByID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.revision) })
+        // 同一 id 且 revision 未变的缩略图缓存复用；已删除 / 被重编辑过的失效重解。
+        // 用 uniquingKeysWith 而不是 uniqueKeysWithValues：索引万一出现重复 id 也不会 trap 崩掉窗口（保留先出现的）
+        let revisionsByID = Dictionary(all.map { ($0.id, $0.revision) }, uniquingKeysWith: { first, _ in first })
         thumbnails = thumbnails.filter { id, _ in revisionsByID[id] == thumbnailRevisions[id] }
         thumbnailRevisions = thumbnailRevisions.filter { revisionsByID[$0.key] != nil }
         thumbnailLoadToken &+= 1
