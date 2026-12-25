@@ -1,10 +1,8 @@
 import Foundation
 
-/// 工具栏悬停说明文案（中/英；纯映射，可单测）。
+/// 工具栏悬停说明文案（各界面语言；纯映射，可单测）。
 enum SelectionToolbarTooltip {
-    private static let colorNames: [(zh: String, en: String)] = [
-        ("红", "Red"), ("黄", "Yellow"), ("绿", "Green"), ("蓝", "Blue"), ("白", "White")
-    ]
+    private static let colorCount = 5
 
     /// 工具栏按钮的完整悬停说明（带快捷键的按钮统一从 `SelectionShortcuts` 取：
     /// 标题 + 当前快捷键 + 国际化动作描述；确认按钮跟随当前「确认动作」设置）
@@ -12,7 +10,7 @@ enum SelectionToolbarTooltip {
         switch item {
         case .tool(let tool): return SelectionShortcuts.tip(for: .tool(tool))
         case .color(let index):
-            return L10n.t("颜色：\(colorName(index).zh)", "Color: \(colorName(index).en)")
+            return L10n.t("颜色：%@", "Color: %@", colorName(index))
         case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
         case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
         case .mosaicType: return L10n.t("马赛克类型", "Mosaic type")
@@ -31,7 +29,7 @@ enum SelectionToolbarTooltip {
         switch item {
         case .tool(let tool): return SelectionShortcuts.label(for: .tool(tool))
         case .color(let index):
-            return L10n.t("颜色：\(colorName(index).zh)", "Color: \(colorName(index).en)")
+            return L10n.t("颜色：%@", "Color: %@", colorName(index))
         case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
         case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
         case .mosaicType: return L10n.t("马赛克类型", "Mosaic type")
@@ -45,19 +43,26 @@ enum SelectionToolbarTooltip {
         }
     }
 
-    private static func colorName(_ index: Int) -> (zh: String, en: String) {
-        colorNames.indices.contains(index) ? colorNames[index] : colorNames[0]
+    private static func colorName(_ index: Int) -> String {
+        let safeIndex = (0..<colorCount).contains(index) ? index : 0
+        switch safeIndex {
+        case 0: return L10n.t("红", "Red")
+        case 1: return L10n.t("黄", "Yellow")
+        case 2: return L10n.t("绿", "Green")
+        case 3: return L10n.t("蓝", "Blue")
+        default: return L10n.t("白", "White")
+        }
     }
 
     /// 属性区大小滑块的悬停说明（按工具区分线宽 / 字号 / 格子大小，带当前值）
     static func sliderTip(kind: AnnotationTool, value: CGFloat) -> String {
         let text = SelectionToolbarPainter.formatLineWidth(value)
         switch kind {
-        case .text: return L10n.t("字号：\(text)（拖动调整）", "Font size: \(text) (drag)")
-        case .mosaic: return L10n.t("马赛克格子大小：\(text)（拖动调整）", "Mosaic block size: \(text) (drag)")
-        case .highlighter: return L10n.t("高亮粗细：\(text)（拖动调整）", "Highlighter width: \(text) (drag)")
-        case .step: return L10n.t("序号大小：\(text)（拖动调整）", "Step size: \(text) (drag)")
-        default: return L10n.t("线宽：\(text)（拖动调整）", "Line width: \(text) (drag)")
+        case .text: return L10n.t("字号：%@（拖动调整）", "Font size: %@ (drag)", String(describing: (text)))
+        case .mosaic: return L10n.t("马赛克格子大小：%@（拖动调整）", "Mosaic block size: %@ (drag)", String(describing: (text)))
+        case .highlighter: return L10n.t("高亮粗细：%@（拖动调整）", "Highlighter width: %@ (drag)", String(describing: (text)))
+        case .step: return L10n.t("序号大小：%@（拖动调整）", "Step size: %@ (drag)", String(describing: (text)))
+        default: return L10n.t("线宽：%@（拖动调整）", "Line width: %@ (drag)", String(describing: (text)))
         }
     }
 }

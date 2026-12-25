@@ -178,8 +178,7 @@ final class OCRSelectionService {
                 guard self.panelController === controller else { return }
                 self.pendingAccurateTask = nil
                 let message = Self.errorMessage(error)
-                controller.failRefining(message: L10n.t("精确识别失败：\(message)",
-                                                        "Accurate OCR failed: \(message)"))
+                controller.failRefining(message: L10n.t("精确识别失败：%@", "Accurate OCR failed: %@", String(describing: (message))))
             }
         }
     }

@@ -31,10 +31,10 @@ struct OutputNotice: Equatable {
 
         var parts: [String] = ["\(pixelWidth) × \(pixelHeight)"]
         if let savedFileName, !savedFileName.isEmpty {
-            parts.append(L10n.t("已保存到 \(savedFileName)", "Saved to \(savedFileName)"))
+            parts.append(L10n.t("已保存到 %@", "Saved to %@", String(describing: (savedFileName))))
         }
         if let autoSavedFileName, !autoSavedFileName.isEmpty {
-            parts.append(L10n.t("已自动保存 \(autoSavedFileName)", "Auto-saved \(autoSavedFileName)"))
+            parts.append(L10n.t("已自动保存 %@", "Auto-saved %@", String(describing: (autoSavedFileName))))
         }
         return OutputNotice(title: title, detail: parts.joined(separator: "  ·  "))
     }

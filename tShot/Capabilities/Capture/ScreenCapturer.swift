@@ -15,7 +15,7 @@ enum CaptureError: LocalizedError {
         case .windowNotFound:
             return L10n.t("没有找到对应的窗口。", "No matching window found.")
         case .captureFailed(let message):
-            return L10n.t("截屏失败：\(message)", "Capture failed: \(message)")
+            return L10n.t("截屏失败：%@", "Capture failed: %@", String(describing: (message)))
         case .cropFailed:
             return L10n.t("裁剪选区失败。", "Failed to crop the selection.")
         case .encodeFailed:

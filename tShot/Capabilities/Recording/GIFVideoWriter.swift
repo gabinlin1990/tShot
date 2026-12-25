@@ -35,7 +35,7 @@ final class GIFVideoWriter: VideoFrameWriting {
         cancel()
         guard format == .gif else {
             throw RecordingError.writerFailed(
-                L10n.t("GIF 写入器不支持 \(format.displayName) 格式", "GIF writer does not support \(format.displayName)")
+                L10n.t("GIF 写入器不支持 %@ 格式", "GIF writer does not support %@", String(describing: (format.displayName)))
             )
         }
         self.pixelSize = pixelSize
@@ -46,7 +46,7 @@ final class GIFVideoWriter: VideoFrameWriting {
                 try FileManager.default.removeItem(at: url)
             } catch {
                 throw RecordingError.writerFailed(
-                    L10n.t("无法覆盖目标文件：\(error.localizedDescription)", "Could not overwrite the target file: \(error.localizedDescription)")
+                    L10n.t("无法覆盖目标文件：%@", "Could not overwrite the target file: %@", String(describing: (error.localizedDescription)))
                 )
             }
         }

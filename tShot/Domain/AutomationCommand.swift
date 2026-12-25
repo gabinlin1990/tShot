@@ -40,11 +40,11 @@ enum AutomationError: Error, Equatable, LocalizedError {
         case .malformedURL:
             return L10n.t("自动化链接格式无效", "Invalid automation URL")
         case .unknownScheme(let scheme):
-            return L10n.t("不支持的自动化协议：\(scheme)", "Unsupported automation scheme: \(scheme)")
+            return L10n.t("不支持的自动化协议：%@", "Unsupported automation scheme: %@", scheme)
         case .unknownAction(let action):
-            return L10n.t("未知的自动化动作：\(action)", "Unknown automation action: \(action)")
+            return L10n.t("未知的自动化动作：%@", "Unknown automation action: %@", action)
         case .unsupportedParameter(let name):
-            return L10n.t("自动化动作不支持参数：\(name)", "Automation action does not support parameter: \(name)")
+            return L10n.t("自动化动作不支持参数：%@", "Automation action does not support parameter: %@", name)
         case .busy:
             return L10n.t("tShot 正有其它操作在进行，请稍后再试", "tShot is busy with another action. Try again when it finishes.")
         case .appNotReady:

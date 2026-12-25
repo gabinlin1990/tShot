@@ -80,7 +80,7 @@ private enum AssetWriterSupport {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
-                throw RecordingError.writerFailed(L10n.t("无法覆盖目标文件：\(error.localizedDescription)", "Could not overwrite the target file: \(error.localizedDescription)"))
+                throw RecordingError.writerFailed(L10n.t("无法覆盖目标文件：%@", "Could not overwrite the target file: %@", String(describing: (error.localizedDescription))))
             }
         }
     }
@@ -133,7 +133,7 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
 
         guard let fileType = format.avFileType else {
             throw RecordingError.writerFailed(
-                L10n.t("AVAssetWriter 不支持 \(format.displayName) 格式", "AVAssetWriter does not support \(format.displayName)")
+                L10n.t("AVAssetWriter 不支持 %@ 格式", "AVAssetWriter does not support %@", String(describing: (format.displayName)))
             )
         }
         do {
@@ -296,7 +296,7 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
 
         guard let fileType = format.avFileType else {
             throw RecordingError.writerFailed(
-                L10n.t("AVAssetWriter 不支持 \(format.displayName) 格式", "AVAssetWriter does not support \(format.displayName)")
+                L10n.t("AVAssetWriter 不支持 %@ 格式", "AVAssetWriter does not support %@", String(describing: (format.displayName)))
             )
         }
         do {

@@ -239,8 +239,10 @@ enum OCRHelper {
         request.recognitionLevel = options.level == .accurate ? .accurate : .fast
         request.usesLanguageCorrection = options.usesLanguageCorrection
         request.automaticallyDetectsLanguage = options.automaticallyDetectsLanguage
-        if !options.languages.isEmpty {
-            request.recognitionLanguages = options.languages
+        let supported = (try? request.supportedRecognitionLanguages()) ?? []
+        let languages = OCRLanguage.effectiveLanguages(requested: options.languages, supported: supported)
+        if !languages.isEmpty {
+            request.recognitionLanguages = languages
         }
         request.minimumTextHeight = options.minimumTextHeight
 

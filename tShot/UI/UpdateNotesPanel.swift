@@ -58,7 +58,7 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         let innerWidth = width - margin * 2
 
         // 标题
-        let title = NSTextField(labelWithString: L10n.t("发现新版本 \(version)", "Update Available: \(version)"))
+        let title = NSTextField(labelWithString: L10n.t("发现新版本 %@", "Update Available: %@", String(describing: (version))))
         title.font = .systemFont(ofSize: 17, weight: .semibold)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
@@ -68,11 +68,9 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         // 副标题：当前版本 → 目标版本
         let subtitleText: String
         if entries.count > 1 {
-            subtitleText = L10n.t("当前版本 \(currentVersion) → \(version)（含 \(entries.count) 个版本的更新说明）",
-                                  "Current version \(currentVersion) → \(version) (notes for \(entries.count) versions)")
+            subtitleText = L10n.t("当前版本 %@ → %@（含 %@ 个版本的更新说明）", "Current version %@ → %@ (notes for %@ versions)", String(describing: (currentVersion)), String(describing: (version)), String(describing: (entries.count)))
         } else {
-            subtitleText = L10n.t("当前版本 \(currentVersion) → \(version)",
-                                  "Current version \(currentVersion) → \(version)")
+            subtitleText = L10n.t("当前版本 %@ → %@", "Current version %@ → %@", String(describing: (currentVersion)), String(describing: (version)))
         }
         let subtitle = NSTextField(labelWithString: subtitleText)
         subtitle.font = .systemFont(ofSize: 12)

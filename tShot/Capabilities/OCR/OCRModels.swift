@@ -74,8 +74,8 @@ enum OCRRecognitionLevel: Equatable, Sendable {
 
 /// OCR 选项
 struct OCROptions: Equatable, Sendable {
-    /// 识别语言（BCP-47 风格，如 "zh-Hans"、"en-US"）；空数组 = 交给自动检测
-    var languages: [String] = ["zh-Hans", "en-US"]
+    /// 识别语言（BCP-47 风格，如 "zh-Hans"、"en-US"）；默认全部主流语言，空数组 = 交给自动检测
+    var languages: [String] = OCRLanguage.defaultIdentifiers
     /// 精度档位
     var level: OCRRecognitionLevel = .accurate
     /// 语言校正（按词典修正常见错字/断词）
@@ -123,10 +123,7 @@ enum OCRDependency {
     /// 调用 OCR 前的依赖检查：满足返回 nil；不满足返回给用户看的提示文案（含依赖库、最低版本、当前版本）
     static func unsupportedMessage(current: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String? {
         guard !meetsMinimum(current) else { return nil }
-        return L10n.t(
-            "文字识别依赖 \(libraryName) 需要 macOS \(minimumOSVersionText) 或更高版本，当前系统为 macOS \(versionText(current))。请升级 macOS 后再使用。",
-            "Text recognition depends on \(libraryName), which requires macOS \(minimumOSVersionText) or later (current: macOS \(versionText(current))). Please upgrade macOS and try again."
-        )
+        return L10n.t("文字识别依赖 %@ 需要 macOS %@ 或更高版本，当前系统为 macOS %@。请升级 macOS 后再使用。", "Text recognition depends on %@, which requires macOS %@ or later (current: macOS %@). Please upgrade macOS and try again.", String(describing: (libraryName)), String(describing: (minimumOSVersionText)), String(describing: (versionText(current))))
     }
 }
 
@@ -144,13 +141,13 @@ enum OCRError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .engineUnavailable(let engine):
-            return L10n.t("当前系统上文字识别引擎（\(engine)）不可用。", "Text recognition engine (\(engine)) is unavailable on this system.")
+            return L10n.t("当前系统上文字识别引擎（%@）不可用。", "Text recognition engine (%@) is unavailable on this system.", String(describing: (engine)))
         case .dependencyRequirementUnmet(let message):
             return message
         case .invalidImage:
             return L10n.t("没有可识别的图像。", "No image to recognize.")
         case .recognitionFailed(let message):
-            return L10n.t("文字识别失败：\(message)", "Text recognition failed: \(message)")
+            return L10n.t("文字识别失败：%@", "Text recognition failed: %@", String(describing: (message)))
         }
     }
 }

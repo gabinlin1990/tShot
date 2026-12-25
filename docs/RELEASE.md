@@ -23,7 +23,7 @@ bash scripts/release.sh             # 默认 patch 递增；新功能可 --bump 
 
 1. 前置检查（工作区干净、在 `main`、tag 未占用、`CHANGELOG.md` / `docs/RELEASE_NOTES.md` 均有 `[Unreleased]`；配置了 Gitee 时还检查令牌 / Gitee 仓库 / tag 与 Release 未占用）
 2. 校验发版说明结构（只允许 `功能 / 修复 / 优化`，且每类有内容）
-3. 跑 `scripts/test.sh`
+3. 跑 `scripts/test.sh --check-docs`（跑全部断言，并校验 `docs/TESTING.md` 的测试组 / 断言计数与实际一致；不一致直接中止发版）
 4. 更新版本号（`MARKETING_VERSION`）与构建号（`CURRENT_PROJECT_VERSION` +1）
 5. 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档为 `## [x.y.z] - 日期`（顶部保留新的空 `[Unreleased]` 供下次填写）
 6. 调 `scripts/make-release.sh --notes-file ...` 打包 Release zip 并生成 `appcast.json`

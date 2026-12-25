@@ -31,7 +31,7 @@
 > 用 Xcode 跑（会按 entitlements 签名）；或者在命令行：
 > `xcodebuild -project tShot.xcodeproj -scheme tShot -configuration Debug -destination 'platform=macOS' -derivedDataPath /tmp/tshot-dd build`
 
-- [ ] **首次启动 / 权限**：首次引导弹出；「去系统设置」能打开 屏幕录制 设置页；授权后截图正常
+- [ ] **首次启动 / 权限**：首次引导弹出并写明菜单栏图标开关 / 设置入口 / 权限步骤；「打开系统设置」能打开 屏幕录制 设置页、「打开设置…」能打开设置 → 通用；引导窗勾选状态栏图标后菜单栏立即出现，设置页复选框同步；授权后截图正常
 - [ ] **截图全链路**：⌥⌘A → 选区内拖动/吸附/放大镜 → 标注 → ✓ 复制到剪贴板 → 粘贴到备忘录正常；暂存新增一张
 - [ ] **保存面板**（⤓）：能保存到桌面/下载/自选目录；保存后暂存与缩略通知正常
 - [ ] **截图默认保存到自选目录**：
@@ -42,7 +42,7 @@
 - [ ] **录屏默认保存行为 / 目录 / 视频格式**：
   - 设置 → 录屏 → 选「直接保存到目录」并选容器外目录 → 录几秒确认直接落盘（右上角轻提示，重名 `-2`）；切「复制到剪贴板」确认可粘贴且临时文件已删；切回「自行选择保存路径」恢复预览 + 保存面板
   - **退出 App 重开**再录一次直存（验证录屏 bookmark 跨重启有效）；帧率 / 清晰度等采集选项仍在开始录屏的控制条上
-  - 文件格式旁的 `?` 悬停显示 tooltip、点击弹出气泡显示当前格式的中 / 英文说明；切换语言后说明同步换语言
+  - 文件格式旁的 `?` 悬停显示 tooltip、点击弹出气泡显示当前格式在当前界面语言下的说明；切换语言后说明同步换语言
 - [ ] **录屏 GIF 与采样率**：设置 → 录屏 → 视频格式选 GIF → 出现「采样率」下拉（5/10/15/20/30 fps，默认 15）与 `?` 说明，切回 MP4 采样率行隐藏；录几秒 → 录后预览播放动图、保存文件为 `.gif` 且循环播放；开声音 / 麦克风仍无音轨；复制到剪贴板仅写 GIF 类型（可粘贴到聊天 / 文档）；直存目录 / 重名 `-2.gif` 正常
 - [ ] **录屏（系统声音）**：选区录屏 → 开「声音」→ 录几秒 → 预览/保存 mp4 有声
 - [ ] **录屏（麦克风）**：开「麦克风」→ 首次会弹麦克风权限 → 录几秒有旁白；拒绝权限时降级为不带麦克风继续录
@@ -61,7 +61,11 @@
 
 ## 上架前仍待办
 
-- 正式 Bundle ID（改 ID 会再重置一次 UserDefaults 域，需要迁移策略）、`DEVELOPMENT_TEAM` 与发布证书
-- Hardened Runtime、通用二进制（Intel slice）决定
-- App Store Connect 物料：截图 / 预览 / 描述 / 关键词 / 隐私政策链接 / Review Notes
-- TestFlight 内测
+> 目前对外通过 GitHub / Gitee Releases 分发（Apple Development 证书签名，见 [RELEASE.md](RELEASE.md)）；以下是走 App Store 才需要处理的事项，不阻塞开源发布。
+
+- [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（测试 target 为 `io.github.gabinlin1990.tshotTests`；改 ID 会再重置一次 UserDefaults 域，需要迁移策略）
+- [x] 通用二进制：Release 默认 `arm64 + x86_64`（已实测双架构，见 [DEVELOPMENT.md](DEVELOPMENT.md)）
+- [ ] Hardened Runtime（上架 / 公证需要；当前 Release 签名用 Apple Development，Team `47P7D42GZW`）
+- [ ] App Store 发布证书（Apple Distribution）与公证（notarization）
+- [ ] App Store Connect 物料：截图 / 预览 / 描述 / 关键词 / 隐私政策链接 / Review Notes
+- [ ] TestFlight 内测

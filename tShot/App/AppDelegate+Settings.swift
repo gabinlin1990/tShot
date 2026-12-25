@@ -148,11 +148,18 @@ extension AppDelegate {
                 history: historyHotKeyCenter.config,
                 ocr: ocrHotKeyCenter.config,
                 colorPicker: colorPickerHotKeyCenter.config,
+                onOpenSettings: { [weak self] in self?.openSettingsFromGuide() },
                 onClose: { [weak self] in self?.guideController = nil }
             )
             guideController = controller
         }
         guideController?.present()
+    }
+
+    /// 首次引导里的「打开设置…」：打开设置窗口并定位到「通用」（状态栏图标开关所在页）
+    func openSettingsFromGuide() {
+        openSettings()
+        settingsController?.switchPage(to: .general)
     }
 
     @objc func menuShowGuide() {
@@ -176,7 +183,7 @@ extension AppDelegate {
         input.appVersion = info?["CFBundleShortVersionString"] as? String ?? "1.0"
         input.build = info?["CFBundleVersion"] as? String ?? "1"
         input.macOSVersion = ProcessInfo.processInfo.operatingSystemVersionString
-        input.language = L10n.effectiveLanguage == "en" ? "English" : "简体中文"
+        input.language = L10n.languageName(for: L10n.effectiveLanguage)
         input.screenRecordingGranted = ScreenPermission.isGranted
         input.capture = hotKeyCenter.config
         input.fullScreen = fullScreenHotKeyCenter.config

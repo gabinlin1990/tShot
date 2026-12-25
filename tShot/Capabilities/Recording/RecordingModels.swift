@@ -126,19 +126,19 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
         case .invalidRegion:
             return L10n.t("录制区域不合法", "Invalid recording region")
         case .displayUnavailable(let displayID):
-            return L10n.t("找不到要录制的屏幕（displayID: \(displayID)）", "No display to record (displayID: \(displayID))")
+            return L10n.t("找不到要录制的屏幕（displayID: %@）", "No display to record (displayID: %@)", String(describing: (displayID)))
         case .streamFailed(let message):
-            return L10n.t("抓屏失败：\(message)", "Screen capture failed: \(message)")
+            return L10n.t("抓屏失败：%@", "Screen capture failed: %@", String(describing: (message)))
         case .writerFailed(let message):
-            return L10n.t("视频写入失败：\(message)", "Video writing failed: \(message)")
+            return L10n.t("视频写入失败：%@", "Video writing failed: %@", String(describing: (message)))
         case .emptyRecording:
             return L10n.t("没有录到任何画面", "No frames were recorded")
         case .microphoneUnavailable:
             return L10n.t("找不到可用的麦克风", "No microphone available")
         case .microphoneFailed(let message):
-            return L10n.t("麦克风采集失败：\(message)", "Microphone capture failed: \(message)")
+            return L10n.t("麦克风采集失败：%@", "Microphone capture failed: %@", String(describing: (message)))
         case .trimFailed(let message):
-            return L10n.t("裁剪失败：\(message)", "Trim failed: \(message)")
+            return L10n.t("裁剪失败：%@", "Trim failed: %@", String(describing: (message)))
         }
     }
 }
@@ -153,20 +153,11 @@ enum RecordingStopConfirmation {
                         format: VideoFormat = .mp4) -> String {
         switch behavior {
         case .chooseSaveLocation:
-            return L10n.t(
-                "当前这段录制会停止并弹出保存面板（存为 \(format.displayName)）。",
-                "The current recording will stop and you'll be asked where to save the \(format.displayName)."
-            )
+            return L10n.t("当前这段录制会停止并弹出保存面板（存为 %@）。", "The current recording will stop and you'll be asked where to save the %@.", String(describing: (format.displayName)))
         case .saveToDirectory:
-            return L10n.t(
-                "当前这段录制会停止并直接保存到默认目录（存为 \(format.displayName)）。",
-                "The current recording will stop and be saved directly to the default folder (\(format.displayName))."
-            )
+            return L10n.t("当前这段录制会停止并直接保存到默认目录（存为 %@）。", "The current recording will stop and be saved directly to the default folder (%@).", String(describing: (format.displayName)))
         case .copyToClipboard:
-            return L10n.t(
-                "当前这段录制会停止并复制到剪贴板（\(format.displayName)）。",
-                "The current recording will stop and be copied to the clipboard (\(format.displayName))."
-            )
+            return L10n.t("当前这段录制会停止并复制到剪贴板（%@）。", "The current recording will stop and be copied to the clipboard (%@).", String(describing: (format.displayName)))
         }
     }
 

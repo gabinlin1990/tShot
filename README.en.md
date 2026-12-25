@@ -1,0 +1,84 @@
+# tShot
+
+[简体中文](README.md) | **English**
+
+A lightweight, native macOS screenshot & screen recording tool. Swift + AppKit + ScreenCaptureKit, zero third-party dependencies, fully offline, no data collection.
+
+## Install & first launch
+
+Requires macOS 14 or later. Download the latest `tShot-<version>.zip` from [Releases](https://github.com/gabinlin1990/tShot/releases), or build it yourself below.
+
+First launch steps:
+
+1. Unzip the archive and drag `tShot.app` into your Applications folder.
+2. Double-click `tShot.app` in Applications. If macOS says the developer can't be verified or the app won't open, **right-click → Open** on `tShot.app` and confirm "Open"; or go to **System Settings → Privacy & Security** and click "Open Anyway".
+3. No Dock icon appears after launch; instead the first-launch guide opens (lists the 8 shortcuts and explains that the menu bar icon can be shown / where Settings is / how to grant permissions: check "Show tShot icon in the menu bar" directly, or click "Open Settings…" / "Open System Settings"; reopen it later from the menu's "Show Guide"). The menu bar icon is hidden by default and can also be enabled in **Settings (⌘,) → General → Menu Bar**.
+4. Press **⌥⌘A** to start your first capture, and click "Open System Settings" when prompted; in **System Settings → Privacy & Security → Screen Recording**, enable **tShot** (if it isn't listed, click `+` and add it from Applications), then **quit and reopen tShot**.
+5. Other permissions are requested as needed: **Microphone** for voice-over recording; **Accessibility** for long-capture auto-scroll.
+
+## How to use
+
+| Shortcut | Action |
+|---|---|
+| **⌥⌘A** | Capture (selection overlay) |
+| **⌥⌘F** | Full-screen capture (no overlay) |
+| **⌥⌘W** | Window capture (frontmost window under the cursor) |
+| **⌥⌘R** | Record a selection |
+| **⌥⌘C** | Global color picker |
+| **⌥⌘O** | OCR (select a region to recognize) |
+| **⌥⌘P** | Pin the latest screenshot on screen |
+| **⌥⌘H** | Screenshot history |
+
+Screenshot flow: press ⌥⌘A → drag a selection (or click a highlighted window) → annotate on the toolbar → press Return to confirm (copies to clipboard by default; change it in Settings to save directly to a folder / choose a save location… / pin to screen).
+
+To capture multiple windows at once: press ⌥⌘A to open the overlay, then **hold Shift** and click the windows you want (blue outline; click an empty area of the desktop to use the wallpaper as a backing layer); **release Shift** to finish, then annotate / press Return to confirm — only the selected windows are kept at their original positions and layering, and occluded windows are captured in full too.
+
+Dual displays: **Settings → Capture → "Cross-screen capture"** (off by default). When off, hold **⌘** while releasing a drag to keep the other display; when on, it is kept automatically. Then drag a selection on the other display and press Return to confirm — by default the two selections are stitched into one image by screen position, or you can choose "separate captures".
+
+- Annotation tools: `1` rectangle, `2` ellipse, `3` line, `4` arrow, `5` pen, `6` mosaic, `7` text, `8` number, `9` highlighter
+- Selection shortcuts: `↩` confirm, `U` save as file, `C` copy color, `O` OCR, `S` long capture, `T` pin, `R` / `H` / `V` rotate / flip horizontally / flip vertically, `⌘C` force copy, `⌘Z` / `⇧⌘Z` undo / redo, `?` shortcut cheat sheet, `ESC` cancel
+- Forgot a key? Press `?` on the overlay; all 8 global hotkeys and selection tool shortcuts are configurable in Settings
+- Long capture only supports **scrolling down**: enter long-capture mode and scroll down inside the selection yourself; the left panel previews and stitches live
+- Recording flow: press ⌥⌘R → select a region → choose frame rate (10–60 fps) / resolution (Native / 1080p / 720p) / countdown / cursor / system audio / microphone on the control bar → press Return or click "Start Recording"; while recording you can pause or stop from the menu bar, and trim the kept range before saving. GIF has no audio
+
+Full operation reference: [docs/USAGE.md](docs/USAGE.md) (Chinese).
+
+## Features
+
+- **Capture**: native-resolution frozen-screen overlay, window highlight / click to select, **multi-window capture (hold Shift to pick windows / desktop backing)**, snapping and 8-way resize, cross-screen selection, numeric selection editing, direct full-screen / window capture, delayed capture (3 / 5 / 10 s), repeat last selection, rotate / flip image, include-cursor toggle, filename template
+- **Annotation**: rectangle, ellipse, line, arrow, pen, highlighter, text, number, mosaic; custom HSV color picker and presets, line width / font size / font family, move / resize / rotate arrow after selection / double-click to re-edit, delete / duplicate, undo & redo
+- **Long capture** (scroll down only), **Pin** (keep on screen: resize, opacity, click-through; ⌥⌘P pins the latest), **History** (thumbnail grid, Space for Quick Look preview)
+- **OCR**: local Vision, offline text recognition plus QR / barcode detection, switchable Accurate / Fast modes; result panel supports system offline translation (macOS 15+, selectable language pair, toggle original / translation)
+- **Color picker**: global picker (⌥⌘C) and overlay picker (`C`); HEX / RGB / HSL formats; click a recent color swatch to copy
+- **Recording**: selection recording, outputs MP4 (H.264 + AAC) or GIF (no audio); can record system audio and microphone together (mixed into one track); frame rate / resolution / countdown / cursor toggles, pause / resume, post-recording preview and range trimming
+- **Output & interface**: configurable confirm action (copy to clipboard / save directly to folder / choose save location… / pin to screen); image formats PNG / JPEG / HEIC / TIFF + quality; Chinese & English UI, launch at login, hideable menu bar icon, respects Reduce Motion, VoiceOver announcements
+
+More details and known limitations: [docs/FEATURES.md](docs/FEATURES.md) (Chinese).
+
+## Build from source
+
+```bash
+git clone git@github.com:gabinlin1990/tShot.git
+cd tShot
+open tShot.xcodeproj    # ⌘R in Xcode
+bash scripts/test.sh    # or run tests from the command line without opening Xcode
+```
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/USAGE.md](docs/USAGE.md) | Full operation table, first-time permissions |
+| [docs/FEATURES.md](docs/FEATURES.md) | Feature details and known limitations |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture and capture flow |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Coding conventions, extension guide, development & release |
+| [docs/TESTING.md](docs/TESTING.md) | Testing approach |
+| [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox notes |
+| [docs/RELEASE.md](docs/RELEASE.md) | Packaging, release, auto-update |
+| [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | Changes / contributing / security |
+
+> Project documentation under `docs/` is currently in Chinese only.
+
+## License
+
+[Apache License 2.0](LICENSE) © 2026 linjiabin

@@ -60,12 +60,36 @@ enum FirstLaunchGuide {
     static func permissionText(granted: Bool) -> String {
         granted
             ? L10n.t("屏幕录制权限：已授权", "Screen Recording permission: granted")
-            : L10n.t("屏幕录制权限：未授权（截图前需要先授权）", "Screen Recording permission: not granted (needed before capturing)")
+            : L10n.t("屏幕录制权限：未授权（截图前需要先授权）", "Screen Recording permission: not granted (needed to capture)")
+    }
+
+    /// 屏幕录制权限怎么给（引导窗明确写出步骤）
+    static func screenRecordingHowTo() -> String {
+        L10n.t("授权方法：系统设置 → 隐私与安全性 → 屏幕录制 → 勾选 tShot（列表里没有就点 ＋ 添加），授权后重新打开 tShot。",
+               "To grant: System Settings → Privacy & Security → Screen Recording → enable tShot (click + to add it if missing), then reopen tShot.")
+    }
+
+    /// 菜单栏图标可显示（默认隐藏）以及开关在哪
+    static func menuBarIconHint() -> String {
+        L10n.t("默认隐藏；可在 设置 → 通用 → 状态栏 打开，或直接勾选右边。",
+               "Off by default; enable in Settings → General → Menu Bar.")
+    }
+
+    /// 设置在哪（菜单栏图标 / 再次打开 App 两个入口）
+    static func settingsHint() -> String {
+        L10n.t("点菜单栏图标 →「设置…」（⌘,）；图标隐藏时双击 tShot.app 也能打开。",
+               "Menu bar icon → “Settings…” (⌘,); when hidden, open tShot.app again.")
+    }
+
+    /// 其他按需权限怎么给（辅助功能 / 麦克风）
+    static func otherPermissionsHint() -> String {
+        L10n.t("长截图自动滚动需「辅助功能」（系统设置 → 隐私与安全性 → 辅助功能）；录屏旁白首次开启「麦克风」时按系统提示允许。",
+               "Auto-scroll: System Settings → Privacy & Security → Accessibility. Microphone: allow when asked.")
     }
 
     /// 底部说明
     static func footer() -> String {
-        L10n.t("设置里还能改确认动作、自动保存目录、OCR 精度与暂存张数；长截图自动滚动需在系统设置授权「辅助功能」。",
-               "Settings also covers the confirm action, auto-save folder and OCR accuracy; long-capture auto-scroll needs Accessibility permission.")
+        L10n.t("其余选项（确认动作、保存目录、OCR 精度、截图暂存张数）都在设置里改。",
+               "Other options (confirm action, folders, OCR accuracy) are in Settings.")
     }
 }

@@ -270,8 +270,7 @@ final class LongCaptureController: @unchecked Sendable {
             return pacer.adapt(to: outcome.result ?? .ignored)
         } catch {
             if !isPaused, !isFinished {
-                let message = L10n.t("抓帧失败：\(error.localizedDescription)",
-                                     "Frame capture failed: \(error.localizedDescription)")
+                let message = L10n.t("抓帧失败：%@", "Frame capture failed: %@", String(describing: (error.localizedDescription)))
                 await MainActor.run { self.reportCaptureError(message) }
             }
             return pacer.adapt(to: .failed(.lowConfidence(bestCost: .infinity)))
@@ -412,10 +411,9 @@ final class LongCaptureController: @unchecked Sendable {
 
         let status: String
         if snapshot.preview != nil {
-            let stitched = L10n.t("已拼接 \(snapshot.pixelWidth) × \(snapshot.pixelHeight) px",
-                                  "Stitched \(snapshot.pixelWidth) × \(snapshot.pixelHeight) px")
+            let stitched = L10n.t("已拼接 %@ × %@ px", "Stitched %@ × %@ px", String(describing: (snapshot.pixelWidth)), String(describing: (snapshot.pixelHeight)))
             status = autoScrollActive
-                ? L10n.t("自动滚动中 · \(stitched)", "Auto-scrolling · \(stitched)")
+                ? L10n.t("自动滚动中 · %@", "Auto-scrolling · %@", String(describing: (stitched)))
                 : stitched
         } else {
             status = autoScrollActive

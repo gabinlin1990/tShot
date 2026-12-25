@@ -1,0 +1,2 @@
+"CFBundleDisplayName" = "tShot";
+"NSMicrophoneUsageDescription" = "tShot 需要取用麥克風，才能在錄製螢幕時擷取旁白聲音。";

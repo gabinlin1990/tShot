@@ -58,7 +58,7 @@ final class RecordingControlPanel {
     func showCountdown(seconds: Int) {
         stopTimer()
         controlView.mode = .countdown
-        controlView.elapsedText = L10n.t("\(seconds) 秒后开始录制", "Starting in \(seconds)s")
+        controlView.elapsedText = L10n.t("%@ 秒后开始录制", "Starting in %@s", String(describing: (seconds)))
         controlView.needsDisplay = true
         resize(to: Self.recordingSize)   // 倒计时/录制态都是窄条，✕ / 停止 贴右
         panel.orderFrontRegardless()
@@ -67,7 +67,7 @@ final class RecordingControlPanel {
 
     func updateCountdown(seconds: Int) {
         guard controlView.mode == .countdown else { return }
-        controlView.elapsedText = L10n.t("\(seconds) 秒后开始录制", "Starting in \(seconds)s")
+        controlView.elapsedText = L10n.t("%@ 秒后开始录制", "Starting in %@s", String(describing: (seconds)))
         controlView.needsDisplay = true
     }
 
@@ -271,7 +271,7 @@ final class RecordingControlPanel {
             countdownPill.fill()
             let countdownTitle = options.countdownSeconds == 0
                 ? L10n.t("不定时 ▾", "Off ▾")
-                : L10n.t("\(options.countdownSeconds) 秒 ▾", "\(options.countdownSeconds)s ▾")
+                : L10n.t("%@ 秒 ▾", "%@s ▾", String(describing: (options.countdownSeconds)))
             drawText(countdownTitle, in: countdownRect,
                      color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
 
@@ -479,7 +479,7 @@ final class RecordingControlPanel {
         private func showCountdownMenu(from rect: CGRect) {
             let menu = NSMenu()
             for seconds in RecordingOptionsStore.selectableCountdowns {
-                let item = NSMenuItem(title: seconds == 0 ? L10n.t("不定时", "Off") : L10n.t("\(seconds) 秒", "\(seconds)s"),
+                let item = NSMenuItem(title: seconds == 0 ? L10n.t("不定时", "Off") : L10n.t("%@ 秒", "%@s", String(describing: (seconds))),
                                       action: #selector(pickCountdownFromMenu(_:)),
                                       keyEquivalent: "")
                 item.target = self

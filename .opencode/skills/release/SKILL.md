@@ -52,7 +52,7 @@ GitHub Release / Gitee Release 正文、App 内更新弹窗、appcast `history` 
    bash scripts/release.sh
    ```
 
-   脚本会依次：校验发版说明 → 跑 `scripts/test.sh` → 写版本号 / 构建号 → 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档成 `## [x.y.z] - 日期`（顶部保留空 `[Unreleased]`）→ `make-release.sh` 打包 zip + appcast → 提交 `release: vX.Y.Z（简述）` → 打 tag `vX.Y.Z` → 推送 → `gh release create` 上传 zip 与 `appcast.json` →（配置了 `GITEE_REPO` 时）推送 Gitee 分支/tag、创建 Gitee Release 并上传同样资产。
+   脚本会依次：校验发版说明 → 跑 `scripts/test.sh --check-docs`（断言全绿并校验 `docs/TESTING.md` 测试组 / 断言计数，过时则中止）→ 写版本号 / 构建号 → 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档成 `## [x.y.z] - 日期`（顶部保留空 `[Unreleased]`）→ `make-release.sh` 打包 zip + appcast → 提交 `release: vX.Y.Z（简述）` → 打 tag `vX.Y.Z` → 推送 → `gh release create` 上传 zip 与 `appcast.json` →（配置了 `GITEE_REPO` 时）推送 Gitee 分支/tag、创建 Gitee Release 并上传同样资产。
 
 ## 注意
 
