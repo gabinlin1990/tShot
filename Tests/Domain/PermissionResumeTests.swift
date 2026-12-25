@@ -103,6 +103,8 @@ func runPermissionResumeTests() -> Int {
     tb.expectEqual(PermissionResumeAction.windowCapture.rawValue, "windowCapture", "动作 rawValue 固定")
     tb.expectEqual(PermissionResumeAction.repeatLastSelection.rawValue, "repeatLastSelection", "动作 rawValue 固定")
     tb.expectEqual(PermissionResumeAction.recording.rawValue, "recording", "动作 rawValue 固定")
+    tb.expectEqual(PermissionResumeAction.fullScreenRecording.rawValue, "fullScreenRecording", "全屏录屏动作 rawValue 固定")
+    tb.expectEqual(PermissionResumeAction.windowRecording.rawValue, "windowRecording", "窗口录屏动作 rawValue 固定")
     tb.expectEqual(PermissionResumeAction.colorPicker.rawValue, "colorPicker", "动作 rawValue 固定")
 
     if tb.failures == 0 {
