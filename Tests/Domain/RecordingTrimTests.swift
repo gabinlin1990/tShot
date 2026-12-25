@@ -94,6 +94,174 @@ func runRecordingTrimTests() -> Int {
     tb.expectEqual(RecordingTrim(start: 0, end: 3.5).rangeText(), "00:00.0 / 00:03.5", "区间文案 起点 / 终点")
     tb.expectEqual(RecordingTrim(start: 1.2, end: 4).durationText, L10n.t("保留 2.8 秒", "2.8s kept"), "保留时长文案")
 
+    // MARK: 多段保留 / 拼接（保留多段、剪掉中间几段）
+    let multi = RecordingTrim(segments: [
+        RecordingTrimSegment(start: 1.0, end: 2.5),
+        RecordingTrimSegment(start: 4.0, end: 6.0)
+    ])
+    tb.expectEqual(multi.segmentCount, 2, "多段：2 段")
+    tb.expectEqual(multi.start, 1.0, "多段起点 = 第一段起点")
+    tb.expectEqual(multi.end, 6.0, "多段终点 = 最后一段终点")
+    tb.expectClose(multi.duration, 3.5, "多段时长 = 各段时长之和")
+    tb.expect(!multi.isFull(duration: 10), "多段裁剪不算全程")
+    tb.expect(multi.isValid(totalDuration: 10), "多段合法")
+    tb.expectEqual(multi.rangeText(), "00:01.0–00:02.5 / 00:04.0–00:06.0", "多段文案依次列出各段")
+    tb.expectEqual(multi.estimatedFrameCount(totalFrames: 150, totalDuration: 10), 53,
+                   "多段帧数按保留总时长等比（3.5/10 × 150 = 52.5 → 53）")
+    let adjacent = RecordingTrim(segments: [
+        RecordingTrimSegment(start: 0, end: 5),
+        RecordingTrimSegment(start: 5, end: 10)
+    ])
+    tb.expect(adjacent.isFull(duration: 10), "相邻两段拼满全程算全程（不重复转码）")
+    tb.expect(RecordingTrim(segments: []).segments.count == 1, "空段列表回退成一段（不会崩）")
+
+    // 多段夹取：越界夹回、太短补足最短时长
+    let clampedMulti = RecordingTrim(segments: [
+        RecordingTrimSegment(start: -1, end: 2),
+        RecordingTrimSegment(start: 3, end: 3.2),
+        RecordingTrimSegment(start: 9, end: 99)
+    ]).clamped(to: 10)
+    tb.expectEqual(clampedMulti.segmentCount, 3, "多段夹取保留三段")
+    tb.expectEqual(clampedMulti.segments[0], RecordingTrimSegment(start: 0, end: 2), "第一段夹进片头")
+    tb.expectEqual(clampedMulti.segments[1], RecordingTrimSegment(start: 3, end: 3.5), "太短的一段补足最短时长")
+    tb.expectEqual(clampedMulti.segments[2], RecordingTrimSegment(start: 9, end: 10), "最后一段夹进片尾")
+    tb.expect(clampedMulti.isValid(totalDuration: 10), "多段夹取结果合法")
+    let overlapping = RecordingTrim(segments: [
+        RecordingTrimSegment(start: 3, end: 6),
+        RecordingTrimSegment(start: 1, end: 4)
+    ]).clamped(to: 10)
+    tb.expectEqual(overlapping, RecordingTrim(start: 1, end: 6), "乱序且重叠的两段合并成一段")
+
+    // 分割（在时间点切成两段，两边都保留）
+    let baseOne = RecordingTrim(start: 0, end: 10)
+    let split = baseOne.splitting(at: 4, totalDuration: 10)
+    tb.expectEqual(split, RecordingTrim(segments: [
+        RecordingTrimSegment(start: 0, end: 4),
+        RecordingTrimSegment(start: 4, end: 10)
+    ]), "在 4 秒处分割成两段")
+    tb.expectClose(split?.duration ?? -1, 10, "分割不改变保留总时长")
+    tb.expect(baseOne.splitting(at: 0.2, totalDuration: 10) == nil, "切点离起点不足最短时长 → nil")
+    tb.expect(baseOne.splitting(at: 9.8, totalDuration: 10) == nil, "切点离终点不足最短时长 → nil")
+    tb.expect(RecordingTrim(segments: [
+        RecordingTrimSegment(start: 0, end: 2),
+        RecordingTrimSegment(start: 4, end: 6)
+    ]).splitting(at: 3, totalDuration: 10) == nil, "落在剪掉的空隙里不能分割")
+    tb.expect(RecordingTrim(start: 0, end: 0.8).splitting(at: 0.4, totalDuration: 0.8) == nil,
+              "原片太短不能分割")
+    let splitMid = multi.splitting(at: 5, totalDuration: 10)
+    tb.expectEqual(splitMid?.segments.count, 3, "多段中再分割：3 段")
+    tb.expectEqual(splitMid?.segments[1], RecordingTrimSegment(start: 4, end: 5), "多段分割切开第二段")
+    tb.expectEqual(splitMid?.segments[2], RecordingTrimSegment(start: 5, end: 6), "切点后的半段保留")
+
+    // 删除某一段（其余段自动接起来）
+    tb.expectEqual(splitMid?.removingSegment(at: 1), RecordingTrim(segments: [
+        RecordingTrimSegment(start: 1, end: 2.5),
+        RecordingTrimSegment(start: 5, end: 6)
+    ]), "剪掉中间一段，前后两段自动拼接")
+    tb.expectEqual(multi.removingSegment(at: 1), RecordingTrim(start: 1, end: 2.5),
+                   "剪掉第二段只剩第一段")
+    tb.expect(RecordingTrim(start: 0, end: 5).removingSegment(at: 0) == nil, "只剩一段不能剪")
+    tb.expect(multi.removingSegment(at: 9) == nil, "越界下标返回 nil")
+    tb.expectEqual(multi.removingSegment(containing: 5, totalDuration: 10),
+                   RecordingTrim(start: 1, end: 2.5), "剪掉 5 秒所在的第二段")
+    tb.expect(multi.removingSegment(containing: 3, totalDuration: 10) == nil, "时间点在空隙里没得剪")
+    tb.expectEqual(multi.segmentIndex(containing: 4), 1, "交界时间归后一段")
+    tb.expectEqual(multi.segmentIndex(containing: 3), nil, "空隙里不属于任何保留段")
+
+    // 多段把手拖动 / 微调
+    let dragFirstEnd = multi.dragging(RecordingTrimHandle(segment: 0, edge: .end),
+                                      toFraction: 0.2, totalDuration: 10)
+    tb.expectEqual(dragFirstEnd, RecordingTrim(segments: [
+        RecordingTrimSegment(start: 1, end: 2),
+        RecordingTrimSegment(start: 4, end: 6)
+    ]), "拖第一段终点到 2 秒（缩小第一段）")
+    let dragSecondStart = multi.dragging(RecordingTrimHandle(segment: 1, edge: .start),
+                                         toFraction: 0.55, totalDuration: 10)
+    tb.expectEqual(dragSecondStart, RecordingTrim(segments: [
+        RecordingTrimSegment(start: 1, end: 2.5),
+        RecordingTrimSegment(start: 5.5, end: 6)
+    ]), "拖第二段起点到 5.5 秒（剪掉中间一段）")
+    tb.expectEqual(multi.dragging(RecordingTrimHandle(segment: 1, edge: .start),
+                                  toFraction: 0.1, totalDuration: 10),
+                   RecordingTrim(segments: [
+                       RecordingTrimSegment(start: 1, end: 2.5),
+                       RecordingTrimSegment(start: 2.5, end: 6)
+                   ]), "第二段起点最左拖到第一段终点（贴着）")
+    tb.expectEqual(multi.dragging(RecordingTrimHandle(segment: 0, edge: .end),
+                                  toFraction: 0.9, totalDuration: 10),
+                   RecordingTrim(segments: [
+                       RecordingTrimSegment(start: 1, end: 4),
+                       RecordingTrimSegment(start: 4, end: 6)
+                   ]), "第一段终点最右拖到第二段起点（贴着）")
+    tb.expectEqual(multi.dragging(RecordingTrimHandle(segment: 1, edge: .end),
+                                  toFraction: 0.0, totalDuration: 10),
+                   RecordingTrim(segments: [
+                       RecordingTrimSegment(start: 1, end: 2.5),
+                       RecordingTrimSegment(start: 4, end: 4.5)
+                   ]), "第二段终点拖到最左也保最短 0.5 秒")
+    tb.expectEqual(multi.dragging(RecordingTrimHandle(segment: 0, edge: .start),
+                                  toFraction: 0.95, totalDuration: 10),
+                   RecordingTrim(segments: [
+                       RecordingTrimSegment(start: 2, end: 2.5),
+                       RecordingTrimSegment(start: 4, end: 6)
+                   ]), "第一段起点拖到最右也保最短 0.5 秒")
+    tb.expectEqual(multi.nudging(RecordingTrimHandle(segment: 1, edge: .start),
+                                 by: 0.1, totalDuration: 10),
+                   RecordingTrim(segments: [
+                       RecordingTrimSegment(start: 1, end: 2.5),
+                       RecordingTrimSegment(start: 4.1, end: 6)
+                   ]), "微调第二段起点 +0.1 秒")
+    tb.expectEqual(multi.nudging(RecordingTrimHandle(segment: 0, edge: .start),
+                                 by: -0.5, totalDuration: 10),
+                   RecordingTrim(segments: [
+                       RecordingTrimSegment(start: 0.5, end: 2.5),
+                       RecordingTrimSegment(start: 4, end: 6)
+                   ]), "微调第一段起点 -0.5 秒")
+    let segmentedFull = RecordingTrim(start: 0, end: 10).splitting(at: 5, totalDuration: 10)!
+    tb.expectEqual(segmentedFull.nudging(RecordingTrimHandle(segment: 0, edge: .end),
+                                         by: -0.5, totalDuration: 10),
+                   RecordingTrim(segments: [
+                       RecordingTrimSegment(start: 0, end: 4.5),
+                       RecordingTrimSegment(start: 5, end: 10)
+                   ]), "分割后拖左段终点 → 拉开剪掉的空隙")
+    tb.expectEqual(segmentedFull.nudging(RecordingTrimHandle(segment: 1, edge: .start),
+                                         by: 0.5, totalDuration: 10),
+                   RecordingTrim(segments: [
+                       RecordingTrimSegment(start: 0, end: 5),
+                       RecordingTrimSegment(start: 5.5, end: 10)
+                   ]), "分割后拖右段起点 → 拉开剪掉的空隙")
+    tb.expectEqual(multi.time(for: RecordingTrimHandle(segment: 1, edge: .start)), 4,
+                   "第二段起点时间")
+    tb.expectEqual(multi.time(for: RecordingTrimHandle(segment: 99, edge: .end)), 6,
+                   "越界段下标夹到最后一段")
+
+    // 预览播放：跳过剪掉的空隙 / 播完最后一段回到开头循环
+    let gapTrim = RecordingTrim(segments: [
+        RecordingTrimSegment(start: 1, end: 2),
+        RecordingTrimSegment(start: 4, end: 6)
+    ])
+    tb.expect(gapTrim.playbackJump(from: 1.5, totalDuration: 10) == nil, "保留段中间继续播不跳")
+    tb.expectEqual(gapTrim.playbackJump(from: 0.2, totalDuration: 10), 1, "片头被剪掉 → 跳到第一段开头")
+    tb.expectEqual(gapTrim.playbackJump(from: 3, totalDuration: 10), 4, "落在剪掉的空隙 → 跳到下一段开头")
+    tb.expectEqual(gapTrim.playbackJump(from: 1.99, totalDuration: 10), 4, "第一段播到尾 → 跳到第二段开头")
+    tb.expectEqual(gapTrim.playbackJump(from: 5.99, totalDuration: 10), 1, "最后一段播完 → 回到第一段循环")
+    tb.expect(RecordingTrim.full(duration: 10).playbackJump(from: 5, totalDuration: 10) == nil,
+              "全程不裁剪不干预播放")
+    tb.expectClose(gapTrim.nearestKeptTime(to: 2.4, totalDuration: 10), 1.95,
+                   "空隙里离前一段更近 → 贴到前一段末尾前 0.05 秒")
+    tb.expectClose(gapTrim.nearestKeptTime(to: 3.5, totalDuration: 10), 4,
+                   "空隙里离后一段更近 → 贴到后一段开头")
+    tb.expectClose(gapTrim.nearestKeptTime(to: 0, totalDuration: 10), 1, "片头被剪掉 → 贴到第一段开头")
+    tb.expectClose(gapTrim.nearestKeptTime(to: 9, totalDuration: 10), 5.95, "超出最后一段 → 贴到最后一段末尾前")
+    tb.expectEqual(gapTrim.nearestKeptTime(to: 4.5, totalDuration: 10), 4.5, "段内原样")
+    tb.expectClose(RecordingTrim(start: 2, end: 6).nearestKeptTime(to: 0, totalDuration: 10), 2,
+                   "单段：点区间前 → 夹到起点")
+    tb.expectClose(RecordingTrim(start: 2, end: 6).nearestKeptTime(to: 99, totalDuration: 10), 5.95,
+                   "单段：点区间后 → 夹到终点前 0.05 秒")
+    tb.expectEqual(gapTrim.keptEnd(for: 1.5), 2, "段内 → 本段段尾")
+    tb.expectEqual(gapTrim.keptEnd(for: 5.5), 6, "第二段内 → 第二段段尾")
+    tb.expect(gapTrim.keptEnd(for: 7) == nil, "播过最后一段 → nil")
+
     if tb.failures == 0 {
         print("✅ RecordingTrim \(tb.checks) 项断言全部通过")
     } else {

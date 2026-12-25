@@ -432,6 +432,15 @@ enum AccessibilityLabels {
         L10n.t("裁剪终点", "Trim end")
     }
 
+    /// 多段裁剪时第 index（0 起）段的起点 / 终点标签
+    static func recordingTrimSegmentStart(_ index: Int) -> String {
+        L10n.t("第 %@ 段起点", "Segment %@ start", String(describing: (index + 1)))
+    }
+
+    static func recordingTrimSegmentEnd(_ index: Int) -> String {
+        L10n.t("第 %@ 段终点", "Segment %@ end", String(describing: (index + 1)))
+    }
+
     static func recordingTrimHelp() -> String {
         L10n.t("左右方向键调整把手，Tab 切换起点 / 终点，Shift 每次 1 秒",
                "Left and right arrows adjust the handle, Tab switches start and end, Shift moves 1 second")
@@ -799,33 +808,41 @@ enum AccessibilityItems {
 
     // MARK: - 录屏预览裁剪条
 
-    /// 录屏预览窗口里的裁剪条：起点 / 终点两个滑块（VoiceOver 可增减一档，键盘左右方向键走同一份 `RecordingTrim.nudging`）
+    /// 录屏预览窗口里的裁剪条：每段保留区间各有起点 / 终点滑块（单段沿用旧 id；
+    /// VoiceOver 可增减一档，键盘方向键走同一份 `RecordingTrim.nudging`）
     static func recordingTrimItems(trim: RecordingTrim,
                                    duration: TimeInterval,
                                    bounds: CGRect,
                                    isEnabled: Bool = true) -> [AccessibilityItem] {
-        let startFrame = RecordingTrimLayout.handleRect(handle: .start, trim: trim,
-                                                        duration: duration, in: bounds)
-        let endFrame = RecordingTrimLayout.handleRect(handle: .end, trim: trim,
-                                                      duration: duration, in: bounds)
-        return [
-            AccessibilityItem(id: "recording.trim.start",
-                              role: .slider,
-                              label: AccessibilityLabels.recordingTrimStart(),
-                              help: AccessibilityLabels.recordingTrimHelp(),
-                              value: RecordingTrim.formatTime(trim.start),
-                              frame: startFrame,
-                              isEnabled: isEnabled,
-                              action: .recordingTrim(.start)),
-            AccessibilityItem(id: "recording.trim.end",
-                              role: .slider,
-                              label: AccessibilityLabels.recordingTrimEnd(),
-                              help: AccessibilityLabels.recordingTrimHelp(),
-                              value: RecordingTrim.formatTime(trim.end),
-                              frame: endFrame,
-                              isEnabled: isEnabled,
-                              action: .recordingTrim(.end))
-        ]
+        let single = trim.segments.count == 1
+        var items: [AccessibilityItem] = []
+        for (index, _) in trim.segments.enumerated() {
+            for handle in [RecordingTrimHandle(segment: index, edge: .start),
+                           RecordingTrimHandle(segment: index, edge: .end)] {
+                let isStart = handle.edge == .start
+                let frame = RecordingTrimLayout.handleRect(handle: handle, trim: trim,
+                                                           duration: duration, in: bounds)
+                let id: String
+                let label: String
+                if single {
+                    id = isStart ? "recording.trim.start" : "recording.trim.end"
+                    label = isStart ? AccessibilityLabels.recordingTrimStart() : AccessibilityLabels.recordingTrimEnd()
+                } else {
+                    id = "recording.trim.\(index).\(isStart ? "start" : "end")"
+                    label = isStart ? AccessibilityLabels.recordingTrimSegmentStart(index)
+                                    : AccessibilityLabels.recordingTrimSegmentEnd(index)
+                }
+                items.append(AccessibilityItem(id: id,
+                                               role: .slider,
+                                               label: label,
+                                               help: AccessibilityLabels.recordingTrimHelp(),
+                                               value: RecordingTrim.formatTime(trim.time(for: handle)),
+                                               frame: frame,
+                                               isEnabled: isEnabled,
+                                               action: .recordingTrim(handle)))
+            }
+        }
+        return items
     }
 
     // MARK: - 遮罩里的标注（只读描述）
