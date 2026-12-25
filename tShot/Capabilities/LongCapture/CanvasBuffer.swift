@@ -179,35 +179,49 @@ final class CanvasBuffer {
         return appendRows(frame.base, count: frame.height * rowBytes)
     }
 
-    /// 向下滚就地追加：把 `frame` 底部 `newLines` 行（或按 `crossShift` 对齐后）写到画布尾部
+    /// 丢掉画布末尾若干行（只用于首帧发现底部固定条带后去掉误收进去的底栏；之后的重写从新高度开始）
     @discardableResult
-    func appendDown(frame: PixelBuffer, newLines: Int, crossShift: Int = 0) -> Bool {
+    func dropTrailingRows(_ count: Int) -> Bool {
+        guard count > 0, count <= height else { return false }
+        height -= count
+        return true
+    }
+
+    /// 向下滚就地追加：把 `frame` 内容区底部 `newLines` 行（或按 `crossShift` 对齐后）写到画布尾部。
+    /// `trailingBand` = 帧底部固定条带高度（如底部工具栏）：新内容在该条带上方，追加时从
+    /// `[frameHeight - trailingBand - newLines, frameHeight - trailingBand)` 取行，底栏绝不拼进长图。
+    @discardableResult
+    func appendDown(frame: PixelBuffer, newLines: Int, crossShift: Int = 0,
+                    trailingBand: Int = 0) -> Bool {
         return frame.pixels.withUnsafeBufferPointer { buf in
             guard let base = buf.baseAddress else { return false }
             return appendDown(frameBase: base, frameWidth: frame.width, frameHeight: frame.height,
-                              newLines: newLines, crossShift: crossShift)
+                              newLines: newLines, crossShift: crossShift, trailingBand: trailingBand)
         }
     }
 
     /// 向下滚就地追加（帧视图版：长截图 mmap 帧缓冲零拷贝）
     @discardableResult
-    func appendDown(frame: CanvasView, newLines: Int, crossShift: Int = 0) -> Bool {
+    func appendDown(frame: CanvasView, newLines: Int, crossShift: Int = 0,
+                    trailingBand: Int = 0) -> Bool {
         return appendDown(frameBase: frame.base, frameWidth: frame.width, frameHeight: frame.height,
-                          newLines: newLines, crossShift: crossShift)
+                          newLines: newLines, crossShift: crossShift, trailingBand: trailingBand)
     }
 
     private func appendDown(frameBase: UnsafePointer<UInt8>, frameWidth: Int, frameHeight: Int,
-                            newLines: Int, crossShift: Int) -> Bool {
-        guard frameWidth == width, newLines > 0, height + newLines <= maxRows else { return false }
+                            newLines: Int, crossShift: Int, trailingBand: Int) -> Bool {
+        guard frameWidth == width, newLines > 0, height + newLines <= maxRows,
+              trailingBand >= 0, trailingBand < frameHeight else { return false }
+        let contentEndRow = frameHeight - trailingBand
+        guard newLines <= contentEndRow else { return false }
+        let firstFrameRow = contentEndRow - newLines
         let newBytes = newLines * rowBytes
-        guard frameHeight > 0, newLines <= frameHeight else { return false }
         if crossShift == 0 {
-            return appendRows(frameBase + (frameHeight * rowBytes - newBytes), count: newBytes)
+            return appendRows(frameBase + firstFrameRow * rowBytes, count: newBytes)
         }
         // 有横向偏移：逐行按画布列对齐后再追加
         guard ensureWritable(rows: height + newLines), let dst = writableBase else { return false }
         let dstBase = dst + height * rowBytes
-        let firstFrameRow = frameHeight - newLines
         for r in 0..<newLines {
             let srcRow = (firstFrameRow + r) * rowBytes
             let dstRow = r * rowBytes

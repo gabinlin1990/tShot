@@ -45,6 +45,26 @@ private func capStickyFrame(content: PixelBuffer, header: PixelBuffer, y: Int, h
     return PixelBuffer(width: content.width, height: height, pixels: data)
 }
 
+/// 带固定底栏的选区画面：底部 `band` 行每帧都一样（底栏），上面是内容 rows [y, y + height - band)
+private func capBottomStickyFrame(content: PixelBuffer, footer: PixelBuffer, y: Int, height: Int, band: Int) -> PixelBuffer {
+    let rowBytes = content.width * 4
+    let contentRows = height - band
+    var data = [UInt8](repeating: 0, count: content.width * height * 4)
+    for row in 0..<contentRows {
+        let src = (y + row) * rowBytes
+        let dst = row * rowBytes
+        data.replaceSubrange(dst..<(dst + rowBytes), with: content.pixels[src..<(src + rowBytes)])
+    }
+    if band > 0 {
+        for row in 0..<band {
+            let src = row * rowBytes
+            let dst = (contentRows + row) * rowBytes
+            data.replaceSubrange(dst..<(dst + rowBytes), with: footer.pixels[src..<(src + rowBytes)])
+        }
+    }
+    return PixelBuffer(width: content.width, height: height, pixels: data)
+}
+
 /// 暗色 UI 长内容：90% 以上是近黑背景，只有稀疏的亮色「文字行」（复现浏览器暗色聊天/代码页）。
 /// 这种内容下「整块平均亮度差」会被大片背景稀释，必须靠逐行比对才能区分真实位移和错位。
 private func capSparseContent(width: Int, height: Int, seed: Int = 0) -> PixelBuffer {
@@ -236,6 +256,34 @@ func runLongCaptureCaptureTests() -> Int {
                    40, "指纹版：吸顶栏 40 行")
     tb.expectEqual(FixedBandDetector.leadingBand(signatures: [sigB, sigB], maxLines: H / 2),
                    0, "指纹版：两帧完全一样（没在滚）→ 0")
+
+    // 底部固定栏（底部工具栏）：从尾侧往中间数
+    let footer = capContent(width: W, height: BAND, seed: 888)
+    func bottomSticky(y: Int) -> PixelBuffer {
+        capBottomStickyFrame(content: content, footer: footer, y: y, height: H, band: BAND)
+    }
+    tb.expectEqual(FixedBandDetector.trailingBand(frames: [bottomSticky(y: 0), bottomSticky(y: 24)], maxLines: H / 2),
+                   40, "底栏 40 行 → 检测出 40")
+    tb.expectEqual(FixedBandDetector.trailingBand(frames: [bottomSticky(y: 24), bottomSticky(y: 24)], maxLines: H / 2),
+                   0, "底栏：每帧完全一样（没在滚）→ 0")
+    tb.expectEqual(FixedBandDetector.trailingBand(frames: [plain(y: 0), plain(y: 24)], maxLines: H / 2),
+                   0, "底栏：普通滚动内容 → 没有固定条带")
+    tb.expectEqual(FixedBandDetector.trailingBand(frames: [bottomSticky(y: 0)], maxLines: H / 2),
+                   0, "底栏：只有一帧 → 0")
+    tb.expectEqual(FixedBandDetector.trailingBand(frames: [bottomSticky(y: 0), bottomSticky(y: 24)], maxLines: 10),
+                   10, "底栏：被 maxLines 截到 10")
+    let blankFooter = PixelBuffer(width: W, height: BAND, pixels: [UInt8](repeating: 200, count: W * BAND * 4))
+    func bottomStickyBlank(y: Int) -> PixelBuffer {
+        capBottomStickyFrame(content: content, footer: blankFooter, y: y, height: H, band: BAND)
+    }
+    tb.expectEqual(FixedBandDetector.trailingBand(frames: [bottomStickyBlank(y: 0), bottomStickyBlank(y: 24)], maxLines: H / 2),
+                   0, "底栏：纯色空白底栏 → 不算固定条带")
+    let bsigA = FrameLineSignature(frame: bottomSticky(y: 0))!
+    let bsigB = FrameLineSignature(frame: bottomSticky(y: 24))!
+    tb.expectEqual(FixedBandDetector.trailingBand(signatures: [bsigA, bsigB], maxLines: H / 2),
+                   40, "指纹版：底栏 40 行")
+    tb.expectEqual(FixedBandDetector.trailingBand(signatures: [bsigB, bsigB], maxLines: H / 2),
+                   0, "指纹版：底栏两帧完全一样（没在滚）→ 0")
     // ============================================================
     // MARK: - 带吸顶栏的配准：探针避开固定元素
     // ============================================================
@@ -289,6 +337,55 @@ func runLongCaptureCaptureTests() -> Int {
     } else {
         tb.expect(false, "位移 90 应判失败，实际 \(ghostOutcome)")
     }
+
+    // ============================================================
+    // MARK: - 带底部固定栏的配准与拼接：底栏不进长图、不干扰重叠
+    // ============================================================
+
+    // 会话首帧会裁掉底栏：这里的「画布」应是有效内容区（H - BAND 行）
+    let bottomTrimmedCanvas = capCrop(bottomSticky(y: 0), x: 0, y: 0, width: W, height: H - BAND)
+    // 不知道有底栏：底栏混进重叠区 → 配准失败
+    if case .failure = ScrollStitch.align(frame: bottomSticky(y: 24), canvas: bottomTrimmedCanvas, direction: .down) {
+        tb.expect(true, "不知道有底栏 → 底栏污染重叠区，判失败")
+    } else {
+        tb.expect(false, "不知道底栏时不该配准成功")
+    }
+    // 知道底栏 40 行：按有效帧高 80 配准，位移 24 量得出来
+    switch ScrollStitch.align(frame: bottomSticky(y: 24), canvas: bottomTrimmedCanvas, direction: .down,
+                              config: StitchConfig.default.withFixedBands(leading: 0, trailing: BAND)) {
+    case .success(let alignment):
+        tb.expectEqual(alignment.newLines, 24, "知道底栏 40 行 → 位移 24 量得出来")
+    case .failure(let failure):
+        tb.expect(false, "知道底栏高度时位移 24 应该能配上：\(failure)")
+    }
+    // 位移 54：有效内容重叠只剩 26 行（>= minOverlap 16）仍能量出来
+    switch ScrollStitch.align(frame: bottomSticky(y: 54), canvas: bottomTrimmedCanvas, direction: .down,
+                              config: StitchConfig.default.withFixedBands(leading: 0, trailing: BAND)) {
+    case .success(let alignment):
+        tb.expectEqual(alignment.newLines, 54, "底栏页面大位移 54（有效重叠 26 行）仍能量出来")
+    case .failure(let failure):
+        tb.expect(false, "底栏页面位移 54 应该能配上：\(failure)")
+    }
+    // 位移 70：有效内容重叠只剩 10 行 < minOverlap → 失败（绝不把底栏当初新内容拼进去）
+    if case .failure = ScrollStitch.align(frame: bottomSticky(y: 70), canvas: bottomTrimmedCanvas, direction: .down,
+                                          config: StitchConfig.default.withFixedBands(leading: 0, trailing: BAND)) {
+        tb.expect(true, "位移 70 有效重叠不足 16 行 → 判失败")
+    } else {
+        tb.expect(false, "底栏页面位移 70 应该判失败")
+    }
+
+    // 会话：自动检测底栏 + 首帧裁掉底栏 + 后续追加跳过底栏
+    var bottomSession = LongCaptureSession()
+    tb.expectEqual(bottomSession.add(bottomSticky(y: 0)), .started, "底栏页面首帧 → started")
+    tb.expectEqual(bottomSession.add(bottomSticky(y: 24)), .appended(direction: .down, newLines: 24),
+                   "底栏页面位移 24 拼入")
+    tb.expectEqual(bottomSession.trailingFixedBandLines, BAND, "会话检测出底栏 40 行")
+    tb.expectEqual(bottomSession.add(bottomSticky(y: 48)), .appended(direction: .down, newLines: 24),
+                   "底栏页面再位移 24 拼入")
+    let expectedBottomCanvas = capCrop(content, x: 0, y: 0, width: W, height: 48 + (H - BAND))
+    tb.expectBufferEqual(bottomSession.canvas, expectedBottomCanvas,
+                         "长图 = 内容 0..128 行（底栏不出现，也不重复拼）")
+    tb.expectEqual(bottomSession.canvas?.height, 48 + (H - BAND), "长图高度不含底栏")
 
     // ============================================================
     // MARK: - 会话：自动检测吸顶栏 + 拼接不重不漏

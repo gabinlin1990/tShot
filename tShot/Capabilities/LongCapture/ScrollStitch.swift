@@ -21,7 +21,10 @@ enum ScrollStitch {
         -> Result<StitchAlignment, StitchFailure> {
         // 只支持向下滚动（新内容从底部进）
         guard direction == .down else { return .failure(.sizeMismatch) }
-        let frameLines = frame.height
+        // 底部固定条带（底部工具栏）不属于滚动内容：有效帧高 = 帧高 - 底部条带，之后全部按有效帧高配准。
+        let trailingBand = max(0, config.trailingFixedBandLines)
+        guard trailingBand < frame.height else { return .failure(.sizeMismatch) }
+        let frameLines = frame.height - trailingBand
         let canvasLines = canvas.height
         let frameLineLength = frame.width
         let canvasLineLength = canvas.width
@@ -34,7 +37,7 @@ enum ScrollStitch {
 
         let trailing = true
 
-        // 固定元素条带（检测出来的吸顶栏 / 底部工具栏）高度：比对的每一处都要跳过它
+        // 顶部固定元素条带（吸顶栏）高度：比对的每一处都要跳过它；底部条带已从有效帧高里扣掉
         let band = max(0, config.fixedBandLines)
 
         // 0. 画面完全没动：整帧和「上一帧区域」（画布重叠侧）一致（固定条带那几行不比）。

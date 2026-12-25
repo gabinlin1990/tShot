@@ -29,19 +29,30 @@ struct StitchConfig: Equatable, Sendable {
     var minOverlap: Int = 16
     /// 长图最大长度（像素，沿滚动方向）：超过后不再拼，返回 limitReached
     var maxLength: Int = 30000
-    /// 固定元素条带高度（行/列，像素）：检测出来的吸顶栏 / 底部工具栏。
+    /// 固定元素条带高度（行/列，像素）：检测出来的顶部吸顶栏。
     /// 探针会避开这条带；位移大到会把这条带又拼一遍时直接判失败（宁可不拼，也不能出现重影 / 吞内容）。
     /// 0 = 没检测到固定元素（默认，行为与检测前完全一致）
     var fixedBandLines: Int = 0
+    /// 尾部（底部）固定条带高度（行/列，像素）：检测出来的底部工具栏 / 悬浮按钮条。
+    /// 0 = 没检测到。底部条带不参与配准，也不会被拼进长图（追加新内容时跳过它）。
+    var trailingFixedBandLines: Int = 0
     /// 块级预检允许的横向（垂直滚动时）偏移上限（像素）：超过就认为不是同一行内容
     var maxCrossAxisShiftPx: Int = 4
 
     static let `default` = StitchConfig()
 
-    /// 换掉固定元素条带高度（其余参数不变）
+    /// 换掉顶部固定元素条带高度（其余参数不变）
     func withFixedBand(_ lines: Int) -> StitchConfig {
         var copy = self
         copy.fixedBandLines = max(0, lines)
+        return copy
+    }
+
+    /// 换掉顶部 / 底部固定元素条带高度（其余参数不变）
+    func withFixedBands(leading: Int, trailing: Int) -> StitchConfig {
+        var copy = self
+        copy.fixedBandLines = max(0, leading)
+        copy.trailingFixedBandLines = max(0, trailing)
         return copy
     }
 }
