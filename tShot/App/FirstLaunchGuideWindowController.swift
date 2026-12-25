@@ -1,6 +1,6 @@
 import Cocoa
 
-/// 首次启动引导小窗：列默认热键（截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色）、
+/// 首次启动引导小窗：列默认热键（截图 / 全屏截图 / 窗口截图 / 录屏 / 全屏录屏 / 窗口录屏 / 贴图 / 历史截图 / 文字识别 / 取色）、
 /// 「设置与权限」卡片（屏幕录制权限状态与授权步骤、菜单栏图标开关、设置入口、其他按需权限）、
 /// 右下角「知道了」（点了写 FirstLaunchGuide 标记，之后不再自动弹）。
 /// 状态栏菜单「显示引导」可随时再打开（那时标记已写过，只是看一眼）。
@@ -14,6 +14,8 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
     private let fullScreen: HotKeyConfig
     private let windowCapture: HotKeyConfig
     private let recording: HotKeyConfig
+    private let fullScreenRecording: HotKeyConfig
+    private let windowRecording: HotKeyConfig
     private let pin: HotKeyConfig
     private let history: HotKeyConfig
     private let ocr: HotKeyConfig
@@ -47,7 +49,8 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
     /// 引导窗内容尺寸（按当前语言文案实测高度）
     static func preferredWindowSize() -> CGSize {
         let cardWidth = Layout.width - Layout.margin * 2
-        let hotkeyCardHeight = Layout.hotkeyCardPadding * 2 + Layout.hotkeyRowHeight * 8
+        let hotkeyCardHeight = Layout.hotkeyCardPadding * 2
+            + Layout.hotkeyRowHeight * CGFloat(FirstLaunchGuide.hotkeyRowCount)
         let setup = GuideSetupLayout(width: cardWidth, granted: false)
         let footerHeight = GuideTextMetrics.height(FirstLaunchGuide.footer(),
                                                    font: GuideTextMetrics.footerFont,
@@ -62,6 +65,8 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
          fullScreen: HotKeyConfig = .fullScreenDefaultValue,
          window: HotKeyConfig = .windowDefaultValue,
          recording: HotKeyConfig,
+         fullScreenRecording: HotKeyConfig = .fullScreenRecordingDefaultValue,
+         windowRecording: HotKeyConfig = .windowRecordingDefaultValue,
          pin: HotKeyConfig,
          history: HotKeyConfig = .historyDefaultValue,
          ocr: HotKeyConfig = .ocrDefaultValue,
@@ -72,6 +77,8 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         self.fullScreen = fullScreen
         self.windowCapture = window
         self.recording = recording
+        self.fullScreenRecording = fullScreenRecording
+        self.windowRecording = windowRecording
         self.pin = pin
         self.history = history
         self.ocr = ocr
@@ -140,9 +147,10 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         subtitle.lineBreakMode = .byWordWrapping
         content.addSubview(subtitle)
 
-        // 快捷键卡片：八行，键位做成键帽胶囊
+        // 快捷键卡片：十行，键位做成键帽胶囊
         let rows = FirstLaunchGuide.hotkeyRows(capture: capture, fullScreen: fullScreen, window: windowCapture,
-                                               recording: recording, pin: pin, history: history, ocr: ocr,
+                                               recording: recording, fullScreenRecording: fullScreenRecording,
+                                               windowRecording: windowRecording, pin: pin, history: history, ocr: ocr,
                                                colorPicker: colorPicker)
         let rowHeight = Layout.hotkeyRowHeight
         let cardPadding = Layout.hotkeyCardPadding

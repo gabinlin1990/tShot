@@ -7,7 +7,7 @@
 ### 新增：箭头 / 直线样式（实线·虚线·点线 + 单向 / 双向箭头）
 - `Annotation` 增加 `lineStyle`（`LineDashStyle`: 实线 / 虚线 / 点线；`ArrowHeadStyle`: 单向 / 双向）；`AnnotationPainter` 按线型设置虚线模式（点线用短实段 + 圆头），箭头头部始终实线，双向在尾端展开反向箭头翼；`AnnotationGeometry.arrowHeads` 统一计算两端头部，叠加层包围盒 / 无障碍 frame 同步覆盖尾端箭头
 - 属性区：箭头 / 直线显示**线型**按钮（显示当前文字、点击弹菜单切换），箭头另显示**箭头方向**按钮（显示单向 / 双向、点击切换）；选中标注时作用于所有选中箭头 / 直线并可撤销，否则改当前工具默认；按工具记忆并持久化到 `ToolStyleStore`（老快照 / 未知值回退实线 + 单向）
-- 测试：`AnnotationPainterTests` 补实线 / 虚线 / 点线间隙与双向箭头尾部箭头翼像素断言；`AnnotationToolsTests` 补 `arrowHeads` / 短划模式；`DocumentModelTests` / `StylePersistenceTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `L10nTooltipTests` 同步补断言（合并 main 后 63 组 / 6571 项）；9 份译文表补 9 条新文案（每语言 563 条）
+- 测试：`AnnotationPainterTests` 补实线 / 虚线 / 点线间隙与双向箭头尾部箭头翼像素断言；`AnnotationToolsTests` 补 `arrowHeads` / 短划模式；`DocumentModelTests` / `StylePersistenceTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `L10nTooltipTests` 同步补断言（合并 main 后 63 组 / 6610 项）；9 份译文表补 9 条新文案（每语言 563 条）
 
 ### 新增：标注不透明度与文本装饰（背景 / 边框 / 阴影）
 - **不透明度**：属性区新增不透明度按钮（显示百分比，点击弹菜单选 100% / 75% / 50% / 25%）；选中标注时同步改所有选中（多选联动，可撤销），否则改当前工具默认；打码 / 橡皮擦不显示该按钮，打码绘制固定不透明（避免淡开露出被遮挡内容）；`Annotation` 增加 `opacity`（0.2–1），`AnnotationPainter` 统一用 `context.setAlpha` 生效；按工具记忆并持久化到 `ToolStyleStore`（老快照缺字段回退 1，越界夹取）
@@ -20,6 +20,14 @@
 - **画笔橡皮擦工具**：新增第 10 个标注工具 `.eraser`（工具栏图标 + 默认快捷键 **E**，属性区只显示橡皮大小滑块 8–48 点、不显示颜色区，样式独立持久化）；沿拖动路径擦除画笔 / 高亮笔笔迹（`AnnotationGeometry.erasing`：剔除半径内点，擦断拆成多段并沿用颜色 / 线宽，整段擦空丢弃，方框/箭头/文本等不参与）；一次拖动从按下前快照重算、松手整体记一步撤销，支持点击擦除
 - 本地化：新增橡皮擦 / 上移一层 / 下移一层 / 先选中标注 / 橡皮大小等 8 条文案，9 份译文表同步补齐（每语言 544 条）
 - 测试：`AnnotationSessionTests` / `DocumentModelTests` / `AnnotationToolsTests` / `SelectionInteractionTests` / `SelectionDragStateTests` / `SelectionShortcutsTests` / `ToolbarLayoutTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言（合并 main 后 62 组 / 5685 项）
+
+### 新增：全屏 / 窗口录屏直达
+- 状态栏菜单新增「全屏录屏」「窗口录屏」，并新增两个独立全局热键槽位：全屏录屏默认 ⌥⇧⌘R、窗口录屏默认 ⌥⇧⌘W；不进选区遮罩，直接录鼠标所在屏整屏 / 鼠标下最前面的可见普通窗口（排除自家 App 窗口；窗口按所在屏上的可见交集录制，不随窗口移动）
+- 直达入口沿用上次控制条保存的采集选项（帧率 / 清晰度 / 倒计时 / 光标 / 声音 / 麦克风），开倒计时会先显示红框并逐秒倒数、可点 ✕ 取消；停止确认 / 暂停 / 保存 / 预览与选区录屏共用同一链路
+- 快捷键配置同步：`HotKeySlot` 增至 10 个槽位（含持久化 key 与默认值）、设置 → 快捷键新增两个录制框与恢复默认、冲突检测覆盖新槽位（⌥⌘R / ⌥⌘W 加 Shift 区分）、录制新快捷键时一并 suspend / 重新注册、状态栏菜单快捷键显示、首次引导（10 行热键 + 窗口高度按行数算）、诊断信息与 9 份译文表同步更新
+- 权限引导：全屏 / 窗口录屏直达也接入「授权后自动继续」（`PermissionResumeAction.fullScreenRecording` / `.windowRecording`）
+- 纯逻辑：`RecordingGeometry.fullScreenRegion` / `windowRegion`（窗口与所在屏可见交集 / 非法回退 nil）；`WindowCandidateProvider.topmostWindow` 新增 `includeOwnWindows`（窗口录屏排除自家窗口，窗口截图行为不变）
+- 测试：`HotKeyConfigTests` / `HotKeyConflictTests` / `LaunchGuideDiagnosticsTests` / `L10nTooltipTests` 同步新槽位与译文计数；`RecordingTests` 补全屏 / 窗口录屏区域（完整 / 部分出屏 / 屏外 / 非法）
 
 ### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
 - 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
@@ -61,7 +69,7 @@
 - 测试：`LongCaptureCaptureTests` 补有界帧队列 18 项断言（容量下限 / FIFO / 满队列投递返回 false 且不覆盖 / 取走后腾位 / removeAll / 空队列 dequeue 为 nil）
 
 ### 新增：权限引导「授权后自动继续」+ 设置页开关
-- 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
+- 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 全屏录屏 / 窗口录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
 - 设置 → 通用 新增「权限」分区：「授权后自动继续刚才的操作」开关（默认开，`PermissionResumePreferencesStore` 版本化快照，损坏 / 未知版本回退默认开）；关掉后恢复旧行为（只提示，不自动继续）
 - 架构：新增 `Domain/PermissionResume`（`PermissionResumeAction` / 偏好存储 / `PermissionResumeState` 等待状态机，纯逻辑）+ `App/PermissionResumeCenter`（0.5s 轻量轮询 + App 重新激活监听，授权后异步回调 AppDelegate 现有入口）；截图 / 录屏 / 取色 / OCR 权限检查统一走 `ensureScreenRecordingPermission`（系统授权弹窗只弹一次的策略不变），`ScreenPermissionAlert` / 录屏权限弹窗返回用户是否点了「打开系统设置」
 - 测试：新增 `PermissionResumeTests` 37 项（偏好默认值 / 版本化快照 / 损坏与未知版本回退 / 状态机 arm / 未授权保留 / 授权消费一次 / 取消 / 覆盖 / 超时边界）

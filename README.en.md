@@ -25,7 +25,7 @@ First launch steps:
 
 1. Unzip the archive and drag `tShot.app` into your Applications folder.
 2. Double-click `tShot.app` in Applications. If macOS says the developer can't be verified or the app won't open, **right-click → Open** on `tShot.app` and confirm "Open"; or go to **System Settings → Privacy & Security** and click "Open Anyway".
-3. No Dock icon appears after launch; instead the first-launch guide opens (lists the 8 shortcuts and explains that the menu bar icon can be shown / where Settings is / how to grant permissions: check "Show tShot icon in the menu bar" directly, or click "Open Settings…" / "Open System Settings"; reopen it later from the menu's "Show Guide"). The menu bar icon is hidden by default and can also be enabled in **Settings (⌘,) → General → Menu Bar**.
+3. No Dock icon appears after launch; instead the first-launch guide opens (lists the 10 shortcuts and explains that the menu bar icon can be shown / where Settings is / how to grant permissions: check "Show tShot icon in the menu bar" directly, or click "Open Settings…" / "Open System Settings"; reopen it later from the menu's "Show Guide"). The menu bar icon is hidden by default and can also be enabled in **Settings (⌘,) → General → Menu Bar**.
 4. Press **⌥⌘A** to start your first capture, and click "Open System Settings" when prompted; in **System Settings → Privacy & Security → Screen Recording**, enable **tShot** (if it isn't listed, click `+` and add it from Applications), then **quit and reopen tShot**.
 5. Other permissions are requested as needed: **Microphone** for voice-over recording; **Accessibility** for long-capture auto-scroll.
 
@@ -58,6 +58,8 @@ If the network is unavailable, these fail silently / fall back and everything el
 | **⌥⌘F** | Full-screen capture (no overlay) |
 | **⌥⌘W** | Window capture (frontmost window under the cursor) |
 | **⌥⌘R** | Record a selection |
+| **⌥⇧⌘R** | Full-screen recording (no overlay) |
+| **⌥⇧⌘W** | Window recording (no overlay; frontmost window under the cursor) |
 | **⌥⌘C** | Global color picker |
 | **⌥⌘O** | OCR (select a region to recognize) |
 | **⌥⌘P** | Pin the latest screenshot on screen |
@@ -71,9 +73,9 @@ Dual displays: **Settings → Capture → "Cross-screen capture"** (off by defau
 
 - Annotation tools: `1` rectangle, `2` ellipse, `3` line, `4` arrow, `5` pen, `6` mosaic / privacy redaction, `7` text, `8` number, `9` highlighter
 - Selection shortcuts: `↩` confirm, `U` save as file, `C` copy color, `O` OCR, `S` long capture, `T` pin, `R` / `H` / `V` rotate / flip horizontally / flip vertically, `⌘C` force copy, `⌘Z` / `⇧⌘Z` undo / redo, `?` shortcut cheat sheet, `ESC` cancel
-- Forgot a key? Press `?` on the overlay; all 8 global hotkeys and selection tool shortcuts are configurable in Settings
+- Forgot a key? Press `?` on the overlay; all 10 global hotkeys and selection tool shortcuts are configurable in Settings
 - Long capture only supports **scrolling down**: enter long-capture mode and scroll down inside the selection yourself; the left panel previews and stitches live
-- Recording flow: press ⌥⌘R → select a region → choose frame rate (10–60 fps) / resolution (Native / 1080p / 720p) / countdown / cursor / system audio / microphone on the control bar → press Return or click "Start Recording"; while recording you can pause or stop from the menu bar, and trim the kept range before saving. GIF has no audio
+- Recording flow: press ⌥⌘R → select a region → choose frame rate (10–60 fps) / resolution (Native / 1080p / 720p) / countdown / cursor / system audio / microphone on the control bar → press Return or click "Start Recording"; while recording you can pause or stop from the menu bar, and trim the kept range before saving. Full-screen / window recording use ⌥⇧⌘R / ⌥⇧⌘W for a direct start (they reuse the last control-bar options; a countdown applies if set). GIF has no audio
 
 Full operation reference: [docs/USAGE.md](docs/USAGE.md) (Chinese).
 

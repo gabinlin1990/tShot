@@ -34,6 +34,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let fullScreenRecorder: HotKeyRecorderView
     let windowRecorder: HotKeyRecorderView
     let recordingRecorder: HotKeyRecorderView
+    let fullScreenRecordingRecorder: HotKeyRecorderView
+    let windowRecordingRecorder: HotKeyRecorderView
     let pinRecorder: HotKeyRecorderView
     let historyRecorder: HotKeyRecorderView
     let ocrRecorder: HotKeyRecorderView
@@ -42,6 +44,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let onFullScreenConfigChange: (HotKeyConfig) -> Void
     let onWindowConfigChange: (HotKeyConfig) -> Void
     let onRecordingConfigChange: (HotKeyConfig) -> Void
+    let onFullScreenRecordingConfigChange: (HotKeyConfig) -> Void
+    let onWindowRecordingConfigChange: (HotKeyConfig) -> Void
     let onPinConfigChange: (HotKeyConfig) -> Void
     let onHistoryConfigChange: (HotKeyConfig) -> Void
     let onOCRConfigChange: (HotKeyConfig) -> Void
@@ -106,6 +110,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
          currentFullScreenConfig: @escaping () -> HotKeyConfig,
          currentWindowConfig: @escaping () -> HotKeyConfig,
          currentRecordingConfig: @escaping () -> HotKeyConfig,
+         currentFullScreenRecordingConfig: @escaping () -> HotKeyConfig,
+         currentWindowRecordingConfig: @escaping () -> HotKeyConfig,
          currentPinConfig: @escaping () -> HotKeyConfig,
          currentHistoryConfig: @escaping () -> HotKeyConfig,
          currentOCRConfig: @escaping () -> HotKeyConfig,
@@ -115,6 +121,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
          onFullScreenConfigChange: @escaping (HotKeyConfig) -> Void,
          onWindowConfigChange: @escaping (HotKeyConfig) -> Void,
          onRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
+         onFullScreenRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
+         onWindowRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
          onPinConfigChange: @escaping (HotKeyConfig) -> Void,
          onHistoryConfigChange: @escaping (HotKeyConfig) -> Void,
          onOCRConfigChange: @escaping (HotKeyConfig) -> Void,
@@ -124,6 +132,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         self.fullScreenRecorder = HotKeyRecorderView(config: currentFullScreenConfig())
         self.windowRecorder = HotKeyRecorderView(config: currentWindowConfig())
         self.recordingRecorder = HotKeyRecorderView(config: currentRecordingConfig())
+        self.fullScreenRecordingRecorder = HotKeyRecorderView(config: currentFullScreenRecordingConfig())
+        self.windowRecordingRecorder = HotKeyRecorderView(config: currentWindowRecordingConfig())
         self.pinRecorder = HotKeyRecorderView(config: currentPinConfig())
         self.historyRecorder = HotKeyRecorderView(config: currentHistoryConfig())
         self.ocrRecorder = HotKeyRecorderView(config: currentOCRConfig())
@@ -132,6 +142,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         self.onFullScreenConfigChange = onFullScreenConfigChange
         self.onWindowConfigChange = onWindowConfigChange
         self.onRecordingConfigChange = onRecordingConfigChange
+        self.onFullScreenRecordingConfigChange = onFullScreenRecordingConfigChange
+        self.onWindowRecordingConfigChange = onWindowRecordingConfigChange
         self.onPinConfigChange = onPinConfigChange
         self.onHistoryConfigChange = onHistoryConfigChange
         self.onOCRConfigChange = onOCRConfigChange
@@ -152,7 +164,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         window.delegate = self
 
         for recorder in [captureRecorder, fullScreenRecorder, windowRecorder,
-                         recordingRecorder, pinRecorder, historyRecorder, ocrRecorder, colorPickerRecorder] {
+                         recordingRecorder, fullScreenRecordingRecorder, windowRecordingRecorder,
+                         pinRecorder, historyRecorder, ocrRecorder, colorPickerRecorder] {
             recorder.onRecordingStateChange = onRecordingStateChange
         }
         captureRecorder.onRecorded = { [weak self] config in
@@ -167,6 +180,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         recordingRecorder.onRecorded = { [weak self] config in
             self?.onRecordingConfigChange(config)
         }
+        fullScreenRecordingRecorder.onRecorded = { [weak self] config in
+            self?.onFullScreenRecordingConfigChange(config)
+        }
+        windowRecordingRecorder.onRecorded = { [weak self] config in
+            self?.onWindowRecordingConfigChange(config)
+        }
         pinRecorder.onRecorded = { [weak self] config in
             self?.onPinConfigChange(config)
         }
@@ -179,7 +198,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         colorPickerRecorder.onRecorded = { [weak self] config in
             self?.onColorPickerConfigChange(config)
         }
-        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 全屏 / 窗口 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色）撞车 → 拒绝保存、红边提示
+        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 全屏 / 窗口 / 录屏 / 全屏录屏 / 窗口录屏 / 贴图 / 历史截图 / 文字识别 / 取色）撞车 → 拒绝保存、红边提示
         captureRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .capture)
         }
@@ -191,6 +210,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
         recordingRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .recording)
+        }
+        fullScreenRecordingRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .fullScreenRecording)
+        }
+        windowRecordingRecorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: .windowRecording)
         }
         pinRecorder.onValidate = { [weak self] candidate in
             self?.conflictMessage(candidate: candidate, slot: .pin)
@@ -215,6 +240,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             .fullScreen: fullScreenRecorder.config,
             .window: windowRecorder.config,
             .recording: recordingRecorder.config,
+            .fullScreenRecording: fullScreenRecordingRecorder.config,
+            .windowRecording: windowRecordingRecorder.config,
             .pin: pinRecorder.config,
             .history: historyRecorder.config,
             .ocr: ocrRecorder.config,
@@ -347,6 +374,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         fullScreenRecorder.cancelRecording()
         windowRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
+        fullScreenRecordingRecorder.cancelRecording()
+        windowRecordingRecorder.cancelRecording()
         pinRecorder.cancelRecording()
         historyRecorder.cancelRecording()
         ocrRecorder.cancelRecording()
@@ -744,6 +773,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         onRecordingConfigChange(config)
     }
 
+    @objc func resetFullScreenRecordingToDefault() {
+        fullScreenRecordingRecorder.cancelRecording()
+        let config = HotKeyConfig.fullScreenRecordingDefaultValue
+        fullScreenRecordingRecorder.config = config
+        onFullScreenRecordingConfigChange(config)
+    }
+
+    @objc func resetWindowRecordingToDefault() {
+        windowRecordingRecorder.cancelRecording()
+        let config = HotKeyConfig.windowRecordingDefaultValue
+        windowRecordingRecorder.config = config
+        onWindowRecordingConfigChange(config)
+    }
+
     @objc func resetHistoryToDefault() {
         historyRecorder.cancelRecording()
         let config = HotKeyConfig.historyDefaultValue
@@ -832,6 +875,8 @@ extension SettingsWindowController: SelectionShortcutRecorderDelegate {
         fullScreenRecorder.cancelRecording()
         windowRecorder.cancelRecording()
         recordingRecorder.cancelRecording()
+        fullScreenRecordingRecorder.cancelRecording()
+        windowRecordingRecorder.cancelRecording()
         pinRecorder.cancelRecording()
         colorPickerRecorder.cancelRecording()
     }

@@ -14,6 +14,8 @@ enum DiagnosticsReport {
         var fullScreen: HotKeyConfig = .fullScreenDefaultValue
         var window: HotKeyConfig = .windowDefaultValue
         var recording: HotKeyConfig = .recordingDefaultValue
+        var fullScreenRecording: HotKeyConfig = .fullScreenRecordingDefaultValue
+        var windowRecording: HotKeyConfig = .windowRecordingDefaultValue
         var pin: HotKeyConfig = .pinDefaultValue
         var history: HotKeyConfig = .historyDefaultValue
         var ocr: HotKeyConfig = .ocrDefaultValue
@@ -49,6 +51,8 @@ enum DiagnosticsReport {
                      + " / \(L10n.t("全屏截图", "Full screen")) \(input.fullScreen.displayString)"
                      + " / \(L10n.t("窗口截图", "Window")) \(input.window.displayString)"
                      + " / \(L10n.t("录屏", "Recording")) \(input.recording.displayString)"
+                     + " / \(L10n.t("全屏录屏", "Full Screen Recording")) \(input.fullScreenRecording.displayString)"
+                     + " / \(L10n.t("窗口录屏", "Window Recording")) \(input.windowRecording.displayString)"
                      + " / \(L10n.t("贴图", "Pin")) \(input.pin.displayString)"
                      + " / \(L10n.t("历史截图", "History")) \(input.history.displayString)"
                      + " / \(L10n.t("文字识别", "OCR")) \(input.ocr.displayString)"
