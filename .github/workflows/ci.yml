@@ -20,10 +20,29 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Swift version
         run: swift --version
 
       - name: Run test.sh
         run: bash scripts/test.sh
+
+  build:
+    name: Xcode build (no signing)
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Build app without signing
+        run: |
+          xcodebuild \
+            -project tShot.xcodeproj \
+            -scheme tShot \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/ci-dd \
+            CODE_SIGNING_ALLOWED=NO \
+            build

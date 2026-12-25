@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 修复：摄像头画中画补 App Sandbox 摄像头 entitlement
+- `tShot.entitlements` 增加 `com.apple.security.device.camera`（沙盒访问摄像头必需；配合 `Config/Info.plist` 的 `NSCameraUsageDescription` 与 11 份 `InfoPlist.strings`）
+- 权限口径同步：`SECURITY.md` 补摄像头（录制画中画）与输入监控（按键显示 / 点击光圈等全局监听，未授权降级）；`docs/SANDBOX.md` 补 entitlement 与真机验证项（摄像头授权 / 拒绝降级、按键显示未授权只记 tShot 内按键）；`docs/USAGE.md` 新增「权限速查」表
+
+### 开发：发版前事实源健康检查 + CI 构建检查
+- README / README.en 功能摘要同步本轮：标注多选 / 图层 / 橡皮擦 / 线型 / 不透明度 / 文本装饰、历史重编辑、四向长截图与自动滚动、录屏增强 / HEVC / HEIC / 多段裁剪 / 全屏窗口直达、快捷指令与权限说明；选区快捷键补 `E` 橡皮擦与 `⌘]` / `⌘[` 图层
+- `docs/FEATURES.md` 去掉重复的长截图已知限制条目，修正「长截图不支持标注」为模式内不支持、完成 / 保存入库后可在历史窗口补标注，控制条就绪宽度更新为 752；`docs/RELEASE_NOTES.md` 补本轮用户可见发版说明
+- CI：`actions/checkout` v4 → v5（消 Node.js 20 弃用警告）；新增 `Xcode build (no signing)` job（`macos-26-intel`，`xcodebuild -project tShot.xcodeproj -scheme tShot -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build`），拦截工程 / Info.plist / entitlements 配置回归
+
 ### 新增：录屏增强（实时标注 / 按键显示 / 摄像头画中画 / 麦克风设备选择 / 音量表）
 - **实时标注**：控制条新增 `✓ 标注`（默认关）；开启后录制中出现小工具条（操作 / 箭头 / 方框 / 椭圆 / 画笔 / 撤销 / 清空），选绘图工具后可在录屏区拖拽画标注，`操作` 恢复点击穿透；标注通过 `AnnotationPainter` 烧进视频帧（录制期间可多笔累积 / 逐笔撤销）
 - **键盘按键显示**：控制条新增 `✓ 按键`（默认关）；录制中用全局 + 本地 NSEvent 监听 keyDown，拼成 `⌘ C` / `⇧⌘ A` / `Space` / `←` 等键名，底部居中显示按键胶囊（停留 2.4 秒、最后 0.45 秒淡出、最多同时 4 个）；无输入监控权限时静默降级为只记 tShot 内按键
