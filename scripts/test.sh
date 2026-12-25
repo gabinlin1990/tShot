@@ -141,6 +141,8 @@ swiftc -O \
   tShot/Domain/UpdateSources.swift \
   tShot/Domain/UpdateNotesFormatter.swift \
   tShot/Domain/UpdateInstall.swift \
+  tShot/Domain/UpdatePreferencesStore.swift \
+  tShot/Domain/UpdateProgress.swift \
   tShot/Domain/OutputFormat.swift \
   tShot/Domain/RecordingOutputPreferencesStore.swift \
   tShot/Domain/RecordingOutput.swift \
