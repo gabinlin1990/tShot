@@ -178,12 +178,9 @@ extension SettingsWindowController {
         return button
     }
 
-    /// 文件类型旁的国际化问号说明按钮（悬停显示 tooltip，读屏器也朗读同一段说明）
-    private func makeHelpButton(_ helpText: String) -> NSButton {
-        let button = NSButton(title: "", target: nil, action: nil)
-        button.bezelStyle = .helpButton
-        button.setHelp(helpText)
-        return button
+    /// 文件类型旁的国际化问号说明按钮（悬停显示 tooltip，点击弹出气泡，读屏器也朗读同一段说明）
+    private func makeHelpButton(_ helpText: String) -> HelpButton {
+        HelpButton(helpText: helpText)
     }
 
     // MARK: - 表单行 helper（只声明内容与对齐口径，y / 行高由布局自动算）
@@ -199,7 +196,7 @@ extension SettingsWindowController {
                              titles: [String],
                              selectedIndex: Int? = nil,
                              helpText: String? = nil,
-                             action: Selector) -> (label: NSTextField, helpButton: NSButton?) {
+                             action: Selector) -> (label: NSTextField, helpButton: HelpButton?) {
         popup.removeAllItems()
         popup.addItems(withTitles: titles)
         if let selectedIndex { popup.selectItem(at: selectedIndex) }
