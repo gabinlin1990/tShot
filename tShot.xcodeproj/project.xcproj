@@ -61,6 +61,7 @@
     { "path": "tShot/Capabilities/LongCapture/FrameChange.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/LongCapture/StreamFrameBuffer.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "tShot/Capabilities/LongCapture/StreamFramePipeline.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "tShot/Capabilities/LongCapture/ScrollEventDirection.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/AnnotationPainterTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/AnnotationSessionTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/AnnotationToolsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

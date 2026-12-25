@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 新增：长截图选区内的滚轮方向提示（选区内滚一下立刻给方向，帧配准照旧兜底）
+- `ScrollWheelDirectionMonitor`（`Capabilities/LongCapture/`）：用 `NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel])` 只听选区内的滚轮事件（`cgEvent.location` 与选区矩形按 CG 全局坐标比对）；滚轮属鼠标类事件，不需要辅助功能 / 输入监控授权（Apple 文档只要求按键类事件）；过滤掉自己进程投出的合成事件（自动滚动 `AutoScrollEventPoster` 的 `eventSourceUnixProcessID == getpid()`）；暂停 / 结束后不再收
+- `ScrollEventDirectionResolver`（纯逻辑可单测）：按阈值累计增量并判主轴——`scrollingDeltaY < 0` → 向下、`> 0` → 向上，`scrollingDeltaX < 0` → 向右、`> 0` → 向左（系统已按「自然滚动」偏好自动翻转增量，不再乘 -1）；精细滚轮 / 触控板累计 4 点、普通滚轮 1 行才算数，反向抵消，同向不重复上报，`reset` 清累计
+- 提示只排候选、不锁方向：`LongCaptureSession.directionHint` + `hintDirection(_:)`，`add` 里把提示方向排到候选最前（其它候选照旧都试一遍，提示不准也能锁对；已锁定方向后忽略提示）；预览面板在方向锁定前先显示提示方向，不再干等「滚动方向：检测中…」；`StreamFramePipeline.isHorizontal` 与 `stitchOnWorkQueue` 的位移估计在锁定前也按提示选行 / 列指纹，横向提示也能立刻按列指纹挑帧
+- 兜底不变：拖滚动条、键盘翻页、点锚点跳转没有滚轮事件，照旧由帧配准识别方向并锁定；滚轮监听收不到事件 / 被系统拦下也不影响原流程
+- 测试：`LongCaptureSessionTests` 72 → 98 项（方向提示不锁方向 / 提示与内容不符时帧配准照常锁对 / 锁定后提示忽略 / 横向提示锁向右；`ScrollEventDirectionResolver` 阈值、主轴、反向抵消、去重、`reset`、脏值忽略）；文档同步
+
 ### 修复 / 重构：长截图流式抓帧的评审问题（死代码 / 启动竞态 / 统计口径 / 横向提示 / 位移重复计算）+ 抽出 `StreamFramePipeline`
 - **删掉选帧决策里的死分支**：`StreamFramePolicy.decide` 的 `fraction >= maximumShiftFraction` 与下面的 `>= minimumShiftFraction` 判断完全等价，`maximumShiftFraction` 常量（3/4 帧高）没有任何实际作用 → 删掉常量与分支，决策简化为「位移 > 0 且 ≥ 1/8 帧长才处理，否则跳过；估不出 / 帧长 ≤ 0 直接处理」；位移再大也只交给会话判失败 + 中间帧补拼，不再保留虚假的「上限保护」语义
 - **修 `streamPixelSize` 启动竞态**：`ScreenRegionStreamCapturer.start` 新增 `onReady: (CGSize) -> Void`，在 `preparePlan` 完成之后、`startCapture` **之前**把选区像素尺寸交给上层（首帧边框自检重建 filter 时同样会再交一次），控制器在回调里同步写进 `workQueue`。此前要等 `start(...)` 返回后才写，而帧可能在 `startCapture` 返回后立刻入环、消费任务先于那次写入执行 → `sourceRect` 没生效（拿回整屏）时的兜底裁剪因为尺寸还是 nil 而失效，整屏帧被当首帧拼进画布
