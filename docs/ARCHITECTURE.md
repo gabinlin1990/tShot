@@ -21,7 +21,7 @@ tShot/
 │   ├── 设置页排版：SettingsFormLayout（行高由界面按字体实测传入；分区高度 / 页面高度 / 行与分区槽位自上而下计算，文案换行自动撑高、不重叠）
 │   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（原始分辨率冻结快照：整屏原图 1:1 存 mmap 临时映射、遮罩底图原生像素显示）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
-│   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 中英标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
+│   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n / L10nCatalog（中英源码 + `%@` 占位符 + 9 份译文表，11 种界面语言）、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 各语言标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
 ├── UI/                 # AppKit 视图与窗口控制器
 │   ├── SelectionView（+Layers 分层渲染 / +Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling / +ShortcutHelp / +NumericEdit）、MaskWindow、SelectionCursor+AppKit
 │   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement + VoiceOver announcement 统一出口）
@@ -55,7 +55,7 @@ docs/                   # 文档（本目录）
 
 ## 能力层一览
 
-- **OCR**（`Capabilities/OCR/`）：`OCRModels`（含 `OCRDependency` 依赖库 / 最低版本）/ `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService`（调用前依赖校验）/ `OCRCrop` / `OCROptionsStore`
+- **OCR**（`Capabilities/OCR/`）：`OCRModels`（含 `OCRDependency` 依赖库 / 最低版本）/ `OCRLanguage`（20 种主流识别语言目录 + 按系统 Vision 支持过滤）/ `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService`（调用前依赖校验）/ `OCRCrop` / `OCROptionsStore`（精度 + 识别语言快照）
 - **Translation**（`Capabilities/Translation/`）：`TranslationModels`（语种 / 方向 / 可用状态 / `TranslationDirectionPolicy` 方向策略 / `TranslationBatchPlanner` 按行批量回填 / `TranslationFailure`）/ `TranslationLanguageDetector`（NaturalLanguage 本机识别文本语种）/ `TextTranslating`（窄协议）/ `TranslationService`（按系统版本造翻译器，macOS 14 返回 nil）/ `SystemTextTranslator`（macOS 15+：`LanguageAvailability` 判方向可用状态，借透明 SwiftUI `.translationTask` 宿主取得 `TranslationSession` 批量翻译；界面侧不直接 import Translation / SwiftUI）
 - **Capture**（`Capabilities/Capture/`）：`ScreenCapturer`（逐屏冻结截图 / 按像素矩形裁剪 / 自家窗口排除白名单 / 多窗口 `captureWindows` 一次列内容逐窗抓完整窗口）、`DesktopWallpaper`（多窗口「桌面壁纸当底板」：按屏读桌面壁纸 aspect-fill 到画布像素尺寸）
 - **OCR 界面与编排**（不在能力层）：`OCRProgressHUD`、`OCRResultPanelController`（`UI/`，含翻译行 / 原文译文切换）、`OCRSelectionService`（`Flows/`，给结果浮窗注入 `TranslationService.makeTranslator()`）

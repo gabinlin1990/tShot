@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### 新增：OCR 支持主流识别语言并可配置
+- 新增 `OCRLanguage` 语言目录（20 种）：简体中文 / 繁體中文 / English / 日本語 / 한국어 / Français / Deutsch / Español / Português / Italiano / Русский / العربية / ไทย / Tiếng Việt / Bahasa Indonesia / Türkçe / Nederlands / Polski / Українська / हिन्दी；默认识别语言改为全部主流语言
+- 识别前按当前系统 Vision `supportedRecognitionLanguages()` 过滤（`effectiveLanguages(requested:supported:)`）：不支持的自动剔除，所选全不支持时回退英文（再不行取首个支持语言），避免旧 macOS 传入不支持语言
+- 设置「OCR」页新增「识别语言」分区：两列复选框网格，至少保留一种（取消最后一种会回弹并响一声）；`OCROptionsStore` 版本化快照新增可选 `languages` 字段（旧快照缺字段回退默认全部主流语言），保存精度保留语言、保存语言保留精度
+- 测试：`OCRTests` 补语言目录 / 归一 / 系统过滤 / 持久化与旧快照回退（106 → 123 项）
+
+### 新增：界面语言扩展到 11 种
+- `AppLanguage` 新增 繁體中文 / 日本語 / 한국어 / Français / Deutsch / Español / Português / Italiano / Русский（设置里共「跟随系统 + 11 种语言」）；跟随系统按首选语种匹配，中文区分简繁
+- `L10n` 译文机制扩展：带变量文案改为占位符 `%@`（支持 `%1$@` 位置参数调整语序与 `L10n.format` 替换）；新增 `L10nCatalog` 与 9 份译文表（key 为中文 + English 组合，缺译文回退英文）；颜色名等原先写死中英的文案改走 `L10n`；诊断信息界面语言显示原生语言名
+- 各语言 `InfoPlist.strings`（显示名 / 麦克风用途）同步补齐
+- 测试：`L10nTooltipTests` 补语言解析 / 占位符 / 9 份译文表完整性与占位符校验（53 → 110 项，并接入 `scripts/test.sh` CLI 运行列表）
+
 ## [1.0.50] - 2026-12-25
 
 ### 调整：多窗口「独立截图」改为完整窗口网格平铺（互不重叠）

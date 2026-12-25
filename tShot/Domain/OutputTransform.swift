@@ -161,10 +161,9 @@ struct OutputTransform: Equatable, Hashable, Sendable {
         case (2, true):
             return L10n.t("垂直翻转", "Flipped vertically")
         case (let turns, false):
-            return L10n.t("旋转 \(turns * 90)°", "Rotated \(turns * 90)°")
+            return L10n.t("旋转 %@°", "Rotated %@°", String(describing: (turns * 90)))
         case (let turns, true):
-            return L10n.t("水平翻转 + 旋转 \(turns * 90)°",
-                          "Flipped horizontally + rotated \(turns * 90)°")
+            return L10n.t("水平翻转 + 旋转 %@°", "Flipped horizontally + rotated %@°", String(describing: (turns * 90)))
         }
     }
 }

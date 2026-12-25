@@ -187,10 +187,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         pinButton.title = L10n.t("贴到屏幕", "Pin to Screen")
         closeButton.title = L10n.t("关闭", "Close")
         emptyTitle.stringValue = L10n.t("暂无历史截图", "No screenshot history yet")
-        emptyHint.stringValue = L10n.t(
-            "截图成功后会自动存入这里（最多 \(ShelfStore.loadMaxCount()) 张，可在 设置 → 截图 里调整）。",
-            "Successful captures are stored here automatically (up to \(ShelfStore.loadMaxCount()); adjust in Settings → Capture)."
-        )
+        emptyHint.stringValue = L10n.t("截图成功后会自动存入这里（最多 %@ 张，可在 设置 → 截图 里调整）。", "Successful captures are stored here automatically (up to %@; adjust in Settings → Capture).", String(describing: (ShelfStore.loadMaxCount())))
     }
 
     // MARK: - 数据
@@ -257,8 +254,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         emptyContainer.isHidden = !isEmpty
         summaryLabel.stringValue = isEmpty
             ? ""
-            : L10n.t("共 \(entries.count) 张 · 双击复制 · 空格预览 · Delete 删除",
-                     "\(entries.count) stored · double-click copies · Space previews · Delete removes")
+            : L10n.t("共 %@ 张 · 双击复制 · 空格预览 · Delete 删除", "%@ stored · double-click copies · Space previews · Delete removes", String(describing: (entries.count)))
         if let content = window?.contentView {
             layoutChrome(in: content.bounds)
         }

@@ -199,8 +199,7 @@ extension SelectionView {
 
         let cancel = SelectionShortcuts.displayString(for: .cancel)
         let help = SelectionShortcuts.displayString(for: .help)
-        let footer = L10n.t("按 \(cancel) 或 \(help) 关闭 · 点击任意处关闭",
-                            "\(cancel) or \(help) to close · Click anywhere to close")
+        let footer = L10n.t("按 %@ 或 %@ 关闭 · 点击任意处关闭", "%@ or %@ to close · Click anywhere to close", String(describing: (cancel)), String(describing: (help)))
         drawCentered(footer, in: layout.footerRect,
                      font: .systemFont(ofSize: 11, weight: .regular),
                      color: NSColor(white: 1, alpha: 0.55))

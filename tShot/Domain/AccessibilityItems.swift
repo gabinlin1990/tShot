@@ -133,8 +133,7 @@ enum AccessibilityLabels {
         let ocr = SelectionShortcuts.displayString(for: .ocr)
         let copyColor = SelectionShortcuts.displayString(for: .copyColor)
         let help = SelectionShortcuts.displayString(for: .help)
-        return L10n.t("拖拽建立选区，方向键微调，\(confirm) 确认，\(cancel) 取消，\(ocr) 识别文字，\(copyColor) 复制光标处颜色，\(help) 查看快捷键",
-                      "Drag to select, arrow keys nudge, \(confirm) confirms, \(cancel) cancels, \(ocr) recognizes text, \(copyColor) copies the color under the cursor, \(help) shows shortcuts")
+        return L10n.t("拖拽建立选区，方向键微调，%@ 确认，%@ 取消，%@ 识别文字，%@ 复制光标处颜色，%@ 查看快捷键", "Drag to select, arrow keys nudge, %@ confirms, %@ cancels, %@ recognizes text, %@ copies the color under the cursor, %@ shows shortcuts", String(describing: (confirm)), String(describing: (cancel)), String(describing: (ocr)), String(describing: (copyColor)), String(describing: (help)))
     }
 
     // MARK: 操作反馈（VoiceOver announcement）
@@ -142,12 +141,12 @@ enum AccessibilityLabels {
     /// 键盘切换工具后的播报
     static func toolSelected(_ tool: AnnotationTool) -> String {
         let name = SelectionShortcuts.title(for: .tool(tool))
-        return L10n.t("已切换到\(name)工具", "\(name) tool selected")
+        return L10n.t("已切换到%@工具", "%@ tool selected", String(describing: (name)))
     }
 
     /// 取色成功后的播报
     static func colorCopied(_ hex: String) -> String {
-        L10n.t("已复制颜色 \(hex)", "Copied color \(hex)")
+        L10n.t("已复制颜色 %@", "Copied color %@", String(describing: (hex)))
     }
 
     static func ocrStarted() -> String {
@@ -159,7 +158,7 @@ enum AccessibilityLabels {
     }
 
     static func ocrFailed(_ message: String) -> String {
-        L10n.t("文字识别失败：\(message)", "Text recognition failed: \(message)")
+        L10n.t("文字识别失败：%@", "Text recognition failed: %@", String(describing: (message)))
     }
 
     /// 快捷键不可用时的轻提示文案（同时用于遮罩 toast 与 VoiceOver 播报）
@@ -181,13 +180,12 @@ enum AccessibilityLabels {
 
     static func shortcutHelpOpened() -> String {
         let cancel = SelectionShortcuts.displayString(for: .cancel)
-        return L10n.t("快捷键速查已打开，按 \(cancel) 关闭",
-                      "Keyboard shortcuts opened, press \(cancel) to close")
+        return L10n.t("快捷键速查已打开，按 %@ 关闭", "Keyboard shortcuts opened, press %@ to close", String(describing: (cancel)))
     }
 
     /// 选区尺寸（像素）
     static func selectionSize(pixelWidth: Int, pixelHeight: Int) -> String {
-        L10n.t("选区 \(pixelWidth) × \(pixelHeight) 像素", "Selection \(pixelWidth) × \(pixelHeight) pixels")
+        L10n.t("选区 %@ × %@ 像素", "Selection %@ × %@ pixels", String(describing: (pixelWidth)), String(describing: (pixelHeight)))
     }
 
     /// 单个标注的只读描述（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 / 马赛克）
@@ -195,28 +193,25 @@ enum AccessibilityLabels {
         switch annotation.shape {
         case .rectangle(let rect):
             let size = pixelSize(rect, scale: scale)
-            return L10n.t("方框 \(ordinal)，\(size.width) × \(size.height) 像素",
-                          "Rectangle \(ordinal), \(size.width) × \(size.height) pixels")
+            return L10n.t("方框 %@，%@ × %@ 像素", "Rectangle %@, %@ × %@ pixels", String(describing: (ordinal)), String(describing: (size.width)), String(describing: (size.height)))
         case .ellipse(let rect):
             let size = pixelSize(rect, scale: scale)
-            return L10n.t("椭圆 \(ordinal)，\(size.width) × \(size.height) 像素",
-                          "Ellipse \(ordinal), \(size.width) × \(size.height) pixels")
+            return L10n.t("椭圆 %@，%@ × %@ 像素", "Ellipse %@, %@ × %@ pixels", String(describing: (ordinal)), String(describing: (size.width)), String(describing: (size.height)))
         case .mosaic(let rect):
             let size = pixelSize(rect, scale: scale)
-            return L10n.t("马赛克 \(ordinal)，\(size.width) × \(size.height) 像素",
-                          "Mosaic \(ordinal), \(size.width) × \(size.height) pixels")
+            return L10n.t("马赛克 %@，%@ × %@ 像素", "Mosaic %@, %@ × %@ pixels", String(describing: (ordinal)), String(describing: (size.width)), String(describing: (size.height)))
         case .arrow:
-            return L10n.t("箭头 \(ordinal)", "Arrow \(ordinal)")
+            return L10n.t("箭头 %@", "Arrow %@", String(describing: (ordinal)))
         case .line:
-            return L10n.t("直线 \(ordinal)", "Line \(ordinal)")
+            return L10n.t("直线 %@", "Line %@", String(describing: (ordinal)))
         case .brush(let points):
-            return L10n.t("画笔 \(ordinal)，\(points.count) 个点", "Brush \(ordinal), \(points.count) points")
+            return L10n.t("画笔 %@，%@ 个点", "Brush %@, %@ points", String(describing: (ordinal)), String(describing: (points.count)))
         case .text(_, let text, _):
-            return L10n.t("文本 \(ordinal)：\(text)", "Text \(ordinal): \(text)")
+            return L10n.t("文本 %@：%@", "Text %@: %@", String(describing: (ordinal)), String(describing: (text)))
         case .highlighter(let points):
-            return L10n.t("高亮笔 \(ordinal)，\(points.count) 个点", "Highlighter \(ordinal), \(points.count) points")
+            return L10n.t("高亮笔 %@，%@ 个点", "Highlighter %@, %@ points", String(describing: (ordinal)), String(describing: (points.count)))
         case .step(_, let number):
-            return L10n.t("序号 \(ordinal)：\(number)", "Step \(ordinal): \(number)")
+            return L10n.t("序号 %@：%@", "Step %@: %@", String(describing: (ordinal)), String(describing: (number)))
         }
     }
 
@@ -286,8 +281,7 @@ enum AccessibilityLabels {
             return L10n.t("对齐有风险，自动滚动已停止",
                           "Alignment risk — auto scroll stopped")
         case .tooManyFailures(let count):
-            return L10n.t("连续 \(count) 帧没拼上，自动滚动已停止",
-                          "\(count) frames failed — auto scroll stopped")
+            return L10n.t("连续 %@ 帧没拼上，自动滚动已停止", "%@ frames failed — auto scroll stopped", String(describing: (count)))
         }
     }
 
@@ -304,14 +298,14 @@ enum AccessibilityLabels {
         case .stop: return L10n.t("停止", "Stop")
         case .cancel: return L10n.t("取消", "Cancel")
         case .frameRate:
-            return L10n.t("帧率：\(options.normalizedFrameRate) fps", "Frame rate: \(options.normalizedFrameRate) fps")
+            return L10n.t("帧率：%@ fps", "Frame rate: %@ fps", String(describing: (options.normalizedFrameRate)))
         case .quality:
-            return L10n.t("清晰度：\(options.quality.displayName)", "Quality: \(options.quality.displayName)")
+            return L10n.t("清晰度：%@", "Quality: %@", String(describing: (options.quality.displayName)))
         case .countdown:
             let seconds = options.countdownSeconds
             return seconds == 0
                 ? L10n.t("倒计时：不定时", "Countdown: off")
-                : L10n.t("倒计时：\(seconds) 秒", "Countdown: \(seconds)s")
+                : L10n.t("倒计时：%@ 秒", "Countdown: %@s", String(describing: (seconds)))
         case .sound:
             return options.capturesSystemAudio ? L10n.t("声音：开", "Sound: on") : L10n.t("声音：关", "Sound: off")
         case .microphone:
@@ -331,7 +325,7 @@ enum AccessibilityLabels {
     // MARK: 贴图窗口
 
     static func pin(pixelWidth: Int, pixelHeight: Int) -> String {
-        L10n.t("贴图：\(pixelWidth)×\(pixelHeight) 像素", "Pinned image: \(pixelWidth)×\(pixelHeight) pixels")
+        L10n.t("贴图：%@×%@ 像素", "Pinned image: %@×%@ pixels", String(describing: (pixelWidth)), String(describing: (pixelHeight)))
     }
 
     static func pinHelp() -> String {
@@ -363,9 +357,9 @@ enum AccessibilityLabels {
     /// 色盘通道的标签（带当前值）
     static func pickerChannel(_ channel: PickerChannel, value: CGFloat) -> String {
         switch channel {
-        case .hue: return L10n.t("色相：\(hueDegrees(value))°", "Hue: \(hueDegrees(value))°")
-        case .saturation: return L10n.t("饱和度：\(percent(value))%", "Saturation: \(percent(value))%")
-        case .brightness: return L10n.t("明度：\(percent(value))%", "Brightness: \(percent(value))%")
+        case .hue: return L10n.t("色相：%@°", "Hue: %@°", String(describing: (hueDegrees(value))))
+        case .saturation: return L10n.t("饱和度：%@%", "Saturation: %@%", String(describing: (percent(value))))
+        case .brightness: return L10n.t("明度：%@%", "Brightness: %@%", String(describing: (percent(value))))
         }
     }
 

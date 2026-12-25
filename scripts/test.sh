@@ -43,6 +43,16 @@ swiftc -O \
   tShot/Domain/AnnotationDocument.swift \
   tShot/Domain/ToolStyleStore.swift \
   tShot/Domain/L10n.swift \
+  tShot/Domain/L10nCatalog.swift \
+  tShot/Domain/L10nCatalogZhHant.swift \
+  tShot/Domain/L10nCatalogJa.swift \
+  tShot/Domain/L10nCatalogKo.swift \
+  tShot/Domain/L10nCatalogFr.swift \
+  tShot/Domain/L10nCatalogDe.swift \
+  tShot/Domain/L10nCatalogEs.swift \
+  tShot/Domain/L10nCatalogPtBR.swift \
+  tShot/Domain/L10nCatalogIt.swift \
+  tShot/Domain/L10nCatalogRu.swift \
   tShot/Domain/SelectionToolbarTooltip.swift \
   tShot/Domain/AccessibilityItems.swift \
   tShot/Domain/RecordingControlLayout.swift \
@@ -76,6 +86,7 @@ swiftc -O \
   tShot/Domain/StatusBarIcon.swift \
   tShot/Domain/TextBoxRenderer.swift \
   tShot/Capabilities/OCR/OCRModels.swift \
+  tShot/Capabilities/OCR/OCRLanguage.swift \
   tShot/Capabilities/OCR/OCRGeometry.swift \
   tShot/Capabilities/OCR/OCRRecognizing.swift \
   tShot/Capabilities/OCR/VisionOCRRecognizer.swift \

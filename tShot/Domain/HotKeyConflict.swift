@@ -56,7 +56,6 @@ enum HotKeyConflict {
 
     /// 录制框里的红边提示（要够短，能塞进 190pt 宽的录制框）
     static func message(conflictingSlot: HotKeySlot) -> String {
-        L10n.t("与「\(name(of: conflictingSlot))」冲突",
-               "Conflicts with \(name(of: conflictingSlot))")
+        L10n.t("与「%@」冲突", "Conflicts with %@", String(describing: (name(of: conflictingSlot))))
     }
 }

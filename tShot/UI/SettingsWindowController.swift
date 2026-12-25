@@ -90,6 +90,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     // 标注页：选区快捷键录制控件与单条重置按钮（切页 / 重建时清空）
     var shortcutRecorders: [SelectionShortcutRecorderView] = []
     var shortcutResetButtons: [(command: SelectionShortcuts.Command, button: NSButton)] = []
+    // OCR 页：识别语言复选框（勾选变化时收集并保存）
+    var ocrLanguageCheckboxes: [(language: OCRLanguage, checkbox: NSButton)] = []
 
     /// 窗口尺寸（内容坐标）：左侧分区栏 + 右侧当前页表单
     static let windowSize = CGSize(width: 640, height: 460)
@@ -483,7 +485,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     func refreshAutoSavePathLabel() {
         let preferences = OutputPreferencesStore.load()
         let path = OutputPreferencesStore.displayPath(preferences)
-        autoSavePathLabel?.stringValue = L10n.t("保存到：\(path)", "Saves to: \(path)")
+        autoSavePathLabel?.stringValue = L10n.t("保存到：%@", "Saves to: %@", String(describing: (path)))
         (autoSavePathLabel as? PathTextField)?.fullPath = path
         autoSaveResetButton?.isEnabled = !OutputPreferencesStore.isUsingDefaultDirectory(preferences)
     }
@@ -556,7 +558,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     func refreshRecordingPathLabel() {
         let preferences = RecordingOutputPreferencesStore.load()
         let path = RecordingOutputPreferencesStore.displayPath(preferences)
-        recordingPathLabel?.stringValue = L10n.t("保存到：\(path)", "Saves to: \(path)")
+        recordingPathLabel?.stringValue = L10n.t("保存到：%@", "Saves to: %@", String(describing: (path)))
         (recordingPathLabel as? PathTextField)?.fullPath = path
         recordingResetButton?.isEnabled = !RecordingOutputPreferencesStore.isUsingDefaultDirectory(preferences)
     }
@@ -646,6 +648,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let index = ocrLevelPopup.indexOfSelectedItem
         guard OCROptionsStore.selectableLevels.indices.contains(index) else { return }
         OCROptionsStore.save(OCROptionsStore.selectableLevels[index])
+    }
+
+    /// 勾选 / 取消识别语言：至少保留一种；变化后写回快照
+    @objc func ocrLanguageToggled(_ sender: NSButton) {
+        guard ocrLanguageCheckboxes.contains(where: { $0.checkbox === sender }) else { return }
+        let selected = ocrLanguageCheckboxes
+            .filter { $0.checkbox.state == .on }
+            .map(\.language.rawValue)
+        if selected.isEmpty {
+            sender.state = .on
+            NSSound.beep()
+            return
+        }
+        OCROptionsStore.saveLanguages(selected)
     }
 
     @objc func shelfMaxChanged() {

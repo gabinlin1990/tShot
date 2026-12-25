@@ -176,7 +176,7 @@ extension AppDelegate {
         input.appVersion = info?["CFBundleShortVersionString"] as? String ?? "1.0"
         input.build = info?["CFBundleVersion"] as? String ?? "1"
         input.macOSVersion = ProcessInfo.processInfo.operatingSystemVersionString
-        input.language = L10n.effectiveLanguage == "en" ? "English" : "简体中文"
+        input.language = L10n.languageName(for: L10n.effectiveLanguage)
         input.screenRecordingGranted = ScreenPermission.isGranted
         input.capture = hotKeyCenter.config
         input.fullScreen = fullScreenHotKeyCenter.config

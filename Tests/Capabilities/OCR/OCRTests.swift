@@ -165,7 +165,27 @@ func runOCRTests() -> Int {
     // ============================================================
 
     let options = OCROptions.default
-    tb.expectEqual(options.languages, ["zh-Hans", "en-US"], "默认语言")
+    tb.expectEqual(options.languages, OCRLanguage.defaultIdentifiers, "默认语言 = 全部主流语言")
+    tb.expect(options.languages.contains("zh-Hans") && options.languages.contains("zh-Hant")
+              && options.languages.contains("en-US") && options.languages.contains("ja-JP")
+              && options.languages.contains("ko-KR") && options.languages.contains("fr-FR")
+              && options.languages.contains("de-DE") && options.languages.contains("es-ES")
+              && options.languages.contains("ru-RU"), "默认包含中（简繁）/ 英 / 日 / 韩 / 法 / 德 / 西 / 俄等主流语言")
+    tb.expectEqual(OCRLanguage.allCases.count, Set(OCRLanguage.allCases.map(\.rawValue)).count, "OCR 语言标识不重复")
+    tb.expect(OCRLanguage.allCases.allSatisfy { !$0.displayName.isEmpty }, "每种 OCR 语言都有自称")
+    tb.expectEqual(OCRLanguage.normalized(["xx-XX", "ja-JP", "en-US", "ja-JP"]), ["en-US", "ja-JP"],
+                   "语言归一：过滤未知 / 去重 / 目录顺序")
+    tb.expectEqual(OCRLanguage.normalized([]), OCRLanguage.defaultIdentifiers, "空列表回退默认全部主流语言")
+    tb.expectEqual(OCRLanguage.normalized(["xx-XX"]), OCRLanguage.defaultIdentifiers, "全未知也回退默认")
+    tb.expectEqual(OCRLanguage.effectiveLanguages(requested: ["zh-Hans", "ja-JP", "xx-XX"],
+                                                  supported: ["zh-Hans", "en-US"]),
+                   ["zh-Hans"], "按当前系统 Vision 支持列表过滤")
+    tb.expectEqual(OCRLanguage.effectiveLanguages(requested: ["nl-NL"], supported: ["zh-Hans", "en-US"]),
+                   ["en-US"], "所选语言全不支持 → 回退英文")
+    tb.expectEqual(OCRLanguage.effectiveLanguages(requested: ["nl-NL"], supported: ["zh-Hans"]),
+                   ["zh-Hans"], "没有英文支持时取第一个支持语言")
+    tb.expectEqual(OCRLanguage.effectiveLanguages(requested: ["en-US"], supported: []),
+                   ["en-US"], "支持列表未知（空）→ 原样传归一结果")
     tb.expectEqual(options.level, .accurate, "默认精确档")
     tb.expect(options.usesLanguageCorrection, "默认开语言校正")
     tb.expect(options.automaticallyDetectsLanguage, "默认开自动语言检测")
@@ -310,7 +330,7 @@ func runOCRTests() -> Int {
     // 默认整套选项：精度用默认，其余字段沿用 OCROptions.default
     let defaultOptions = OCROptionsStore.options(defaults: defaults)
     tb.expectEqual(defaultOptions.level, .accurate, "默认 options 精度 = 精确")
-    tb.expectEqual(defaultOptions.languages, ["zh-Hans", "en-US"], "默认 options 语言不变")
+    tb.expectEqual(defaultOptions.languages, OCRLanguage.defaultIdentifiers, "默认 options 语言 = 全部主流语言")
     tb.expect(defaultOptions.usesLanguageCorrection, "默认 options 保留语言校正")
 
     // 保存快速档 → 读回快速档，其它字段不动
@@ -318,8 +338,24 @@ func runOCRTests() -> Int {
     tb.expectEqual(OCROptionsStore.load(defaults: defaults), .fast, "保存快速 → 读回快速")
     let fastOptions = OCROptionsStore.options(defaults: defaults)
     tb.expectEqual(fastOptions.level, .fast, "options 精度跟保存的走")
-    tb.expectEqual(fastOptions.languages, ["zh-Hans", "en-US"], "改精度不影响其它选项")
+    tb.expectEqual(fastOptions.languages, OCRLanguage.defaultIdentifiers, "改精度不影响其它选项")
     tb.expect(fastOptions.usesLanguageCorrection, "改精度不影响语言校正")
+
+    // 保存识别语言 → 读回；保存精度不覆盖语言
+    OCROptionsStore.saveLanguages(["ja-JP", "en-US", "ja-JP", "xx-XX"], defaults: defaults)
+    tb.expectEqual(OCROptionsStore.loadLanguages(defaults: defaults), ["en-US", "ja-JP"], "保存语言去重 / 过滤未知 / 目录顺序")
+    tb.expectEqual(OCROptionsStore.options(defaults: defaults).languages, ["en-US", "ja-JP"], "options 语言跟保存的走")
+    tb.expectEqual(OCROptionsStore.load(defaults: defaults), .fast, "保存语言不覆盖精度")
+    OCROptionsStore.save(.accurate, defaults: defaults)
+    tb.expectEqual(OCROptionsStore.loadLanguages(defaults: defaults), ["en-US", "ja-JP"], "保存精度不覆盖语言")
+    OCROptionsStore.saveLanguages([], defaults: defaults)
+    tb.expectEqual(OCROptionsStore.loadLanguages(defaults: defaults), OCRLanguage.defaultIdentifiers, "保存空语言 → 回退默认")
+
+    // 老快照只有 level（没有 languages 字段）→ 语言回退默认
+    let oldSnapshot = Data(#"{"version":1,"level":"fast"}"#.utf8)
+    defaults.set(oldSnapshot, forKey: OCROptionsStore.persistenceKey)
+    tb.expectEqual(OCROptionsStore.load(defaults: defaults), .fast, "老快照仍能读精度")
+    tb.expectEqual(OCROptionsStore.loadLanguages(defaults: defaults), OCRLanguage.defaultIdentifiers, "老快照缺语言字段 → 默认")
 
     // 切回精确档
     OCROptionsStore.save(.accurate, defaults: defaults)
