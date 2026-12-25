@@ -22,30 +22,6 @@ enum SettingsPage: CaseIterable {
         case .ocr: return L10n.t("OCR", "OCR")
         }
     }
-
-    /// 页面副标题（说明这一页管什么）
-    var subtitle: String {
-        switch self {
-        case .general:
-            return L10n.t("界面语言、状态栏图标、登录时自动启动与更新",
-                          "Language, menu-bar icon, launch at login and updates")
-        case .shortcuts:
-            return L10n.t("八个全局快捷键：截图、全屏截图、窗口截图、录屏、贴图、历史截图、文字识别与取色",
-                          "Eight global shortcuts: capture, full screen, window, recording, pin, history, OCR and color picker")
-        case .capture:
-            return L10n.t("默认保存行为、自动保存目录、图片格式、取色格式与截图暂存",
-                          "Save behavior, auto-save folder, image format, color format and screenshot shelf")
-        case .recording:
-            return L10n.t("录屏默认保存行为、保存目录与视频格式",
-                          "Recording save behavior, folder and video format")
-        case .annotate:
-            return L10n.t("工具默认样式与选区快捷键（录制与冲突检测）",
-                          "Default tool styles and selection shortcuts")
-        case .ocr:
-            return L10n.t("识别精度与本地 Vision 运行依赖",
-                          "Recognition accuracy and local Vision requirements")
-        }
-    }
 }
 
 /// 「tShot 设置」窗口：左侧分区导航 + 右侧表单，程序员简洁风（无图标 / 无卡片装饰）。

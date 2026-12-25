@@ -15,8 +15,8 @@ enum SettingsFormLayout {
     static let pageTopMargin: CGFloat = 18
     /// 文档底边距
     static let pageBottomMargin: CGFloat = 16
-    /// 页头（分区标题 + 副标题）高度
-    static let pageHeaderHeight: CGFloat = 44
+    /// 页头（仅页标题）高度
+    static let pageHeaderHeight: CGFloat = 34
     /// 页头与首个分区的间距
     static let pageHeaderGap: CGFloat = 14
     /// 相邻分区的间距

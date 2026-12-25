@@ -117,8 +117,7 @@ extension SettingsWindowController {
             frame: NSRect(x: SettingsFormLayout.pageSideMargin,
                           y: documentHeight - SettingsFormLayout.pageTopMargin - SettingsFormLayout.pageHeaderHeight,
                           width: sectionWidth, height: SettingsFormLayout.pageHeaderHeight),
-            title: page.title,
-            subtitle: page.subtitle
+            title: page.title
         )
         documentView.addSubview(header)
 
@@ -746,14 +745,12 @@ extension SettingsWindowController {
 }
 
 
-/// 设置页顶部标题 + 副标题（区分当前分区，页面不再一上来只有分区小标题）
+/// 设置页顶部标题（只保留大标题，不再放副标题说明）
 private final class SettingsPageHeaderView: NSView {
     private let title: String
-    private let subtitle: String
 
-    init(frame: NSRect, title: String, subtitle: String) {
+    init(frame: NSRect, title: String) {
         self.title = title
-        self.subtitle = subtitle
         super.init(frame: frame)
     }
 
@@ -770,18 +767,10 @@ private final class SettingsPageHeaderView: NSView {
         let titleSize = (title as NSString).size(withAttributes: titleAttrs)
         (title as NSString).draw(at: CGPoint(x: 0, y: bounds.maxY - titleSize.height),
                                  withAttributes: titleAttrs)
-        let subAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12),
-            .foregroundColor: NSColor.secondaryLabelColor
-        ]
-        let subSize = (subtitle as NSString).size(withAttributes: subAttrs)
-        (subtitle as NSString).draw(at: CGPoint(x: 0, y: 2), withAttributes: subAttrs)
-        _ = subSize
         // 页标题区底部分隔线（比下方分区线更淡）
         NSColor.separatorColor.withAlphaComponent(0.55).setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
     }
 
     override func accessibilityLabel() -> String? { title }
-    override func accessibilityHelp() -> String? { subtitle }
 }
