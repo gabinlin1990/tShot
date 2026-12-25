@@ -211,7 +211,8 @@ enum AnnotationGeometry {
                 } else {
                     for run in runs where run.count >= 2 {
                         result.append(Annotation(shape: .brush(points: run),
-                                                 color: annotation.color, lineWidth: annotation.lineWidth))
+                                                 color: annotation.color, lineWidth: annotation.lineWidth,
+                                                 opacity: annotation.opacity))
                     }
                 }
             case .highlighter(let points):
@@ -221,7 +222,8 @@ enum AnnotationGeometry {
                 } else {
                     for run in runs where run.count >= 2 {
                         result.append(Annotation(shape: .highlighter(points: run),
-                                                 color: annotation.color, lineWidth: annotation.lineWidth))
+                                                 color: annotation.color, lineWidth: annotation.lineWidth,
+                                                 opacity: annotation.opacity))
                     }
                 }
             default:

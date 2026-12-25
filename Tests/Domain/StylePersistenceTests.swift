@@ -23,6 +23,10 @@ private func spExpectStoreMatchesDefault(_ store: ToolStyleStore, _ message: Str
                  "\(message)：\(tool) 颜色应为默认", line: line)
         tb.expectClose(store.style(for: tool).lineWidth, def.style(for: tool).lineWidth,
                       "\(message)：\(tool) 线宽应为默认", line: line)
+        tb.expectClose(store.style(for: tool).opacity, def.style(for: tool).opacity,
+                      "\(message)：\(tool) 不透明度应为默认", line: line)
+        tb.expectEqual(store.style(for: tool).textDecoration, def.style(for: tool).textDecoration,
+                       "\(message)：\(tool) 文本装饰应为默认", line: line)
     }
     tb.expectEqual(store.textFontFamily, def.textFontFamily, "\(message)：字体家族应为默认", line: line)
     tb.expectEqual(store.lastTool, def.lastTool, "\(message)：lastTool 应为默认", line: line)
@@ -71,6 +75,8 @@ func runStylePersistenceTests() -> Int {
     store.adopt(brushAnn)                     // adopt 改画笔 + lastTool = 画笔
     store.setTextFontFamily("Menlo")
     store.noteUsed(.mosaic)                   // 最后 lastTool = 马赛克
+    store.setOpacity(0.5, for: .rectangle)
+    store.setTextDecoration(TextDecoration(background: true, border: true, shadow: true))
 
     tb.expect(store.save(to: defaults, key: ToolStyleStore.defaultPersistenceKey), "save(to:key:) 返回 true")
     tb.expect(store.save(to: defaults), "save(to:) 默认 key 返回 true")
@@ -92,8 +98,16 @@ func runStylePersistenceTests() -> Int {
     tb.expect(rectRecord?["r"] != nil && rectRecord?["g"] != nil && rectRecord?["b"] != nil
              && rectRecord?["a"] != nil, "每种工具存 r/g/b/a 四个 sRGB 分量")
     tb.expect(rectRecord?["lineWidth"] != nil, "每种工具存 lineWidth")
+    tb.expectClose((rectRecord?["opacity"] as? Double) ?? -1, 0.5, "快照记录不透明度 0.5")
+    let textRecord = stylesJSON?["text"] as? [String: Any]
+    tb.expectEqual(textRecord?["textBackground"] as? Bool, true, "快照记录文本背景开关")
+    tb.expectEqual(textRecord?["textBorder"] as? Bool, true, "快照记录文本边框开关")
+    tb.expectEqual(textRecord?["textShadow"] as? Bool, true, "快照记录文本阴影开关")
 
     let reloaded = ToolStyleStore(persistingTo: defaults)
+    tb.expectClose(reloaded.style(for: .rectangle).opacity, 0.5, "方框不透明度往返一致")
+    tb.expectEqual(reloaded.style(for: .text).textDecoration,
+                   TextDecoration(background: true, border: true, shadow: true), "文本装饰往返一致")
     tb.expect(spColorsMatch(reloaded.style(for: .rectangle).color, blue), "方框颜色往返一致")
     tb.expectClose(reloaded.style(for: .rectangle).lineWidth, 9, "方框线宽往返一致")
     tb.expect(spColorsMatch(reloaded.style(for: .ellipse).color, green), "椭圆颜色往返一致")
@@ -130,6 +144,22 @@ func runStylePersistenceTests() -> Int {
     tb.expectEqual(ToolStyleStore(persistingTo: defaults, key: legacyKey).redactionStyle, .mosaic,
                    "未知 redactionStyle → 回退马赛克")
     defaults.removeObject(forKey: legacyKey)
+
+    // 老快照没有 opacity / 文本装饰字段 → 回退 1 / 全关；越界不透明度夹回 0.2–1
+    let legacyStyleKey = "tShot.toolStyleStore.legacyStyle"
+    defaults.set(Data("{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}".utf8),
+                 forKey: legacyStyleKey)
+    let legacyLoaded = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)
+    tb.expectEqual(legacyLoaded.style(for: .rectangle).opacity, 1, "老样式快照缺 opacity → 默认 1")
+    tb.expectEqual(legacyLoaded.style(for: .rectangle).textDecoration, .none, "老样式快照缺文本装饰 → 全关")
+    defaults.set(Data("{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4,\"opacity\":99,\"textBackground\":true}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}".utf8),
+                 forKey: legacyStyleKey)
+    let clampedLoaded = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)
+    tb.expectEqual(clampedLoaded.style(for: .rectangle).opacity, 1, "越界 opacity 载入夹回上限 1")
+    tb.expectEqual(clampedLoaded.style(for: .rectangle).textDecoration,
+                   TextDecoration(background: true, border: false, shadow: false),
+                   "只开的文本装饰开关按字段载入")
+    defaults.removeObject(forKey: legacyStyleKey)
 
     // 没改过的工具保持默认（各工具互不影响）
     let def = ToolStyleStore()

@@ -148,7 +148,7 @@ func runL10nTooltipTests() -> Int {
     // MARK: 5) 新增界面语言译文表（每个语言 536 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 544, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 552, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -176,6 +176,19 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .russian
     tb.expectEqual(L10n.effectiveLanguage, "ru", "切到Русский后生效语言 = ru")
     tb.expect(L10n.t("截图", "Capture") != "Capture", "俄文界面取译文而不是英文")
+    L10n.language = .simplifiedChinese
+
+    // MARK: 新增控件文案（不透明度 / 文本装饰）
+    L10n.language = .simplifiedChinese
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .opacity), "不透明度", "中文：不透明度按钮标签")
+    tb.expectEqual(SelectionToolbarTooltip.tip(for: .opacity),
+                   "不透明度（点击选择 100% / 75% / 50% / 25%）", "中文：不透明度悬停说明")
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .textBackground), "文本背景", "中文：文本背景标签")
+    tb.expectEqual(SelectionToolbarTooltip.tip(for: .textBorder), "文本边框（点击开关）", "中文：文本边框悬停说明")
+    L10n.language = .english
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .textShadow), "Text shadow", "英文：文本阴影标签")
+    tb.expectEqual(SelectionToolbarTooltip.tip(for: .textBackground), "Text background (click to toggle)",
+                   "英文：文本背景悬停说明")
     L10n.language = .simplifiedChinese
 
     if tb.failures == 0 {

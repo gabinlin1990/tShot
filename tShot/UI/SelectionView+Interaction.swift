@@ -165,7 +165,8 @@ extension SelectionView {
                 let style = style(for: tool)
                 let number = AnnotationGeometry.nextStepNumber(in: annotations)
                 let step = Annotation(shape: .step(center: clampedToSelection(point), number: number),
-                                      color: style.color, lineWidth: style.lineWidth)
+                                      color: style.color, lineWidth: style.lineWidth,
+                                      opacity: style.opacity)
                 performEdit {
                     annotations.append(step)
                     session.didAddAnnotation(id: step.id)
@@ -216,7 +217,8 @@ extension SelectionView {
             drag.draftAnnotation = Annotation(
                 shape: shape,
                 color: style.color,
-                lineWidth: style.lineWidth
+                lineWidth: style.lineWidth,
+                opacity: tool == .mosaic ? 1 : style.opacity
             )
 
         case .moveAnnotation(let index):

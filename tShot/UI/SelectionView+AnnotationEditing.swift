@@ -163,7 +163,8 @@ extension SelectionView {
         guard !indices.isEmpty else { return }
         let copies = indices.map { index -> Annotation in
             let source = annotations[index]
-            return Annotation(shape: offsetShape(source.shape), color: source.color, lineWidth: source.lineWidth)
+            return Annotation(shape: offsetShape(source.shape), color: source.color, lineWidth: source.lineWidth,
+                              opacity: source.opacity, textDecoration: source.textDecoration)
         }
         performEdit {
             annotations.append(contentsOf: copies)

@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 新增：标注不透明度与文本装饰（背景 / 边框 / 阴影）
+- **不透明度**：属性区新增不透明度按钮（显示百分比，点击弹菜单选 100% / 75% / 50% / 25%）；选中标注时同步改所有选中（多选联动，可撤销），否则改当前工具默认；打码 / 橡皮擦不显示该按钮，打码绘制固定不透明（避免淡开露出被遮挡内容）；`Annotation` 增加 `opacity`（0.2–1），`AnnotationPainter` 统一用 `context.setAlpha` 生效；按工具记忆并持久化到 `ToolStyleStore`（老快照缺字段回退 1，越界夹取）
+- **文本背景 / 边框 / 阴影**：文本属性区新增三个独立开关（开启反色高亮）：背景用当前颜色铺圆角底并自动切换反差字色；边框画圆角描边；阴影给底色块或文字加柔和投影；`TextBoxRenderer` 统一渲染（预览与导出共用），原位编辑近似预览；`Annotation` 增加 `textDecoration`，按文本工具记忆并持久化（老快照缺失回退全关）
+- 测试：`AnnotationPainterTests` 补透明度混合 / 打码不透明 / 文本背景·边框·阴影像素断言；`DocumentModelTests` / `StylePersistenceTests` / `TextEditingStateTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `AnnotationToolsTests` / `L10nTooltipTests` 同步补断言（62 组 / 6005 项）；9 份译文表补 8 条新文案（每语言 552 条）
+
 ### 新增：标注系统增强（多选 / 图层顺序 / 画笔橡皮擦）
 - **多选与批量操作**：**⌘ 点 / ⇧ 点**已有标注切换加入 / 移出选中集合（`AnnotationSession.selectedAnnotationIDs`）；多选时每个选中标注画浅蓝细框，整组拖动（按形状并集夹在选区内、保持相对位置）、方向键整组微调、Delete / Backspace 批量删除、⌘D 批量复制（各偏移 12pt 并选中副本）；属性区颜色 / 大小 / 字体 / 打码类型同时作用于全部选中标注（大小按各自工具类型的滑块范围夹取）
 - **图层顺序调整**：新增 `SelectionShortcuts` 命令「上移一层」**⌘]** / 「下移一层」**⌘[**（可在设置 → 标注页改键）；`AnnotationDocument.reordered` 按选中集合逐层越过相邻未选中标注（连续多选作为整体、相对顺序不变），没选中标注时轻提示「先选中标注」；操作进撤销/重做历史

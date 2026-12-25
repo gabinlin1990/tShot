@@ -80,6 +80,34 @@ extension SelectionView {
         postAccessibilityLayoutChanged()
     }
 
+    /// 不透明度菜单：100% / 75% / 50% / 25%（当前档打勾；选后改选中标注 / 文本工具默认并进撤销）
+    func showOpacityMenu(from rect: CGRect) {
+        session.didPickPreset()
+        let menu = NSMenu()
+        let current = Annotation.clampedOpacity(currentStyle().opacity)
+        for (index, preset) in Annotation.opacityPresets.enumerated() {
+            let item = NSMenuItem(title: "\(Annotation.opacityPercent(preset))%",
+                                  action: #selector(selectOpacityFromMenu(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.state = abs(current - preset) < 0.005 ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.minY - 4), in: self)
+    }
+
+    @objc private func selectOpacityFromMenu(_ sender: NSMenuItem) {
+        let presets = Annotation.opacityPresets
+        guard presets.indices.contains(sender.tag) else { return }
+        performEdit {
+            applyOpacity(presets[sender.tag])
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+        postAccessibilityLayoutChanged()
+    }
+
     /// 文本工具点一下：在点击处（作为左上角）放一个覆盖式编辑框开始输入（iShot 式）
     func beginTextEditing(in rect: CGRect) {
         beginTextEditing(in: rect, initialText: "", existing: nil)
@@ -106,6 +134,10 @@ extension SelectionView {
         let family = state.fontFamily
         let size = state.fontSize
         let color = state.color
+        let opacity = Annotation.clampedOpacity(state.opacity)
+        let decoration = state.textDecoration
+        let contrast = TextBoxRenderer.contrastColor(for: color)
+        let editorTextColor = (decoration.background ? contrast : color).withAlphaComponent(opacity)
 
         let editor = TextEditorView(frame: state.rect)
         editor.owner = self
@@ -126,21 +158,27 @@ extension SelectionView {
         paragraph.lineSpacing = TextBoxRenderer.lineSpacing
         editor.defaultParagraphStyle = paragraph
         editor.font = TextBoxRenderer.font(family: family, size: size)
-        editor.textColor = color
-        editor.insertionPointColor = color
+        editor.textColor = editorTextColor
+        editor.insertionPointColor = editorTextColor
         editor.typingAttributes = [.font: TextBoxRenderer.font(family: family, size: size),
-                                   .foregroundColor: color,
+                                   .foregroundColor: editorTextColor,
                                    .paragraphStyle: paragraph]
-        // 不做背景色；输入时只显示同色细边框，落成标注后只画文字
-        editor.drawsBackground = false
-        editor.backgroundColor = .clear
+        // 按文本装饰预览：背景实色 + 反差字；边框 / 阴影在图层上近似；未开边框也保留淡边作编辑提示
+        editor.drawsBackground = decoration.background
+        editor.backgroundColor = decoration.background ? color.withAlphaComponent(opacity) : .clear
         editor.wantsLayer = true
-        editor.layer?.borderWidth = 1
-        editor.layer?.borderColor = color.cgColor
-        editor.layer?.cornerRadius = 2
+        editor.layer?.borderWidth = decoration.border ? 1.5 : 1
+        editor.layer?.borderColor = (decoration.border
+            ? (decoration.background ? contrast.withAlphaComponent(0.45) : color)
+            : color.withAlphaComponent(0.35)).cgColor
+        editor.layer?.cornerRadius = decoration.background ? 4 : 2
+        editor.layer?.shadowColor = NSColor.black.cgColor
+        editor.layer?.shadowOpacity = decoration.shadow ? 0.55 : 0
+        editor.layer?.shadowRadius = 3
+        editor.layer?.shadowOffset = CGSize(width: 0, height: -2)
         // 用和最终渲染同一份 attributed（字体/颜色/行距一致），保证所见即所得
         editor.textStorage?.setAttributedString(
-            TextBoxRenderer.attributed(text: initialText, family: family, size: size, color: color)
+            TextBoxRenderer.attributed(text: initialText, family: family, size: size, color: editorTextColor)
         )
         editor.setSelectedRange(NSRange(location: (initialText as NSString).length, length: 0))   // 光标放末尾
         addSubview(editor)
@@ -201,7 +239,9 @@ extension SelectionView {
         let annotation = Annotation(
             shape: .text(rect: rect, text: text, fontFamily: family),
             color: color,
-            lineWidth: size
+            lineWidth: size,
+            opacity: textEditing.opacity,
+            textDecoration: textEditing.textDecoration
         )
         performEdit {
             annotations.append(annotation)

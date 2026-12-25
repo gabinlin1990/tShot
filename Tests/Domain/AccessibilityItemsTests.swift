@@ -142,7 +142,8 @@ func runAccessibilityItemsTests() -> Int {
         layout: expanded, tools: tools, styleKind: .rectangle, lineWidth: 4,
         canUndo: false, canRedo: false, activeTool: .rectangle, selectedColorIndex: 2, isPickerOpen: false)
 
-    tb.expectEqual(expandedItems.count, 12 + 5 + 1 + 1, "展开：12 + 5 个颜色 + 自定义颜色 + 滑块 = 19 个元素")
+    tb.expectEqual(expandedItems.count, 12 + 5 + 1 + 1 + 1,
+                   "展开：12 + 5 个颜色 + 自定义颜色 + 不透明度 + 滑块 = 20 个元素")
     let colorItems = expandedItems.filter { $0.id.hasPrefix("toolbar.color.") }
     tb.expectEqual(colorItems.count, 5, "5 个预设颜色圆点")
     tb.expectEqual(colorItems.map(\.label), ["颜色：红", "颜色：黄", "颜色：绿", "颜色：蓝", "颜色：白"],
@@ -152,6 +153,11 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(expandedItems, id: "toolbar.customColor")?.label, "自定义颜色（色盘）", "中文：自定义颜色标签")
     tb.expectEqual(aItem(expandedItems, id: "toolbar.customColor")?.frame, expanded.customColorRect,
                  "自定义颜色 frame = 布局里的色盘按钮矩形")
+    tb.expectEqual(aItem(expandedItems, id: "toolbar.opacity")?.label, "不透明度", "中文：不透明度按钮标签")
+    tb.expectEqual(aItem(expandedItems, id: "toolbar.opacity")?.value, "100%", "匿名/默认不透明度 100%")
+    tb.expectEqual(aItem(expandedItems, id: "toolbar.opacity")?.frame, expanded.opacityButtonRect,
+                 "不透明度 frame = 布局里的按钮矩形")
+    tb.expectEqual(aItem(expandedItems, id: "toolbar.opacity")?.action, .toolbar(.opacity), "不透明度按钮带点击动作")
 
     // 选中态：激活的工具是「方框」，选中的颜色是第 3 个（下标 2）
     tb.expectEqual(aItem(expandedItems, id: "toolbar.tool.0")?.value, "已选中", "激活的工具带「已选中」值")
@@ -175,9 +181,18 @@ func runAccessibilityItemsTests() -> Int {
     guard let textLayout else { return tb.failures }
     let textItems = AccessibilityItems.toolbarItems(
         layout: textLayout, tools: tools, styleKind: .text, lineWidth: 24,
-        canUndo: false, canRedo: false, activeTool: .text, selectedColorIndex: nil, isPickerOpen: true)
+        canUndo: false, canRedo: false, activeTool: .text, selectedColorIndex: nil, isPickerOpen: true,
+        opacity: 0.5, textDecoration: TextDecoration(background: true, border: false, shadow: true))
     tb.expectEqual(aItem(textItems, id: "toolbar.font")?.label, "字体（点击选择系统字体）", "中文：字体按钮标签")
     tb.expectEqual(aItem(textItems, id: "toolbar.font")?.frame, textLayout.fontButtonRect, "字体按钮 frame 来自布局")
+    tb.expectEqual(aItem(textItems, id: "toolbar.opacity")?.value, "50%", "文本不透明度值带百分比")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textBackground")?.label, "文本背景", "中文：文本背景标签")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textBackground")?.value, "已选中", "背景开着 → 已选中")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textBackground")?.frame, textLayout.textBackgroundRect,
+                 "文本背景 frame 来自布局")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textBorder")?.value, nil, "边框关着 → 没有选中值")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textShadow")?.value, "已选中", "阴影开着 → 已选中")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textShadow")?.action, .toolbar(.textShadow), "阴影按钮带点击动作")
     tb.expectEqual(aItem(textItems, id: "toolbar.slider")?.label, "字号：24（拖动调整）", "中文：文本滑块标签 = 字号")
     tb.expectEqual(aItem(textItems, id: "toolbar.customColor")?.value, "已选中", "色盘打开时自定义颜色带选中值")
 
@@ -193,6 +208,7 @@ func runAccessibilityItemsTests() -> Int {
         layout: mosaicLayout, tools: tools, styleKind: .mosaic, lineWidth: 12,
         canUndo: false, canRedo: false, activeTool: .mosaic, selectedColorIndex: nil, isPickerOpen: false)
     tb.expect(mosaicItems.filter { $0.id.hasPrefix("toolbar.color.") }.isEmpty, "马赛克样式：不暴露颜色圆点")
+    tb.expect(aItem(mosaicItems, id: "toolbar.opacity") == nil, "打码不暴露不透明度按钮")
     tb.expectEqual(aItem(mosaicItems, id: "toolbar.mosaicType")?.label, "打码类型", "中文：打码类型按钮标签")
     tb.expectEqual(aItem(mosaicItems, id: "toolbar.mosaicType")?.value, "马赛克", "中文：类型按钮值 = 当前样式")
     tb.expectEqual(aItem(mosaicItems, id: "toolbar.slider")?.label, "马赛克格子大小：12（拖动调整）",
@@ -250,6 +266,7 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(englishItems, id: "toolbar.color.3")?.label, "Color: Blue", "英文：颜色圆点标签")
     tb.expectEqual(aItem(englishItems, id: "toolbar.undo")?.label, "Undo (⌘Z)", "英文：撤销标签")
     tb.expectEqual(aItem(englishItems, id: "toolbar.slider")?.label, "Line width: 4 (drag)", "英文：滑块标签")
+    tb.expectEqual(aItem(englishItems, id: "toolbar.opacity")?.label, "Opacity", "英文：不透明度标签")
     tb.expectEqual(aItem(englishItems, id: "toolbar.tool.0")?.value, "selected", "英文：选中值 = selected")
     tb.expectEqual(AccessibilityLabels.previewButton(.finish), "Done", "英文：长截图完成按钮")
     tb.expectEqual(AccessibilityLabels.previewButton(.cancel), "Cancel", "英文：长截图取消按钮")

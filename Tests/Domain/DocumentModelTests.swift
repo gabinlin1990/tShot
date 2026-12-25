@@ -29,6 +29,22 @@ func runDocumentModelTests() -> Int {
     tb.expect(twin.id != a.id, "新建的同内容标注 id 不同")
     tb.expect(a == twin, "== 只比内容，不比 id（历史栈前后相同判断照常工作）")
 
+    // 不透明度 / 文本装饰进入值相等；默认 1 / 全关保持旧行为
+    tb.expectEqual(a.opacity, 1, "默认不透明度 = 1")
+    tb.expectEqual(a.textDecoration, .none, "默认文本装饰 = 全关")
+    var translucent = a
+    translucent.opacity = 0.5
+    tb.expect(translucent != a, "不透明度不同 → 值不等")
+    var decorated = a
+    decorated.textDecoration.background = true
+    tb.expect(decorated != a, "文本装饰不同 → 值不等")
+    tb.expectEqual(Annotation.clampedOpacity(0.1), 0.2, "不透明度下限夹到 0.2")
+    tb.expectEqual(Annotation.clampedOpacity(5), 1, "不透明度上限夹到 1")
+    tb.expectEqual(Annotation.clampedOpacity(.nan), 1, "非有限不透明度回退 1")
+    tb.expectEqual(Annotation.opacityPresets, [1, 0.75, 0.5, 0.25], "不透明度档位 100/75/50/25%")
+    tb.expectEqual(Annotation.opacityPercent(0.75), 75, "不透明度转显示百分比")
+    tb.expectEqual(Annotation.opacityPercent(2), 100, "越界百分比按夹取后算")
+
     // MARK: 2) AnnotationDocument 按 id 查找（内容相同的两个标注也能分清）
 
     var doc = AnnotationDocument(selection: CGRect(x: 0, y: 0, width: 100, height: 100), annotations: [a, twin])
@@ -105,6 +121,28 @@ func runDocumentModelTests() -> Int {
     tb.expect(store.style(for: .line).color.isEqual(ToolStyleStore.defaultColor), "直线默认主题红")
     tb.expectEqual(ToolStyleStore.defaultStyles.count, 10, "10 种工具都有默认样式")
     tb.expectClose(store.style(for: .eraser).lineWidth, 24, "橡皮擦默认直径 24")
+    tb.expectEqual(store.style(for: .text).opacity, 1, "文本默认不透明度 1")
+    tb.expectEqual(store.style(for: .text).textDecoration, .none, "文本默认装饰全关")
+
+    // 不透明度 / 文本装饰独立按工具记录
+    tb.expectEqual(store.setOpacity(0.1, for: .rectangle), 0.2, "不透明度下限夹到 0.2")
+    tb.expectEqual(store.setOpacity(9, for: .arrow), 1, "不透明度上限夹到 1")
+    tb.expectEqual(store.setOpacity(0.5, for: .brush), 0.5, "不透明度 0.5 写回")
+    tb.expectEqual(store.style(for: .brush).opacity, 0.5, "画笔记录了不透明度")
+    tb.expectEqual(store.style(for: .rectangle).opacity, 0.2, "方框记录自己的不透明度")
+    tb.expectEqual(store.style(for: .arrow).opacity, 1, "箭头记录自己的不透明度")
+    let decorationAll = TextDecoration(background: true, border: true, shadow: true)
+    store.setTextDecoration(decorationAll)
+    tb.expectEqual(store.style(for: .text).textDecoration, decorationAll, "文本装饰写回文本工具")
+    tb.expectEqual(store.style(for: .rectangle).textDecoration, .none, "文本装饰不影响方框工具")
+    let adopted = Annotation(shape: .text(rect: rect, text: "x", fontFamily: "PingFang SC"),
+                             color: blue, lineWidth: 30, opacity: 0.6,
+                             textDecoration: TextDecoration(background: true, border: false, shadow: true))
+    store.adopt(adopted)
+    tb.expectEqual(store.style(for: .text).opacity, 0.6, "adopt 文本标注带走不透明度")
+    tb.expectEqual(store.style(for: .text).textDecoration,
+                   TextDecoration(background: true, border: false, shadow: true),
+                   "adopt 文本标注带走文本装饰")
 
     store.setColor(blue, for: .rectangle)
     tb.expect(store.style(for: .rectangle).color.isEqual(blue), "改方框颜色")

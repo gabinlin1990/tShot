@@ -126,6 +126,32 @@ extension SelectionView {
         needsDisplay = true
     }
 
+    /// 改整体不透明度（0.2–1）：选中标注时改所有选中的非打码标注，否则改当前工具默认
+    func applyOpacity(_ opacity: CGFloat) {
+        let kind = styleKind()
+        let clamped = styleStore.setOpacity(opacity, for: kind)
+        for index in selectedAnnotationIndices {
+            if case .redaction = annotations[index].shape { continue }
+            annotations[index].opacity = clamped
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+    }
+
+    /// 改文本装饰（背景 / 边框 / 阴影）：选中文本标注时改所有选中的文本，否则改文本工具默认
+    func applyTextDecoration(_ decoration: TextDecoration) {
+        performEdit {
+            for index in selectedAnnotationIndices {
+                if case .text = annotations[index].shape {
+                    annotations[index].textDecoration = decoration
+                }
+            }
+            styleStore.setTextDecoration(decoration)
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+    }
+
     /// 改线宽 / 字号 / 打码大小（格子或模糊半径）：对所有选中标注生效（各自夹在自己工具类型的范围）
     func applyLineWidth(_ width: CGFloat) {
         let kind = styleKind()
@@ -275,6 +301,22 @@ extension SelectionView {
             if let rect = toolbarLayout()?.typeButtonRect {
                 showMosaicTypeMenu(from: rect)
             }
+        case .opacity:
+            if let rect = toolbarLayout()?.opacityButtonRect {
+                showOpacityMenu(from: rect)
+            }
+        case .textBackground:
+            var decoration = currentStyle().textDecoration
+            decoration.background.toggle()
+            applyTextDecoration(decoration)
+        case .textBorder:
+            var decoration = currentStyle().textDecoration
+            decoration.border.toggle()
+            applyTextDecoration(decoration)
+        case .textShadow:
+            var decoration = currentStyle().textDecoration
+            decoration.shadow.toggle()
+            applyTextDecoration(decoration)
         case .customColor:
             if session.isPickerOpen {
                 session.setPickerOpen(false)

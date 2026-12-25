@@ -526,7 +526,9 @@ enum AccessibilityItems {
                              selectedColorIndex: Int?,
                              isPickerOpen: Bool,
                              confirmAction: ConfirmAction = .copy,
-                             redactionStyle: RedactionStyle = .mosaic) -> [AccessibilityItem] {
+                             redactionStyle: RedactionStyle = .mosaic,
+                             opacity: CGFloat = 1,
+                             textDecoration: TextDecoration = .none) -> [AccessibilityItem] {
         var items: [AccessibilityItem] = []
 
         // 第一行：5 个工具
@@ -605,6 +607,47 @@ enum AccessibilityItems {
                 action: .toolbar(.mosaicType)
             ))
         }
+        if let rect = layout.opacityButtonRect {
+            let percent = Annotation.opacityPercent(opacity)
+            items.append(AccessibilityItem(
+                id: "toolbar.opacity",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .opacity),
+                value: "\(percent)%",
+                frame: rect,
+                action: .toolbar(.opacity)
+            ))
+        }
+        if let rect = layout.textBackgroundRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.textBackground",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .textBackground),
+                value: textDecoration.background ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.textBackground)
+            ))
+        }
+        if let rect = layout.textBorderRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.textBorder",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .textBorder),
+                value: textDecoration.border ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.textBorder)
+            ))
+        }
+        if let rect = layout.textShadowRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.textShadow",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .textShadow),
+                value: textDecoration.shadow ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.textShadow)
+            ))
+        }
         if let track = layout.sliderTrackRect {
             // 滑块热区比轨道宽一点（好拖），无障碍元素用同一个命中区
             let frame = layout.sliderHitRect() ?? track
@@ -633,6 +676,10 @@ enum AccessibilityItems {
         case .tool(let tool): return "tool.\(tool.persistenceKey)"
         case .font: return "font"
         case .mosaicType: return "mosaicType"
+        case .opacity: return "opacity"
+        case .textBackground: return "textBackground"
+        case .textBorder: return "textBorder"
+        case .textShadow: return "textShadow"
         case .color(let index): return "color.\(index)"
         case .customColor: return "customColor"
         case .undo: return "undo"

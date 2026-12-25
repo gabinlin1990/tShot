@@ -38,6 +38,13 @@ enum AnnotationPainter {
         context.saveGState()
         defer { context.restoreGState() }
 
+        // 整体不透明度：打码区域保持完全不透明（避免淡开露出被遮挡内容）
+        if case .redaction = annotation.shape {
+            // 不应用 opacity
+        } else {
+            context.setAlpha(Annotation.clampedOpacity(annotation.opacity))
+        }
+
         let lineWidth = annotation.lineWidth
         switch annotation.shape {
         case .rectangle(let rect):
@@ -61,7 +68,8 @@ enum AnnotationPainter {
         case .text(let rect, let text, let family):
             // lineWidth 对文本 = 字号
             TextBoxRenderer.draw(text: text, family: family, size: lineWidth,
-                                 color: annotation.color, in: rect, context: context)
+                                 color: annotation.color, decoration: annotation.textDecoration,
+                                 in: rect, context: context)
 
         case .step(let center, let number):
             drawStep(center: center, number: number, color: annotation.color, lineWidth: lineWidth, in: context)

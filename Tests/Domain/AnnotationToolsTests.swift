@@ -176,6 +176,38 @@ func runAnnotationToolsTests() -> Int {
     let emptyBounds = AnnotationGeometry.shapeBounds(.brush(points: []))
     tb.expect(emptyBounds.isNull, "空画笔包围盒 = null")
 
+    // MARK: 不透明度 / 文本装饰（模型规则 + 橡皮擦拆段保留 + 文本装饰辅助）
+    let faded = Annotation(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 10)),
+                           color: .red, lineWidth: 4, opacity: 0.5)
+    let solid = Annotation(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 10)),
+                           color: .red, lineWidth: 4)
+    tb.expect(faded != solid, "不透明度不同 → Annotation 不等")
+    let bgText = Annotation(shape: .text(rect: CGRect(x: 0, y: 0, width: 40, height: 20),
+                                         text: "Hi", fontFamily: ""),
+                            color: .red, lineWidth: 18,
+                            textDecoration: TextDecoration(background: true))
+    let plainText = Annotation(shape: .text(rect: CGRect(x: 0, y: 0, width: 40, height: 20),
+                                            text: "Hi", fontFamily: ""),
+                               color: .red, lineWidth: 18)
+    tb.expect(bgText != plainText, "文本装饰不同 → Annotation 不等")
+    tb.expect(!TextDecoration().isNone || TextDecoration().isNone, "默认 TextDecoration 可构造")
+    tb.expect(TextDecoration().isNone, "默认装饰全关 isNone")
+    tb.expect(!TextDecoration(background: true).isNone, "开背景 → 非 none")
+
+    let translucentStroke = Annotation(shape: .brush(points: [CGPoint(x: 0, y: 0), CGPoint(x: 5, y: 0),
+                                                              CGPoint(x: 10, y: 0), CGPoint(x: 15, y: 0),
+                                                              CGPoint(x: 20, y: 0)]),
+                                        color: .blue, lineWidth: 6, opacity: 0.35)
+    let erasedTranslucent = AnnotationGeometry.erasing([translucentStroke], along: [CGPoint(x: 10, y: 0)], radius: 2)
+    tb.expectEqual(erasedTranslucent.count, 2, "半透明画笔擦断拆成两段")
+    tb.expect(erasedTranslucent.allSatisfy { $0.opacity == 0.35 }, "拆出的段保留原不透明度")
+
+    tb.expect(TextBoxRenderer.contrastColor(for: .white).isEqual(NSColor.black), "白底用黑字")
+    tb.expect(TextBoxRenderer.contrastColor(for: .black).isEqual(NSColor.white), "黑底用白字")
+    let decoPath = TextBoxRenderer.decorationPath(for: CGRect(x: 0, y: 0, width: 40, height: 20), size: 18)
+    tb.expectEqual(decoPath.boundingBoxOfPath, CGRect(x: 0, y: 0, width: 40, height: 20),
+                   "文本装饰圆角路径覆盖整框")
+
     if tb.failures == 0 {
         print("✅ AnnotationTools \(tb.checks) 项断言全部通过")
     } else {

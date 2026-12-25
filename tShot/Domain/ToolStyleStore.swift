@@ -5,6 +5,10 @@ import Cocoa
 struct ToolStyle: Equatable {
     var color: NSColor
     var lineWidth: CGFloat
+    /// 新标注默认不透明度（0.2–1；打码工具固定 1）
+    var opacity: CGFloat = 1
+    /// 文本工具默认装饰（背景 / 边框 / 阴影；其它工具忽略）
+    var textDecoration: TextDecoration = .none
 }
 
 /// 每种工具各自的属性 + 文本字体家族 + 「上次用的工具」。
@@ -128,11 +132,30 @@ struct ToolStyleStore: Equatable {
         redactionStyle = style
     }
 
+    /// 改某工具默认不透明度：夹到 0.2–1，返回夹完的值
+    @discardableResult
+    mutating func setOpacity(_ opacity: CGFloat, for tool: AnnotationTool) -> CGFloat {
+        let clamped = Annotation.clampedOpacity(opacity)
+        var style = style(for: tool)
+        style.opacity = clamped
+        styles[tool] = style
+        return clamped
+    }
+
+    /// 改文本工具默认装饰（背景 / 边框 / 阴影）
+    mutating func setTextDecoration(_ decoration: TextDecoration, for tool: AnnotationTool = .text) {
+        var style = style(for: tool)
+        style.textDecoration = decoration
+        styles[tool] = style
+    }
+
     /// 把选中/刚画的标注的属性记为该类型的当前属性（并记下「上次用的工具」）
     mutating func adopt(_ annotation: Annotation) {
         let kind = Self.kind(of: annotation.shape)
         lastTool = kind
-        styles[kind] = ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth)
+        styles[kind] = ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth,
+                                 opacity: kind == .mosaic ? 1 : Annotation.clampedOpacity(annotation.opacity),
+                                 textDecoration: annotation.textDecoration)
         if case .text(_, _, let family) = annotation.shape {
             textFontFamily = family
         }
@@ -203,13 +226,18 @@ extension ToolStyleStore {
     /// 当前快照格式版本
     static let currentSnapshotVersion = 1
 
-    /// 单种工具的样式记录：颜色存 sRGB 分量（r,g,b,a），线宽原样存。
+    /// 单种工具的样式记录：颜色存 sRGB 分量（r,g,b,a），线宽原样存；
+    /// opacity / 文本装饰为 v1 可选字段（老快照缺失 → 1 / 全关）。
     private struct StyleRecord: Codable {
         var r: Double
         var g: Double
         var b: Double
         var a: Double
         var lineWidth: Double
+        var opacity: Double?
+        var textBackground: Bool?
+        var textBorder: Bool?
+        var textShadow: Bool?
     }
 
     /// 整份持久化快照（version = 1）
@@ -278,9 +306,14 @@ extension ToolStyleStore {
         var b: CGFloat = 0
         var a: CGFloat = 0
         srgb.getRed(&r, green: &g, blue: &b, alpha: &a)
-        guard r.isFinite, g.isFinite, b.isFinite, a.isFinite, style.lineWidth.isFinite else { return nil }
+        let opacity = Double(Annotation.clampedOpacity(style.opacity))
+        guard r.isFinite, g.isFinite, b.isFinite, a.isFinite, style.lineWidth.isFinite, opacity.isFinite else { return nil }
         return StyleRecord(r: Double(r), g: Double(g), b: Double(b), a: Double(a),
-                           lineWidth: Double(style.lineWidth))
+                           lineWidth: Double(style.lineWidth),
+                           opacity: opacity,
+                           textBackground: style.textDecoration.background,
+                           textBorder: style.textDecoration.border,
+                           textShadow: style.textDecoration.shadow)
     }
 
     private static func load(from defaults: UserDefaults, key: String) -> ToolStyleStore? {
@@ -292,19 +325,27 @@ extension ToolStyleStore {
         var styles = ToolStyleStore.defaultStyles
         for (rawKey, record) in snapshot.styles {
             guard let tool = AnnotationTool(persistenceKey: rawKey) else { continue }
+            if let rawOpacity = record.opacity, !rawOpacity.isFinite {
+                return nil    // 数值损坏：整份快照不信，回退默认
+            }
             guard record.r.isFinite, record.g.isFinite, record.b.isFinite,
                   record.a.isFinite, record.lineWidth.isFinite else {
                 return nil    // 数值损坏：整份快照不信，回退默认
             }
             let range = sliderRange(for: tool)
             let lineWidth = min(max(CGFloat(record.lineWidth), range.lowerBound), range.upperBound)
+            let opacity = record.opacity.map { Annotation.clampedOpacity(CGFloat($0)) } ?? 1
+            let decoration = TextDecoration(background: record.textBackground ?? false,
+                                            border: record.textBorder ?? false,
+                                            shadow: record.textShadow ?? false)
             let color = NSColor(
                 srgbRed: CGFloat(min(max(record.r, 0), 1)),
                 green: CGFloat(min(max(record.g, 0), 1)),
                 blue: CGFloat(min(max(record.b, 0), 1)),
                 alpha: CGFloat(min(max(record.a, 0), 1))
             )
-            styles[tool] = ToolStyle(color: color, lineWidth: lineWidth)
+            styles[tool] = ToolStyle(color: color, lineWidth: lineWidth,
+                                     opacity: opacity, textDecoration: decoration)
         }
 
         guard let lastTool = AnnotationTool(persistenceKey: snapshot.lastTool) else { return nil }
