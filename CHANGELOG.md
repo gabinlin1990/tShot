@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.49] - 2026-12-25
+
 ### 开发：更新器支持 GitHub / Gitee 多源 + appcast Ed25519 签名
 - 多源检查（`Domain/UpdateSources.swift` 唯一出处）：并发查 GitHub `releases/latest/download/appcast.json` 与 Gitee `api/v5/repos/gabinlin/tShop/releases/latest`（实测公开仓库免令牌 HTTP 200）→ 取 assets 里 `appcast.json` 下载地址；每个源先验签，任一源成功即可、都成功取最高版本，同版本 `sha256` / `minOS` 不一致整次拒绝；发布页跟随唯一成功源（`TSHOTReleasesPageURL` 可覆盖）
 - 多源下载：`make-release.sh` 在配置 `GITEE_REPO` 时把 Gitee 同版本 zip 写进 `appcast.json` 的 `zipMirrors`；客户端并发下载 `zipURL` + `zipMirrors`，第一个 SHA-256 校验通过者胜出
