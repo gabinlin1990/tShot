@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 新增：OCR 结果浮窗支持系统离线翻译（macOS 15+，方向可选）
+- **入口与显示条件**：OCR 结果浮窗在精确识别提示行上方多一行翻译控件（**方向下拉 +「翻译」按钮 + 译文出现后的「原文 / 译文」切换**）；仅当系统提供 `Translation.framework`（macOS 15 及以上）且当前文本至少有一个系统可用方向时出现，macOS 14 浮窗保持原样不显示翻译入口；点「翻译」异步查方向可用状态（`LanguageAvailability`），全部不可用就不显示
+- **方向可选**：预设 10 个方向（自动 → 简体中文 / English、简体中文 ↔ English / 日本語 / 한국어、繁體中文 ↔ English），下拉只列当前系统可用的方向；默认方向按本机 `NaturalLanguage` 识别出的文本语种自动选（中文 → 英文；英文 / 日文 / 韩文 → 简体中文；识别不出跟随界面语言），识别不出语种时还有「自动 → 简体中文 / English」
+- **翻译与展示**：走系统设备端模型（语言包与系统「翻译」App 共享）：`installed` 直接离线翻译，`supported`（未下载语言包）时首次点击由系统弹下载授权 / 进度（系统联网下载，App 自身不发网络请求），之后离线可用，翻译按钮悬停提示区分两种状态；译文按行批量翻译（保留空行与行序，缺失 / 空译文行回退原文）；翻译成功后文本区切到译文并可切回原文，「复制」复制当前显示的文本；改方向作废旧译文回到原文，精确识别替换原文时作废在跑 / 已完成的译文；失败在提示行显示原因（优先于精确识别提示）
+- **实现**：新增 `Capabilities/Translation/`（`TranslationModels` 语种 / 方向策略 / 可用状态 / 按行批量计划与回填 / 失败文案，`TranslationLanguageDetector` 本机语种识别，`TextTranslating` 窄协议，`TranslationService` 按系统版本造翻译器，`SystemTextTranslator` 借透明 SwiftUI `.translationTask` 宿主取得 `TranslationSession` 完成批量翻译并在取消 / 结束时移除宿主）；`OCRResultPanelController` 只依赖窄协议 + 纯数据，不 import Translation / SwiftUI；`OCRSelectionService` 给每个结果浮窗注入翻译器
+- **测试**：新增 `Tests/Capabilities/Translation/TranslationTests.swift` 72 项（语种归一 / 方向预设与显示文案 / 默认方向 / 可用状态与方向筛选 / 按行批量拆分回填 / 语种识别 / 失败文案）；`scripts/test.sh` 57 组 4928 项
+
 ### 调整：状态栏菜单与设置侧栏按功能分组排序
 - 状态栏菜单按使用路径分组并加分隔线：**截图**（截图 / 全屏截图 / 窗口截图 / 延时截图 / 重复上次选区）→ **录屏**（录制屏幕… / 暂停录制）→ **工具**（文字识别… / 取色）→ **贴图与历史**（贴图最近一张 / 历史截图… / 最近截图 / 贴图）→ **设置与应用**（设置… / 显示引导 / 拷贝诊断信息 / 检查更新…）→ 退出 tShot；「取色」不再插在截图组中间
 - 设置侧栏分区顺序与菜单对齐，改为功能优先：**截图 → 录屏 → 标注 → OCR → 快捷键 → 通用**（`SettingsPage.allCases` 顺序即侧栏顺序）；打开设置默认停在第一项「截图」
