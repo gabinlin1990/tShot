@@ -321,6 +321,78 @@ func runMultiWindowCaptureTests() -> Int {
     tb.expectEqual(Set([MultiWindowOutputMode.independent.title, MultiWindowOutputMode.masked.title]).count, 2,
                    "两种出图方式标题互不相同")
 
+    // ============================================================
+    // MARK: - 独立截图画布坐标换算（可编辑文档：标注归属窗口 + 平铺画布点映射）
+    // ============================================================
+
+    var mwDocSelection = MultiWindowSelection(screenFrame: screen)
+    mwDocSelection.toggle(windowID: 1, candidates: candidates)
+    mwDocSelection.toggle(windowID: 2, candidates: candidates)
+    if let docPlan = MultiWindowCompose.plan(selection: mwDocSelection, scale: 2) {
+        tb.expectEqual(MultiWindowCompose.canvasPointSize(of: docPlan), CGSize(width: 900, height: 350),
+                       "平铺画布点尺寸 = 1800×700 像素 ÷ 2")
+        // 视图坐标：screen 原点 (0,0)，窗口 fullFrame 即视图坐标
+        let fullA = frontA.fullFrame
+        let fullB = backB.fullFrame
+        let tfA = MultiWindowCompose.viewToCanvasTransform(plan: docPlan, windowID: 1, fullViewRect: fullA)
+        let tfB = MultiWindowCompose.viewToCanvasTransform(plan: docPlan, windowID: 2, fullViewRect: fullB)
+        tb.expect(tfA != nil && tfB != nil, "两个窗口都有视图 → 画布变换")
+        if let tfA, let tfB {
+            tb.expectEqual(CGPoint(x: 100, y: 600).applying(tfA), CGPoint(x: 0, y: 50),
+                           "窗口 A 左下 → 画布左列底 (0,50)")
+            tb.expectEqual(CGPoint(x: 500, y: 900).applying(tfA), CGPoint(x: 400, y: 350),
+                           "窗口 A 右上 → 画布左列顶 (400,350)")
+            tb.expectEqual(CGPoint(x: 600, y: 200).applying(tfB), CGPoint(x: 400, y: 0),
+                           "窗口 B 左下 → 画布右列底 (400,0)")
+            tb.expectEqual(CGPoint(x: 1100, y: 550).applying(tfB), CGPoint(x: 900, y: 350),
+                           "窗口 B 右上 → 画布右列顶 (900,350)")
+            let mappings = [
+                MultiWindowCompose.WindowMapping(viewRect: fullA, transform: tfA),
+                MultiWindowCompose.WindowMapping(viewRect: fullB, transform: tfB)
+            ]
+            let annotA = Annotation(shape: .rectangle(CGRect(x: 200, y: 700, width: 50, height: 40)),
+                                    color: .red, lineWidth: 4)
+            let annotB = Annotation(shape: .rectangle(CGRect(x: 700, y: 300, width: 40, height: 30)),
+                                    color: .blue, lineWidth: 5)
+            let annotStep = Annotation(shape: .step(center: CGPoint(x: 300, y: 650), number: 1),
+                                       color: .red, lineWidth: 20)
+            let annotArrow = Annotation(shape: .arrow(from: CGPoint(x: 200, y: 700),
+                                                      to: CGPoint(x: 250, y: 720)),
+                                        color: .green, lineWidth: 3)
+            let annotOutside = Annotation(shape: .rectangle(CGRect(x: 520, y: 100, width: 20, height: 20)),
+                                          color: .red, lineWidth: 4)
+            let mapped = MultiWindowCompose.canvasAnnotations(
+                [annotA, annotB, annotStep, annotArrow, annotOutside], windows: mappings
+            )
+            tb.expectEqual(mapped.count, 4, "窗口外标注被丢弃（原逐窗烧录也不会出现在窗口图上）")
+            tb.expectEqual(mapped.first?.shape, .rectangle(CGRect(x: 100, y: 150, width: 50, height: 40)),
+                           "窗口 A 标注映射到左列画布坐标")
+            tb.expectEqual(mapped.first?.id, annotA.id, "窗口 A 标注保留 id")
+            tb.expectEqual(mapped.first?.lineWidth, 4, "窗口 A 标注线宽不变")
+            tb.expectEqual(mapped.dropFirst().first?.shape,
+                           .rectangle(CGRect(x: 500, y: 100, width: 40, height: 30)),
+                           "窗口 B 标注映射到右列画布坐标")
+            tb.expectEqual(mapped.dropFirst(2).first?.shape,
+                           .step(center: CGPoint(x: 200, y: 100), number: 1),
+                           "窗口 A 序号映射到画布坐标、序号不变")
+            tb.expectEqual(mapped.dropFirst(2).first?.lineWidth, 20, "序号线宽（直径）不变")
+            tb.expectEqual(mapped.last?.shape,
+                           .arrow(from: CGPoint(x: 100, y: 150), to: CGPoint(x: 150, y: 170)),
+                           "窗口 A 箭头两端一起映射")
+            tb.expectEqual(MultiWindowCompose.canvasAnnotations([annotA], windows: []).count, 0,
+                           "没有窗口映射 → 标注为空")
+        } else {
+            tb.expect(false, "读取窗口变换失败")
+        }
+        tb.expect(MultiWindowCompose.viewToCanvasTransform(plan: docPlan, windowID: 99, fullViewRect: fullA) == nil,
+                  "未知窗口号 → 变换 nil")
+        tb.expect(MultiWindowCompose.viewToCanvasTransform(
+            plan: docPlan, windowID: 1, fullViewRect: CGRect(x: 0, y: 0, width: 0, height: 10)) == nil,
+                  "零宽视图矩形 → 变换 nil")
+    } else {
+        tb.expect(false, "多窗口平铺方案生成失败")
+    }
+
     if tb.failures == 0 {
         print("✅ MultiWindowCapture \(tb.checks) 项断言全部通过")
     } else {

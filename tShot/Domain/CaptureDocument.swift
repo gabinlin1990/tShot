@@ -93,6 +93,60 @@ struct CaptureDocument: Equatable, Codable, VersionedSnapshot {
     }
 }
 
+/// 可编辑文档的尺寸保护阈值：源图太大时降级只读（仍可复制 / 贴图 / OCR），
+/// 避免打开编辑器时把整张超大图拷进 `ScreenSnapshot`（mmap）造成内存峰值 / 卡顿。
+enum CaptureEditorPolicy {
+    /// 源图像素面积上限（约 6400 万像素：可覆盖 8K 屏整屏、普通长图；超大长图/多屏拼图降级只读）
+    static let maxSourcePixels = 64_000_000
+    /// 单边像素上限（防止极窄极长图撑爆图层 / 位图尺寸）
+    static let maxSourceDimension = 32_768
+
+    static func canEdit(width: Int, height: Int) -> Bool {
+        guard width > 0, height > 0,
+              width <= maxSourceDimension, height <= maxSourceDimension else { return false }
+        return Double(width) * Double(height) <= Double(maxSourcePixels)
+    }
+
+    static func canEdit(pixelSize: CGSize) -> Bool {
+        canEdit(width: Int(pixelSize.width), height: Int(pixelSize.height))
+    }
+}
+
+/// 合成画布（跨屏拼接 / 多窗口网格平铺）的通用坐标换算：
+/// 把某块源图在视图里的选区矩形映射到合成画布上它的 `placement`（像素、左上原点），再翻成
+/// 画布左下原点的点坐标。跨屏拼成一张图与多窗口独立截图共用这一套。
+enum ComposedCanvasGeometry {
+    /// 画布点尺寸 = 画布像素尺寸 ÷ 统一后的像素比
+    static func canvasPointSize(pixelSize: CGSize, scale: CGFloat) -> CGSize {
+        guard scale > 0, pixelSize.width > 0, pixelSize.height > 0 else { return .zero }
+        return CGSize(width: pixelSize.width / scale, height: pixelSize.height / scale)
+    }
+
+    /// 视图中的矩形（点，左下原点）→ 合成画布点坐标（左下原点）的仿射变换（纯平移 + 缩放）。
+    /// - Parameters:
+    ///   - viewRect: 该块源图在视图坐标里的选区（点）
+    ///   - placement: 该块在合成画布里的像素矩形（左上原点）
+    ///   - canvasPixelSize: 合成画布像素尺寸
+    ///   - scale: 画布像素 ÷ 点
+    /// 无效输入 / 未知块 → nil
+    static func viewToCanvasTransform(viewRect: CGRect, placement: CGRect,
+                                      canvasPixelSize: CGSize, scale: CGFloat) -> CGAffineTransform? {
+        guard scale > 0, canvasPixelSize.width > 0, canvasPixelSize.height > 0,
+              !viewRect.isNull, viewRect.width > 0, viewRect.height > 0,
+              viewRect.minX.isFinite, viewRect.minY.isFinite,
+              placement.width > 0, placement.height > 0 else { return nil }
+        let sx = placement.width / (viewRect.width * scale)
+        let sy = placement.height / (viewRect.height * scale)
+        let canvasHeightPoints = canvasPixelSize.height / scale
+        let tx = placement.minX / scale - viewRect.minX * sx
+        let ty = canvasHeightPoints
+            - (placement.minY + placement.height) / scale
+            - viewRect.minY * sy
+        guard sx.isFinite, sy.isFinite, tx.isFinite, ty.isFinite else { return nil }
+        return CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: tx, ty: ty)
+    }
+}
+
 /// 可编辑文档 → 最终输出图（历史重编辑与截图出图共用同一套口径）：
 /// 从未标注源图按选区裁块 → `AnnotationRenderer` 画矢量标注 → 应用整图变换。
 enum CaptureDocumentRenderer {

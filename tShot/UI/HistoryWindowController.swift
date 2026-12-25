@@ -294,7 +294,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     private func updateActionButtons() {
         let hasSelection = selectedEntry != nil
-        let editable = selectedEntry.map { store.hasDocument(id: $0.id) } ?? false
+        let editable = selectedEntry.map { store.canEditDocument(id: $0.id) } ?? false
         editButton.isEnabled = editable
         copyButton.isEnabled = hasSelection
         pinButton.isEnabled = hasSelection
@@ -338,7 +338,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     /// 编辑选中的历史截图：打开文档编辑器（只有带可编辑文档 / 源图的条目可点）
     @objc private func editSelected() {
         guard let entry = selectedEntry else { NSSound.beep(); return }
-        guard store.hasDocument(id: entry.id) else {
+        guard store.canEditDocument(id: entry.id) else {
             NSSound.beep()
             updateActionButtons()
             return
@@ -405,7 +405,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
             selectedID = entries[indexPath.item].id
             updateActionButtons()
         }
-        let editable = store.hasDocument(id: entries[indexPath.item].id)
+        let editable = store.canEditDocument(id: entries[indexPath.item].id)
         let menu = NSMenu()
         let editItem = NSMenuItem(title: L10n.t("编辑…", "Edit…"), action: #selector(editSelected), keyEquivalent: "")
         editItem.target = self
@@ -451,7 +451,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         collectionView.selectItems(at: [indexPath], scrollPosition: [])
         selectedID = entries[indexPath.item].id
         updateActionButtons()
-        if store.hasDocument(id: entries[indexPath.item].id) {
+        if store.canEditDocument(id: entries[indexPath.item].id) {
             editSelected()
         } else {
             copySelected()

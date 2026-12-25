@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
+- 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
+- 源图容量预算：`ShelfStore` 设置快照增可选 `sourceBudgetBytes`（默认 512 MB，选项 256 MB / 512 MB / 1 GB / 2 GB / 4 GB，与最多保存张数互不覆盖，旧快照缺字段默认）；`sourceStorageBytes` / `pruneSourcesIfNeeded` / `enforceSourceBudget`：超预算从最旧独立源图 / 合成底图开始清理（连 doc 一起删、成品保留降级只读），最新一张与刚挂载 / 更新条目始终保留；`attachDocument` / `updateDocument` 自动执行；设置 → 截图 →「截图暂存」加「源图容量上限」下拉，调整即清理
+- 大图保护：`CaptureEditorPolicy`（源图面积 ≤ 6400 万像素且单边 ≤ 32768）；`ShelfStore.canEditDocument`（历史窗口 / 菜单用）；`DocumentEditFlowController.openEditor` 超限时提示「图片过大」只读；仍可复制 / 贴图 / OCR
+- 通知「编辑」竞态：源图后台异步编码期间点击改为短轮询等待（约 1.5 s）再打开，仍失败才走缺文档提示
+- 新增 3 条文案并补齐 9 份 `L10nCatalog*` 译文（每语言 554 条）
+- 测试：`ShelfStoreTests` 补大图阈值 / 预算配置 / 优先级清理 / 大图只读（104 → 146 项）；`MultiWindowCaptureTests` 补独立截图文档映射（90 → 107 项）；全量 60 组 / 5477 项
+
 ### 新增：可编辑文档覆盖跨屏拼图与多窗口「按实际遮罩出图」
 - 通用能力：`Annotation.mapped(by:)` 把 9 种标注几何按仿射变换映射到合成画布坐标（保留 id / 颜色 / 线宽 / 字号 / 格子大小 / 文本内容）；`CrossScreenCombine.viewToCanvasTransform` / `canvasAnnotations` 把某块屏的视图点坐标换算为拼接画布点坐标（按 placement + canvas 点尺寸，含 y 翻转；水平 / 垂直拼接均支持）
 - 跨屏「拼成一张图」：`crossScreenResults` 额外拼一份未标注组合底图作源图，各屏标注换算到画布点坐标写入文档；`CrossScreenPiece` 增 `unannotatedImage`；重复上次选区的跨屏拼成一张也用成品本身作源图文档

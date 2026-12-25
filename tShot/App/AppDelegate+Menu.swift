@@ -170,7 +170,7 @@ extension AppDelegate {
             }
 
             let submenu = NSMenu()
-            if store.hasDocument(id: entry.id) {
+            if store.canEditDocument(id: entry.id) {
                 let edit = NSMenuItem(title: L10n.t("编辑…", "Edit…"), action: #selector(shelfEdit(_:)), keyEquivalent: "")
                 edit.target = self
                 edit.representedObject = entry.id
@@ -211,7 +211,7 @@ extension AppDelegate {
     @objc func shelfEdit(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         let store = ShelfStore()
-        guard store.hasDocument(id: id),
+        guard store.canEditDocument(id: id),
               let entry = store.entries().first(where: { $0.id == id }) else {
             NSSound.beep()
             return

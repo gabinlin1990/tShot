@@ -90,12 +90,7 @@ final class ThumbnailNotificationController: NSWindowController {
     private func handleEdit() {
         dismiss()
         guard let entryID = editEntryID else { return }
-        let store = ShelfStore()
-        guard let entry = store.entries().first(where: { $0.id == entryID }) else {
-            NSSound.beep()
-            return
-        }
-        _ = DocumentEditFlowController.shared.openEditor(for: entry)
+        DocumentEditFlowController.shared.openEntryFromNotification(entryID: entryID)
     }
 
     /// 淡出并关闭（重复调用无害）

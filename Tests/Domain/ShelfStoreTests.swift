@@ -422,6 +422,130 @@ func runShelfStoreTests() -> Int {
     }
 
     // ============================================================
+    // MARK: - 源图容量预算 / 大图限制 / 编辑器可编辑判定
+    // ============================================================
+
+    // 编辑器大图阈值（纯函数）
+    tb.expect(CaptureEditorPolicy.canEdit(width: 3840, height: 2160), "4K 截图可编辑")
+    tb.expect(CaptureEditorPolicy.canEdit(width: 8000, height: 8000), "6400 万像素边界可编辑")
+    tb.expect(!CaptureEditorPolicy.canEdit(width: 8001, height: 8000), "超过 6400 万像素 → 不可编辑")
+    tb.expect(CaptureEditorPolicy.canEdit(width: 32768, height: 100), "单边 32768 像素边界可编辑")
+    tb.expect(!CaptureEditorPolicy.canEdit(width: 32769, height: 100), "单边超过 32768 像素 → 不可编辑")
+    tb.expect(!CaptureEditorPolicy.canEdit(width: 0, height: 100), "零宽 → 不可编辑")
+    tb.expect(!CaptureEditorPolicy.canEdit(width: 100, height: -1), "负高 → 不可编辑")
+    tb.expect(CaptureEditorPolicy.canEdit(pixelSize: CGSize(width: 1000, height: 1000)), "pixelSize 便捷入口")
+
+    // 配置：源图容量上限（版本化快照，与最多保存张数互不覆盖；缺失 → 默认；越界夹取）
+    let budgetSuite = "tShot.tests.shelfSourceBudget"
+    let budgetDefaults = UserDefaults(suiteName: budgetSuite)!
+    budgetDefaults.removePersistentDomain(forName: budgetSuite)
+    tb.expectEqual(ShelfStore.loadSourceBudgetBytes(defaults: budgetDefaults),
+                   ShelfStore.defaultSourceBudgetBytes, "没配过预算 → 默认 512 MB")
+    tb.expectEqual(ShelfStore.sourceBudgetLabel(256 * 1024 * 1024), "256 MB", "预算标签 256 MB")
+    tb.expectEqual(ShelfStore.sourceBudgetLabel(512 * 1024 * 1024), "512 MB", "预算标签 512 MB")
+    tb.expectEqual(ShelfStore.sourceBudgetLabel(1024 * 1024 * 1024), "1 GB", "预算标签 1 GB")
+    tb.expectEqual(ShelfStore.sourceBudgetLabel(4096 * 1024 * 1024), "4 GB", "预算标签 4 GB")
+    ShelfStore.saveSourceBudgetBytes(1024 * 1024 * 1024, defaults: budgetDefaults)
+    tb.expectEqual(ShelfStore.loadSourceBudgetBytes(defaults: budgetDefaults), 1024 * 1024 * 1024,
+                   "存 1 GB → 读回 1 GB")
+    tb.expectEqual(ShelfStore.loadMaxCount(defaults: budgetDefaults), ShelfStore.defaultMaxCount,
+                   "存预算不影响最多张数（默认 10）")
+    ShelfStore.saveMaxCount(25, defaults: budgetDefaults)
+    tb.expectEqual(ShelfStore.loadSourceBudgetBytes(defaults: budgetDefaults), 1024 * 1024 * 1024,
+                   "存张数保留已配预算")
+    ShelfStore.saveSourceBudgetBytes(1, defaults: budgetDefaults)
+    tb.expectEqual(ShelfStore.loadSourceBudgetBytes(defaults: budgetDefaults),
+                   ShelfStore.minSourceBudgetBytes, "预算过小 → 夹到 256 MB")
+    ShelfStore.saveSourceBudgetBytes(Int.max, defaults: budgetDefaults)
+    tb.expectEqual(ShelfStore.loadSourceBudgetBytes(defaults: budgetDefaults),
+                   ShelfStore.maxSourceBudgetBytes, "预算过大 → 夹到 4 GB")
+    ShelfStore.saveMaxCount(12, defaults: budgetDefaults)
+    tb.expectEqual(ShelfStore.loadMaxCount(defaults: budgetDefaults), 12, "存张数读回 12")
+    tb.expectEqual(ShelfStore.loadSourceBudgetBytes(defaults: budgetDefaults),
+                   ShelfStore.maxSourceBudgetBytes, "存张数保留预算 4 GB")
+    if let data = ShelfStore.snapshotData(maxCount: 18) {
+        tb.expectEqual(ShelfStore.sourceBudget(fromSnapshot: data), ShelfStore.defaultSourceBudgetBytes,
+                       "旧快照缺预算字段 → 默认 512 MB")
+    } else {
+        tb.expect(false, "snapshotData 应能编码")
+    }
+    tb.expect(ShelfStore.sourceBudget(fromSnapshot: Data("bad".utf8)) == nil, "损坏快照 → nil")
+    budgetDefaults.removePersistentDomain(forName: budgetSuite)
+
+    // 超预算清理：从最旧源图开始删（doc + source 一起删、成品保留 → 只读）；最新 / 受保护条目保留
+    let budgetDir = root.appendingPathComponent("budget", isDirectory: true)
+    let budgetStore = ShelfStore(directory: budgetDir)
+    func addDocEntry(seed: Int, createdAt: Date) -> ShelfEntry {
+        let entry = budgetStore.add(image: shMakeImage(width: 20, height: 12, seed: seed),
+                                    pointSize: CGSize(width: 10, height: 6),
+                                    createdAt: createdAt, maxCount: 10)!
+        let source = shMakeImage(width: 60, height: 40, seed: seed + 100)
+        let data = ScreenshotOutput.pngData(source)!
+        _ = budgetStore.attachDocument(draftA, sourceImageData: data,
+                                       sourcePixelSize: CGSize(width: 60, height: 40), to: entry.id)
+        return entry
+    }
+    let budgetT = Date(timeIntervalSince1970: 1_700_200_000)
+    let budgetOldEntry = addDocEntry(seed: 51, createdAt: budgetT)
+    let budgetMiddleEntry = addDocEntry(seed: 52, createdAt: budgetT.addingTimeInterval(1))
+    let budgetNewestEntry = addDocEntry(seed: 53, createdAt: budgetT.addingTimeInterval(2))
+    func sourceFileSize(_ id: String) -> Int64 {
+        let attrs = try? fm.attributesOfItem(atPath: budgetStore.sourceImageURL(id: id).path)
+        return (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+    let sizeOld = sourceFileSize(budgetOldEntry.id)
+    let sizeMid = sourceFileSize(budgetMiddleEntry.id)
+    let sizeNew = sourceFileSize(budgetNewestEntry.id)
+    let totalSize = sizeOld + sizeMid + sizeNew
+    tb.expect(sizeOld > 0 && sizeMid > 0 && sizeNew > 0, "源图文件有实际大小")
+    tb.expectEqual(budgetStore.sourceStorageBytes(), totalSize,
+                   "源图占用 = 三张源图文件大小之和（不含成品 PNG）")
+    let budgetOneOver = Int(totalSize - 1)
+    let evictedProtected = budgetStore.pruneSourcesIfNeeded(protecting: budgetMiddleEntry.id,
+                                                            maxBytes: budgetOneOver)
+    tb.expectEqual(evictedProtected, 1, "超预算只清最旧一条（中间条目受保护）")
+    tb.expect(!budgetStore.hasDocument(id: budgetOldEntry.id), "最旧源图被清理 → 不可编辑")
+    tb.expect(!fm.fileExists(atPath: budgetStore.sourceImageURL(id: budgetOldEntry.id).path),
+              "最旧 source.png 已删")
+    tb.expect(!fm.fileExists(atPath: budgetStore.documentURL(id: budgetOldEntry.id).path),
+              "最旧 doc.json 已删")
+    tb.expect(fm.fileExists(atPath: budgetDir.appendingPathComponent(budgetOldEntry.fileName).path),
+              "最旧条目的成品 PNG 保留")
+    tb.expect(budgetStore.hasDocument(id: budgetMiddleEntry.id), "受保护的中间条目仍可编辑")
+    tb.expect(budgetStore.hasDocument(id: budgetNewestEntry.id), "最新源图保留可编辑")
+    let budgetRemaining = Int(sizeMid + sizeNew - 1)
+    tb.expectEqual(budgetStore.pruneSourcesIfNeeded(maxBytes: budgetRemaining), 1,
+                   "再次清理：仅剩最新源图（中间条目被清）")
+    tb.expect(!budgetStore.hasDocument(id: budgetMiddleEntry.id), "中间条目降级只读")
+    tb.expect(budgetStore.hasDocument(id: budgetNewestEntry.id), "最新条目仍可编辑")
+    tb.expectEqual(budgetStore.sourceStorageBytes(), sizeNew, "清理后只剩最新源图占用")
+    tb.expectEqual(budgetStore.pruneSourcesIfNeeded(maxBytes: budgetRemaining), 0,
+                   "已在上限内 → 不清理")
+    tb.expectEqual(budgetStore.pruneSourcesIfNeeded(maxBytes: 1), 0,
+                   "最新源图即使单张超预算也保留")
+    tb.expect(budgetStore.hasDocument(id: budgetNewestEntry.id), "最新条目未被清成只读")
+
+    // 大图条目：hasDocument 仍真，但 canEditDocument 为假（历史窗口编辑置灰；编辑器入口另外弹提示）
+    let hugeEntry = ShelfStore(directory: root.appendingPathComponent("huge", isDirectory: true))
+        .add(image: shMakeImage(width: 20, height: 12, seed: 60), pointSize: CGSize(width: 10, height: 6),
+             createdAt: t0, maxCount: 5)!
+    let hugeStore = ShelfStore(directory: root.appendingPathComponent("huge", isDirectory: true))
+    _ = hugeStore.attachDocument(pristineDraft, sourceImageData: nil, to: hugeEntry.id)
+    tb.expect(hugeStore.canEditDocument(id: hugeEntry.id), "普通尺寸条目 canEditDocument = true")
+    tb.expect(!hugeStore.canEditDocument(id: "not-exists"), "不存在条目 canEditDocument = false")
+    // 手动写一份超大 sourcePixel 尺寸的文档（源图文件仍存在）
+    let hugeDoc = CaptureDocument(sourceFileName: hugeEntry.fileName,
+                                  sourcePixelWidth: 100_000, sourcePixelHeight: 1000,
+                                  canvasSize: CGSize(width: 10, height: 6),
+                                  selection: CGRect(x: 0, y: 0, width: 10, height: 6),
+                                  annotations: [], transform: .identity)
+    if let hugeData = CaptureDocument.encode(hugeDoc) {
+        try? hugeData.write(to: hugeStore.documentURL(id: hugeEntry.id), options: .atomic)
+    }
+    tb.expect(hugeStore.hasDocument(id: hugeEntry.id), "超大文档仍存在（hasDocument 只看文档与源图）")
+    tb.expect(!hugeStore.canEditDocument(id: hugeEntry.id), "超大文档 canEditDocument = false（只读）")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

@@ -1367,6 +1367,8 @@ final class CaptureFlowController {
             throw CaptureError.cropFailed
         }
         let captured = try await multiWindowCapturedImages(ownerIndex: ownerIndex, selection: selection)
+        let background: CGImage? = selection.includesDesktop
+            ? DesktopWallpaper.image(for: owner.screen, pixelSize: plan.canvasSize) : nil
         var annotated: [CGWindowID: CGImage] = [:]
         for target in selection.windows {
             guard let image = captured.images[target.windowID] else { continue }
@@ -1382,14 +1384,42 @@ final class CaptureFlowController {
                 annotated[target.windowID] = image
             }
         }
-        let background: CGImage? = selection.includesDesktop
-            ? DesktopWallpaper.image(for: owner.screen, pixelSize: plan.canvasSize) : nil
         guard let combined = MultiWindowCompose.compose(plan: plan, windowImages: annotated,
                                                         background: background) else {
             throw CaptureError.cropFailed
         }
         let outputRect = multiWindowOutputRect(plan: plan, canvas: canvas)
-        return finishedComposition(image: combined, selection: outputRect, transform: transform)
+
+        // 独立截图的可编辑文档：再拼一份未标注的平铺底图作源图，把遮罩视图里的标注换算到平铺画布点坐标
+        let canvasPoints = MultiWindowCompose.canvasPointSize(of: plan)
+        var documentDraft: CaptureDocumentDraft?
+        var sourceImage: CGImage?
+        if let base = MultiWindowCompose.compose(plan: plan, windowImages: captured.images,
+                                                 background: background) {
+            var mappings: [MultiWindowCompose.WindowMapping] = []
+            for target in selection.windows {
+                guard captured.images[target.windowID] != nil,
+                      let fullViewRect = viewRectForWindowFullFrame(target, owner: owner),
+                      let transform = MultiWindowCompose.viewToCanvasTransform(
+                        plan: plan, windowID: target.windowID, fullViewRect: fullViewRect
+                      ) else { continue }
+                mappings.append(MultiWindowCompose.WindowMapping(viewRect: fullViewRect, transform: transform))
+            }
+            let canvasAnnotations = MultiWindowCompose.canvasAnnotations(annotations, windows: mappings)
+            if SelectionGeometry.isValid(CGRect(origin: .zero, size: canvasPoints)) {
+                let draft = CaptureDocumentDraft(
+                    canvasSize: canvasPoints,
+                    selection: CGRect(origin: .zero, size: canvasPoints),
+                    annotations: canvasAnnotations,
+                    transform: transform
+                )
+                documentDraft = draft
+                // 全画布无标注无变换：源图就是成品本身，不重复存一张平铺底图
+                sourceImage = draft.isPristineFullCanvas ? nil : base
+            }
+        }
+        return finishedComposition(image: combined, selection: outputRect, transform: transform,
+                                   document: documentDraft, sourceImage: sourceImage)
     }
 
     /// 多窗口选区按 O / OCR 按钮：识别合成后的画布（异步合成 → 关遮罩 → 交给 OCR）

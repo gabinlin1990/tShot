@@ -612,6 +612,21 @@ extension SettingsWindowController {
                     "每次截图成功自动存入，最新在前，超出丢最旧；快捷键贴图默认贴最新一张。",
                     "Every successful capture is shelved automatically, newest first; the oldest is dropped past the limit. The pin shortcut pins the newest one."
                 ))
+
+                let budgets = ShelfStore.sourceBudgetOptionsBytes
+                let currentBudget = ShelfStore.loadSourceBudgetBytes()
+                let budgetIndex = budgets.enumerated().min { lhs, rhs in
+                    abs(lhs.element - currentBudget) < abs(rhs.element - currentBudget)
+                }?.offset ?? 1
+                self.addPopupRow(to: b, label: L10n.t("源图容量上限", "Source image budget"),
+                                 popup: self.sourceBudgetPopup, popupWidth: 110,
+                                 titles: budgets.map { ShelfStore.sourceBudgetLabel($0) },
+                                 selectedIndex: budgetIndex,
+                                 action: #selector(self.sourceBudgetChanged))
+                self.addHint(to: b, L10n.t(
+                    "可编辑文档的源图 / 合成底图总占用超过上限时，从最旧开始清理（成品保留、对应条目变只读；最新一张源图保留）。",
+                    "When editable source images exceed this budget, the oldest are cleared first (final images stay; those items become read-only; the newest source is kept)."
+                ))
             }
         ]
     }

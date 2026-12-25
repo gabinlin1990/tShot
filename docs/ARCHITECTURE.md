@@ -15,11 +15,11 @@ tShot/
 ├── Domain/             # 纯逻辑层（86 个文件，全部有/可写单测）
 │   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionDragState（手势期临时状态）、SelectionTooltipState（悬停气泡状态机）、ColorPickerState（色盘 HSV 取值）、TextEditingState（文本编辑值状态）、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
 │   ├── 跨屏合成：CrossScreenCompose、CrossScreenCombine（两块屏各一个选区的拼接：按屏幕位置 / 选择顺序、1x+2x 归一、空白透明；`viewToCanvasTransform` / `canvasAnnotations` 把各屏视图标注换算到拼接画布点坐标）
-│   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级、出图方式与选择条布局）、MultiWindowCompose（独立截图：完整窗口网格平铺方案 + 拼图 / 壁纸底板 / 空白透明；按实际遮罩出图 maskedImage）
+│   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级、出图方式与选择条布局）、MultiWindowCompose（独立截图：完整窗口网格平铺方案 + 拼图 / 壁纸底板 / 空白透明 + 窗口视图标注 → 平铺画布换算 `viewToCanvasTransform` / `canvasAnnotations`；按实际遮罩出图 maskedImage）
 │   ├── 标注模型与渲染：Annotation*（含 Codable；`Annotation.mapped(by:)` 合成画布坐标映射，线宽/字号/颜色/id 不变）、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
 │   ├── 持久化：VersionedSnapshotStore（版本化 JSON 快照唯一传输层：protocol VersionedSnapshot + encode/decode/load/save/clear，11 个 store 共用，不碰字段语义）
 │   ├── 设置页排版：SettingsFormLayout（行高由界面按字体实测传入；分区高度 / 页面高度 / 行与分区槽位自上而下计算，文案换行自动撑高、不重叠）
-│   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（原始分辨率冻结快照：整屏原图 1:1 存 mmap 临时映射、遮罩底图原生像素显示）、ScreenshotOutput、CaptureDocument（可编辑截图文档：未标注源图 + 选区 + 矢量标注 + 整图变换，版本化 JSON 编解码 / 合法性校验；标注与变换的 Codable）、ShelfStore（暂存读写 + 可编辑文档 / 源图读写 + 历史原地更新 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
+│   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（原始分辨率冻结快照：整屏原图 1:1 存 mmap 临时映射、遮罩底图原生像素显示）、ScreenshotOutput、CaptureDocument（可编辑截图文档：未标注源图 + 选区 + 矢量标注 + 整图变换，版本化 JSON 编解码 / 合法性校验；标注与变换的 Codable；`CaptureEditorPolicy` 大图像素阈值；`ComposedCanvasGeometry` 合成画布视图点 → 画布点换算）、ShelfStore（暂存读写 + 可编辑文档 / 源图读写 + 历史原地更新 + 源图容量预算清理 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
 │   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n / L10nCatalog（中英源码 + `%@` 占位符 + 9 份译文表，11 种界面语言）、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 各语言标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
 ├── UI/                 # AppKit 视图与窗口控制器
@@ -32,7 +32,7 @@ tShot/
 │   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗 + 翻译行 / 原文译文切换）
 │   └── ThumbnailNotificationController（缩略通知浮窗；带可编辑文档时右下角「编辑」按钮直接开历史编辑器）
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
-│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知，确认时把可编辑文档（单屏普通截图 / 全屏 / 窗口直达 / 重复上次选区 / 跨屏拼成一张与分别当两次 / 多窗口按实际遮罩出图）附着到暂存条目；`start(ocr:)` 全局 OCR 选区自动识别）
+│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知，确认时把可编辑文档（单屏普通截图 / 全屏 / 窗口直达 / 重复上次选区 / 跨屏拼成一张与分别当两次 / 多窗口独立 / 按实际遮罩出图）附着到暂存条目；`start(ocr:)` 全局 OCR 选区自动识别）
 │   ├── DocumentEditFlowController.swift（历史重编辑流程：读文档 + 源图 → 打开编辑器 → 确认 / 保存 / 贴图 / 复制时重新渲染、原地更新暂存并复用确认动作输出；默认动作 `.save` 走保存面板、取消留编辑器）
 │   ├── OCRSelectionService.swift（选区裁剪 → OCR 识别 → 结果浮窗 / 错误文案）
 │   ├── RecordingFlowController.swift（+Preview / +Alerts）

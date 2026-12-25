@@ -19,6 +19,35 @@ final class DocumentEditFlowController {
     /// 当前是否有编辑窗口打开（供外部判断互斥 / 菜单状态）
     var isEditing: Bool { editor != nil }
 
+    /// 从确认通知上的「编辑」进入：源图在后台异步编码落盘，通知刚弹出时文档可能还差几百毫秒就绪；
+    /// 未就绪则短轮询等待（约 1.5 秒），成功即打开，最终仍没有文档再走正常提示
+    func openEntryFromNotification(entryID: String) {
+        retryOpenFromNotification(entryID: entryID, attemptsLeft: 10)
+    }
+
+    private func retryOpenFromNotification(entryID: String, attemptsLeft: Int) {
+        if let editor {
+            editor.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let store = ShelfStore()
+        guard let entry = store.entries().first(where: { $0.id == entryID }) else {
+            NSSound.beep()
+            return
+        }
+        if store.hasDocument(id: entryID) {
+            _ = openEditor(for: entry)
+            return
+        }
+        guard attemptsLeft > 0 else {
+            _ = openEditor(for: entry)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.retryOpenFromNotification(entryID: entryID, attemptsLeft: attemptsLeft - 1)
+        }
+    }
+
     /// 打开某条暂存的可编辑窗口；文档或源图缺失返回 false（不崩、给出提示）
     @discardableResult
     func openEditor(for entry: ShelfEntry) -> Bool {
@@ -27,8 +56,20 @@ final class DocumentEditFlowController {
             return true
         }
         let store = ShelfStore()
-        guard let document = store.document(for: entry),
-              let source = store.sourceImage(for: document),
+        guard let document = store.document(for: entry) else {
+            showAlert(title: L10n.t("无法编辑", "Can't Edit"),
+                      message: L10n.t("这条截图缺少可编辑源图或文档（可能已被清理）。仍可复制 / 贴图 / 识别文字。",
+                                      "This screenshot has no editable source or document (it may have been cleaned up). Copy, pin, or recognize text instead."))
+            return false
+        }
+        guard CaptureEditorPolicy.canEdit(width: document.sourcePixelWidth,
+                                         height: document.sourcePixelHeight) else {
+            showAlert(title: L10n.t("无法编辑", "Can't Edit"),
+                      message: L10n.t("图片过大，暂不支持在编辑器中重新编辑。仍可复制 / 贴图 / 识别文字。",
+                                      "This image is too large to re-edit in the editor. Copy, pin, or recognize text instead."))
+            return false
+        }
+        guard let source = store.sourceImage(for: document),
               let snapshot = ScreenSnapshot(image: source) else {
             showAlert(title: L10n.t("无法编辑", "Can't Edit"),
                       message: L10n.t("这条截图缺少可编辑源图或文档（可能已被清理）。仍可复制 / 贴图 / 识别文字。",
