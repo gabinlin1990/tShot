@@ -181,21 +181,57 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(textItems, id: "toolbar.slider")?.label, "字号：24（拖动调整）", "中文：文本滑块标签 = 字号")
     tb.expectEqual(aItem(textItems, id: "toolbar.customColor")?.value, "已选中", "色盘打开时自定义颜色带选中值")
 
-    // 马赛克工具：没有颜色圆点，多一个「马赛克类型」按钮
+    // 打码工具：默认马赛克没有颜色圆点，多一个「打码类型」按钮
     let mosaicLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds,
                                                     showsAttributes: true, styleKind: .mosaic,
                                                     toolCount: tools.count, colorCount: 5)
     guard let mosaicLayout else {
-        tb.expect(false, "马赛克工具布局应存在")
+        tb.expect(false, "打码工具布局应存在")
         return tb.failures
     }
     let mosaicItems = AccessibilityItems.toolbarItems(
         layout: mosaicLayout, tools: tools, styleKind: .mosaic, lineWidth: 12,
         canUndo: false, canRedo: false, activeTool: .mosaic, selectedColorIndex: nil, isPickerOpen: false)
-    tb.expect(mosaicItems.filter { $0.id.hasPrefix("toolbar.color.") }.isEmpty, "马赛克工具：不暴露颜色圆点")
-    tb.expectEqual(aItem(mosaicItems, id: "toolbar.mosaicType")?.label, "马赛克类型", "中文：马赛克类型按钮标签")
+    tb.expect(mosaicItems.filter { $0.id.hasPrefix("toolbar.color.") }.isEmpty, "马赛克样式：不暴露颜色圆点")
+    tb.expectEqual(aItem(mosaicItems, id: "toolbar.mosaicType")?.label, "打码类型", "中文：打码类型按钮标签")
+    tb.expectEqual(aItem(mosaicItems, id: "toolbar.mosaicType")?.value, "马赛克", "中文：类型按钮值 = 当前样式")
     tb.expectEqual(aItem(mosaicItems, id: "toolbar.slider")?.label, "马赛克格子大小：12（拖动调整）",
                  "中文：马赛克滑块标签 = 格子大小")
+
+    // 高斯模糊：同样没有颜色圆点，滑块文案换成模糊半径
+    let blurLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds,
+                                                  showsAttributes: true, styleKind: .mosaic,
+                                                  toolCount: tools.count, colorCount: 5,
+                                                  redactionStyle: .gaussianBlur)
+    guard let blurLayout else {
+        tb.expect(false, "高斯模糊布局应存在")
+        return tb.failures
+    }
+    let blurItems = AccessibilityItems.toolbarItems(
+        layout: blurLayout, tools: tools, styleKind: .mosaic, lineWidth: 12,
+        canUndo: false, canRedo: false, activeTool: .mosaic, selectedColorIndex: nil, isPickerOpen: false,
+        redactionStyle: .gaussianBlur)
+    tb.expect(blurItems.filter { $0.id.hasPrefix("toolbar.color.") }.isEmpty, "高斯模糊：不暴露颜色圆点")
+    tb.expectEqual(aItem(blurItems, id: "toolbar.mosaicType")?.value, "高斯模糊", "中文：类型按钮值 = 高斯模糊")
+    tb.expectEqual(aItem(blurItems, id: "toolbar.slider")?.label, "模糊半径：12（拖动调整）",
+                 "中文：高斯模糊滑块标签 = 模糊半径")
+
+    // 纯色色块：显示颜色圆点、不显示大小滑块，类型按钮值为「纯色色块」
+    let solidLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds,
+                                                   showsAttributes: true, styleKind: .mosaic,
+                                                   toolCount: tools.count, colorCount: 5,
+                                                   redactionStyle: .solidFill)
+    guard let solidLayout else {
+        tb.expect(false, "纯色色块布局应存在")
+        return tb.failures
+    }
+    let solidItems = AccessibilityItems.toolbarItems(
+        layout: solidLayout, tools: tools, styleKind: .mosaic, lineWidth: 12,
+        canUndo: false, canRedo: false, activeTool: .mosaic, selectedColorIndex: nil, isPickerOpen: false,
+        redactionStyle: .solidFill)
+    tb.expectEqual(solidItems.filter { $0.id.hasPrefix("toolbar.color.") }.count, 5, "纯色色块：暴露 5 个颜色圆点")
+    tb.expectEqual(aItem(solidItems, id: "toolbar.mosaicType")?.value, "纯色色块", "中文：类型按钮值 = 纯色色块")
+    tb.expect(aItem(solidItems, id: "toolbar.slider") == nil, "纯色色块：不暴露大小滑块")
 
     // 元素 id 不重复（VoiceOver 靠它区分元素）
     let ids = expandedItems.map(\.id)

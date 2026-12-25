@@ -1,4 +1,5 @@
 import Cocoa
+import CoreImage
 import CoreText
 
 /// 标注的**唯一绘制实现**：屏幕预览（SelectionView）和最终导出（AnnotationRenderer）都调这里，
@@ -7,18 +8,21 @@ import CoreText
 /// 约定：
 /// - 所有几何都用「视图坐标」：单位点、y 向上、左下原点（和 `Annotation` 里存的一致）。
 /// - 调用方负责把 context 的 CTM 设好：预览时就是视图坐标本身；导出时由 `AnnotationRenderer`
-///   把视图坐标映射到输出像素。线宽、字号、箭头头部、马赛克格子都随 CTM 一起缩放，
+///   把视图坐标映射到输出像素。线宽、字号、箭头头部、马赛克格子 / 模糊半径都随 CTM 一起缩放，
 ///   所以这里不需要第二套「点 → 像素」换算。
-/// - 马赛克要读源图取样，源图和「视图坐标 → 源图像素（左上原点）」的映射由 `MosaicSource` 提供：
-///   预览传整屏冻结图，导出传裁剪后的图。
+/// - 马赛克 / 高斯模糊要读源图取样，源图和「视图坐标 → 源图像素（左上原点）」的映射由
+///   `MosaicSource` 提供：预览传整屏冻结图，导出传裁剪后的图。
 enum AnnotationPainter {
-    /// 马赛克取样源
+    /// 打码取样源（马赛克 / 高斯模糊）
     struct MosaicSource {
         /// 源图（像素）
         let image: CGImage
         /// 视图坐标（左下原点，点）→ 源图像素（左上原点）
         let viewToImage: CGAffineTransform
     }
+
+    /// 高斯模糊复用同一个 CIContext（线程安全；避免每次重绘都重建）
+    private static let ciContext = CIContext(options: [.workingColorSpace: NSNull()])
 
     // MARK: - 对外入口
 
@@ -62,9 +66,9 @@ enum AnnotationPainter {
         case .step(let center, let number):
             drawStep(center: center, number: number, color: annotation.color, lineWidth: lineWidth, in: context)
 
-        case .mosaic(let rect):
-            // lineWidth 对马赛克 = 格子大小（点）
-            drawMosaic(rect, blockSize: lineWidth, mosaic: mosaic, in: context)
+        case .redaction(let rect, let style):
+            drawRedaction(rect, style: style, color: annotation.color, lineWidth: lineWidth,
+                          mosaic: mosaic, in: context)
         }
     }
 
@@ -199,7 +203,22 @@ enum AnnotationPainter {
         return (0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent) > 0.62
     }
 
-    // MARK: - 马赛克
+    // MARK: - 隐私打码（马赛克 / 高斯模糊 / 纯色色块）
+
+    /// lineWidth 对打码：马赛克 = 格子大小（点），高斯模糊 = 模糊半径（点）；纯色色块用 color 填充
+    private static func drawRedaction(_ rect: CGRect, style: RedactionStyle, color: NSColor,
+                                      lineWidth: CGFloat, mosaic: MosaicSource?, in context: CGContext) {
+        guard rect.width >= 1, rect.height >= 1 else { return }
+        switch style {
+        case .mosaic:
+            drawMosaic(rect, blockSize: lineWidth, mosaic: mosaic, in: context)
+        case .gaussianBlur:
+            drawGaussianBlur(rect, radius: lineWidth, mosaic: mosaic, in: context)
+        case .solidFill:
+            context.setFillColor(color.cgColor)
+            context.fill(rect)
+        }
+    }
 
     /// 像素化：从源图裁出对应区域 → 缩小取样（取平均色块）→ 最近邻放大铺回标注矩形
     private static func drawMosaic(_ rect: CGRect, blockSize: CGFloat, mosaic: MosaicSource?,
@@ -236,6 +255,37 @@ enum AnnotationPainter {
         context.saveGState()
         context.interpolationQuality = .none   // 最近邻放大 → 方块马赛克
         context.draw(smallImage, in: rect)
+        context.restoreGState()
+    }
+
+    /// 高斯模糊：从源图裁出对应区域 → CoreImage CIGaussianBlur（先 clamp 扩展避免边缘透明）→ 画回标注矩形
+    private static func drawGaussianBlur(_ rect: CGRect, radius: CGFloat, mosaic: MosaicSource?,
+                                         in context: CGContext) {
+        guard let mosaic, rect.width >= 1, rect.height >= 1 else { return }
+        let image = mosaic.image
+        let imageBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+
+        // 视图坐标 → 源图像素区（左上原点）
+        let pixelRect = rect.applying(mosaic.viewToImage).standardized
+        let clipped = pixelRect.intersection(imageBounds).integral
+        guard !clipped.isNull, clipped.width >= 1, clipped.height >= 1,
+              let source = image.cropping(to: clipped) else { return }
+
+        // 模糊半径按「源图像素」算：视图点 × 源图每点像素数
+        let scale = abs(mosaic.viewToImage.a)
+        let pixelRadius = max(1, radius * scale)
+        let input = CIImage(cgImage: source)
+        let blurred = input.clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: pixelRadius])
+            .cropped(to: input.extent)
+        guard let output = ciContext.createCGImage(blurred, from: input.extent) else { return }
+
+        // 画回「被裁区域」在视图坐标里的位置（标注超出源图时只画交集，不拉伸）
+        let viewRect = clipped.applying(mosaic.viewToImage.inverted()).standardized
+        context.saveGState()
+        context.clip(to: rect)
+        context.interpolationQuality = .medium
+        context.draw(output, in: viewRect)
         context.restoreGState()
     }
 }

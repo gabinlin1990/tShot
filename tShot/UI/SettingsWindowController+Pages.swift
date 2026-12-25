@@ -674,8 +674,8 @@ extension SettingsWindowController {
 
                 self.addLabelRow(to: b, L10n.t("大小", "Size"), width: 60, weight: .medium)
                 self.addHint(to: b, L10n.t(
-                    "线宽 / 字号 / 马赛克格子大小同样自动记住，在工具属性区拖滑块调整。",
-                    "Line width / font size / mosaic block size are remembered too; adjust with the slider in the tool options."
+                    "线宽 / 字号 / 打码大小同样自动记住，在工具属性区拖滑块调整；打码类型（马赛克 / 高斯模糊 / 纯色色块）也会记住。",
+                    "Line width / font size / redaction size and type (mosaic / Gaussian blur / solid fill) are remembered too; adjust in the tool options."
                 ))
 
                 self.styleResetButton = self.addButtonRow(

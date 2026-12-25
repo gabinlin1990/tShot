@@ -13,7 +13,7 @@ enum SelectionToolbarTooltip {
             return L10n.t("颜色：%@", "Color: %@", colorName(index))
         case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
         case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
-        case .mosaicType: return L10n.t("马赛克类型", "Mosaic type")
+        case .mosaicType: return L10n.t("打码类型", "Redaction type")
         case .undo: return SelectionShortcuts.tip(for: .undo)
         case .redo: return SelectionShortcuts.tip(for: .redo)
         case .pin: return SelectionShortcuts.tip(for: .pin)
@@ -32,7 +32,7 @@ enum SelectionToolbarTooltip {
             return L10n.t("颜色：%@", "Color: %@", colorName(index))
         case .customColor: return L10n.t("自定义颜色（色盘）", "Custom color (color wheel)")
         case .font: return L10n.t("字体（点击选择系统字体）", "Font (choose system font)")
-        case .mosaicType: return L10n.t("马赛克类型", "Mosaic type")
+        case .mosaicType: return L10n.t("打码类型", "Redaction type")
         case .undo: return SelectionShortcuts.label(for: .undo)
         case .redo: return SelectionShortcuts.label(for: .redo)
         case .pin: return SelectionShortcuts.label(for: .pin)
@@ -54,15 +54,24 @@ enum SelectionToolbarTooltip {
         }
     }
 
-    /// 属性区大小滑块的悬停说明（按工具区分线宽 / 字号 / 格子大小，带当前值）
-    static func sliderTip(kind: AnnotationTool, value: CGFloat) -> String {
+    /// 属性区大小滑块的悬停说明（按工具 / 打码样式区分线宽 / 字号 / 格子大小 / 模糊半径，带当前值）
+    static func sliderTip(kind: AnnotationTool, redactionStyle: RedactionStyle = .mosaic,
+                          value: CGFloat) -> String {
         let text = SelectionToolbarPainter.formatLineWidth(value)
         switch kind {
-        case .text: return L10n.t("字号：%@（拖动调整）", "Font size: %@ (drag)", String(describing: (text)))
-        case .mosaic: return L10n.t("马赛克格子大小：%@（拖动调整）", "Mosaic block size: %@ (drag)", String(describing: (text)))
-        case .highlighter: return L10n.t("高亮粗细：%@（拖动调整）", "Highlighter width: %@ (drag)", String(describing: (text)))
-        case .step: return L10n.t("序号大小：%@（拖动调整）", "Step size: %@ (drag)", String(describing: (text)))
-        default: return L10n.t("线宽：%@（拖动调整）", "Line width: %@ (drag)", String(describing: (text)))
+        case .text: return L10n.t("字号：%@（拖动调整）", "Font size: %@ (drag)", text)
+        case .mosaic:
+            switch redactionStyle {
+            case .gaussianBlur:
+                return L10n.t("模糊半径：%@（拖动调整）", "Blur radius: %@ (drag)", text)
+            case .solidFill:
+                return L10n.t("大小：%@（拖动调整）", "Size: %@ (drag)", text)
+            case .mosaic:
+                return L10n.t("马赛克格子大小：%@（拖动调整）", "Mosaic block size: %@ (drag)", text)
+            }
+        case .highlighter: return L10n.t("高亮粗细：%@（拖动调整）", "Highlighter width: %@ (drag)", text)
+        case .step: return L10n.t("序号大小：%@（拖动调整）", "Step size: %@ (drag)", text)
+        default: return L10n.t("线宽：%@（拖动调整）", "Line width: %@ (drag)", text)
         }
     }
 }

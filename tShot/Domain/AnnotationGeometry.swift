@@ -224,8 +224,8 @@ enum AnnotationGeometry {
             return .ellipse(rect: movedRect(rect))
         case .text(let rect, let text, let family):
             return .text(rect: movedRect(rect), text: text, fontFamily: family)
-        case .mosaic(let rect):
-            return .mosaic(rect: movedRect(rect))
+        case .redaction(let rect, let style):
+            return .redaction(rect: movedRect(rect), style: style)
         case .arrow(let tail, let tip):
             let moved = movedArrow(tail: tail, tip: tip, delta: delta, within: bounds)
             return .arrow(from: moved.tail, to: moved.tip)
