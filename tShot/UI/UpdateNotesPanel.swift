@@ -104,19 +104,11 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         scroll.frame = scrollFrame
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false
-        // 滚轮速度：NSScrollView 的 verticalLineScroll 默认只有 10pt（不到一行正文高），
-        // 传统滚轮（hasPreciseScrollingDeltas = false，按「行」给增量）滚一格只挪约 10pt，
-        // 长更新说明会明显发黏、「阻力大」。按正文行高 × 3 设置（如走原生兜底也有 3 行/格）；
-        // 滚动统一交给 NSScrollView 原生处理：触控板 / 妙控鼠标用系统的精确像素增量与惯性，
-        // 传统滚轮按这里的行高步长滚动；不再自建 scrollWheel 监听 / 缓动（会丢小增量、吞掉原生滚动）。
-        let bodyFont = NSFont.systemFont(ofSize: UpdateNotesFormatter.bodyFontSize)
-        let bodyLineHeight = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading) + 3
-        let lineStep = bodyLineHeight * 3
-        scroll.verticalLineScroll = lineStep
-        scroll.verticalPageScroll = max(scrollFrame.height - bodyLineHeight * 2, bodyLineHeight)
+        // 滚动样式全部交回系统默认：不写死 scrollerStyle = .overlay / autohidesScrollers = true
+        // （跟随「系统设置 → 外观 → 显示滚动条」：鼠标用户看到可拖的原生滚动条、触控板随滚动浮现）；
+        // 也不放大 verticalLineScroll / verticalPageScroll（曾按正文 3 行高设成 57pt，是系统默认 10pt 的
+        // 5.7 倍，鼠标滚轮一格跳 2~3 行，发冲不像原生）；不自建 scrollWheel 监听 / 缓动（会丢小增量、吞原生滚动）
         if let textView = scroll.documentView as? NSTextView {
             textView.drawsBackground = false
             textView.isEditable = false
