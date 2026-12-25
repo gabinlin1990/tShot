@@ -61,7 +61,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - **工具栏布局** 新增长截图按钮断言（在撤销左边、点击命中 → `.longCapture`）。
 - **状态栏图标开关**（`Tests/Domain/StatusBarVisibilityTests.swift`，8 项）：默认隐藏、打开/关闭读回一致、值变化才发通知、UserDefaults 键名固定、开关文案（设置与首次引导共用）非空。
 - **状态栏 logo 图标**（`Tests/Domain/StatusBarIconTests.swift`，9 项）：尺寸 18×18、template（随菜单栏深浅色灰色着色）、2x 位图验证「水」「丁」两处有墨且中间留白、`makeImage(size:)` 自定义尺寸仍为 template。
-- **本地化 & 悬停说明**（`Tests/Domain/L10nTooltipTests.swift`，110 项）：语言解析（跟随系统简繁中文 / 英 / 日 / 韩 / 法 / 德 / 西 / 葡 / 意 / 俄与回退、显式语言覆盖）、取文案与 `%@` / `%1$@` 占位符替换、9 份译文表完整性（每语言 536 条、非空、占位符数量一致）、工具栏各按钮与滑块悬停说明（中/英、标题 + 当前快捷键 + 本地化工具说明、确认按钮跟随确认动作、色点越界回退、滑块带当前值）、简洁无障碍标签、语言选项名。
+- **本地化 & 悬停说明**（`Tests/Domain/L10nTooltipTests.swift`，110 项）：语言解析（跟随系统简繁中文 / 英 / 日 / 韩 / 法 / 德 / 西 / 葡 / 意 / 俄与回退、显式语言覆盖）、取文案与 `%@` / `%1$@` 占位符替换、9 份译文表完整性（每语言 538 条、非空、占位符数量一致）、工具栏各按钮与滑块悬停说明（中/英、标题 + 当前快捷键 + 本地化工具说明、确认按钮跟随确认动作、色点越界回退、滑块带当前值）、简洁无障碍标签、语言选项名。
 - 输出 `✅ N 项断言全部通过` 即通过（失败会以非 0 退出码结束，可挂 CI / git hook）。
 
 改动 `SelectionView` 的交互或 `ScreenCapturer` 的坐标换算后，先跑这个脚本再提交。
