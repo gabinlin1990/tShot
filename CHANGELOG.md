@@ -36,6 +36,12 @@
 - 新增 `docs/RELEASE_NOTES.md` 作为用户可见发版说明唯一出处：按 `功能 / 修复 / 优化` 分类、只写产品层面不提技术细节；GitHub Release 正文、App 内更新弹窗与 appcast `history` 都取它（`make-release.sh` 不再从 `CHANGELOG.md` 摘技术条目进 history）
 - 新增项目发版 skill `.opencode/skills/release/SKILL.md`；同步 `docs/RELEASE.md`、`AGENTS.md`
 
+### 修复：截图把自己的设置等窗口排除了（自己截不了自己）
+- 根因：全屏冻结抓取一律按自家 PID / bundle 排除全部自家窗口（只有贴图窗例外），设置 / 历史 / 更新说明 / OCR 结果等自家窗口在遮罩里直接消失；窗口吸附候选和窗口截图也按自家 PID / 进程名过滤，鼠标划过 / 窗口截图都选不中自家窗口
+- 修复：`captureFullScreen / captureFrozenScreens` 新增 `includesOwnWindows`——选区截图 / 全屏截图 / 重复上次选区 / 取色抓屏传 `true`（自家普通窗口照常入画）；录屏 / 录屏选区保持 `false`（继续排除自家窗口以隐藏控制条 / 红框，且录制本身也排除自家 App）
+- `WindowCandidateProvider`：窗口吸附 / 悬停高亮不再过滤自家普通窗口（`layer == 0` 仍滤掉遮罩 / 浮窗 / 状态栏项）；窗口截图候选同样放开自家普通窗口；录屏选区显式排除并在设置 `isRecordingPicker` 后重抓候选
+- 测试：`WindowCapturePickerTests` 补「调用方不排自家进程时保留自家普通窗口」断言；`scripts/test.sh` 56 组 4840 项
+
 ## [1.0.44] - 2026-12-24
 
 ### 修复：发现新版本更新说明滚动不够丝滑（对妙控鼠标 / 触控板更友好）
@@ -47,14 +53,6 @@
 ### 修复：录屏后预览窗 MP4 黑屏（保存出来的文件正常）
 - 根因：录后预览的 GIF 帧视图 `imageView` 默认可见且是黑底，层级叠在 `AVPlayerLayer` 的 `videoView` 上面；MP4 模式只附着了 player、没隐藏 `imageView`，预览区被黑色 `imageView` 整个盖住——临时 mp4 文件本身正常，所以保存后播放没问题
 - 修复：`PreviewView` 默认两个画面都隐藏；`attach(player:)` 只显示 `videoView` 并隐藏/清空 `imageView`，`attachFrame(_:)` 只显示 `imageView` 并隐藏 `videoView`；`VideoView` 在 `attach / setFrameSize / layout / viewDidMoveToWindow` 同步 `AVPlayerLayer` 的 frame 与 Retina contentsScale（顺手排除子层零尺寸 / 发虚）
-
-## [Unreleased]
-
-### 修复：截图把自己的设置等窗口排除了（自己截不了自己）
-- 根因：全屏冻结抓取一律按自家 PID / bundle 排除全部自家窗口（只有贴图窗例外），设置 / 历史 / 更新说明 / OCR 结果等自家窗口在遮罩里直接消失；窗口吸附候选和窗口截图也按自家 PID / 进程名过滤，鼠标划过 / 窗口截图都选不中自家窗口
-- 修复：`captureFullScreen / captureFrozenScreens` 新增 `includesOwnWindows`——选区截图 / 全屏截图 / 重复上次选区 / 取色抓屏传 `true`（自家普通窗口照常入画）；录屏 / 录屏选区保持 `false`（继续排除自家窗口以隐藏控制条 / 红框，且录制本身也排除自家 App）
-- `WindowCandidateProvider`：窗口吸附 / 悬停高亮不再过滤自家普通窗口（`layer == 0` 仍滤掉遮罩 / 浮窗 / 状态栏项）；窗口截图候选同样放开自家普通窗口；录屏选区显式排除并在设置 `isRecordingPicker` 后重抓候选
-- 测试：`WindowCapturePickerTests` 补「调用方不排自家进程时保留自家普通窗口」断言；`scripts/test.sh` 56 组 4840 项
 
 ## [1.0.42] - 2026-12-24
 

@@ -25,7 +25,7 @@ bash scripts/release.sh             # 默认 patch 递增；新功能可 --bump 
 2. 校验发版说明结构（只允许 `功能 / 修复 / 优化`，且每类有内容）
 3. 跑 `scripts/test.sh`
 4. 更新版本号（`MARKETING_VERSION`）与构建号（`CURRENT_PROJECT_VERSION` +1）
-5. 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档为 `## [x.y.z] - 日期`
+5. 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档为 `## [x.y.z] - 日期`（顶部保留新的空 `[Unreleased]` 供下次填写）
 6. 调 `scripts/make-release.sh --notes-file ...` 打包 Release zip 并生成 `appcast.json`
 7. 提交 `release: vX.Y.Z（简述）`、打 tag `vX.Y.Z`、`git push`、`gh release create` 上传 zip 与 `appcast.json`
 

@@ -234,7 +234,7 @@ path, version, today = sys.argv[1:4]
 text = open(path, encoding="utf-8").read()
 new_text, count = re.subn(
     r"^## \[Unreleased\][^\n]*$",
-    f"## [{version}] - {today}",
+    f"## [Unreleased]\n\n## [{version}] - {today}",
     text,
     count=1,
     flags=re.M,
