@@ -40,17 +40,20 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     tb.expect(!FirstLaunchGuide.footer().isEmpty, "引导底部说明非空")
 
     let rows = FirstLaunchGuide.hotkeyRows(capture: .defaultValue, recording: .recordingDefaultValue, pin: .pinDefaultValue)
-    tb.expectEqual(rows.count, 8, "引导列出 8 个热键（截图 / 全屏 / 窗口 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色）")
+    tb.expectEqual(rows.count, 10, "引导列出 10 个热键（截图 / 全屏 / 窗口 / 录屏 / 全屏录屏 / 窗口录屏 / 贴图 / 历史截图 / 文字识别 / 取色）")
+    tb.expectEqual(rows.count, FirstLaunchGuide.hotkeyRowCount, "引导热键行数与窗口高度计数一致")
     tb.expectEqual(rows[0].value, HotKeyConfig.defaultValue.displayString, "第一行 = 截图热键")
     tb.expectEqual(rows[1].value, HotKeyConfig.fullScreenDefaultValue.displayString, "第二行 = 全屏截图热键")
     tb.expectEqual(rows[2].value, HotKeyConfig.windowDefaultValue.displayString, "第三行 = 窗口截图热键")
     tb.expectEqual(rows[3].value, HotKeyConfig.recordingDefaultValue.displayString, "第四行 = 录屏热键")
-    tb.expectEqual(rows[4].value, HotKeyConfig.pinDefaultValue.displayString, "第五行 = 贴图热键")
-    tb.expectEqual(rows[5].value, HotKeyConfig.historyDefaultValue.displayString, "第六行 = 历史截图热键")
-    tb.expectEqual(rows[6].value, HotKeyConfig.ocrDefaultValue.displayString, "第七行 = 文字识别热键")
-    tb.expectEqual(rows[7].value, HotKeyConfig.colorPickerDefaultValue.displayString, "第八行 = 取色热键")
+    tb.expectEqual(rows[4].value, HotKeyConfig.fullScreenRecordingDefaultValue.displayString, "第五行 = 全屏录屏热键")
+    tb.expectEqual(rows[5].value, HotKeyConfig.windowRecordingDefaultValue.displayString, "第六行 = 窗口录屏热键")
+    tb.expectEqual(rows[6].value, HotKeyConfig.pinDefaultValue.displayString, "第七行 = 贴图热键")
+    tb.expectEqual(rows[7].value, HotKeyConfig.historyDefaultValue.displayString, "第八行 = 历史截图热键")
+    tb.expectEqual(rows[8].value, HotKeyConfig.ocrDefaultValue.displayString, "第九行 = 文字识别热键")
+    tb.expectEqual(rows[9].value, HotKeyConfig.colorPickerDefaultValue.displayString, "第十行 = 取色热键")
     tb.expect(rows.allSatisfy { !$0.title.isEmpty }, "热键行名字都非空")
-    tb.expectEqual(Set(rows.map(\.title)).count, 8, "八行名字互不相同")
+    tb.expectEqual(Set(rows.map(\.title)).count, 10, "十行名字互不相同")
     // 换成自定义热键 → 引导跟着显示新的
     let custom = HotKeyConfig(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(controlKey | shiftKey))
     let customRows = FirstLaunchGuide.hotkeyRows(capture: custom, recording: .recordingDefaultValue, pin: .pinDefaultValue)
@@ -58,9 +61,14 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     let customWindow = FirstLaunchGuide.hotkeyRows(capture: .defaultValue, window: custom,
                                                    recording: .recordingDefaultValue, pin: .pinDefaultValue)
     tb.expectEqual(customWindow[2].value, custom.displayString, "窗口截图自定义热键也跟着显示")
+    let customRecordingRows = FirstLaunchGuide.hotkeyRows(capture: .defaultValue, recording: .recordingDefaultValue,
+                                                          fullScreenRecording: custom, windowRecording: custom,
+                                                          pin: .pinDefaultValue)
+    tb.expectEqual(customRecordingRows[4].value, custom.displayString, "全屏录屏自定义热键也跟着显示")
+    tb.expectEqual(customRecordingRows[5].value, custom.displayString, "窗口录屏自定义热键也跟着显示")
     let customColorRows = FirstLaunchGuide.hotkeyRows(capture: .defaultValue, recording: .recordingDefaultValue,
                                                       pin: .pinDefaultValue, colorPicker: custom)
-    tb.expectEqual(customColorRows[7].value, custom.displayString, "取色自定义热键也跟着显示")
+    tb.expectEqual(customColorRows[9].value, custom.displayString, "取色自定义热键也跟着显示")
 
     let grantedText = FirstLaunchGuide.permissionText(granted: true)
     let deniedText = FirstLaunchGuide.permissionText(granted: false)
@@ -170,6 +178,8 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     tb.expect(text.contains(HotKeyConfig.fullScreenDefaultValue.displayString), "含全屏截图热键")
     tb.expect(text.contains(HotKeyConfig.windowDefaultValue.displayString), "含窗口截图热键")
     tb.expect(text.contains(HotKeyConfig.recordingDefaultValue.displayString), "含录屏热键")
+    tb.expect(text.contains(HotKeyConfig.fullScreenRecordingDefaultValue.displayString), "含全屏录屏热键")
+    tb.expect(text.contains(HotKeyConfig.windowRecordingDefaultValue.displayString), "含窗口录屏热键")
     tb.expect(text.contains(HotKeyConfig.pinDefaultValue.displayString), "含贴图热键")
     tb.expect(text.contains(HotKeyConfig.historyDefaultValue.displayString), "含历史截图热键")
     tb.expect(text.contains(HotKeyConfig.ocrDefaultValue.displayString), "含文字识别热键")

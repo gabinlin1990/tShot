@@ -70,6 +70,89 @@ final class RecordingFlowController {
         }
     }
 
+    // MARK: - 直达入口（全屏录屏 / 窗口录屏：不进选区遮罩）
+
+    /// 全屏录屏直达入口：直接录鼠标所在屏整屏（不进选区遮罩），沿用上次控制条保存的采集选项
+    /// （开了倒计时会先倒数、可点 ✕ 取消）。已有选区 / 录制 / 预览进行中时忽略；权限提示与选区录屏一致。
+    func startFullScreenRecording() {
+        guard canStartDirectEntry(),
+              ensureScreenRecordingPermission(.fullScreenRecording, presentAlert: showPermissionAlert) else { return }
+        let point = NSEvent.mouseLocation
+        guard let screen = screen(containing: point),
+              let displayID = screen.displayID,
+              let region = RecordingGeometry.fullScreenRegion(screenFrame: screen.frame,
+                                                              displayID: displayID,
+                                                              scale: screen.backingScaleFactor) else {
+            NSSound.beep()
+            return
+        }
+        recordingFlowLogger.info("全屏录屏直达：display=\(displayID) size=\(Int(screen.frame.width))×\(Int(screen.frame.height))")
+        beginDirectRecording(region: region)
+    }
+
+    /// 窗口录屏直达入口：直接录鼠标下最前面的可见普通窗口所在区域（不进选区遮罩；
+    /// 排除自家窗口，因为录屏流会排除自家 App；跨屏 / 部分屏外只录所在屏上的可见部分）。
+    /// 找不到窗口 / 区域无效只轻提示（beep），权限提示与选区录屏一致。
+    func startWindowRecording() {
+        guard canStartDirectEntry(),
+              ensureScreenRecordingPermission(.windowRecording, presentAlert: showPermissionAlert) else { return }
+        let point = NSEvent.mouseLocation
+        guard let target = WindowCandidateProvider.topmostWindow(at: point, includeOwnWindows: false),
+              let screen = hostScreen(for: target.frame),
+              let displayID = screen.displayID,
+              let region = RecordingGeometry.windowRegion(windowFrame: target.frame,
+                                                          screenFrame: screen.frame,
+                                                          displayID: displayID,
+                                                          scale: screen.backingScaleFactor) else {
+            recordingFlowLogger.info("窗口录屏: 鼠标下没有可用窗口")
+            NSSound.beep()
+            return
+        }
+        recordingFlowLogger.info("窗口录屏直达：windowID=\(target.windowID) display=\(displayID) size=\(Int(region.selection.width))×\(Int(region.selection.height))")
+        beginDirectRecording(region: region)
+    }
+
+    /// 直达入口互斥判定：与选区录屏同样避开选区 / 准备 / 录制 / 取消收尾 / 麦克风权限等待 / 录后预览
+    private func canStartDirectEntry() -> Bool {
+        maskWindows.removeAll { !$0.isVisible }
+        return maskWindows.isEmpty && !isPreparing && recorder == nil && panel == nil
+            && framePanel == nil && previewController == nil && !isFinishing && !isResolvingMicrophone
+    }
+
+    /// 直达入口确定录制区域后：跳过选区遮罩，直接进麦克风权限决策 → 倒计时（若设置）→ 开录
+    private func beginDirectRecording(region: RecordingRegion) {
+        guard RecordingGeometry.isValid(region: region) else {
+            NSSound.beep()
+            return
+        }
+        pendingRegion = region
+        startRecording()
+    }
+
+    /// 包含某个全局屏幕坐标（Cocoa 点）的屏幕；不在任何屏上时退回主屏 / 第一块屏
+    private func screen(containing point: CGPoint) -> NSScreen? {
+        let screens = NSScreen.screens
+        if let index = WindowCapturePicker.screenIndex(containing: point, in: screens.map(\.frame)) {
+            return screens[index]
+        }
+        return NSScreen.main ?? screens.first
+    }
+
+    /// 窗口所在屏：取与该窗口可见交集面积最大的屏幕（跨屏窗口录交集最大的那块）
+    private func hostScreen(for windowFrame: CGRect) -> NSScreen? {
+        let target = windowFrame.standardized
+        var best: (screen: NSScreen, area: CGFloat)?
+        for screen in NSScreen.screens {
+            let clipped = screen.frame.standardized.intersection(target)
+            guard !clipped.isNull, !clipped.isEmpty else { continue }
+            let area = clipped.width * clipped.height
+            if best == nil || area > (best?.area ?? 0) {
+                best = (screen, area)
+            }
+        }
+        return best?.screen
+    }
+
     /// 用冻结快照铺遮罩，SelectionView 进入「录制选区」模式（不画标注、没有工具栏）
     private func presentMask(frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)]) {
         if !NSApp.isActive {
@@ -174,7 +257,9 @@ final class RecordingFlowController {
                 let frame = self.framePanel ?? RecordingFramePanel()
                 frame.showSteady(around: region.selection)
                 self.framePanel = frame
-                self.controlPanel().showCountdown(seconds: resolved.countdownSeconds)
+                let hostScreen = NSScreen.screens.first { $0.displayID == region.displayID } ?? NSScreen.main
+                self.controlPanel().showCountdown(seconds: resolved.countdownSeconds,
+                                                  near: region.selection, in: hostScreen)
                 self.beginCountdown(remaining: resolved.countdownSeconds, region: region, url: url,
                                     options: resolved, preferences: outputPreferences)
             } else {

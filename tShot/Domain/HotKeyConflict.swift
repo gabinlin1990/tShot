@@ -47,6 +47,8 @@ enum HotKeyConflict {
         case .fullScreen: return L10n.t("全屏截图", "Full Screen")
         case .window: return L10n.t("窗口截图", "Window")
         case .recording: return L10n.t("录屏", "Recording")
+        case .fullScreenRecording: return L10n.t("全屏录屏", "Full Screen Recording")
+        case .windowRecording: return L10n.t("窗口录屏", "Window Recording")
         case .pin: return L10n.t("贴图", "Pin")
         case .history: return L10n.t("历史截图", "History")
         case .ocr: return L10n.t("文字识别", "OCR")

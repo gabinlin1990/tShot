@@ -9,6 +9,8 @@ enum PermissionResumeAction: String, Equatable, Sendable {
     case windowCapture
     case repeatLastSelection
     case recording
+    case fullScreenRecording
+    case windowRecording
     case colorPicker
 }
 
