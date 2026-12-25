@@ -4,11 +4,26 @@
 
 ## [Unreleased]
 
+### 优化：长截图抓帧与配准解耦（有界帧队列）
+- 之前抓帧循环是串行「抓一帧 → 等 workQueue 配准拼接 → 回主线程刷预览 → 睡」，每帧几毫秒到几十毫秒的配准时间（转像素 / dHash / 位移估计 / 块级配准 / 拼接）全部串进采样间隔里，实际采样周期 = 抓帧 + 配准 + 间隔，稍重的页面就达不到 `CapturePacer` 定的节奏
+- 现在抓帧循环只管按节奏抓选区画面（`ScreenRegionCapturer`），把帧 + 抓帧时刻投进**有界帧队列**（`Domain/BoundedFrameQueue`，容量 2），立刻睡到下一拍；`workQueue` 上按序取帧做配准/拼接，按每帧结果更新抓帧节奏（`CapturePacer` 间隔仍按「抓帧时刻之差」算位移速度，口径不变），再回主线程刷预览——抓帧与配准重叠进行，配准不再占用采样间隔
+- 有界队列满（配准没追上）：抓帧循环等空位（3ms 轮询，期间照常响应暂停 / 结束 / 取消），**不丢帧也不覆盖旧帧**（相邻帧没重叠就拼不上了），同时把待配准帧的内存封顶在 2 帧
+- 暂停（保存面板）/ 恢复 / 结束都会清空队列与上一帧抓帧时刻，不会把暂停前的旧帧拼进恢复后的画布；抓帧失败仍立即把节奏收紧，错误提示照旧
+- 测试：`LongCaptureCaptureTests` 补有界帧队列 18 项断言（容量下限 / FIFO / 满队列投递返回 false 且不覆盖 / 取走后腾位 / removeAll / 空队列 dequeue 为 nil）
+
 ### 新增：权限引导「授权后自动继续」+ 设置页开关
 - 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
 - 设置 → 通用 新增「权限」分区：「授权后自动继续刚才的操作」开关（默认开，`PermissionResumePreferencesStore` 版本化快照，损坏 / 未知版本回退默认开）；关掉后恢复旧行为（只提示，不自动继续）
 - 架构：新增 `Domain/PermissionResume`（`PermissionResumeAction` / 偏好存储 / `PermissionResumeState` 等待状态机，纯逻辑）+ `App/PermissionResumeCenter`（0.5s 轻量轮询 + App 重新激活监听，授权后异步回调 AppDelegate 现有入口）；截图 / 录屏 / 取色 / OCR 权限检查统一走 `ensureScreenRecordingPermission`（系统授权弹窗只弹一次的策略不变），`ScreenPermissionAlert` / 录屏权限弹窗返回用户是否点了「打开系统设置」
 - 测试：新增 `PermissionResumeTests` 37 项（偏好默认值 / 版本化快照 / 损坏与未知版本回退 / 状态机 arm / 未授权保留 / 授权消费一次 / 取消 / 覆盖 / 超时边界）
+
+### 新增：录屏格式增加 MP4 (HEVC) 与 HEIC 动图
+- 视频格式从 MP4 / GIF 两选扩为四选：**MP4 (H.264)**（原 MP4，短名改为 `MP4 (H.264)`，兼容性最好）/ **MP4 (HEVC)**（快照键 `hevc`：AVAssetWriter 改用 `AVVideoCodecType.hevc`，容器仍是 `.mp4`，带 AAC 音轨；同画质通常比 H.264 更省空间，较老设备 / 软件可能放不了）/ **GIF** / **HEIC 动图**（快照键 `heics`，下拉短名 `HEIC`：ImageIO 写 HEIF 图像序列 `.heics`，实测同画面比 GIF 体积约小一半、色彩更好，无音轨，macOS / iOS 可直接预览）
+- 写入器：`GIFVideoWriter` 泛化为 `AnimatedImageVideoWriter`（新增 `AnimatedImageContainer` 统一 GIF / HEICS 的 UTType、属性字典键、循环键与延迟量化单位：GIF 0.01 秒、HEICS 0.1 秒，延迟按累计单位取整避免漂移）；GIF 边录边写，HEICS 因 ImageIO 创建时必须给出精确帧数，录制期间把每帧压成 Still HEIC（体积小）暂存、收尾时一次性按精确帧数写成 `.heics`；HEIC 动图与 GIF 一样忽略音频帧、强制关闭系统声音 / 麦克风采集
+- 采样率按格式归一化（`RecordingGeometry.normalizedSampleRate(_:format:)` 与 `sampleRateOptions(format:current:)`）：GIF 1–30 fps（默认 15），HEIC 动图 1–10 fps（默认 10，HEIF 每帧最短 0.1 秒）；设置页采样率下拉随当前格式换档位（HEICS 只有 5 / 10），`formatSummary` 同步按格式归一化
+- 录后裁剪：MP4 按格式选导出预设（HEVC 源用 `AVAssetExportPresetHEVCHighestQuality`，不再被重编成 H.264）；动图裁剪泛化为 GIF / HEIC 动图共用一套（按容器精度量化延迟、循环次数沿用原动图）；录后预览的逐帧播放器同时识别 GIF 与 HEICS 两套属性字典
+- 说明：WebP / AVIF 没有 macOS 系统原生编码器（ImageIO 仍不可写动图 WebP / 多帧 AVIF），App 保持零依赖、完全离线，不引入第三方编码库；GIF 体积大时可改用 HEIC 动图或直接出 MP4 (HEVC)（跨平台分享仍以 GIF / MP4 最稳）；另注：ImageIO 写 HEICS 时 LoopCount 固定读回 1（写不进 0）
+- 测试：`OutputFormatTests` 补 HEVC / HEICS 格式属性（UTType / 扩展名 / 音轨 / 采样率说明）、HEICS 采样率归一化与档位、快照读写 `hevc` / `heics` 与 `formatSummary`；`RecordingTests` 补 HEICS 生命周期（采样率 999→10、不写音轨、不建麦克风）、HEVC 走录制帧率、HEIC 动图写入器真实编码（60 fps 源 10 fps 采样 10 帧 / 每帧 0.1s / 采样率 24→10 / 空录制回滚）；`RecordingTrimExportTests` 补 HEIC 动图裁剪（0.2–0.7 → 5 帧 0.5 秒）与 HEVC 裁剪（保留 `hvc1` 编码与音轨）
 
 ### 新增：下载更新进度面板与当前下载源提示
 - 下载更新时显示进度面板：阶段（下载 / 校验 / 解压 / 安装）+ 进度条 + 已下载字节 / 百分比 + 取消；多源并发下载，候选失败自动剔除并切到其它源

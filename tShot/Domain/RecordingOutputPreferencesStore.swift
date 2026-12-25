@@ -1,6 +1,6 @@
 import Foundation
 
-/// 录屏输出偏好：默认保存行为 / 默认保存目录（标题 + security-scoped bookmark）/ 视频格式 / GIF 采样率。
+/// 录屏输出偏好：默认保存行为 / 默认保存目录（标题 + security-scoped bookmark）/ 视频格式 / 动图采样率。
 struct RecordingOutputPreferences: Equatable {
     /// 默认保存行为（默认沿用旧行为：弹预览 + 保存面板选路径）
     var saveBehavior: RecordingSaveBehavior = .chooseSaveLocation
@@ -8,17 +8,17 @@ struct RecordingOutputPreferences: Equatable {
     var directoryPath: String?
     /// 默认保存目录的 security-scoped bookmark（App Sandbox 下重启后仍能读写）
     var directoryBookmark: Data?
-    /// 视频输出格式（默认 mp4；可选 gif）
+    /// 视频输出格式（默认 mp4；可选 hevc / gif / heics）
     var videoFormat: VideoFormat = .mp4
-    /// GIF 采样率（每秒采样帧数，1...30；默认 15；MP4 不使用）
+    /// 动图采样率（每秒采样帧数；GIF 1...30 默认 15，HEIC 动图 1...10；MP4 / HEVC 不使用）
     var gifSampleRate: Int = RecordingGeometry.defaultGIFSampleRate
 
     static let `default` = RecordingOutputPreferences()
 
-    /// 诊断信息里的格式摘要：MP4 / GIF 15 fps
+    /// 诊断信息里的格式摘要：MP4 (H.264) / GIF 15 fps / HEIC 动图 10 fps
     var formatSummary: String {
         if videoFormat.supportsSamplingRate {
-            return "\(videoFormat.displayName) \(RecordingGeometry.normalizedGIFSampleRate(gifSampleRate)) fps"
+            return "\(videoFormat.displayName) \(RecordingGeometry.normalizedSampleRate(gifSampleRate, format: videoFormat)) fps"
         }
         return videoFormat.displayName
     }

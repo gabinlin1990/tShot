@@ -651,7 +651,7 @@ extension SettingsWindowController {
                 self.refreshRecordingPathLabel()
 
                 let formatRow = self.addPopupRow(to: b, label: L10n.t("视频格式", "Video format"),
-                                                 popup: self.videoFormatPopup, popupWidth: 120,
+                                                 popup: self.videoFormatPopup, popupWidth: 170,
                                                  titles: VideoFormat.allCases.map(\.displayName),
                                                  helpText: currentPreferences.videoFormat.helpText,
                                                  action: #selector(self.videoFormatChanged))
@@ -669,8 +669,8 @@ extension SettingsWindowController {
                 self.refreshVideoFormatControls()
 
                 self.addHint(to: b, L10n.t(
-                    "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选；GIF 不含声音。",
-                    "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording; GIF has no audio."
+                    "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选；GIF / HEIC 动图不含声音。",
+                    "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording; GIF and animated HEIC have no audio."
                 ))
             }
         ]

@@ -180,7 +180,7 @@ private func rMakePixelBuffer(width: Int, height: Int, gray: UInt8) -> CVPixelBu
     return buffer
 }
 
-/// 带真实图像缓冲的测试帧（GIFVideoWriter 需要 CVPixelBuffer）
+/// 带真实图像缓冲的测试帧（AnimatedImageVideoWriter 需要 CVPixelBuffer）
 private func rImageSampleBuffer(ptsSeconds: Double, width: Int = 8, height: Int = 8, gray: UInt8 = 128) -> CMSampleBuffer? {
     guard let pixelBuffer = rMakePixelBuffer(width: width, height: height, gray: gray) else { return nil }
     var formatDescription: CMVideoFormatDescription?
@@ -541,6 +541,37 @@ func runRecordingTests() -> Int {
     tb.expectEqual(gifDefaultWriter.startedFrameRate, 15, "GIF 默认采样率 15 传给写入器")
     _ = rRun { try await gifDefaultRecorder.stop() }
 
+    // HEIC 动图：采样率上限 10 fps（HEIF 每帧最短 0.1 秒），同样不写音轨 / 不启动麦克风
+    let heicsStream = MockStream()
+    let heicsWriter = MockWriter()
+    var heicsMicCreated = 0
+    let heicsRecorder = ScreenRecorder(stream: heicsStream,
+                                       makeWriter: { _ in heicsWriter },
+                                       makeMicrophone: {
+                                           heicsMicCreated += 1
+                                           return RecordingMicMock()
+                                       })
+    var heicsOptions = RecordingOptions(frameRate: 60)
+    heicsOptions.capturesSystemAudio = true
+    heicsOptions.capturesMicrophone = true
+    _ = rRun { try await heicsRecorder.start(region: region, outputURL: outputURL, options: heicsOptions,
+                                             format: .heics, gifSampleRate: 999) }
+    tb.expectEqual(heicsWriter.startedFormat, .heics, "写入器收到 HEIC 动图格式")
+    tb.expectEqual(heicsWriter.startedFrameRate, 10, "HEIC 动图采样率 999 归一化成 10 传给写入器")
+    tb.expectEqual(heicsWriter.startedIncludesAudio, false, "HEIC 动图不写音轨")
+    tb.expectEqual(heicsStream.lastOptions?.capturesSystemAudio, false, "HEIC 动图强制关闭系统声音采集")
+    tb.expectEqual(heicsMicCreated, 0, "HEIC 动图不创建麦克风采集")
+    _ = rRun { try await heicsRecorder.stop() }
+
+    // HEVC：走 AVFoundation 写入器，支持音轨，帧率走录制帧率（不归一化成采样率）
+    let hevcStream = MockStream()
+    let hevcWriter = MockWriter()
+    let hevcRecorder = ScreenRecorder(stream: hevcStream, makeWriter: { _ in hevcWriter })
+    _ = rRun { try await hevcRecorder.start(region: region, outputURL: outputURL, format: .hevc, gifSampleRate: 999) }
+    tb.expectEqual(hevcWriter.startedFormat, .hevc, "写入器收到 HEVC 格式")
+    tb.expectEqual(hevcWriter.startedFrameRate, 15, "HEVC 用录制帧率（默认 15），不吃动图采样率")
+    _ = rRun { try await hevcRecorder.stop() }
+
     // 7) finish 失败（例如空录制）向上抛
     let eStream = MockStream()
     let eWriter = MockWriter()
@@ -563,7 +594,7 @@ func runRecordingTests() -> Int {
 
         // 60 fps 源帧 0...0.9 秒，按 10 fps 采样 → 应有 10 帧、总时长 1.0 秒
         let gifURL = gifRoot.appendingPathComponent("sample.gif")
-        let gifWriter = GIFVideoWriter()
+        let gifWriter = AnimatedImageVideoWriter()
         try gifWriter.start(writingTo: gifURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
                             frameRate: 10, includesAudio: true, format: .gif)
         tb.expect(gifWriter.isReadyForMoreMediaData, "GIF 写入器 start 后可接帧")
@@ -618,7 +649,7 @@ func runRecordingTests() -> Int {
         }
 
         // 帧率非法格式 / 空录制 / cancel
-        let badWriter = GIFVideoWriter()
+        let badWriter = AnimatedImageVideoWriter()
         do {
             try badWriter.start(writingTo: gifRoot.appendingPathComponent("bad.gif"),
                                 pixelSize: RecordingPixelSize(width: 8, height: 8),
@@ -629,7 +660,7 @@ func runRecordingTests() -> Int {
         }
 
         let emptyURL = gifRoot.appendingPathComponent("empty.gif")
-        let emptyWriter = GIFVideoWriter()
+        let emptyWriter = AnimatedImageVideoWriter()
         try emptyWriter.start(writingTo: emptyURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
                               frameRate: 15, includesAudio: false, format: .gif)
         if case .failure(let error) = rRun({ try await emptyWriter.finish() }) {
@@ -640,7 +671,7 @@ func runRecordingTests() -> Int {
         tb.expect(!FileManager.default.fileExists(atPath: emptyURL.path), "空 GIF 不留半成品")
 
         let cancelledURL = gifRoot.appendingPathComponent("cancelled.gif")
-        let cancelledWriter = GIFVideoWriter()
+        let cancelledWriter = AnimatedImageVideoWriter()
         try cancelledWriter.start(writingTo: cancelledURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
                                   frameRate: 15, includesAudio: false, format: .gif)
         if let buffer = rImageSampleBuffer(ptsSeconds: 0) { cancelledWriter.append(buffer) }
@@ -649,6 +680,84 @@ func runRecordingTests() -> Int {
         tb.expectEqual(cancelledWriter.frameCount, 0, "GIF cancel 重置帧数")
     } catch {
         tb.expect(false, "GIF 写入器测试不应抛错：\(error)")
+    }
+
+    // MARK: HEIC 动图写入器（ImageIO 真实编码 HEIF 图像序列：抽帧 / 0.1 秒延迟 / 循环 / 无音频）
+    let heicsRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tShot-heics-writer-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: heicsRoot) }
+    do {
+        try FileManager.default.createDirectory(at: heicsRoot, withIntermediateDirectories: true)
+
+        // 60 fps 源帧 0...0.9 秒，按 10 fps 采样 → 10 帧、每帧 0.1 秒、总时长 1.0 秒
+        let heicsURL = heicsRoot.appendingPathComponent("sample.heics")
+        let heicsImageWriter = AnimatedImageVideoWriter()
+        try heicsImageWriter.start(writingTo: heicsURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                                   frameRate: 10, includesAudio: true, format: .heics)
+        for index in 0..<55 {
+            if let buffer = rImageSampleBuffer(ptsSeconds: Double(index) / 60.0, gray: UInt8((index * 4) % 256)) {
+                heicsImageWriter.append(buffer)
+            } else {
+                tb.expect(false, "构造 HEIC 动图测试帧失败（\(index)）")
+                break
+            }
+        }
+        let heicsFinish = rRun { try await heicsImageWriter.finish() }
+        switch heicsFinish {
+        case .success(let result):
+            tb.expectEqual(result.frameCount, 10, "HEIC 动图 60 fps 源按 10 fps 采样出 10 帧")
+            tb.expectEqual(result.audioFrameCount, 0, "HEIC 动图结果没有音频帧")
+            tb.expectClose(result.duration, 1.0, "HEIC 动图总时长 1.0 秒（10 帧 × 0.1s）", tolerance: 0.0001)
+        case .failure(let error):
+            tb.expect(false, "HEIC 动图 finish 不应失败：\(error)")
+        }
+        if let source = CGImageSourceCreateWithURL(heicsURL as CFURL, nil) {
+            tb.expectEqual(CGImageSourceGetCount(source), 10, "HEIC 动图容器里也是 10 帧")
+            let container = CGImageSourceCopyProperties(source, nil) as? [String: Any]
+            let containerHeics = container?[kCGImagePropertyHEICSDictionary as String] as? [String: Any]
+            tb.expect(containerHeics?[kCGImagePropertyHEICSLoopCount as String] != nil,
+                      "HEIC 动图容器带 LoopCount（ImageIO 固定写 1，不随写入值变）")
+            var delays: [Double] = []
+            for index in 0..<10 {
+                let frameProps = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any]
+                let heicsProps = frameProps?[kCGImagePropertyHEICSDictionary as String] as? [String: Any]
+                let delay = (heicsProps?[kCGImagePropertyHEICSUnclampedDelayTime as String] as? NSNumber)?.doubleValue
+                    ?? (heicsProps?[kCGImagePropertyHEICSDelayTime as String] as? NSNumber)?.doubleValue ?? 0
+                delays.append(delay)
+            }
+            tb.expect(delays.allSatisfy { abs($0 - 0.1) < 0.001 }, "HEIC 动图每帧延迟 0.1 秒（实际 \(delays)）")
+        } else {
+            tb.expect(false, "HEIC 动图文件应能被 ImageIO 读取")
+        }
+
+        // 采样率超上限（24 fps）按 10 fps 归一化；空录制 → emptyRecording 且不留半成品
+        let clampedURL = heicsRoot.appendingPathComponent("clamped.heics")
+        let clampedWriter = AnimatedImageVideoWriter()
+        try clampedWriter.start(writingTo: clampedURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                                frameRate: 24, includesAudio: false, format: .heics)
+        for index in 0..<25 {
+            if let buffer = rImageSampleBuffer(ptsSeconds: Double(index) / 24.0, gray: UInt8((index * 9) % 256)) {
+                clampedWriter.append(buffer)
+            }
+        }
+        if case .success(let result) = rRun({ try await clampedWriter.finish() }) {
+            tb.expect(result.frameCount <= 11, "HEIC 动图采样率 24 fps 被归一化为 10 fps（实际 \(result.frameCount) 帧）")
+        } else {
+            tb.expect(false, "HEIC 动图采样率归一化后收尾不应失败")
+        }
+
+        let emptyHeicsURL = heicsRoot.appendingPathComponent("empty.heics")
+        let emptyHeicsWriter = AnimatedImageVideoWriter()
+        try emptyHeicsWriter.start(writingTo: emptyHeicsURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                                   frameRate: 15, includesAudio: false, format: .heics)
+        if case .failure(let error) = rRun({ try await emptyHeicsWriter.finish() }) {
+            tb.expectEqual(error as? RecordingError, .emptyRecording, "HEIC 动图无帧收尾 → emptyRecording")
+        } else {
+            tb.expect(false, "HEIC 动图无帧收尾应失败")
+        }
+        tb.expect(!FileManager.default.fileExists(atPath: emptyHeicsURL.path), "空 HEIC 动图不留半成品")
+    } catch {
+        tb.expect(false, "HEIC 动图写入器测试不应抛错：\(error)")
     }
 
     if tb.failures == 0 {

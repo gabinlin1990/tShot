@@ -76,20 +76,33 @@ func runOutputFormatTests() -> Int {
     tb.expect(ImageQuality.allCases.allSatisfy { !$0.title.isEmpty }, "质量档位名字非空")
     tb.expectEqual(Set(ImageQuality.allCases.map(\.title)).count, ImageQuality.allCases.count, "质量档位名字互不相同")
 
-    tb.expectEqual(VideoFormat.allCases, [.mp4, .gif], "视频格式：MP4 / GIF")
-    tb.expectEqual(VideoFormat.mp4.displayName, "MP4", "MP4 短名")
+    tb.expectEqual(VideoFormat.allCases, [.mp4, .hevc, .gif, .heics], "视频格式：MP4 (H.264) / MP4 (HEVC) / GIF / HEIC 动图")
+    tb.expectEqual(VideoFormat.mp4.displayName, "MP4 (H.264)", "MP4 短名")
     tb.expectEqual(VideoFormat.mp4.fileExtension, "mp4", "MP4 扩展名")
     tb.expectEqual(VideoFormat.mp4.contentType, .mpeg4Movie, "MP4 UTType")
+    tb.expectEqual(VideoFormat.hevc.displayName, "MP4 (HEVC)", "HEVC 短名")
+    tb.expectEqual(VideoFormat.hevc.fileExtension, "mp4", "HEVC 复用 MP4 扩展名")
+    tb.expectEqual(VideoFormat.hevc.contentType, .mpeg4Movie, "HEVC 也用 MP4 UTType")
     tb.expectEqual(VideoFormat.gif.displayName, "GIF", "GIF 短名")
     tb.expectEqual(VideoFormat.gif.fileExtension, "gif", "GIF 扩展名")
     tb.expectEqual(VideoFormat.gif.contentType, .gif, "GIF UTType")
+    tb.expectEqual(VideoFormat.heics.displayName, "HEIC", "HEIC 动图短名")
+    tb.expectEqual(VideoFormat.heics.fileExtension, "heics", "HEIC 动图扩展名")
+    tb.expectEqual(VideoFormat.heics.contentType.identifier, "public.heics", "HEIC 动图 UTType")
     tb.expectEqual(Set(VideoFormat.allCases.map(\.displayName)).count, VideoFormat.allCases.count, "视频格式短名互不相同")
-    tb.expectEqual(Set(VideoFormat.allCases.map(\.fileExtension)).count, VideoFormat.allCases.count, "视频格式扩展名互不相同")
+    tb.expectEqual(Set(VideoFormat.allCases.map(\.fileExtension)), Set(["mp4", "gif", "heics"]),
+                   "视频格式扩展名：mp4（H.264 / HEVC 共用）/ gif / heics")
     tb.expect(VideoFormat.mp4.supportsAudio, "MP4 支持音频")
+    tb.expect(VideoFormat.hevc.supportsAudio, "HEVC 支持音频")
     tb.expect(!VideoFormat.gif.supportsAudio, "GIF 不支持音频")
+    tb.expect(!VideoFormat.heics.supportsAudio, "HEIC 动图不支持音频")
     tb.expect(!VideoFormat.mp4.supportsSamplingRate, "MP4 没有独立采样率配置")
+    tb.expect(!VideoFormat.hevc.supportsSamplingRate, "HEVC 没有独立采样率配置")
     tb.expect(VideoFormat.gif.supportsSamplingRate, "GIF 支持采样率配置")
+    tb.expect(VideoFormat.heics.supportsSamplingRate, "HEIC 动图支持采样率配置")
     tb.expect(VideoFormat.mp4.samplingRateHelpText == nil, "MP4 采样率说明为 nil")
+    tb.expect(VideoFormat.hevc.samplingRateHelpText == nil, "HEVC 采样率说明为 nil")
+    tb.expect(VideoFormat.heics.samplingRateHelpText?.isEmpty == false, "HEIC 动图采样率说明非空")
 
     tb.expectEqual(RecordingSaveBehavior.allCases, [.saveToDirectory, .copyToClipboard, .chooseSaveLocation],
                    "录屏保存行为三选")
@@ -297,7 +310,7 @@ func runOutputFormatTests() -> Int {
     tb.expectEqual(defaultsValue.saveBehavior, .chooseSaveLocation, "默认保存行为沿用旧行为：保存面板")
     tb.expectEqual(defaultsValue.videoFormat, .mp4, "默认视频格式 MP4")
     tb.expectEqual(defaultsValue.gifSampleRate, 15, "默认 GIF 采样率 15 fps")
-    tb.expectEqual(defaultsValue.formatSummary, "MP4", "默认诊断格式摘要 MP4")
+    tb.expectEqual(defaultsValue.formatSummary, "MP4 (H.264)", "默认诊断格式摘要 MP4 (H.264)")
     tb.expect(RecordingOutputPreferencesStore.isUsingDefaultDirectory(defaultsValue), "没配目录 → 默认目录")
 
     var recordingPrefs = RecordingOutputPreferences.default
@@ -345,6 +358,20 @@ func runOutputFormatTests() -> Int {
     summaryPrefs.videoFormat = .gif
     summaryPrefs.gifSampleRate = 99
     tb.expectEqual(summaryPrefs.formatSummary, "GIF 30 fps", "formatSummary 对采样率归一化")
+    summaryPrefs.videoFormat = .heics
+    summaryPrefs.gifSampleRate = 15
+    tb.expectEqual(summaryPrefs.formatSummary, "\(VideoFormat.heics.displayName) 10 fps",
+                   "HEIC 动图 formatSummary 采样率上限 10 fps")
+    var hevcPrefs = RecordingOutputPreferences.default
+    hevcPrefs.videoFormat = .hevc
+    tb.expectEqual(hevcPrefs.formatSummary, "MP4 (HEVC)", "HEVC 诊断格式摘要不带采样率")
+    let heicsRecording = RecordingOutputPreferencesStore.preferences(
+        from: Data(#"{"version":1,"saveBehavior":"chooseSaveLocation","videoFormat":"heics","gifSampleRate":20}"#.utf8))
+    tb.expectEqual(heicsRecording.videoFormat, .heics, "快照能读视频格式 heics")
+    tb.expectEqual(heicsRecording.gifSampleRate, 20, "快照保留原始采样率 20（HEIC 用的时候再归一化）")
+    let hevcRecording = RecordingOutputPreferencesStore.preferences(
+        from: Data(#"{"version":1,"saveBehavior":"chooseSaveLocation","videoFormat":"hevc"}"#.utf8))
+    tb.expectEqual(hevcRecording.videoFormat, .hevc, "快照能读视频格式 hevc")
 
     let customKey = "tShot.tests.recordingOutputPreferences.custom"
     RecordingOutputPreferencesStore.save(recordingPrefs, defaults: defaults, key: customKey)
@@ -415,6 +442,20 @@ func runOutputFormatTests() -> Int {
     tb.expect(thirtyFPSDelays.allSatisfy { $0 == 0.03 || $0 == 0.04 }, "30 fps 帧延迟量化到 0.03/0.04 秒")
     tb.expectClose(RecordingGeometry.gifFrameDelay(forFrameIndex: 0, sampleRate: 1), 1.0, "1 fps 帧延迟 1 秒")
     tb.expect(RecordingGeometry.gifFrameDelay(forFrameIndex: 0, sampleRate: 30) >= 0.01, "GIF 帧延迟至少 0.01 秒")
+
+    // HEIC 动图采样率：1...10（HEIF 序列每帧最短 0.1 秒）
+    tb.expectEqual(RecordingGeometry.maxHEICSSampleRate, 10, "HEIC 动图采样率上限 10")
+    tb.expectEqual(RecordingGeometry.defaultHEICSSampleRate, 10, "HEIC 动图默认采样率 10")
+    tb.expectEqual(RecordingGeometry.selectableHEICSSampleRates, [5, 10], "HEIC 动图采样率档位")
+    tb.expectEqual(RecordingGeometry.normalizedSampleRate(15, format: .heics), 10, "HEIC 动图 15 fps → 10 fps")
+    tb.expectEqual(RecordingGeometry.normalizedSampleRate(0, format: .heics), 1, "HEIC 动图 0 fps → 1 fps")
+    tb.expectEqual(RecordingGeometry.normalizedSampleRate(7, format: .gif), 7, "GIF 7 fps 不变")
+    tb.expectEqual(RecordingGeometry.normalizedSampleRate(60, format: .mp4), 60, "MP4 不走动图归一化（原样返回）")
+    tb.expectEqual(RecordingGeometry.sampleRateOptions(format: .heics), [5, 10], "HEIC 动图采样率下拉档位")
+    tb.expectEqual(RecordingGeometry.sampleRateOptions(format: .heics, current: 7), [5, 7, 10], "非标准 7 fps 补进 HEIC 下拉")
+    tb.expectEqual(RecordingGeometry.sampleRateOptions(format: .heics, current: 30), [5, 10], "HEIC 当前 30 fps 归一到 10 已在档位里")
+    tb.expectEqual(RecordingGeometry.sampleRateOptions(format: .gif), [5, 10, 15, 20, 30], "GIF 采样率下拉档位不变")
+    tb.expectEqual(RecordingGeometry.normalizedSampleRate(24, format: .heics), 10, "ScreenRecorder 传给 HEIC 写入器的采样率最高 10")
 
     tb.expectEqual(RecordingGeometry.defaultOutputFileName(date: fixedDate, timeZone: utc, format: .mp4),
                    RecordingGeometry.defaultOutputFileName(date: fixedDate, timeZone: utc),
