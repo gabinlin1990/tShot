@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 新增：录屏增强（实时标注 / 按键显示 / 摄像头画中画 / 麦克风设备选择 / 音量表）
+- **实时标注**：控制条新增 `✓ 标注`（默认关）；开启后录制中出现小工具条（操作 / 箭头 / 方框 / 椭圆 / 画笔 / 撤销 / 清空），选绘图工具后可在录屏区拖拽画标注，`操作` 恢复点击穿透；标注通过 `AnnotationPainter` 烧进视频帧（录制期间可多笔累积 / 逐笔撤销）
+- **键盘按键显示**：控制条新增 `✓ 按键`（默认关）；录制中用全局 + 本地 NSEvent 监听 keyDown，拼成 `⌘ C` / `⇧⌘ A` / `Space` / `←` 等键名，底部居中显示按键胶囊（停留 2.4 秒、最后 0.45 秒淡出、最多同时 4 个）；无输入监控权限时静默降级为只记 tShot 内按键
+- **摄像头画中画**：控制条新增 `✓ 镜头`（默认关）；AVCaptureSession 采集默认摄像头，右下角圆角画中画（宽 24%、保持画面宽高比、竖构图限高 40%、浅色描边），首次开启请求摄像头权限，拒绝 / 失败降级为不叠画中画继续录；`Config/Info.plist` 与 11 份 `InfoPlist.strings` 补 `NSCameraUsageDescription`
+- **麦克风输入设备选择**：设置 →「录屏」页新增「音频输入」分区，下拉列出当前可用麦克风（含「系统默认」）；选中的设备 ID 存进 `RecordingOptionsStore`（版本化快照新增可选字段，老快照回退默认），设备断开时自动回退系统默认；`AVCaptureMicrophoneCapture` 按设备 ID 启动
+- **输入音量表**：录制中开了系统声音或麦克风（且格式支持音频）时，录屏区旁出现 12 段电平小浮窗（前 8 段绿、后 4 段警示色；-50dB 起算，上升快回落慢，点击穿透）；峰值由 `ScreenRecorder.onAudioLevel` 给出
+- 架构：新增 `RecordingOverlayState`（线程安全叠加层状态）、`RecordingCompositor`（有叠加内容才复制帧并合成，32BGRA 像素缓冲 + CoreGraphics/CoreText，抓屏流固定 32BGRA）、`RecordingOverlayLayout` / `RecordingKeystroke` / `AudioLevelMeter`（纯逻辑），`CameraCapture`（摄像头采样）；`RecordingOptions` 新增 `microphoneDeviceID` / `liveAnnotation` / `displaysKeystrokes` / `showsCamera`；控制条就绪态加宽到 752（新增 3 个开关，键盘焦点顺序与 VoiceOver 同步）
+- 测试：新增 `RecordingOverlayTests`（按键文字 / 淡出、叠加几何、音量表、状态柜、选项持久化与老快照回退、合成器像素级验证：标注方向 / 画中画 / 按键胶囊）；`AccessibilityItemsTests` / `AccessibilityAuditTests` 同步控制条新控件
+
 ### 新增：下载更新进度面板与当前下载源提示
 - 下载更新时显示进度面板：阶段（下载 / 校验 / 解压 / 安装）+ 进度条 + 已下载字节 / 百分比 + 取消；多源并发下载，候选失败自动剔除并切到其它源
 - 面板左下显示「下载源：GitHub / Gitee」，切源时同步刷新；日志记录当前下载源、失败来源与校验通过来自哪个源；全部失败时提示已尝试的下载源

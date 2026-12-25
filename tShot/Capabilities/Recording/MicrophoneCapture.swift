@@ -16,8 +16,23 @@ protocol MicrophoneCapturing: AnyObject {
     func stop()
 }
 
+/// 麦克风输入设备枚举（设置 → 录屏 → 音频输入设备下拉用）
+enum MicrophoneDeviceCatalog {
+    /// 当前可用（已连接）的麦克风设备，按系统顺序
+    static func availableDevices() -> [MicrophoneDevice] {
+        let discovery = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.microphone, .external],
+            mediaType: .audio,
+            position: .unspecified
+        )
+        return discovery.devices
+            .filter { $0.hasMediaType(.audio) }
+            .map { MicrophoneDevice(id: $0.uniqueID, name: $0.localizedName) }
+    }
+}
+
 /// MicrophoneCapturing 的 AVFoundation 实现：
-/// AVCaptureSession + AVCaptureDevice.default(for: .audio) + AVCaptureAudioDataOutput，
+/// AVCaptureSession + AVCaptureDevice（按 deviceID 找，找不到 / 没指定用系统默认）+ AVCaptureAudioDataOutput，
 /// 输出 48kHz 单声道 Float32 LPCM（与写入器的 AAC 音轨匹配；混音/立体声转换交给 RecordingAudioMixer）。
 /// 回调在私有串行队列上发生。
 final class AVCaptureMicrophoneCapture: NSObject, MicrophoneCapturing, AVCaptureAudioDataOutputSampleBufferDelegate {
@@ -25,9 +40,16 @@ final class AVCaptureMicrophoneCapture: NSObject, MicrophoneCapturing, AVCapture
     private let output = AVCaptureAudioDataOutput()
     private let sampleQueue = DispatchQueue(label: "tShot.recording.microphone")
     private let lock = NSLock()
+    /// 指定麦克风的唯一 ID（nil = 系统默认；设备不在了回退默认）
+    private let deviceID: String?
 
     private var running = false
     private var callback: ((CMSampleBuffer) -> Void)?
+
+    init(deviceID: String? = nil) {
+        self.deviceID = deviceID
+        super.init()
+    }
 
     /// 线程安全读写：flow 主线程设置、采集队列读取
     var onSample: ((CMSampleBuffer) -> Void)? {
@@ -52,8 +74,9 @@ final class AVCaptureMicrophoneCapture: NSObject, MicrophoneCapturing, AVCapture
     func start() throws {
         guard !isRunning else { return }
 
-        // 1. 找默认麦克风设备（没设备直接报清晰错误）
-        guard let device = AVCaptureDevice.default(for: .audio) else {
+        // 1. 找麦克风设备：指定了 deviceID 且设备还在就用它，否则回退系统默认（没设备直接报清晰错误）
+        let selected = deviceID.flatMap { AVCaptureDevice(uniqueID: $0) }
+        guard let device = selected ?? AVCaptureDevice.default(for: .audio) else {
             throw RecordingError.microphoneUnavailable
         }
 

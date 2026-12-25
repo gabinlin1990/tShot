@@ -494,7 +494,7 @@ func runRecordingTests() -> Int {
                                          gifFactoryFormats.append(format)
                                          return gifMockWriter
                                      },
-                                     makeMicrophone: {
+                                     makeMicrophone: { _ in
                                          gifMicCreated += 1
                                          return RecordingMicMock()
                                      })

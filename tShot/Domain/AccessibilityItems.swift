@@ -22,6 +22,9 @@ enum RecordButton: Equatable, CaseIterable {
     case sound
     case microphone
     case cursor
+    case liveAnnotation
+    case keystrokes
+    case camera
 }
 
 /// 录制控制条当前状态（UI 侧的 `RecordingControlPanel.Mode` 映射到这里，Domain 不依赖 UI 类型）
@@ -374,6 +377,12 @@ enum AccessibilityLabels {
             return options.capturesMicrophone ? L10n.t("麦克风：开", "Microphone: on") : L10n.t("麦克风：关", "Microphone: off")
         case .cursor:
             return options.showsCursor ? L10n.t("光标：开", "Cursor: on") : L10n.t("光标：关", "Cursor: off")
+        case .liveAnnotation:
+            return options.liveAnnotation ? L10n.t("实时标注：开", "Live annotation: on") : L10n.t("实时标注：关", "Live annotation: off")
+        case .keystrokes:
+            return options.displaysKeystrokes ? L10n.t("按键显示：开", "Keystrokes: on") : L10n.t("按键显示：关", "Keystrokes: off")
+        case .camera:
+            return options.showsCamera ? L10n.t("摄像头画中画：开", "Camera: on") : L10n.t("摄像头画中画：关", "Camera: off")
         }
     }
 
@@ -735,6 +744,9 @@ enum AccessibilityItems {
                 (.sound, RecordingControlLayout.soundRect(in: size)),
                 (.microphone, RecordingControlLayout.microphoneRect(in: size)),
                 (.cursor, RecordingControlLayout.cursorRect(in: size)),
+                (.liveAnnotation, RecordingControlLayout.liveAnnotationRect(in: size)),
+                (.keystrokes, RecordingControlLayout.keystrokesRect(in: size)),
+                (.camera, RecordingControlLayout.cameraRect(in: size)),
                 (.cancel, RecordingControlLayout.cancelRect(in: size))
             ]
             return buttons.map { button, rect in
@@ -790,6 +802,9 @@ enum AccessibilityItems {
         case .sound: return "sound"
         case .microphone: return "microphone"
         case .cursor: return "cursor"
+        case .liveAnnotation: return "liveAnnotation"
+        case .keystrokes: return "keystrokes"
+        case .camera: return "camera"
         }
     }
 

@@ -1,5 +1,13 @@
 import Foundation
 
+/// 可选麦克风输入设备（纯数据；真实枚举见 MicrophoneCapture.swift 的 MicrophoneDeviceCatalog）
+struct MicrophoneDevice: Equatable, Sendable {
+    /// 设备唯一 ID（AVCaptureDevice.uniqueID）
+    var id: String
+    /// 面向用户的名字（AVCaptureDevice.localizedName）
+    var name: String
+}
+
 /// 麦克风权限状态（纯 Swift 映射 AVAuthorizationStatus，便于单测；真实状态在 MicrophoneCapture.swift 里读）
 enum MicrophoneAuthorizationStatus: Equatable, Sendable {
     case authorized

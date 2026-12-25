@@ -330,7 +330,7 @@ func runAccessibilityItemsTests() -> Int {
     let readySize = RecordingControlLayout.readySize
     let readyItems = AccessibilityItems.recordingItems(phase: .ready, size: readySize,
                                                        options: options, elapsedText: "")
-    tb.expectEqual(readyItems.count, 8, "就绪态：开始 / 帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 取消 = 8 个元素")
+    tb.expectEqual(readyItems.count, 11, "就绪态：开始 / 帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 标注 / 按键 / 镜头 / 取消 = 11 个元素")
     tb.expectEqual(aItem(readyItems, id: "recording.start")?.label, "开始录制", "中文：开始录制")
     tb.expectEqual(aItem(readyItems, id: "recording.frameRate")?.label, "帧率：15 fps", "中文：帧率标签含当前值")
     tb.expectEqual(aItem(readyItems, id: "recording.quality")?.label, "清晰度：原画", "中文：清晰度标签")
@@ -343,8 +343,12 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(readyItems, id: "recording.start")?.action, .recording(.start), "开始录制带动作")
     tb.expectEqual(aItem(readyItems, id: "recording.cursor")?.frame, RecordingControlLayout.cursorRect(in: readySize),
                  "光标开关 frame 来自 RecordingControlLayout")
+    tb.expectEqual(aItem(readyItems, id: "recording.liveAnnotation")?.label, "实时标注：关", "中文：实时标注关")
+    tb.expectEqual(aItem(readyItems, id: "recording.keystrokes")?.label, "按键显示：关", "中文：按键显示关")
+    tb.expectEqual(aItem(readyItems, id: "recording.camera")?.label, "摄像头画中画：关", "中文：摄像头画中画关")
+    tb.expectEqual(aItem(readyItems, id: "recording.liveAnnotation")?.action, .recording(.liveAnnotation), "实时标注带动作")
     tb.expectEqual(aItem(readyItems, id: "recording.cancel")?.frame,
-                 CGRect(x: 572 - 8 - 32, y: 6, width: 32, height: 24), "就绪态取消按钮贴右边缘")
+                 CGRect(x: 752 - 8 - 32, y: 6, width: 32, height: 24), "就绪态取消按钮贴右边缘")
 
     // 开关状态变了 → 标签跟着变（元素清单是现算的）
     options.showsCursor = false
@@ -392,7 +396,7 @@ func runAccessibilityItemsTests() -> Int {
 
     // MARK: 7) 录制控制条布局（绘制 / 命中 / 无障碍共用一份）
 
-    tb.expectEqual(RecordingControlLayout.readySize, CGSize(width: 572, height: 36), "就绪态尺寸不变")
+    tb.expectEqual(RecordingControlLayout.readySize, CGSize(width: 752, height: 36), "就绪态尺寸含标注 / 按键 / 镜头开关")
     tb.expectEqual(RecordingControlLayout.recordingSize, CGSize(width: 176, height: 36), "录制态尺寸不变")
     let readyRects = [
         RecordingControlLayout.startRect(in: readySize),
@@ -402,6 +406,9 @@ func runAccessibilityItemsTests() -> Int {
         RecordingControlLayout.soundRect(in: readySize),
         RecordingControlLayout.microphoneRect(in: readySize),
         RecordingControlLayout.cursorRect(in: readySize),
+        RecordingControlLayout.liveAnnotationRect(in: readySize),
+        RecordingControlLayout.keystrokesRect(in: readySize),
+        RecordingControlLayout.cameraRect(in: readySize),
         RecordingControlLayout.cancelRect(in: readySize)
     ]
     tb.expect(readyRects.allSatisfy { CGRect(origin: .zero, size: readySize).contains($0) },

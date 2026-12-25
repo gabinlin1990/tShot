@@ -53,6 +53,14 @@ enum RecordingAudioPCM {
         return (RecordingAudioChunk(left: Array(left.prefix(count)), right: Array(right.prefix(count))), pts)
     }
 
+    /// 一只 sample buffer 的峰值振幅（0...1，左右声道取最大；解析不了返回 0）——音量表用
+    static func peakAmplitude(of sampleBuffer: CMSampleBuffer) -> Float {
+        guard let (chunk, _) = chunk(from: sampleBuffer) else { return 0 }
+        let leftPeak = chunk.left.reduce(Float(0)) { max($0, abs($1)) }
+        let rightPeak = chunk.right.reduce(Float(0)) { max($0, abs($1)) }
+        return min(max(leftPeak, rightPeak), 1)
+    }
+
     /// 持有 CMSampleBuffer 音频数据的临时存储：raw 是 AudioBufferList 内存，blockBuffer 保活数据指针。
     /// 生命周期跟着对象走（ARC 释放时 deinit 释放 raw 并连带释放 blockBuffer）。
     private final class AudioBufferStorage {

@@ -37,6 +37,11 @@ enum RecordingOptionsStore {
         var countdownSeconds: Int
         var capturesSystemAudio: Bool
         var capturesMicrophone: Bool?
+        /// 以下为后加的可选字段：老快照缺失时按默认值处理
+        var microphoneDeviceID: String?
+        var liveAnnotation: Bool?
+        var displaysKeystrokes: Bool?
+        var showsCamera: Bool?
     }
 
     // MARK: - 读写
@@ -80,7 +85,11 @@ enum RecordingOptionsStore {
             quality: options.quality.rawValue,
             countdownSeconds: options.countdownSeconds,
             capturesSystemAudio: options.capturesSystemAudio,
-            capturesMicrophone: options.capturesMicrophone
+            capturesMicrophone: options.capturesMicrophone,
+            microphoneDeviceID: options.microphoneDeviceID,
+            liveAnnotation: options.liveAnnotation,
+            displaysKeystrokes: options.displaysKeystrokes,
+            showsCamera: options.showsCamera
         )
     }
 
@@ -99,7 +108,11 @@ enum RecordingOptionsStore {
             capturesSystemAudio: snapshot.capturesSystemAudio,
             capturesMicrophone: snapshot.capturesMicrophone ?? RecordingOptions.default.capturesMicrophone,
             quality: RecordingQuality(rawValue: snapshot.quality) ?? RecordingOptions.default.quality,
-            countdownSeconds: snapshot.countdownSeconds
+            countdownSeconds: snapshot.countdownSeconds,
+            microphoneDeviceID: snapshot.microphoneDeviceID,
+            liveAnnotation: snapshot.liveAnnotation ?? RecordingOptions.default.liveAnnotation,
+            displaysKeystrokes: snapshot.displaysKeystrokes ?? RecordingOptions.default.displaysKeystrokes,
+            showsCamera: snapshot.showsCamera ?? RecordingOptions.default.showsCamera
         ))
     }
 

@@ -239,6 +239,9 @@ final class RecordingControlPanel {
         private var soundRect: CGRect { RecordingControlLayout.soundRect(in: bounds.size) }
         private var microphoneRect: CGRect { RecordingControlLayout.microphoneRect(in: bounds.size) }
         private var cursorRect: CGRect { RecordingControlLayout.cursorRect(in: bounds.size) }
+        private var liveAnnotationRect: CGRect { RecordingControlLayout.liveAnnotationRect(in: bounds.size) }
+        private var keystrokesRect: CGRect { RecordingControlLayout.keystrokesRect(in: bounds.size) }
+        private var cameraRect: CGRect { RecordingControlLayout.cameraRect(in: bounds.size) }
         private var cancelRect: CGRect { RecordingControlLayout.cancelRect(in: bounds.size) }
         // 录制态：宽 176 → [计时][停止 60]
         private var stopRect: CGRect { RecordingControlLayout.stopRect(in: bounds.size) }
@@ -305,6 +308,9 @@ final class RecordingControlPanel {
             case .sound: return soundRect
             case .microphone: return microphoneRect
             case .cursor: return cursorRect
+            case .liveAnnotation: return liveAnnotationRect
+            case .keystrokes: return keystrokesRect
+            case .camera: return cameraRect
             case .cancel: return cancelRect
             case .stop: return stopRect
             }
@@ -400,11 +406,34 @@ final class RecordingControlPanel {
                      color: options.showsCursor ? palette.textPrimary : palette.textDisabled,
                      size: 11, weight: .medium)
 
+            // [✓ 标注 / 标注]（录制中实时标注工具条开关）
+            drawTogglePill(options.liveAnnotation, rect: liveAnnotationRect,
+                           on: L10n.t("✓ 标注", "✓ Draw"), off: L10n.t("标注", "Draw"))
+
+            // [✓ 按键 / 按键]（键盘按键显示开关）
+            drawTogglePill(options.displaysKeystrokes, rect: keystrokesRect,
+                           on: L10n.t("✓ 按键", "✓ Keys"), off: L10n.t("按键", "Keys"))
+
+            // [✓ 镜头 / 镜头]（摄像头画中画开关）
+            drawTogglePill(options.showsCamera, rect: cameraRect,
+                           on: L10n.t("✓ 镜头", "✓ Cam"), off: L10n.t("镜头", "Cam"))
+
             // [✕]
             let cancel = NSBezierPath(roundedRect: cancelRect, xRadius: 6, yRadius: 6)
             pillFill(hovered: isHovered(cancelRect)).setFill()
             cancel.fill()
             drawText("✕", in: cancelRect, color: palette.textPrimary, size: 12, weight: .medium)
+        }
+
+        /// 画一个开关胶囊（开 / 关标签由调用方给）
+        private func drawTogglePill(_ enabled: Bool, rect: CGRect, on: String, off: String) {
+            let palette = self.palette
+            let pill = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            pillFill(hovered: isHovered(rect), enabled: enabled).setFill()
+            pill.fill()
+            drawText(enabled ? on : off, in: rect,
+                     color: enabled ? palette.textPrimary : palette.textDisabled,
+                     size: 11, weight: .medium)
         }
 
         private func drawRecording() {
@@ -457,6 +486,9 @@ final class RecordingControlPanel {
                 if soundRect.contains(point) { return .sound }
                 if microphoneRect.contains(point) { return .microphone }
                 if cursorRect.contains(point) { return .cursor }
+                if liveAnnotationRect.contains(point) { return .liveAnnotation }
+                if keystrokesRect.contains(point) { return .keystrokes }
+                if cameraRect.contains(point) { return .camera }
                 if cancelRect.contains(point) { return .cancel }
             case .countdown:
                 if cancelRect.contains(point) { return .cancel }
@@ -501,6 +533,21 @@ final class RecordingControlPanel {
                     postAccessibilityLayoutChanged()
                 case .cursor:
                     options.showsCursor.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
+                    postAccessibilityLayoutChanged()
+                case .liveAnnotation:
+                    options.liveAnnotation.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
+                    postAccessibilityLayoutChanged()
+                case .keystrokes:
+                    options.displaysKeystrokes.toggle()
+                    onOptionsChange?(options)
+                    needsDisplay = true
+                    postAccessibilityLayoutChanged()
+                case .camera:
+                    options.showsCamera.toggle()
                     onOptionsChange?(options)
                     needsDisplay = true
                     postAccessibilityLayoutChanged()

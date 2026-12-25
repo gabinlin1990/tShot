@@ -124,8 +124,9 @@ func runAccessibilityAuditTests() -> Int {
     // ============================================================
 
     tb.expectEqual(RecordingControlKeyboard.activeButtons(for: .ready),
-                   [.start, .frameRate, .quality, .countdown, .sound, .microphone, .cursor, .cancel],
-                   "就绪态焦点顺序 = 从左到右 8 个控件")
+                   [.start, .frameRate, .quality, .countdown, .sound, .microphone, .cursor,
+                    .liveAnnotation, .keystrokes, .camera, .cancel],
+                   "就绪态焦点顺序 = 从左到右 11 个控件")
     tb.expectEqual(RecordingControlKeyboard.activeButtons(for: .countdown), [.cancel],
                    "倒计时态只有取消按钮可聚焦")
     tb.expectEqual(RecordingControlKeyboard.activeButtons(for: .recording), [.stop],
@@ -151,7 +152,9 @@ func runAccessibilityAuditTests() -> Int {
     tb.expectEqual(RecordingControlKeyboard.nextFocus(current: .start, buttons: readyButtons, forward: true),
                    .frameRate, "开始录制 → 帧率")
     tb.expectEqual(RecordingControlKeyboard.nextFocus(current: .cursor, buttons: readyButtons, forward: true),
-                   .cancel, "光标 → 取消")
+                   .liveAnnotation, "光标 → 实时标注")
+    tb.expectEqual(RecordingControlKeyboard.nextFocus(current: .camera, buttons: readyButtons, forward: true),
+                   .cancel, "摄像头画中画 → 取消")
     tb.expectEqual(RecordingControlKeyboard.nextFocus(current: .cancel, buttons: readyButtons, forward: true),
                    .start, "末尾 Tab 循环回开始录制")
     tb.expectEqual(RecordingControlKeyboard.nextFocus(current: .start, buttons: readyButtons, forward: false),
