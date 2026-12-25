@@ -37,11 +37,15 @@ final class CaptureFlowController {
     private var lastShiftDown = false
     /// 正在做多窗口点选的起始屏（其它屏在 Shift 松开前吞掉点击，避免同时起第二个选区）
     private weak var multiWindowOwnerView: SelectionView?
-    /// 多窗口选区预抓结果：Shift 松开定稿后立刻逐窗抓取 + 拼画布，确认 / 保存 / 贴图 / OCR 直接复用
+    /// 多窗口抓图结果（完整窗口图；独立截图按网格平铺 + 标注时逐窗渲染后复用）
+    private struct MultiWindowCaptureResult {
+        let images: [CGWindowID: CGImage]
+    }
+    /// 多窗口选区预抓结果：Shift 松开定稿后立刻一次列出 SCShareableContent 逐窗抓完整窗口，确认 / 保存 / 贴图 / OCR 直接复用
     private struct MultiWindowCompositeCache {
         let view: SelectionView
         let selection: MultiWindowSelection
-        let task: Task<CGImage, Error>
+        let task: Task<MultiWindowCaptureResult, Error>
     }
     private var multiWindowCompositeCache: MultiWindowCompositeCache?
     /// 跨屏截图会话：设置开启或松手按住 ⌘ 后保留其它屏，可去另一块屏再选一个区域（最多两块屏、每屏一个选区）
@@ -1096,36 +1100,64 @@ final class CaptureFlowController {
         return maskTargets[ownerIndex].view.multiWindowSelection != nil
     }
 
-    /// 取（或启动）多窗口合成任务：一次列出 SCShareableContent → 逐窗抓完整窗口 → 可选壁纸底板 → 拼画布。
+    /// 取（或启动）多窗口抓图任务：一次列出 SCShareableContent → 逐窗抓完整窗口。
     /// 同一块屏 + 同一个选择集合复用同一个 Task（Shift 松开定稿时预抓，确认 / 保存 / 贴图 / OCR 复用）。
     private func multiWindowCompositeTask(ownerIndex: Int,
-                                          selection: MultiWindowSelection) -> Task<CGImage, Error>? {
+                                          selection: MultiWindowSelection) -> Task<MultiWindowCaptureResult, Error>? {
         guard maskTargets.indices.contains(ownerIndex) else { return nil }
         let owner = maskTargets[ownerIndex]
         if let cache = multiWindowCompositeCache, cache.view === owner.view, cache.selection == selection {
             return cache.task
         }
-        let scale = owner.view.window?.backingScaleFactor ?? owner.screen.backingScaleFactor
-        guard let plan = MultiWindowCompose.plan(selection: selection, scale: scale) else { return nil }
         let requests = selection.windows.map {
             ScreenCapturer.WindowCaptureRequest(windowID: $0.windowID, pointSize: $0.fullFrame.size)
         }
-        let screen = owner.screen
-        let includesDesktop = selection.includesDesktop
-        let task = Task { () throws -> CGImage in
+        let task = Task { () throws -> MultiWindowCaptureResult in
             let images = try await ScreenCapturer.captureWindows(requests)
-            var background: CGImage?
-            if includesDesktop {
-                background = await DesktopWallpaper.image(for: screen, pixelSize: plan.canvasSize)
-            }
-            guard let composed = MultiWindowCompose.compose(plan: plan, windowImages: images,
-                                                            background: background) else {
-                throw CaptureError.cropFailed
-            }
-            return composed
+            return MultiWindowCaptureResult(images: images)
         }
         multiWindowCompositeCache = MultiWindowCompositeCache(view: owner.view, selection: selection, task: task)
         return task
+    }
+
+    /// 多窗口像素比（视图所在屏的 backing scale）
+    private func multiWindowScale(ownerIndex: Int) -> CGFloat? {
+        guard maskTargets.indices.contains(ownerIndex) else { return nil }
+        let owner = maskTargets[ownerIndex]
+        return owner.view.window?.backingScaleFactor ?? owner.screen.backingScaleFactor
+    }
+
+    /// 平铺画布的输出点矩形（尺寸 = 画布像素 ÷ 像素比；原点沿用原选区，供贴图定位 / 暂存元数据）
+    private func multiWindowOutputRect(plan: MultiWindowCompose.Plan,
+                                       canvas: CGRect) -> CGRect {
+        let points = CGSize(width: plan.canvasSize.width / plan.scale,
+                            height: plan.canvasSize.height / plan.scale)
+        return CGRect(origin: canvas.origin, size: points)
+    }
+
+    /// 取多窗口抓图结果（独立截图 / 标注渲染用）；失败清缓存以便重试
+    @MainActor
+    private func multiWindowCapturedImages(ownerIndex: Int,
+                                           selection: MultiWindowSelection) async throws -> MultiWindowCaptureResult {
+        guard maskTargets.indices.contains(ownerIndex),
+              let task = multiWindowCompositeTask(ownerIndex: ownerIndex, selection: selection) else {
+            throw CaptureError.cropFailed
+        }
+        do {
+            return try await task.value
+        } catch {
+            if let cache = multiWindowCompositeCache, cache.view === maskTargets[ownerIndex].view {
+                multiWindowCompositeCache = nil
+            }
+            throw error
+        }
+    }
+
+    /// 窗口完整 frame（全局）→ 所属遮罩视图坐标（标注坐标空间；允许超出视图 bounds）
+    @MainActor
+    private func viewRectForWindowFullFrame(_ target: MultiWindowTarget, owner: MaskTarget) -> CGRect? {
+        guard let window = owner.view.window else { return nil }
+        return owner.view.convert(window.convertFromScreen(target.fullFrame), from: nil)
     }
 
     /// 松开 Shift 定稿后预抓（失败留给确认时报错；这里只启动）；「按实际遮罩出图」不用逐窗抓，跳过
@@ -1137,7 +1169,7 @@ final class CaptureFlowController {
         _ = multiWindowCompositeTask(ownerIndex: ownerIndex, selection: selection)
     }
 
-    /// 取多窗口合成后的基础画布（窗口图 + 壁纸底板，无标注）
+    /// 取多窗口基础画布（无标注）：独立截图 = 完整窗口按网格平铺；按实际遮罩 = 冻结屏按选中窗口矩形裁剪
     @MainActor
     private func composeMultiWindowBase(ownerIndex: Int) async throws -> (image: CGImage, globalRect: CGRect) {
         guard maskTargets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
@@ -1146,20 +1178,21 @@ final class CaptureFlowController {
         if owner.view.multiWindowOutputMode == .masked {
             return try composeMultiWindowMaskedBase(ownerIndex: ownerIndex)
         }
+        // 「独立截图」：完整窗口图按网格平铺（互不重叠）
         guard let selection = owner.view.multiWindowSelection,
-              let globalRect = selection.canvasRect,
-              let task = multiWindowCompositeTask(ownerIndex: ownerIndex, selection: selection) else {
+              let canvas = selection.canvasRect,
+              let scale = multiWindowScale(ownerIndex: ownerIndex),
+              let plan = MultiWindowCompose.plan(selection: selection, scale: scale) else {
             throw CaptureError.cropFailed
         }
-        do {
-            let image = try await task.value
-            return (image, globalRect)
-        } catch {
-            if let cache = multiWindowCompositeCache, cache.view === owner.view {
-                multiWindowCompositeCache = nil
-            }
-            throw error
+        let captured = try await multiWindowCapturedImages(ownerIndex: ownerIndex, selection: selection)
+        let background: CGImage? = selection.includesDesktop
+            ? DesktopWallpaper.image(for: owner.screen, pixelSize: plan.canvasSize) : nil
+        guard let image = MultiWindowCompose.compose(plan: plan, windowImages: captured.images,
+                                                     background: background) else {
+            throw CaptureError.cropFailed
         }
+        return (image, multiWindowOutputRect(plan: plan, canvas: canvas))
     }
 
     /// 「按实际遮罩出图」基础画布：按画布从冻结屏快照裁一块，只保留选中窗口矩形内的实际像素（其余透明）；
@@ -1179,14 +1212,51 @@ final class CaptureFlowController {
         return (masked, canvas)
     }
 
-    /// 多窗口选区的最终合成：基础画布 → 标注（`viewRect` = 画布在视图里的矩形，与像素一一对应）→ 整图变换
+    /// 多窗口选区的最终合成：
+    /// - 独立截图：标注先按「窗口在原遮罩里的位置」逐个画到各窗口完整图上，再按网格平铺（互不重叠）；
+    /// - 按实际遮罩出图：基础画布（冻结屏裁剪）+ 整图标注（`viewRect` 与画布一一对应）；
+    /// 最后统一套整图变换（旋转 / 翻转）。
     @MainActor
     private func composeMultiWindowFinalImage(ownerIndex: Int, viewRect: CGRect,
                                               annotations: [Annotation],
                                               transform: OutputTransform) async throws -> ComposedImage {
-        let base = try await composeMultiWindowBase(ownerIndex: ownerIndex)
-        let rendered = AnnotationRenderer.render(on: base.image, selection: viewRect, annotations: annotations)
-        return finishedComposition(image: rendered, selection: base.globalRect, transform: transform)
+        guard maskTargets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
+        let owner = maskTargets[ownerIndex]
+        if owner.view.multiWindowOutputMode == .masked {
+            let base = try composeMultiWindowMaskedBase(ownerIndex: ownerIndex)
+            let rendered = AnnotationRenderer.render(on: base.image, selection: viewRect, annotations: annotations)
+            return finishedComposition(image: rendered, selection: base.globalRect, transform: transform)
+        }
+        guard let selection = owner.view.multiWindowSelection,
+              let canvas = selection.canvasRect,
+              let scale = multiWindowScale(ownerIndex: ownerIndex),
+              let plan = MultiWindowCompose.plan(selection: selection, scale: scale) else {
+            throw CaptureError.cropFailed
+        }
+        let captured = try await multiWindowCapturedImages(ownerIndex: ownerIndex, selection: selection)
+        var annotated: [CGWindowID: CGImage] = [:]
+        for target in selection.windows {
+            guard let image = captured.images[target.windowID] else { continue }
+            if annotations.isEmpty {
+                annotated[target.windowID] = image
+            } else if let fullViewRect = viewRectForWindowFullFrame(target, owner: owner) {
+                // 标注坐标是遮罩视图坐标：以该窗口完整 frame 在视图里的矩形作选区映射，
+                // 画在窗口内的标注落在窗口图对应位置（窗口外的标注被裁掉，不会串到别的窗口）
+                annotated[target.windowID] = AnnotationRenderer.render(on: image,
+                                                                       selection: fullViewRect,
+                                                                       annotations: annotations)
+            } else {
+                annotated[target.windowID] = image
+            }
+        }
+        let background: CGImage? = selection.includesDesktop
+            ? DesktopWallpaper.image(for: owner.screen, pixelSize: plan.canvasSize) : nil
+        guard let combined = MultiWindowCompose.compose(plan: plan, windowImages: annotated,
+                                                        background: background) else {
+            throw CaptureError.cropFailed
+        }
+        let outputRect = multiWindowOutputRect(plan: plan, canvas: canvas)
+        return finishedComposition(image: combined, selection: outputRect, transform: transform)
     }
 
     /// 多窗口选区按 O / OCR 按钮：识别合成后的画布（异步合成 → 关遮罩 → 交给 OCR）

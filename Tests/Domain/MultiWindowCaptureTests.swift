@@ -96,7 +96,7 @@ func runMultiWindowCaptureTests() -> Int {
                    "没命中任何窗口 → nil（桌面）")
 
     // ============================================================
-    // MARK: - 2) MultiWindowCompose.plan：画布像素 / 摆放 / 绘制顺序
+    // MARK: - 2) MultiWindowCompose.plan：独立截图 = 完整窗口按网格平铺（互不重叠）
     // ============================================================
 
     var two = MultiWindowSelection(screenFrame: screen)
@@ -104,42 +104,68 @@ func runMultiWindowCaptureTests() -> Int {
     two.toggle(windowID: 2, candidates: candidates)
     let plan = MultiWindowCompose.plan(selection: two, scale: 2)
     tb.expect(plan != nil, "两窗口 @2x：有方案")
-    tb.expectEqual(plan?.canvasSize, CGSize(width: 2000, height: 1400), "画布 = 并集 1000×700 点 × 2")
+    // A(100,600,400,300) maxY=900 → 排第一（上→下、左→右）；B(600,200,500,350) 第二
+    // 2 窗口 = 1 行 2 列：A 800×600，B 1000×700；列宽 800/1000，行高 700 → 画布 1800×700
+    tb.expectEqual(plan?.canvasSize, CGSize(width: 1800, height: 700), "两窗口左右平铺画布 1800×700")
     tb.expectEqual(plan?.scale, 2, "像素比 2")
     tb.expectEqual(plan?.fillsDesktopBackground, false, "没选桌面：不铺底板")
     tb.expectEqual(plan?.pieces.count, 2, "两块窗口")
-    // 绘制顺序：后 → 前（B 先画、A 后画盖上去）
-    tb.expectEqual(plan?.pieces.first?.windowID, 2, "第一块画后面的 B")
-    tb.expectEqual(plan?.pieces.first?.placement, CGRect(x: 1000, y: 700, width: 1000, height: 700),
-                   "B 摆到画布右下（左上原点像素）")
-    tb.expectEqual(plan?.pieces.last?.windowID, 1, "最后画前面的 A")
-    tb.expectEqual(plan?.pieces.last?.placement, CGRect(x: 0, y: 0, width: 800, height: 600),
-                   "A 摆到画布左上")
-    tb.expectEqual(plan?.pieces.first?.sourceUnitRect, CGRect(x: 0, y: 0, width: 1, height: 1),
-                   "完整窗口：取整张抓图")
+    tb.expectEqual(plan?.pieces.first?.windowID, 1, "按屏幕位置：上→下、左→右，A 排第一")
+    tb.expectEqual(plan?.pieces.first?.placement, CGRect(x: 0, y: 0, width: 800, height: 600),
+                   "A 放左上格（顶对齐）")
+    tb.expectEqual(plan?.pieces.last?.windowID, 2, "B 排第二")
+    tb.expectEqual(plan?.pieces.last?.placement, CGRect(x: 800, y: 0, width: 1000, height: 700),
+                   "B 紧接 A 右侧（互不重叠）")
+    tb.expect(plan!.pieces[0].placement.maxX <= plan!.pieces[1].placement.minX, "两块窗口不重叠")
 
-    // 选了桌面：画布 = 整屏 3840×2160，壁纸铺底
+    // 三个窗口：2 列网格（2 上 + 1 下），列宽 / 行高取各自最大，顶 / 左对齐
+    let gridTargets = [
+        mwTarget(21, full: CGRect(x: 0, y: 500, width: 100, height: 50)),    // maxY 550 → 1（100×50 → 200×100）
+        mwTarget(23, full: CGRect(x: 0, y: 400, width: 120, height: 80)),    // maxY 480 → 3（120×80 → 240×160）
+        mwTarget(22, full: CGRect(x: 200, y: 480, width: 150, height: 50))   // maxY 530 → 2（150×50 → 300×100）
+    ]
+    let three = MultiWindowSelection(screenFrame: screen, windows: gridTargets)
+    let gridPlan = MultiWindowCompose.plan(selection: three, scale: 2)
+    tb.expectEqual(gridPlan?.pieces.map(\.windowID), [21, 22, 23], "三窗口：按屏幕位置排序 1、2、3")
+    tb.expectEqual(gridPlan?.canvasSize, CGSize(width: 540, height: 260),
+                   "三窗口网格：2 列（列宽 240/300）× 2 行（行高 100/160）= 540×260")
+    tb.expectEqual(gridPlan?.pieces[0].placement, CGRect(x: 0, y: 0, width: 200, height: 100),
+                   "第 1 格（左上）")
+    tb.expectEqual(gridPlan?.pieces[1].placement, CGRect(x: 240, y: 0, width: 300, height: 100),
+                   "第 2 格（右上，列宽取 240）")
+    tb.expectEqual(gridPlan?.pieces[2].placement, CGRect(x: 0, y: 100, width: 240, height: 160),
+                   "第 3 格（换行到左下，行高取 100）")
+
+    // 选了桌面：画布至少整屏 3840×2160，壁纸铺底；窗口仍按网格平铺在左上（不再按原桌面位置）
     var withDesktop = two
     withDesktop.toggleDesktop()
     let desktopPlan = MultiWindowCompose.plan(selection: withDesktop, scale: 2)
-    tb.expectEqual(desktopPlan?.canvasSize, CGSize(width: 3840, height: 2160), "选了桌面：画布 = 整屏像素")
+    tb.expectEqual(desktopPlan?.canvasSize, CGSize(width: 3840, height: 2160),
+                   "选了桌面：画布取整屏像素（大于窗口网格）")
     tb.expectEqual(desktopPlan?.fillsDesktopBackground, true, "选了桌面：铺壁纸底板")
-    tb.expectEqual(desktopPlan?.pieces.first?.placement, CGRect(x: 1200, y: 1060, width: 1000, height: 700),
-                   "桌面画布下 B 仍在原桌面位置（y 从屏顶算）")
-    tb.expectEqual(desktopPlan?.pieces.last?.placement, CGRect(x: 200, y: 360, width: 800, height: 600),
-                   "桌面画布下 A 仍在原桌面位置")
+    tb.expectEqual(desktopPlan?.pieces.first?.placement, CGRect(x: 0, y: 0, width: 800, height: 600),
+                   "桌面底板下窗口仍平铺在左上（A）")
+    tb.expectEqual(desktopPlan?.pieces.last?.placement, CGRect(x: 800, y: 0, width: 1000, height: 700),
+                   "桌面底板下窗口仍平铺在左上（B）")
 
-    // 窗口伸出屏幕左缘：只取屏内可见部分，画布 = 可见 frame；抓图按单位矩形裁掉屏外部分
+    // 只选桌面不选窗口：整屏壁纸画布，没有窗口块
+    var desktopOnlyTiled = MultiWindowSelection(screenFrame: screen)
+    desktopOnlyTiled.toggleDesktop()
+    let desktopOnlyPlan = MultiWindowCompose.plan(selection: desktopOnlyTiled, scale: 2)
+    tb.expectEqual(desktopOnlyPlan?.canvasSize, CGSize(width: 3840, height: 2160), "只选桌面：画布 = 整屏像素")
+    tb.expectEqual(desktopOnlyPlan?.pieces.count, 0, "只选桌面：没有窗口块")
+    tb.expectEqual(desktopOnlyPlan?.fillsDesktopBackground, true, "只选桌面：铺壁纸底板")
+
+    // 单个完整窗口在屏外：独立截图用完整 fullFrame（400×300 点），不是屏内可见部分（300×300）
     let offscreenFull = CGRect(x: -100, y: 500, width: 400, height: 300)
     let offscreenVisible = CGRect(x: 0, y: 500, width: 300, height: 300)
     let offscreen = mwTarget(5, full: offscreenFull, frame: offscreenVisible)
     let offscreenSelection = MultiWindowSelection(screenFrame: screen, windows: [offscreen])
     let offscreenPlan = MultiWindowCompose.plan(selection: offscreenSelection, scale: 2)
-    tb.expectEqual(offscreenPlan?.canvasSize, CGSize(width: 600, height: 600), "屏外部分不算画布")
-    tb.expectEqual(offscreenPlan?.pieces.first?.placement, CGRect(x: 0, y: 0, width: 600, height: 600),
-                   "可见部分占满画布")
-    tb.expectEqual(offscreenPlan?.pieces.first?.sourceUnitRect, CGRect(x: 0.25, y: 0, width: 0.75, height: 1),
-                   "只取完整窗口抓图右边的 3/4")
+    tb.expectEqual(offscreenPlan?.canvasSize, CGSize(width: 800, height: 600),
+                   "屏外窗口也按完整 frame 出图（400×300 点 @2x）")
+    tb.expectEqual(offscreenPlan?.pieces.first?.placement, CGRect(x: 0, y: 0, width: 800, height: 600),
+                   "完整窗口占满网格")
 
     // 无效输入
     tb.expectEqual(MultiWindowCompose.plan(selection: MultiWindowSelection(screenFrame: screen), scale: 2), nil,
@@ -151,55 +177,36 @@ func runMultiWindowCaptureTests() -> Int {
                    "窗口 frame 无效 → 没有方案")
 
     // ============================================================
-    // MARK: - 3) sourcePixelRect：单位矩形 → 实际抓图像素裁剪
+    // MARK: - 4) compose：真拼图、读像素（左右平铺 / 不重叠 / 空白透明 / 壁纸底板 / 完整窗口 / 缺图留空）
     // ============================================================
 
-    let imageSize = CGSize(width: 800, height: 600)
-    tb.expectEqual(MultiWindowCompose.sourcePixelRect(unit: CGRect(x: 0, y: 0, width: 1, height: 1),
-                                                      imageSize: imageSize),
-                   CGRect(x: 0, y: 0, width: 800, height: 600), "整张抓图原样取")
-    tb.expectEqual(MultiWindowCompose.sourcePixelRect(unit: CGRect(x: 0.25, y: 0, width: 0.75, height: 1),
-                                                      imageSize: imageSize),
-                   CGRect(x: 200, y: 0, width: 600, height: 600), "左 1/4 裁掉")
-    tb.expectEqual(MultiWindowCompose.sourcePixelRect(unit: CGRect(x: 0.5, y: 0.5, width: 0.01, height: 0.01),
-                                                      imageSize: imageSize),
-                   CGRect(x: 400, y: 300, width: 8, height: 6), "极小区域按 ceil 取到至少覆盖像素")
-
-    // ============================================================
-    // MARK: - 4) compose：真拼图、读像素（透明空白 / 原位摆放 / 前后遮挡 / 壁纸底板 / 取图裁剪）
-    // ============================================================
-
-    // 小画布 100×100 屏：后窗 B 蓝 (20,10,50,50)，前窗 A 红 (40,30,40,40)
+    // 小屏 100×100：蓝窗 B (20,10,50,50) maxY=60；红窗 A (40,30,40,40) maxY=70
+    // 阅读顺序：红 A 先、蓝 B 后 → 左右平铺：红 40×40 在左，蓝 50×50 在右，画布 90×50
     let smallScreen = CGRect(x: 0, y: 0, width: 100, height: 100)
     let backBlue = mwTarget(11, full: CGRect(x: 20, y: 10, width: 50, height: 50))
     let frontRed = mwTarget(12, full: CGRect(x: 40, y: 30, width: 40, height: 40))
     let smallSelection = MultiWindowSelection(screenFrame: smallScreen,
                                                windows: [frontRed, backBlue])
     let smallPlan = MultiWindowCompose.plan(selection: smallSelection, scale: 1)
-    tb.expectEqual(smallPlan?.canvasSize, CGSize(width: 60, height: 60), "小画布 60×60")
+    tb.expectEqual(smallPlan?.canvasSize, CGSize(width: 90, height: 50), "小画布 90×50（40+50 宽 × 最高 50）")
     let blueImage = mwSolidImage(width: 50, height: 50, red: 0, green: 0, blue: 255)
     let redImage = mwSolidImage(width: 40, height: 40, red: 255, green: 0, blue: 0)
     if let plan = smallPlan,
        let composed = MultiWindowCompose.compose(plan: plan,
                                                  windowImages: [11: blueImage, 12: redImage],
                                                  background: nil) {
-        tb.expectEqual(composed.width, 60, "合成画布宽 60px")
-        tb.expectEqual(composed.height, 60, "合成画布高 60px")
-        // 画布左上角区域（x 20..40 / y 60..70）没窗口 → 透明
-        tb.expect(mwIsClear(mwPixel(composed, col: 5, row: 5)), "空白处透明（没选桌面）")
-        // B 独占区（画布 col 5, row 20 = 屏幕 x 25, y 50）
-        tb.expect(mwIsBlue(mwPixel(composed, col: 5, row: 20)), "B 蓝窗摆到原位（y 没上下颠倒）")
-        // A 独占区（画布 col 55, row 5 = 屏幕 x 75, y 65）
-        tb.expect(mwIsRed(mwPixel(composed, col: 55, row: 5)), "A 红窗摆到原位")
-        // 重叠区（画布 col 30, row 20 = 屏幕 x 50, y 50）：前面的 A 盖住 B
-        tb.expect(mwIsRed(mwPixel(composed, col: 30, row: 20)), "重叠处前面的窗口在上层（红盖蓝）")
-        // 只有 B 的下半段（画布 col 30, row 50 = 屏幕 x 50, y 20）
-        tb.expect(mwIsBlue(mwPixel(composed, col: 30, row: 50)), "A 下方露出后面的 B")
+        tb.expectEqual(composed.width, 90, "合成画布宽 90px")
+        tb.expectEqual(composed.height, 50, "合成画布高 50px")
+        tb.expect(mwIsRed(mwPixel(composed, col: 5, row: 5)), "红窗在左格顶部（y 没上下颠倒）")
+        tb.expect(mwIsRed(mwPixel(composed, col: 39, row: 39)), "红窗右下角仍红")
+        tb.expect(mwIsBlue(mwPixel(composed, col: 45, row: 5)), "蓝窗紧接红窗右侧（互不重叠）")
+        tb.expect(mwIsBlue(mwPixel(composed, col: 85, row: 45)), "蓝窗右下角仍蓝")
+        tb.expect(mwIsClear(mwPixel(composed, col: 5, row: 45)), "红窗较矮，下方格子空白透明")
     } else {
         tb.expect(false, "小画布：应该拼出图")
     }
 
-    // 选了桌面：壁纸铺空白处，窗口仍盖在壁纸上面
+    // 选了桌面：画布 = 整屏 100×100，窗口仍平铺在左上，空白处露壁纸
     var desktopSmall = smallSelection
     desktopSmall.toggleDesktop()
     if let plan = MultiWindowCompose.plan(selection: desktopSmall, scale: 1),
@@ -209,42 +216,41 @@ func runMultiWindowCaptureTests() -> Int {
                                                                           red: 0, green: 255, blue: 0)) {
         tb.expectEqual(composed.width, 100, "选桌面：画布 = 整屏宽 100px")
         tb.expectEqual(composed.height, 100, "选桌面：画布 = 整屏高 100px")
-        tb.expect(mwIsGreen(mwPixel(composed, col: 5, row: 5)), "空白处露出壁纸底板（绿）")
-        tb.expect(mwIsRed(mwPixel(composed, col: 75, row: 65)), "A 红窗仍在桌面原位")
-        tb.expect(mwIsBlue(mwPixel(composed, col: 30, row: 80)), "B 蓝窗仍在桌面原位")
-        tb.expect(mwIsGreen(mwPixel(composed, col: 90, row: 5)), "窗口外的桌面是壁纸")
+        tb.expect(mwIsRed(mwPixel(composed, col: 5, row: 5)), "红窗平铺在左上")
+        tb.expect(mwIsBlue(mwPixel(composed, col: 45, row: 5)), "蓝窗紧接红窗右侧")
+        tb.expect(mwIsGreen(mwPixel(composed, col: 5, row: 60)), "窗口下方露出壁纸底板（绿）")
+        tb.expect(mwIsGreen(mwPixel(composed, col: 90, row: 90)), "右侧空白处是壁纸")
     } else {
         tb.expect(false, "桌面底板：应该拼出图")
     }
 
-    // 屏外裁剪：完整窗口抓图左边 1/4 是红色（应被裁掉），右边 3/4 是蓝色
-    let wideFull = CGRect(x: -100, y: 500, width: 400, height: 300)
-    let wideVisible = CGRect(x: 0, y: 500, width: 300, height: 300)
-    let wideTarget = mwTarget(13, full: wideFull, frame: wideVisible)
+    // 屏外窗口：完整窗口抓图整张保留（不再裁掉左侧屏外部分）
+    let wideTarget = mwTarget(13, full: CGRect(x: -100, y: 500, width: 400, height: 300),
+                              frame: CGRect(x: 0, y: 500, width: 300, height: 300))
     let wideSelection = MultiWindowSelection(screenFrame: screen, windows: [wideTarget])
-    let mixed = mwSolidImage(width: 80, height: 60, red: 0, green: 0, blue: 255)
-    let mixedCtx = CGContext(data: nil, width: 80, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
-                             space: CGColorSpaceCreateDeviceRGB(),
-                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    mixedCtx.draw(mixed, in: CGRect(x: 0, y: 0, width: 80, height: 60))
-    mixedCtx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-    mixedCtx.fill(CGRect(x: 0, y: 0, width: 20, height: 60))
-    let mixedImage = mixedCtx.makeImage()!
+    let wideBase = mwSolidImage(width: 400, height: 300, red: 0, green: 0, blue: 255)
+    let wideCtx = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    wideCtx.draw(wideBase, in: CGRect(x: 0, y: 0, width: 400, height: 300))
+    wideCtx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+    wideCtx.fill(CGRect(x: 0, y: 0, width: 100, height: 300))
+    let wideImage = wideCtx.makeImage()!
     if let plan = MultiWindowCompose.plan(selection: wideSelection, scale: 1),
-       let composed = MultiWindowCompose.compose(plan: plan, windowImages: [13: mixedImage], background: nil) {
-        tb.expectEqual(composed.width, 300, "屏外裁剪：画布只含可见 300 点")
-        tb.expectEqual(composed.height, 300, "屏外裁剪：画布高 300")
-        tb.expect(mwIsBlue(mwPixel(composed, col: 5, row: 150)), "屏外裁剪：抓图左侧红色部分被裁掉")
-        tb.expect(mwIsBlue(mwPixel(composed, col: 295, row: 150)), "屏外裁剪：可见部分都是蓝色")
+       let composed = MultiWindowCompose.compose(plan: plan, windowImages: [13: wideImage], background: nil) {
+        tb.expectEqual(composed.width, 400, "屏外窗口：画布 = 完整窗口 400 点")
+        tb.expectEqual(composed.height, 300, "屏外窗口：画布高 300 点")
+        tb.expect(mwIsRed(mwPixel(composed, col: 5, row: 150)), "屏外部分（左侧红条）也保留")
+        tb.expect(mwIsBlue(mwPixel(composed, col: 200, row: 150)), "其余部分原样")
     } else {
-        tb.expect(false, "屏外裁剪：应该拼出图")
+        tb.expect(false, "屏外窗口：应该拼出图")
     }
 
-    // 缺窗口抓图：该位置留空，不崩
+    // 缺窗口抓图：该格留空，不崩
     if let plan = smallPlan,
        let composed = MultiWindowCompose.compose(plan: plan, windowImages: [12: redImage], background: nil) {
-        tb.expect(mwIsRed(mwPixel(composed, col: 55, row: 5)), "缺抓图的窗口不影响其它窗口")
-        tb.expect(mwIsClear(mwPixel(composed, col: 5, row: 20)), "缺抓图的窗口位置留空（透明）")
+        tb.expect(mwIsRed(mwPixel(composed, col: 5, row: 5)), "缺抓图的窗口不影响其它窗口")
+        tb.expect(mwIsClear(mwPixel(composed, col: 45, row: 5)), "缺抓图的窗口格子留空（透明）")
     } else {
         tb.expect(false, "缺抓图：应该仍能拼出图")
     }

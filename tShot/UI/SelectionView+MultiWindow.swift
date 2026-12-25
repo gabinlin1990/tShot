@@ -3,7 +3,7 @@ import Cocoa
 // 多窗口截图（iShot 式）的视图侧状态与交互：
 // - 按住 Shift 进入点选（点窗口切换选中、点桌面空白处切换壁纸底板）；
 // - 松开 Shift 定稿（`selection` = 画布并集 / 整屏，锁住几何，只允许标注）；
-// - 选中的窗口各自独立抓取再合成（见 `MultiWindowCapture` / `MultiWindowCompose` / CaptureFlowController）。
+// - 选中的窗口各自独立抓完整图后按网格平铺，或按实际遮罩从冻结屏裁剪（见 `MultiWindowCapture` / `MultiWindowCompose` / CaptureFlowController）。
 
 extension SelectionView {
     // MARK: - 坐标换算 / 渲染辅助

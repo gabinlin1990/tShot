@@ -72,7 +72,7 @@ struct MultiWindowSelection: Equatable {
 }
 
 /// 多窗口截图的出图方式（触发多窗口选区时顶部按钮切换，默认「独立截图」）：
-/// - `independent`：每个选中窗口独立抓完整内容，按桌面原位置 / 原前后层级拼（未选中遮挡窗口被去掉；空缺透明或壁纸底板）；
+/// - `independent`：每个选中窗口独立抓完整内容，按网格平铺拼成一张图（互不重叠；空缺透明或壁纸底板）；
 /// - `masked`：按遮罩上实际看到的画面出图——只取选中窗口矩形内的冻结屏像素（其余透明；选了桌面底板 = 整屏所见）。
 enum MultiWindowOutputMode: Equatable {
     case independent

@@ -2,16 +2,14 @@ import CoreGraphics
 
 /// 多窗口截图的合成几何与拼图（纯函数，不依赖 AppKit / 窗口，可单测）。
 ///
-/// 画布 = 选区 canvasRect（点）× 屏幕像素比；每个窗口按它在桌面上的可见 frame 摆到画布对应位置，
-/// 保持原相对位置与前后层级（前 → 后选中的窗口，后面的先画、前面的后画盖上去）；
-/// 没选桌面时空缺处透明，选了桌面时先铺壁纸底图再画窗口。
+/// 「独立截图」出图：每个窗口取完整窗口图（不裁剪屏幕外部分），按网格平铺拼在一起——**互不重叠**；
+/// 排序按屏幕位置（上 → 下、左 → 右，行优先），2 个窗口 = 左右并排，3/4 个 = 2 列网格，更多按 √N 列；
+/// 顶对齐 / 左对齐，放不满的格子保持透明；选了桌面壁纸底板时先铺壁纸（画布至少和整屏一样大，可看到壁纸）。
+/// 「按实际遮罩出图」见 `maskedImage`。
 enum MultiWindowCompose {
     /// 一块窗口的摆放方案
     struct Piece: Equatable {
         let windowID: CGWindowID
-        /// 从完整窗口抓图里取哪一块：归一化「单位矩形」（左上原点、0…1），
-        /// 用来裁掉窗口跑到屏幕外的部分；完整在屏内时就是 (0,0,1,1)。
-        let sourceUnitRect: CGRect
         /// 在画布上的像素矩形（左上原点）
         let placement: CGRect
     }
@@ -22,62 +20,83 @@ enum MultiWindowCompose {
         let canvasSize: CGSize
         /// 画布像素 ÷ 点（= 屏幕像素比）
         let scale: CGFloat
-        /// 绘制顺序：**后 → 前**（数组末尾是桌面上最前面的窗口）
+        /// 摆放顺序：按屏幕位置（上 → 下、左 → 右，行优先）平铺
         let pieces: [Piece]
         /// 是否先铺桌面壁纸底图（选了桌面）
         let fillsDesktopBackground: Bool
     }
 
-    /// 算出一份合成方案；选择为空 / 画布无效 / 像素比无效 → nil。
+    /// 算出平铺方案；选择为空 / 像素比无效 → nil。
     /// - Parameters:
     ///   - selection: 多窗口选择（全局 Cocoa 点）
     ///   - scale: 屏幕像素比（点 → 像素）
     static func plan(selection: MultiWindowSelection, scale: CGFloat) -> Plan? {
-        guard scale > 0, let canvas = selection.canvasRect,
-              canvas.width > 0, canvas.height > 0 else { return nil }
-        let pixelWidth = max(1, Int((canvas.width * scale).rounded()))
-        let pixelHeight = max(1, Int((canvas.height * scale).rounded()))
+        guard scale > 0 else { return nil }
+        let ordered = selection.windows
+            .filter { $0.fullFrame.width > 0 && $0.fullFrame.height > 0 }
+            .sorted { lhs, rhs in
+                // 屏幕位置阅读顺序：上边更靠上的在前；同高按左边更靠左的在前（top → bottom / left → right）
+                if lhs.fullFrame.maxY != rhs.fullFrame.maxY { return lhs.fullFrame.maxY > rhs.fullFrame.maxY }
+                if lhs.fullFrame.minX != rhs.fullFrame.minX { return lhs.fullFrame.minX < rhs.fullFrame.minX }
+                return lhs.windowID < rhs.windowID
+            }
+        guard !ordered.isEmpty || selection.includesDesktop else { return nil }
 
-        var pieces: [Piece] = []
-        // windows 是前 → 后；绘制要从后 → 前（后面的先画，前面的后画盖上去）
-        for target in selection.windows.reversed() {
-            let full = target.fullFrame
-            guard full.width > 0, full.height > 0 else { continue }
-            let visible = target.frame.intersection(full)
-            guard !visible.isNull, visible.width > 0, visible.height > 0 else { continue }
+        let count = ordered.count
+        let columns = count <= 1 ? max(count, 1) : Int(Double(count).squareRoot().rounded(.up))
+        let rows = count == 0 ? 0 : Int((Double(count) / Double(columns)).rounded(.up))
 
-            // 可见部分在画布上的像素位置：与 CrossScreenCompose 一样「两条边各自舍入再相减」，
-            // 相邻 / 重叠窗口的公共边严格一致，不出现 1px 缝隙。
-            let left = ((visible.minX - canvas.minX) * scale).rounded()
-            let right = ((visible.maxX - canvas.minX) * scale).rounded()
-            let top = ((canvas.maxY - visible.maxY) * scale).rounded()
-            let bottom = ((canvas.maxY - visible.minY) * scale).rounded()
-            let placement = CGRect(x: left, y: top,
-                                   width: max(1, right - left), height: max(1, bottom - top))
-
-            // 可见部分在完整窗口里的归一化取图区域（左上原点）
-            let x0 = (visible.minX - full.minX) / full.width
-            let x1 = (visible.maxX - full.minX) / full.width
-            let y0 = (full.maxY - visible.maxY) / full.height
-            let y1 = (full.maxY - visible.minY) / full.height
-            let unit = CGRect(x: max(0, x0), y: max(0, y0),
-                              width: max(0, x1 - x0), height: max(0, y1 - y0))
-            pieces.append(Piece(windowID: target.windowID, sourceUnitRect: unit, placement: placement))
+        var sizes: [CGSize] = []
+        for target in ordered {
+            let width = max(1, Int((target.fullFrame.width * scale).rounded()))
+            let height = max(1, Int((target.fullFrame.height * scale).rounded()))
+            sizes.append(CGSize(width: width, height: height))
         }
 
-        return Plan(canvasSize: CGSize(width: pixelWidth, height: pixelHeight), scale: scale,
-                    pieces: pieces, fillsDesktopBackground: selection.includesDesktop)
-    }
+        // 网格：列宽 / 行高取该列 / 行最大；后面放不满的格子保持透明
+        var columnWidths = [CGFloat](repeating: 0, count: columns)
+        var rowHeights = [CGFloat](repeating: 0, count: rows)
+        for (index, size) in sizes.enumerated() {
+            let column = index % columns
+            let row = index / columns
+            columnWidths[column] = max(columnWidths[column], size.width)
+            rowHeights[row] = max(rowHeights[row], size.height)
+        }
+        var columnX = [CGFloat](repeating: 0, count: columns)
+        var runningX: CGFloat = 0
+        for column in 0..<columns {
+            columnX[column] = runningX
+            runningX += columnWidths[column]
+        }
+        var rowY = [CGFloat](repeating: 0, count: rows)
+        var runningY: CGFloat = 0
+        for row in 0..<rows {
+            rowY[row] = runningY
+            runningY += rowHeights[row]
+        }
 
-    /// 单位矩形 → 实际抓图像的像素裁剪矩形（左上原点，整数像素、夹在图像内）。
-    static func sourcePixelRect(unit: CGRect, imageSize: CGSize) -> CGRect {
-        let width = max(1, Int(imageSize.width.rounded()))
-        let height = max(1, Int(imageSize.height.rounded()))
-        let x0 = min(max(Int((unit.minX * CGFloat(width)).rounded(.down)), 0), width - 1)
-        let y0 = min(max(Int((unit.minY * CGFloat(height)).rounded(.down)), 0), height - 1)
-        let x1 = min(max(Int((unit.maxX * CGFloat(width)).rounded(.up)), x0 + 1), width)
-        let y1 = min(max(Int((unit.maxY * CGFloat(height)).rounded(.up)), y0 + 1), height)
-        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        var pieces: [Piece] = []
+        for (index, target) in ordered.enumerated() {
+            let column = index % columns
+            let row = index / columns
+            let size = sizes[index]
+            // 顶对齐、左对齐（左上原点像素）
+            let placement = CGRect(x: columnX[column], y: rowY[row],
+                                   width: size.width, height: size.height)
+            pieces.append(Piece(windowID: target.windowID, placement: placement))
+        }
+
+        var canvasWidth = max(runningX, 1)
+        var canvasHeight = max(runningY, 1)
+        if selection.includesDesktop {
+            // 壁纸底板：画布至少整屏大小（没有窗口时 = 整屏壁纸；有窗口时窗口从左上开始平铺，空白处露壁纸）
+            let screenWidth = max(1, (selection.screenFrame.width * scale).rounded())
+            let screenHeight = max(1, (selection.screenFrame.height * scale).rounded())
+            canvasWidth = max(canvasWidth, screenWidth)
+            canvasHeight = max(canvasHeight, screenHeight)
+        }
+        return Plan(canvasSize: CGSize(width: canvasWidth, height: canvasHeight), scale: scale,
+                    pieces: pieces, fillsDesktopBackground: selection.includesDesktop)
     }
 
     /// 「按实际遮罩出图」用：从冻结屏裁出来的画布图里只保留选中窗口矩形内的实际像素，其余透明。
@@ -129,15 +148,15 @@ enum MultiWindowCompose {
         return ctx.makeImage()
     }
 
-    /// 按方案把窗口抓图（+ 可选壁纸底图）拼成一张 RGBA 画布。
+    /// 按平铺方案把完整窗口抓图（+ 可选壁纸底图）拼成一张 RGBA 画布（互不重叠）。
     /// - Parameters:
     ///   - plan: `plan(selection:scale:)` 的结果
     ///   - windowImages: 窗口号 → 完整窗口抓图（像素尺寸以实际返回为准）
     ///   - background: 选了桌面时的壁纸底图（应已是画布像素尺寸；nil = 不铺底、保持透明）
     /// - Returns: 合成画布；窗口抓图缺失时该窗口位置留空；建上下文失败 → nil
     static func compose(plan: Plan, windowImages: [CGWindowID: CGImage], background: CGImage?) -> CGImage? {
-        let width = Int(plan.canvasSize.width)
-        let height = Int(plan.canvasSize.height)
+        let width = Int(plan.canvasSize.width.rounded())
+        let height = Int(plan.canvasSize.height.rounded())
         guard width > 0, height > 0 else { return nil }
         guard let ctx = CGContext(
             data: nil,
@@ -151,19 +170,16 @@ enum MultiWindowCompose {
         ctx.interpolationQuality = .high
         ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
 
-        // 先铺壁纸（如有），再按后 → 前画窗口
+        // 先铺壁纸（如有），再把各窗口完整抓图画到各自网格位置（互不重叠）
         if plan.fillsDesktopBackground, let background {
             ctx.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
         for piece in plan.pieces {
             guard let image = windowImages[piece.windowID] else { continue }
-            let source = sourcePixelRect(unit: piece.sourceUnitRect,
-                                         imageSize: CGSize(width: image.width, height: image.height))
-            guard let cropped = image.cropping(to: source) else { continue }
             // placement 是「左上原点像素」，CGContext 是左下原点 → 翻 y
             let rect = CGRect(x: piece.placement.minX, y: CGFloat(height) - piece.placement.maxY,
                               width: piece.placement.width, height: piece.placement.height)
-            ctx.draw(cropped, in: rect)
+            ctx.draw(image, in: rect)
         }
         return ctx.makeImage()
     }

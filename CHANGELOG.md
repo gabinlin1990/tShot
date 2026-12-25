@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 调整：多窗口「独立截图」改为完整窗口网格平铺（互不重叠）
+- 独立截图（默认）不再按原桌面位置 / 前后层级叠加：每个选中窗口用 ScreenCaptureKit 抓完整窗口图（含屏外 / 被挡部分），按网格平铺——按屏幕上→下、左→右排序，顶 / 左对齐；2 窗左右并排，3/4 窗 2 列网格，更多按 √N 列；放不满的格子透明；选桌面壁纸底板时画布至少整屏大小（窗口平铺在左上、空白露壁纸）
+- 标注：独立截图把每块窗口的完整 frame 映射回原遮罩视图坐标，逐个窗口渲染标注后再平铺（窗口内标注落到对应窗口、不串格；跨窗口 / 落在空白处的标注不连接）；按实际遮罩出图保持整图映射
+- `MultiWindowCompose.plan` 改为网格平铺方案（`Piece` 去掉 `sourceUnitRect` / `sourcePixelRect`）；`compose` 直接画完整窗口图；控制器缓存改为保存逐窗完整抓图，基础画布（OCR）与最终图（逐窗标注→平铺）复用；输出点尺寸按平铺画布像素 ÷ 像素比
+- 测试：`MultiWindowCaptureTests` 更新平铺几何与像素级断言（含 2 窗并排、3 窗 2 列网格、完整屏外窗口、桌面底板、缺图留空，86 → 90 项）；`scripts/test.sh` 59 组全部通过
+
 ### 开发：更新器支持 GitHub / Gitee 多源 + appcast Ed25519 签名
 - 多源检查（`Domain/UpdateSources.swift` 唯一出处）：并发查 GitHub `releases/latest/download/appcast.json` 与 Gitee `api/v5/repos/gabinlin/tShop/releases/latest`（实测公开仓库免令牌 HTTP 200）→ 取 assets 里 `appcast.json` 下载地址；每个源先验签，任一源成功即可、都成功取最高版本，同版本 `sha256` / `minOS` 不一致整次拒绝；发布页跟随唯一成功源（`TSHOTReleasesPageURL` 可覆盖）
 - 多源下载：`make-release.sh` 在配置 `GITEE_REPO` 时把 Gitee 同版本 zip 写进 `appcast.json` 的 `zipMirrors`；客户端并发下载 `zipURL` + `zipMirrors`，第一个 SHA-256 校验通过者胜出
