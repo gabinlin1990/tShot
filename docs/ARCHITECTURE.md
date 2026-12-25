@@ -16,29 +16,30 @@ tShot/
 ├── Domain/             # 纯逻辑层（86 个文件，全部有/可写单测）
 │   ├── 系统自动化：AutomationCommand（动作表 + tshot:// 解析 + AutomationBusyState / AutomationPolicy 互斥策略）
 │   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionDragState（手势期临时状态）、SelectionTooltipState（悬停气泡状态机）、ColorPickerState（色盘 HSV 取值）、TextEditingState（文本编辑值状态）、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
-│   ├── 跨屏合成：CrossScreenCompose、CrossScreenCombine（两块屏各一个选区的拼接：按屏幕位置 / 选择顺序、1x+2x 归一、空白透明）
-│   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级、出图方式与选择条布局）、MultiWindowCompose（独立截图：完整窗口网格平铺方案 + 拼图 / 壁纸底板 / 空白透明；按实际遮罩出图 maskedImage）
-│   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
+│   ├── 跨屏合成：CrossScreenCompose、CrossScreenCombine（两块屏各一个选区的拼接：按屏幕位置 / 选择顺序、1x+2x 归一、空白透明；`viewToCanvasTransform` / `canvasAnnotations` 把各屏视图标注换算到拼接画布点坐标）
+│   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级、出图方式与选择条布局）、MultiWindowCompose（独立截图：完整窗口网格平铺方案 + 拼图 / 壁纸底板 / 空白透明 + 窗口视图标注 → 平铺画布换算 `viewToCanvasTransform` / `canvasAnnotations`；按实际遮罩出图 maskedImage）
+│   ├── 标注模型与渲染：Annotation*（含 Codable；`Annotation.mapped(by:)` 合成画布坐标映射，线宽/字号/颜色/id 不变）、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
 │   ├── 持久化：VersionedSnapshotStore（版本化 JSON 快照唯一传输层：protocol VersionedSnapshot + encode/decode/load/save/clear，11 个 store 共用，不碰字段语义）
 │   ├── 设置页排版：SettingsFormLayout（行高由界面按字体实测传入；分区高度 / 页面高度 / 行与分区槽位自上而下计算，文案换行自动撑高、不重叠）
-│   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（原始分辨率冻结快照：整屏原图 1:1 存 mmap 临时映射、遮罩底图原生像素显示）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
+│   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（原始分辨率冻结快照：整屏原图 1:1 存 mmap 临时映射、遮罩底图原生像素显示）、ScreenshotOutput、CaptureDocument（可编辑截图文档：未标注源图 + 选区 + 矢量标注 + 整图变换，版本化 JSON 编解码 / 合法性校验；标注与变换的 Codable；`CaptureEditorPolicy` 大图像素阈值；`ComposedCanvasGeometry` 合成画布视图点 → 画布点换算）、ShelfStore（暂存读写 + 可编辑文档 / 源图读写 + 历史原地更新 + 源图容量预算清理 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
 │   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n / L10nCatalog（中英源码 + `%@` 占位符 + 9 份译文表，11 种界面语言）、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 各语言标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定 + Increase Contrast / Reduce Transparency 统一调色板 `DisplayOptions` / `Palette`）
 ├── UI/                 # AppKit 视图与窗口控制器
 │   ├── SelectionView（+Layers 分层渲染 / +Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling / +ShortcutHelp / +NumericEdit）、MaskWindow、SelectionCursor+AppKit
 │   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement + VoiceOver announcement / 焦点环统一出口）；录屏控制条 / 预览裁剪条 / 状态项 / 输出提示、OCR 进度与结果、历史网格 / 空态、长截图预览面板均带键盘焦点循环与 VoiceOver 标签；`PanelStyle.refreshAppearance()` 在系统辅助功能显示选项变化时重画所有浮窗
 │   ├── FloatingPanel（无边框浮窗唯一配置入口：borderless+nonactivating、isFloatingPanel 先于 level、collectionBehavior 三件套）—— 控制条 / 倒计时 HUD / 通知 / 识别进度 / 预览 / 贴图共用
-│   ├── SettingsWindowController（+Pages 表单自动排版：makeSection 收集行，addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls 按内容实测行高，y / 分区高度交给 SettingsFormLayout）、SettingsSectionView、HelpButton（`?` 说明按钮：悬停 tooltip / 点击气泡 / 读屏同文案）、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController
+│   ├── SettingsWindowController（+Pages 表单自动排版：makeSection 收集行，addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls 按内容实测行高，y / 分区高度交给 SettingsFormLayout）、SettingsSectionView、HelpButton（`?` 说明按钮：悬停 tooltip / 点击气泡 / 读屏同文案）、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController（+ 历史重编辑按钮 / OCR / 双击进编辑器）、DocumentEditorWindowController（普通窗口 + `SelectionView` 文档编辑模式承载 `CaptureDocument`，缩放适配屏幕）
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
 │   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗 + 翻译行 / 原文译文切换）
 │   ├── AutomationToastController（自动化入口错误轻提示，顶部居中、非阻塞）
-│   └── ThumbnailNotificationController
+│   └── ThumbnailNotificationController（缩略通知浮窗；带可编辑文档时右下角「编辑」按钮直接开历史编辑器）
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
-│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知；`start(ocr:)` 全局 OCR 选区自动识别）
+│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知，确认时把可编辑文档（单屏普通截图 / 全屏 / 窗口直达 / 重复上次选区 / 跨屏拼成一张与分别当两次 / 多窗口独立 / 按实际遮罩出图）附着到暂存条目；`start(ocr:)` 全局 OCR 选区自动识别）
+│   ├── DocumentEditFlowController.swift（历史重编辑流程：读文档 + 源图 → 打开编辑器 → 确认 / 保存 / 贴图 / 复制时重新渲染、原地更新暂存并复用确认动作输出；默认动作 `.save` 走保存面板、取消留编辑器）
 │   ├── OCRSelectionService.swift（选区裁剪 → OCR 识别 → 结果浮窗 / 错误文案）
 │   ├── RecordingFlowController.swift（+Preview / +Alerts）
-│   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接）
+│   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接；完成 / 保存写入暂存时挂无标注可编辑文档，源图引用长图成品）
 ├── Capabilities/       # 能力层（可替换、不依赖界面）
 │   ├── OCR/            # Vision 识别 + 裁剪 + 选项存储
 │   ├── Translation/    # 系统 Translation 翻译（macOS 15+，SwiftUI translationTask 宿主）+ 方向策略 + 按行批量回填 + 语种识别
@@ -77,7 +78,7 @@ docs/                   # 文档（本目录）
 - **Translation**（`Capabilities/Translation/`）：`TranslationModels`（语种 / 方向 / 可用状态 / `TranslationDirectionPolicy` 方向策略 / `TranslationBatchPlanner` 按行批量回填 / `TranslationFailure`）/ `TranslationLanguageDetector`（NaturalLanguage 本机识别文本语种）/ `TextTranslating`（窄协议）/ `TranslationService`（按系统版本造翻译器，macOS 14 返回 nil）/ `SystemTextTranslator`（macOS 15+：`LanguageAvailability` 判方向可用状态，借透明 SwiftUI `.translationTask` 宿主取得 `TranslationSession` 批量翻译；界面侧不直接 import Translation / SwiftUI）
 - **Capture**（`Capabilities/Capture/`）：`ScreenCapturer`（逐屏冻结截图 / 按像素矩形裁剪 / 自家窗口排除白名单 / 多窗口 `captureWindows` 一次列内容逐窗抓完整窗口）、`DesktopWallpaper`（多窗口「桌面壁纸当底板」：按屏读桌面壁纸 aspect-fill 到画布像素尺寸）
 - **OCR 界面与编排**（不在能力层）：`OCRProgressHUD`、`OCRResultPanelController`（`UI/`，含翻译行 / 原文译文切换）、`OCRSelectionService`（`Flows/`，给结果浮窗注入 `TranslationService.makeTranslator()`）
-- **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `GIFVideoWriter`（ImageIO 增量 GIF，按采样率抽帧）/ `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture` / `MicrophonePolicy` / `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`
+- **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `GIFVideoWriter.swift` 里的 `AnimatedImageVideoWriter`（ImageIO 增量写 GIF / HEIC 动图，按采样率抽帧）/ `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture` / `MicrophonePolicy` / `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`
 - **LongCapture**（`Capabilities/LongCapture/`）：`LongCaptureModels` / `PixelBuffer` / `ScrollStitch` / `LongImageStitcher` / `LongCaptureSession` / `FixedBand` / `CapturePacing`
 
 ## 截图流程
@@ -93,6 +94,7 @@ docs/                   # 文档（本目录）
   → ScreenCapturer.crop：CaptureGeometry.pixelRect 把屏幕坐标换算成像素矩形，从冻结图裁出
   → AnnotationRenderer.render：把标注（方框 / 箭头，AnnotationGeometry 换算到裁剪图像素）画进裁剪图
   → 写剪贴板（NSPasteboard：PNG + TIFF）
+  → 存暂存（`ShelfStore`）：成品 `{id}.png` 派生；可编辑文档 `{id}.doc.json` + 未标注源图 `{id}.source.png`（无标注且无裁剪 / 变换时源图引用成品）
 ```
 
 ## 设计要点（踩过的坑）
@@ -104,4 +106,6 @@ docs/                   # 文档（本目录）
 - **两套坐标系**：选区是 Cocoa 屏幕坐标（主屏左下为原点、单位点）；`CGImage.cropping` 是左上原点、像素。`CaptureGeometry` 负责翻转 Y 并乘「图像像素 ÷ 屏幕点」的比例。
 - **偶奇填充**：`NSBezierPath` 偶奇规则（大矩形 + 选区小矩形）＝选区外压暗、选区保持原亮度，不需要透明洞。
 - **长截图 overlay 不能被采进画面**：长截图要一边采选区一边显示选区边框/预览面板，但 `.screenSaver` 级透明 overlay 可能漏过 ScreenCaptureKit 的排除窗口；因此边框整圈画在选区之外（内沿距选区 1pt）、压暗镂空也外扩 1pt（`LongCaptureOverlayGeometry`，有单测），再叠加 overlay/预览面板 `sharingType = .none`、启动抓帧前等浮窗在窗口服务器上屏（`displayIfNeeded` + CGWindowList 轮询）并把浮窗 `NSWindow.windowNumber` 显式传给 `ScreenRegionCapturer`，与 CGWindowList 按 PID、bundleID 三路取并集（贴图窗除外）；保存面板恢复前同样等浮窗重新上屏，首帧基准与后续帧遮罩状态一致。
-- **长截图配准：块级 ZNCC 预检 + 全图兜底 + 全分辨率逐行复核**：暗色页面 90% 以上是近黑背景，整块平均差会把错位差异稀释到 0.9 以上（v1.0.12 模板匹配方案因此重复拼接，已回滚）。现在 `BlockRegistration` 从画布重叠带生成候选纹理块（几何校验不跨界；梯度纹理筛掉纯色块；配合 `FixedBandDetector` 跳过顶部吸顶栏，底部固定栏则从有效帧高里扣掉——`ScrollStitch` / `BlockRegistration` 按「有效帧高 = 帧高 − trailingFixedBandLines」配准，`CanvasBuffer.appendDown(trailingBand:)` 追加时跳过帧尾底栏）→ 在下一帧顶部窄带做 ZNCC（过滤置信不足 / 横向偏移超 `maxCrossAxisShiftPx` / 双峰；`deltaBottom = frameLines - baseBlockTop`，`seamY = nextBlockTop + deltaBottom`）→ 按接缝投票（票数不足、分散或双峰判存疑）→ 存疑或预检失败时取消顶部限制做整帧多模板兜底 → 无论预检还是兜底结果，都由 `ScrollStitch` 做全分辨率逐行色差 + 坏行占比复核后才落入画布；仍失败/双峰返回 `.ambiguous`，画布保持原样、`LongCaptureSession.hasAlignmentRisk` 标记风险并在预览提示，不自动结束。滚动方向 1:1 全分辨率、只沿横向做灰度块平均，暗色细文字不会因沿滚动方向降采样跨格丢失。`DHash` 仅用于近似静止帧的空闲跳过（放慢抓帧），不触发结束。长截图 App 层支持**向下 / 向上 / 向左 / 向右滚动**（`LongCaptureSession` 按带符号提示优先试对应方向，候选四向；向上滚时 `CanvasBuffer.prepareUpward()` 预留头部空间、`appendUp` 把旧吸顶栏往前搬并插新内容在它下方，逻辑顺序始终 `[吸顶栏][最新内容][旧内容...]`，`startRow` 偏移不搬正文；水平滚时在会话内把每帧裁掉原画面顶/底固定栏后转置成内部纵向帧（`CanvasBuffer.replaceTransposed` / `ImageTranspose`），向右 = 内部 `.down`、向左 = 内部 `.up` 复用同一套配准 / 拼接管线；原画面左/右侧栏在转置后是顶部/底部条带（`tryHorizontalLock` 用两帧转置指纹检测，左侧栏留最左一份、右侧栏裁掉）；导出 `makeOutputCGImage` / 预览 `makePreviewCGImage` 再转置回原方向，`outputPixelWidth/Height` 给界面正确尺寸；`ScrollStitch` / `BlockRegistration` 按方向镜像、`RegistrationScratch` 区分 `noteAppended` / `notePrepended` / `cachedDirection` 并在数组形状变化时清积分图第 0 行/列；反向滚回已拼内容由行指纹投票 + `ScrollStitch.regionsMatch` 全分辨率复核后以 `.ignored` 忽略）；抓帧用两块轮换复用的 mmap 帧缓冲（`CanvasBuffer.replace(with:)`），配准/块级预检/dHash/位移估计/固定条带指纹都吃 `CanvasView` 只读视图，帧数据不入堆常驻。
+- **长截图配准：块级 ZNCC 预检 + 全图兜底 + 全分辨率逐行复核**：暗色页面 90% 以上是近黑背景，整块平均差会把错位差异稀释到 0.9 以上（v1.0.12 模板匹配方案因此重复拼接，已回滚）。现在 `BlockRegistration` 从画布重叠带生成候选纹理块（几何校验不跨界；梯度纹理筛掉纯色块；配合 `FixedBandDetector` 跳过吸顶栏/底栏）→ 在下一帧顶部窄带做 ZNCC（过滤置信不足 / 横向偏移超 `maxCrossAxisShiftPx` / 双峰；`deltaBottom = frameLines - baseBlockTop`，`seamY = nextBlockTop + deltaBottom`）→ 按接缝投票（票数不足、分散或双峰判存疑）→ 存疑或预检失败时取消顶部限制做整帧多模板兜底 → 无论预检还是兜底结果，都由 `ScrollStitch` 做全分辨率逐行色差 + 坏行占比复核后才落入画布；仍失败/双峰返回 `.ambiguous`，画布保持原样、`LongCaptureSession.hasAlignmentRisk` 标记风险并在预览提示，不自动结束。滚动方向 1:1 全分辨率、只沿横向做灰度块平均，暗色细文字不会因沿滚动方向降采样跨格丢失。`DHash` 仅用于近似静止帧的空闲跳过（放慢抓帧），不触发结束。长截图 App 层支持**向下 / 向上 / 向左 / 向右滚动**（`LongCaptureSession` 按带符号提示优先试对应方向，候选四向；向上滚时 `CanvasBuffer.prepareUpward()` 预留头部空间、`appendUp` 把旧吸顶栏往前搬并插新内容在它下方，逻辑顺序始终 `[吸顶栏][最新内容][旧内容...]`，`startRow` 偏移不搬正文；水平滚时在会话内把每帧裁掉原画面顶/底固定栏后转置成内部纵向帧（`CanvasBuffer.replaceTransposed` / `ImageTranspose`），向右 = 内部 `.down`、向左 = 内部 `.up` 复用同一套配准 / 拼接管线；原画面左/右侧栏在转置后是顶部/底部条带（`tryHorizontalLock` 用两帧转置指纹检测，左侧栏留最左一份、右侧栏裁掉）；导出 `makeOutputCGImage` / 预览 `makePreviewCGImage` 再转置回原方向，`outputPixelWidth/Height` 给界面正确尺寸；`ScrollStitch` / `BlockRegistration` 按方向镜像、`RegistrationScratch` 区分 `noteAppended` / `notePrepended` / `cachedDirection` 并在数组形状变化时清积分图第 0 行/列；反向滚回已拼内容由行指纹投票 + `ScrollStitch.regionsMatch` 全分辨率复核后以 `.ignored` 忽略）；抓帧用两块轮换复用的 mmap 帧缓冲（`CanvasBuffer.replace(with:)`），配准/块级预检/dHash/位移估计/固定条带指纹都吃 `CanvasView` 只读视图，帧数据不入堆常驻。
+
+- **长截图抓帧与配准解耦（有界帧队列）**：`LongCaptureController` 的抓帧循环只按 `CapturePacer` 间隔抓选区画面并把帧（图 + 抓帧时刻）投进 `BoundedFrameQueue`（`Domain/`，容量 2），**不等配准**就睡到下一拍；`workQueue`（串行）从队列按序取帧做转缓冲 / 去重 / 位移估计 / 配准拼接，按每帧结果更新抓帧节奏（间隔锁 `pacerLock` 共享），再把画布快照送回主线程刷预览——配准时间不再串进采样间隔。队列满 = 配准没追上：抓帧循环等空位（背压，不丢帧不覆盖），待配准帧内存有上限；暂停 / 恢复 / 结束清空队列与抓帧时刻，旧帧不会拼进恢复后的画布。

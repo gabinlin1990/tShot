@@ -110,58 +110,70 @@ enum ImageQuality: String, CaseIterable, Codable, Equatable, Sendable {
     }
 }
 
-/// 录屏输出格式：MP4（H.264 + AAC）/ GIF（256 色动图，可选采样率）。
+/// 录屏输出格式：MP4（H.264 + AAC）/ MP4（HEVC + AAC）/ GIF（256 色动图）/ HEIC 动图（HEIF 图像序列）。
 /// 每种格式自带扩展名、UTType 与国际化说明（设置窗口文件类型旁的 ? 悬停说明）。
 enum VideoFormat: String, CaseIterable, Codable, Equatable, Sendable {
     case mp4
+    case hevc
     case gif
+    case heics
 
     var displayName: String {
         switch self {
-        case .mp4: return "MP4"
+        case .mp4: return "MP4 (H.264)"
+        case .hevc: return "MP4 (HEVC)"
         case .gif: return "GIF"
+        case .heics: return "HEIC"
         }
     }
 
     var fileExtension: String {
         switch self {
         case .mp4: return "mp4"
+        case .hevc: return "mp4"
         case .gif: return "gif"
+        case .heics: return "heics"
         }
     }
 
     var contentType: UTType {
         switch self {
-        case .mp4: return .mpeg4Movie
+        case .mp4, .hevc: return .mpeg4Movie
         case .gif: return .gif
+        case .heics: return UTType("public.heics") ?? .heic
         }
     }
 
-    /// 是否支持音轨（GIF 没有声音，开启声音 / 麦克风时也会被忽略）
+    /// 是否支持音轨（GIF / HEIC 动图没有声音，开启声音 / 麦克风时也会被忽略）
     var supportsAudio: Bool {
         switch self {
-        case .mp4: return true
-        case .gif: return false
+        case .mp4, .hevc: return true
+        case .gif, .heics: return false
         }
     }
 
-    /// 是否有独立的「采样率」配置（GIF 可选每秒采样帧数）
+    /// 是否有独立的「采样率」配置（GIF / HEIC 动图可选每秒采样帧数）
     var supportsSamplingRate: Bool {
         switch self {
-        case .mp4: return false
-        case .gif: return true
+        case .mp4, .hevc: return false
+        case .gif, .heics: return true
         }
     }
 
     /// 采样率旁的国际化问号说明（没有该配置的格式返回 nil）
     var samplingRateHelpText: String? {
         switch self {
-        case .mp4:
+        case .mp4, .hevc:
             return nil
         case .gif:
             return L10n.t(
                 "GIF 采样率：每秒从画面中采样多少帧写入 GIF（5–30 fps，默认 15 fps）；越高越流畅、文件越大。帧间隔按 1/100 秒精度写入；GIF 不包含声音。",
                 "GIF sampling rate: how many frames per second are sampled into the GIF (5–30 fps, default 15 fps); higher is smoother and larger. Frame delays use 1/100-second precision, and GIF has no audio."
+            )
+        case .heics:
+            return L10n.t(
+                "HEIC 动图采样率：每秒从画面中采样多少帧写入 HEIC 图像序列（5–10 fps，默认 10 fps）；HEIF 序列每帧最短 0.1 秒，所以上限 10 fps；HEIC 动图不包含声音。",
+                "Animated HEIC sampling rate: how many frames per second are sampled into the HEIC image sequence (5–10 fps, default 10 fps); each HEIF frame lasts at least 0.1 s, so the maximum is 10 fps; animated HEIC has no audio."
             )
         }
     }
@@ -171,13 +183,23 @@ enum VideoFormat: String, CaseIterable, Codable, Equatable, Sendable {
         switch self {
         case .mp4:
             return L10n.t(
-                "MP4（H.264 + AAC）：兼容性最好的通用视频格式，macOS、Windows 和主流播放器都能直接打开。",
-                "MP4 (H.264 + AAC): the most compatible video format — opens on macOS, Windows and mainstream players."
+                "MP4 (H.264)：最通用的视频格式（H.264 视频 + AAC 音频），macOS、Windows 和主流播放器都能直接打开。",
+                "MP4 (H.264): the most compatible video format (H.264 video + AAC audio) — opens on macOS, Windows and mainstream players."
+            )
+        case .hevc:
+            return L10n.t(
+                "MP4 (HEVC)：H.265 视频 + AAC 音频，同画质通常比 H.264 更省空间；较老的设备或软件可能无法播放，macOS / iOS 原生支持。",
+                "MP4 (HEVC): H.265 video + AAC audio, usually smaller than H.264 at similar quality; older devices or apps may not play it, but macOS and iOS support it natively."
             )
         case .gif:
             return L10n.t(
-                "GIF：256 色动图，体积小、可直接插入文档和聊天；不含声音，画质与流畅度取决于采样率。",
-                "GIF: 256-color animated image, small and easy to paste into documents or chats; no audio, and smoothness depends on the sampling rate."
+                "GIF：256 色动图，可直接插入文档和聊天；不含声音，体积偏大，画质与流畅度取决于采样率。",
+                "GIF: 256-color animated image that drops straight into documents and chats; no audio, on the large side, and smoothness depends on the sampling rate."
+            )
+        case .heics:
+            return L10n.t(
+                "HEIC 动图：HEIF 图像序列（.heics），通常比 GIF 体积更小、色彩更好，在 macOS / iOS 上可直接预览播放；不含声音，网页与聊天软件兼容性不如 GIF。",
+                "Animated HEIC: a HEIF image sequence (.heics), usually smaller and more colorful than GIF and previews natively on macOS / iOS; no audio, and less compatible with web pages and chat apps than GIF."
             )
         }
     }

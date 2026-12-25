@@ -11,14 +11,16 @@ private let longCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?
 /// 节奏由 `AutoScrollPlan` 按会话状态自适应；抓帧 / 拼接仍然完全走上面那套流程。
 /// 所有退出路径都走 `finish()`：停掉自动滚动与监测、关掉悬浮窗、回调 `onFinish`。
 ///
-/// 线程分工（抓帧要快，主线程不能卡）：
-/// - `monitorTask`：非主线程的抓帧循环，按 `CapturePacer` 的间隔抓选区画面（`ScreenRegionCapturer`：
-///   缓存 SCContentFilter + sourceRect 只抓选区）；
-/// - `workQueue`（串行）：转 PixelBuffer、去重、配准拼接（纯 CPU，会吃掉几毫秒到几十毫秒）全部在这里，
-///   会话状态也只在这里读写；
+/// 线程分工（抓帧要快，主线程不能卡；抓帧与配准解耦，不让配准时间串进采样间隔）：
+/// - `monitorTask`：非主线程的抓帧循环，只管按 `CapturePacer` 的间隔抓选区画面（`ScreenRegionCapturer`：
+///   缓存 SCContentFilter + sourceRect 只抓选区），把帧连同抓帧时刻投进有界帧队列，**不等配准**；
+/// - `workQueue`（串行）：从有界帧队列取帧 → 转 PixelBuffer、去重、配准拼接（纯 CPU，会吃掉几毫秒到几十毫秒），
+///   并按每帧结果更新抓帧节奏；队列有上限（`frameQueueCapacity`），配准追不上时抓帧循环就等空位（背压），
+///   既不丢帧也不无限堆积；
 /// - 主线程：只收「画布快照」刷预览，不参与任何像素运算。
 /// - 注意：`@unchecked Sendable` 是「有纪律的跨线程访问」的声明 —— 抓帧开关走 `stateLock`，
-///   会话状态只在 `workQueue` 上读写，其余（窗口 / 预览图片 / 快照）只在主线程碰。
+///   抓帧节奏走 `pacerLock`，帧队列走 `frameQueueLock`，会话状态只在 `workQueue` 上读写，
+///   其余（窗口 / 预览图片 / 快照）只在主线程碰。
 final class LongCaptureController: @unchecked Sendable {
     private let screen: NSScreen
     /// 选区（全局屏幕坐标，点）
@@ -44,10 +46,17 @@ final class LongCaptureController: @unchecked Sendable {
     private var frameScratch: CanvasBuffer?
     /// 上一帧的 dHash：只用于把「近似没动」的帧当空闲处理（光标闪烁等），绝不触发自动结束
     private var lastSeenHash: UInt64?
-    /// 抓帧节奏（只在抓帧循环里改）
+    /// 有界帧队列：待配准的帧上限（抓帧比配准快时最多积压这么多帧，再多抓帧循环就等配准追上）
+    private static let frameQueueCapacity = 2
+    /// 待配准帧队列的锁：抓帧循环投递，workQueue 上取帧
+    private let frameQueueLock = NSLock()
+    /// 待配准帧队列（只在 `frameQueueLock` 下读写；`CapturedFrame` 是图 + 抓帧时刻）
+    private var frameQueue = BoundedFrameQueue<CapturedFrame>(capacity: LongCaptureController.frameQueueCapacity)
+    /// 抓帧节奏的锁：workQueue 按每帧结果更新 `pacer`，抓帧循环读 `pacer.interval` 决定下一拍睡多久
+    private let pacerLock = NSLock()
     private var pacer = CapturePacer()
-    /// 上一次抓帧的时刻（只在抓帧循环里读写）：算「快速对比」的速度用
-    private var lastTickDate: Date?
+    /// 上一帧被 workQueue 取出的抓帧时刻（只在 workQueue 上读写）：算位移速度的 elapsed 用
+    private var lastProcessedCaptureDate: Date?
     /// 画布版本号：每拼进一帧 +1，用来避免同一张画布反复生成 CGImage
     private var canvasVersion = 0
     /// 最近一次画布快照（主线程读，刷新预览用）
@@ -108,6 +117,12 @@ final class LongCaptureController: @unchecked Sendable {
         var consecutiveFailures = 0
         var hasAlignmentRisk = false
         var version = 0
+    }
+
+    /// 有界帧队列里的一帧：抓到的选区画面 + 抓帧时刻（配准时算速度和 elapsed 用）
+    private struct CapturedFrame {
+        let image: CGImage
+        let capturedAt: Date
     }
 
     /// 一次抓帧的结果
@@ -240,7 +255,7 @@ final class LongCaptureController: @unchecked Sendable {
 
     private func startMonitoring() {
         let overlayIDs = overlayWindowNumbers
-        // 抓帧循环跑在（非主线程的）并发执行器上：抓屏是 await 的，像素运算在 workQueue 上，
+        // 抓帧循环跑在（非主线程的）并发执行器上：只管抓屏 + 投进有界队列，配准在 workQueue 上并行追，
         // 主线程只负责刷预览，所以滚动页面不会卡。
         monitorTask = Task { [weak self] in
             if let self { _ = await self.waitUntilOverlaysOnScreen(overlayIDs) }
@@ -250,55 +265,111 @@ final class LongCaptureController: @unchecked Sendable {
                 if self.isFinished { break }
                 let delay = await self.captureTick()
                 if Task.isCancelled { break }
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
             }
         }
     }
 
-    /// 抓一帧选区画面：交给工作队列转像素 + 配准拼接，回主线程刷预览；返回下一次抓帧前睡多久
+    /// 抓一帧选区画面投进有界帧队列（不等配准），返回下一次抓帧前睡多久。
+    /// 配准（转像素 / 去重 / 拼接）在 `workQueue` 上并行进行，不再串在采样间隔里；
+    /// 队列满了（配准没追上）就在这儿等空位，既不丢帧也不无限堆内存。
     private func captureTick() async -> TimeInterval {
         guard !isPaused, !isFinished, let capturer else { return CapturePacer.normal }
-        let now = Date()
+        // 有界队列满 = 配准还没追上：等空位（背压），期间照样响应暂停 / 结束 / 取消
+        while !isPaused, !isFinished, !frameQueueHasSpace {
+            if Task.isCancelled { return 0 }
+            try? await Task.sleep(nanoseconds: 3_000_000)
+        }
+        guard !isPaused, !isFinished, !Task.isCancelled else { return CapturePacer.normal }
+        let tickStart = Date()
         do {
             let image = try await capturer.capture()
-            let outcome = await process(image)
-            await MainActor.run { self.apply(outcome) }
-            let elapsed = lastTickDate.map { now.timeIntervalSince($0) } ?? CapturePacer.normal
-            lastTickDate = now
-            // 滚动中：用「快速对比出来的位移比例」估速度，按中庸的目标位移（≈1/4 帧长）定采样间隔
-            let target: TimeInterval
-            if let fraction = outcome.shiftFraction {
-                target = pacer.adapt(toShiftFraction: fraction, elapsed: elapsed)
-            } else {
-                // 没新画面（和上一帧一模一样）按「没动」处理：节奏会自己放慢，省电
-                target = pacer.adapt(to: outcome.result ?? .ignored)
-            }
-            // 目标间隔是两次抓帧的周期：抓屏+配准已经花掉的时间要从睡眠里扣掉
-            return CapturePacer.remainingDelay(target: target,
-                                               workElapsed: Date().timeIntervalSince(now))
+            // 抓帧期间可能暂停 / 结束了：这一帧不要了（暂停期间 lastSeenFrame 已清，旧帧拼不上）
+            if isPaused || isFinished { return CapturePacer.normal }
+            enqueueFrame(CapturedFrame(image: image, capturedAt: tickStart))
+            // 工作队列串行：每次投递排一次 drain，drain 自己会把队列取空，多余的调用取不到帧直接返回
+            workQueue.async { [weak self] in self?.drainFramesOnWorkQueue() }
+            // 睡到下一拍（配准 worker 已按上一帧结果更新过间隔；抓帧时间从间隔里扣掉）
+            return currentPacerInterval() - Date().timeIntervalSince(tickStart)
         } catch {
             if !isPaused, !isFinished {
-                let message = L10n.t("抓帧失败：%@", "Frame capture failed: %@",
-                                     String(describing: (error.localizedDescription)))
-                await MainActor.run { self.reportCaptureError(message) }
+                let message = L10n.t("抓帧失败：%@", "Frame capture failed: %@", String(describing: (error.localizedDescription)))
+                DispatchQueue.main.async { [weak self] in self?.reportCaptureError(message) }
             }
-            let target = pacer.adapt(to: .failed(.lowConfidence(bestCost: .infinity)))
-            return CapturePacer.remainingDelay(target: target,
-                                               workElapsed: Date().timeIntervalSince(now))
+            return adaptPacer(to: .failed(.lowConfidence(bestCost: .infinity)))
         }
     }
 
-    /// 把抓到的整屏/选区图交给工作队列：转 PixelBuffer → 去重 → 交给会话配准拼接（纯 CPU，不在主线程）
-    private func process(_ image: CGImage) async -> FrameOutcome {
-        let queue = workQueue
-        return await withCheckedContinuation { continuation in
-            queue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: FrameOutcome(result: nil, snapshot: CanvasSnapshot()))
-                    return
-                }
-                continuation.resume(returning: self.processOnWorkQueue(image))
+    // MARK: - 有界队列与抓帧节奏（抓帧循环 ↔ workQueue 共享）
+
+    private var frameQueueHasSpace: Bool {
+        frameQueueLock.lock()
+        defer { frameQueueLock.unlock() }
+        return frameQueue.hasSpace
+    }
+
+    private func enqueueFrame(_ frame: CapturedFrame) {
+        frameQueueLock.lock()
+        defer { frameQueueLock.unlock() }
+        frameQueue.enqueue(frame)
+    }
+
+    private func dequeueFrame() -> CapturedFrame? {
+        frameQueueLock.lock()
+        defer { frameQueueLock.unlock() }
+        return frameQueue.dequeue()
+    }
+
+    /// 丢掉还没配准的帧（暂停 / 结束 / 恢复时用，避免旧画面被拼进新状态）
+    private func discardQueuedFrames() {
+        frameQueueLock.lock()
+        defer { frameQueueLock.unlock() }
+        frameQueue.removeAll()
+    }
+
+    private func currentPacerInterval() -> TimeInterval {
+        pacerLock.lock()
+        defer { pacerLock.unlock() }
+        return pacer.interval
+    }
+
+    @discardableResult
+    private func adaptPacer(to result: LongCaptureSession.FrameResult) -> TimeInterval {
+        pacerLock.lock()
+        defer { pacerLock.unlock() }
+        return pacer.adapt(to: result)
+    }
+
+    @discardableResult
+    private func adaptPacer(toShiftFraction fraction: Double, elapsed: TimeInterval) -> TimeInterval {
+        pacerLock.lock()
+        defer { pacerLock.unlock() }
+        return pacer.adapt(toShiftFraction: fraction, elapsed: max(0, elapsed))
+    }
+
+    /// 工作队列上：把有界队列里的帧按序取出来配准拼接，并按每帧结果更新抓帧节奏、把快照送回主线程。
+    /// 抓帧循环不等它（解耦），它也不等抓帧循环（队列空就直接返回）。
+    private func drainFramesOnWorkQueue() {
+        while !isPaused, !isFinished, let frame = dequeueFrame() {
+            let outcome = processOnWorkQueue(frame.image)
+            adaptPacer(from: outcome, capturedAt: frame.capturedAt)
+            // 和原来一样：只有真的拼出东西 / 报错才回主线程刷预览（.ignored 的空闲帧不打扰 UI）
+            if !isPaused, !isFinished, let result = outcome.result, result != .ignored {
+                DispatchQueue.main.async { [weak self] in self?.apply(outcome) }
             }
+        }
+    }
+
+    /// 按这一帧的结果更新抓帧节奏：elapsed = 这一帧和上一帧的抓帧时刻之差
+    /// 滚动中：用「快速对比出来的位移比例」估速度，按中庸的目标位移（≈1/4 帧长）定采样间隔；
+    /// 没新画面（和上一帧一模一样）按「没动」处理：节奏会自己放慢，省电。
+    private func adaptPacer(from outcome: FrameOutcome, capturedAt: Date) {
+        let elapsed = lastProcessedCaptureDate.map { capturedAt.timeIntervalSince($0) } ?? CapturePacer.normal
+        lastProcessedCaptureDate = capturedAt
+        if let fraction = outcome.shiftFraction {
+            adaptPacer(toShiftFraction: fraction, elapsed: elapsed)
+        } else {
+            adaptPacer(to: outcome.result ?? .ignored)
         }
     }
 
@@ -648,9 +719,11 @@ final class LongCaptureController: @unchecked Sendable {
         previewPanel?.orderOut(nil)
         // 保存面板可能开着很久：暂停期间先放掉「上一帧」和预览缩略图（画布要留着，取消后还得继续拼）
         workQueue.sync {
+            self.discardQueuedFrames()   // 暂停前还没配准的帧一并丢掉
             self.lastSeenFrame = nil
             self.frameScratch = nil
             self.lastSeenHash = nil
+            self.lastProcessedCaptureDate = nil
             self.previewCache = nil
         }
         if !NSApp.isActive {
@@ -686,17 +759,25 @@ final class LongCaptureController: @unchecked Sendable {
         }
     }
 
-    /// 长图完成 / 保存成功 → 存入截图暂存（点尺寸按屏幕缩放比换算）
+    /// 长图完成 / 保存成功 → 存入截图暂存（点尺寸按屏幕缩放比换算）；
+    /// 同时挂一份无标注可编辑文档（长图本身即源图，不额外占盘），历史里可补标注 / 重新裁剪
     /// - Parameter pngData: 已经编码好的 PNG（复制到剪贴板时顺手复用，长图重编码很贵）
     private func addToShelf(image: CGImage, pngData: Data? = nil) {
         let scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 2
         let pointSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        let store = ShelfStore()
+        let saved: ShelfEntry?
         if let pngData {
-            _ = ShelfStore().add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
-                                 pointSize: pointSize)
+            saved = store.add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
+                              pointSize: pointSize)
         } else {
-            _ = ShelfStore().add(image: image, pointSize: pointSize)
+            saved = store.add(image: image, pointSize: pointSize)
         }
+        guard let saved else { return }
+        let draft = CaptureDocumentDraft(canvasSize: pointSize,
+                                         selection: CGRect(origin: .zero, size: pointSize),
+                                         annotations: [], transform: .identity)
+        _ = store.attachDocument(draft, sourceImageData: nil, sourcePixelSize: nil, to: saved.id)
     }
 
     private func resumeAfterSavePanel() {
@@ -713,6 +794,7 @@ final class LongCaptureController: @unchecked Sendable {
             guard let self else { return }
             _ = await self.waitUntilOverlaysOnScreen(ids)
             guard !self.isFinished else { return }
+            self.discardQueuedFrames()  // 暂停期间抓到的残留帧不留到恢复后
             self.isPaused = false
         }
     }
@@ -741,9 +823,11 @@ final class LongCaptureController: @unchecked Sendable {
         capturer = nil
         snapshot = CanvasSnapshot()
         workQueue.sync {
+            self.discardQueuedFrames()
             self.lastSeenFrame = nil
             self.frameScratch = nil
             self.lastSeenHash = nil
+            self.lastProcessedCaptureDate = nil
             self.previewCache = nil
             self.session = LongCaptureSession(config: self.config)
         }

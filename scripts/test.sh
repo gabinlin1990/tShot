@@ -73,6 +73,7 @@ swiftc -O \
   tShot/Domain/FileNameTemplate.swift \
   tShot/Domain/CaptureNamingContext.swift \
   tShot/Domain/ShelfStore.swift \
+  tShot/Domain/CaptureDocument.swift \
   tShot/Domain/VersionedSnapshotStore.swift \
   tShot/Domain/SettingsFormLayout.swift \
   tShot/Domain/AnnotationGeometry.swift \
@@ -134,6 +135,7 @@ swiftc -O \
   tShot/Domain/RecordingTrim.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/AutoScrollPlan.swift \
+  tShot/Domain/BoundedFrameQueue.swift \
   tShot/Domain/AutoScrollFeature.swift \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/SemVer.swift \
@@ -141,6 +143,8 @@ swiftc -O \
   tShot/Domain/UpdateSources.swift \
   tShot/Domain/UpdateNotesFormatter.swift \
   tShot/Domain/UpdateInstall.swift \
+  tShot/Domain/UpdatePreferencesStore.swift \
+  tShot/Domain/UpdateProgress.swift \
   tShot/Domain/OutputFormat.swift \
   tShot/Domain/RecordingOutputPreferencesStore.swift \
   tShot/Domain/RecordingOutput.swift \
@@ -151,6 +155,7 @@ swiftc -O \
   tShot/Domain/LaunchAtLoginStore.swift \
   tShot/Domain/FirstLaunchGuide.swift \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
+  tShot/Domain/PermissionResume.swift \
   tShot/Domain/DiagnosticsReport.swift \
   Tests/Support/TestBed.swift \
   tShot/Domain/AutomationCommand.swift \
@@ -208,6 +213,7 @@ swiftc -O \
   Tests/Domain/ConfigRobustnessTests.swift \
   Tests/Domain/LaunchGuideDiagnosticsTests.swift \
   Tests/Domain/StatusBarVisibilityTests.swift \
+  Tests/Domain/PermissionResumeTests.swift \
   Tests/Domain/StatusBarIconTests.swift \
   Tests/Domain/CrossScreenComposeTests.swift \
   Tests/Domain/CrossScreenStitchTests.swift \

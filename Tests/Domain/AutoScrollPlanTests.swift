@@ -106,6 +106,59 @@ func runAutoScrollPlanTests() -> Int {
                   .stop(.tooManyFailures(threshold + 3)), "再多失败几次仍然是停止")
 
     // ============================================================
+    // MARK: - 画布不再增长（页面滚到底）→ 连续 N 拍无进度自动停止
+    // ============================================================
+
+    let noProgressThreshold = policy.noProgressStopBeats
+    tb.expect(noProgressThreshold >= 2, "无进度停止阈值至少 2 拍")
+
+    // 第一拍只记基准；之后连续 N 拍高度没长 → 停
+    var stuck = AutoScrollPlan()
+    var stuckSawScroll = false
+    var stuckStop: AutoScrollPlan.Action?
+    var stuckBeats = 0
+    while stuckStop == nil, stuckBeats < noProgressThreshold + 10 {
+        stuckBeats += 1
+        let action = stuck.next(.init(canvasHeightPx: 1000))
+        if case .scroll = action { stuckSawScroll = true }
+        if case .stop = action { stuckStop = action }
+    }
+    tb.expect(stuckSawScroll, "到停止前还在正常发滚动（不是一开始就停）")
+    tb.expectEqual(stuckStop, .stop(.noProgress(noProgressThreshold)), "画布高度一直不涨到阈值 → 无进度停止")
+    tb.expectEqual(stuckBeats, noProgressThreshold + 1, "第一拍记基准，之后连续 N 拍没长才停")
+    tb.expectEqual(stuck.noProgressBeats, noProgressThreshold, "无进度拍数停在阈值")
+
+    // 中途长高一次 → 计数清零，重新开始
+    var progressRecovering = AutoScrollPlan()
+    _ = progressRecovering.next(.init(canvasHeightPx: 1000))
+    for _ in 0..<(noProgressThreshold - 1) {
+        _ = progressRecovering.next(.init(canvasHeightPx: 1000))
+    }
+    tb.expectEqual(progressRecovering.noProgressBeats, noProgressThreshold - 1, "没长高的拍在累加")
+    let afterGrowth = progressRecovering.next(.init(canvasHeightPx: 1200))
+    tb.expectEqual(progressRecovering.noProgressBeats, 0, "画布长高 → 无进度清零")
+    if case .stop = afterGrowth { tb.expect(false, "刚长高不该停") }
+
+    // 高度一直有增长：跑很久也不该因无进度停止
+    var growing = AutoScrollPlan()
+    var growingStopped = false
+    var growingHeight = 1000
+    for _ in 0..<200 {
+        growingHeight += 16
+        if case .stop = growing.next(.init(canvasHeightPx: growingHeight)) { growingStopped = true }
+    }
+    tb.expect(!growingStopped, "画布一直在长 → 不因无进度停止")
+    tb.expectEqual(growing.noProgressBeats, 0, "一直在长时无进度计数始终为 0")
+
+    // 拿不到画布尺寸（nil）不参与判断
+    var unknownHeight = AutoScrollPlan()
+    var unknownStopped = false
+    for _ in 0..<200 {
+        if case .stop = unknownHeight.next(.init()) { unknownStopped = true }
+    }
+    tb.expect(!unknownStopped, "高度未知时不触发无进度停止")
+
+    // ============================================================
     // MARK: - 到长度上限 / 对齐有歧义 → 直接停止（优先于失败）
     // ============================================================
 
@@ -227,6 +280,10 @@ func runAutoScrollPlanTests() -> Int {
              "中文：连续失败提示带次数")
     tb.expect(AccessibilityLabels.autoScrollStopReason(.cursorLeftSelection)?.contains("移出选区") == true,
              "中文：光标离开选区提示")
+    tb.expect(AccessibilityLabels.autoScrollStopReason(.noProgress(12))?.contains("12") == true,
+             "中文：无进度提示带拍数")
+    tb.expect(AccessibilityLabels.autoScrollStopReason(.noProgress(12))?.contains("滚到底") == true,
+             "中文：无进度提示说明可能已滚到底")
     tb.expect(AccessibilityLabels.autoScrollPermissionNeeded().contains("辅助功能"),
              "中文：缺权限提示说清是辅助功能")
     tb.expectEqual(AccessibilityLabels.previewAutoScrollButton(isScrolling: false), "自动滚动",
@@ -245,6 +302,8 @@ func runAutoScrollPlanTests() -> Int {
              "英文：到上限提示")
     tb.expect(AccessibilityLabels.autoScrollStopReason(.cursorLeftSelection)?.contains("selection") == true,
              "英文：光标离开选区提示")
+    tb.expect(AccessibilityLabels.autoScrollStopReason(.noProgress(12))?.contains("bottom") == true,
+             "英文：无进度提示说明可能已滚到底")
     L10n.language = .simplifiedChinese
 
     // ============================================================

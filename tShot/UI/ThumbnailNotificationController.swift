@@ -12,21 +12,27 @@ final class ThumbnailNotificationController: NSWindowController {
     var onDismiss: (() -> Void)?
 
     private let fileURL: URL?
+    /// 带可编辑文档的暂存条目 id（非 nil → 通知右侧出现「编辑」按钮，点了直接进编辑器）
+    private let editEntryID: String?
     private let notificationView: ThumbnailNotificationView
     private var dismissWorkItem: DispatchWorkItem?
     private var dismissDeadline: Date?
     private var pausedRemaining: TimeInterval?
     private var isDismissed = false
 
-    init(frame: CGRect, image: CGImage, notice: OutputNotice, fileURL: URL?) {
+    init(frame: CGRect, image: CGImage, notice: OutputNotice, fileURL: URL?,
+         editEntryID: String? = nil) {
         self.fileURL = fileURL
+        self.editEntryID = editEntryID
         self.notificationView = ThumbnailNotificationView(frame: CGRect(origin: .zero, size: frame.size))
         super.init(window: ThumbnailNotificationPanel(contentRect: frame))
 
         notificationView.image = image
         notificationView.notice = notice
         notificationView.opensFile = fileURL != nil
+        notificationView.showsEditButton = editEntryID != nil
         notificationView.onClick = { [weak self] in self?.handleClick() }
+        notificationView.onEdit = { [weak self] in self?.handleEdit() }
         notificationView.onHoverChange = { [weak self] hovering in self?.hoverChanged(hovering) }
         window?.contentView = notificationView
     }
@@ -81,6 +87,13 @@ final class ThumbnailNotificationController: NSWindowController {
         dismiss()
     }
 
+    /// 点通知上的「编辑」：直接打开这条截图的文档编辑器（先收起通知，别挡住编辑器）
+    private func handleEdit() {
+        dismiss()
+        guard let entryID = editEntryID else { return }
+        DocumentEditFlowController.shared.openEntryFromNotification(entryID: entryID)
+    }
+
     /// 淡出并关闭（重复调用无害）
     func dismiss() {
         guard !isDismissed else { return }
@@ -120,7 +133,7 @@ private final class ThumbnailNotificationPanel: NSPanel {
     }
 }
 
-/// 通知内容：左缩略图 + 右两行文字（标题 / 细节），整块可点
+/// 通知内容：左缩略图 + 右两行文字（标题 / 细节）+（可选）右下角「编辑」按钮
 private final class ThumbnailNotificationView: NSView {
     var image: CGImage? { didSet { needsDisplay = true } }
     var notice = OutputNotice(title: "", detail: "") {
@@ -130,7 +143,10 @@ private final class ThumbnailNotificationView: NSView {
         }
     }
     var opensFile = false { didSet { refreshAccessibility() } }
+    /// 有可编辑文档时显示「编辑」按钮（点击命中按钮走 `onEdit`，其余区域走 `onClick`）
+    var showsEditButton = false { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
+    var onEdit: (() -> Void)?
 
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
@@ -305,11 +321,45 @@ private final class ThumbnailNotificationView: NSView {
             .foregroundColor: palette.textSecondary,
             .paragraphStyle: paragraph
         ])
-        detail.draw(with: ThumbnailNotificationLayout.detailRect(in: bounds),
+        let detailRect = ThumbnailNotificationLayout.detailTextRect(in: bounds,
+                                                                    reservesEditButton: showsEditButton)
+        detail.draw(with: detailRect,
                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+
+        if showsEditButton {
+            drawEditButton()
+        }
+    }
+
+    /// 右下角「编辑」小胶囊按钮
+    private func drawEditButton() {
+        let rect = ThumbnailNotificationLayout.editButtonRect(in: bounds)
+        guard rect.width > 0, rect.height > 0 else { return }
+        let path = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+        NSColor(calibratedWhite: 1, alpha: isHovered ? 0.30 : 0.20).setFill()
+        path.fill()
+        NSColor(calibratedWhite: 1, alpha: 0.34).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+
+        let title = L10n.t("编辑", "Edit")
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.95)
+        ]
+        let size = (title as NSString).size(withAttributes: attributes)
+        (title as NSString).draw(at: CGPoint(x: rect.midX - size.width / 2,
+                                             y: rect.midY - size.height / 2),
+                                 withAttributes: attributes)
     }
 
     override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if showsEditButton,
+           ThumbnailNotificationLayout.editButtonRect(in: bounds).contains(point) {
+            onEdit?()
+            return
+        }
         onClick?()
     }
 }
@@ -326,7 +376,9 @@ final class ThumbnailNotificationPresenter {
     var count: Int { controllers.count }
 
     /// 弹一条通知（不抢焦点）
-    func show(image: CGImage, notice: OutputNotice, fileURL: URL? = nil) {
+    /// - Parameter editEntryID: 带可编辑文档的暂存条目 id；非 nil 时通知右侧显示「编辑」按钮
+    func show(image: CGImage, notice: OutputNotice, fileURL: URL? = nil,
+              editEntryID: String? = nil) {
         let visible = currentVisibleFrame()
         let capacity = ThumbnailNotificationLayout.capacity(visibleFrame: visible)
         guard capacity > 0 else { return }
@@ -343,7 +395,8 @@ final class ThumbnailNotificationPresenter {
         // 通知里只画一个很小的缩略图：先缩小，别让通知窗把整张 4K 截图 / 长图按住 2.5 秒不放
         let thumbnail = Self.thumbnail(from: image) ?? image
         let controller = ThumbnailNotificationController(frame: frame, image: thumbnail,
-                                                         notice: notice, fileURL: fileURL)
+                                                         notice: notice, fileURL: fileURL,
+                                                         editEntryID: editEntryID)
         controller.onDismiss = { [weak self, weak controller] in
             guard let self, let controller else { return }
             self.controllers.removeAll { $0 === controller }

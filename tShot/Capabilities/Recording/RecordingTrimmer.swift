@@ -6,8 +6,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// 录后裁剪：按 `RecordingTrim` 区间把临时录屏文件裁成一个新文件（**不覆盖原文件**）。
-/// - MP4：AVMutableComposition 按区间拼出视频轨 + 音轨，再用 AVAssetExportSession 导成新 mp4（保留声音）
-/// - GIF：ImageIO 读原帧与每帧延迟，只把落在区间里的那部分重新写成 GIF（无音轨）
+/// - MP4（H.264 / HEVC）：AVMutableComposition 按区间拼出视频轨 + 音轨，再用 AVAssetExportSession 导成新 mp4（保留声音）
+/// - GIF / HEIC 动图：ImageIO 读原帧与每帧延迟，只把落在区间里的那部分重新写成同格式动图（无音轨）
 /// - 区间等于全程时直接返回原 `RecordingResult`（保证「不裁剪」完全走原流程、不多一次转码）
 /// - 只在临时目录写文件；失败时删掉半成品再抛错，原文件保持可用
 enum RecordingTrimmer {
@@ -23,12 +23,12 @@ enum RecordingTrimmer {
             .appendingPathComponent("tShot-trim-\(UUID().uuidString).\(format.fileExtension)")
         do {
             switch format {
-            case .mp4:
+            case .mp4, .hevc:
                 try await trimMP4(source: result.url, destination: destination,
-                                  start: clamped.start, end: clamped.end)
-            case .gif:
-                try trimGIF(source: result.url, destination: destination,
-                            start: clamped.start, end: clamped.end)
+                                  start: clamped.start, end: clamped.end, format: format)
+            case .gif, .heics:
+                try trimAnimatedImage(source: result.url, destination: destination,
+                                      start: clamped.start, end: clamped.end, format: format)
             }
         } catch {
             try? FileManager.default.removeItem(at: destination)
@@ -46,8 +46,9 @@ enum RecordingTrimmer {
 
     // MARK: - MP4（AVFoundation）
 
-    /// 按区间重导 mp4：视频轨 + （有就带上的）音轨，导出用最高质量预设（按区间精确重编码，不按关键帧对齐）
-    private static func trimMP4(source: URL, destination: URL, start: TimeInterval, end: TimeInterval) async throws {
+    /// 按区间重导视频（MP4 H.264 / HEVC）：视频轨 + （有就带上的）音轨，
+    /// 导出用对应编码器的最高质量预设（按区间精确重编码，不按关键帧对齐）
+    private static func trimMP4(source: URL, destination: URL, start: TimeInterval, end: TimeInterval, format: VideoFormat) async throws {
         let asset = AVURLAsset(url: source)
         let assetDuration = try await asset.load(.duration).seconds
         let rangeStart = min(max(start, 0), max(0, assetDuration - 0.01))
@@ -86,7 +87,9 @@ enum RecordingTrimmer {
         if FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.removeItem(at: destination)
         }
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+        // HEVC 源用 HEVC 预设重编码（最高质量预设会导成 H.264）；容器同为 .mp4
+        let presetName = format == .hevc ? AVAssetExportPresetHEVCHighestQuality : AVAssetExportPresetHighestQuality
+        guard let session = AVAssetExportSession(asset: composition, presetName: presetName) else {
             throw RecordingError.trimFailed(L10n.t("无法创建视频导出会话", "Could not create the video export session"))
         }
         session.outputURL = destination
@@ -100,86 +103,89 @@ enum RecordingTrimmer {
         }
     }
 
-    // MARK: - GIF（ImageIO）
+    // MARK: - 动图（GIF / HEIC 图像序列，ImageIO）
 
-    /// 按区间重写 GIF：读原帧 + 每帧延迟，只保留与区间重叠的部分（边界帧按重叠时长截断），
-    /// 累计时长按 1/100 秒量化（与 GIFVideoWriter 同一套换算），循环次数沿用原动图。
-    private static func trimGIF(source: URL, destination: URL, start: TimeInterval, end: TimeInterval) throws {
+    /// 按区间重写动图（GIF / HEIC 图像序列）：读原帧 + 每帧延迟，只保留与区间重叠的部分（边界帧按重叠时长截断），
+    /// 累计时长按容器精度量化（GIF 1/100 秒；HEIC 序列 0.1 秒），循环次数沿用原动图。
+    private static func trimAnimatedImage(source: URL, destination: URL, start: TimeInterval, end: TimeInterval, format: VideoFormat) throws {
+        guard let container = AnimatedImageContainer.resolve(format) else {
+            throw RecordingError.trimFailed(L10n.t("裁剪不支持 %@ 格式的动图", "Trimming does not support %@ animations", String(describing: format.displayName)))
+        }
         guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil) else {
-            throw RecordingError.trimFailed(L10n.t("无法读取 GIF", "Could not read the GIF"))
+            throw RecordingError.trimFailed(L10n.t("无法读取动图", "Could not read the animation"))
         }
         let count = CGImageSourceGetCount(imageSource)
         guard count > 0 else {
-            throw RecordingError.trimFailed(L10n.t("GIF 里没有帧", "The GIF has no frames"))
+            throw RecordingError.trimFailed(L10n.t("动图里没有帧", "The animation has no frames"))
         }
 
         // 第一遍只留帧序号 + 延迟（不持有 CGImage）；第二遍再逐帧解码、写入、立刻释放，
-        // 长 GIF 不再把整段帧同时攒在内存里
-        var framePlan: [(index: Int, delayCentiseconds: Int)] = []
-        var cursor = 0.0        // 原 GIF 的时间轴（秒）
-        var written = 0         // 已写入的累计厘秒（保证总时长不漂移）
+        // 长动图不再把整段帧同时攒在内存里
+        var framePlan: [(index: Int, delayTicks: Int)] = []
+        var cursor = 0.0        // 原动图的时间轴（秒）
+        var written = 0         // 已写入的累计单位数（按容器精度，保证总时长不漂移）
         for index in 0..<count {
-            let delay = frameDelay(of: imageSource, index: index)
+            let delay = frameDelay(of: imageSource, index: index, container: container)
             let frameStart = cursor
             let frameEnd = cursor + delay
             cursor = frameEnd
             let overlapStart = max(frameStart, start)
             let overlapEnd = min(frameEnd, end)
             guard overlapEnd - overlapStart > 0.0005 else { continue }
-            let target = Int(((overlapEnd - start) * 100.0).rounded())
-            let delayCentiseconds = max(1, target - written)
-            written += delayCentiseconds
-            framePlan.append((index, delayCentiseconds))
+            let target = Int(((overlapEnd - start) / container.delayUnit).rounded())
+            let delayTicks = max(1, target - written)
+            written += delayTicks
+            framePlan.append((index, delayTicks))
         }
         guard !framePlan.isEmpty else {
-            throw RecordingError.trimFailed(L10n.t("裁剪区间里没有 GIF 帧", "No GIF frames in the trim range"))
+            throw RecordingError.trimFailed(L10n.t("裁剪区间里没有动图帧", "No animation frames in the trim range"))
         }
 
         if FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.removeItem(at: destination)
         }
         guard let imageDestination = CGImageDestinationCreateWithURL(
-            destination as CFURL, UTType.gif.identifier as CFString, framePlan.count, nil
+            destination as CFURL, container.typeIdentifier, framePlan.count, nil
         ) else {
-            throw RecordingError.trimFailed(L10n.t("无法创建 GIF 写入器", "Could not create the GIF writer"))
+            throw RecordingError.trimFailed(L10n.t("无法创建动图写入器", "Could not create the animation writer"))
         }
-        // 循环次数沿用原 GIF（读不到就 0 = 无限循环）
-        let loopCount = gifLoopCount(of: imageSource) ?? 0
+        // 循环次数沿用原动图（读不到就 0 = 无限循环）
+        let loopCount = loopCount(of: imageSource, container: container) ?? 0
         CGImageDestinationSetProperties(imageDestination, [
-            kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: loopCount] as [CFString: Any]
+            container.dictionaryKey: [container.loopKey: loopCount] as [String: Any]
         ] as CFDictionary)
         for frame in framePlan {
             autoreleasepool {
                 guard let image = CGImageSourceCreateImageAtIndex(imageSource, frame.index, nil) else { return }
-                let delay = Double(frame.delayCentiseconds) / 100.0
-                let properties: [CFString: Any] = [
-                    kCGImagePropertyGIFDictionary: [
-                        kCGImagePropertyGIFDelayTime: delay,
-                        kCGImagePropertyGIFUnclampedDelayTime: delay
-                    ] as [CFString: Any]
+                let delay = Double(frame.delayTicks) * container.delayUnit
+                let properties: [String: Any] = [
+                    container.dictionaryKey: [
+                        container.delayKey: delay,
+                        container.unclampedDelayKey: delay
+                    ] as [String: Any]
                 ]
                 CGImageDestinationAddImage(imageDestination, image, properties as CFDictionary)
             }
         }
         guard CGImageDestinationFinalize(imageDestination) else {
-            throw RecordingError.trimFailed(L10n.t("GIF 收尾失败", "Failed to finish the GIF"))
+            throw RecordingError.trimFailed(L10n.t("动图收尾失败", "Failed to finish the animation"))
         }
     }
 
-    /// 源 GIF 第 index 帧的延迟（秒）；读不到按 0.1 秒（GIF 没有延迟时浏览器默认值）
-    private static func frameDelay(of source: CGImageSource, index: Int) -> Double {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
-              let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any] else { return 0.1 }
-        let unclamped = (gif[kCGImagePropertyGIFUnclampedDelayTime] as? NSNumber)?.doubleValue
-        let clamped = (gif[kCGImagePropertyGIFDelayTime] as? NSNumber)?.doubleValue
+    /// 源动图第 index 帧的延迟（秒）；读不到按 0.1 秒（GIF 没有延迟时浏览器默认值）
+    private static func frameDelay(of source: CGImageSource, index: Int, container: AnimatedImageContainer) -> Double {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any],
+              let containerProps = properties[container.dictionaryKey] as? [String: Any] else { return 0.1 }
+        let unclamped = (containerProps[container.unclampedDelayKey] as? NSNumber)?.doubleValue
+        let clamped = (containerProps[container.delayKey] as? NSNumber)?.doubleValue
         let delay = unclamped ?? clamped ?? 0.1
         return delay > 0 ? delay : 0.1
     }
 
-    /// 源 GIF 的循环次数（0 = 无限循环）；读不到返回 nil
-    private static func gifLoopCount(of source: CGImageSource) -> Int? {
-        guard let properties = CGImageSourceCopyProperties(source, nil) as? [CFString: Any],
-              let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any] else { return nil }
-        return (gif[kCGImagePropertyGIFLoopCount] as? NSNumber)?.intValue
+    /// 源动图的循环次数（0 = 无限循环）；读不到返回 nil
+    private static func loopCount(of source: CGImageSource, container: AnimatedImageContainer) -> Int? {
+        guard let properties = CGImageSourceCopyProperties(source, nil) as? [String: Any],
+              let containerProps = properties[container.dictionaryKey] as? [String: Any] else { return nil }
+        return (containerProps[container.loopKey] as? NSNumber)?.intValue
     }
 }

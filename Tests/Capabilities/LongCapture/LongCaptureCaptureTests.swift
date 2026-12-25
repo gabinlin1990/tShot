@@ -260,6 +260,34 @@ func runLongCaptureCaptureTests() -> Int {
     tb.expect(FrameChangeProbe.estimateShift(previous: fc0,
                                               current: capCrop(fcContent, x: 0, y: 0, width: 70, height: 100)) == nil,
               "尺寸不一致 → nil")
+
+    // ============================================================
+    // MARK: - 有界帧队列 BoundedFrameQueue（抓帧与配准解耦）
+    // ============================================================
+
+    var queue = BoundedFrameQueue<Int>(capacity: 2)
+    tb.expectEqual(queue.capacity, 2, "容量 2")
+    tb.expect(queue.isEmpty && queue.hasSpace && queue.count == 0, "初始空队列、有空位")
+    tb.expect(queue.dequeue() == nil, "空队列取不到帧 → nil")
+    tb.expect(queue.enqueue(1), "第 1 帧投递成功")
+    tb.expect(queue.enqueue(2), "第 2 帧投递成功")
+    tb.expectEqual(queue.count, 2, "队列里有 2 帧")
+    tb.expect(!queue.hasSpace, "满了 → 没有空位")
+    tb.expect(!queue.enqueue(3), "满了再投 → 返回 false（不覆盖、不丢旧帧）")
+    tb.expectEqual(queue.count, 2, "投递失败后队列长度不变")
+    tb.expectEqual(queue.dequeue(), 1, "FIFO：先取到第 1 帧")
+    tb.expect(queue.hasSpace, "取走一帧后又有空位")
+    tb.expect(queue.enqueue(3), "有空位后第 3 帧投递成功")
+    tb.expectEqual(queue.dequeue(), 2, "FIFO：接着取到第 2 帧")
+    tb.expectEqual(queue.dequeue(), 3, "FIFO：最后取到第 3 帧")
+    tb.expect(queue.isEmpty && queue.dequeue() == nil, "取空后 isEmpty、dequeue 为 nil")
+    queue.enqueue(7)
+    queue.enqueue(8)
+    queue.removeAll()
+    tb.expect(queue.isEmpty && queue.hasSpace, "removeAll 清空并腾出空位（暂停 / 结束用）")
+    tb.expectEqual(BoundedFrameQueue<Int>(capacity: 0).capacity, 1, "容量下限 1（不会变成无界）")
+    tb.expectEqual(BoundedFrameQueue<Int>(capacity: -3).capacity, 1, "负容量也夹到 1")
+
     // ============================================================
     // MARK: - 固定元素条带检测 FixedBandDetector
     // ============================================================

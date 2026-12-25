@@ -9,7 +9,8 @@ import Foundation
 ///   连续几步之后停一下（等现有抓帧循环把这一拨位移都拼进画布）再继续；
 /// - 会话状态不好（上一帧没拼上 / 出现对齐歧义 / 到最大长度上限）就跟着放慢或停下；
 /// - 步长不是写死的：按选区帧高 × 目标位移比例，再用「实际拼进画布的像素 / 已发滚轮行数」
-///   实测校正 CGEvent `.line` 到像素的换算，不同系统滚动速度 / 不同选区高度都能对上。
+///   实测校正 CGEvent `.line` 到像素的换算，不同系统滚动速度 / 不同选区高度都能对上；
+/// - 画布高度连续多拍不再增长（页面已滚到底）：自动停止，不再空转发滚轮事件。
 /// 这些判断全在这里，控制器只照着 `AutoScrollPlan.Action` 做（发事件 / 等 / 收工）。
 struct AutoScrollPolicy: Equatable, Sendable {
     /// 基准步长（CGEvent 的 `.line` 单位；还没测出 lines→像素换算时用）
@@ -32,6 +33,8 @@ struct AutoScrollPolicy: Equatable, Sendable {
     var recoveryStep: Int32 = 2
     /// 连续拼不上到这个数就自动停止（别再往一个拼不上的页面上怼）
     var failureStopThreshold: Int = 4
+    /// 连续多少拍画布高度没再增长就自动停止（页面大概率已经滚到底，再发滚轮只是空转）
+    var noProgressStopBeats: Int = 12
 
     static let `default` = AutoScrollPolicy()
 
@@ -60,6 +63,8 @@ enum AutoScrollStopReason: Equatable, Sendable {
     case alignmentRisk
     /// 连续拼不上的次数到了阈值
     case tooManyFailures(Int)
+    /// 连续 N 拍画布高度没再增长（页面多半已经滚到底）
+    case noProgress(Int)
     /// 用户把鼠标挪出了选区（滚轮事件会按真实光标落到别的窗口，不能再发）
     case cursorLeftSelection
 }
@@ -75,7 +80,8 @@ struct AutoScrollPlan: Equatable, Sendable {
         var isAtLimit: Bool
         /// 是否出现过对齐歧义
         var hasAlignmentRisk: Bool
-        /// 当前已拼接画布高度（像素）：和上一次比较的差值 = 这期间实际拼进画布的像素数
+        /// 当前已拼接画布高度（像素）：和上一次比较的差值 = 这期间实际拼进画布的像素数；
+        /// 0 = 这一拍拿不到画布尺寸（不参与闭环换算 / 无进度判断）
         var canvasHeightPx: Int
         /// 选区帧高（像素）：用来把「目标位移 = 帧高 × targetShiftFraction」换算成像素
         var viewportHeightPx: Int
@@ -110,11 +116,13 @@ struct AutoScrollPlan: Equatable, Sendable {
     /// 实测换算：一「行」滚轮事件实际滚动多少像素（nil = 还没量到）
     private(set) var pixelsPerLine: Double?
     /// 上一次看到的画布高度（像素）
-    private var lastCanvasHeightPx: Int?
+    private(set) var lastCanvasHeightPx: Int?
     /// 自上次量到画布增长以来共发出去多少行
     private var linesSinceMeasurement: Int32 = 0
     /// 失败后半步长退避中：恢复期间不直接跳回闭环目标步长
     private var backedOff = false
+    /// 连续多少拍画布高度没再增长
+    private(set) var noProgressBeats: Int = 0
 
     init(policy: AutoScrollPolicy = .default) {
         self.policy = policy
@@ -129,6 +137,10 @@ struct AutoScrollPlan: Equatable, Sendable {
         if feedback.hasAlignmentRisk { return .stop(.alignmentRisk) }
         guard feedback.consecutiveFailures < policy.failureStopThreshold else {
             return .stop(.tooManyFailures(feedback.consecutiveFailures))
+        }
+        // 画布高度连续好几拍没长：页面到底了，别再空转发滚轮事件
+        if noProgressBeats >= policy.noProgressStopBeats {
+            return .stop(.noProgress(noProgressBeats))
         }
         // 有失败：这一轮作废、步长减半、停久一点等配准追上（不直接停）
         if feedback.consecutiveFailures > 0 {
@@ -156,11 +168,19 @@ struct AutoScrollPlan: Equatable, Sendable {
         return .scroll(lines: lines, after: policy.stepInterval)
     }
 
-    /// 用「画布高度增量 / 已发滚轮行数」校正 lines→像素 换算（连续观测做 1/2 平滑，抗单帧滚动动画抖动）
+    /// 每一拍记一下画布高度：
+    /// - 长高了 → 无进度计数清零，并用「高度增量 / 已发滚轮行数」校正 lines→像素 换算（1/2 平滑，抗抖动）
+    /// - 没长 → 无进度计数累加（第一拍只记基准；`canvasHeightPx == 0` 拿不到画布尺寸时整拍不参与判断）
     private mutating func observeProgress(_ feedback: Feedback) {
         guard feedback.canvasHeightPx > 0 else { return }
         if let previous = lastCanvasHeightPx {
-            let delta = feedback.canvasHeightPx - previous
+            let height = feedback.canvasHeightPx
+            if height > previous {
+                noProgressBeats = 0
+            } else {
+                noProgressBeats += 1
+            }
+            let delta = height - previous
             if delta > 0, linesSinceMeasurement > 0 {
                 let observed = Double(delta) / Double(linesSinceMeasurement)
                 if let current = pixelsPerLine {
@@ -170,8 +190,10 @@ struct AutoScrollPlan: Equatable, Sendable {
                 }
                 linesSinceMeasurement = 0
             }
+            lastCanvasHeightPx = max(previous, height)
+        } else {
+            lastCanvasHeightPx = feedback.canvasHeightPx
         }
-        lastCanvasHeightPx = feedback.canvasHeightPx
     }
 
     /// 闭环目标步长（行）：选区帧高 × 目标位移比例 ÷ 实测每行像素；还没量到换算 / 没有帧高时返回 nil

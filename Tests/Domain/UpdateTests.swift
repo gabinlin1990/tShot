@@ -549,6 +549,433 @@ func runUpdateTests() -> Int {
     try? fm.removeItem(at: installRoot)
 
     // ============================================================
+    // MARK: - 9) 更新提醒偏好：跳过此版本 / 不再提醒（UpdatePreferencesStore + UpdateReminderPolicy）
+    // ============================================================
+
+    let prefsSuite = "tShot.updateTests.\(UUID().uuidString)"
+    let prefsDefaults = UserDefaults(suiteName: prefsSuite)!
+
+    let defaultPrefs = UpdatePreferencesStore.load(defaults: prefsDefaults)
+    tb.expect(defaultPrefs.skippedVersion == nil, "没存过：没跳过任何版本")
+    tb.expect(!defaultPrefs.autoRemindersDisabled, "没存过：自动提醒开启")
+    tb.expect(UpdateReminderPolicy.shouldAutoPrompt(version: "1.2.0", preferences: defaultPrefs),
+              "默认偏好：自动检查会弹更新面板")
+
+    // 存 / 读往返
+    var savedPrefs = UpdatePreferences()
+    savedPrefs.skippedVersion = "1.2.0"
+    UpdatePreferencesStore.save(savedPrefs, defaults: prefsDefaults)
+    let loadedSkip = UpdatePreferencesStore.load(defaults: prefsDefaults)
+    tb.expectEqual(loadedSkip.skippedVersion, "1.2.0", "存过的跳过版本能读回来")
+    tb.expect(!loadedSkip.autoRemindersDisabled, "只跳过版本不影响自动提醒开关")
+    tb.expect(!UpdateReminderPolicy.shouldAutoPrompt(version: "1.2.0", preferences: loadedSkip),
+              "跳过 1.2.0：不再自动提示 1.2.0")
+    tb.expect(UpdateReminderPolicy.shouldAutoPrompt(version: "1.2.1", preferences: loadedSkip),
+              "跳过 1.2.0：更高的 1.2.1 仍会提醒")
+    tb.expect(UpdateReminderPolicy.shouldAutoPrompt(version: "1.3.0", preferences: loadedSkip),
+              "跳过 1.2.0：更高的 1.3.0 仍会提醒")
+    tb.expect(!UpdateReminderPolicy.shouldAutoPrompt(version: "1.2", preferences: loadedSkip),
+              "跳过 1.2.0：\"1.2\" 归一成 1.2.0 也算同一个版本")
+    tb.expect(!UpdateReminderPolicy.shouldAutoPrompt(version: "v1.2.0", preferences: loadedSkip),
+              "跳过 1.2.0：带 v 前缀的 1.2.0 也算同一个版本")
+
+    // 不再提醒
+    var mutedPrefs = UpdatePreferences()
+    mutedPrefs.autoRemindersDisabled = true
+    UpdatePreferencesStore.save(mutedPrefs, defaults: prefsDefaults)
+    let loadedMuted = UpdatePreferencesStore.load(defaults: prefsDefaults)
+    tb.expect(loadedMuted.autoRemindersDisabled, "「不再提醒」能持久化")
+    tb.expect(loadedMuted.skippedVersion == nil, "不再提醒不顺手记跳过版本")
+    tb.expect(!UpdateReminderPolicy.shouldAutoPrompt(version: "9.9.9", preferences: loadedMuted),
+              "不再提醒：任何新版本都不自动弹")
+
+    // 清除 → 回到默认
+    UpdatePreferencesStore.clearPersistence(defaults: prefsDefaults)
+    tb.expect(UpdatePreferencesStore.load(defaults: prefsDefaults) == UpdatePreferences(),
+              "清除持久化后回到默认偏好")
+
+    // 损坏数据 / 未知版本 → 默认，不崩
+    prefsDefaults.set(Data("not json{{".utf8), forKey: UpdatePreferencesStore.persistenceKey)
+    tb.expect(UpdatePreferencesStore.load(defaults: prefsDefaults) == UpdatePreferences(),
+              "损坏快照回退默认偏好")
+    let unknownVersionJSON = Data("{\"version\":99,\"skippedVersion\":\"1.2.0\",\"autoRemindersDisabled\":true}".utf8)
+    tb.expectEqual(UpdatePreferencesStore.preferences(from: unknownVersionJSON), UpdatePreferences(),
+                   "未知快照版本回退默认偏好")
+
+    // 快照里存了非法版本号 → 当没跳过（不挡更新）；合法版本号归一成规范串
+    let invalidSkipJSON = Data("{\"version\":1,\"skippedVersion\":\"不是版本号\",\"autoRemindersDisabled\":false}".utf8)
+    let invalidSkipPrefs = UpdatePreferencesStore.preferences(from: invalidSkipJSON)
+    tb.expect(invalidSkipPrefs.skippedVersion == nil, "快照里的非法跳过版本号当没跳过")
+    tb.expect(UpdateReminderPolicy.shouldAutoPrompt(version: "1.2.0", preferences: invalidSkipPrefs),
+              "非法跳过版本号不挡任何版本")
+    let shorthandSkipJSON = Data("{\"version\":1,\"skippedVersion\":\"1.2\",\"autoRemindersDisabled\":false}".utf8)
+    tb.expectEqual(UpdatePreferencesStore.preferences(from: shorthandSkipJSON).skippedVersion, "1.2.0",
+                   "快照里的 1.2 归一成 1.2.0")
+    // 跳过版本缺失（老快照 / 只写过开关）
+    let noSkipJSON = Data("{\"version\":1,\"autoRemindersDisabled\":true}".utf8)
+    let noSkipPrefs = UpdatePreferencesStore.preferences(from: noSkipJSON)
+    tb.expect(noSkipPrefs.skippedVersion == nil && noSkipPrefs.autoRemindersDisabled,
+              "缺 skippedVersion 字段的快照能解析（只认开关）")
+    // 策略自己兜底：偏好里塞了非法版本号也不挡更新
+    var rawBadPrefs = UpdatePreferences()
+    rawBadPrefs.skippedVersion = "bad"
+    tb.expect(UpdateReminderPolicy.shouldAutoPrompt(version: "1.2.0", preferences: rawBadPrefs),
+              "偏好里的非法跳过版本号不挡任何版本")
+
+    prefsDefaults.removePersistentDomain(forName: prefsSuite)
+
+    // ============================================================
+    // MARK: - 10) 下载进度：单源进度 / 多源聚合 / 文案 / 阶段
+    // ============================================================
+
+    let halfProgress = UpdateDownloadProgress(receivedBytes: 50, totalBytes: 100)
+    tb.expectEqual(halfProgress.fraction ?? -1, 0.5, "50/100 → 0.5")
+    tb.expectEqual(halfProgress.percent, 50, "50/100 → 50%")
+    tb.expect(UpdateDownloadProgress(receivedBytes: 50, totalBytes: nil).fraction == nil, "总字节未知 → 不确定进度")
+    tb.expect(UpdateDownloadProgress(receivedBytes: 50, totalBytes: 0).totalBytes == nil, "总字节 0 → 当未知")
+    tb.expect(UpdateDownloadProgress(receivedBytes: 50, totalBytes: -1).fraction == nil, "总字节 -1 → 当未知")
+    tb.expectEqual(UpdateDownloadProgress(receivedBytes: -10, totalBytes: 100).receivedBytes, 0, "负字节夹到 0")
+    tb.expectEqual(UpdateDownloadProgress(receivedBytes: 150, totalBytes: 100).fraction ?? -1, 1, "超过总字节夹到 1")
+    tb.expectEqual(UpdateDownloadProgress(receivedBytes: 150, totalBytes: 100).percent, 100, "超过总字节 → 100%")
+    tb.expectEqual(UpdateDownloadProgress(receivedBytes: 1, totalBytes: 3).percent, 33, "1/3 → 33%")
+    tb.expectEqual(UpdateDownloadProgress(receivedBytes: 2, totalBytes: 3).percent, 67, "2/3 → 67%")
+
+    // 聚合：空
+    var aggregator = UpdateDownloadProgressAggregator()
+    tb.expectEqual(aggregator.snapshot(), UpdateDownloadProgress(), "空聚合 → 0 / 不确定")
+    tb.expect(aggregator.snapshot().fraction == nil, "空聚合没有百分比")
+
+    let urlA = URL(string: "https://example.com/a.zip")!
+    let urlB = URL(string: "https://example.com/b.zip")!
+    let urlC = URL(string: "https://example.com/c.zip")!
+
+    // 聚合：单源
+    aggregator.update(url: urlA, receivedBytes: 25, totalBytes: 100)
+    tb.expectEqual(aggregator.snapshot(), UpdateDownloadProgress(receivedBytes: 25, totalBytes: 100),
+                   "单源 25/100")
+    // 同一候选的进度只增不减
+    aggregator.update(url: urlA, receivedBytes: 10, totalBytes: 100)
+    tb.expectEqual(aggregator.snapshot().receivedBytes, 25, "同一候选回退的进度被忽略")
+
+    // 聚合：多源取最靠前的
+    aggregator.update(url: urlB, receivedBytes: 60, totalBytes: 100)
+    tb.expectEqual(aggregator.snapshot(), UpdateDownloadProgress(receivedBytes: 60, totalBytes: 100),
+                   "多源取完成比例最高的（B 60% > A 25%）")
+    tb.expectEqual(aggregator.snapshot().percent, 60, "多源聚合百分比")
+    // 总字节未知的候选不抢已知总字节候选的风头
+    aggregator.update(url: urlC, receivedBytes: 999_999, totalBytes: nil)
+    tb.expectEqual(aggregator.snapshot(), UpdateDownloadProgress(receivedBytes: 60, totalBytes: 100),
+                   "有已知总字节的候选时优先显示它（百分比才是准的）")
+
+    // complete：记成满进度
+    aggregator.complete(url: urlB)
+    tb.expectEqual(aggregator.snapshot().fraction ?? -1, 1, "complete 后记为 100%")
+    tb.expectEqual(aggregator.snapshot().receivedBytes, 100, "complete 把字节记满")
+
+    // remove：剔除校验没过的候选，退回其它候选
+    aggregator.remove(url: urlB)
+    tb.expectEqual(aggregator.snapshot(), UpdateDownloadProgress(receivedBytes: 25, totalBytes: 100),
+                   "剔除 B 后退回 A 的 25/100")
+    aggregator.remove(url: urlA)
+    tb.expectEqual(aggregator.snapshot(), UpdateDownloadProgress(receivedBytes: 999_999, totalBytes: nil),
+                   "只剩总字节未知的候选 → 不确定进度，显示已下载字节")
+    tb.expect(aggregator.snapshot().fraction == nil, "只剩未知总字节候选时没有百分比")
+    aggregator.remove(url: URL(string: "https://example.com/never-seen.zip")!)
+    tb.expectEqual(aggregator.snapshot().receivedBytes, 999_999, "剔除不存在的候选不影响快照")
+    aggregator.reset()
+    tb.expectEqual(aggregator.snapshot(), UpdateDownloadProgress(), "reset 后回到初始快照")
+
+    // 总字节未知时取已下载字节最多的那个
+    var unknownAggregator = UpdateDownloadProgressAggregator()
+    unknownAggregator.update(url: urlA, receivedBytes: 500, totalBytes: nil)
+    unknownAggregator.update(url: urlB, receivedBytes: 1200, totalBytes: nil)
+    tb.expectEqual(unknownAggregator.snapshot(), UpdateDownloadProgress(receivedBytes: 1200, totalBytes: nil),
+                   "都未知总字节 → 取已下载字节最多的候选")
+    unknownAggregator.update(url: urlB, receivedBytes: 1200, totalBytes: 5000)
+    tb.expectEqual(unknownAggregator.snapshot(), UpdateDownloadProgress(receivedBytes: 1200, totalBytes: 5000),
+                   "候选取到 Content-Length 后开始显示百分比")
+    tb.expectEqual(unknownAggregator.snapshot().percent, 24, "1200/5000 → 24%")
+
+    // 文案：字节
+    tb.expectEqual(UpdateProgressText.bytes(0), "0 B", "0 字节")
+    tb.expectEqual(UpdateProgressText.bytes(-5), "0 B", "负数字节夹到 0 B")
+    tb.expectEqual(UpdateProgressText.bytes(999), "999 B", "999 B")
+    tb.expectEqual(UpdateProgressText.bytes(1_000), "1 KB", "1000 → 1 KB")
+    tb.expectEqual(UpdateProgressText.bytes(1_234), "1 KB", "1234 → 1 KB")
+    tb.expectEqual(UpdateProgressText.bytes(1_500_000), "1.5 MB", "1500000 → 1.5 MB")
+    tb.expectEqual(UpdateProgressText.bytes(45_600_000), "45.6 MB", "45600000 → 45.6 MB")
+    tb.expectEqual(UpdateProgressText.bytes(1_250_000_000), "1.25 GB", "1250000000 → 1.25 GB")
+
+    // 文案 / 阶段状态行（固定界面语言测，别依赖测试机系统语言）
+    let previousLanguage = L10n.language
+    L10n.language = .simplifiedChinese
+    tb.expectEqual(UpdateProgressText.downloading(UpdateDownloadProgress(receivedBytes: 12_300_000, totalBytes: 45_600_000)),
+                   "已下载 12.3 MB / 45.6 MB（27%）", "下载中文案（有总大小）")
+    tb.expectEqual(UpdateProgressText.downloading(UpdateDownloadProgress(receivedBytes: 12_300_000, totalBytes: nil)),
+                   "已下载 12.3 MB", "下载中文案（总大小未知）")
+    tb.expectEqual(UpdateProgressText.downloading(UpdateDownloadProgress()),
+                   "已下载 0 B", "下载中文案（还没开始）")
+
+    let verifyingPhase = UpdateProgressPhase.verifying
+    let unzippingPhase = UpdateProgressPhase.unzipping
+    let installingPhase = UpdateProgressPhase.installing
+    let downloadingPhase = UpdateProgressPhase.downloading(halfProgress)
+    tb.expectEqual(downloadingPhase.fraction ?? -1, 0.5, "下载阶段比例 0.5")
+    tb.expect(downloadingPhase.allowsCancel, "下载阶段可取消")
+    tb.expect(downloadingPhase.isDownloading, "下载阶段 isDownloading")
+    tb.expect(verifyingPhase.fraction == nil, "校验阶段进度条走不确定样式")
+    tb.expect(verifyingPhase.allowsCancel, "校验阶段可取消")
+    tb.expect(!verifyingPhase.isDownloading, "校验阶段不是下载中")
+    tb.expectEqual(verifyingPhase.statusText, "正在校验更新包…", "校验阶段文案")
+    tb.expect(unzippingPhase.allowsCancel, "解压阶段可取消")
+    tb.expectEqual(unzippingPhase.statusText, "正在解压更新包…", "解压阶段文案")
+    tb.expect(!installingPhase.allowsCancel, "安装阶段不可取消")
+    tb.expect(!installingPhase.isDownloading, "安装阶段不是下载中")
+    tb.expect(installingPhase.statusText.contains("正在安装"), "安装阶段文案")
+    L10n.language = .english
+    tb.expectEqual(verifyingPhase.statusText, "Verifying the update package…", "校验阶段英文文案")
+    tb.expectEqual(unzippingPhase.statusText, "Unzipping the update package…", "解压阶段英文文案")
+    tb.expectEqual(UpdateProgressText.downloading(UpdateDownloadProgress(receivedBytes: 1_500_000, totalBytes: 3_000_000)),
+                   "Downloaded 1.5 MB of 3.0 MB (50%)", "下载中英文文案")
+    L10n.language = previousLanguage
+
+    // ============================================================
+    // MARK: - 11) 进度上报口（UpdateProgressReporter）：节流 / 阶段推进 / 校验失败退回
+    // ============================================================
+
+    final class FakeClock: @unchecked Sendable {
+        var now: TimeInterval = 1000
+    }
+    final class PhaseLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [UpdateProgressPhase] = []
+        func append(_ phase: UpdateProgressPhase) {
+            lock.lock(); items.append(phase); lock.unlock()
+        }
+        var phases: [UpdateProgressPhase] {
+            lock.lock(); defer { lock.unlock() }
+            return items
+        }
+        var last: UpdateProgressPhase? { phases.last }
+    }
+
+    let clock = FakeClock()
+    let log = PhaseLog()
+    let reporter = UpdateProgressReporter(clock: { clock.now }, onPhase: { log.append($0) })
+    tb.expectEqual(reporter.currentPhase, .downloading(UpdateDownloadProgress()), "上报口初始：下载中 0")
+    tb.expect(log.phases.isEmpty, "上报口初始不回调")
+
+    // 第一次进度立即上报（起始时间足够久远）
+    let rUrlA = URL(string: "https://example.com/reporter-a.zip")!
+    let rUrlB = URL(string: "https://example.com/reporter-b.zip")!
+    reporter.update(url: rUrlA, receivedBytes: 10, totalBytes: 100)
+    tb.expectEqual(log.phases.count, 1, "第一次进度上报")
+    tb.expectEqual(log.last, .downloading(UpdateDownloadProgress(receivedBytes: 10, totalBytes: 100)),
+                   "第一次进度内容 10/100")
+    tb.expectEqual(reporter.currentPhase, log.last, "currentPhase 跟着最新阶段")
+
+    // 0.05 秒后的进度被节流（快照记下了，但先不回调）
+    clock.now += 0.05
+    reporter.update(url: rUrlA, receivedBytes: 20, totalBytes: 100)
+    tb.expectEqual(log.phases.count, 1, "节流窗口内的进度不回调")
+    tb.expectEqual(reporter.currentPhase, .downloading(UpdateDownloadProgress(receivedBytes: 10, totalBytes: 100)),
+                   "节流期间 currentPhase 还是上次上报的值")
+    // 过了 0.1 秒后一起补上（聚合里已经记到 20）
+    clock.now += 0.06
+    reporter.update(url: rUrlA, receivedBytes: 30, totalBytes: 100)
+    tb.expectEqual(log.phases.count, 2, "节流窗口过后再回调")
+    tb.expectEqual(log.last, .downloading(UpdateDownloadProgress(receivedBytes: 30, totalBytes: 100)),
+                   "补上的是最新进度 30/100")
+
+    // 到 100% 不节流，立即上报
+    clock.now += 0.01
+    reporter.update(url: rUrlA, receivedBytes: 100, totalBytes: 100)
+    tb.expectEqual(log.phases.count, 3, "到 100% 立即上报（不等节流）")
+    tb.expectEqual(log.last?.fraction ?? -1, 1, "100% 进度")
+
+    // 进度没变不重复回调
+    clock.now += 1
+    reporter.update(url: rUrlA, receivedBytes: 100, totalBytes: 100)
+    tb.expectEqual(log.phases.count, 3, "进度没变不重复回调")
+
+    // complete：窗口内也强制上报满进度
+    let clock2 = FakeClock()
+    let log2 = PhaseLog()
+    let reporter2 = UpdateProgressReporter(clock: { clock2.now }, onPhase: { log2.append($0) })
+    reporter2.update(url: rUrlA, receivedBytes: 400, totalBytes: 1000)
+    tb.expectEqual(log2.phases.count, 1, "reporter2 首次进度")
+    clock2.now += 0.01
+    reporter2.complete(url: rUrlA)
+    tb.expectEqual(log2.last, .downloading(UpdateDownloadProgress(receivedBytes: 1000, totalBytes: 1000)),
+                   "complete 立即上报满进度（不受节流限制）")
+    // 未知的候选 complete 不影响进度
+    reporter2.complete(url: rUrlB)
+    tb.expectEqual(log2.last, .downloading(UpdateDownloadProgress(receivedBytes: 1000, totalBytes: 1000)),
+                   "complete 未知候选不改变进度")
+
+    // 进入校验：之后迟到的下载进度被忽略
+    reporter.enterVerifying()
+    tb.expectEqual(reporter.currentPhase, .verifying, "进入校验阶段")
+    tb.expectEqual(log.last, .verifying, "校验阶段回调")
+    let countAfterVerify = log.phases.count
+    reporter.update(url: rUrlA, receivedBytes: 50, totalBytes: 999)
+    tb.expectEqual(log.phases.count, countAfterVerify, "校验阶段忽略下载进度")
+    reporter.complete(url: rUrlB)
+    tb.expectEqual(log.phases.count, countAfterVerify, "校验阶段忽略 complete")
+    tb.expectEqual(reporter.currentPhase, .verifying, "校验阶段不被打回下载中")
+    reporter.enterVerifying()
+    tb.expectEqual(log.phases.count, countAfterVerify, "重复进入同一阶段不重复回调")
+
+    // 校验没过：剔除该候选，退回下载中，按剩余候选显示
+    reporter.enterVerifying()   // 已在 verifying，无变化
+    reporter.rejectCandidate(url: rUrlA)
+    tb.expectEqual(reporter.currentPhase, .downloading(UpdateDownloadProgress()), "只剩被剔除的候选时退回初始下载态")
+    tb.expectEqual(log.last, .downloading(UpdateDownloadProgress()), "剔除候选后回调下载态")
+    // 非校验阶段 rejectCandidate 不生效
+    let countAfterReject = log.phases.count
+    reporter.rejectCandidate(url: rUrlA)
+    tb.expectEqual(log.phases.count, countAfterReject, "下载阶段 rejectCandidate 不生效")
+
+    // 两个候选：校验 A 失败后按 B 的进度显示
+    let clock3 = FakeClock()
+    let log3 = PhaseLog()
+    let reporter3 = UpdateProgressReporter(clock: { clock3.now }, onPhase: { log3.append($0) })
+    reporter3.update(url: rUrlA, receivedBytes: 100, totalBytes: 200)
+    reporter3.update(url: rUrlB, receivedBytes: 50, totalBytes: 200)
+    tb.expectEqual(reporter3.currentPhase, .downloading(UpdateDownloadProgress(receivedBytes: 100, totalBytes: 200)),
+                   "两个候选取最靠前的 A（100/200）")
+    reporter3.enterVerifying()
+    clock3.now += 1
+    reporter3.rejectCandidate(url: rUrlA)
+    tb.expectEqual(reporter3.currentPhase, .downloading(UpdateDownloadProgress(receivedBytes: 50, totalBytes: 200)),
+                   "A 校验失败后按剩下的 B（50/200）显示")
+    tb.expectEqual(log3.last, .downloading(UpdateDownloadProgress(receivedBytes: 50, totalBytes: 200)),
+                   "回退到下载中的回调内容")
+    // 回到下载中后又能接受进度了
+    clock3.now += 1
+    reporter3.update(url: rUrlB, receivedBytes: 80, totalBytes: 200)
+    tb.expectEqual(reporter3.currentPhase, .downloading(UpdateDownloadProgress(receivedBytes: 80, totalBytes: 200)),
+                   "回到下载中后继续接受进度")
+
+    // 解压 / 安装阶段
+    reporter3.enterUnzipping()
+    tb.expectEqual(reporter3.currentPhase, .unzipping, "进入解压阶段")
+    tb.expectEqual(log3.last, .unzipping, "解压阶段回调")
+    reporter3.enterInstalling()
+    tb.expectEqual(reporter3.currentPhase, .installing, "进入安装阶段")
+    tb.expectEqual(log3.last, .installing, "安装阶段回调")
+    tb.expect(!(log3.last?.allowsCancel ?? true), "安装阶段不再可取消")
+    let countInstalling = log3.phases.count
+    reporter3.update(url: rUrlB, receivedBytes: 199, totalBytes: 200)
+    reporter3.enterVerifying()
+    reporter3.enterUnzipping()
+    tb.expectEqual(log3.phases.count, countInstalling, "安装阶段之后不再响应进度 / 阶段回退")
+    tb.expectEqual(reporter3.currentPhase, .installing, "安装阶段保持不变")
+
+    // ============================================================
+    // MARK: - 12) 当前下载源提示：显示名 / 聚合器当前源 / 上报口切源
+    // ============================================================
+
+    tb.expectEqual(UpdateProgressText.sourceName(for: URL(string: "https://github.com/gabinlin1990/tShot/releases/download/v1.0.1/tShot.zip")!),
+                   "GitHub", "github.com → GitHub")
+    tb.expectEqual(UpdateProgressText.sourceName(for: URL(string: "https://objects.githubusercontent.com/x.zip")!),
+                   "GitHub", "*.github.com → GitHub")
+    tb.expectEqual(UpdateProgressText.sourceName(for: URL(string: "https://gitee.com/gabinlin/tShop/releases/download/v1.0.1/tShot.zip")!),
+                   "Gitee", "gitee.com → Gitee")
+    tb.expectEqual(UpdateProgressText.sourceName(for: URL(string: "https://mirror.gitee.com/a.zip")!),
+                   "Gitee", "*.gitee.com → Gitee")
+    tb.expectEqual(UpdateProgressText.sourceName(for: URL(string: "http://127.0.0.1:8000/tShot.zip")!),
+                   "127.0.0.1", "其它地址用主机名（调试覆盖也能认出是哪个源）")
+    tb.expectEqual(UpdateProgressText.sourceName(for: URL(string: "https://notgithub.com/a.zip")!),
+                   "notgithub.com", "只是后缀像的其它域名不算 GitHub")
+
+    let srcGitHub = URL(string: "https://github.com/gabinlin1990/tShot/releases/download/v1.0.1/tShot.zip")!
+    let srcGitee = URL(string: "https://gitee.com/gabinlin/tShop/releases/download/v1.0.1/tShot.zip")!
+    var srcAggregator = UpdateDownloadProgressAggregator()
+    tb.expect(srcAggregator.activeURL() == nil, "还没有候选时当前源为 nil")
+    srcAggregator.update(url: srcGitHub, receivedBytes: 100, totalBytes: 1000)
+    tb.expectEqual(srcAggregator.activeURL(), Optional(srcGitHub), "只有 GitHub 在报进度 → 当前源 GitHub")
+    srcAggregator.update(url: srcGitee, receivedBytes: 400, totalBytes: 1000)
+    tb.expectEqual(srcAggregator.activeURL(), Optional(srcGitee), "Gitee 完成比例更高 → 当前源切到 Gitee")
+    srcAggregator.remove(url: srcGitee)
+    tb.expectEqual(srcAggregator.activeURL(), Optional(srcGitHub), "Gitee 被剔除 → 当前源回到 GitHub")
+    srcAggregator.reset()
+    tb.expect(srcAggregator.activeURL() == nil, "reset 后当前源为 nil")
+
+    final class SourceLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [URL?] = []
+        func append(_ url: URL?) { lock.lock(); items.append(url); lock.unlock() }
+        var urls: [URL?] { lock.lock(); defer { lock.unlock() }; return items }
+    }
+
+    let sClock = FakeClock()
+    let sLog = PhaseLog()
+    let sSources = SourceLog()
+    let sReporter = UpdateProgressReporter(clock: { sClock.now },
+                                          onPhase: { sLog.append($0) },
+                                          onSourceChange: { sSources.append($0) })
+    tb.expect(sReporter.currentSourceURL == nil, "上报口初始没有当前源")
+    tb.expect(sSources.urls.isEmpty, "初始不发源回调")
+    sReporter.update(url: srcGitHub, receivedBytes: 10, totalBytes: 1000)
+    tb.expectEqual(sReporter.currentSourceURL, Optional(srcGitHub), "首次进度 → 当前源 GitHub")
+    tb.expectEqual(sSources.urls, [Optional(srcGitHub)], "首次进度发一次源回调")
+    sReporter.update(url: srcGitHub, receivedBytes: 20, totalBytes: 1000)
+    tb.expectEqual(sSources.urls.count, 1, "同一源继续报进度不重复发源回调")
+    sClock.now += 0.05   // 节流窗口内
+    sReporter.update(url: srcGitee, receivedBytes: 200, totalBytes: 1000)
+    tb.expectEqual(sReporter.currentSourceURL, Optional(srcGitee), "Gitee 领先 → 当前源切到 Gitee")
+    tb.expectEqual(sSources.urls.count, 2, "切源在节流窗口内也立即发回调")
+
+    // 下载失败自动切源：失败的候选剔除后，进度与当前源切到还在下的候选
+    let sClock2 = FakeClock()
+    let sLog2 = PhaseLog()
+    let sSources2 = SourceLog()
+    let sReporter2 = UpdateProgressReporter(clock: { sClock2.now },
+                                            onPhase: { sLog2.append($0) },
+                                            onSourceChange: { sSources2.append($0) })
+    sReporter2.update(url: srcGitHub, receivedBytes: 300, totalBytes: 1000)
+    sReporter2.update(url: srcGitee, receivedBytes: 100, totalBytes: 1000)
+    tb.expectEqual(sReporter2.currentSourceURL, Optional(srcGitHub), "GitHub 领先 → 当前源 GitHub")
+    sReporter2.candidateFailed(url: srcGitHub)
+    tb.expectEqual(sReporter2.currentSourceURL, Optional(srcGitee), "GitHub 下载失败 → 当前源自动切到 Gitee")
+    tb.expectEqual(sReporter2.currentPhase, .downloading(UpdateDownloadProgress(receivedBytes: 100, totalBytes: 1000)),
+                   "失败候选被剔除，进度切到 Gitee 的 100/1000")
+    tb.expectEqual(sSources2.urls, [Optional(srcGitHub), Optional(srcGitee)], "失败切源发源回调")
+    tb.expectEqual(sLog2.last, .downloading(UpdateDownloadProgress(receivedBytes: 100, totalBytes: 1000)),
+                   "切源后立即上报进度")
+    sReporter2.candidateFailed(url: srcGitee)
+    tb.expect(sReporter2.currentSourceURL == nil, "全部候选失败 → 当前源为 nil")
+    tb.expectEqual(sReporter2.currentPhase, .downloading(UpdateDownloadProgress()), "全部失败后回到初始下载态")
+    tb.expectEqual(sSources2.urls.count, 3, "全部失败再发一次 nil 源回调")
+    tb.expect(sSources2.urls.last! == nil, "最后一个源回调是 nil")
+
+    // 校验失败剔除候选同样切源；进入校验后迟到的下载进度不改源
+    let sClock3 = FakeClock()
+    let sSources3 = SourceLog()
+    let sReporter3 = UpdateProgressReporter(clock: { sClock3.now },
+                                            onPhase: { _ in },
+                                            onSourceChange: { sSources3.append($0) })
+    sReporter3.update(url: srcGitHub, receivedBytes: 800, totalBytes: 1000)
+    sReporter3.update(url: srcGitee, receivedBytes: 200, totalBytes: 1000)
+    sReporter3.enterVerifying()
+    sReporter3.rejectCandidate(url: srcGitHub)
+    tb.expectEqual(sReporter3.currentSourceURL, Optional(srcGitee), "GitHub 校验失败 → 当前源切回 Gitee")
+    sReporter3.enterVerifying()
+    let srcCountAfterVerify = sSources3.urls.count
+    sReporter3.update(url: srcGitHub, receivedBytes: 900, totalBytes: 1000)
+    tb.expectEqual(sSources3.urls.count, srcCountAfterVerify, "校验阶段忽略迟到的进度（不改源）")
+
+    // 下载源提示文案（中 / 英）
+    L10n.language = .simplifiedChinese
+    tb.expectEqual(L10n.t("下载源：%@", "Download source: %@", "GitHub"), "下载源：GitHub", "中文下载源提示")
+    tb.expectEqual(L10n.t("已尝试下载源：%@", "Tried download sources: %@", "GitHub / Gitee"),
+                   "已尝试下载源：GitHub / Gitee", "中文已尝试源提示")
+    L10n.language = .english
+    tb.expectEqual(L10n.t("下载源：%@", "Download source: %@", "Gitee"), "Download source: Gitee", "英文下载源提示")
+    L10n.language = previousLanguage
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

@@ -438,7 +438,7 @@ struct LongCaptureSession {
     // MARK: - 固定元素（顶部吸顶栏 / 底部工具栏）
 
     /// 把这一帧的逐行指纹记进检测窗口（只留最近几帧，尺寸不一致的帧直接丢掉）。
-    /// 只支持向下滚动 → 只需要行指纹，不计算列指纹。
+    /// 垂直 / 内部纵向滚动只需行指纹，不计算列指纹。
     private mutating func remember(_ frame: CanvasView) {
         guard let signature = FrameLineSignature(view: frame) else { return }
         if let last = recentSignatures.last,

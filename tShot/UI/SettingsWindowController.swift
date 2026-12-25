@@ -51,7 +51,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let ocrLevelPopup = NSPopUpButton()
     let languagePopup = NSPopUpButton()
     let shelfMaxPopup = NSPopUpButton()
+    let sourceBudgetPopup = NSPopUpButton()
     let statusBarCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    /// 授权后自动继续（设置 → 通用 → 权限）
+    let permissionResumeCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     // 截图输出分区
     let confirmActionPopup = NSPopUpButton()
     let captureDelayPopup = NSPopUpButton()
@@ -81,6 +84,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     // 启动分区
     let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     var launchAtLoginHint: NSTextField?
+    // 更新分区：自动检查 / 提醒开关（「不再提醒」后在这里重新打开）
+    let updateReminderCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     // 左侧导航 / 右侧表单
     let sidebarTable = NSTableView()
     let sidebarScrollView = NSScrollView()
@@ -572,7 +577,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         refreshVideoFormatControls()
     }
 
-    /// 视频格式控件 + 格式旁 ? 说明 + GIF 采样率行（仅 GIF 显示）跟着当前设置走
+    /// 视频格式控件 + 格式旁 ? 说明 + 动图采样率行（仅 GIF / HEIC 动图显示，档位按格式给）跟着当前设置走
     func refreshVideoFormatControls() {
         let preferences = RecordingOutputPreferencesStore.load()
         if let index = VideoFormat.allCases.firstIndex(of: preferences.videoFormat) {
@@ -581,12 +586,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         videoFormatHelpButton?.setHelp(preferences.videoFormat.helpText)
 
         let supportsSampling = preferences.videoFormat.supportsSamplingRate
-        let options = RecordingGeometry.gifSampleRateOptions(current: preferences.gifSampleRate)
+        let options = RecordingGeometry.sampleRateOptions(format: preferences.videoFormat,
+                                                          current: preferences.gifSampleRate)
         gifSampleRatePopup.removeAllItems()
         for rate in options {
             gifSampleRatePopup.addItem(withTitle: "\(rate) fps")
         }
-        let normalizedRate = RecordingGeometry.normalizedGIFSampleRate(preferences.gifSampleRate)
+        let normalizedRate = RecordingGeometry.normalizedSampleRate(preferences.gifSampleRate, format: preferences.videoFormat)
         if let index = options.firstIndex(of: normalizedRate) {
             gifSampleRatePopup.selectItem(at: index)
         }
@@ -594,7 +600,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         gifSampleRatePopup.isHidden = !supportsSampling
         gifSampleRateLabel?.isHidden = !supportsSampling
 
-        // 非 GIF：隐藏按钮并清掉说明（tooltip 置 nil，读屏文本置空）
+        // 非动图格式：隐藏按钮并清掉说明（tooltip 置 nil，读屏文本置空）
         gifSampleRateHelpButton?.isHidden = !(preferences.videoFormat.samplingRateHelpText != nil)
         gifSampleRateHelpButton?.setHelp(preferences.videoFormat.samplingRateHelpText)
     }
@@ -602,10 +608,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc func gifSampleRateChanged() {
         let index = gifSampleRatePopup.indexOfSelectedItem
         let current = RecordingOutputPreferencesStore.load()
-        let options = RecordingGeometry.gifSampleRateOptions(current: current.gifSampleRate)
+        let options = RecordingGeometry.sampleRateOptions(format: current.videoFormat, current: current.gifSampleRate)
         guard options.indices.contains(index) else { return }
         var preferences = current
-        preferences.gifSampleRate = RecordingGeometry.normalizedGIFSampleRate(options[index])
+        preferences.gifSampleRate = RecordingGeometry.normalizedSampleRate(options[index], format: current.videoFormat)
         RecordingOutputPreferencesStore.save(preferences)
     }
 
@@ -629,9 +635,28 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         StatusBarVisibility.showsIcon = (statusBarCheckbox.state == .on)
     }
 
-    /// 首次引导里也能切状态栏图标：回到设置窗口时复选框跟着同步
+    /// 设置 → 通用 → 权限：「授权后自动继续」开关（关掉时立刻清掉等待中的恢复）
+    @objc func permissionResumeToggled() {
+        var preferences = PermissionResumePreferencesStore.load()
+        preferences.autoContinueAfterGrant = (permissionResumeCheckbox.state == .on)
+        PermissionResumePreferencesStore.save(preferences)
+        if !preferences.autoContinueAfterGrant {
+            PermissionResumeCenter.shared.cancel()
+        }
+    }
+
+    /// 设置 → 通用 → 更新：「自动检查并提醒更新」开关（= 「不再提醒」的反面）
+    @objc func updateReminderToggled() {
+        var preferences = UpdatePreferencesStore.load()
+        preferences.autoRemindersDisabled = (updateReminderCheckbox.state == .off)
+        UpdatePreferencesStore.save(preferences)
+    }
+
+    /// 首次引导里也能切状态栏图标；更新面板里点了「不再提醒」：回到设置窗口时复选框跟着同步
     func windowDidBecomeKey(_ notification: Notification) {
         statusBarCheckbox.state = StatusBarVisibility.showsIcon ? .on : .off
+        permissionResumeCheckbox.state = PermissionResumePreferencesStore.load().autoContinueAfterGrant ? .on : .off
+        updateReminderCheckbox.state = UpdatePreferencesStore.load().autoRemindersDisabled ? .off : .on
     }
 
     /// 「1.0.5 (6)」：当前版本号（设置 → 通用 → 更新里显示）
@@ -674,6 +699,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let count = ShelfStore.minMaxCount + index
         guard count >= ShelfStore.minMaxCount, count <= ShelfStore.maxMaxCount else { return }
         ShelfStore.saveMaxCount(count)
+    }
+
+    @objc func sourceBudgetChanged() {
+        let index = sourceBudgetPopup.indexOfSelectedItem
+        guard ShelfStore.sourceBudgetOptionsBytes.indices.contains(index) else { return }
+        ShelfStore.saveSourceBudgetBytes(ShelfStore.sourceBudgetOptionsBytes[index])
+        // 调低上限立即按预算清理最旧源图（成品保留、对应条目降级只读）
+        _ = ShelfStore().enforceSourceBudget()
     }
 
     @objc func resetPinToDefault() {

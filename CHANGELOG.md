@@ -20,6 +20,74 @@
 - UI / 文档：选区边框提示与预览空态改为「支持向下 / 向上」；README / FEATURES / USAGE / ARCHITECTURE / TESTING 同步；横向滚动仍不支持
 - 测试：`LongCaptureSessionTests` 补向上识别 / 续拼 / 反向忽略 / 带符号 hint 快路径；`LongCaptureCaptureTests` 补向上吸顶栏、底栏、双栏与反向滚回；`CanvasBufferTests` 补 `prepareUpward` / `appendUp` / 头部保持 / 顶部预览 / 内存后端向上前插
 
+### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
+- 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
+- 源图容量预算：`ShelfStore` 设置快照增可选 `sourceBudgetBytes`（默认 512 MB，选项 256 MB / 512 MB / 1 GB / 2 GB / 4 GB，与最多保存张数互不覆盖，旧快照缺字段默认）；`sourceStorageBytes` / `pruneSourcesIfNeeded` / `enforceSourceBudget`：超预算从最旧独立源图 / 合成底图开始清理（连 doc 一起删、成品保留降级只读），最新一张与刚挂载 / 更新条目始终保留；`attachDocument` / `updateDocument` 自动执行；设置 → 截图 →「截图暂存」加「源图容量上限」下拉，调整即清理
+- 大图保护：`CaptureEditorPolicy`（源图面积 ≤ 6400 万像素且单边 ≤ 32768）；`ShelfStore.canEditDocument`（历史窗口 / 菜单用）；`DocumentEditFlowController.openEditor` 超限时提示「图片过大」只读；仍可复制 / 贴图 / OCR
+- 通知「编辑」竞态：源图后台异步编码期间点击改为短轮询等待（约 1.5 s）再打开，仍失败才走缺文档提示
+- 新增 3 条文案并补齐 9 份 `L10nCatalog*` 译文（每语言 556 条）
+- 测试：`ShelfStoreTests` 补大图阈值 / 预算配置 / 优先级清理 / 大图只读（104 → 146 项）；`MultiWindowCaptureTests` 补独立截图文档映射（90 → 107 项）；合入 main 后全量 63 组 / 6041 项
+
+### 新增：可编辑文档覆盖跨屏拼图与多窗口「按实际遮罩出图」
+- 通用能力：`Annotation.mapped(by:)` 把 9 种标注几何按仿射变换映射到合成画布坐标（保留 id / 颜色 / 线宽 / 字号 / 格子大小 / 文本内容）；`CrossScreenCombine.viewToCanvasTransform` / `canvasAnnotations` 把某块屏的视图点坐标换算为拼接画布点坐标（按 placement + canvas 点尺寸，含 y 翻转；水平 / 垂直拼接均支持）
+- 跨屏「拼成一张图」：`crossScreenResults` 额外拼一份未标注组合底图作源图，各屏标注换算到画布点坐标写入文档；`CrossScreenPiece` 增 `unannotatedImage`；重复上次选区的跨屏拼成一张也用成品本身作源图文档
+- 多窗口「按实际遮罩出图」：`composeMultiWindowFinalImage` masked 分支携带未标注遮罩画布底图 + 平移后的标注文档（画布原点 = 视图选区左下）；多窗口确认 / ⌘C / 贴图 / 保存均把文档传给暂存并支持通知「编辑」；「独立截图」仍只读
+- 测试：`DocumentModelTests` 补标注映射 / 跨屏画布变换（133 → 187 项）；全量 60 组 / 5418 项；文档同步（FEATURES / USAGE / ARCHITECTURE / TESTING / CHANGELOG）
+
+### 新增：可编辑截图文档覆盖更多截图路径 + 确认通知直接「编辑」
+- 重复上次选区：单屏（`startRepeatLastSelection`）确认时携带整屏源图 + 本屏视图选区 + 空标注 / 无变换文档；跨屏重复在「分别当两次截图」路径各自带文档（「拼成一张图」仍只读）
+- 跨屏截图「分别当两次截图」：`crossScreenResults` 每张输出携带该屏整屏源图 / `canvasSize` / 该屏标注 / 该屏变换文档；确认 / ⌘C / 贴图 / 保存 / 跨屏保存各分支统一把文档传给暂存；`promptSaveCrossScreen` 逐张传文档
+- 长截图：`LongCaptureController.addToShelf` 完成 / 保存写入暂存时挂无标注文档（源图引用长图成品，不额外占盘），历史里可补标注 / 重新裁剪
+- 缩略通知：`ThumbnailNotificationPresenter.show(..., editEntryID:)`；带可编辑文档的本次截图右下角显示「编辑」按钮（`ThumbnailNotificationLayout.editButtonRect` / 细节文案让位），点击直接经 `DocumentEditFlowController.shared` 打开该条编辑器；点其余区域仍是原 Finder / 复制行为；`CaptureFlowController.addToShelf` 改为返回条目 id，`notify` 透传；编辑器输出的通知也带「编辑」
+- 暂仍未连可编辑文档：跨屏拼成一张图、多窗口（独立 / 按实际遮罩）；旧条目仍只读
+- 测试：`DocumentModelTests` 补整屏裁块草稿与全局 → 屏幕局部选区换算（128 → 133 项）；`ThumbnailNotificationTests` 补「编辑」按钮布局与细节让位（59 → 68 项）；全量 60 组 / 5364 项
+
+### 新增：历史截图重新编辑 / 重新裁剪 / 直接 OCR（可编辑截图文档）
+- 暂存新增「可编辑文档」`CaptureDocument`（`Domain/CaptureDocument.swift`，版本化 JSON `{id}.doc.json`）：未标注源图（`{id}.source.png`，全画布无标注无变换时直接引用成品 `{id}.png`）+ 选区裁剪框 + 矢量标注 + 整图旋转 / 翻转；成品 PNG 只是派生产物，历史编辑不会拿烧录过的成品当底图；`Annotation` / `OutputTransform` 补 Codable（颜色 sRGB 分量、`Annotation` 颜色相等改按 sRGB 分量比较）
+- `ShelfStore`：`ShelfEntry.revision`（旧索引缺字段默认 1）；新增 `attachDocument` / `updateDocument` / `document(for:)` / `sourceImage(for:)` / `hasDocument(id:)`；删除 / 清空 / 超上限淘汰一并删除 doc + source；重编辑源图指回成品的条目先转存 `{id}.source.png` 再覆盖成品
+- 截图确认写入文档：普通单屏截图（整屏冻结源图后台异步 PNG 编码，不阻塞确认 / 剪贴板）、全屏截图、窗口截图直达；跨屏 / 多窗口 / 重复上次选区 / 长截图暂不生成文档
+- 历史窗口：底栏新增 **编辑 / 识别文字**（`E` / `O`、右键菜单同项），双击带文档条目进编辑器（无文档仍复制）；缩略图缓存改按 id + revision 失效；直接 OCR 复用 `OCRSelectionService` 结果浮窗（复制 / 翻译 / 条码链接照旧，关窗焦点还给历史窗）；`OCRSelectionService.restoreKeyWindow` 改为恢复打开前的 firstResponder
+- 新增 `DocumentEditorWindowController`（普通可缩放窗口 + `NSScrollView` 缩放适配 + `SelectionView` 文档编辑模式）与 `DocumentEditFlowController`（读文档 / 源图 → 编辑 → 渲染更新暂存 → 复用确认动作输出）；`SelectionView` 文档模式关掉窗口候选高亮 / 吸附 / 多窗口点选 / 长截图（给提示），**改裁剪框移动 / 拉伸 / 重新框选都不清空标注**（标注锚画布坐标，导出按选区裁），有标注也允许数值改选区；工具栏 ✓ / ⌘C / 贴图 / 保存均原地更新同一条目并 revision +1
+- 状态栏「最近截图」子菜单：有文档的条目新增「编辑…」
+- 新增 15 条界面文案并补齐 9 份 `L10nCatalog*` 译文（每语言 551 条）
+- 测试：`DocumentModelTests` 补标注 / 变换 / 文档 Codable、非法几何 / 版本 / 路径穿越拒绝、草稿干净判定（62 → 128 项）；`ShelfStoreTests` 补文档附着 / 源图读写 / 原地更新 / 删除与淘汰清理 / 损坏与缺源图降级 / 旧索引 revision 回退 / 文档渲染器（49 → 104 项）；全量 60 组 / 5350 项
+
+### 优化：长截图抓帧与配准解耦（有界帧队列）
+- 之前抓帧循环是串行「抓一帧 → 等 workQueue 配准拼接 → 回主线程刷预览 → 睡」，每帧几毫秒到几十毫秒的配准时间（转像素 / dHash / 位移估计 / 块级配准 / 拼接）全部串进采样间隔里，实际采样周期 = 抓帧 + 配准 + 间隔，稍重的页面就达不到 `CapturePacer` 定的节奏
+- 现在抓帧循环只管按节奏抓选区画面（`ScreenRegionCapturer`），把帧 + 抓帧时刻投进**有界帧队列**（`Domain/BoundedFrameQueue`，容量 2），立刻睡到下一拍；`workQueue` 上按序取帧做配准/拼接，按每帧结果更新抓帧节奏（`CapturePacer` 间隔仍按「抓帧时刻之差」算位移速度，口径不变），再回主线程刷预览——抓帧与配准重叠进行，配准不再占用采样间隔
+- 有界队列满（配准没追上）：抓帧循环等空位（3ms 轮询，期间照常响应暂停 / 结束 / 取消），**不丢帧也不覆盖旧帧**（相邻帧没重叠就拼不上了），同时把待配准帧的内存封顶在 2 帧
+- 暂停（保存面板）/ 恢复 / 结束都会清空队列与上一帧抓帧时刻，不会把暂停前的旧帧拼进恢复后的画布；抓帧失败仍立即把节奏收紧，错误提示照旧
+- 测试：`LongCaptureCaptureTests` 补有界帧队列 18 项断言（容量下限 / FIFO / 满队列投递返回 false 且不覆盖 / 取走后腾位 / removeAll / 空队列 dequeue 为 nil）
+
+### 新增：权限引导「授权后自动继续」+ 设置页开关
+- 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
+- 设置 → 通用 新增「权限」分区：「授权后自动继续刚才的操作」开关（默认开，`PermissionResumePreferencesStore` 版本化快照，损坏 / 未知版本回退默认开）；关掉后恢复旧行为（只提示，不自动继续）
+- 架构：新增 `Domain/PermissionResume`（`PermissionResumeAction` / 偏好存储 / `PermissionResumeState` 等待状态机，纯逻辑）+ `App/PermissionResumeCenter`（0.5s 轻量轮询 + App 重新激活监听，授权后异步回调 AppDelegate 现有入口）；截图 / 录屏 / 取色 / OCR 权限检查统一走 `ensureScreenRecordingPermission`（系统授权弹窗只弹一次的策略不变），`ScreenPermissionAlert` / 录屏权限弹窗返回用户是否点了「打开系统设置」
+- 测试：新增 `PermissionResumeTests` 37 项（偏好默认值 / 版本化快照 / 损坏与未知版本回退 / 状态机 arm / 未授权保留 / 授权消费一次 / 取消 / 覆盖 / 超时边界）
+
+### 新增：录屏格式增加 MP4 (HEVC) 与 HEIC 动图
+- 视频格式从 MP4 / GIF 两选扩为四选：**MP4 (H.264)**（原 MP4，短名改为 `MP4 (H.264)`，兼容性最好）/ **MP4 (HEVC)**（快照键 `hevc`：AVAssetWriter 改用 `AVVideoCodecType.hevc`，容器仍是 `.mp4`，带 AAC 音轨；同画质通常比 H.264 更省空间，较老设备 / 软件可能放不了）/ **GIF** / **HEIC 动图**（快照键 `heics`，下拉短名 `HEIC`：ImageIO 写 HEIF 图像序列 `.heics`，实测同画面比 GIF 体积约小一半、色彩更好，无音轨，macOS / iOS 可直接预览）
+- 写入器：`GIFVideoWriter` 泛化为 `AnimatedImageVideoWriter`（新增 `AnimatedImageContainer` 统一 GIF / HEICS 的 UTType、属性字典键、循环键与延迟量化单位：GIF 0.01 秒、HEICS 0.1 秒，延迟按累计单位取整避免漂移）；GIF 边录边写，HEICS 因 ImageIO 创建时必须给出精确帧数，录制期间把每帧压成 Still HEIC（体积小）暂存、收尾时一次性按精确帧数写成 `.heics`；HEIC 动图与 GIF 一样忽略音频帧、强制关闭系统声音 / 麦克风采集
+- 采样率按格式归一化（`RecordingGeometry.normalizedSampleRate(_:format:)` 与 `sampleRateOptions(format:current:)`）：GIF 1–30 fps（默认 15），HEIC 动图 1–10 fps（默认 10，HEIF 每帧最短 0.1 秒）；设置页采样率下拉随当前格式换档位（HEICS 只有 5 / 10），`formatSummary` 同步按格式归一化
+- 录后裁剪：MP4 按格式选导出预设（HEVC 源用 `AVAssetExportPresetHEVCHighestQuality`，不再被重编成 H.264）；动图裁剪泛化为 GIF / HEIC 动图共用一套（按容器精度量化延迟、循环次数沿用原动图）；录后预览的逐帧播放器同时识别 GIF 与 HEICS 两套属性字典
+- 说明：WebP / AVIF 没有 macOS 系统原生编码器（ImageIO 仍不可写动图 WebP / 多帧 AVIF），App 保持零依赖、完全离线，不引入第三方编码库；GIF 体积大时可改用 HEIC 动图或直接出 MP4 (HEVC)（跨平台分享仍以 GIF / MP4 最稳）；另注：ImageIO 写 HEICS 时 LoopCount 固定读回 1（写不进 0）
+- 测试：`OutputFormatTests` 补 HEVC / HEICS 格式属性（UTType / 扩展名 / 音轨 / 采样率说明）、HEICS 采样率归一化与档位、快照读写 `hevc` / `heics` 与 `formatSummary`；`RecordingTests` 补 HEICS 生命周期（采样率 999→10、不写音轨、不建麦克风）、HEVC 走录制帧率、HEIC 动图写入器真实编码（60 fps 源 10 fps 采样 10 帧 / 每帧 0.1s / 采样率 24→10 / 空录制回滚）；`RecordingTrimExportTests` 补 HEIC 动图裁剪（0.2–0.7 → 5 帧 0.5 秒）与 HEVC 裁剪（保留 `hvc1` 编码与音轨）
+
+### 新增：下载更新进度面板与当前下载源提示
+- 下载更新时显示进度面板：阶段（下载 / 校验 / 解压 / 安装）+ 进度条 + 已下载字节 / 百分比 + 取消；多源并发下载，候选失败自动剔除并切到其它源
+- 面板左下显示「下载源：GitHub / Gitee」，切源时同步刷新；日志记录当前下载源、失败来源与校验通过来自哪个源；全部失败时提示已尝试的下载源
+- 测试：`UpdateTests` 补下载源显示名、聚合器当前源、`onSourceChange` 与下载失败 / 校验失败切源断言；9 份译文表补 2 条（每语言 538 条）
+
+### 新增：更新提醒「跳过此版本 / 不再提醒」
+- 「发现新版本」面板底部新增次要操作行：**跳过此版本**（只跳过这一个版本，出了更高版本仍会提醒）、**不再提醒**（关闭自动检查与弹窗提示；手动「检查更新…」仍照常显示面板，已关闭时不再重复摆该按钮）
+- 偏好存 `Domain/UpdatePreferencesStore` 版本化快照（`skippedVersion` / `autoRemindersDisabled`；缺失、损坏、未知版本、非法版本号一律回退默认，版本号按 SemVer 归一比较）；自动检查是否弹面板走纯逻辑 `UpdateReminderPolicy.shouldAutoPrompt`
+- 设置 → 通用 → 更新 新增「自动检查并提醒更新」开关（「不再提醒」可在此重新打开），提示文案同步说明；回到设置窗口时开关跟随实际状态刷新
+- 进度面板细节补齐：下载 / 校验 / 解压每个阶段都可取消（取消即终止下载连接与 `ditto` 子进程并清掉临时文件），进入安装后取消按钮置灰、阶段不再回退；校验 SHA-256 放后台线程
+- 测试：`UpdateTests` 补偏好存取 / 容错 / 归一、跳过与不再提醒策略、单源 / 多源进度聚合与文案、阶段可取消矩阵、进度上报口节流 / 阶段推进 / 校验失败退回下载中
+
+### 修复：长截图自动滚动到页面底部后空转
+- 页面滚到底后画布高度不再增长，原先 `AutoScrollPlan` 只认「拼不上 / 到上限 / 对齐歧义」，会一直发滚轮事件空转；现在 `Feedback` 带上 `canvasHeight`，`AutoScrollPlan` 每拍比对——连续 `noProgressStopBeats`（默认 12 拍，约 1.6 秒）画布高度没有增长就自动停止（`AutoScrollStopReason.noProgress`，警告行提示「可能已滚到底」），中途画布长高则计数清零，拿不到画布尺寸（`nil`）不参与判断
+
 ### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure
 - `RecordingAudioTests` 麦克风失败原因断言改用 `L10n.t("麦克风采集失败：没权限", "Microphone capture failed: 没权限")`，不再硬编码中文（CI 英文系统原先失败 1/280）

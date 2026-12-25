@@ -4,25 +4,30 @@ import Cocoa
 extension RecordingFlowController {
     // MARK: - 提示
 
-    func showPermissionAlert() {
+    /// 屏幕录制权限说明弹窗。
+    /// - Returns: true = 用户点了「打开系统设置」（可等授权完自动继续录制）；false = 「稍后」
+    @discardableResult
+    func showPermissionAlert() -> Bool {
         let alert = NSAlert()
         alert.messageText = L10n.t("需要“屏幕录制”权限", "Screen Recording permission needed")
         alert.informativeText = L10n.t("""
             tShot 需要屏幕录制权限才能录制屏幕画面。
 
-            请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，然后重新打开 tShot。
+            请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 tShot，授权后回到 tShot 会自动继续刚才的操作（可在 设置 → 通用 → 权限 里关闭自动继续）；若没有自动继续，请重新打开 tShot 再试一次。
             如果刚更新过版本：请到 系统设置 → 隐私与安全性 → 屏幕录制，把 tShot 从列表里删掉（点「−」），再点「+」重新把它加进去。
             """, """
             tShot needs Screen Recording permission to record the screen.
 
-            Please enable tShot in System Settings → Privacy & Security → Screen Recording, then reopen tShot.
+            Please enable tShot in System Settings → Privacy & Security → Screen Recording. After you grant it and return to tShot, the action you just triggered continues automatically (turn this off in Settings → General → Permissions). If it doesn't continue by itself, reopen tShot and try again.
             If you just updated: in System Settings → Privacy & Security → Screen Recording, remove tShot (click “−”) and add it back with “+” (the old grant doesn't apply to the new build).
             """)
         alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
         alert.addButton(withTitle: L10n.t("稍后", "Later"))
         if alert.runModal() == .alertFirstButtonReturn {
             ScreenPermission.openSettings()
+            return true
         }
+        return false
     }
 
     /// 麦克风权限被拒绝 / 受限：提示去系统设置；本次录制已经剔除麦克风继续录
