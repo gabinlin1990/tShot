@@ -42,6 +42,9 @@ struct LongCaptureSession {
     private var registrationScratch = RegistrationScratch()
     /// 第一次识别出内容位移后锁定（`.down` / `.up` / `.right` / `.left` 四向）
     private(set) var direction: ScrollDirection?
+    /// 滚轮事件给的方向提示（`hintDirection`）：**不锁方向**，方向未定时只用来把该候选排到最前试；
+    /// 预览面板在方向锁定前先显示它。帧配准仍会把候选都试一遍，提示错了也不影响结论
+    private(set) var directionHint: ScrollDirection?
     /// 连续拼不上的次数（成功后清零）
     private(set) var consecutiveFailures = 0
     /// 是否已经到最大长度上限
@@ -93,6 +96,14 @@ struct LongCaptureSession {
         guard direction == nil else { return false }
         direction = .down
         return true
+    }
+
+    /// 喂一个滚轮事件判定出的方向提示（`ScrollWheelDirectionMonitor` 用）：
+    /// 只影响候选方向的尝试顺序，**不锁方向**——帧配准确认后才会真正 `direction = ...`；
+    /// 方向已锁定时忽略；方向未定时提示可被后续事件改成别的方向
+    mutating func hintDirection(_ direction: ScrollDirection) {
+        guard self.direction == nil else { return }
+        directionHint = direction
     }
 
     /// 喂一帧新画面（`PixelBuffer` 入口：单测 / 旧路径）
@@ -154,6 +165,11 @@ struct LongCaptureSession {
                 candidates.removeAll { $0 == hinted }
                 candidates.insert(hinted, at: 0)
             }
+        }
+        // 滚轮事件提示优先级最高：用户刚往哪边滚就先试哪边（其它候选照旧都会试，提示不准也能锁对）
+        if let directionHint, candidates.contains(directionHint) {
+            candidates.removeAll { $0 == directionHint }
+            candidates.insert(directionHint, at: 0)
         }
         let stitched = config.withFixedBands(leading: detected.leading, trailing: detected.trailing)
         var lastFailure: StitchFailure = .lowConfidence(bestCost: .infinity)

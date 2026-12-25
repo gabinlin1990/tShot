@@ -348,6 +348,58 @@ func runLongCaptureSessionTests() -> Int {
     }
 
     // ============================================================
+    // MARK: - 滚轮事件方向提示（只排候选 / 面板先显示，不锁方向）
+    // ============================================================
+
+    var hinted = LongCaptureSession()
+    tb.expectEqual(hinted.add(frame(y: 0)), .started, "滚轮提示：首帧 started")
+    hinted.hintDirection(.up)
+    tb.expect(hinted.direction == nil, "滚轮提示不直接锁方向")
+    tb.expectEqual(hinted.directionHint, .up, "滚轮提示记下向上")
+    tb.expectEqual(hinted.add(frame(y: 48)), .appended(direction: .down, newLines: 48),
+                   "提示向上但内容实际向下 → 帧配准照常锁定向下")
+    tb.expectEqual(hinted.direction, .down, "帧配准锁定 = 向下")
+    hinted.hintDirection(.left)
+    tb.expectEqual(hinted.directionHint, .up, "已锁定方向后滚轮提示不再改")
+
+    var hintedRight = LongCaptureSession()
+    tb.expectEqual(hintedRight.add(wideFrame(x: 0)), .started, "横向提示：首帧 started")
+    hintedRight.hintDirection(.right)
+    tb.expect(hintedRight.direction == nil, "横向提示不锁方向")
+    tb.expectEqual(hintedRight.add(wideFrame(x: 48)), .appended(direction: .right, newLines: 48),
+                   "提示向右 + 内容右移 48 → 帧配准锁定向右")
+    tb.expectEqual(hintedRight.direction, .right, "横向锁定 = 向右")
+
+    // ============================================================
+    // MARK: - 滚轮增量 → 方向（ScrollEventDirectionResolver）
+    // ============================================================
+
+    var resolver = ScrollEventDirectionResolver()
+    tb.expect(resolver.add(deltaX: 0, deltaY: -1.5, precise: true) == nil, "精细滚轮：1.5 点还不够阈值不报")
+    tb.expectEqual(resolver.add(deltaX: 0, deltaY: -3, precise: true), .down, "累计 -4.5 点 → 向下")
+    tb.expect(resolver.add(deltaX: 0, deltaY: -4, precise: true) == nil, "同向继续不重复报")
+    tb.expectEqual(resolver.add(deltaX: 0, deltaY: 4, precise: true), .up, "反向 4 点 → 改报向上")
+    tb.expect(resolver.add(deltaX: 0, deltaY: -3, precise: true) == nil, "反向只 3 点又不够阈值")
+    tb.expectEqual(resolver.add(deltaX: 0, deltaY: -2, precise: true), .down, "反向累计 5 点 → 再报告向下")
+
+    resolver.reset()
+    tb.expectEqual(resolver.add(deltaX: 5, deltaY: 1, precise: true), .left, "dx 正向为主 → 向左")
+    tb.expectEqual(resolver.add(deltaX: -6, deltaY: 0, precise: true), .right, "dx 负向 → 向右")
+    resolver.reset()
+    tb.expectEqual(resolver.add(deltaX: 0, deltaY: -1, precise: false), .down, "普通滚轮一格（1 行）就报向下")
+    resolver.reset()
+    tb.expectEqual(resolver.add(deltaX: 2, deltaY: -4, precise: true), .down, "主轴取幅度大的轴（纵向为主）")
+    resolver.reset()
+    tb.expect(resolver.add(deltaX: 0, deltaY: -3, precise: true) == nil, "先 -3 点未够阈值")
+    tb.expect(resolver.add(deltaX: 0, deltaY: 3, precise: true) == nil, "反向抵消回 0 → 不报")
+    tb.expectEqual(resolver.add(deltaX: 0, deltaY: 5, precise: true), .up, "抵消后重新攒 5 点 → 向上")
+    resolver.reset()
+    tb.expect(resolver.add(deltaX: .nan, deltaY: -10, precise: true) == nil, "NaN 增量直接忽略")
+    tb.expectEqual(resolver.add(deltaX: 0, deltaY: -5, precise: true), .down, "忽略脏值后正常判定向下")
+    resolver.reset()
+    tb.expectEqual(resolver.add(deltaX: 0, deltaY: -4, precise: true), .down, "reset 后同向可重新上报")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

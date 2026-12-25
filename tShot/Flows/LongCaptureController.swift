@@ -79,6 +79,10 @@ final class LongCaptureController: @unchecked Sendable {
     /// 预览用缩小版 CGImage 缓存（只在 workQueue 读写；画布变了才重新生成）
     private var previewCache: CGImage?
     private var captureErrorText: String?
+    /// 选区内滚轮事件判出来的方向提示（主线程读写）：会话还没锁定方向时预览面板先显示它
+    private var scrollDirectionHint: ScrollDirection?
+    /// 选区内的全局滚轮监听：只读方向提示、不拦滚动；不需要辅助功能 / 输入监控授权
+    private var scrollWheelMonitor: ScrollWheelDirectionMonitor?
 
     // MARK: 流式抓帧（SCStream 连续抓帧 + PTS 环 + 中间帧补拼；不可用时回退轮询）
 
@@ -213,8 +217,12 @@ final class LongCaptureController: @unchecked Sendable {
         self.viewportPixelHeight = max(1, Int((selectionScreenRect.height * backingScale).rounded()))
         // 流式抓帧的管线（所有存储属性都就位后才能闭包捕 self，所以放在 init 最后一次性建好）
         self.streamPipeline = StreamFramePipeline<CVPixelBuffer>(
-            // 选帧用的指纹轴向跟着会话锁定的方向走：垂直用行指纹，横向用列指纹
-            isHorizontal: { [weak self] in self?.session.direction?.isHorizontal == true },
+            // 选帧用的指纹轴向跟着会话锁定的方向走：垂直用行指纹，横向用列指纹。
+            // 还没锁定时先用滚轮事件的方向提示：横向提示也能按列指纹挑帧，不必等帧配准先锁横向
+            isHorizontal: { [weak self] in
+                guard let self else { return false }
+                return self.effectiveScrollDirection?.isHorizontal == true
+            },
             // 指纹直接从 32BGRA 像素区算，不拷进内存
             signatures: { frame, horizontal in
                 horizontal
@@ -239,6 +247,7 @@ final class LongCaptureController: @unchecked Sendable {
 
     func start() {
         presentOverlays()
+        startScrollWheelMonitoring()
         // 贴图窗口照常入画（按窗口号白名单），浮窗（遮罩 + 预览面板）显式排除；两条抓帧路径共用这套名单
         let includingWindows = Set(PinManager.shared.windowNumbers)
         capturer = ScreenRegionCapturer(
@@ -686,7 +695,7 @@ final class LongCaptureController: @unchecked Sendable {
         // 横向滚动的两帧在行指纹上几乎没有位移，拿行指纹算出来的是噪声
         var shiftFraction: Double?
         var shiftHint: Int? = hintNewLines
-        let horizontal = session.direction?.isHorizontal == true
+        let horizontal = effectiveScrollDirection?.isHorizontal == true
         if let shift = shiftHint ?? estimatedShift(from: lastSeenFrame, to: view, horizontal: horizontal) {
             let frameLines = horizontal ? buffer.width : buffer.height
             if shift != 0, frameLines > 0 {
@@ -862,7 +871,8 @@ final class LongCaptureController: @unchecked Sendable {
 
         view.state = LongCapturePreviewView.State(
             canvas: snapshot.preview,
-            direction: snapshot.direction,
+            // 会话帧配准锁定的方向优先；还没锁定时先显示滚轮事件判出来的提示方向（不再干等「检测中」）
+            direction: snapshot.direction ?? scrollDirectionHint,
             statusText: status,
             warningText: warning,
             canFinish: snapshot.preview != nil,
@@ -1052,6 +1062,42 @@ final class LongCaptureController: @unchecked Sendable {
             ?? screen.frame.height
     }
 
+    // MARK: - 选区内滚轮方向提示（只读滚轮、不拦滚动；不需要任何授权）
+
+    /// 会话当前的滚动轴方向：帧配准锁定的优先，还没锁定时用滚轮事件提示。
+    /// 只在 workQueue 上读（`streamPipeline` 选指纹轴向 / `stitchOnWorkQueue` 估位移用）
+    private var effectiveScrollDirection: ScrollDirection? {
+        session.direction ?? session.directionHint
+    }
+
+    /// 起「选区内滚轮监听」：用户在选区里一滚就给方向提示（面板立刻显示方向、会话把它排候选最前）。
+    /// 只是提示：拖滚动条 / 键盘翻页没有滚轮事件，仍由帧配准识别方向；监听不可用也不影响原有流程。
+    private func startScrollWheelMonitoring() {
+        let monitor = ScrollWheelDirectionMonitor(
+            selectionRect: selectionEventRect(),
+            isActive: { [weak self] in
+                guard let self else { return false }
+                return !self.isPaused && !self.isFinished
+            },
+            onDirection: { [weak self] direction in
+                self?.applyScrollDirectionHint(direction)
+            }
+        )
+        monitor.start()
+        scrollWheelMonitor = monitor
+    }
+
+    /// 选区内滚出方向了（主线程）：立刻更新面板方向，并把提示交给会话排候选顺序。
+    /// 只改提示不锁方向：真正锁方向 / 拼画布仍由 workQueue 上的帧配准决定（提示不准 / 收不到事件都有兜底）
+    private func applyScrollDirectionHint(_ direction: ScrollDirection) {
+        guard !isFinished, !isPaused else { return }
+        scrollDirectionHint = direction
+        workQueue.async { [weak self] in
+            self?.session.hintDirection(direction)
+        }
+        refreshPreview()
+    }
+
     /// 当前画布图片（导出用）：在工作队列上同步拿（CGImage 零拷贝借画布内存，provider 会 retain 画布对象，
     /// 所以 `finish()` 清掉会话后图像仍可安全编码读取）
     private func currentCanvasImage() -> CGImage? {
@@ -1184,6 +1230,10 @@ final class LongCaptureController: @unchecked Sendable {
         isFinished = true
         // 完成 / 保存成功 / 取消 / 退出：先掐掉自动滚动，绝不再往别的 App 发事件
         stopAutoScroll(reason: .finished)
+        // 滚轮监听和方向提示随会话结束一起收掉
+        scrollWheelMonitor?.stop()
+        scrollWheelMonitor = nil
+        scrollDirectionHint = nil
         monitorTask?.cancel()
         monitorTask = nil
         // 流式抓帧只在会话期间存活：结束 / 取消立刻停流（`stop()` 之后不会再有帧回调）
