@@ -9,11 +9,12 @@
   - `com.apple.security.app-sandbox`
   - `com.apple.security.files.user-selected.read-write`（保存面板 / 选目录）
   - `com.apple.security.files.bookmarks.app-scope`（记住用户选的自动保存目录）
+  - `com.apple.security.files.downloads.read-write`（默认目录直接用真实 `~/Downloads`）
   - `com.apple.security.device.audio-input`（录屏麦克风）
 - **截图 / 录屏默认保存目录改用 security-scoped bookmark**：
   - 选目录时同时存路径 + bookmark（`OutputPreferencesStore.makeDirectoryBookmark`，录屏输出偏好 `RecordingOutputPreferencesStore` 复用同一套工具）
   - 自动保存 / 直存目录 / 写文件前 `startAccessingSecurityScopedResource` → 写完 `stopAccessing…`；bookmark 过期自动重造
-  - 沙盒下默认目录改为容器内 `Documents`（沙盒不能直接写桌面）；非沙盒仍为桌面
+  - 沙盒下默认目录为真实 `~/Downloads`（靠 downloads.read-write entitlement，取不到时回退容器内 `Documents`）；非沙盒仍为桌面
   - 读取顺序：bookmark → 路径 → 默认目录
 - 截图暂存（`Application Support/tShot/shelf`）、录屏临时文件随沙盒自动落在容器内，无需改代码
 - 屏幕录制权限继续走系统 TCC（`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`），不依赖额外 entitlement
@@ -37,7 +38,7 @@
   - 设置 → 截图 → 输出 → 选一个**容器外**目录（如 `~/Pictures/tShotAuto`）→ 默认保存行为选「直接保存到目录」（或开自动保存）
   - 截一张图确认写入成功；再试 JPEG / HEIC + 低 / 高质量，确认扩展名与文件大小变化、PNG / TIFF 时质量下拉置灰
   - **退出 App 重开**再截一张（验证 security-scoped bookmark 跨重启有效）
-  - 「恢复默认目录」后落到容器 `Documents`
+  - 「恢复默认目录」后落到真实 `~/Downloads`
 - [ ] **录屏默认保存行为 / 目录 / 视频格式**：
   - 设置 → 录屏 → 选「直接保存到目录」并选容器外目录 → 录几秒确认直接落盘（右上角轻提示，重名 `-2`）；切「复制到剪贴板」确认可粘贴且临时文件已删；切回「自行选择保存路径」恢复预览 + 保存面板
   - **退出 App 重开**再录一次直存（验证录屏 bookmark 跨重启有效）；帧率 / 清晰度等采集选项仍在开始录屏的控制条上

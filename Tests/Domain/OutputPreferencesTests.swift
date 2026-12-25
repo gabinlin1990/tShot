@@ -238,13 +238,13 @@ func runOutputPreferencesTests() -> Int {
     tb.expect(!OutputPreferencesStore.isSandboxed(environment: [:]), "没有容器 ID → 非沙盒")
     tb.expect(!OutputPreferencesStore.isSandboxed(environment: ["HOME": "/Users/x"]), "别的环境变量不算沙盒")
 
-    // 默认自动保存目录：沙盒外桌面（保持旧行为）、沙盒内 Documents（容器里）
+    // 默认自动保存目录：沙盒外桌面（保持旧行为）、沙盒内真实 Downloads（downloads entitlement）
     let unsandboxedDefault = OutputPreferencesStore.defaultAutoSaveDirectory(environment: [:])
     tb.expectEqual(unsandboxedDefault.lastPathComponent, "Desktop", "非沙盒默认目录仍是桌面")
     let sandboxDefault = OutputPreferencesStore.defaultAutoSaveDirectory(environment: ["APP_SANDBOX_CONTAINER_ID": "x"])
-    tb.expectEqual(sandboxDefault.lastPathComponent, "Documents", "沙盒默认目录是 Documents")
+    tb.expectEqual(sandboxDefault.lastPathComponent, "Downloads", "沙盒默认目录是 Downloads")
     tb.expectEqual(OutputPreferencesStore.resolvedAutoSaveDirectory(.default, environment: ["APP_SANDBOX_CONTAINER_ID": "x"]).path,
-                  sandboxDefault.path, "没配目录时沙盒内解析到默认 Documents")
+                  sandboxDefault.path, "没配目录时沙盒内解析到默认 Downloads")
 
     // bookmark 字段：快照往返保留 + 空数据当没有
     var withBookmark = OutputPreferences.default
