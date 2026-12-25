@@ -1,5 +1,18 @@
 import Foundation
 
+/// 复位测试之间共享的全局偏好（语言 / 快捷键表 / 取色格式 / 状态栏图标 / 自动滚动开关）：
+/// 所有测试组共用同一份 `UserDefaults.standard`，上一组留下的值会让别组的文案 / 行为断言偶发失败
+/// （老 flake：重跑才绿）。测试入口在每组开始前调用它。
+func resetSharedTestDefaults() {
+    let d = UserDefaults.standard
+    d.removeObject(forKey: L10n.defaultsKey)
+    d.removeObject(forKey: SelectionShortcuts.defaultPersistenceKey)
+    d.removeObject(forKey: ColorCopyFormatStore.defaultPersistenceKey)
+    d.removeObject(forKey: StatusBarVisibility.defaultsKey)
+    d.removeObject(forKey: AutoScrollFeature.defaultsKey)
+    SelectionShortcuts.reloadFromDefaults()
+}
+
 /// 测试断言 / 计数（所有测试文件共用一份实现）：
 /// 每个测试文件只需 `private let tb = TestBed()`，写 `tb.expect(...)` / `tb.expectEqual(...)` / `tb.expectClose(...)`，
 /// 失败统一打印「  ✗ 文件名:行号 消息」，不再每个文件复制三四个私有断言函数和计数器。

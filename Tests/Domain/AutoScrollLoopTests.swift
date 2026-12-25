@@ -496,6 +496,32 @@ func runAutoScrollLoopTests() -> Int {
     tb.expectEqual(sweepDegraded, 6, "过密节拍（0.05）兜底行为扫掠 1×2×3 = 6 档")
 
     // ============================================================
+    // MARK: - 可选：真机遥测拟合出的世界回灌仿真（`analyze.py --world-out`）
+    // ============================================================
+    // 平时不设 TSHOT_WORLD_JSON → 0 条断言（CI / docs 计数不变）。
+    // 设了就把真机实测的选区高 / 每行像素 / 反馈滞后 / 文档高灌进同一个仿真跑一轮。
+    if let path = ProcessInfo.processInfo.environment["TSHOT_WORLD_JSON"],
+       let data = FileManager.default.contents(atPath: path),
+       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+        var w = ClosedLoopWorld()
+        if let vh = obj["viewportHeightPx"] as? Int, vh > 100 { w.viewportHeight = vh }
+        if let px = obj["pixelsPerLine"] as? Double, px > 1 { w.pxPerLine = px }
+        if let lag = obj["feedbackLagMs"] as? Double, lag >= 0 { w.feedbackPublishDelay = lag / 1000 }
+        if let doc = obj["documentHeightPx"] as? Int, doc > w.viewportHeight * 2 { w.documentHeight = doc }
+        w.failShiftPx = Int(Double(w.viewportHeight) * 0.75)
+        let r = runLoop(w)
+        let tag = "实测世界回灌（vh=\(w.viewportHeight) px/行=\(Int(w.pxPerLine)) lag=\(Int(w.feedbackPublishDelay * 1000))ms doc=\(w.documentHeight)）"
+        tb.expect(!r.timedOut, "\(tag)：不应超时")
+        tb.expect(isNoProgress(r.stopReason) || isTooManyFailures(r.stopReason),
+                  "\(tag)：应正常收工（实际 \(String(describing: r.stopReason))）")
+        if isNoProgress(r.stopReason) {
+            tb.expect(r.reachedBottom, "\(tag)：报无进度就必须真的滚到底")
+        }
+        tb.expect(r.finalLines >= policy.minLines && r.finalLines <= policy.maxLines,
+                  "\(tag)：步长夹在上下限内（\(r.finalLines)）")
+    }
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

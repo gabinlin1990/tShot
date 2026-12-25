@@ -85,6 +85,7 @@ def main():
     ap.add_argument("--scroll", default="")
     ap.add_argument("--table", action="store_true", help="逐拍打印明细")
     ap.add_argument("--out", default="")
+    ap.add_argument("--world-out", default="", help="把拟合出的世界参数写成 JSON（供 TSHOT_WORLD_JSON 回灌闭环仿真）")
     args = ap.parse_args()
 
     rows = load_jsonl(os.path.expanduser(args.trace))
@@ -231,6 +232,24 @@ def main():
         W(f"- 步长：起 {lines_seq[0]} 行 → 末 {lines_seq[-1]} 行；最小 {min(lines_seq)}，最大 {max(lines_seq)}；回落次数 {halves}")
         W(f"- 失败拍（act=wait 且 fbFailures>0）：{sum(1 for t in ticks if t.get('act') == 'wait' and t.get('fbFailures', 0) > 0)}")
     W("")
+
+    # ---------- 6) 导出世界参数（回灌闭环仿真用）----------
+    world = {
+        "viewportHeightPx": int(round(sel_h * scale)) if sel_h else 0,
+        "documentHeightPx": int(max([r.get("fbCanvasH", 0) for r in ticks] + [0])),
+        "feedbackLagMs": st.median(lags_ms) if lags_ms else 0.0,
+        "stopReason": str(stop.get("reason")) if stop else "",
+        "source": "tShot autoscroll trace",
+    }
+    if events and pairs:
+        xs = [p[0] for p in pairs]
+        ys = [p[1] for p in pairs]
+        world["pixelsPerLine"] = round(sum(x * y for x, y in pairs) / max(1e-9, sum(x * x for x in xs)), 2)
+    if args.world_out:
+        os.makedirs(os.path.dirname(os.path.abspath(args.world_out)) or ".", exist_ok=True)
+        with open(args.world_out, "w", encoding="utf-8") as f:
+            json.dump(world, f, ensure_ascii=False, indent=2, sort_keys=True)
+        print(f"世界参数已写入：{args.world_out}", file=sys.stderr)
 
     if args.table:
         W("## 逐拍明细\n")

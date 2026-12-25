@@ -26,11 +26,16 @@ private let testRunners: [() -> Int] = [
     runRecordingTrimTests, runRecordingTrimExportTests, runAutoScrollPlanTests,
     runAutoScrollLoopTests,
     runAutoScrollTickerTests,
+    runPixelClosedLoopTests,
     runOutputTransformTests, runFileNameTemplateTests, runColorToolsTests,
     runVersionedSnapshotStoreTests, runSettingsFormLayoutTests, runTranslationTests,
     runAutomationCommandTests,
     runAccessibilityAuditTests,
     runPermissionResumeTests,
 ]
-let failedCount = testRunners.reduce(0) { $0 + $1() }
+var failedCount = 0
+for runner in testRunners {
+    resetSharedTestDefaults()      // 每组前复位共享偏好：防上一组的语言 / 偏好残留造成偶发失败
+    failedCount += runner()
+}
 exit(failedCount == 0 ? 0 : 1)
