@@ -19,40 +19,39 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var choice: Choice = .later
+    private var continuation: CheckedContinuation<Choice, Never>?
+    private var hasFinished = false
 
-    /// 同步弹窗（模态），返回用户的选择
+    /// 异步弹窗（非模态，不阻塞主 RunLoop），等用户选完返回选择
     /// - Parameter showsDisableReminders: 已经是「不再提醒」状态时不用再摆一次那个按钮（手动检查仍会弹本面板）
     static func run(version: String, currentVersion: String,
                     entries: [UpdateFeed.HistoryEntry],
-                    showsDisableReminders: Bool = true) -> Choice {
+                    showsDisableReminders: Bool = true) async -> Choice {
         let controller = UpdateNotesPanelController()
-        return controller.runModal(version: version, currentVersion: currentVersion,
-                                   entries: entries, showsDisableReminders: showsDisableReminders)
+        return await controller.runPanel(version: version, currentVersion: currentVersion,
+                                         entries: entries, showsDisableReminders: showsDisableReminders)
     }
 
-    private func runModal(version: String, currentVersion: String,
+    private func runPanel(version: String, currentVersion: String,
                           entries: [UpdateFeed.HistoryEntry],
-                          showsDisableReminders: Bool) -> Choice {
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+                          showsDisableReminders: Bool) async -> Choice {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Choice, Never>) in
+            self.continuation = continuation
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
 
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.contentSize),
-                              styleMask: [.titled, .closable],
-                              backing: .buffered, defer: false)
-        window.title = L10n.t("发现新版本", "Update Available")
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.center()
-        window.contentView = makeContentView(version: version, currentVersion: currentVersion,
-                                             entries: entries, showsDisableReminders: showsDisableReminders)
-        self.window = window
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.contentSize),
+                                  styleMask: [.titled, .closable],
+                                  backing: .buffered, defer: false)
+            window.title = L10n.t("发现新版本", "Update Available")
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            window.contentView = makeContentView(version: version, currentVersion: currentVersion,
+                                                 entries: entries, showsDisableReminders: showsDisableReminders)
+            self.window = window
 
-        window.makeKeyAndOrderFront(nil)
-        NSApp.runModal(for: window)
-        window.orderOut(nil)
-        window.delegate = nil
-        window.close()
-        self.window = nil
-        return choice
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     // MARK: - 内容
@@ -219,14 +218,27 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
     }
 
     private func finishModal() {
-        NSApp.stopModal()
+        finish(with: choice)
     }
 
     /// 点窗口关闭按钮 = 稍后
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        choice = .later
-        NSApp.stopModal()
+        finish(with: .later)
         return false
+    }
+
+    private func finish(with result: Choice) {
+        guard !hasFinished else { return }
+        hasFinished = true
+        choice = result
+        let w = window
+        window = nil
+        w?.orderOut(nil)
+        w?.delegate = nil
+        w?.close()
+        let cont = continuation
+        continuation = nil
+        cont?.resume(returning: result)
     }
 }
 
@@ -247,3 +259,4 @@ private final class UpdateNotesCardView: NSView {
         path.stroke()
     }
 }
+

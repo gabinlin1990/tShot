@@ -119,7 +119,7 @@ final class UpdateController {
                         return
                     }
                 }
-                promptUpdate(feed, current: current)
+                await promptUpdate(feed, current: current)
             } catch {
                 updateLogger.info("检查更新失败: \(error.localizedDescription, privacy: .public)")
                 if force { showCheckFailed(error) }
@@ -370,12 +370,12 @@ final class UpdateController {
     // MARK: - UI 弹窗（MainActor）
 
     @MainActor
-    private func promptUpdate(_ feed: UpdateFeed, current: String) {
+    private func promptUpdate(_ feed: UpdateFeed, current: String) async {
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         // 跨版本：把当前版本之后每个版本的说明都列出来（appcast.json 的 history；老源只有最新 notes）
         let entries = feed.notesSince(currentVersion: current)
         let preferences = UpdatePreferencesStore.load()
-        let choice = UpdateNotesPanelController.run(version: feed.version, currentVersion: current, entries: entries,
+        let choice = await UpdateNotesPanelController.run(version: feed.version, currentVersion: current, entries: entries,
                                                     showsDisableReminders: !preferences.autoRemindersDisabled)
         switch choice {
         case .install:

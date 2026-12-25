@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复：发现新版本更新说明的鼠标滚动「一大跳一大跳」不丝滑（模态会话吞掉手势事件）
+- 根因：`UpdateNotesPanelController` 用 `NSApp.runModal(for:)` 模态弹窗。妙控鼠标 / 触控板的**带 phase 的滚轮手势**（约 60–120Hz 的 `changed` + 惯性事件）在模态会话里大部分被延迟到手势结束才合并送达——`NSEvent` 本地监听每次手势只收到开头一个 `phase=began`、`delta=-1` 的小事件，clipView 的 `bounds` 只跳 1~2 下、每下几百点（60Hz 采样确认内容是一跳一跳，主线程心跳正常没卡）。换成普通窗口（去掉模态、用 continuation 非模态等待）后，同样的手势 60Hz 逐事件 1:1 平滑滚动（60Hz 采样到 30+ 次渐进位移）
+- 修复：`UpdateNotesPanelController.run` 改成 `async`（`withCheckedContinuation` 非模态等待），`UpdateController.promptUpdate` 改 `async` 并 `await`；关闭窗口 / 五个按钮都走 `finish(with:)` 恢复 continuation 并关窗。滚动视图本身保持系统默认（不写死 scrollerStyle / 行步长）
+- 验证：同一条带 phase + 惯性的合成手势流（16ms/帧）在旧模态面板上只触发 1 次 bounds 跳变（0→237），改成非模态后 60Hz 逐帧推进（0→1→2→5→10→18→…→233）；`scripts/test.sh --check-docs` 全过
+
 ## [1.0.59] - 2026-12-26
 
 ### 修复：发现新版本更新说明面板恢复原生鼠标滚动
