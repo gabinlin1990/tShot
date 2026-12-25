@@ -108,6 +108,66 @@ func runGeometryTests() -> Int {
     tb.expectEqual(SelectionGeometry.resized(base: sel, handle: .bottom, to: CGPoint(x: 0, y: 800)),
                 CGRect(x: 400, y: 700, width: 500, height: 100), "下边往上拖过顶边 → 翻转")
 
+    // --- 拉伸按住 Shift（proportional）：锁 base 宽高比 ---
+    let aspectBase = CGRect(x: 100, y: 100, width: 200, height: 100)   // 2:1
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .topRight,
+                                             to: CGPoint(x: 500, y: 250), proportional: true),
+                   CGRect(x: 100, y: 100, width: 400, height: 200),
+                   "Shift 右上角：水平主方向 → 400×200 等比放大")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .topRight,
+                                             to: CGPoint(x: 200, y: 350), proportional: true),
+                   CGRect(x: 100, y: 100, width: 500, height: 250),
+                   "Shift 右上角：垂直主方向 → 500×250 等比放大")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .topLeft,
+                                             to: CGPoint(x: 0, y: 250), proportional: true),
+                   CGRect(x: 0, y: 100, width: 300, height: 150),
+                   "Shift 左上角：右下角锚点固定")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .bottomRight,
+                                             to: CGPoint(x: 500, y: 0), proportional: true),
+                   CGRect(x: 100, y: 0, width: 400, height: 200),
+                   "Shift 右下角：左上角锚点固定")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .bottomLeft,
+                                             to: CGPoint(x: 0, y: 0), proportional: true),
+                   CGRect(x: -100, y: 0, width: 400, height: 200),
+                   "Shift 左下角：右上角锚点固定")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .topRight,
+                                             to: CGPoint(x: 0, y: 50), proportional: true),
+                   CGRect(x: 0, y: 50, width: 100, height: 50),
+                   "Shift 右上角拖过对角 → 沿两轴翻转、比例不变")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .right,
+                                             to: CGPoint(x: 500, y: 999), proportional: true),
+                   CGRect(x: 100, y: 50, width: 400, height: 200),
+                   "Shift 右边中点：左边固定，高度以中线为中心等比放大")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .left,
+                                             to: CGPoint(x: 0, y: 0), proportional: true),
+                   CGRect(x: 0, y: 75, width: 300, height: 150),
+                   "Shift 左边中点：右边固定，高度以中线为中心等比放大")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .top,
+                                             to: CGPoint(x: 500, y: 300), proportional: true),
+                   CGRect(x: 0, y: 100, width: 400, height: 200),
+                   "Shift 上边中点：下边固定，宽度以中线为中心等比放大")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .bottom,
+                                             to: CGPoint(x: 500, y: 0), proportional: true),
+                   CGRect(x: 0, y: 0, width: 400, height: 200),
+                   "Shift 下边中点：上边固定，宽度以中线为中心等比放大")
+    let aspectBounds = CGRect(x: 0, y: 0, width: 400, height: 400)
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .topRight,
+                                             to: CGPoint(x: 500, y: 300), proportional: true,
+                                             bounds: aspectBounds),
+                   CGRect(x: 100, y: 100, width: 300, height: 150),
+                   "Shift 等比 + bounds：按最紧的一轴夹到不越界（宽 300 < 400）")
+    tb.expectEqual(SelectionGeometry.resized(base: aspectBase, handle: .right,
+                                             to: CGPoint(x: 800, y: 150), proportional: true,
+                                             bounds: CGRect(x: 0, y: 0, width: 1000, height: 200)),
+                   CGRect(x: 100, y: 100, width: 200, height: 100),
+                   "Shift 边手柄等比 + bounds：高度中线放不下多余放大 → scale 夹回 1")
+    tb.expectEqual(SelectionGeometry.resized(base: CGRect(x: 100, y: 100, width: 0, height: 100),
+                                             handle: .topRight, to: CGPoint(x: 200, y: 150),
+                                             proportional: true),
+                   SelectionGeometry.resized(base: CGRect(x: 100, y: 100, width: 0, height: 100),
+                                             handle: .topRight, to: CGPoint(x: 200, y: 150)),
+                   "零宽退化 base → 等比退回自由拉伸（不除零）")
+
     // --- 有效选区 ---
     tb.expect(SelectionGeometry.isValid(sel), "正常选区有效")
     tb.expect(SelectionGeometry.isValid(CGRect(x: 0, y: 0, width: 4, height: 4)), "正好 4×4 有效")

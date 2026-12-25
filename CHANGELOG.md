@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 新增：拉伸选区按住 Shift 锁宽高比
+- `SelectionGeometry.resized` 增加 `proportional` / `bounds`：四角手柄以对角为锚点按主方向等比缩放（拖过对角沿轴翻转），四边中点手柄对边固定、另一维以中线为中心等比伸缩；等比结果按最紧一轴夹在屏幕内；零宽 / 零高 base 退回自由拉伸
+- `SelectionSnap.resized` / `SelectionView` 拉伸路径接入 Shift（吸附后等比、`bounds` 约束，跨屏拉伸同样支持）；录屏选区复用同一套 `SelectionView` 交互自动生效；Option 关吸附、建框 Shift 正方形、Control 中心缩放均不变
+- 测试：GeometryTests 补 13 项等比拉伸断言、SelectionSnapTests 补 3 项（吸附后等比 / bounds 夹取 / 不按 Shift 行为不变）
+
 ### 修复：设置页顶部长副标题贴线难看
 - 去掉设置页页头的副标题说明行（快捷键页「八个全局快捷键：…」等 6 页长副标题），页头只保留大标题 + 分隔线，高度 44 → 34pt，不再出现文字贴着分隔线像下划线的观感
 

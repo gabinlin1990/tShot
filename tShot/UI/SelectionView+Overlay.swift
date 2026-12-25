@@ -84,19 +84,23 @@ extension SelectionView {
                             bounds: bounds, candidates: snapping ? snapCandidates() : .empty)
     }
 
-    /// 拉伸选区：只吸附被拖动的那些边
-    func snappedResizedRect(_ handle: SelectionGeometry.Handle, to point: CGPoint, snapping: Bool = true) -> CGRect {
+    /// 拉伸选区：只吸附被拖动的那些边；`proportional`（按住 Shift）锁宽高比
+    func snappedResizedRect(_ handle: SelectionGeometry.Handle, to point: CGPoint, snapping: Bool = true,
+                            proportional: Bool = false) -> CGRect {
         SelectionSnap.resized(base: drag.resizeBaseRect, handle: handle, to: point,
-                              candidates: snapping ? snapCandidates() : .empty, bounds: bounds)
+                              candidates: snapping ? snapCandidates() : .empty, bounds: bounds,
+                              proportional: proportional)
     }
 
-    /// 跨屏拉伸：只吸附被拖动的边，但不夹回本屏（允许选区越过屏幕边缘伸到相邻屏）
+    /// 跨屏拉伸：只吸附被拖动的边，但不夹回本屏（允许选区越过屏幕边缘伸到相邻屏）；
+    /// `proportional`（按住 Shift）同样锁宽高比
     func snappedResizedRectCrossScreen(_ handle: SelectionGeometry.Handle, to point: CGPoint,
-                                       snapping: Bool = true) -> CGRect {
+                                       snapping: Bool = true, proportional: Bool = false) -> CGRect {
         let snapped = SelectionSnap.snapDraggedPoint(point, handle: handle,
                                                      candidates: snapping ? snapCandidates() : .empty,
                                                      base: drag.resizeBaseRect)
-        return SelectionGeometry.resized(base: drag.resizeBaseRect, handle: handle, to: snapped)
+        return SelectionGeometry.resized(base: drag.resizeBaseRect, handle: handle, to: snapped,
+                                         proportional: proportional)
     }
 
     /// 记下当前选区贴住的候选边（拖动时画一条淡蓝参考线，明确"吸到了"）。
