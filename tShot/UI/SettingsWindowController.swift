@@ -4,22 +4,23 @@ import Cocoa
 /// 1. 在 `SettingsPage` 加一个 case（标题按中英文返回）；
 /// 2. 在 `SettingsWindowController+Pages.swift` 的 `buildPage` 里接一页表单。
 /// 侧栏由 `SettingsPage.allCases` 自动生成，不用改布局代码。
+/// 侧栏顺序与状态栏菜单分组对齐：按使用频次从功能页排到全局设置（截图 → 录屏 → 标注 → OCR → 快捷键 → 通用）。
 enum SettingsPage: CaseIterable {
-    case general
-    case shortcuts
     case capture
     case recording
     case annotate
     case ocr
+    case shortcuts
+    case general
 
     var title: String {
         switch self {
-        case .general: return L10n.t("通用", "General")
-        case .shortcuts: return L10n.t("快捷键", "Shortcuts")
         case .capture: return L10n.t("截图", "Capture")
         case .recording: return L10n.t("录屏", "Recording")
         case .annotate: return L10n.t("标注", "Annotation")
         case .ocr: return L10n.t("OCR", "OCR")
+        case .shortcuts: return L10n.t("快捷键", "Shortcuts")
+        case .general: return L10n.t("通用", "General")
         }
     }
 }
@@ -81,7 +82,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let sidebarScrollView = NSScrollView()
     let scrollView = NSScrollView()
     let documentView = NSView()
-    var selectedPage: SettingsPage = .general
+    var selectedPage: SettingsPage = .capture
     // 标注页：选区快捷键录制控件与单条重置按钮（切页 / 重建时清空）
     var shortcutRecorders: [SelectionShortcutRecorderView] = []
     var shortcutResetButtons: [(command: SelectionShortcuts.Command, button: NSButton)] = []

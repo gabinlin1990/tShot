@@ -80,6 +80,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.isVisible = StatusBarVisibility.showsIcon
 
         let menu = NSMenu()
+        // 分组顺序与设置侧栏一致：截图 → 录屏 → 辅助工具（OCR / 取色）→ 贴图与历史 → 设置 / 应用 → 退出
         captureItem = NSMenuItem(title: "", action: #selector(menuCapture), keyEquivalent: "")
         captureItem.target = self
         menu.addItem(captureItem)
@@ -92,10 +93,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowItem.target = self
         menu.addItem(windowItem)
 
-        colorPickerItem = NSMenuItem(title: "", action: #selector(menuColorPicker), keyEquivalent: "")
-        colorPickerItem.target = self
-        menu.addItem(colorPickerItem)
-
         delayItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         delayItem.submenu = delayMenu
         menu.addItem(delayItem)
@@ -103,6 +100,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         repeatLastItem = NSMenuItem(title: "", action: #selector(menuRepeatLastCapture), keyEquivalent: "")
         repeatLastItem.target = self
         menu.addItem(repeatLastItem)
+
+        menu.addItem(.separator())
 
         recordingItem = NSMenuItem(title: "", action: #selector(menuRecording), keyEquivalent: "")
         recordingItem.target = self
@@ -114,9 +113,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pauseRecordingItem.isEnabled = false
         menu.addItem(pauseRecordingItem)
 
+        menu.addItem(.separator())
+
         ocrItem = NSMenuItem(title: "", action: #selector(menuOCR), keyEquivalent: "")
         ocrItem.target = self
         menu.addItem(ocrItem)
+
+        colorPickerItem = NSMenuItem(title: "", action: #selector(menuColorPicker), keyEquivalent: "")
+        colorPickerItem.target = self
+        menu.addItem(colorPickerItem)
+
+        menu.addItem(.separator())
 
         pinItem = NSMenuItem(title: "", action: #selector(menuPinLatest), keyEquivalent: "")
         pinItem.target = self
@@ -136,6 +143,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pinsItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         pinsItem.submenu = pinsMenu
         menu.addItem(pinsItem)
+
+        menu.addItem(.separator())
 
         settingsItem = NSMenuItem(title: "", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
