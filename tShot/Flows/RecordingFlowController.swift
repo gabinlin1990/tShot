@@ -52,18 +52,9 @@ final class RecordingFlowController {
         maskWindows.removeAll { !$0.isVisible }
         guard maskWindows.isEmpty, !isPreparing, recorder == nil, panel == nil, !isFinishing else { return }
 
-        guard ScreenPermission.isGranted else {
-            if !NSApp.isActive {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            // 系统授权弹窗只弹一次：用户拒绝过就不再调 request（否则 macOS 15+ 每次按热键都重弹），只给自家提示
-            if ScreenPermission.shouldRequest {
-                ScreenPermission.request()
-            }
-            showPermissionAlert()
-            return
-        }
-        ScreenPermission.noteGranted()
+        // 没授权：统一权限引导（首次系统弹窗 / 之后打开系统设置）；点了「打开系统设置」时
+        // 记下这次录制入口，授权完回到 tShot 自动继续（见 `ensureScreenRecordingPermission`）
+        guard ensureScreenRecordingPermission(.recording, presentAlert: showPermissionAlert) else { return }
 
         isPreparing = true
         Task { @MainActor in
