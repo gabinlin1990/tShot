@@ -31,6 +31,11 @@
 - `CapturePacer.remainingDelay(target:workElapsed:)`：`CapturePacer` 给的是两次抓帧起点之间的目标周期，之前控制器在「抓屏 + 转像素 + 配准」之后又整段睡满目标间隔，真实周期 = 目标 + 开销（约 2 倍），快滚时更容易丢帧；现在睡眠只补 `max(0, 目标 - 本轮耗时)`，开销超过目标就立刻抓下一帧
 - 测试：`LongCaptureCaptureTests` 补 `remainingDelay` 断言（扣开销 / 刚好用完 / 超支 / 负耗时）
 
+### 优化：长截图帧间位移估计提速并带符号 + 快滚提示窗口自适应
+- `FrameChangeProbe.estimateShift` 从「逐位移 × 整帧重叠扫描」O(行数²) 改为唯一行指纹投票 O(行数)（只对得票最高的少数候选用 overlap 比例复核；重复行过多时退回原逐位移兜底），并返回带符号位移（正数 = 向下滚，负数 = 向上滚）
+- `BlockRegistration.focusRadius(forHint:frameLines:)`：帧间位移提示的搜索半径不再固定（旧 64 行），基准 96 行、按提示一半放大、最多半帧，避免快滚时提示超出窗口直接退化到完整搜索
+- 测试：`LongCaptureCaptureTests` 补带符号位移与搜索半径断言
+
 ### 文档：README 支持中英文切换
 - 新增 `README.en.md` 英文版（与中文版内容同步：安装与首次打开、快捷键与用法、功能、自行编译、文档索引、许可证）；`README.md` 顶部加 `简体中文 | English` 切换链接，英文版顶部可切回中文
 - 注：`docs/` 下详细文档目前仍为中文
