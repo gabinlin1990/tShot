@@ -734,17 +734,25 @@ final class LongCaptureController: @unchecked Sendable {
         }
     }
 
-    /// 长图完成 / 保存成功 → 存入截图暂存（点尺寸按屏幕缩放比换算）
+    /// 长图完成 / 保存成功 → 存入截图暂存（点尺寸按屏幕缩放比换算）；
+    /// 同时挂一份无标注可编辑文档（长图本身即源图，不额外占盘），历史里可补标注 / 重新裁剪
     /// - Parameter pngData: 已经编码好的 PNG（复制到剪贴板时顺手复用，长图重编码很贵）
     private func addToShelf(image: CGImage, pngData: Data? = nil) {
         let scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 2
         let pointSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        let store = ShelfStore()
+        let saved: ShelfEntry?
         if let pngData {
-            _ = ShelfStore().add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
-                                 pointSize: pointSize)
+            saved = store.add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
+                              pointSize: pointSize)
         } else {
-            _ = ShelfStore().add(image: image, pointSize: pointSize)
+            saved = store.add(image: image, pointSize: pointSize)
         }
+        guard let saved else { return }
+        let draft = CaptureDocumentDraft(canvasSize: pointSize,
+                                         selection: CGRect(origin: .zero, size: pointSize),
+                                         annotations: [], transform: .identity)
+        _ = store.attachDocument(draft, sourceImageData: nil, sourcePixelSize: nil, to: saved.id)
     }
 
     private func resumeAfterSavePanel() {

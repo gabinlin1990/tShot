@@ -237,8 +237,9 @@ final class OCRSelectionService {
 
     private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?,
                          canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false) {
-        // 记住遮罩窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 O 才能继续用）
+        // 记住遮罩 / 编辑窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 O 才能继续用）
         let maskWindow = NSApp.keyWindow
+        let previousResponder = maskWindow?.firstResponder as? NSView
         let controller = OCRResultPanelController(text: text,
                                                   screen: screen ?? maskWindow?.screen ?? NSScreen.main,
                                                   level: level,
@@ -251,7 +252,7 @@ final class OCRSelectionService {
             self.refine(controller: controller)
         }
         controller.onClose = { [weak self, weak maskWindow, weak controller] in
-            Self.restoreKeyWindow(maskWindow)
+            Self.restoreKeyWindow(maskWindow, firstResponder: previousResponder ?? nil)
             guard let self, let controller, self.panelController === controller else { return }
             self.panelController = nil
             self.pendingAccurateTask = nil
@@ -262,14 +263,16 @@ final class OCRSelectionService {
         controller.present()
     }
 
-    /// 把键盘焦点还给截图遮罩（内容视图 = SelectionView）
-    private static func restoreKeyWindow(_ window: NSWindow?) {
+    /// 把键盘焦点还给打开结果浮窗前的窗口（截图遮罩的 SelectionView / 历史编辑窗口的画布）
+    private static func restoreKeyWindow(_ window: NSWindow?, firstResponder: NSView? = nil) {
         guard let window, window.isVisible else { return }
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
         window.makeKeyAndOrderFront(nil)
-        if let view = window.contentView {
+        if let firstResponder, firstResponder.window === window {
+            window.makeFirstResponder(firstResponder)
+        } else if let view = window.contentView {
             window.makeFirstResponder(view)
         }
     }
