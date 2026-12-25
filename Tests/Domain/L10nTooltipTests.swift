@@ -84,6 +84,8 @@ func runL10nTooltipTests() -> Int {
     tb.expectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "Font size: 24 (drag)", "英文：文本滑块说明带字号")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "Mosaic block size: 12 (drag)", "英文：马赛克滑块说明带格子大小")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, redactionStyle: .gaussianBlur, value: 12),
+                   "Blur radius: 12 (drag)", "英文：高斯模糊滑块说明带模糊半径")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "Line width: 4 (drag)", "英文：线宽滑块说明")
 
     L10n.language = .simplifiedChinese
@@ -101,6 +103,10 @@ func runL10nTooltipTests() -> Int {
                  "中文：确认说明跟随确认动作（保存）")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "马赛克格子大小：12（拖动调整）", "中文：马赛克滑块说明")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, redactionStyle: .gaussianBlur, value: 12),
+                   "模糊半径：12（拖动调整）", "中文：高斯模糊滑块说明")
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .mosaicType), "打码类型", "中文：打码类型按钮标签")
 
     // MARK: 3.5) 错误文案 / 长截图状态也随语言
 

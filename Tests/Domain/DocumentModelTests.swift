@@ -121,6 +121,14 @@ func runDocumentModelTests() -> Int {
     tb.expectClose(st.style(for: .brush).lineWidth, 9, "adopt 画笔 → 线宽 9 记入画笔")
     tb.expectEqual(st.textFontFamily, "PingFang SC", "adopt 非文本不动字体家族")
 
+    // 打码样式：默认马赛克；set 后切换；adopt 选中标注时跟随它的样式
+    tb.expectEqual(st.redactionStyle, .mosaic, "打码样式默认马赛克")
+    st.setRedactionStyle(.solidFill)
+    tb.expectEqual(st.redactionStyle, .solidFill, "setRedactionStyle 生效")
+    st.adopt(Annotation(shape: .redaction(rect: rect, style: .gaussianBlur), color: .white, lineWidth: 10))
+    tb.expectEqual(st.redactionStyle, .gaussianBlur, "adopt 打码标注 → 样式跟随为高斯模糊")
+    tb.expectEqual(st.lastTool, .mosaic, "adopt 打码标注 → 上次工具 = 打码")
+
     // 手动换字体
     st.setTextFontFamily("Menlo")
     tb.expectEqual(st.textFontFamily, "Menlo", "setTextFontFamily 生效")
@@ -132,7 +140,11 @@ func runDocumentModelTests() -> Int {
     tb.expectEqual(ToolStyleStore.kind(of: .line(from: .zero, to: CGPoint(x: 10, y: 10))), .line, "line → .line")
     tb.expectEqual(ToolStyleStore.kind(of: .brush(points: [])), .brush, "brush → .brush")
     tb.expectEqual(ToolStyleStore.kind(of: textAnn.shape), .text, "text → .text")
-    tb.expectEqual(ToolStyleStore.kind(of: .mosaic(rect: rect)), .mosaic, "mosaic → .mosaic")
+    tb.expectEqual(ToolStyleStore.kind(of: .redaction(rect: rect, style: .mosaic)), .mosaic, "redaction(mosaic) → .mosaic")
+    tb.expectEqual(ToolStyleStore.kind(of: .redaction(rect: rect, style: .gaussianBlur)), .mosaic,
+                   "redaction(gaussianBlur) 同属马赛克工具")
+    tb.expectEqual(ToolStyleStore.kind(of: .redaction(rect: rect, style: .solidFill)), .mosaic,
+                   "redaction(solidFill) 同属马赛克工具")
 
     // 椭圆 / 直线的样式互相独立，也各自与方框 / 箭头独立
     let ellipseAnn = Annotation(shape: .ellipse(rect: rect), color: green, lineWidth: 6)

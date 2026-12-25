@@ -188,7 +188,7 @@ enum AccessibilityLabels {
         L10n.t("选区 %@ × %@ 像素", "Selection %@ × %@ pixels", String(describing: (pixelWidth)), String(describing: (pixelHeight)))
     }
 
-    /// 单个标注的只读描述（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 / 马赛克）
+    /// 单个标注的只读描述（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 / 打码）
     static func annotation(_ annotation: Annotation, ordinal: Int, scale: CGFloat) -> String {
         switch annotation.shape {
         case .rectangle(let rect):
@@ -197,9 +197,22 @@ enum AccessibilityLabels {
         case .ellipse(let rect):
             let size = pixelSize(rect, scale: scale)
             return L10n.t("椭圆 %@，%@ × %@ 像素", "Ellipse %@, %@ × %@ pixels", String(describing: (ordinal)), String(describing: (size.width)), String(describing: (size.height)))
-        case .mosaic(let rect):
+        case .redaction(let rect, let style):
             let size = pixelSize(rect, scale: scale)
-            return L10n.t("马赛克 %@，%@ × %@ 像素", "Mosaic %@, %@ × %@ pixels", String(describing: (ordinal)), String(describing: (size.width)), String(describing: (size.height)))
+            let ordinalText = String(describing: ordinal)
+            let widthText = String(describing: size.width)
+            let heightText = String(describing: size.height)
+            switch style {
+            case .mosaic:
+                return L10n.t("马赛克 %@，%@ × %@ 像素", "Mosaic %@, %@ × %@ pixels",
+                              ordinalText, widthText, heightText)
+            case .gaussianBlur:
+                return L10n.t("高斯模糊 %@，%@ × %@ 像素", "Gaussian blur %@, %@ × %@ pixels",
+                              ordinalText, widthText, heightText)
+            case .solidFill:
+                return L10n.t("纯色色块 %@，%@ × %@ 像素", "Solid fill %@, %@ × %@ pixels",
+                              ordinalText, widthText, heightText)
+            }
         case .arrow:
             return L10n.t("箭头 %@", "Arrow %@", String(describing: (ordinal)))
         case .line:
@@ -384,7 +397,7 @@ enum AccessibilityLabels {
 enum AccessibilityItems {
     // MARK: - 工具栏（选区视图里的自绘工具栏）
 
-    /// 工具栏按钮 / 颜色圆点 / 颜色盘 / 字体 / 马赛克类型 / 大小滑块。
+    /// 工具栏按钮 / 颜色圆点 / 颜色盘 / 字体 / 打码类型 / 大小滑块。
     /// 清单随 `layout` 变化：属性区没展开时 `layout.colorRects` 为空、`layout.sliderTrackRect` 为 nil，
     /// 于是不会冒出颜色 / 滑块元素；撤销 / 重做不可用时 `isEnabled = false`。
     static func toolbarItems(layout: SelectionToolbarLayout,
@@ -396,7 +409,8 @@ enum AccessibilityItems {
                              activeTool: AnnotationTool?,
                              selectedColorIndex: Int?,
                              isPickerOpen: Bool,
-                             confirmAction: ConfirmAction = .copy) -> [AccessibilityItem] {
+                             confirmAction: ConfirmAction = .copy,
+                             redactionStyle: RedactionStyle = .mosaic) -> [AccessibilityItem] {
         var items: [AccessibilityItem] = []
 
         // 第一行：5 个工具
@@ -470,6 +484,7 @@ enum AccessibilityItems {
                 id: "toolbar.mosaicType",
                 role: .button,
                 label: SelectionToolbarTooltip.label(for: .mosaicType),
+                value: redactionStyle.displayName,
                 frame: rect,
                 action: .toolbar(.mosaicType)
             ))
@@ -480,7 +495,9 @@ enum AccessibilityItems {
             items.append(AccessibilityItem(
                 id: "toolbar.slider",
                 role: .slider,
-                label: SelectionToolbarTooltip.sliderTip(kind: styleKind, value: lineWidth),
+                label: SelectionToolbarTooltip.sliderTip(kind: styleKind,
+                                                         redactionStyle: redactionStyle,
+                                                         value: lineWidth),
                 value: SelectionToolbarPainter.formatLineWidth(lineWidth),
                 frame: frame,
                 action: .sliderAdjust
@@ -679,7 +696,7 @@ enum AccessibilityItems {
     /// 标注的包围盒（视图坐标）：方框 / 椭圆 / 马赛克 / 文本是自身矩形，箭头 / 直线 / 画笔按点集算
     static func annotationFrame(_ annotation: Annotation) -> CGRect {
         switch annotation.shape {
-        case .rectangle(let rect), .ellipse(let rect), .mosaic(let rect), .text(let rect, _, _):
+        case .rectangle(let rect), .ellipse(let rect), .redaction(let rect, _), .text(let rect, _, _):
             return rect
         case .step(let center, _):
             return AnnotationGeometry.stepRect(center: center, lineWidth: annotation.lineWidth)

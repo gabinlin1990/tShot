@@ -28,7 +28,7 @@ extension SelectionView {
                 updated.append(inner)
             }
             draft.shape = .highlighter(points: updated)
-        case .text, .step, .mosaic:
+        case .text, .step, .redaction:
             break
         }
         drag.draftAnnotation = draft
@@ -39,10 +39,10 @@ extension SelectionView {
         guard let draft = drag.draftAnnotation else { return }
         drag.draftAnnotation = nil
 
-        // 马赛克工具：拖动时是矩形预览，落成马赛克区域
+        // 打码工具：拖动时是矩形预览，落成打码区域（样式取工具当前选的类型）
         var finalDraft = draft
         if session.activeTool == .mosaic, case .rectangle(let rect) = draft.shape {
-            finalDraft.shape = .mosaic(rect: rect)
+            finalDraft.shape = .redaction(rect: rect, style: styleStore.redactionStyle)
         }
 
         guard isAnnotationUsable(finalDraft) else { return }
@@ -74,7 +74,7 @@ extension SelectionView {
             return rect.width >= 8 && rect.height >= 8 && !text.isEmpty
         case .step:
             return true
-        case .mosaic(let rect):
+        case .redaction(let rect, _):
             return rect.width >= 3 && rect.height >= 3
         }
     }
@@ -98,8 +98,9 @@ extension SelectionView {
             annotations[index].shape = .rectangle(AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
         case (.ellipse(let rect), _):
             annotations[index].shape = .ellipse(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
-        case (.mosaic(let rect), _):
-            annotations[index].shape = .mosaic(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p))
+        case (.redaction(let rect, let style), _):
+            annotations[index].shape = .redaction(rect: AnnotationGeometry.resizedRect(rect, handle: handle, to: p),
+                                                  style: style)
         case (.arrow(_, let tip), .arrowTail):
             annotations[index].shape = .arrow(from: p, to: tip)
         case (.arrow(let tail, _), .arrowTip):
@@ -146,10 +147,11 @@ extension SelectionView {
             return .ellipse(rect: SelectionGeometry.moved(rect: rect,
                                                           to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
                                                           grabOffset: .zero, bounds: selection))
-        case .mosaic(let rect):
-            return .mosaic(rect: SelectionGeometry.moved(rect: rect,
-                                                   to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
-                                                   grabOffset: .zero, bounds: selection))
+        case .redaction(let rect, let style):
+            return .redaction(rect: SelectionGeometry.moved(rect: rect,
+                                                            to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),
+                                                            grabOffset: .zero, bounds: selection),
+                              style: style)
         case .text(let rect, let text, let family):
             return .text(rect: SelectionGeometry.moved(rect: rect,
                                                        to: CGPoint(x: rect.minX + dx, y: rect.minY + dy),

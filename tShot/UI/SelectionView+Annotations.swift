@@ -2,7 +2,7 @@ import Cocoa
 
 // 标注草稿/编辑、字体菜单、文本原位编辑
 extension SelectionView {
-    // MARK: - 字体 / 马赛克类型 / 文本编辑
+    // MARK: - 字体 / 打码类型 / 文本编辑
 
     /// 弹系统字体家族菜单：按系统语言显示本地化家族名（中文系统下如「苹方-简」「宋体-简」）；
     /// 选中后改文本标注（或文本工具）的字体（存内部家族名，渲染按家族名取字体）
@@ -41,19 +41,41 @@ extension SelectionView {
         needsDisplay = true
     }
 
-    /// 模糊类型菜单：目前只有「马赛克」（勾选态）
+    /// 打码类型菜单：马赛克 / 高斯模糊 / 纯色色块（当前选中的打勾）
     func showMosaicTypeMenu(from rect: CGRect) {
         session.didPickPreset()
         let menu = NSMenu()
-        let item = NSMenuItem(title: L10n.t("马赛克", "Mosaic"), action: #selector(selectMosaicTypeFromMenu(_:)), keyEquivalent: "")
-        item.target = self
-        item.state = .on
-        menu.addItem(item)
+        let current = currentRedactionStyle()
+        for (index, style) in RedactionStyle.allCases.enumerated() {
+            let item = NSMenuItem(title: style.displayName,
+                                  action: #selector(selectMosaicTypeFromMenu(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.state = (style == current) ? .on : .off
+            menu.addItem(item)
+        }
         menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.minY - 4), in: self)
     }
 
     @objc private func selectMosaicTypeFromMenu(_ sender: NSMenuItem) {
+        let styles = RedactionStyle.allCases
+        guard styles.indices.contains(sender.tag) else { return }
+        applyRedactionStyle(styles[sender.tag])
+    }
+
+    /// 换打码样式：选中打码标注时立即改它（可撤销），同时成为打码工具的当前样式并持久化
+    func applyRedactionStyle(_ style: RedactionStyle) {
+        performEdit {
+            if let index = selectedAnnotationIndex,
+               case .redaction(let rect, _) = annotations[index].shape {
+                annotations[index].shape = .redaction(rect: rect, style: style)
+            }
+            styleStore.setRedactionStyle(style)
+        }
+        scheduleStyleSave()
         needsDisplay = true
+        postAccessibilityLayoutChanged()
     }
 
     /// 文本工具点一下：在点击处（作为左上角）放一个覆盖式编辑框开始输入（iShot 式）

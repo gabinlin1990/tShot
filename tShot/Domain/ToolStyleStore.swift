@@ -1,7 +1,7 @@
 import Cocoa
 
 /// 一种标注工具自己的属性（各工具独立，不共用）。
-/// lineWidth 的含义随工具：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；马赛克 = 格子大小。
+/// lineWidth 的含义随工具：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径。
 struct ToolStyle: Equatable {
     var color: NSColor
     var lineWidth: CGFloat
@@ -43,15 +43,19 @@ struct ToolStyleStore: Equatable {
 
     private(set) var styles: [AnnotationTool: ToolStyle]
     private(set) var textFontFamily: String
-    /// 上次使用的工具（属性区粘性展开但无工具无选中时，显示/编辑它那套属性）
+    /// 上次用的工具（属性区粘性展开但无工具无选中时，显示/编辑它那套属性）
     private(set) var lastTool: AnnotationTool
+    /// 打码工具当前选的样式（马赛克 / 高斯模糊 / 纯色色块），持久化到样式快照
+    private(set) var redactionStyle: RedactionStyle
 
     init(styles: [AnnotationTool: ToolStyle] = ToolStyleStore.defaultStyles,
          textFontFamily: String = ToolStyleStore.defaultFontFamily,
-         lastTool: AnnotationTool = .rectangle) {
+         lastTool: AnnotationTool = .rectangle,
+         redactionStyle: RedactionStyle = .mosaic) {
         self.styles = styles
         self.textFontFamily = textFontFamily
         self.lastTool = lastTool
+        self.redactionStyle = redactionStyle
     }
 
     /// 纯默认值（不读持久化）。显式无参 init 让 `ToolStyleStore()` 永远落到这里，
@@ -59,12 +63,13 @@ struct ToolStyleStore: Equatable {
     init() {
         self.init(styles: ToolStyleStore.defaultStyles,
                   textFontFamily: ToolStyleStore.defaultFontFamily,
-                  lastTool: .rectangle)
+                  lastTool: .rectangle,
+                  redactionStyle: .mosaic)
     }
 
     // MARK: - 纯规则
 
-    /// 该工具滑块的取值范围：方框/椭圆/箭头/直线/画笔 1–20（线宽），文本 8–72（字号），马赛克 4–40（格子大小）
+    /// 该工具滑块的取值范围：方框/椭圆/箭头/直线/画笔 1–20（线宽），文本 8–72（字号），打码 4–40（格子大小 / 模糊半径）
     static func sliderRange(for tool: AnnotationTool) -> ClosedRange<CGFloat> {
         switch tool {
         case .text: return 8...72
@@ -86,7 +91,7 @@ struct ToolStyleStore: Equatable {
         case .highlighter: return .highlighter
         case .text: return .text
         case .step: return .step
-        case .mosaic: return .mosaic
+        case .redaction: return .mosaic
         }
     }
 
@@ -116,6 +121,11 @@ struct ToolStyleStore: Equatable {
         textFontFamily = family
     }
 
+    /// 换打码样式（马赛克 / 高斯模糊 / 纯色色块）
+    mutating func setRedactionStyle(_ style: RedactionStyle) {
+        redactionStyle = style
+    }
+
     /// 把选中/刚画的标注的属性记为该类型的当前属性（并记下「上次用的工具」）
     mutating func adopt(_ annotation: Annotation) {
         let kind = Self.kind(of: annotation.shape)
@@ -123,6 +133,9 @@ struct ToolStyleStore: Equatable {
         styles[kind] = ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth)
         if case .text(_, _, let family) = annotation.shape {
             textFontFamily = family
+        }
+        if case .redaction(_, let style) = annotation.shape {
+            redactionStyle = style
         }
     }
 
@@ -202,6 +215,8 @@ extension ToolStyleStore {
         var styles: [String: StyleRecord]
         var textFontFamily: String
         var lastTool: String
+        /// 打码样式（老快照没有这个字段 → 回退 .mosaic；不认识的字符串同样回退）
+        var redactionStyle: String?
     }
 
     /// 从 UserDefaults 载入；数据缺失 / 损坏 / 版本不识别一律回退默认值（不崩）。
@@ -232,7 +247,8 @@ extension ToolStyleStore {
             version: Self.currentSnapshotVersion,
             styles: records,
             textFontFamily: textFontFamily,
-            lastTool: lastTool.persistenceKey
+            lastTool: lastTool.persistenceKey,
+            redactionStyle: redactionStyle.rawValue
         )
     }
 
@@ -291,6 +307,8 @@ extension ToolStyleStore {
         let family = snapshot.textFontFamily.isEmpty
             ? ToolStyleStore.defaultFontFamily
             : snapshot.textFontFamily
-        return ToolStyleStore(styles: styles, textFontFamily: family, lastTool: lastTool)
+        let redactionStyle = snapshot.redactionStyle.flatMap(RedactionStyle.init(rawValue:)) ?? .mosaic
+        return ToolStyleStore(styles: styles, textFontFamily: family, lastTool: lastTool,
+                              redactionStyle: redactionStyle)
     }
 }

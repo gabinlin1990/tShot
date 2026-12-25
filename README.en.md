@@ -46,7 +46,7 @@ Full operation reference: [docs/USAGE.md](docs/USAGE.md) (Chinese).
 ## Features
 
 - **Capture**: native-resolution frozen-screen overlay, window highlight / click to select, **multi-window capture (hold Shift to pick windows / desktop backing)**, snapping and 8-way resize, cross-screen selection, numeric selection editing, direct full-screen / window capture, delayed capture (3 / 5 / 10 s), repeat last selection, rotate / flip image, include-cursor toggle, filename template
-- **Annotation**: rectangle, ellipse, line, arrow, pen, highlighter, text, number, mosaic; custom HSV color picker and presets, line width / font size / font family, move / resize / rotate arrow after selection / double-click to re-edit, delete / duplicate, undo & redo
+- **Annotation**: rectangle, ellipse, line, arrow, pen, highlighter, text, number, privacy redaction (mosaic / Gaussian blur / solid fill); custom HSV color picker and presets, line width / font size / font family, move / resize / rotate arrow after selection / double-click to re-edit, delete / duplicate, undo & redo
 - **Long capture** (scroll down only), **Pin** (keep on screen: resize, opacity, click-through; ⌥⌘P pins the latest), **History** (thumbnail grid, Space for Quick Look preview)
 - **OCR**: local Vision, offline text recognition plus QR / barcode detection, switchable Accurate / Fast modes; result panel supports system offline translation (macOS 15+, selectable language pair, toggle original / translation)
 - **Color picker**: global picker (⌥⌘C) and overlay picker (`C`); HEX / RGB / HSL formats; click a recent color swatch to copy

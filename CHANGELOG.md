@@ -9,7 +9,12 @@
 - 快捷指令：新增 8 个 App Intents（每个动作一个 `AppIntent`，`openAppWhenRun = true`）+ `AutomationShortcutsProvider` 中英短语；动作标题 / 描述由系统本地化资源（`en.lproj` / `zh-Hans.lproj` 的 `Localizable.strings`）提供
 - 统一路由：`Domain/AutomationCommand`（动作表 + URL 解析 + `AutomationPolicy` 互斥策略）+ `App/AppDelegate+Automation`（复用现有 `startCapture` / `startOCR` / `startColorPicker` / `pinLatestScreenshot` / `openHistoryWindow` 等入口，不复制流程）；流程占用（截图 / 录制 / 取色）时除贴图与历史窗口外拒绝，URL 触发用顶部非阻塞轻提示（`UI/AutomationToastController`），快捷指令直接返回错误文案
 - 范围：fire-and-forget 触发，不等待截图 / OCR 完成、不回传结果；不包含录屏控制（避免任意本地进程通过 URL 静默开录）
-- 测试：新增 `AutomationCommandTests` 84 项（动作表 / URL 解析 / 互斥矩阵 / 中英错误文案）；`scripts/test.sh` 61 组 5338 项全过；同步 `docs/FEATURES.md` / `USAGE.md` / `ARCHITECTURE.md` / `TESTING.md`
+- 测试：新增 `AutomationCommandTests` 84 项（动作表 / URL 解析 / 互斥矩阵 / 中英错误文案）；`scripts/test.sh` 61 组 5377 项全过；同步 `docs/FEATURES.md` / `USAGE.md` / `ARCHITECTURE.md` / `TESTING.md`
+
+### 新增：隐私打码补高斯模糊与纯色色块
+- 打码工具（原马赛克）的「打码类型」菜单现可选 **马赛克 / 高斯模糊 / 纯色色块**：高斯模糊走 CoreImage（半径 4–40 点滑块，源图 clamp 扩展避免边缘透明），纯色色块用当前颜色实心填充（此时属性区显示颜色圆点 + 色盘、隐藏大小滑块）；三种打码统一预览与导出渲染，坐标手柄 / 拖动 / 复制 / 撤销 / 无障碍描述同步
+- 打码样式存入 `ToolStyleStore` 版本化快照（老快照缺失或未知值回退马赛克），选中已有打码标注时显示/编辑它自己的类型
+- 测试：`AnnotationPainterTests` 补纯色色块像素与高斯模糊平滑 / 边缘断言（预览与导出一致覆盖三种打码）；`ToolbarLayoutTests` / `AccessibilityItemsTests` / `DocumentModelTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言
 
 ### 文档：README 支持中英文切换
 - 新增 `README.en.md` 英文版（与中文版内容同步：安装与首次打开、快捷键与用法、功能、自行编译、文档索引、许可证）；`README.md` 顶部加 `简体中文 | English` 切换链接，英文版顶部可切回中文
