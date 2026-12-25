@@ -128,13 +128,18 @@ enum BlockRegistration {
                                                       direction: ScrollDirection, config: StitchConfig,
                                                       scratch: RegistrationScratch? = nil) {
             guard direction == .down else { return nil }
-            let frameLines = frame.pixelHeight
+            // 帧底部的固定条带（底部工具栏）不参与配准：有效帧高 = 原帧高 - 底部条带。
+            // 之后所有行坐标（baseField / frameField / contentStart..End / seam）都在「有效帧高」坐标系里。
+            let trailingBand = max(0, config.trailingFixedBandLines)
+            let pixelHeight = frame.pixelHeight
+            let frameLines = pixelHeight - trailingBand
             let canvasWidth = canvas.pixelWidth
             let canvasHeight = canvas.pixelHeight
             let canvasLines = canvasHeight
             let frameLineLength = frame.pixelWidth
             let canvasLineLength = canvasWidth
-            guard frameLines > 0, canvasLines > 0, frameLineLength > 0,
+            guard trailingBand < pixelHeight,
+                  frameLines > 0, canvasLines > 0, frameLineLength > 0,
                   frameLineLength == canvasLineLength, frameLines <= canvasLines else { return nil }
 
             self.config = config
@@ -221,7 +226,7 @@ enum BlockRegistration {
             self.frameIntegral = integral
             self.frameIntegralSq = integralSq
 
-            // 内容区（避开固定条带；线方向 1:1 像素）
+            // 内容区（避开顶部固定条带；底部条带已在有效帧高里裁掉；线方向 1:1 像素）
             let contentStart = min(gridLines, self.band)
             let contentEnd = gridLines
             guard contentEnd - contentStart >= 2 else { return nil }

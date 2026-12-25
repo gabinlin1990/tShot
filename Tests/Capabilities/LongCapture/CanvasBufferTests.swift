@@ -68,6 +68,30 @@ func runCanvasBufferTests() -> Int {
     tb.expect(buffer.equals(PixelBuffer(width: W, height: H + 5, pixels: expectedPixels)),
              "crossShift=1 的追加结果与按列对齐一致")
 
+    // 擦掉末尾几行（首帧发现底栏后去掉误收的底栏）
+    let dropping = CanvasBuffer(width: W, maxRows: 40)
+    tb.expect(dropping.append(frame), "drop 用例首帧 append")
+    tb.expect(dropping.dropTrailingRows(3), "dropTrailingRows(3) 成功")
+    tb.expectEqual(dropping.height, H - 3, "丢掉 3 行后高度 = 5")
+    let trimmedExpected = PixelBuffer(width: W, height: H - 3,
+                                      pixels: Array(frame.pixels[0..<((H - 3) * W * 4)]))
+    tb.expect(dropping.equals(trimmedExpected), "保留的是前 5 行")
+    tb.expect(!dropping.dropTrailingRows(99), "dropTrailingRows 超过高度 → 拒绝")
+    tb.expectEqual(dropping.height, H - 3, "拒绝后高度不变")
+
+    // appendDown 带底部固定条带：追加内容区底部 newLines 行，跳过末尾 trailingBand 行
+    let withFooter = CanvasBuffer(width: W, maxRows: 40)
+    tb.expect(withFooter.append(frame), "底栏用例首帧 append")
+    let footerFrame = cbContent(width: W, height: 10, seed: 21)
+    tb.expect(withFooter.appendDown(frame: footerFrame, newLines: 3, crossShift: 0, trailingBand: 2),
+              "appendDown 带 trailingBand 成功")
+    let expectedContentRows = PixelBuffer(width: W, height: 10, pixels: footerFrame.pixels)
+    let picked = (10 - 2 - 3)..<(10 - 2)  // rows 5..<8：内容区底部 3 行，跳过末尾 2 行底栏
+    var footerExpected = frame.pixels
+    footerExpected += Array(expectedContentRows.pixels[(picked.lowerBound * W * 4)..<(picked.upperBound * W * 4)])
+    tb.expect(withFooter.equals(PixelBuffer(width: W, height: H + 3, pixels: footerExpected)),
+              "带 trailingBand 的追加 = 画布 + 帧 rows 5..<8（不含底栏 2 行）")
+
     // 超上限：拒绝且高度不变
     let beforeHeight = buffer.height
     let huge = cbContent(width: W, height: 40, seed: 3)

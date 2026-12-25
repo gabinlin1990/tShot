@@ -22,6 +22,13 @@
 - 范围：fire-and-forget 触发，不等待截图 / OCR 完成、不回传结果；不包含录屏控制（避免任意本地进程通过 URL 静默开录）
 - 测试：新增 `AutomationCommandTests` 84 项（动作表 / URL 解析 / 互斥矩阵 / 中英错误文案）；`scripts/test.sh` 62 组 5541 项全过；同步 `docs/FEATURES.md` / `USAGE.md` / `ARCHITECTURE.md` / `TESTING.md`
 
+### 修复：长截图补齐底部固定栏（底栏不再重复拼进长图 / 不再污染重叠区）
+- `FixedBandDetector.trailingBand`：从尾侧检测逐帧不变的底部工具栏（与吸顶栏共用同一套判定：至少一条非纯色线、没在滚不算、超过半屏截半）；`StitchConfig` 新增 `trailingFixedBandLines` 与 `withFixedBands(leading:trailing:)`
+- `ScrollStitch` / `BlockRegistration` 按「有效帧高 = 帧高 − 底栏高」配准（底栏不参与探针与整段比对）；`CanvasBuffer.appendDown(..., trailingBand:)` 从内容区底部追加新行、跳过帧尾底栏
+- `LongCaptureSession` 同时检测顶部 / 底部条带（各自 miss 计数、连续 3 帧检测不到清零）；方向锁定前识别到底栏时裁掉首帧误收的底栏（`CanvasBuffer.dropTrailingRows`），后续追加都不含底栏
+- 文档：`docs/FEATURES.md` 修正「底栏 / 侧栏」口径（当前支持顶部吸顶栏 + 底部固定栏，不含侧栏）
+- 测试：`LongCaptureCaptureTests` 补底栏检测 / 配准 / 会话拼接断言，`CanvasBufferTests` 补带 trailingBand 追加与裁行断言
+
 ### 新增：隐私打码补高斯模糊与纯色色块
 - 打码工具（原马赛克）的「打码类型」菜单现可选 **马赛克 / 高斯模糊 / 纯色色块**：高斯模糊走 CoreImage（半径 4–40 点滑块，源图 clamp 扩展避免边缘透明），纯色色块用当前颜色实心填充（此时属性区显示颜色圆点 + 色盘、隐藏大小滑块）；三种打码统一预览与导出渲染，坐标手柄 / 拖动 / 复制 / 撤销 / 无障碍描述同步
 - 打码样式存入 `ToolStyleStore` 版本化快照（老快照缺失或未知值回退马赛克），选中已有打码标注时显示/编辑它自己的类型
