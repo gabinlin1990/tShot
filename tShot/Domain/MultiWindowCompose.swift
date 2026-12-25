@@ -148,6 +148,86 @@ enum MultiWindowCompose {
         return ctx.makeImage()
     }
 
+    /// 画布上的窗口映射：窗口完整 frame 在遮罩视图里的矩形 + 视图点 → 画布点变换
+    struct WindowMapping: Equatable {
+        let viewRect: CGRect
+        let transform: CGAffineTransform
+    }
+
+    /// 平铺画布的点尺寸（画布像素 ÷ 像素比）
+    static func canvasPointSize(of plan: Plan) -> CGSize {
+        ComposedCanvasGeometry.canvasPointSize(pixelSize: plan.canvasSize, scale: plan.scale)
+    }
+
+    /// 某个窗口：遮罩视图点坐标（窗口 fullFrame 对应矩形 `fullViewRect`）→ 平铺画布点坐标
+    static func viewToCanvasTransform(plan: Plan, windowID: CGWindowID,
+                                      fullViewRect: CGRect) -> CGAffineTransform? {
+        guard let piece = plan.pieces.first(where: { $0.windowID == windowID }) else { return nil }
+        return ComposedCanvasGeometry.viewToCanvasTransform(viewRect: fullViewRect,
+                                                            placement: piece.placement,
+                                                            canvasPixelSize: plan.canvasSize,
+                                                            scale: plan.scale)
+    }
+
+    /// 把遮罩视图坐标里的矢量标注换算到平铺画布点坐标（独立截图文档用）。
+    /// - 每条标注落到「中心点所在的窗口」（按传入窗口顺序，通常前 → 后；重叠窗口选前面的）；
+    /// - 中心不在任何窗口里时，选与标注包围盒交叠面积最大的窗口；
+    /// - 与所有窗口都不相交的标注（画在窗口外空白处，原出图也会被裁掉）直接丢弃；
+    /// - 只做几何映射（`Annotation.mapped(by:)`），线宽 / 字号 / 颜色 / id 不变。
+    /// 限制：跨多个窗口的标注只归属一个窗口，不会像原逐窗烧录那样在多块窗口图里各裁一份。
+    static func canvasAnnotations(_ annotations: [Annotation], windows: [WindowMapping]) -> [Annotation] {
+        guard !windows.isEmpty else { return [] }
+        var result: [Annotation] = []
+        result.reserveCapacity(annotations.count)
+        for annotation in annotations {
+            guard let box = approximateBounds(of: annotation), !box.isNull else { continue }
+            let center = CGPoint(x: box.midX, y: box.midY)
+            if let hit = windows.firstIndex(where: { $0.viewRect.contains(center) }) {
+                result.append(annotation.mapped(by: windows[hit].transform))
+                continue
+            }
+            let padded = box.insetBy(dx: -1, dy: -1)
+            var bestIndex: Int?
+            var bestScore: CGFloat = 0
+            for (index, mapping) in windows.enumerated() {
+                let overlap = padded.intersection(mapping.viewRect)
+                guard !overlap.isNull, overlap.width > 0, overlap.height > 0 else { continue }
+                let score = overlap.width * overlap.height
+                if score > bestScore {
+                    bestScore = score
+                    bestIndex = index
+                }
+            }
+            guard let bestIndex else { continue }
+            result.append(annotation.mapped(by: windows[bestIndex].transform))
+        }
+        return result
+    }
+
+    /// 标注在视图坐标里的近似包围盒（带线宽余量）：用于归属窗口判定
+    private static func approximateBounds(of annotation: Annotation) -> CGRect? {
+        let rect: CGRect
+        switch annotation.shape {
+        case .rectangle(let r), .ellipse(let r), .redaction(let r, _), .text(let r, _, _):
+            rect = r
+        case .arrow(let from, let to), .line(let from, let to):
+            rect = CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
+                          width: abs(to.x - from.x), height: abs(to.y - from.y))
+        case .brush(let points), .highlighter(let points):
+            guard let first = points.first else { return nil }
+            var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+            for point in points.dropFirst() {
+                minX = min(minX, point.x); maxX = max(maxX, point.x)
+                minY = min(minY, point.y); maxY = max(maxY, point.y)
+            }
+            rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        case .step(let center, _):
+            rect = AnnotationGeometry.stepRect(center: center, lineWidth: annotation.lineWidth)
+        }
+        let pad = max(annotation.lineWidth / 2, 2)
+        return rect.insetBy(dx: -pad, dy: -pad)
+    }
+
     /// 按平铺方案把完整窗口抓图（+ 可选壁纸底图）拼成一张 RGBA 画布（互不重叠）。
     /// - Parameters:
     ///   - plan: `plan(selection:scale:)` 的结果

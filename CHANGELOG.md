@@ -11,6 +11,39 @@
 - 预览播放按保留段跳过剪掉的空隙（MP4 周期观察者与 GIF 逐帧播放器共用 `playbackJump`：落到空隙 / 段尾跳到下一段开头，最后一段播完回到第一段循环）；点裁剪条跳转改走 `nearestKeptTime`（空隙里贴到最近一段）；GIF 预览也更新播放头时间并支持分割 / 剪掉此段
 - 导出拼接（`Capabilities/Recording/RecordingTrimmer`）：MP4（H.264 / HEVC）把各保留段依次插入同一条视频轨 / 音轨后按对应编码器重编码导出（音轨按段截取并和视频对齐）；GIF / HEIC 动图按保留段顺序写出各段重叠帧（边界帧按重叠时长截断、输出延迟按容器精度量化不漂移），结果时长 = 各段时长之和
 - 测试：`RecordingTrimTests` 补多段（时长合计 / 夹取合并 / 分割 / 删段 / 多段拖动与微调 / 播放跳转 / 最近保留位置 / 多段文案与帧数换算）；`RecordingTrimExportTests` 补真实 2 秒 GIF 多段导出（含边界帧切开）与 MP4 多段拼接导出（保留音轨）；`AccessibilityAuditTests` 补多段滑块 id / 标签 / 动作 / 几何
+
+### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
+- 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
+- 源图容量预算：`ShelfStore` 设置快照增可选 `sourceBudgetBytes`（默认 512 MB，选项 256 MB / 512 MB / 1 GB / 2 GB / 4 GB，与最多保存张数互不覆盖，旧快照缺字段默认）；`sourceStorageBytes` / `pruneSourcesIfNeeded` / `enforceSourceBudget`：超预算从最旧独立源图 / 合成底图开始清理（连 doc 一起删、成品保留降级只读），最新一张与刚挂载 / 更新条目始终保留；`attachDocument` / `updateDocument` 自动执行；设置 → 截图 →「截图暂存」加「源图容量上限」下拉，调整即清理
+- 大图保护：`CaptureEditorPolicy`（源图面积 ≤ 6400 万像素且单边 ≤ 32768）；`ShelfStore.canEditDocument`（历史窗口 / 菜单用）；`DocumentEditFlowController.openEditor` 超限时提示「图片过大」只读；仍可复制 / 贴图 / OCR
+- 通知「编辑」竞态：源图后台异步编码期间点击改为短轮询等待（约 1.5 s）再打开，仍失败才走缺文档提示
+- 新增 3 条文案并补齐 9 份 `L10nCatalog*` 译文（每语言 556 条）
+- 测试：`ShelfStoreTests` 补大图阈值 / 预算配置 / 优先级清理 / 大图只读（104 → 146 项）；`MultiWindowCaptureTests` 补独立截图文档映射（90 → 107 项）；合入 main 后全量 63 组 / 6041 项
+
+### 新增：可编辑文档覆盖跨屏拼图与多窗口「按实际遮罩出图」
+- 通用能力：`Annotation.mapped(by:)` 把 9 种标注几何按仿射变换映射到合成画布坐标（保留 id / 颜色 / 线宽 / 字号 / 格子大小 / 文本内容）；`CrossScreenCombine.viewToCanvasTransform` / `canvasAnnotations` 把某块屏的视图点坐标换算为拼接画布点坐标（按 placement + canvas 点尺寸，含 y 翻转；水平 / 垂直拼接均支持）
+- 跨屏「拼成一张图」：`crossScreenResults` 额外拼一份未标注组合底图作源图，各屏标注换算到画布点坐标写入文档；`CrossScreenPiece` 增 `unannotatedImage`；重复上次选区的跨屏拼成一张也用成品本身作源图文档
+- 多窗口「按实际遮罩出图」：`composeMultiWindowFinalImage` masked 分支携带未标注遮罩画布底图 + 平移后的标注文档（画布原点 = 视图选区左下）；多窗口确认 / ⌘C / 贴图 / 保存均把文档传给暂存并支持通知「编辑」；「独立截图」仍只读
+- 测试：`DocumentModelTests` 补标注映射 / 跨屏画布变换（133 → 187 项）；全量 60 组 / 5418 项；文档同步（FEATURES / USAGE / ARCHITECTURE / TESTING / CHANGELOG）
+
+### 新增：可编辑截图文档覆盖更多截图路径 + 确认通知直接「编辑」
+- 重复上次选区：单屏（`startRepeatLastSelection`）确认时携带整屏源图 + 本屏视图选区 + 空标注 / 无变换文档；跨屏重复在「分别当两次截图」路径各自带文档（「拼成一张图」仍只读）
+- 跨屏截图「分别当两次截图」：`crossScreenResults` 每张输出携带该屏整屏源图 / `canvasSize` / 该屏标注 / 该屏变换文档；确认 / ⌘C / 贴图 / 保存 / 跨屏保存各分支统一把文档传给暂存；`promptSaveCrossScreen` 逐张传文档
+- 长截图：`LongCaptureController.addToShelf` 完成 / 保存写入暂存时挂无标注文档（源图引用长图成品，不额外占盘），历史里可补标注 / 重新裁剪
+- 缩略通知：`ThumbnailNotificationPresenter.show(..., editEntryID:)`；带可编辑文档的本次截图右下角显示「编辑」按钮（`ThumbnailNotificationLayout.editButtonRect` / 细节文案让位），点击直接经 `DocumentEditFlowController.shared` 打开该条编辑器；点其余区域仍是原 Finder / 复制行为；`CaptureFlowController.addToShelf` 改为返回条目 id，`notify` 透传；编辑器输出的通知也带「编辑」
+- 暂仍未连可编辑文档：跨屏拼成一张图、多窗口（独立 / 按实际遮罩）；旧条目仍只读
+- 测试：`DocumentModelTests` 补整屏裁块草稿与全局 → 屏幕局部选区换算（128 → 133 项）；`ThumbnailNotificationTests` 补「编辑」按钮布局与细节让位（59 → 68 项）；全量 60 组 / 5364 项
+
+### 新增：历史截图重新编辑 / 重新裁剪 / 直接 OCR（可编辑截图文档）
+- 暂存新增「可编辑文档」`CaptureDocument`（`Domain/CaptureDocument.swift`，版本化 JSON `{id}.doc.json`）：未标注源图（`{id}.source.png`，全画布无标注无变换时直接引用成品 `{id}.png`）+ 选区裁剪框 + 矢量标注 + 整图旋转 / 翻转；成品 PNG 只是派生产物，历史编辑不会拿烧录过的成品当底图；`Annotation` / `OutputTransform` 补 Codable（颜色 sRGB 分量、`Annotation` 颜色相等改按 sRGB 分量比较）
+- `ShelfStore`：`ShelfEntry.revision`（旧索引缺字段默认 1）；新增 `attachDocument` / `updateDocument` / `document(for:)` / `sourceImage(for:)` / `hasDocument(id:)`；删除 / 清空 / 超上限淘汰一并删除 doc + source；重编辑源图指回成品的条目先转存 `{id}.source.png` 再覆盖成品
+- 截图确认写入文档：普通单屏截图（整屏冻结源图后台异步 PNG 编码，不阻塞确认 / 剪贴板）、全屏截图、窗口截图直达；跨屏 / 多窗口 / 重复上次选区 / 长截图暂不生成文档
+- 历史窗口：底栏新增 **编辑 / 识别文字**（`E` / `O`、右键菜单同项），双击带文档条目进编辑器（无文档仍复制）；缩略图缓存改按 id + revision 失效；直接 OCR 复用 `OCRSelectionService` 结果浮窗（复制 / 翻译 / 条码链接照旧，关窗焦点还给历史窗）；`OCRSelectionService.restoreKeyWindow` 改为恢复打开前的 firstResponder
+- 新增 `DocumentEditorWindowController`（普通可缩放窗口 + `NSScrollView` 缩放适配 + `SelectionView` 文档编辑模式）与 `DocumentEditFlowController`（读文档 / 源图 → 编辑 → 渲染更新暂存 → 复用确认动作输出）；`SelectionView` 文档模式关掉窗口候选高亮 / 吸附 / 多窗口点选 / 长截图（给提示），**改裁剪框移动 / 拉伸 / 重新框选都不清空标注**（标注锚画布坐标，导出按选区裁），有标注也允许数值改选区；工具栏 ✓ / ⌘C / 贴图 / 保存均原地更新同一条目并 revision +1
+- 状态栏「最近截图」子菜单：有文档的条目新增「编辑…」
+- 新增 15 条界面文案并补齐 9 份 `L10nCatalog*` 译文（每语言 551 条）
+- 测试：`DocumentModelTests` 补标注 / 变换 / 文档 Codable、非法几何 / 版本 / 路径穿越拒绝、草稿干净判定（62 → 128 项）；`ShelfStoreTests` 补文档附着 / 源图读写 / 原地更新 / 删除与淘汰清理 / 损坏与缺源图降级 / 旧索引 revision 回退 / 文档渲染器（49 → 104 项）；全量 60 组 / 5350 项
+
 ### 优化：长截图抓帧与配准解耦（有界帧队列）
 - 之前抓帧循环是串行「抓一帧 → 等 workQueue 配准拼接 → 回主线程刷预览 → 睡」，每帧几毫秒到几十毫秒的配准时间（转像素 / dHash / 位移估计 / 块级配准 / 拼接）全部串进采样间隔里，实际采样周期 = 抓帧 + 配准 + 间隔，稍重的页面就达不到 `CapturePacer` 定的节奏
 - 现在抓帧循环只管按节奏抓选区画面（`ScreenRegionCapturer`），把帧 + 抓帧时刻投进**有界帧队列**（`Domain/BoundedFrameQueue`，容量 2），立刻睡到下一拍；`workQueue` 上按序取帧做配准/拼接，按每帧结果更新抓帧节奏（`CapturePacer` 间隔仍按「抓帧时刻之差」算位移速度，口径不变），再回主线程刷预览——抓帧与配准重叠进行，配准不再占用采样间隔

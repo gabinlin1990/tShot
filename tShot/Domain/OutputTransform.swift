@@ -14,11 +14,23 @@ import Foundation
 /// - 水平翻转 2 次回到原图（垂直翻转同理）；
 /// - 水平翻转 + 垂直翻转 = 旋转 180°；
 /// - 任何按键顺序都只落到 8 个状态之一，不会越转越乱。
-struct OutputTransform: Equatable, Hashable, Sendable {
+struct OutputTransform: Equatable, Hashable, Sendable, Codable {
     /// 顺时针 90° 的累计次数（恒定 0...3）
     private(set) var quarterTurns: Int
     /// 是否对源图做水平翻转（左右镜像），在旋转之前作用
     private(set) var flippedHorizontally: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case quarterTurns, flippedHorizontally
+    }
+
+    /// 解码时归一化（外部 JSON 写超范围也能落进 8 个合法状态之一）
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let turns = try container.decodeIfPresent(Int.self, forKey: .quarterTurns) ?? 0
+        let flipped = try container.decodeIfPresent(Bool.self, forKey: .flippedHorizontally) ?? false
+        self.init(quarterTurns: turns, flippedHorizontally: flipped)
+    }
 
     /// 不做任何变换（默认值：输出与原版逐字节一致）
     static let identity = OutputTransform()

@@ -73,4 +73,27 @@ struct ThumbnailNotificationLayout {
         let height = max(text.maxY - titleDetailGap - titleHeight - text.minY, 0)
         return CGRect(x: text.minX, y: text.minY, width: text.width, height: height)
     }
+
+    // MARK: - 通知上的「编辑」按钮（有可编辑文档时显示）
+
+    /// 编辑按钮尺寸 / 与细节文案的间距
+    static let editButtonSize = CGSize(width: 46, height: 20)
+    static let editButtonGap: CGFloat = 6
+
+    /// 「编辑」按钮矩形：贴在文字区右下角（与缩略图 / 标题不重叠）
+    static func editButtonRect(in bounds: CGRect) -> CGRect {
+        let text = textRect(in: bounds)
+        let width = min(editButtonSize.width, max(text.width, 0))
+        let height = min(editButtonSize.height, max(text.height, 0))
+        return CGRect(x: text.maxX - width, y: text.minY, width: width, height: height)
+    }
+
+    /// 细节文案绘制区：显示「编辑」按钮时右侧让出按钮宽度 + 间距（不压字）
+    static func detailTextRect(in bounds: CGRect, reservesEditButton: Bool) -> CGRect {
+        let detail = detailRect(in: bounds)
+        guard reservesEditButton else { return detail }
+        let button = editButtonRect(in: bounds)
+        let width = max(button.minX - editButtonGap - detail.minX, 0)
+        return CGRect(x: detail.minX, y: detail.minY, width: width, height: detail.height)
+    }
 }
