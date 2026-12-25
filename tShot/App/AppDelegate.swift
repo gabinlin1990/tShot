@@ -179,6 +179,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 设置 → 状态栏：显示/隐藏主状态栏图标
         NotificationCenter.default.addObserver(self, selector: #selector(statusBarVisibilityDidChange),
                                                name: StatusBarVisibility.didChangeNotification, object: nil)
+        // Increase Contrast / Reduce Transparency 等辅助功能显示选项变化：重画所有浮层面板
+        NotificationCenter.default.addObserver(self, selector: #selector(accessibilityDisplayOptionsDidChange),
+                                               name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                               object: nil)
 
         // 全局热键：别的 App 在前台时也能唤起截图（默认 ⌥⌘A，可在设置里改）
         hotKeyCenter.onPressed = { [weak self] in
@@ -305,6 +309,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 设置 → 状态栏：显示/隐藏主状态栏图标（录制中的红色停止按钮是独立状态项，不受这里影响）
     @objc func statusBarVisibilityDidChange() {
         statusItem.isVisible = StatusBarVisibility.showsIcon
+    }
+
+    /// 系统「增强对比度 / 降低透明度」切换：统一重画面板（并通知卡片式自绘视图刷新）
+    @objc func accessibilityDisplayOptionsDidChange() {
+        PanelStyle.refreshAppearance()
     }
 
     // MARK: - 单实例保护 / 更新后重授权说明

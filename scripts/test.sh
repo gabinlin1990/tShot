@@ -192,6 +192,7 @@ swiftc -O \
   Tests/Domain/ScreenSnapshotTests.swift \
   Tests/Domain/L10nTooltipTests.swift \
   Tests/Domain/AccessibilityItemsTests.swift \
+  Tests/Domain/AccessibilityAuditTests.swift \
   Tests/Capabilities/Recording/RecordingTests.swift \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \
   Tests/Capabilities/Recording/RecordingTimelineTests.swift \

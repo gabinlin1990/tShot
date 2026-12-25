@@ -398,13 +398,14 @@ extension SelectionView {
     /// 实时尺寸角标：深色圆角小标签「W × H」（像素），拖框 / 移动 / 拉伸时实时更新
     func drawSizeBadge() {
         guard let payload = sizeBadgePayload() else { return }
+        let palette = PanelStyle.currentPalette
         let frame = payload.frame
         let textSize = payload.attributed.size()
-        let path = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-        NSColor(white: 0.07, alpha: 0.88).setFill()
+        let path = PanelStyle.panelPath(in: frame, cornerRadius: 6, borderWidth: palette.borderWidth)
+        palette.fillColor.setFill()
         path.fill()
-        NSColor(white: 1, alpha: 0.22).setStroke()
-        path.lineWidth = 1
+        palette.borderColor.setStroke()
+        path.lineWidth = palette.borderWidth
         path.stroke()
         payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
                                             y: frame.midY - textSize.height / 2))
@@ -447,13 +448,15 @@ extension SelectionView {
     /// 变换角标：蓝底小胶囊贴在选区左上角内侧，提示「导出会旋转 / 翻转」
     func drawTransformBadge() {
         guard let payload = transformBadgePayload() else { return }
+        let palette = PanelStyle.currentPalette
         let frame = payload.frame
         let textSize = payload.attributed.size()
-        let path = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-        NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 0.94).setFill()
+        let opaque = palette.options.reduceTransparency || palette.options.increaseContrast
+        let path = PanelStyle.panelPath(in: frame, cornerRadius: 6, borderWidth: palette.borderWidth)
+        NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: opaque ? 1.0 : 0.94).setFill()
         path.fill()
-        NSColor(white: 1, alpha: 0.26).setStroke()
-        path.lineWidth = 1
+        NSColor(white: 1, alpha: palette.options.increaseContrast ? 0.95 : 0.26).setStroke()
+        path.lineWidth = palette.borderWidth
         path.stroke()
         payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
                                             y: frame.midY - textSize.height / 2))
@@ -464,15 +467,16 @@ extension SelectionView {
     func drawMagnifier() {
         guard let render = magnifierRender() else { return }
 
-        // 面板：深色底 + 细边（复制成功时描边变绿）
-        let panelPath = NSBezierPath(roundedRect: render.panel, xRadius: 7, yRadius: 7)
-        NSColor(white: 0.06, alpha: 0.92).setFill()
+        // 面板：统一面板配色（复制成功时描边变绿；Increase Contrast 加深边框）
+        let palette = PanelStyle.currentPalette
+        let panelPath = PanelStyle.panelPath(in: render.panel, cornerRadius: 7, borderWidth: palette.borderWidth)
+        palette.fillColor.setFill()
         panelPath.fill()
         let borderColor = render.copied
             ? NSColor(srgbRed: 0.20, green: 0.85, blue: 0.48, alpha: 1)
-            : NSColor(white: 1, alpha: 0.22)
+            : palette.borderColor
         borderColor.setStroke()
-        panelPath.lineWidth = render.copied ? 1.5 : 1
+        panelPath.lineWidth = max(render.copied ? 1.5 : 1, palette.borderWidth)
         panelPath.stroke()
 
         // 镜片：抠出取样像素块，最近邻（.none）放大到一格一像素，再叠网格线与中心像素框

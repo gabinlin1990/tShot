@@ -83,6 +83,11 @@ final class LongCapturePreviewView: NSView {
 
     override func accessibilityLabel() -> String? { AccessibilityLabels.previewTitle() }
 
+    override func accessibilityHelp() -> String? {
+        L10n.t("完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作；自动滚动开关可开始或停止滚动",
+               "Done, Pin, Save, and Cancel are available to VoiceOver; the auto scroll switch starts or stops scrolling")
+    }
+
     override func accessibilityChildren() -> [Any]? {
         let items = AccessibilityItems.previewItems(bounds: bounds,
                                                     canFinish: state.canFinish,
@@ -102,22 +107,23 @@ final class LongCapturePreviewView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
 
-        // 底板：统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
-        PanelStyle.fillPanel(in: bounds)
+        let palette = PanelStyle.currentPalette
+        // 底板：统一面板外观（按 Increase Contrast / Reduce Transparency 自动调底色 / 边框）
+        PanelStyle.fillPanel(in: bounds, palette: palette)
 
         // 标题
         drawText(AccessibilityLabels.previewTitle(), in: rects.title,
                  font: .systemFont(ofSize: 13, weight: .semibold),
-                 color: .white)
+                 color: palette.textPrimary)
 
         // 滚动方向（文案与无障碍标签同一份：AccessibilityLabels）
         drawText(AccessibilityLabels.previewDirection(state.direction), in: rects.direction,
                  font: .systemFont(ofSize: 11, weight: .regular),
-                 color: NSColor(calibratedWhite: 1, alpha: 0.6))
+                 color: palette.textSecondary)
 
         // 预览视口
         let viewportPath = NSBezierPath(roundedRect: rects.preview, xRadius: 6, yRadius: 6)
-        NSColor(calibratedWhite: 0, alpha: 0.35).setFill()
+        NSColor(calibratedWhite: 0, alpha: palette.options.reduceTransparency ? 0.55 : 0.35).setFill()
         viewportPath.fill()
 
         if let canvas = state.canvas {
@@ -130,10 +136,10 @@ final class LongCapturePreviewView: NSView {
         } else {
             drawCenteredText(L10n.t("向下滚动页面开始拼接（仅支持向下）",
                                     "Scroll down to start stitching (down only)"), in: rects.preview,
-                             color: NSColor(calibratedWhite: 1, alpha: 0.45), size: 11)
+                             color: palette.options.increaseContrast ? palette.textSecondary : palette.textMuted, size: 11)
         }
 
-        NSColor(calibratedWhite: 1, alpha: 0.12).setStroke()
+        palette.borderColor.withAlphaComponent(palette.options.increaseContrast ? 0.45 : 0.12).setStroke()
         viewportPath.lineWidth = 1
         viewportPath.stroke()
 
@@ -148,11 +154,11 @@ final class LongCapturePreviewView: NSView {
             textRect.size.width = max(0, textRect.width - 12)
             drawText(state.statusText, in: textRect,
                      font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-                     color: NSColor(calibratedWhite: 1, alpha: 0.92))
+                     color: palette.textPrimary)
         } else {
             drawText(state.statusText, in: rects.status,
                      font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-                     color: NSColor(calibratedWhite: 1, alpha: 0.85))
+                     color: palette.textPrimary)
         }
         if let warning = state.warningText {
             drawText(warning, in: rects.warning,
@@ -270,21 +276,29 @@ final class LongCapturePreviewView: NSView {
 
     private func drawButton(_ rect: CGRect, title: String, primary: Bool, enabled: Bool, hovered: Bool,
                             glyph: String? = nil) {
+        let palette = PanelStyle.currentPalette
         let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
         if primary {
-            NSColor.white.withAlphaComponent(enabled ? (hovered ? 1.0 : 0.92) : 0.25).setFill()
+            (hovered ? palette.primaryHoverFillColor : palette.primaryFillColor)
+                .withAlphaComponent(enabled ? 1 : 0.28).setFill()
+        } else if enabled {
+            (hovered ? palette.buttonHoverFillColor : palette.buttonFillColor).setFill()
         } else {
-            let alpha: CGFloat = enabled ? (hovered ? 0.28 : 0.15) : 0.06
-            NSColor(calibratedWhite: 1, alpha: alpha).setFill()
+            palette.disabledFillColor.setFill()
         }
         path.fill()
+        if palette.options.increaseContrast {
+            palette.borderColor.setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        }
 
         // 图标 + 文字当成一整段居中画（图标只是文字前缀，读屏标签仍是纯文字）
         let display = glyph.map { "\($0)  \(title)" } ?? title
-        let baseColor: NSColor = primary ? .black : .white
+        let baseColor: NSColor = primary ? .black : palette.textPrimary
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: baseColor.withAlphaComponent(enabled ? 1 : 0.4)
+            .foregroundColor: baseColor.withAlphaComponent(enabled ? 1 : palette.options.increaseContrast ? 0.55 : 0.4)
         ]
         let size = (display as NSString).size(withAttributes: attributes)
         (display as NSString).draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),

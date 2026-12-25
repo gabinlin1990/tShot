@@ -25,6 +25,7 @@ final class ThumbnailNotificationController: NSWindowController {
 
         notificationView.image = image
         notificationView.notice = notice
+        notificationView.opensFile = fileURL != nil
         notificationView.onClick = { [weak self] in self?.handleClick() }
         notificationView.onHoverChange = { [weak self] hovering in self?.hoverChanged(hovering) }
         window?.contentView = notificationView
@@ -122,7 +123,13 @@ private final class ThumbnailNotificationPanel: NSPanel {
 /// 通知内容：左缩略图 + 右两行文字（标题 / 细节），整块可点
 private final class ThumbnailNotificationView: NSView {
     var image: CGImage? { didSet { needsDisplay = true } }
-    var notice = OutputNotice(title: "", detail: "") { didSet { needsDisplay = true } }
+    var notice = OutputNotice(title: "", detail: "") {
+        didSet {
+            needsDisplay = true
+            refreshAccessibility()
+        }
+    }
+    var opensFile = false { didSet { refreshAccessibility() } }
     var onClick: (() -> Void)?
 
     private var isHovered = false
@@ -139,10 +146,26 @@ private final class ThumbnailNotificationView: NSView {
         progressLayer.cornerRadius = 1
         progressLayer.isHidden = true
         layer?.addSublayer(progressLayer)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityIdentifier("notification.thumbnail")
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func refreshAccessibility() {
+        let label = notice.detail.isEmpty
+            ? notice.title
+            : AccessibilityLabels.recordingOutputToast(title: notice.title, detail: notice.detail)
+        setAccessibilityLabel(label)
+        setAccessibilityHelp(AccessibilityLabels.recordingOutputToastHelp(opensFile: opensFile))
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
     }
 
     override var isOpaque: Bool { false }
@@ -229,15 +252,16 @@ private final class ThumbnailNotificationView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // 统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
-        PanelStyle.fillPanel(in: bounds)
+        let palette = PanelStyle.currentPalette
+        // 统一面板外观（按 Increase Contrast / Reduce Transparency 自动调底色 / 边框）
+        PanelStyle.fillPanel(in: bounds, palette: palette)
         if isHovered {
             // 悬停：整块轻微提亮 + 边框更亮（提示可点击）
-            let path = PanelStyle.panelPath(in: bounds)
-            NSColor(calibratedWhite: 1, alpha: 0.05).setFill()
+            let path = PanelStyle.panelPath(in: bounds, borderWidth: palette.borderWidth)
+            NSColor(calibratedWhite: 1, alpha: palette.options.reduceTransparency ? 0.10 : 0.05).setFill()
             path.fill()
-            NSColor(calibratedWhite: 1, alpha: 0.30).setStroke()
-            path.lineWidth = 1
+            palette.borderColor.setStroke()
+            path.lineWidth = palette.borderWidth
             path.stroke()
         }
 
@@ -245,7 +269,7 @@ private final class ThumbnailNotificationView: NSView {
         let thumbRect = ThumbnailNotificationLayout.thumbnailRect(in: bounds)
         if let image, thumbRect.width > 0, thumbRect.height > 0 {
             let box = NSBezierPath(roundedRect: thumbRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 0, alpha: 0.35).setFill()
+            NSColor(calibratedWhite: 0, alpha: palette.options.reduceTransparency ? 0.55 : 0.35).setFill()
             box.fill()
 
             let imageSize = CGSize(width: image.width, height: image.height)
@@ -259,8 +283,8 @@ private final class ThumbnailNotificationView: NSView {
             NSImage(cgImage: image, size: imageSize).draw(in: drawRect)
             NSGraphicsContext.restoreGraphicsState()
 
-            PanelStyle.borderColor.setStroke()
-            box.lineWidth = 1
+            palette.borderColor.setStroke()
+            box.lineWidth = palette.borderWidth
             box.stroke()
         }
 
@@ -270,7 +294,7 @@ private final class ThumbnailNotificationView: NSView {
 
         let title = NSAttributedString(string: notice.title, attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.96),
+            .foregroundColor: palette.textPrimary,
             .paragraphStyle: paragraph
         ])
         title.draw(with: ThumbnailNotificationLayout.titleRect(in: bounds),
@@ -278,7 +302,7 @@ private final class ThumbnailNotificationView: NSView {
 
         let detail = NSAttributedString(string: notice.detail, attributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.62),
+            .foregroundColor: palette.textSecondary,
             .paragraphStyle: paragraph
         ])
         detail.draw(with: ThumbnailNotificationLayout.detailRect(in: bounds),

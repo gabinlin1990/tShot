@@ -9,7 +9,7 @@
 - 快捷指令：新增 8 个 App Intents（每个动作一个 `AppIntent`，`openAppWhenRun = true`）+ `AutomationShortcutsProvider` 中英短语；动作标题 / 描述由系统本地化资源（`en.lproj` / `zh-Hans.lproj` 的 `Localizable.strings`）提供
 - 统一路由：`Domain/AutomationCommand`（动作表 + URL 解析 + `AutomationPolicy` 互斥策略）+ `App/AppDelegate+Automation`（复用现有 `startCapture` / `startOCR` / `startColorPicker` / `pinLatestScreenshot` / `openHistoryWindow` 等入口，不复制流程）；流程占用（截图 / 录制 / 取色）时除贴图与历史窗口外拒绝，URL 触发用顶部非阻塞轻提示（`UI/AutomationToastController`），快捷指令直接返回错误文案
 - 范围：fire-and-forget 触发，不等待截图 / OCR 完成、不回传结果；不包含录屏控制（避免任意本地进程通过 URL 静默开录）
-- 测试：新增 `AutomationCommandTests` 84 项（动作表 / URL 解析 / 互斥矩阵 / 中英错误文案）；`scripts/test.sh` 61 组 5377 项全过；同步 `docs/FEATURES.md` / `USAGE.md` / `ARCHITECTURE.md` / `TESTING.md`
+- 测试：新增 `AutomationCommandTests` 84 项（动作表 / URL 解析 / 互斥矩阵 / 中英错误文案）；`scripts/test.sh` 62 组 5541 项全过；同步 `docs/FEATURES.md` / `USAGE.md` / `ARCHITECTURE.md` / `TESTING.md`
 
 ### 新增：隐私打码补高斯模糊与纯色色块
 - 打码工具（原马赛克）的「打码类型」菜单现可选 **马赛克 / 高斯模糊 / 纯色色块**：高斯模糊走 CoreImage（半径 4–40 点滑块，源图 clamp 扩展避免边缘透明），纯色色块用当前颜色实心填充（此时属性区显示颜色圆点 + 色盘、隐藏大小滑块）；三种打码统一预览与导出渲染，坐标手柄 / 拖动 / 复制 / 撤销 / 无障碍描述同步
@@ -40,6 +40,12 @@
 - `L10n` 译文机制扩展：带变量文案改为占位符 `%@`（支持 `%1$@` 位置参数调整语序与 `L10n.format` 替换）；新增 `L10nCatalog` 与 9 份译文表（key 为中文 + English 组合，缺译文回退英文）；颜色名等原先写死中英的文案改走 `L10n`；诊断信息界面语言显示原生语言名
 - 各语言 `InfoPlist.strings`（显示名 / 麦克风用途）同步补齐
 - 测试：`L10nTooltipTests` 补语言解析 / 占位符 / 9 份译文表完整性与占位符校验（53 → 110 项，并接入 `scripts/test.sh` CLI 运行列表）
+
+### 无障碍：补一轮键盘焦点、Increase Contrast / Reduce Transparency 与录屏 / 历史 / OCR 浮窗 VoiceOver 检查
+- **Increase Contrast / Reduce Transparency**：`PanelStyle` 新增可注入的 `DisplayOptions` / `Palette`（纯函数，有单测）；开启后浮窗统一改为更深的实色底、加粗加亮边框、去掉半透明顶部高光，按钮 / 次要文字 / 禁用态 / 滑轨 / 键盘焦点环对比度提高；`Reduce Transparency` 时面板与按钮填充不透明。系统设置切换时监听 `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` 即时重画所有浮窗（历史卡片、选择工具栏、色盘、长截图预览、缩略通知、录制控制条 / 预览 / 输出提示、OCR 进度与结果、取色放大镜等）。
+- **键盘焦点**：录制控制条非激活但可成为 key，点一下 / 进入后 `Tab` / 方向键循环切按钮、空格 / 回车触发、`Esc` 取消，自绘焦点环在 Increase Contrast 下自动加粗；录屏预览裁剪条 `Tab` 在起点 / 终点间切换、`←/→` 微调（Shift 每次 1 秒）、`↑/↓` 选把手、空格暂停 / 继续、`Esc` 丢弃；OCR 结果浮窗显式 `Tab` 顺序（文本区 ↔ 关闭 / 复制 / 精确识别 / 打开链接 / 翻译控件），文本区不再把 Tab 吃成制表符；历史窗口网格补 `Home` / `End` / `PageUp` / `PageDown` 与网格 / 底部按钮间 Tab 循环；录屏预览补完整 key view loop。
+- **VoiceOver**：录屏状态栏红色停止项播报暂停状态与当前计时值；录屏输出轻提示可读可操作；录屏预览裁剪条暴露起点 / 终点两个可增减滑块（与拖动共用 `RecordingTrim.nudging`），画面区域带标签与帮助；OCR 进度 HUD 暴露为状态文本，结果浮窗标题 / 文本区 / 提示行带标签与变化通知；历史网格条目播报时间与像素尺寸、操作帮助，空态可读；长截图预览面板补帮助说明。中英标签全部补齐（英文无中文残留兜底单测）。
+- 测试：新增 `AccessibilityAuditTests` 164 项（调色板 / 面板路径内缩、历史网格导航、录制控制条键盘焦点顺序、裁剪微调与几何、录屏 / 历史 / OCR 浮窗中英文案）；`scripts/test.sh` 全部通过。
 
 ## [1.0.50] - 2026-12-25
 

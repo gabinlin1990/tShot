@@ -98,4 +98,4 @@ macOS 的 TCC 要求用户手动授权，只需一次：
 
 换热键：状态栏菜单 →「设置…」里直接录制；截图默认 `HotKeyConfig.defaultValue`（⌥⌘A）、全屏截图默认 `HotKeyConfig.fullScreenDefaultValue`（⌥⌘F）、窗口截图默认 `HotKeyConfig.windowDefaultValue`（⌥⌘W）、录屏默认 `HotKeyConfig.recordingDefaultValue`（⌥⌘R）、贴图默认 `HotKeyConfig.pinDefaultValue`（⌥⌘P）、历史截图默认 `HotKeyConfig.historyDefaultValue`（⌥⌘H）、文字识别默认 `HotKeyConfig.ocrDefaultValue`（⌥⌘O）、取色默认 `HotKeyConfig.colorPickerDefaultValue`（⌥⌘C），按 `HotKeySlot`（capture / fullScreen / window / recording / pin / history / ocr / colorPicker）分别存 UserDefaults；与其它槽位冲突会红边拒绝保存。选区工具区快捷键在 设置 → 标注页 点击键帽录制，默认值见上表。
 
-界面动效尊重系统「减弱动态效果」：开启后遮罩 / 贴图 / 缩略通知跳过淡入淡出动画。VoiceOver 开启时，键盘切工具、复制取色、OCR 开始 / 完成 / 失败、快捷键速查打开、快捷键不可用原因等会播报 announcement。
+界面动效尊重系统「减弱动态效果」：开启后遮罩 / 贴图 / 缩略通知跳过淡入淡出动画。浮窗配色尊重「增强对比度」与「降低透明度」，切换系统设置即时生效。VoiceOver 开启时，键盘切工具、复制取色、OCR 开始 / 完成 / 失败、快捷键速查打开、快捷键不可用原因等会播报 announcement；录屏控制条 / 录屏预览 / OCR 结果 / 历史截图窗口支持键盘焦点循环（`Tab` / 方向键 / 空格 / 回车 / `Esc`）与 VoiceOver 标签 / 值 / 帮助，裁剪条起点 / 终点可用方向键或 VoiceOver 增减微调。

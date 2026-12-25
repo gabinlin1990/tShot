@@ -51,4 +51,4 @@
 - [ ] `DEVELOPMENT_TEAM`、Hardened Runtime
 - [ ] App Store Connect 物料：截图 / 预览 / 中英描述 / 关键词、隐私政策链接、Review Notes（屏幕录制权限流程 + 不联网）
 - [ ] 无障碍后续（非阻塞）：选区八向拉伸手柄、标注的选中/移动操作、`setAccessibilityValue` 反向写入
-- [x] VoiceOver 无障碍支持（工具栏 / 长截图预览面板 / 录制控制条 / 贴图窗口：容器 group + 现算的虚拟 NSAccessibilityElement，滑块/色盘用 increment/decrement，纯逻辑在 `Domain/AccessibilityItems.swift`）
+- [x] VoiceOver 无障碍支持（工具栏 / 长截图预览面板 / 录制控制条 / 贴图窗口：容器 group + 现算的虚拟 NSAccessibilityElement，滑块/色盘用 increment/decrement，纯逻辑在 `Domain/AccessibilityItems.swift`）；补一轮键盘焦点与 Increase Contrast / Reduce Transparency 适配（`PanelStyle.DisplayOptions` / `Palette`），录屏状态项 / 预览裁剪条 / 输出提示 / OCR 进度与结果 / 历史网格条目的 VoiceOver 标签与动作

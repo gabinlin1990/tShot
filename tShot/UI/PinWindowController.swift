@@ -269,7 +269,8 @@ private final class PinView: NSView {
         let displaySize = baseSize.width > 0 && baseSize.height > 0 ? baseSize : bounds.size
 
         // 图按统一面板圆角裁切（与工具栏 / 通知一致）
-        let panelPath = PanelStyle.panelPath(in: bounds)
+        let palette = PanelStyle.currentPalette
+        let panelPath = PanelStyle.panelPath(in: bounds, borderWidth: palette.borderWidth)
         NSGraphicsContext.saveGraphicsState()
         panelPath.addClip()
         NSImage(cgImage: image, size: displaySize).draw(in: bounds)
@@ -277,11 +278,12 @@ private final class PinView: NSView {
 
         // 细边框：白底截图贴在白页面上也能看出边界（外深 + 统一面板亮边）
         NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
-        let outer = PanelStyle.panelPath(in: bounds, cornerRadius: PanelStyle.cornerRadius + 1)
+        let outer = PanelStyle.panelPath(in: bounds, cornerRadius: PanelStyle.cornerRadius + 1,
+                                         borderWidth: palette.borderWidth)
         outer.lineWidth = 1
         outer.stroke()
-        PanelStyle.borderColor.setStroke()
-        panelPath.lineWidth = PanelStyle.borderWidth
+        palette.borderColor.setStroke()
+        panelPath.lineWidth = palette.borderWidth
         panelPath.stroke()
 
         // 四角悬停：画一个白色角标（配深色描边，深浅底图都看得清），提示可拖拽缩放
