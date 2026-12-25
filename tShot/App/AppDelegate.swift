@@ -286,6 +286,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.updateRecordingPause(paused)
         }
 
+        // 授权后自动继续：权限被挡下的操作在系统设置授权生效后自动重新触发一次
+        PermissionResumeCenter.shared.onResume = { [weak self] action in
+            self?.resumeAfterPermission(action)
+        }
+
         // 首次启动（还没有标记）→ 弹一次欢迎引导；之后不再自动弹（菜单「显示引导」可再看）
         if FirstLaunchGuide.shouldShow() {
             DispatchQueue.main.async { [weak self] in

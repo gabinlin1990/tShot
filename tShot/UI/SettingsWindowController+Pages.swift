@@ -401,6 +401,17 @@ extension SettingsWindowController {
                     "Hidden by default (shortcuts still work; double-click the app icon to open Settings). The red stop button while recording is a separate item and is not affected."
                 ))
             },
+            makeSection(L10n.t("权限", "Permissions"), width: width) { b in
+                self.addCheckboxRow(to: b, checkbox: self.permissionResumeCheckbox,
+                                    title: L10n.t("授权后自动继续刚才的操作",
+                                                  "Continue the previous action after granting permission"),
+                                    isOn: PermissionResumePreferencesStore.load().autoContinueAfterGrant,
+                                    action: #selector(self.permissionResumeToggled))
+                self.addHint(to: b, L10n.t(
+                    "截图、录屏、取色缺「屏幕录制」权限时会引导到系统设置；开启后，授权完回到 tShot 会自动继续刚才被挡下的操作，不用再按一次快捷键。",
+                    "Capture, recording and the color picker guide you to System Settings when Screen Recording permission is missing. When on, returning to tShot after granting permission automatically continues the action that was blocked — no need to press the shortcut again."
+                ))
+            },
             makeSection(L10n.t("启动", "Startup"), width: width) { b in
                 self.addCheckboxRow(to: b, checkbox: self.launchAtLoginCheckbox,
                                     title: L10n.t("登录 macOS 后自动启动 tShot", "Launch tShot at login"),
@@ -434,9 +445,13 @@ extension SettingsWindowController {
                     section.addSubview(versionLabel)
                     section.addSubview(checkButton)
                 }
+                self.addCheckboxRow(to: b, checkbox: self.updateReminderCheckbox,
+                                    title: L10n.t("自动检查并提醒更新", "Check for Updates Automatically"),
+                                    isOn: !UpdatePreferencesStore.load().autoRemindersDisabled,
+                                    action: #selector(self.updateReminderToggled))
                 self.addHint(to: b, L10n.t(
-                    "启动后 24 小时内最多自动检查一次；也可以随时在这里手动检查。",
-                    "Checks automatically at most once every 24 hours after launch; you can also check manually here."
+                    "启动后 24 小时内最多自动检查一次；发现新版本时可选择跳过该版本或不再提醒（关掉上面的开关）。手动检查始终可用。",
+                    "Checks automatically at most once every 24 hours after launch. When an update is found you can skip that version or turn reminders off (the switch above). Manual checks always work."
                 ))
             }
         ]
@@ -638,7 +653,7 @@ extension SettingsWindowController {
                 self.refreshRecordingPathLabel()
 
                 let formatRow = self.addPopupRow(to: b, label: L10n.t("视频格式", "Video format"),
-                                                 popup: self.videoFormatPopup, popupWidth: 120,
+                                                 popup: self.videoFormatPopup, popupWidth: 170,
                                                  titles: VideoFormat.allCases.map(\.displayName),
                                                  helpText: currentPreferences.videoFormat.helpText,
                                                  action: #selector(self.videoFormatChanged))
@@ -656,8 +671,8 @@ extension SettingsWindowController {
                 self.refreshVideoFormatControls()
 
                 self.addHint(to: b, L10n.t(
-                    "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选；GIF 不含声音。",
-                    "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording; GIF has no audio."
+                    "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选；GIF / HEIC 动图不含声音。",
+                    "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording; GIF and animated HEIC have no audio."
                 ))
             }
         ]

@@ -147,6 +147,22 @@ extension AppDelegate {
         alert.runModal()
     }
 
+    /// 授权后自动继续：`PermissionResumeCenter` 在屏幕录制授权生效后回调，
+    /// 按被挡下的那个入口走现有方法重新触发（互斥 / 重复触发由各入口自己的 guard 兜住）
+    func resumeAfterPermission(_ action: PermissionResumeAction) {
+        switch action {
+        case .capture: startCapture()
+        case .ocr: startOCR()
+        case .fullScreenCapture: startFullScreenCapture()
+        case .windowCapture: startWindowCapture()
+        case .repeatLastSelection: repeatLastCapture()
+        case .recording: startRecording()
+        case .fullScreenRecording: startFullScreenRecording()
+        case .windowRecording: startWindowRecording()
+        case .colorPicker: startColorPicker()
+        }
+    }
+
     // MARK: - 录制中的红色停止按钮（独立状态项）+ 暂停 / 继续
 
     func enterRecordingStatus(startedAt: Date) {

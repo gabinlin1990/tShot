@@ -7,6 +7,10 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
     enum Choice {
         case install
         case openReleases
+        /// 跳过这个版本：不再自动提示它，出了更高版本仍会提醒
+        case skipVersion
+        /// 关闭自动更新提醒（手动检查与设置里可重新打开）
+        case disableReminders
         case later
     }
 
@@ -17,14 +21,18 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
     private var choice: Choice = .later
 
     /// 同步弹窗（模态），返回用户的选择
+    /// - Parameter showsDisableReminders: 已经是「不再提醒」状态时不用再摆一次那个按钮（手动检查仍会弹本面板）
     static func run(version: String, currentVersion: String,
-                    entries: [UpdateFeed.HistoryEntry]) -> Choice {
+                    entries: [UpdateFeed.HistoryEntry],
+                    showsDisableReminders: Bool = true) -> Choice {
         let controller = UpdateNotesPanelController()
-        return controller.runModal(version: version, currentVersion: currentVersion, entries: entries)
+        return controller.runModal(version: version, currentVersion: currentVersion,
+                                   entries: entries, showsDisableReminders: showsDisableReminders)
     }
 
     private func runModal(version: String, currentVersion: String,
-                          entries: [UpdateFeed.HistoryEntry]) -> Choice {
+                          entries: [UpdateFeed.HistoryEntry],
+                          showsDisableReminders: Bool) -> Choice {
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
 
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.contentSize),
@@ -34,7 +42,8 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
-        window.contentView = makeContentView(version: version, currentVersion: currentVersion, entries: entries)
+        window.contentView = makeContentView(version: version, currentVersion: currentVersion,
+                                             entries: entries, showsDisableReminders: showsDisableReminders)
         self.window = window
 
         window.makeKeyAndOrderFront(nil)
@@ -49,13 +58,21 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
     // MARK: - 内容
 
     private func makeContentView(version: String, currentVersion: String,
-                                 entries: [UpdateFeed.HistoryEntry]) -> NSView {
+                                 entries: [UpdateFeed.HistoryEntry],
+                                 showsDisableReminders: Bool) -> NSView {
         let width = Self.contentSize.width
         let height = Self.contentSize.height
         let content = UpdateNotesContentView(frame: NSRect(x: 0, y: 0, width: width, height: height))
 
         let margin: CGFloat = 24
         let innerWidth = width - margin * 2
+
+        // 底部两行按钮：主操作行在底，次要操作（跳过此版本 / 不再提醒）在上一行
+        let buttonHeight: CGFloat = 30
+        let buttonY = height - 24 - buttonHeight
+        let secondaryHeight: CGFloat = 22
+        let secondaryY = buttonY - 8 - secondaryHeight
+        let separatorY = secondaryY - 10
 
         // 标题
         let title = NSTextField(labelWithString: L10n.t("发现新版本 %@", "Update Available: %@", String(describing: (version))))
@@ -80,9 +97,8 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         content.addSubview(subtitle)
 
         // 可滚动的说明正文（固定大小）：圆角卡片底 + 透明文本视图（去掉旧式 bezel 边框）
-        let buttonsHeight: CGFloat = 68
         let scrollFrame = NSRect(x: margin, y: 78, width: innerWidth,
-                                 height: height - 78 - buttonsHeight)
+                                 height: separatorY - 10 - 78)
         content.addSubview(UpdateNotesCardView(frame: scrollFrame))
         let scroll = NSTextView.scrollableTextView()
         scroll.frame = scrollFrame
@@ -124,8 +140,6 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         content.addSubview(scroll)
 
         // 底部按钮：稍后 / 打开发布页 / 下载并安装（默认）
-        let buttonHeight: CGFloat = 30
-        let buttonY = height - 24 - buttonHeight
         let later = makeButton(title: L10n.t("稍后", "Later"), action: #selector(laterTapped))
         later.keyEquivalent = "\u{1b}"
         later.frame = NSRect(x: margin, y: buttonY, width: 72, height: buttonHeight)
@@ -137,7 +151,27 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         let releases = makeButton(title: L10n.t("打开发布页", "Open Releases Page"), action: #selector(releasesTapped))
         releases.frame = NSRect(x: install.frame.minX - 10 - 110, y: buttonY, width: 110, height: buttonHeight)
 
-        let separator = NSBox(frame: NSRect(x: 0, y: height - 62, width: width, height: 1))
+        // 次要操作行：「跳过此版本」「不再提醒」（不想要这个版本 / 不想被打扰）
+        let skip = makeSmallButton(title: L10n.t("跳过此版本", "Skip This Version"), action: #selector(skipVersionTapped))
+        skip.toolTip = L10n.t("不再自动提示 %@ 这个版本；出了更新的版本仍会提醒",
+                              "Stop prompting for %@ automatically; newer versions will still be announced",
+                              String(describing: version))
+        let noRemind = makeSmallButton(title: L10n.t("不再提醒", "Don't Remind Again"),
+                                       action: #selector(disableRemindersTapped))
+        noRemind.toolTip = L10n.t("关闭自动更新提醒；手动「检查更新…」仍可用，可在 设置 → 更新 重新开启",
+                                   "Turn off automatic update reminders; manual Check for Updates still works and can be re-enabled in Settings → Updates")
+        var secondary: [NSButton] = [skip]
+        if showsDisableReminders { secondary.append(noRemind) }
+        var secondaryX = margin
+        for button in secondary {
+            button.sizeToFit()
+            let buttonWidth = ceil(button.frame.width) + 10
+            button.frame = NSRect(x: secondaryX, y: secondaryY, width: buttonWidth, height: secondaryHeight)
+            secondaryX = button.frame.maxX + 8
+            content.addSubview(button)
+        }
+
+        let separator = NSBox(frame: NSRect(x: 0, y: separatorY, width: width, height: 1))
         separator.boxType = .custom
         separator.borderWidth = 0
         separator.fillColor = .separatorColor
@@ -158,6 +192,13 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         return button
     }
 
+    private func makeSmallButton(title: String, action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        return button
+    }
+
     // MARK: - 交互
 
     @objc private func installTapped() {
@@ -167,6 +208,16 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
 
     @objc private func releasesTapped() {
         choice = .openReleases
+        finishModal()
+    }
+
+    @objc private func skipVersionTapped() {
+        choice = .skipVersion
+        finishModal()
+    }
+
+    @objc private func disableRemindersTapped() {
+        choice = .disableReminders
         finishModal()
     }
 

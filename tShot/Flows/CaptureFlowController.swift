@@ -84,19 +84,12 @@ final class CaptureFlowController {
         autoOCRNextCapture = ocr
         previousApp = NSWorkspace.shared.frontmostApplication
 
-        guard ScreenPermission.isGranted else {
+        // 没授权：走统一权限引导（首次系统弹窗 / 之后打开系统设置）；点了「打开系统设置」时
+        // 记下这次操作，授权完回到 tShot 会自动继续（见 `ensureScreenRecordingPermission`）
+        guard ensureScreenRecordingPermission(ocr ? .ocr : .capture) else {
             autoOCRNextCapture = false
-            if !NSApp.isActive {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            // 系统授权弹窗只弹一次：用户拒绝过就不再调 request（否则 macOS 15+ 每次按热键都重弹），只给自家提示
-            if ScreenPermission.shouldRequest {
-                ScreenPermission.request()
-            }
-            showPermissionAlert()
             return
         }
-        ScreenPermission.noteGranted()
         // 文件名占位符 {app} / {title} 要在还焦点给原 App 之前取（此刻前台还是被截的那个 App）
         naming = CaptureNamingContext.current(frontmostApp: previousApp)
 
@@ -176,7 +169,7 @@ final class CaptureFlowController {
         maskTargets.removeAll { !$0.window.isVisible }
         guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
         autoOCRNextCapture = false
-        guard requireScreenPermission() else { return }
+        guard ensureScreenRecordingPermission(.fullScreenCapture) else { return }
         naming = CaptureNamingContext.current(frontmostApp: NSWorkspace.shared.frontmostApplication)
         let point = NSEvent.mouseLocation
         guard let screen = screen(containing: point) else {
@@ -209,7 +202,7 @@ final class CaptureFlowController {
         maskTargets.removeAll { !$0.window.isVisible }
         guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
         autoOCRNextCapture = false
-        guard requireScreenPermission() else { return }
+        guard ensureScreenRecordingPermission(.windowCapture) else { return }
         naming = CaptureNamingContext.current(frontmostApp: NSWorkspace.shared.frontmostApplication)
         let point = NSEvent.mouseLocation
         guard let target = WindowCandidateProvider.topmostWindow(at: point),
@@ -237,23 +230,6 @@ final class CaptureFlowController {
         }
     }
 
-    /// 屏幕录制权限检查（直达入口用）：未授权时激活 App、按策略请求系统授权并弹自家说明；
-    /// 已授权时记一次「已授权」（清掉拒绝标记）。返回是否已授权。
-    private func requireScreenPermission() -> Bool {
-        guard ScreenPermission.isGranted else {
-            if !NSApp.isActive {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            if ScreenPermission.shouldRequest {
-                ScreenPermission.request()
-            }
-            showPermissionAlert()
-            return false
-        }
-        ScreenPermission.noteGranted()
-        return true
-    }
-
     /// 包含某个全局屏幕坐标（Cocoa 点）的屏幕；不在任何屏上时退回主屏 / 第一块屏
     private func screen(containing point: CGPoint) -> NSScreen? {
         let screens = NSScreen.screens
@@ -275,13 +251,7 @@ final class CaptureFlowController {
             NSSound.beep()
             return
         }
-        guard ScreenPermission.isGranted else {
-            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
-            if ScreenPermission.shouldRequest { ScreenPermission.request() }
-            showPermissionAlert()
-            return
-        }
-        ScreenPermission.noteGranted()
+        guard ensureScreenRecordingPermission(.repeatLastSelection) else { return }
         naming = CaptureNamingContext.current(frontmostApp: previousApp)
         let wanted = record.rect.standardized
         guard SelectionGeometry.isValid(wanted) else {
@@ -1675,10 +1645,6 @@ final class CaptureFlowController {
     }
 
     // MARK: - 提示
-
-    private func showPermissionAlert() {
-        ScreenPermissionAlert.present()
-    }
 
     private func showError(_ error: Error) {
         let alert = NSAlert()

@@ -52,7 +52,9 @@ final class RecordingFlowController {
         maskWindows.removeAll { !$0.isVisible }
         guard maskWindows.isEmpty, !isPreparing, recorder == nil, panel == nil, !isFinishing else { return }
 
-        guard ensureScreenPermission() else { return }
+        // 没授权：统一权限引导（首次系统弹窗 / 之后打开系统设置）；点了「打开系统设置」时
+        // 记下这次录制入口，授权完回到 tShot 自动继续（见 `ensureScreenRecordingPermission`）
+        guard ensureScreenRecordingPermission(.recording, presentAlert: showPermissionAlert) else { return }
 
         isPreparing = true
         Task { @MainActor in
@@ -68,30 +70,13 @@ final class RecordingFlowController {
         }
     }
 
-    /// 屏幕录制权限检查（选区 / 直达入口共用）：未授权时激活 App、按策略请求系统授权并弹自家说明；
-    /// 已授权时记一次「已授权」（清掉拒绝标记）。返回是否已授权。
-    private func ensureScreenPermission() -> Bool {
-        guard ScreenPermission.isGranted else {
-            if !NSApp.isActive {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            // 系统授权弹窗只弹一次：用户拒绝过就不再调 request（否则 macOS 15+ 每次按热键都重弹），只给自家提示
-            if ScreenPermission.shouldRequest {
-                ScreenPermission.request()
-            }
-            showPermissionAlert()
-            return false
-        }
-        ScreenPermission.noteGranted()
-        return true
-    }
-
     // MARK: - 直达入口（全屏录屏 / 窗口录屏：不进选区遮罩）
 
     /// 全屏录屏直达入口：直接录鼠标所在屏整屏（不进选区遮罩），沿用上次控制条保存的采集选项
     /// （开了倒计时会先倒数、可点 ✕ 取消）。已有选区 / 录制 / 预览进行中时忽略；权限提示与选区录屏一致。
     func startFullScreenRecording() {
-        guard canStartDirectEntry(), ensureScreenPermission() else { return }
+        guard canStartDirectEntry(),
+              ensureScreenRecordingPermission(.fullScreenRecording, presentAlert: showPermissionAlert) else { return }
         let point = NSEvent.mouseLocation
         guard let screen = screen(containing: point),
               let displayID = screen.displayID,
@@ -109,7 +94,8 @@ final class RecordingFlowController {
     /// 排除自家窗口，因为录屏流会排除自家 App；跨屏 / 部分屏外只录所在屏上的可见部分）。
     /// 找不到窗口 / 区域无效只轻提示（beep），权限提示与选区录屏一致。
     func startWindowRecording() {
-        guard canStartDirectEntry(), ensureScreenPermission() else { return }
+        guard canStartDirectEntry(),
+              ensureScreenRecordingPermission(.windowRecording, presentAlert: showPermissionAlert) else { return }
         let point = NSEvent.mouseLocation
         guard let target = WindowCandidateProvider.topmostWindow(at: point, includeOwnWindows: false),
               let screen = hostScreen(for: target.frame),
