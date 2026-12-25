@@ -13,6 +13,10 @@
 - 引导窗高度按中英文文案实测行高动态计算（480 宽；快捷键行高收紧到 28，不再写死 572 高），中英文都不截断
 - 测试：`LaunchGuideDiagnosticsTests` 补引导文案断言（菜单栏图标说明含 设置 → 通用 / 状态栏、设置入口含 ⌘, 与 tShot.app、屏幕录制步骤含 隐私与安全性 / tShot、其他权限含辅助功能 / 麦克风）；`StatusBarVisibilityTests` 补开关文案断言
 
+### 文档：同步测试计数与上架待办，发版自动校验计数
+- `docs/TESTING.md` 更新为当前 59 组 / 5127 项断言；`docs/SANDBOX.md` 上架前待办按现状重写（Bundle ID / 通用二进制已完成，剩余 Hardened Runtime / App Store 证书与物料 / TestFlight，并注明当前经 GitHub / Gitee Releases 分发）
+- `scripts/test.sh` 新增 `--check-docs`：跑完断言后解析输出，校验 `docs/TESTING.md` 的「当前共 N 个测试组、M 项断言」与实际一致，不一致报错退出；`scripts/release.conf` 的 `TEST_CMD` 改为 `bash scripts/test.sh --check-docs`，发版时自动拦截过时计数（同步 `docs/RELEASE.md` 与 release skill）
+
 ## [1.0.50] - 2026-12-25
 
 ### 调整：多窗口「独立截图」改为完整窗口网格平铺（互不重叠）

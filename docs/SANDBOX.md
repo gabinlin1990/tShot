@@ -61,7 +61,11 @@
 
 ## 上架前仍待办
 
-- 正式 Bundle ID（改 ID 会再重置一次 UserDefaults 域，需要迁移策略）、`DEVELOPMENT_TEAM` 与发布证书
-- Hardened Runtime、通用二进制（Intel slice）决定
-- App Store Connect 物料：截图 / 预览 / 描述 / 关键词 / 隐私政策链接 / Review Notes
-- TestFlight 内测
+> 目前对外通过 GitHub / Gitee Releases 分发（Apple Development 证书签名，见 [RELEASE.md](RELEASE.md)）；以下是走 App Store 才需要处理的事项，不阻塞开源发布。
+
+- [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（测试 target 为 `io.github.gabinlin1990.tshotTests`；改 ID 会再重置一次 UserDefaults 域，需要迁移策略）
+- [x] 通用二进制：Release 默认 `arm64 + x86_64`（已实测双架构，见 [DEVELOPMENT.md](DEVELOPMENT.md)）
+- [ ] Hardened Runtime（上架 / 公证需要；当前 Release 签名用 Apple Development，Team `47P7D42GZW`）
+- [ ] App Store 发布证书（Apple Distribution）与公证（notarization）
+- [ ] App Store Connect 物料：截图 / 预览 / 描述 / 关键词 / 隐私政策链接 / Review Notes
+- [ ] TestFlight 内测
