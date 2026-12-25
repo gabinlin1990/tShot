@@ -7,6 +7,11 @@ import XCTest
 /// 断言逻辑与 `scripts/test.sh`（swiftc 命令行）完全共用同一份 `Tests/` 代码，不重复实现。
 /// 说明：`Tests/main.swift`（命令行入口，有顶层代码）不参与本 target。
 final class tShotHarnessTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        resetSharedTestDefaults()   // 每个用例前复位共享偏好（与 scripts/test.sh 入口一致）
+    }
+
     func testOutputTransform() {
         XCTAssertEqual(runOutputTransformTests(), 0, "整图变换（旋转/翻转）断言有失败")
     }
