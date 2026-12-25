@@ -1,4 +1,6 @@
 import Cocoa
+import CoreMedia
+import CoreVideo
 import UniformTypeIdentifiers
 import os
 
@@ -9,18 +11,28 @@ private let longCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?
 /// 选区边框 + 左侧悬浮面板实时预览 → 完成（剪贴板）/ 贴图 / 保存（NSSavePanel）/ 取消。
 /// 面板上还有「自动滚动」开关：只往系统里发滚轮事件（`AutoScrollEventPoster`），
 /// 节奏由 `AutoScrollPlan` 按会话状态自适应；抓帧 / 拼接仍然完全走上面那套流程。
-/// 所有退出路径都走 `finish()`：停掉自动滚动与监测、关掉悬浮窗、回调 `onFinish`。
+/// 所有退出路径都走 `finish()`：停掉自动滚动与流 / 监测、关掉悬浮窗、回调 `onFinish`。
+///
+/// 两条抓帧路径（`LongCaptureStreamFeature` 开关；默认走流，不可用时自动回退轮询）：
+/// 1. **流式（默认）**：会话期间一条 `SCStream`（`ScreenRegionStreamCapturer`：`sourceRect` 只抓选区、
+///    32BGRA、`.best`、不拍光标、60fps）连续抓帧；回调侧**不拷像素**，只把 `(PTS, CVPixelBuffer)` 塞进
+///    有界的 PTS 环（`StreamFrameRing`，8 帧上限）。`workQueue` 上按需挑帧：用行指纹估位移，
+///    位移攒到约 1/8 帧高（目标 1/4）才把那一帧拷进复用的 mmap 帧缓冲喂会话。
+///    某一帧拼不上（重叠不足 / 置信不足）时，环里「上次已处理帧之后、这帧之前」的中间帧还在 ——
+///    按时间顺序逐帧喂给 `LongCaptureSession`（每帧都走正常配准 / 校验，不猜位移、不做链式推断），
+///    中间帧真的补上了内容再重试原来那帧。流起不来（权限 / 系统错误）或中途 `didStopWithError`
+///    → 自动回退轮询抓帧，画布与会话状态原样保留。
+/// 2. **轮询（回退 / 调试开关关掉时）**：`ScreenRegionCapturer` 按 `CapturePacer` 的自适应间隔
+///    （33–120ms）逐帧 `SCScreenshotManager` 抓图，投进有界帧队列（背压、不丢帧）。
 ///
 /// 线程分工（抓帧要快，主线程不能卡；抓帧与配准解耦，不让配准时间串进采样间隔）：
-/// - `monitorTask`：非主线程的抓帧循环，只管按 `CapturePacer` 的间隔抓选区画面（`ScreenRegionCapturer`：
-///   缓存 SCContentFilter + sourceRect 只抓选区），把帧连同抓帧时刻投进有界帧队列，**不等配准**；
-/// - `workQueue`（串行）：从有界帧队列取帧 → 转 PixelBuffer、去重、配准拼接（纯 CPU，会吃掉几毫秒到几十毫秒），
-///   并按每帧结果更新抓帧节奏；队列有上限（`frameQueueCapacity`），配准追不上时抓帧循环就等空位（背压），
-///   既不丢帧也不无限堆积；
+/// - 流回调（`screenQueue`）/ `monitorTask`（非主线程）：只管收帧、进环 / 进队，**不等配准**；
+/// - `workQueue`（串行）：挑帧 → 拷像素 / 转 PixelBuffer → 去重 → 配准拼接（纯 CPU，几毫秒到几十毫秒），
+///   并按每帧结果更新轮询节奏；
 /// - 主线程：只收「画布快照」刷预览，不参与任何像素运算。
 /// - 注意：`@unchecked Sendable` 是「有纪律的跨线程访问」的声明 —— 抓帧开关走 `stateLock`，
-///   抓帧节奏走 `pacerLock`，帧队列走 `frameQueueLock`，会话状态只在 `workQueue` 上读写，
-///   其余（窗口 / 预览图片 / 快照）只在主线程碰。
+///   抓帧节奏走 `pacerLock`，帧队列走 `frameQueueLock`，PTS 环走 `ringLock`，抓帧源走 `streamLock`，
+///   会话状态 / 诊断计数只在 `workQueue` 上读写，其余（窗口 / 预览图片 / 快照）只在主线程碰。
 final class LongCaptureController: @unchecked Sendable {
     private let screen: NSScreen
     /// 选区（全局屏幕坐标，点）
@@ -64,6 +76,42 @@ final class LongCaptureController: @unchecked Sendable {
     /// 预览用缩小版 CGImage 缓存（只在 workQueue 读写；画布变了才重新生成）
     private var previewCache: CGImage?
     private var captureErrorText: String?
+
+    // MARK: 流式抓帧（SCStream 连续抓帧 + PTS 环 + 中间帧补拼；不可用时回退轮询）
+
+    /// 流里的一帧（PTS + 像素缓冲；回调侧不拷像素）
+    private typealias StreamFrame = StreamFrameRing<CVPixelBuffer>.Frame
+    /// 是否启用流式抓帧（隐藏调试开关，默认开；关掉强制走轮询抓帧）
+    private let streamEnabled: Bool
+    /// 当前那条流的抓帧源（只在 `streamLock` 下读写；`finish()` 要能随时停流）
+    private let streamLock = NSLock()
+    private var streamCapturer: ScreenRegionStreamCapturer?
+    /// 已经明确停过流（`finish()` / 回退）：之后不再起流、也不再回退
+    private var streamStopRequested = false
+    /// 已经回退到轮询抓帧了（流起不来 / 中途被系统停掉）：之后不再走流
+    private var didFallBackToPolling = false
+    /// PTS 环（流回调写、workQueue 读；只在 `ringLock` 下读写）
+    private let ringLock = NSLock()
+    private var ring = StreamFrameRing<CVPixelBuffer>(capacity: StreamFramePolicy.ringCapacity)
+    /// 是否已经排了一次「消费 PTS 环」的任务（60fps 下不必每帧往 workQueue 抛一次）
+    private var drainScheduled = false
+    /// 下一次消费时拿到的流帧尺寸（sourceRect 没生效时按选区裁，兜底口径同轮询抓帧；只在 workQueue 上读写）
+    private var streamPixelSize: CGSize?
+    /// 上次真正喂给会话的那一帧的 PTS：中间帧补拼只认它之后、当前帧之前的帧（只在 workQueue 上读写）
+    private var lastProcessedPTS: CMTime?
+    /// 上次处理帧的指纹（同一路流的 32BGRA 布局）：估下一帧位移用；`lastStreamSignaturesHorizontal`
+    /// 记住它是行指纹（垂直滚动）还是列指纹（横向滚动）——换了轴向就当没有基准，下一帧直接处理
+    /// （只在 workQueue 上读写）
+    private var lastStreamSignatures: [UInt64]?
+    private var lastStreamSignaturesHorizontal = false
+    /// 指纹缓存（按入环序号 + 轴向存，避免 60fps 下反复重算同一帧；只在 workQueue 上读写）
+    private var streamSignatureCache: [StreamSignatureKey: [UInt64]] = [:]
+    private struct StreamSignatureKey: Hashable {
+        let frameID: Int
+        let horizontal: Bool
+    }
+    /// 每会话诊断计数（只在 workQueue 上读写，`finish()` 里同步取一次打汇总）
+    private var stats = LongCaptureStats()
 
     // MARK: 自动滚动（只发滚动事件；抓帧 / 拼接完全沿用现有流程）
 
@@ -156,6 +204,7 @@ final class LongCaptureController: @unchecked Sendable {
         self.session = LongCaptureSession(config: config)
         let autoScrollEnabled = AutoScrollFeature.isEnabled()
         self.autoScrollEnabled = autoScrollEnabled
+        self.streamEnabled = LongCaptureStreamFeature.isEnabled()
         let previewRect = LongCapturePreviewLayout.rects(
             in: CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize(showsAutoScroll: autoScrollEnabled)),
             showsAutoScroll: autoScrollEnabled
@@ -168,14 +217,20 @@ final class LongCaptureController: @unchecked Sendable {
 
     func start() {
         presentOverlays()
+        // 贴图窗口照常入画（按窗口号白名单），浮窗（遮罩 + 预览面板）显式排除；两条抓帧路径共用这套名单
+        let includingWindows = Set(PinManager.shared.windowNumbers)
         capturer = ScreenRegionCapturer(
             screen: screen,
             selection: selectionScreenRect,
-            includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+            includingOwnWindowNumbers: includingWindows,
             excludingOwnWindowNumbers: overlayWindowNumbers
         )
         restorePreviousApp()
-        startMonitoring()
+        if streamEnabled {
+            startStreamMonitoring(includingOwnWindowNumbers: includingWindows)
+        } else {
+            startMonitoring()
+        }
         scheduleDebugAutoScrollIfRequested()
     }
 
@@ -317,6 +372,253 @@ final class LongCaptureController: @unchecked Sendable {
         }
     }
 
+    // MARK: - 流式抓帧（SCStream 连续抓帧 → PTS 环 → 按位移挑帧 / 中间帧补拼）
+
+    /// 起流：等浮窗上屏 → 建 `ScreenRegionStreamCapturer`（与轮询抓帧共用 filter / 排除口径）→ `startCapture`。
+    /// 起流失败（权限 / 系统错误）→ 自动回退轮询抓帧，画布与会话状态不丢。
+    private func startStreamMonitoring(includingOwnWindowNumbers: Set<CGWindowID>) {
+        let overlayIDs = overlayWindowNumbers
+        let excludingIDs = overlayWindowNumbers
+        monitorTask = Task { [weak self] in
+            guard let self else { return }
+            _ = await self.waitUntilOverlaysOnScreen(overlayIDs)
+            if Task.isCancelled || self.isFinished { return }
+            let source = ScreenRegionStreamCapturer(
+                screen: self.screen,
+                selection: self.selectionScreenRect,
+                includingOwnWindowNumbers: includingOwnWindowNumbers,
+                excludingOwnWindowNumbers: excludingIDs
+            )
+            self.setStreamCapturer(source)
+            do {
+                try await source.start(
+                    onFrame: { [weak self] frame in
+                        self?.handleStreamFrame(pts: frame.pts, pixelBuffer: frame.pixelBuffer)
+                    },
+                    onStop: { [weak self] reason in
+                        // 中途被系统停掉（权限被收回 / 屏幕配置变化）：回主线程回退轮询
+                        DispatchQueue.main.async { self?.fallbackToPolling(reason: reason) }
+                    }
+                )
+                // 记下选区像素尺寸（sourceRect 没生效时按它裁）：同步写到 workQueue，别和第一帧的处理抢
+                let size = source.expectedPixelSize
+                self.workQueue.sync { self.streamPixelSize = size }
+            } catch {
+                let reason = error.localizedDescription
+                DispatchQueue.main.async { [weak self] in self?.fallbackToPolling(reason: reason) }
+            }
+        }
+    }
+
+    /// 流式抓帧不可用（起流失败 / 中途 `didStopWithError` / 首帧重建 filter 后仍起不来）：
+    /// 回退到原有轮询抓帧路径。**画布与会话状态原样保留**（只换抓帧来源，已拼好的长图不受影响）。
+    /// 只在主线程调。
+    private func fallbackToPolling(reason: String) {
+        guard !isFinished, !didFallBackToPolling, !isStreamingStopped else { return }
+        didFallBackToPolling = true
+        stopStreamSource()
+        monitorTask?.cancel()
+        monitorTask = nil
+        longCaptureLogger.info("长截图流式抓帧不可用，回退轮询抓帧：\(reason, privacy: .public)")
+        // 环里残留的是已停掉那条流的帧：丢掉（顺带清「上一帧 / 已处理 PTS」状态），别和轮询帧混在一起
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.discardStreamFrames()
+            self.stats.fallbacks += 1
+        }
+        startMonitoring()
+    }
+
+    /// SCStream 回调（在流自己的串行队列上）：只把 `(PTS, 像素缓冲)` 记进有界 PTS 环 —— 不拷像素、不配准；
+    /// 暂停 / 结束时直接丢弃。真正的挑帧与拼接在 `workQueue` 上按需做。
+    private func handleStreamFrame(pts: CMTime, pixelBuffer: CVPixelBuffer) {
+        guard !isPaused, !isFinished else { return }
+        ringLock.lock()
+        ring.append(pts: pts, payload: pixelBuffer)
+        let needSchedule = !drainScheduled
+        if needSchedule { drainScheduled = true }
+        ringLock.unlock()
+        guard needSchedule else { return }
+        workQueue.async { [weak self] in self?.drainStreamOnWorkQueue() }
+    }
+
+    /// 工作队列上：消费 PTS 环 —— 按位移挑帧（位移攒到约 1/8 帧高才拷像素，目标 1/4 帧高），
+    /// 只把选中那帧拷进复用的 mmap 帧缓冲喂给会话。环里没有够位移的帧就返回（帧留着当补拼素材）。
+    private func drainStreamOnWorkQueue() {
+        while true {
+            guard !isFinished, !isPaused else {
+                discardStreamFrames()
+                return
+            }
+            ringLock.lock()
+            drainScheduled = false
+            let frames = ring.frames
+            let enqueued = ring.enqueuedCount
+            ringLock.unlock()
+            stats.received = max(stats.received, enqueued)
+            pruneStreamSignatureCache(keeping: frames)
+            let pending: [StreamFrame]
+            if let last = lastProcessedPTS {
+                pending = frames.filter { CMTimeCompare($0.pts, last) > 0 }
+            } else {
+                pending = frames
+            }
+            guard !pending.isEmpty, let chosen = selectStreamFrame(from: pending) else { return }
+            consumeStreamFrame(chosen)
+        }
+    }
+
+    /// 从待处理帧里挑一帧：位移攒到 ≥ 1/8 帧高才拷像素（太密的帧留在环里当补拼素材）。
+    /// - Returns: nil = 都还太密（等后面的帧攒够位移）
+    private func selectStreamFrame(from pending: [StreamFrame]) -> StreamFrame? {
+        // 垂直滚动用行指纹（行号当「线号」）；横向滚动用列指纹（列号当「线号」，向右 = 正）
+        let horizontal = session.direction?.isHorizontal == true
+        for frame in pending {
+            guard let signatures = streamSignatures(for: frame, horizontal: horizontal) else { continue }
+            let shift: Int?
+            if let previous = lastStreamSignatures, lastStreamSignaturesHorizontal == horizontal {
+                shift = FrameChangeProbe.estimateShift(previous: previous, current: signatures)
+            } else {
+                shift = nil
+            }
+            let frameLines = horizontal
+                ? CVPixelBufferGetWidth(frame.payload)
+                : CVPixelBufferGetHeight(frame.payload)
+            if StreamFramePolicy.decide(shiftLines: shift, frameLines: frameLines) == .process { return frame }
+        }
+        return nil
+    }
+
+    /// 处理选中的那一帧：拷像素 → 共同核心（去重 + 配准拼接）。
+    /// 拼不上（重叠不足 / 置信不足）且环里还有「上次已处理帧之后、这一帧之前」的中间帧时，
+    /// 按时间顺序把中间帧逐帧喂给会话（每帧都走正常配准 / 校验，**不猜位移、不做链式位置推断**），
+    /// 中间帧真的补上了内容再重试原来那帧。
+    private func consumeStreamFrame(_ frame: StreamFrame) {
+        let previousPTS = lastProcessedPTS
+        stats.selected += 1
+        let first = feedStreamFrame(frame)
+        if case .failed(let failure)? = first.result {
+            let intermediates = ringLock.withLock { ring.intermediates(after: previousPTS, before: frame.pts) }
+            if StreamFramePolicy.shouldBackfill(failure: failure, intermediateCount: intermediates.count) {
+                var canvasGrew = false
+                for middle in intermediates {
+                    guard !isPaused, !isFinished else { break }
+                    stats.backfillFrames += 1
+                    if feedStreamFrame(middle).result?.grewCanvas == true { canvasGrew = true }
+                }
+                // 中间帧真的补上了内容才重试原帧（否则重试必然还是同样的失败，白花一次配准）
+                if canvasGrew, !isPaused, !isFinished {
+                    if feedStreamFrame(frame).result?.grewCanvas == true { stats.backfillRecovered += 1 }
+                }
+            }
+        }
+        // 无论成没成，这一帧都算「处理过了」：环里不比它新的帧不再当中间帧用（否则会反复补拼同一帧）
+        lastProcessedPTS = frame.pts
+        ringLock.lock()
+        ring.dropUpTo(frame.pts)
+        ringLock.unlock()
+    }
+
+    /// 工作队列上：把一个流帧拷进复用的 mmap 帧缓冲 → 共同核心（去重 + 配准拼接）
+    private func feedStreamFrame(_ frame: StreamFrame) -> FrameOutcome {
+        let skipped = FrameOutcome(result: nil, snapshot: CanvasSnapshot())
+        guard !isPaused, !isFinished else { return skipped }
+        let horizontal = session.direction?.isHorizontal == true
+        if let signatures = streamSignatures(for: frame, horizontal: horizontal) {
+            lastStreamSignatures = signatures
+            lastStreamSignaturesHorizontal = horizontal
+        }
+        guard let buffer = acquireFrameBuffer(from: frame) else { return skipped }
+        let outcome = stitchOnWorkQueue(buffer)
+        // 和轮询路径一样：只有真的拼出东西 / 报错才回主线程刷预览（.ignored 的空闲帧不打扰 UI）
+        if !isPaused, !isFinished, let result = outcome.result, result != .ignored {
+            DispatchQueue.main.async { [weak self] in self?.apply(outcome) }
+        }
+        return outcome
+    }
+
+    /// 把流帧画进一块复用的 mmap 帧缓冲（和轮询路径同一套轮换复用，不每帧 malloc）。
+    /// `sourceRect` 没生效（拿回来的是整屏）时按选区裁一次，保证交给拼接的一定是选区画面。
+    private func acquireFrameBuffer(from frame: StreamFrame) -> CanvasBuffer? {
+        let width = CVPixelBufferGetWidth(frame.payload)
+        let height = CVPixelBufferGetHeight(frame.payload)
+        guard width > 0, height > 0 else { return nil }
+        var targetWidth = width
+        var targetHeight = height
+        var crop: ((CGImage) -> CGImage?)?
+        if let expected = streamPixelSize, Int(expected.width) != width || Int(expected.height) != height {
+            targetWidth = Int(expected.width)
+            targetHeight = Int(expected.height)
+            let screen = self.screen
+            let selection = self.selectionScreenRect
+            crop = { image in try? ScreenCapturer.crop(image, screen: screen, globalRect: selection) }
+        }
+        let buffer = takeFrameBuffer(width: targetWidth, height: targetHeight)
+        guard StreamFrameImage.draw(frame.payload, into: buffer, crop: crop) else { return nil }
+        return buffer
+    }
+
+    /// 流帧的指纹（估位移用；缓存按入环序号 + 轴向存，60fps 下同一帧不重复算）
+    private func streamSignatures(for frame: StreamFrame, horizontal: Bool) -> [UInt64]? {
+        let key = StreamSignatureKey(frameID: frame.id, horizontal: horizontal)
+        if let cached = streamSignatureCache[key] { return cached }
+        let signatures = horizontal
+            ? StreamFrameImage.columnSignatures(frame.payload)
+            : StreamFrameImage.lineSignatures(frame.payload)
+        guard let signatures else { return nil }
+        streamSignatureCache[key] = signatures
+        return signatures
+    }
+
+    /// 丢掉已经不在环里的指纹缓存（最多 8 帧，顺手 prune 一下）
+    private func pruneStreamSignatureCache(keeping frames: [StreamFrame]) {
+        guard streamSignatureCache.count > frames.count else { return }
+        let alive = Set(frames.map(\.id))
+        streamSignatureCache = streamSignatureCache.filter { alive.contains($0.key.frameID) }
+    }
+
+    /// 丢掉 PTS 环里的帧 + 流式抓帧的「上一帧」状态（暂停 / 恢复 / 结束 / 回退时用：
+    /// 不能把暂停期间的旧帧拼进恢复后的画布）。只在 workQueue 上调。
+    private func discardStreamFrames() {
+        ringLock.lock()
+        ring.removeAll()
+        drainScheduled = false
+        ringLock.unlock()
+        lastProcessedPTS = nil
+        lastStreamSignatures = nil
+        lastStreamSignaturesHorizontal = false
+        streamSignatureCache.removeAll()
+    }
+
+    private func setStreamCapturer(_ source: ScreenRegionStreamCapturer) {
+        streamLock.lock()
+        let finished = isFinished
+        if finished {
+            streamLock.unlock()
+            source.stop()   // 起流期间会话已经结束：别把流留在系统里
+            return
+        }
+        streamCapturer = source
+        streamLock.unlock()
+    }
+
+    /// 停流并放掉抓帧源（结束 / 回退时调；幂等）。`stop()` 之后不会再有帧回调。
+    private func stopStreamSource() {
+        streamLock.lock()
+        let source = streamCapturer
+        streamCapturer = nil
+        streamStopRequested = true
+        streamLock.unlock()
+        source?.stop()
+    }
+
+    /// 是否已经明确停过流（`finish()` / 回退之后不再起流、也不再回退）
+    private var isStreamingStopped: Bool {
+        streamLock.lock()
+        defer { streamLock.unlock() }
+        return streamStopRequested
+    }
+
     // MARK: - 有界队列与抓帧节奏（抓帧循环 ↔ workQueue 共享）
 
     private var frameQueueHasSpace: Bool {
@@ -368,6 +670,7 @@ final class LongCaptureController: @unchecked Sendable {
     /// 抓帧循环不等它（解耦），它也不等抓帧循环（队列空就直接返回）。
     private func drainFramesOnWorkQueue() {
         while !isPaused, !isFinished, let frame = dequeueFrame() {
+            stats.received += 1
             let outcome = processOnWorkQueue(frame.image)
             adaptPacer(from: outcome, capturedAt: frame.capturedAt)
             // 和原来一样：只有真的拼出东西 / 报错才回主线程刷预览（.ignored 的空闲帧不打扰 UI）
@@ -392,11 +695,21 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 工作队列上的像素活（只碰工作队列的私有状态：session / lastSeenFrame / canvasVersion）：
     /// 把新帧画进 mmap 帧缓冲（轮换复用、不每帧 malloc）、和上一帧一样就跳过、变了就喂给会话，
-    /// 最后把「画布快照」当结果带回主线程
+    /// 最后把「画布快照」当结果带回主线程。轮询抓帧的入口（流式抓帧走 `stitchOnWorkQueue`）
     private func processOnWorkQueue(_ image: CGImage) -> FrameOutcome {
         let skipped = FrameOutcome(result: nil, snapshot: CanvasSnapshot())
         guard !isPaused, !isFinished else { return skipped }
         guard let buffer = acquireFrameBuffer(from: image) else { return skipped }
+        return stitchOnWorkQueue(buffer)
+    }
+
+    /// 去重 + 配准拼接的共同核心（轮询抓帧与流式抓帧共用，判定语义完全一致）：
+    /// 这一帧已经画进 mmap 帧缓冲，这里做「和上一帧一样 / dHash 近似静止」的低成本去重，
+    /// 过了就交给 `LongCaptureSession` 正常配准 / 校验，并更新预览缓存与诊断计数
+    private func stitchOnWorkQueue(_ buffer: CanvasBuffer) -> FrameOutcome {
+        let skipped = FrameOutcome(result: nil, snapshot: CanvasSnapshot())
+        guard !isPaused, !isFinished else { return skipped }
+        stats.processed += 1
         let view = buffer.view
         if let last = lastSeenFrame, last.matches(buffer) {
             // 和上一帧完全一样：这块新帧缓冲留着下次复用
@@ -410,7 +723,9 @@ final class LongCaptureController: @unchecked Sendable {
             lastSeenFrame = buffer
             lastSeenHash = frameHash
             reuseAsScratch(previous, matching: buffer)
-            return FrameOutcome(result: .ignored, snapshot: makeSnapshot())
+            let result = LongCaptureSession.FrameResult.ignored
+            stats.record(result)
+            return FrameOutcome(result: result, snapshot: makeSnapshot())
         }
         // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔 + 给配准一个搜索窗口提示（带符号，正数 = 向下滚）
         var shiftFraction: Double?
@@ -440,9 +755,8 @@ final class LongCaptureController: @unchecked Sendable {
         default:
             break
         }
-        if case .failed(let failure) = result {
-            longCaptureLogger.info("长图这一帧没拼上: \(String(describing: failure))")
-        }
+        // 失败不逐帧打日志（流式 60fps 下会刷屏）：会话结束时统一打一条汇总（见 `finish()`）
+        stats.record(result)
         if AutoScrollTrace.shared.isEnabled {
             var frameTrace: [String: Any] = [
                 "canvasH": session.canvas?.height ?? -1,
@@ -473,18 +787,20 @@ final class LongCaptureController: @unchecked Sendable {
         return FrameOutcome(result: result, snapshot: makeSnapshot(), shiftFraction: shiftFraction)
     }
 
-    /// 取一块帧缓冲并把新帧画进去：优先复用上一轮留下的 scratch（同尺寸 mmap 缓冲），没有就新建
+    /// 取一块可用的 mmap 帧缓冲：优先复用上一轮退下来的 scratch（同尺寸），没有就新建
+    private func takeFrameBuffer(width: Int, height: Int) -> CanvasBuffer {
+        let scratch = frameScratch
+        frameScratch = nil
+        if let scratch, scratch.width == width, scratch.maxRows == height { return scratch }
+        return CanvasBuffer(width: width, maxRows: height)
+    }
+
+    /// 取一块帧缓冲并把新帧画进去（轮询抓帧：`CGImage` 入口）
     private func acquireFrameBuffer(from image: CGImage) -> CanvasBuffer? {
         let width = image.width
         let height = image.height
         guard width > 0, height > 0 else { return nil }
-        let buffer: CanvasBuffer
-        if let scratch = frameScratch, scratch.width == width, scratch.maxRows == height {
-            buffer = scratch
-        } else {
-            buffer = CanvasBuffer(width: width, maxRows: height)
-        }
-        frameScratch = nil
+        let buffer = takeFrameBuffer(width: width, height: height)
         guard buffer.replace(with: image) else { return nil }
         return buffer
     }
@@ -519,7 +835,6 @@ final class LongCaptureController: @unchecked Sendable {
                 "version": canvasVersion
             ])
         }
-
         return CanvasSnapshot(preview: previewCache,
                               pixelWidth: session.outputPixelWidth,
                               pixelHeight: session.outputPixelHeight,
@@ -816,6 +1131,7 @@ final class LongCaptureController: @unchecked Sendable {
         // 保存面板可能开着很久：暂停期间先放掉「上一帧」和预览缩略图（画布要留着，取消后还得继续拼）
         workQueue.sync {
             self.discardQueuedFrames()   // 暂停前还没配准的帧一并丢掉
+            self.discardStreamFrames()   // 流式抓帧同理：暂停期间的帧直接丢，不许拼进恢复后的画布
             self.lastSeenFrame = nil
             self.frameScratch = nil
             self.lastSeenHash = nil
@@ -891,6 +1207,7 @@ final class LongCaptureController: @unchecked Sendable {
             _ = await self.waitUntilOverlaysOnScreen(ids)
             guard !self.isFinished else { return }
             self.discardQueuedFrames()  // 暂停期间抓到的残留帧不留到恢复后
+            self.workQueue.sync { self.discardStreamFrames() }  // 流式：环里的陈旧帧 + 上一帧状态一并清掉
             self.isPaused = false
         }
     }
@@ -906,6 +1223,8 @@ final class LongCaptureController: @unchecked Sendable {
         stopAutoScroll(reason: .finished)
         monitorTask?.cancel()
         monitorTask = nil
+        // 流式抓帧只在会话期间存活：结束 / 取消立刻停流（`stop()` 之后不会再有帧回调）
+        stopStreamSource()
         // 与截图遮罩一致：close() + 断开 contentView，立刻释放视图 / 快照引用（不等 AppKit 回收窗口）
         overlayWindow?.close()
         overlayWindow?.contentView = nil
@@ -918,14 +1237,22 @@ final class LongCaptureController: @unchecked Sendable {
         // 正在跑的一次抓帧处理也会在它前面排完），避免 async 清理还没跑控制器先释放导致跳过 / 延迟。
         capturer = nil
         snapshot = CanvasSnapshot()
-        workQueue.sync {
+        let summary = workQueue.sync { () -> String in
             self.discardQueuedFrames()
+            self.discardStreamFrames()
             self.lastSeenFrame = nil
             self.frameScratch = nil
             self.lastSeenHash = nil
             self.lastProcessedCaptureDate = nil
             self.previewCache = nil
             self.session = LongCaptureSession(config: self.config)
+            // 诊断：每会话只在结束打一条汇总（收帧 / 处理 / 拼入 / 失败分类 / 中间帧补回），不逐帧刷屏
+            let snapshot = self.stats
+            self.stats = LongCaptureStats()
+            return snapshot.received > 0 || snapshot.processed > 0 ? snapshot.summary : ""
+        }
+        if !summary.isEmpty {
+            longCaptureLogger.info("\(summary, privacy: .public)")
         }
         let callback = onFinish
         onFinish = nil

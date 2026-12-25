@@ -135,6 +135,7 @@ swiftc -O \
   tShot/Capabilities/LongCapture/FixedBand.swift \
   tShot/Capabilities/LongCapture/CapturePacing.swift \
   tShot/Capabilities/LongCapture/FrameChange.swift \
+  tShot/Capabilities/LongCapture/StreamFrameBuffer.swift \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
   tShot/Capabilities/Recording/RecordingTrimmer.swift \
   tShot/Domain/RecordingTrim.swift \
@@ -142,6 +143,7 @@ swiftc -O \
   tShot/Domain/AutoScrollPlan.swift \
   tShot/Domain/BoundedFrameQueue.swift \
   tShot/Domain/AutoScrollFeature.swift \
+  tShot/Domain/LongCaptureStreamFeature.swift \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/SemVer.swift \
   tShot/Domain/UpdateFeed.swift \
@@ -180,6 +182,7 @@ swiftc -O \
   Tests/Capabilities/LongCapture/BlockRegistrationTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
+  Tests/Capabilities/LongCapture/LongCaptureStreamTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
   Tests/Domain/AutoScrollPlanTests.swift \
   Tests/Capabilities/LongCapture/CanvasBufferTests.swift \

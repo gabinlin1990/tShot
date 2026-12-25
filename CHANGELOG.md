@@ -13,6 +13,15 @@
 - `docs/FEATURES.md` 去掉重复的长截图已知限制条目，修正「长截图不支持标注」为模式内不支持、完成 / 保存入库后可在历史窗口补标注，控制条就绪宽度更新为 752；`docs/RELEASE_NOTES.md` 补本轮用户可见发版说明
 - CI：`actions/checkout` v4 → v5（消 Node.js 20 弃用警告）；本地已验证 `xcodebuild -project tShot.xcodeproj -scheme tShot -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build` 通过
 
+### 变更：长截图抓帧改用 SCStream 连续抓帧（PTS 环缓冲 + 中间帧补拼 + 自动回退）
+- **流式抓帧（默认）**：长截图会话期间用一条 `SCStream` 连续抓选区（`sourceRect` 只抓选区 / 32BGRA / `captureResolution = .best` / 不拍光标 / `minimumFrameInterval` 1/60 / `queueDepth` 3），只取 `SCFrameStatus == .complete` 的帧并带上 `CMSampleBuffer` PTS；filter / 配置与轮询抓帧共用 `ScreenRegionCapturer.preparePlan`（同一套自家窗口排除：显式浮窗 windowNumber ∪ CGWindowList PID ∪ bundleID，贴图窗照常入画；等自家窗口被 SCK 列出；同样做首帧边框蓝线自检）
+- **帧不逐帧全量拷贝**：流回调只把 `(PTS, CVPixelBuffer)` 塞进有界 PTS 环（`StreamFrameRing`，容量 8，满了挤掉最旧，避免滞留过多像素缓冲）；`workQueue` 上按需挑帧——用行指纹 / 列指纹估带符号位移（垂直滚动用行指纹、横向滚动用列指纹；直接在锁住的像素区抽样，不拷像素；正 = 向下/向右、负 = 向上/向左，按幅度挑帧），位移攒到约 1/8 帧高（目标仍是 1/4 帧高）才把那一帧画进两块轮换复用的 mmap 帧缓冲喂 `LongCaptureSession`，去重（逐字节相同 / `DHash` 近似静止）与配准判定与轮询路径完全共用
+- **中间帧补拼**：某帧 `add` 返回 `.failed`（重叠不足 / 置信不足）且环里还有「上次已处理帧之后、当前帧之前」的未处理中间帧时，按时间顺序把这些中间帧逐帧喂给 `LongCaptureSession`（每帧都走正常配准 / 校验，不猜位移、不做链式位置推断），中间帧真的补上内容后再重试原来那帧；`ambiguous`（重复内容）/ `sizeMismatch` 不补拼。失败提示语义不变（仍是「滚慢一点」/「对齐存在风险」，未拼上的部分不入图）
+- **自动回退 + 生命周期**：起流失败（权限 / 系统错误 / 首帧重建 filter 后仍失败）或中途 `didStopWithError` → 自动回退到原 `ScreenRegionCapturer` 轮询抓帧，画布与会话状态不丢；结束 / 取消立刻停流；暂停（保存面板）期间帧直接丢弃，恢复前清掉环里陈旧帧与「上一帧 / 已处理 PTS」状态，暂停期旧帧不会被拼进去；配准仍在 `workQueue`，主线程只刷预览
+- **诊断**：每会话只在结束用现有 Logger 打一条汇总（收帧 / 跳过 / 处理 / 拼入 / 失败分类计数 / 中间帧补回 / 回退次数），不再逐帧打「这一帧没拼上」日志
+- **隐藏调试开关**：`Domain/LongCaptureStreamFeature`（`tShot.longCapture.streamCapture` / `TSHOT_LONG_CAPTURE_STREAM`，优先级环境变量 > defaults > 默认 true），置 false 强制走原轮询路径做 A/B 对比；不新增用户可见设置项
+- 测试：新增测试组 `LongCaptureStreamTests`（开关解析、PTS 环有界与中间帧挑选、选帧与补拼决策、会话诊断汇总、行 / 列指纹版位移估计（带符号、带行填充像素区），以及端到端模拟：太密的帧跳过 → 大跳失败 → 中间帧补拼 → 重试成功、画布逐像素一致无重复无错位，暂停后丢帧不拼旧画面）；文档同步 `docs/FEATURES.md` / `docs/ARCHITECTURE.md` / `docs/TESTING.md`
+
 ### 新增：录屏增强（实时标注 / 按键显示 / 摄像头画中画 / 麦克风设备选择 / 音量表）
 - **实时标注**：控制条新增 `✓ 标注`（默认关）；开启后录制中出现小工具条（操作 / 箭头 / 方框 / 椭圆 / 画笔 / 撤销 / 清空），选绘图工具后可在录屏区拖拽画标注，`操作` 恢复点击穿透；标注通过 `AnnotationPainter` 烧进视频帧（录制期间可多笔累积 / 逐笔撤销）
 - **键盘按键显示**：控制条新增 `✓ 按键`（默认关）；录制中用全局 + 本地 NSEvent 监听 keyDown，拼成 `⌘ C` / `⇧⌘ A` / `Space` / `←` 等键名，底部居中显示按键胶囊（停留 2.4 秒、最后 0.45 秒淡出、最多同时 4 个）；无输入监控权限时静默降级为只记 tShot 内按键
