@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复：长截图自动滚动反馈滞后 / 单帧拼不上时卡死与闭环换算失真
+- 闭环调速：同一失败数下试探滚动只发一次；按实测「画布高度增量 ÷ 已发滚轮行数」平滑缩放步长，底部截断 / 反馈滞后时不再失真；单帧没拼上且无在途滚动时不再误判「到底」而中途停滚
+- 新增 `AutoScrollTicker` 把每拍接线（发滚轮 / 读反馈 / 判停）抽成可测层，`LongCaptureController` 改走该层；新增虚拟时钟闭环仿真 `AutoScrollLoopTests`（随机世界 + 参数扫掠）与 `AutoScrollTickerTests`，`AutoScrollPlanTests` 对齐闭环调速语义
+- 测试：全量 `scripts/test.sh --check-docs` 通过
+
 ### 开发：本地 CI 脚本（与线上 CI 同口径）
 - 新增 `scripts/ci-local.sh`：依次跑 `scripts/test.sh`（typecheck + 断言）与 `xcodebuild test`（验证 Xcode 工程 / `tShotTests` target 配置），零第三方依赖、不联网、`CODE_SIGNING_ALLOWED=NO`
 - 自动定位 Xcode：优先 `DEVELOPER_DIR`，其次 `xcode-select -p`，兜底 `/Applications/Xcode.app`（系统仅装 Command Line Tools 时也能跑）
@@ -36,6 +41,8 @@
 - 架构：新增 `RecordingOverlayState`（线程安全叠加层状态）、`RecordingCompositor`（有叠加内容才复制帧并合成，32BGRA 像素缓冲 + CoreGraphics/CoreText，抓屏流固定 32BGRA）、`RecordingOverlayLayout` / `RecordingKeystroke` / `AudioLevelMeter`（纯逻辑），`CameraCapture`（摄像头采样）；`RecordingOptions` 新增 `microphoneDeviceID` / `liveAnnotation` / `displaysKeystrokes` / `showsCamera`；控制条就绪态加宽到 752（新增 3 个开关，键盘焦点顺序与 VoiceOver 同步）
 - 测试：新增 `RecordingOverlayTests`（按键文字 / 淡出、叠加几何、音量表、状态柜、选项持久化与老快照回退、合成器像素级验证：标注方向 / 画中画 / 按键胶囊）；`AccessibilityItemsTests` / `AccessibilityAuditTests` 同步控制条新控件
 
+## [1.0.54] - 2026-12-25
+
 ### 新增：箭头 / 直线样式（实线·虚线·点线 + 单向 / 双向箭头）
 - `Annotation` 增加 `lineStyle`（`LineDashStyle`: 实线 / 虚线 / 点线；`ArrowHeadStyle`: 单向 / 双向）；`AnnotationPainter` 按线型设置虚线模式（点线用短实段 + 圆头），箭头头部始终实线，双向在尾端展开反向箭头翼；`AnnotationGeometry.arrowHeads` 统一计算两端头部，叠加层包围盒 / 无障碍 frame 同步覆盖尾端箭头
 - 属性区：箭头 / 直线显示**线型**按钮（显示当前文字、点击弹菜单切换），箭头另显示**箭头方向**按钮（显示单向 / 双向、点击切换）；选中标注时作用于所有选中箭头 / 直线并可撤销，否则改当前工具默认；按工具记忆并持久化到 `ToolStyleStore`（老快照 / 未知值回退实线 + 单向）
@@ -52,6 +59,8 @@
 - **画笔橡皮擦工具**：新增第 10 个标注工具 `.eraser`（工具栏图标 + 默认快捷键 **E**，属性区只显示橡皮大小滑块 8–48 点、不显示颜色区，样式独立持久化）；沿拖动路径擦除画笔 / 高亮笔笔迹（`AnnotationGeometry.erasing`：剔除半径内点，擦断拆成多段并沿用颜色 / 线宽，整段擦空丢弃，方框/箭头/文本等不参与）；一次拖动从按下前快照重算、松手整体记一步撤销，支持点击擦除
 - 本地化：新增橡皮擦 / 上移一层 / 下移一层 / 先选中标注 / 橡皮大小等 8 条文案，9 份译文表同步补齐（每语言 544 条）
 - 测试：`AnnotationSessionTests` / `DocumentModelTests` / `AnnotationToolsTests` / `SelectionInteractionTests` / `SelectionDragStateTests` / `SelectionShortcutsTests` / `ToolbarLayoutTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言（合并 main 后 62 组 / 5685 项）
+
+## [1.0.53] - 2026-12-25
 
 ### 新增：长截图支持向左 / 向右横向滚动（转置复用纵向管线 + 水平固定栏处理）
 - `LongCaptureSession` 默认候选四向；水平方向在会话内把每帧裁掉原画面顶/底固定栏后转置成内部纵向帧（向右 = 内部 `.down`、向左 = 内部 `.up`），直接复用既有配准 / 追加 / 向上前插 / 反向忽略逻辑，锁定后保存内部条带高度与转置帧复用缓冲
@@ -106,6 +115,8 @@
 - 权限引导：全屏 / 窗口录屏直达也接入「授权后自动继续」（`PermissionResumeAction.fullScreenRecording` / `.windowRecording`）
 - 纯逻辑：`RecordingGeometry.fullScreenRegion` / `windowRegion`（窗口与所在屏可见交集 / 非法回退 nil）；`WindowCandidateProvider.topmostWindow` 新增 `includeOwnWindows`（窗口录屏排除自家窗口，窗口截图行为不变）
 - 测试：`HotKeyConfigTests` / `HotKeyConflictTests` / `LaunchGuideDiagnosticsTests` / `L10nTooltipTests` 同步新槽位与译文计数；`RecordingTests` 补全屏 / 窗口录屏区域（完整 / 部分出屏 / 屏外 / 非法）
+
+## [1.0.52] - 2026-12-25
 
 ### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
 - 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
@@ -174,6 +185,8 @@
 
 ### 修复：长截图自动滚动到页面底部后空转
 - 页面滚到底后画布高度不再增长，原先 `AutoScrollPlan` 只认「拼不上 / 到上限 / 对齐歧义」，会一直发滚轮事件空转；现在 `Feedback` 带上 `canvasHeight`，`AutoScrollPlan` 每拍比对——连续 `noProgressStopBeats`（默认 12 拍，约 1.6 秒）画布高度没有增长就自动停止（`AutoScrollStopReason.noProgress`，警告行提示「可能已滚到底」），中途画布长高则计数清零，拿不到画布尺寸（`nil`）不参与判断
+
+## [1.0.51] - 2026-12-25
 
 ### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure
