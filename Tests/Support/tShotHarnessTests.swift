@@ -243,4 +243,8 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runSettingsFormLayoutTests(), 0, "设置页自动排版断言有失败")
     }
 
+    func testTranslation() {
+        XCTAssertEqual(runTranslationTests(), 0, "翻译方向 / 批量回填 / 语种识别断言有失败")
+    }
+
 }

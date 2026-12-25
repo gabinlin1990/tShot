@@ -1,31 +1,68 @@
 # 发布与更新
 
 > 返回 [README](../README.md) · 其他文档：[开发指南](DEVELOPMENT.md) · [测试](TESTING.md)
+> 发版流程与发版说明规范见项目 skill：[`.opencode/skills/release/SKILL.md`](../.opencode/skills/release/SKILL.md)
 
-## 1) 打 Release 包
+## 0) 发版说明（唯一出处）
+
+用户看到的所有更新说明（GitHub Release 正文、App 内更新弹窗、`appcast.json` 的 `notes` / `history`）都来自
+`docs/RELEASE_NOTES.md`；技术明细只写 `CHANGELOG.md`，**不进**发版说明。
+
+- 在 `## [Unreleased]` 下按 `### 功能` / `### 修复` / `### 优化` 分类写（没有内容的小节直接省略）
+- 只写产品层面、用户能感知的变化，不写类名 / 函数 / 根因 / 测试断言 / 构建号等实现细节
+- 每条一句话、尽量 ≤ 40 字
+
+## 1) 一键发版（推荐）
 
 ```bash
-# 先改版本号：tShot.xcodeproj/project.xcproj 里的 MARKETING_VERSION（如 1.0.0 → 1.0.1）
-bash scripts/make-release.sh "这一版的更新说明"
+bash scripts/release.sh --dry-run   # 先预览：版本号、提交标题、发版说明、步骤
+bash scripts/release.sh             # 默认 patch 递增；新功能可 --bump minor 或 --version x.y.z
 ```
 
-脚本会输出：
-- `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；没配证书时用 ad-hoc 签名，沙盒 entitlements 已签进去）
-- `build/release/appcast.json`（`version` / `minOS` / `zipURL` / `sha256` / `notes`，自建更新器读取）
-- 下一步的 `gh release create` 命令提示
+脚本按顺序完成：
 
-> 没在 `tShot.entitlements` 之外的构建：`make-release.sh` 用 `CODE_SIGN_IDENTITY="-"`（ad-hoc），不要改成 `CODE_SIGNING_ALLOWED=NO`，否则沙盒 entitlements 不入包。
+1. 前置检查（工作区干净、在 `main`、tag 未占用、`CHANGELOG.md` / `docs/RELEASE_NOTES.md` 均有 `[Unreleased]`）
+2. 校验发版说明结构（只允许 `功能 / 修复 / 优化`，且每类有内容）
+3. 跑 `scripts/test.sh`
+4. 更新版本号（`MARKETING_VERSION`）与构建号（`CURRENT_PROJECT_VERSION` +1）
+5. 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档为 `## [x.y.z] - 日期`（顶部保留新的空 `[Unreleased]` 供下次填写）
+6. 调 `scripts/make-release.sh --notes-file ...` 打包 Release zip 并生成 `appcast.json`
+7. 提交 `release: vX.Y.Z（简述）`、打 tag `vX.Y.Z`、`git push`、`gh release create` 上传 zip 与 `appcast.json`
 
-## 2) 上传 GitHub Releases
+常用选项：`--skip-test`、`--skip-publish`（只本地打包 / 提交 / 打 tag）、`--title`、`--config`、`--yes`。
+
+### 通用脚本 + 项目配置
+
+- `scripts/release.sh` 是**通用发版流程**（版本号递增、说明校验、归档、提交、tag、推送、GitHub Release），不绑死本项目。
+- 项目差异都在 `scripts/release.conf`：项目名 / 仓库 / 分支 / 版本文件与字段 / CHANGELOG 与发版说明路径 / 校验与打包命令 / 发布资产。
+- 换项目（或仓库结构变化）只改配置；`--config <file>` 可切换另一份配置。
+
+### 本项目打包脚本
+
+`scripts/make-release.sh` 负责 tShot 特有的构建与 appcast：
+
+```bash
+bash scripts/make-release.sh --notes-file <当前版本说明.md>
+# 兼容旧用法：bash scripts/make-release.sh "这一版的更新说明"
+```
+
+输出：
+- `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；Apple Development 签名保留 TCC 授权；设 `TSHOT_ADHOC=1` 退回 ad-hoc）
+- `build/release/appcast.json`（`version` / `minOS` / `zipURL` / `sha256` / `notes` / `history`；`history` 从 `docs/RELEASE_NOTES.md` 已归档版本生成）
+
+## 2) 手动发版（备用 / 网页上传）
 
 ```bash
 git tag v1.0.1 && git push origin v1.0.1
 gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.json \
-  --title "v1.0.1" --notes "这一版的更新说明"
+  --title "v1.0.1" --notes-file <发版说明文件>
 ```
 
 或在网页 Releases → Draft a new release → 选 tag → 上传 `tShot-<版本>.zip` 与 `appcast.json` → Publish。
 **注意** `appcast.json` 必须在 Release 资产里（更新器地址是 `releases/latest/download/appcast.json`，`raw.githubusercontent.com` 在国内不可靠）。
+手动流程需自己保证版本号、`CHANGELOG.md`、`docs/RELEASE_NOTES.md` 已一致归档；优先用 `scripts/release.sh`。
+
+> 没在 `tShot.entitlements` 之外的构建：`make-release.sh` 用 ad-hoc 时 `CODE_SIGN_IDENTITY="-"`，不要改成 `CODE_SIGNING_ALLOWED=NO`，否则沙盒 entitlements 不入包。
 
 ## 3) 自建更新器（App 内）
 

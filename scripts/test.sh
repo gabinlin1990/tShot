@@ -83,6 +83,8 @@ swiftc -O \
   tShot/Capabilities/OCR/OCRService.swift \
   tShot/Capabilities/OCR/OCRCrop.swift \
   tShot/Capabilities/OCR/OCROptionsStore.swift \
+  tShot/Capabilities/Translation/TranslationModels.swift \
+  tShot/Capabilities/Translation/TranslationLanguageDetector.swift \
   tShot/Domain/RecordingOptionsStore.swift \
   tShot/Capabilities/Recording/RecordingModels.swift \
   tShot/Capabilities/Recording/RecordingGeometry.swift \
@@ -190,6 +192,7 @@ swiftc -O \
   Tests/Domain/UpdateTests.swift \
   Tests/Domain/VersionedSnapshotStoreTests.swift \
   Tests/Domain/SettingsFormLayoutTests.swift \
+  Tests/Capabilities/Translation/TranslationTests.swift \
   Tests/Domain/ColorToolsTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"

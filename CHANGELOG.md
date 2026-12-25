@@ -18,6 +18,15 @@
 - 定稿后几何锁定（不可移动 / 拉伸；没标注时点选区外可重新框选；再按 Shift 可加减窗口，改选清空标注）；不支持长截图；OCR 识别合成后的画布；一次多窗口点选只在起始屏生效；不记入「重复上次选区」
 - 纯逻辑新增 `MultiWindowCapture`（选择模型）/ `MultiWindowCompose`（画布方案 + 像素级拼图），能力层新增 `ScreenCapturer.captureWindows` / `DesktopWallpaper`；`WindowCandidateProvider` 候选带窗口号与裁剪后全局 frame
 - 测试：新增 `MultiWindowCaptureTests`（60 项）与 `SelectionCursorTests` 多窗口锁定光标断言；`scripts/test.sh` 全部通过
+
+## [1.0.45] - 2026-12-25
+
+### 新增：OCR 结果浮窗支持系统离线翻译（macOS 15+，方向可选）
+- **入口与显示条件**：OCR 结果浮窗在精确识别提示行上方多一行翻译控件（**方向下拉 +「翻译」按钮 + 译文出现后的「原文 / 译文」切换**）；仅当系统提供 `Translation.framework`（macOS 15 及以上）且当前文本至少有一个系统可用方向时出现，macOS 14 浮窗保持原样不显示翻译入口；点「翻译」异步查方向可用状态（`LanguageAvailability`），全部不可用就不显示
+- **方向可选**：预设 10 个方向（自动 → 简体中文 / English、简体中文 ↔ English / 日本語 / 한국어、繁體中文 ↔ English），下拉只列当前系统可用的方向；默认方向按本机 `NaturalLanguage` 识别出的文本语种自动选（中文 → 英文；英文 / 日文 / 韩文 → 简体中文；识别不出跟随界面语言），识别不出语种时还有「自动 → 简体中文 / English」
+- **翻译与展示**：走系统设备端模型（语言包与系统「翻译」App 共享）：`installed` 直接离线翻译，`supported`（未下载语言包）时首次点击由系统弹下载授权 / 进度（系统联网下载，App 自身不发网络请求），之后离线可用，翻译按钮悬停提示区分两种状态；译文按行批量翻译（保留空行与行序，缺失 / 空译文行回退原文）；翻译成功后文本区切到译文并可切回原文，「复制」复制当前显示的文本；改方向作废旧译文回到原文，精确识别替换原文时作废在跑 / 已完成的译文；失败在提示行显示原因（优先于精确识别提示）
+- **实现**：新增 `Capabilities/Translation/`（`TranslationModels` 语种 / 方向策略 / 可用状态 / 按行批量计划与回填 / 失败文案，`TranslationLanguageDetector` 本机语种识别，`TextTranslating` 窄协议，`TranslationService` 按系统版本造翻译器，`SystemTextTranslator` 借透明 SwiftUI `.translationTask` 宿主取得 `TranslationSession` 完成批量翻译并在取消 / 结束时移除宿主）；`OCRResultPanelController` 只依赖窄协议 + 纯数据，不 import Translation / SwiftUI；`OCRSelectionService` 给每个结果浮窗注入翻译器
+- **测试**：新增 `Tests/Capabilities/Translation/TranslationTests.swift` 72 项（语种归一 / 方向预设与显示文案 / 默认方向 / 可用状态与方向筛选 / 按行批量拆分回填 / 语种识别 / 失败文案）；`scripts/test.sh` 57 组 4928 项
 ### 调整：状态栏菜单与设置侧栏按功能分组排序
 - 状态栏菜单按使用路径分组并加分隔线：**截图**（截图 / 全屏截图 / 窗口截图 / 延时截图 / 重复上次选区）→ **录屏**（录制屏幕… / 暂停录制）→ **工具**（文字识别… / 取色）→ **贴图与历史**（贴图最近一张 / 历史截图… / 最近截图 / 贴图）→ **设置与应用**（设置… / 显示引导 / 拷贝诊断信息 / 检查更新…）→ 退出 tShot；「取色」不再插在截图组中间
 - 设置侧栏分区顺序与菜单对齐，改为功能优先：**截图 → 录屏 → 标注 → OCR → 快捷键 → 通用**（`SettingsPage.allCases` 顺序即侧栏顺序）；打开设置默认停在第一项「截图」
@@ -38,6 +47,17 @@
 ### 修复：设置页顶部长副标题贴线难看
 - 去掉设置页页头的副标题说明行（快捷键页「八个全局快捷键：…」等 6 页长副标题），页头只保留大标题 + 分隔线，高度 44 → 34pt，不再出现文字贴着分隔线像下划线的观感
 
+### 开发：一键发版脚本与面向用户的发版说明
+- 新增通用发版脚本 `scripts/release.sh` + 项目配置 `scripts/release.conf`：校验发版说明 → 跑测试 → 升版本号 / 构建号 → 归档 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` → `make-release.sh` 打包 → 提交 `release: vX.Y.Z（简述）` → 打 tag → 推送 → `gh release create`
+- 新增 `docs/RELEASE_NOTES.md` 作为用户可见发版说明唯一出处：按 `功能 / 修复 / 优化` 分类、只写产品层面不提技术细节；GitHub Release 正文、App 内更新弹窗与 appcast `history` 都取它（`make-release.sh` 不再从 `CHANGELOG.md` 摘技术条目进 history）
+- 新增项目发版 skill `.opencode/skills/release/SKILL.md`；同步 `docs/RELEASE.md`、`AGENTS.md`
+
+### 修复：截图把自己的设置等窗口排除了（自己截不了自己）
+- 根因：全屏冻结抓取一律按自家 PID / bundle 排除全部自家窗口（只有贴图窗例外），设置 / 历史 / 更新说明 / OCR 结果等自家窗口在遮罩里直接消失；窗口吸附候选和窗口截图也按自家 PID / 进程名过滤，鼠标划过 / 窗口截图都选不中自家窗口
+- 修复：`captureFullScreen / captureFrozenScreens` 新增 `includesOwnWindows`——选区截图 / 全屏截图 / 重复上次选区 / 取色抓屏传 `true`（自家普通窗口照常入画）；录屏 / 录屏选区保持 `false`（继续排除自家窗口以隐藏控制条 / 红框，且录制本身也排除自家 App）
+- `WindowCandidateProvider`：窗口吸附 / 悬停高亮不再过滤自家普通窗口（`layer == 0` 仍滤掉遮罩 / 浮窗 / 状态栏项）；窗口截图候选同样放开自家普通窗口；录屏选区显式排除并在设置 `isRecordingPicker` 后重抓候选
+- 测试：`WindowCapturePickerTests` 补「调用方不排自家进程时保留自家普通窗口」断言；`scripts/test.sh` 56 组 4840 项
+
 ## [1.0.44] - 2026-12-24
 
 ### 修复：发现新版本更新说明滚动不够丝滑（对妙控鼠标 / 触控板更友好）
@@ -49,14 +69,6 @@
 ### 修复：录屏后预览窗 MP4 黑屏（保存出来的文件正常）
 - 根因：录后预览的 GIF 帧视图 `imageView` 默认可见且是黑底，层级叠在 `AVPlayerLayer` 的 `videoView` 上面；MP4 模式只附着了 player、没隐藏 `imageView`，预览区被黑色 `imageView` 整个盖住——临时 mp4 文件本身正常，所以保存后播放没问题
 - 修复：`PreviewView` 默认两个画面都隐藏；`attach(player:)` 只显示 `videoView` 并隐藏/清空 `imageView`，`attachFrame(_:)` 只显示 `imageView` 并隐藏 `videoView`；`VideoView` 在 `attach / setFrameSize / layout / viewDidMoveToWindow` 同步 `AVPlayerLayer` 的 frame 与 Retina contentsScale（顺手排除子层零尺寸 / 发虚）
-
-## [Unreleased]
-
-### 修复：截图把自己的设置等窗口排除了（自己截不了自己）
-- 根因：全屏冻结抓取一律按自家 PID / bundle 排除全部自家窗口（只有贴图窗例外），设置 / 历史 / 更新说明 / OCR 结果等自家窗口在遮罩里直接消失；窗口吸附候选和窗口截图也按自家 PID / 进程名过滤，鼠标划过 / 窗口截图都选不中自家窗口
-- 修复：`captureFullScreen / captureFrozenScreens` 新增 `includesOwnWindows`——选区截图 / 全屏截图 / 重复上次选区 / 取色抓屏传 `true`（自家普通窗口照常入画）；录屏 / 录屏选区保持 `false`（继续排除自家窗口以隐藏控制条 / 红框，且录制本身也排除自家 App）
-- `WindowCandidateProvider`：窗口吸附 / 悬停高亮不再过滤自家普通窗口（`layer == 0` 仍滤掉遮罩 / 浮窗 / 状态栏项）；窗口截图候选同样放开自家普通窗口；录屏选区显式排除并在设置 `isRecordingPicker` 后重抓候选
-- 测试：`WindowCapturePickerTests` 补「调用方不排自家进程时保留自家普通窗口」断言；`scripts/test.sh` 56 组 4840 项
 
 ## [1.0.42] - 2026-12-24
 

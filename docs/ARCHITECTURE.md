@@ -29,7 +29,7 @@ tShot/
 │   ├── SettingsWindowController（+Pages 表单自动排版：makeSection 收集行，addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls 按内容实测行高，y / 分区高度交给 SettingsFormLayout）、SettingsSectionView、HelpButton（`?` 说明按钮：悬停 tooltip / 点击气泡 / 读屏同文案）、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
-│   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗）
+│   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗 + 翻译行 / 原文译文切换）
 │   └── ThumbnailNotificationController
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
 │   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知；`start(ocr:)` 全局 OCR 选区自动识别）
@@ -38,13 +38,14 @@ tShot/
 │   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接）
 ├── Capabilities/       # 能力层（可替换、不依赖界面）
 │   ├── OCR/            # Vision 识别 + 裁剪 + 选项存储
+│   ├── Translation/    # 系统 Translation 翻译（macOS 15+，SwiftUI translationTask 宿主）+ 方向策略 + 按行批量回填 + 语种识别
 │   ├── Capture/        # ScreenCapturer（冻结整屏抓取 + 按屏裁剪 + 自家窗口排除白名单）
 │   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
 │   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏
 ├── Assets.xcassets / Base.lproj
 Tests/                  # 所有测试代码（单个根目录，按模块分好）
 ├── Domain/             # 纯逻辑层断言（大部分 *Tests.swift 在这）
-├── Capabilities/       # 能力层断言：OCR/ · Recording/ · LongCapture/
+├── Capabilities/       # 能力层断言：OCR/ · Translation/ · Recording/ · LongCapture/
 └── Support/            # main.swift（scripts/test.sh 的 CLI 入口）+ tShotHarnessTests.swift（Xcode 的 XCTest 壳）
 scripts/                # test.sh（typecheck + 断言）、install-git-hooks.sh
 docs/                   # 文档（本目录）
@@ -55,8 +56,9 @@ docs/                   # 文档（本目录）
 ## 能力层一览
 
 - **OCR**（`Capabilities/OCR/`）：`OCRModels`（含 `OCRDependency` 依赖库 / 最低版本）/ `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService`（调用前依赖校验）/ `OCRCrop` / `OCROptionsStore`
+- **Translation**（`Capabilities/Translation/`）：`TranslationModels`（语种 / 方向 / 可用状态 / `TranslationDirectionPolicy` 方向策略 / `TranslationBatchPlanner` 按行批量回填 / `TranslationFailure`）/ `TranslationLanguageDetector`（NaturalLanguage 本机识别文本语种）/ `TextTranslating`（窄协议）/ `TranslationService`（按系统版本造翻译器，macOS 14 返回 nil）/ `SystemTextTranslator`（macOS 15+：`LanguageAvailability` 判方向可用状态，借透明 SwiftUI `.translationTask` 宿主取得 `TranslationSession` 批量翻译；界面侧不直接 import Translation / SwiftUI）
 - **Capture**（`Capabilities/Capture/`）：`ScreenCapturer`（逐屏冻结截图 / 按像素矩形裁剪 / 自家窗口排除白名单 / 多窗口 `captureWindows` 一次列内容逐窗抓完整窗口）、`DesktopWallpaper`（多窗口「桌面壁纸当底板」：按屏读桌面壁纸 aspect-fill 到画布像素尺寸）
-- **OCR 界面与编排**（不在能力层）：`OCRProgressHUD`、`OCRResultPanelController`（`UI/`）、`OCRSelectionService`（`Flows/`）
+- **OCR 界面与编排**（不在能力层）：`OCRProgressHUD`、`OCRResultPanelController`（`UI/`，含翻译行 / 原文译文切换）、`OCRSelectionService`（`Flows/`，给结果浮窗注入 `TranslationService.makeTranslator()`）
 - **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `GIFVideoWriter`（ImageIO 增量 GIF，按采样率抽帧）/ `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture` / `MicrophonePolicy` / `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`
 - **LongCapture**（`Capabilities/LongCapture/`）：`LongCaptureModels` / `PixelBuffer` / `ScrollStitch` / `LongImageStitcher` / `LongCaptureSession` / `FixedBand` / `CapturePacing`
 

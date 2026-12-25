@@ -245,7 +245,8 @@ final class OCRSelectionService {
                                                   level: level,
                                                   canRefine: canRefine,
                                                   linkURL: linkURL,
-                                                  isBarcode: isBarcode)
+                                                  isBarcode: isBarcode,
+                                                  translator: TranslationService.makeTranslator())
         controller.onRefine = { [weak self, weak controller] in
             guard let self, let controller else { return }
             self.refine(controller: controller)
