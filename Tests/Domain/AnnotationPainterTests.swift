@@ -84,7 +84,12 @@ func runAnnotationPainterTests() -> Int {
                    color: green, lineWidth: 3),
         Annotation(shape: .text(rect: CGRect(x: 22, y: 26, width: 24, height: 16), text: "tShot", fontFamily: ""),
                    color: red, lineWidth: 10),
-        Annotation(shape: .mosaic(rect: CGRect(x: 30, y: 34, width: 14, height: 12)), color: .white, lineWidth: 4)
+        Annotation(shape: .redaction(rect: CGRect(x: 30, y: 34, width: 14, height: 12), style: .mosaic),
+                   color: .white, lineWidth: 4),
+        Annotation(shape: .redaction(rect: CGRect(x: 30, y: 2, width: 14, height: 12), style: .gaussianBlur),
+                   color: .white, lineWidth: 4),
+        Annotation(shape: .redaction(rect: CGRect(x: 1, y: 1, width: 7, height: 7), style: .solidFill),
+                   color: green, lineWidth: 4)
     ]
 
     // 预览路径：context 直接就是视图坐标（底图先画好）
@@ -180,7 +185,8 @@ func runAnnotationPainterTests() -> Int {
         on: stripes,
         selection: CGRect(x: 0, y: 0, width: 40, height: 40),
         annotations: [
-            Annotation(shape: .mosaic(rect: CGRect(x: 0, y: 0, width: 40, height: 40)), color: .white, lineWidth: 8)
+            Annotation(shape: .redaction(rect: CGRect(x: 0, y: 0, width: 40, height: 40), style: .mosaic),
+                       color: .white, lineWidth: 8)
         ]
     )
     let mosaicPixels = paintPixels(of: mosaiced)
@@ -188,6 +194,45 @@ func runAnnotationPainterTests() -> Int {
     let blockB = paintPixel(mosaicPixels, width: 40, height: 40, x: 6, y: 20)
     tb.expect(blockA == blockB, "马赛克：同一格子内 x=1 与 x=6 被抹成同色（\(blockA) vs \(blockB)）")
     tb.expect(blockA.r > 40 && blockA.r < 220, "马赛克：格子颜色是黑白混合的中间值（\(blockA.r)）")
+
+    // MARK: 4) 纯色色块：按颜色实心填充（矩形内盖住原图，外部不变）
+
+    let filled = paintMakeImage(width: 24, height: 24) { ctx in
+        AnnotationPainter.draw([
+            Annotation(shape: .redaction(rect: CGRect(x: 4, y: 4, width: 10, height: 10), style: .solidFill),
+                       color: red, lineWidth: 12)
+        ], mosaic: nil, in: ctx)
+    }
+    let filledPixels = paintPixels(of: filled)
+    tb.expect(paintIsRed(paintPixel(filledPixels, width: 24, height: 24, x: 8, y: 8)),
+              "纯色色块：矩形内部被填充为指定颜色")
+    tb.expect(paintIsRed(paintPixel(filledPixels, width: 24, height: 24, x: 13, y: 13)),
+              "纯色色块：矩形右下角同样填充")
+    tb.expect(paintIsWhite(paintPixel(filledPixels, width: 24, height: 24, x: 2, y: 2)),
+              "纯色色块：矩形外部保持原样")
+    tb.expect(paintIsWhite(paintPixel(filledPixels, width: 24, height: 24, x: 15, y: 15)),
+              "纯色色块：矩形边界外不渗色")
+
+    // MARK: 5) 高斯模糊：源图条纹被平滑（高对比被抹开，边缘不透明）
+
+    let blurred = AnnotationRenderer.render(
+        on: stripes,
+        selection: CGRect(x: 0, y: 0, width: 40, height: 40),
+        annotations: [
+            Annotation(shape: .redaction(rect: CGRect(x: 0, y: 0, width: 40, height: 40), style: .gaussianBlur),
+                       color: .white, lineWidth: 8)
+        ]
+    )
+    let blurPixels = paintPixels(of: blurred)
+    let blurWhiteSource = paintPixel(rawStripes, width: 40, height: 40, x: 1, y: 20)
+    let blurBlackSource = paintPixel(rawStripes, width: 40, height: 40, x: 6, y: 20)
+    let blurA = paintPixel(blurPixels, width: 40, height: 40, x: 1, y: 20)
+    let blurB = paintPixel(blurPixels, width: 40, height: 40, x: 6, y: 20)
+    tb.expect(blurWhiteSource.r - blurBlackSource.r > 200, "高斯模糊：源图条纹高对比（对照组）")
+    tb.expect(blurA.r < 230 && blurB.r > 20, "高斯模糊：原本纯白/纯黑的点都被抹成中间灰（\(blurA.r) / \(blurB.r)）")
+    tb.expect(abs(blurA.r - blurB.r) < 120, "高斯模糊：相邻明暗条纹被平滑（差 \(abs(blurA.r - blurB.r)) < 120）")
+    let blurCorner = paintPixel(blurPixels, width: 40, height: 40, x: 0, y: 0)
+    tb.expect(blurCorner.r > 20 && blurCorner.r < 230, "高斯模糊：边缘经 clamp 扩展后不透明（\(blurCorner.r)）")
 
     if tb.failures == 0 {
         print("✅ AnnotationPainter \(tb.checks) 项断言全部通过")

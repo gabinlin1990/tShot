@@ -9,6 +9,8 @@ struct SelectionToolbarRenderState {
     let style: ToolStyle
     /// 当前属性归属哪种工具（决定滑块范围）
     let styleKind: AnnotationTool
+    /// 打码工具当前样式（类型按钮文字 / 纯色色块是否展示颜色圆点）
+    let redactionStyle: RedactionStyle
     let isPickerOpen: Bool
     let textFontFamily: String
     /// 鼠标当前悬停的按钮（只影响底色高亮，不影响点击命中 / tooltip）
@@ -133,13 +135,13 @@ enum SelectionToolbarPainter {
                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
 
-        // 类型按钮（马赛克工具）：目前只有「马赛克」，点了弹类型菜单
+        // 类型按钮（打码工具）：显示当前样式（马赛克 / 高斯模糊 / 纯色色块），点了弹类型菜单
         if let rect = layout.typeButtonRect {
             drawIconButtonBackground(rect, isHovered: state.hoveredItem == .mosaicType, cornerRadius: 5)
-            drawCenteredText(L10n.t("马赛克", "Mosaic"), in: rect, color: .white, size: 11)
+            drawCenteredText(state.redactionStyle.displayName, in: rect, color: .white, size: 11)
         }
 
-        // 大小滑块（线宽 1–20 / 字号 8–72 / 格子大小 4–40，可拖）
+        // 大小滑块（线宽 1–20 / 字号 8–72 / 打码大小 4–40，可拖；纯色色块不显示）
         if let track = layout.sliderTrackRect {
             let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
             NSColor(calibratedWhite: 1, alpha: 0.25).setFill()

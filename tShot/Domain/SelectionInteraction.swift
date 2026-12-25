@@ -81,7 +81,7 @@ enum SelectionInteraction {
     /// 标注手柄命中：方框/椭圆/马赛克 → 四角；箭头/直线 → 两端；画笔没有手柄；文本自动尺寸（随字数长）也没有手柄
     static func handle(at point: CGPoint, for annotation: Annotation) -> AnnotationHandle? {
         switch annotation.shape {
-        case .rectangle(let rect), .ellipse(let rect), .mosaic(let rect):
+        case .rectangle(let rect), .ellipse(let rect), .redaction(let rect, _):
             return AnnotationGeometry.rectHandle(at: point, in: rect)
         case .arrow(let tail, let tip), .line(let tail, let tip):
             return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
@@ -136,7 +136,7 @@ enum SelectionInteraction {
             )
         case .text(let rect, _, _):
             return isNearBorder(point, rect: rect, tolerance: 6)
-        case .mosaic(let rect):
+        case .redaction(let rect, _):
             return isNearBorder(point, rect: rect, tolerance: 6)
         case .arrow(let tail, let tip):
             return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
@@ -163,7 +163,7 @@ enum SelectionInteraction {
     /// 标注主体命中
     static func bodyHit(at point: CGPoint, annotation: Annotation) -> Bool {
         switch annotation.shape {
-        case .rectangle(let rect), .text(let rect, _, _), .mosaic(let rect):
+        case .rectangle(let rect), .text(let rect, _, _), .redaction(let rect, _):
             return AnnotationGeometry.hitTestRect(at: point, in: rect)
         case .ellipse(let rect):
             return AnnotationGeometry.hitTestEllipse(at: point, in: rect, tolerance: 4)

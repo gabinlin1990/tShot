@@ -186,7 +186,7 @@ extension SelectionView {
             case .highlighter:
                 shape = .highlighter(points: [point])
             case .step, .text, .mosaic:
-                shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框（马赛克）
+                shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框（打码区域）
             }
             let style = style(for: tool)
             drag.draftAnnotation = Annotation(

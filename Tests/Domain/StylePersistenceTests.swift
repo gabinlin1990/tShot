@@ -108,6 +108,28 @@ func runStylePersistenceTests() -> Int {
     tb.expectClose(reloadedBrushAlpha, 0.75, "画笔 alpha 往返一致")
     tb.expectEqual(reloaded.textFontFamily, "Menlo", "字体家族往返一致")
     tb.expectEqual(reloaded.lastTool, .mosaic, "lastTool 往返一致")
+    tb.expect(json?["redactionStyle"] as? String == "mosaic", "快照记录 redactionStyle（默认马赛克）")
+
+    // 改打码样式后保存 → 新实例载入保持
+    var blurStore = ToolStyleStore()
+    blurStore.setRedactionStyle(.gaussianBlur)
+    let blurKey = "tShot.toolStyleStore.blur"
+    tb.expect(blurStore.save(to: defaults, key: blurKey), "保存打码样式成功")
+    tb.expectEqual(ToolStyleStore(persistingTo: defaults, key: blurKey).redactionStyle, .gaussianBlur,
+                   "redactionStyle 往返一致（高斯模糊）")
+    defaults.removeObject(forKey: blurKey)
+
+    // 老快照没有 redactionStyle 字段 → 默认马赛克；不认识的字符串也回退马赛克
+    let legacyKey = "tShot.toolStyleStore.legacy"
+    defaults.set(Data("{\"version\":1,\"styles\":{},\"textFontFamily\":\"Menlo\",\"lastTool\":\"mosaic\"}".utf8),
+                 forKey: legacyKey)
+    tb.expectEqual(ToolStyleStore(persistingTo: defaults, key: legacyKey).redactionStyle, .mosaic,
+                   "老快照缺 redactionStyle → 回退马赛克")
+    defaults.set(Data("{\"version\":1,\"styles\":{},\"textFontFamily\":\"Menlo\",\"lastTool\":\"mosaic\",\"redactionStyle\":\"spiral\"}".utf8),
+                 forKey: legacyKey)
+    tb.expectEqual(ToolStyleStore(persistingTo: defaults, key: legacyKey).redactionStyle, .mosaic,
+                   "未知 redactionStyle → 回退马赛克")
+    defaults.removeObject(forKey: legacyKey)
 
     // 没改过的工具保持默认（各工具互不影响）
     let def = ToolStyleStore()
