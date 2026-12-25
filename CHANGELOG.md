@@ -4,8 +4,9 @@
 
 ## [Unreleased]
 
-### 修复：Xcode 26.6 类型检查兼容
+### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure
+- `RecordingAudioTests` 麦克风失败原因断言改用 `L10n.t("麦克风采集失败：没权限", "Microphone capture failed: 没权限")`，不再硬编码中文（CI 英文系统原先失败 1/280）
 
 ### 开发：开源协作基础设施与联网口径修正
 - 联网 / 隐私口径统一：README、SECURITY、AGENTS、DEVELOPMENT 不再写「完全离线 / 无任何网络请求」，改为区分「不上传任何用户数据」（核心功能全部本机、无遥测/账号/SDK）、「App 主动联网只读公开信息」（检查更新读取 GitHub/Gitee `appcast.json`、仅在用户确认下载更新时下载 zip 并校验 SHA-256 + Ed25519 签名）与「系统按需下载资源」（OCR 翻译语言包由 macOS 系统弹窗下载，不是 tShot 上传服务）；README 新增「联网与隐私」表
