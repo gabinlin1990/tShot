@@ -136,6 +136,7 @@ swiftc -O \
   tShot/Capabilities/LongCapture/CapturePacing.swift \
   tShot/Capabilities/LongCapture/FrameChange.swift \
   tShot/Capabilities/LongCapture/StreamFrameBuffer.swift \
+  tShot/Capabilities/LongCapture/StreamFramePipeline.swift \
   tShot/Capabilities/Recording/RecordingTimeline.swift \
   tShot/Capabilities/Recording/RecordingTrimmer.swift \
   tShot/Domain/RecordingTrim.swift \

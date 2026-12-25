@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 修复 / 重构：长截图流式抓帧的评审问题（死代码 / 启动竞态 / 统计口径 / 横向提示 / 位移重复计算）+ 抽出 `StreamFramePipeline`
+- **删掉选帧决策里的死分支**：`StreamFramePolicy.decide` 的 `fraction >= maximumShiftFraction` 与下面的 `>= minimumShiftFraction` 判断完全等价，`maximumShiftFraction` 常量（3/4 帧高）没有任何实际作用 → 删掉常量与分支，决策简化为「位移 > 0 且 ≥ 1/8 帧长才处理，否则跳过；估不出 / 帧长 ≤ 0 直接处理」；位移再大也只交给会话判失败 + 中间帧补拼，不再保留虚假的「上限保护」语义
+- **修 `streamPixelSize` 启动竞态**：`ScreenRegionStreamCapturer.start` 新增 `onReady: (CGSize) -> Void`，在 `preparePlan` 完成之后、`startCapture` **之前**把选区像素尺寸交给上层（首帧边框自检重建 filter 时同样会再交一次），控制器在回调里同步写进 `workQueue`。此前要等 `start(...)` 返回后才写，而帧可能在 `startCapture` 返回后立刻入环、消费任务先于那次写入执行 → `sourceRect` 没生效（拿回整屏）时的兜底裁剪因为尺寸还是 nil 而失效，整屏帧被当首帧拼进画布
+- **修回退轮询后的诊断口径**：`LongCaptureStats` 新增 `polled`（轮询收帧数），`received` / `selected` / `skipped` 只表示流式收帧 / 选中 / 被跳过的帧，`skipped = max(0, received - selected)` 不再把每一帧轮询帧都算成「跳过」；`summary` 只在 `polled > 0` 时追加「轮询收帧 N」；收帧数直接取环的累计入环数（单调递增、`removeAll` 不归零），去掉 `stats.received = max(stats.received, enqueued)` 这种回读兜底
+- **修横向滚动的位移提示**：`FrameChangeProbe` 新增按滚动轴选指纹的 `estimateShift(previous:current:horizontal:)`；`stitchOnWorkQueue` 的快速位移估计跟着会话锁定的方向走（垂直用行指纹、横向用列指纹，正 = 向下 / 向右），不再对横向会话固定用行指纹算出全是噪声的提示与位移比例；`AutoScrollTrace` 的 `hint` / `shiftFrac` 语义同步注明所在轴
+- **流式路径不再重复算位移**：`stitchOnWorkQueue` 增加 `hintNewLines:` 入口，选帧时已经用指纹算好的带符号位移直接当配准提示传下去（流式选中的那一帧不再对 mmap 帧重算一遍指纹位移）；轮询路径、中间帧补拼与重试仍由 `stitchOnWorkQueue` 自己按轴向估（补拼后画布尾部换了帧，选帧时的基准已经不对）
+- **抽出 `StreamFramePipeline`**（新文件 `tShot/Capabilities/LongCapture/StreamFramePipeline.swift`，纯逻辑不依赖 AppKit，payload 泛型）：持有 PTS 环、指纹缓存（按入环序号 + 轴向）、上次已处理帧的 PTS 与指纹、流式诊断计数，实现「入环 → 按位移选帧 → 喂帧 → 拼不上时按时间序补拼中间帧 → 重试原帧 → `dropUpTo`」的完整 drain 决策循环，依赖（取指纹 / 取帧长 / 喂会话 / 当前是否横向 / 是否该停手）全部闭包注入；环内部加锁、其余成员只在 `workQueue` 上读写（注释写明）。`LongCaptureController` 只留收帧转交、把像素画进 mmap 帧缓冲、主线程刷预览、回退轮询的生命周期（1343 → 1302 行；环的锁 `ringLock`、指纹缓存与选帧 / 补拼代码随之搬进管线）
+- **统一状态重置**：`promptSave` / `resumeAfterSavePanel` / `finish` 三处手工清同一批帧状态 → 收敛成 `resetFrameState(clearingPreview:)`（暂停 / 结束顺带放掉预览缩略图，恢复保留它，否则恢复后第一帧拼不上会把预览面板清成「等待画面…」）；`discardStreamFrames`（回退轮询用，只清流式状态）保留并转调 `pipeline.reset()`
+- 测试：`LongCaptureStreamTests` 不再在测试里照抄一遍 drain 循环，改成驱动**真实的** `StreamFramePipeline`（`StreamHarness` 接到真实 `LongCaptureSession`）：太密的帧跳过 → 大跳失败 → 中间帧补拼 → 重试成功、画布逐像素一致，喂帧顺序与提示复用可直接断言；补横向滚动端到端（锁 `.right` 后按列指纹选帧 / 换轴向当无基准 / 大跳补拼接上）与「流式 3 帧 + 轮询 5 帧 → 跳过仍只算流式 2 帧」的统计用例；`maximumShiftFraction` 相关断言改成「3/4 帧高与整帧照样处理」；135 → 186 项断言
+- 文档同步：`docs/TESTING.md`（测试组描述与计数）、`docs/ARCHITECTURE.md`（文件与职责）、本文件
+
 ### 变更：长截图抓帧改用 SCStream 连续抓帧（PTS 环缓冲 + 中间帧补拼 + 自动回退）
 - **流式抓帧（默认）**：长截图会话期间用一条 `SCStream` 连续抓选区（`sourceRect` 只抓选区 / 32BGRA / `captureResolution = .best` / 不拍光标 / `minimumFrameInterval` 1/60 / `queueDepth` 3），只取 `SCFrameStatus == .complete` 的帧并带上 `CMSampleBuffer` PTS；filter / 配置与轮询抓帧共用 `ScreenRegionCapturer.preparePlan`（同一套自家窗口排除：显式浮窗 windowNumber ∪ CGWindowList PID ∪ bundleID，贴图窗照常入画；等自家窗口被 SCK 列出；同样做首帧边框蓝线自检）
 - **帧不逐帧全量拷贝**：流回调只把 `(PTS, CVPixelBuffer)` 塞进有界 PTS 环（`StreamFrameRing`，容量 8，满了挤掉最旧，避免滞留过多像素缓冲）；`workQueue` 上按需挑帧——用行指纹 / 列指纹估带符号位移（垂直滚动用行指纹、横向滚动用列指纹；直接在锁住的像素区抽样，不拷像素；正 = 向下/向右、负 = 向上/向左，按幅度挑帧），位移攒到约 1/8 帧高（目标仍是 1/4 帧高）才把那一帧画进两块轮换复用的 mmap 帧缓冲喂 `LongCaptureSession`，去重（逐字节相同 / `DHash` 近似静止）与配准判定与轮询路径完全共用

@@ -80,10 +80,11 @@ enum StreamFramePolicy {
     static let ringCapacity = 8
     /// 位移攒到帧高的这个比例才处理这一帧。目标仍是 `CapturePacer.targetShiftFraction`（1/4 帧高），
     /// 但 60fps 下逐帧位移小得多：超过 1/8 就足够配准（留 7/8 重叠），再等只会把环里能当补拼素材的
-    /// 中间帧挤掉；低于 1/8 先不拷像素，等位移攒够
+    /// 中间帧挤掉；低于 1/8 先不拷像素，等位移攒够。
+    /// 位移再大也只有这一个门槛（没有「上限」）：超过半帧、甚至接近整帧照样送去处理，
+    /// 拼不上的判定和中间帧补拼由会话与 `shouldBackfill` 负责 —— 选帧侧多设一道上限只会
+    /// 把「本来就该交给会话判」的帧无限期留在环里
     static let minimumShiftFraction = 0.125
-    /// 位移超过帧高的这个比例基本没重叠了：照样处理，让会话判失败并用中间帧补拼
-    static let maximumShiftFraction = 0.75
 
     enum Decision: Equatable {
         /// 位移太小（画面几乎没动）：留在环里，等后面的帧攒够位移
@@ -92,7 +93,9 @@ enum StreamFramePolicy {
         case process
     }
 
-    /// 选帧决策
+    /// 选帧决策：只有一个门槛（`minimumShiftFraction`）—— 位移攒够了就处理，攒不够就留在环里等后面几帧。
+    /// 位移特别大（快没重叠 / 几乎整屏都变了）也照样处理：交给会话判失败再用中间帧补拼，
+    /// 比在选帧侧凭空设一道「上限」更可控（那种上限和门槛判断等价，只是多一处误导）。
     /// - Parameter shiftLines: 相对「上次已处理帧」的**带符号**位移估计（正 = 向下 / 向右滚，负 = 向上 / 向左滚）；
     ///   只看幅度（`abs`），方向交给会话；nil = 估不出 / 还没处理过帧
     /// - Parameter frameLines: 滚动轴方向的帧长（行高 / 列宽）
@@ -101,7 +104,6 @@ enum StreamFramePolicy {
         guard let shiftLines else { return .process }   // 估不出（内容变化太大 / 尺寸变了）：交给会话判断
         let fraction = Double(abs(shiftLines)) / Double(frameLines)
         guard fraction > 0 else { return .skip }       // 和上次已处理的帧一模一样
-        if fraction >= maximumShiftFraction { return .process }
         return fraction >= minimumShiftFraction ? .process : .skip
     }
 
@@ -118,12 +120,17 @@ enum StreamFramePolicy {
 }
 
 /// 长截图每会话的诊断计数（纯逻辑，可单测）：会话结束只打一条汇总，不逐帧刷屏。
-/// 轮询抓帧与流式抓帧共用（处理 / 拼入 / 失败分类两边都记；收帧与跳过的口径见各字段注释）。
+/// 轮询抓帧与流式抓帧共用一份（处理 / 拼入 / 失败分类两边都记），但**收帧口径分开**：
+/// - `received` / `selected` / `skipped` 只说流式抓帧（进环的帧数 / 选中处理的帧数 / 被跳过的帧数）；
+/// - `polled` 只说回退后轮询抓到的帧数 —— 轮询帧不是被「选帧」挑出来的，混进 `received`
+///   会让 `skipped = received - selected` 把每一帧轮询帧都算成「跳过」，诊断数字就没意义了。
 struct LongCaptureStats: Equatable {
-    /// 收帧数：流式 = 进环的完整帧（`SCFrameStatus == .complete`）；轮询 = 抓到的帧
+    /// 收帧数（流式）：进环的完整帧（`SCFrameStatus == .complete`），`removeAll` 也不归零（累计口径）
     var received = 0
     /// 选帧时选中处理的帧数（流式专用：`received - selected` 就是被跳过的帧数）
     var selected = 0
+    /// 轮询收帧数（回退轮询 / 关掉流式开关时抓到的帧）：不参与 `skipped` 口径
+    var polled = 0
     /// 处理帧数：真正拷进帧缓冲并喂给 `LongCaptureSession` 的帧（含中间帧补拼与重试）
     var processed = 0
     /// 拼入次数：会话接受了并让画布长高（首帧 + 追加）
@@ -143,7 +150,7 @@ struct LongCaptureStats: Equatable {
     /// 回退到轮询抓帧的次数（流起不来 / 中途被系统停掉）
     var fallbacks = 0
 
-    /// 没处理的帧数（流式：位移太小被跳过的 + 暂停时丢弃的）
+    /// 流式抓帧里没处理的帧数（位移太小被跳过的 + 暂停时丢弃的）；轮询帧不计入
     var skipped: Int { max(0, received - selected) }
     var failureTotal: Int { sizeMismatch + insufficientOverlap + lowConfidence + ambiguous }
 
@@ -167,9 +174,11 @@ struct LongCaptureStats: Equatable {
         }
     }
 
-    /// 会话结束时打进日志的一行汇总
+    /// 会话结束时打进日志的一行汇总（轮询帧数只在真的走过轮询时出现，不必给纯流式会话添噪音）
     var summary: String {
-        "长截图抓帧汇总：收帧 \(received) / 跳过 \(skipped) / 处理 \(processed) / 拼入 \(appended)"
+        "长截图抓帧汇总：收帧 \(received) / 跳过 \(skipped)"
+            + (polled > 0 ? " / 轮询收帧 \(polled)" : "")
+            + " / 处理 \(processed) / 拼入 \(appended)"
             + " / 没动 \(ignored) / 上限 \(limitReached)"
             + " / 失败 \(failureTotal)（重叠不足 \(insufficientOverlap)、置信不足 \(lowConfidence)"
             + "、尺寸不符 \(sizeMismatch)、歧义 \(ambiguous)）"
