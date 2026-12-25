@@ -1128,10 +1128,11 @@ final class CaptureFlowController {
         return task
     }
 
-    /// 松开 Shift 定稿后预抓（失败留给确认时报错；这里只启动）
+    /// 松开 Shift 定稿后预抓（失败留给确认时报错；这里只启动）；「按实际遮罩出图」不用逐窗抓，跳过
     private func prefetchMultiWindowComposite(ownerIndex: Int) {
         guard maskTargets.indices.contains(ownerIndex) else { return }
         let view = maskTargets[ownerIndex].view
+        guard view.multiWindowOutputMode != .masked else { return }
         guard let selection = view.multiWindowSelection else { return }
         _ = multiWindowCompositeTask(ownerIndex: ownerIndex, selection: selection)
     }
@@ -1141,6 +1142,10 @@ final class CaptureFlowController {
     private func composeMultiWindowBase(ownerIndex: Int) async throws -> (image: CGImage, globalRect: CGRect) {
         guard maskTargets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
         let owner = maskTargets[ownerIndex]
+        // 「按实际遮罩出图」：不用逐窗抓取，直接用冻结屏像素（同步）
+        if owner.view.multiWindowOutputMode == .masked {
+            return try composeMultiWindowMaskedBase(ownerIndex: ownerIndex)
+        }
         guard let selection = owner.view.multiWindowSelection,
               let globalRect = selection.canvasRect,
               let task = multiWindowCompositeTask(ownerIndex: ownerIndex, selection: selection) else {
@@ -1155,6 +1160,23 @@ final class CaptureFlowController {
             }
             throw error
         }
+    }
+
+    /// 「按实际遮罩出图」基础画布：按画布从冻结屏快照裁一块，只保留选中窗口矩形内的实际像素（其余透明）；
+    /// 选了桌面壁纸底板 → 整屏都在遮罩内，原样返回整屏冻结画面。
+    @MainActor
+    private func composeMultiWindowMaskedBase(ownerIndex: Int) throws -> (image: CGImage, globalRect: CGRect) {
+        guard maskTargets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
+        let owner = maskTargets[ownerIndex]
+        guard let selection = owner.view.multiWindowSelection,
+              let canvas = selection.canvasRect,
+              let pixelRect = CaptureGeometry.pixelRect(for: canvas, screenFrame: owner.screen.frame,
+                                                         imageSize: owner.snapshot.pixelSize),
+              let cropped = owner.snapshot.croppedImage(pixelRect: pixelRect),
+              let masked = MultiWindowCompose.maskedImage(selection: selection, croppedCanvas: cropped) else {
+            throw CaptureError.cropFailed
+        }
+        return (masked, canvas)
     }
 
     /// 多窗口选区的最终合成：基础画布 → 标注（`viewRect` = 画布在视图里的矩形，与像素一一对应）→ 整图变换

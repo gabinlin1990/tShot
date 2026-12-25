@@ -120,7 +120,13 @@ class SelectionView: NSView {
     /// 跨屏截图会话进行中时禁用 Shift 多窗口点选（避免两种选区模式互相打断）；控制器设置
     var allowsMultiWindowPicking = true
     /// 控制器仲裁：当前屏是否允许接多窗口点选（别的屏已经开始多窗口选区时本屏置 false，直到 Shift 松开）
-    var acceptsMultiWindowPicking = true
+    var acceptsMultiWindowPicking = true {
+        didSet { if oldValue != acceptsMultiWindowPicking { needsDisplay = true } }
+    }
+    /// 多窗口出图方式（顶部按钮切换；默认「独立截图」= 逐窗独立抓取后按原位拼）
+    var multiWindowOutputMode: MultiWindowOutputMode = .independent {
+        didSet { if oldValue != multiWindowOutputMode { needsDisplay = true } }
+    }
     /// 多窗口选中集合变化（每次点选切换；nil = 清空）
     var onMultiWindowSelectionChanged: ((MultiWindowSelection?) -> Void)?
     /// 松开 Shift 定稿多窗口选区（控制器据此预抓窗口图）

@@ -41,6 +41,12 @@ extension SelectionView {
             return
         }
 
+        // 多窗口出图方式选择条（独立截图 / 按实际遮罩出图）：优先于选区 / 点窗口交互
+        if let layout = multiWindowModeControlLayout(), let mode = layout.hitTest(point) {
+            setMultiWindowOutputMode(mode)
+            return
+        }
+
         // ⓪ 色盘优先（录制选区模式没有色盘/工具栏）
         if !isRecordingPicker, session.isPickerOpen, let picker = pickerLayout() {
             let center = picker.wheelCenter

@@ -15,7 +15,7 @@ tShot/
 ├── Domain/             # 纯逻辑层（71 个文件，全部有/可写单测）
 │   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionDragState（手势期临时状态）、SelectionTooltipState（悬停气泡状态机）、ColorPickerState（色盘 HSV 取值）、TextEditingState（文本编辑值状态）、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
 │   ├── 跨屏合成：CrossScreenCompose、CrossScreenCombine（两块屏各一个选区的拼接：按屏幕位置 / 选择顺序、1x+2x 归一、空白透明）
-│   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级）、MultiWindowCompose（画布方案 + 逐窗抓图拼图：透明空缺 / 壁纸底板 / 屏外裁剪）
+│   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级、出图方式与选择条布局）、MultiWindowCompose（画布方案 + 逐窗抓图拼图：透明空缺 / 壁纸底板 / 屏外裁剪；按实际遮罩出图 maskedImage）
 │   ├── 标注模型与渲染：Annotation*、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
 │   ├── 持久化：VersionedSnapshotStore（版本化 JSON 快照唯一传输层：protocol VersionedSnapshot + encode/decode/load/save/clear，11 个 store 共用，不碰字段语义）
 │   ├── 设置页排版：SettingsFormLayout（行高由界面按字体实测传入；分区高度 / 页面高度 / 行与分区槽位自上而下计算，文案换行自动撑高、不重叠）

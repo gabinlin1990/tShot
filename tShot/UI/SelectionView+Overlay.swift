@@ -141,6 +141,11 @@ extension SelectionView {
     /// 悬停光标：选区外十字准星 / 选区内抓手 / 手柄对应方向的拉伸 / 工具栏箭头
     func applyHoverCursor(at point: CGPoint) {
         guard textEditor == nil, numericEditor == nil, case .none = drag.mode else { return }
+        // 多窗口出图方式选择条：按钮上给箭头
+        if let layout = multiWindowModeControlLayout(), layout.frame.contains(point) {
+            SelectionCursor.apply(.arrow)
+            return
+        }
         // Shift 多窗口点选：只做点选，给箭头（不给十字 / 抓手）
         if isMultiWindowPicking {
             SelectionCursor.apply(.arrow)

@@ -146,4 +146,52 @@ extension SelectionView {
         if hadMultiSelection { onMultiWindowSelectionChanged?(nil) }
         needsDisplay = true
     }
+
+    // MARK: - 出图方式选择条（独立截图 / 按实际遮罩出图）
+
+    /// 选择条显示时机：多窗口点选进行中（本屏可点选且在光标所在屏）或已有多窗口选区；
+    /// 录屏选区 / 被动跨屏 / 全局 OCR 不显示。
+    func multiWindowModeControlLayout() -> MultiWindowModeControlLayout? {
+        guard !isRecordingPicker, !isPassiveCrossScreen, !autoOCROnRelease else { return nil }
+        guard multiWindowSelection != nil || (isMultiWindowPicking && acceptsMultiWindowPicking
+                                               && currentCursorPoint() != nil) else { return nil }
+        return MultiWindowModeControlLayout.make(in: bounds)
+    }
+
+    /// 切换多窗口出图方式（独立截图 ↔ 按实际遮罩出图）
+    func setMultiWindowOutputMode(_ mode: MultiWindowOutputMode) {
+        guard multiWindowOutputMode != mode else { return }
+        multiWindowOutputMode = mode
+        needsDisplay = true
+        announceAccessibility(L10n.t("多窗口出图方式：\(mode.title)",
+                                     "Multi-window output: \(mode.title)"))
+    }
+
+    /// 画顶部出图方式选择条（用当前 NSGraphicsContext，由叠加层离屏位图调用）
+    func drawMultiWindowModeControl() {
+        guard let layout = multiWindowModeControlLayout() else { return }
+        let pill = NSBezierPath(roundedRect: layout.frame, xRadius: 8, yRadius: 8)
+        NSColor(white: 0.07, alpha: 0.90).setFill()
+        pill.fill()
+        NSColor(white: 1, alpha: 0.22).setStroke()
+        pill.lineWidth = 1
+        pill.stroke()
+
+        for button in layout.buttons {
+            let selected = button.mode == multiWindowOutputMode
+            if selected {
+                let fill = NSBezierPath(roundedRect: button.rect.insetBy(dx: 0.5, dy: 0.5),
+                                        xRadius: 6, yRadius: 6)
+                NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 0.95).setFill()
+                fill.fill()
+            }
+            let text = NSAttributedString(string: button.mode.title, attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: selected ? .semibold : .regular),
+                .foregroundColor: selected ? NSColor.white : NSColor(white: 1, alpha: 0.78)
+            ])
+            let size = text.size()
+            text.draw(at: CGPoint(x: button.rect.midX - size.width / 2,
+                                  y: button.rect.midY - size.height / 2))
+        }
+    }
 }

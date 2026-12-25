@@ -93,6 +93,9 @@ struct ChromeLayerRenderKey: Equatable {
     let magnifierSample: ColorMagnifier.Sample?
     let magnifierCopied: Bool?
     let magnifierRegion: CGRect?
+    /// 多窗口出图方式选择条：是否显示 + 当前选中方式
+    let multiWindowModeControlVisible: Bool
+    let multiWindowOutputMode: MultiWindowOutputMode
 }
 
 /// 悬停气泡层渲染键
@@ -438,7 +441,9 @@ extension SelectionView {
             magnifierPixelY: magnifier?.pixelY,
             magnifierSample: magnifier?.sample,
             magnifierCopied: magnifier?.copied,
-            magnifierRegion: magnifier?.region
+            magnifierRegion: magnifier?.region,
+            multiWindowModeControlVisible: multiWindowModeControlLayout() != nil,
+            multiWindowOutputMode: multiWindowOutputMode
         )
         if chromeLayerRenderKey == key, !overlayLayer.isHidden { return }
         if let image = renderChromeBitmap(box: box, scale: scale, hasHighlight: hasHighlight) {
@@ -567,6 +572,7 @@ extension SelectionView {
         if !hasHighlight {
             add(magnifierRender()?.panel)
             add(shortcutToastPayload()?.frame)
+            add(multiWindowModeControlLayout()?.frame)
             if isShortcutHelpVisible {
                 add(ShortcutHelpLayoutBuilder.layout(in: bounds).panel)
             }
@@ -577,6 +583,7 @@ extension SelectionView {
                 if let layout = toolbarLayout() { add(layout.frame) }
                 if let picker = pickerLayout() { add(picker.frame) }
             }
+            add(multiWindowModeControlLayout()?.frame)
             add(magnifierRender()?.panel)
             // 悬停气泡不进这块包围盒：它单独走 tooltipLayer，否则换一个悬停按钮就会改变
             // 整块位图的 frame 尺寸，工具栏跟着一起被 resize
@@ -595,6 +602,7 @@ extension SelectionView {
     func renderChromeBitmap(box: CGRect, scale: CGFloat, hasHighlight: Bool) -> CGImage? {
         renderBitmap(box: box, scale: scale) {
             if !hasHighlight {
+                drawMultiWindowModeControl()
                 drawMagnifier()
                 drawShortcutToast()
                 if isShortcutHelpVisible { drawShortcutHelp() }
@@ -602,6 +610,7 @@ extension SelectionView {
             }
             drawSizeBadge()
             drawTransformBadge()
+            drawMultiWindowModeControl()
             if isRecordingPicker {
                 drawMagnifier()
                 drawShortcutToast()

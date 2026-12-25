@@ -70,3 +70,59 @@ struct MultiWindowSelection: Equatable {
         includesDesktop.toggle()
     }
 }
+
+/// 多窗口截图的出图方式（触发多窗口选区时顶部按钮切换，默认「独立截图」）：
+/// - `independent`：每个选中窗口独立抓完整内容，按桌面原位置 / 原前后层级拼（未选中遮挡窗口被去掉；空缺透明或壁纸底板）；
+/// - `masked`：按遮罩上实际看到的画面出图——只取选中窗口矩形内的冻结屏像素（其余透明；选了桌面底板 = 整屏所见）。
+enum MultiWindowOutputMode: Equatable {
+    case independent
+    case masked
+
+    var title: String {
+        switch self {
+        case .independent: return L10n.t("独立截图", "Independent")
+        case .masked: return L10n.t("按实际遮罩出图", "As shown on mask")
+        }
+    }
+}
+
+/// 多窗口出图方式选择条（纯布局，可单测）：屏幕顶部居中的两段按钮 [独立截图] [按实际遮罩出图]。
+struct MultiWindowModeControlLayout: Equatable {
+    struct Button: Equatable {
+        let mode: MultiWindowOutputMode
+        let rect: CGRect
+    }
+
+    static let buttonWidth: CGFloat = 112
+    static let buttonHeight: CGFloat = 24
+    static let padding: CGFloat = 4
+    static let gap: CGFloat = 2
+    static let topMargin: CGFloat = 44
+    static let sideMargin: CGFloat = 8
+
+    let frame: CGRect
+    let buttons: [Button]
+
+    static func make(in bounds: CGRect) -> MultiWindowModeControlLayout {
+        let width = padding * 2 + buttonWidth * 2 + gap
+        let height = padding * 2 + buttonHeight
+        let minX = bounds.minX + sideMargin
+        let maxX = max(bounds.maxX - sideMargin - width, minX)
+        let x = min(max(bounds.midX - width / 2, minX), maxX)
+        let y = max(bounds.minY + sideMargin, bounds.maxY - topMargin - height)
+        let frame = CGRect(x: x, y: y, width: width, height: height)
+        let independent = CGRect(x: frame.minX + padding, y: frame.minY + padding,
+                                 width: buttonWidth, height: buttonHeight)
+        let masked = CGRect(x: independent.maxX + gap, y: independent.minY,
+                            width: buttonWidth, height: buttonHeight)
+        return MultiWindowModeControlLayout(frame: frame, buttons: [
+            Button(mode: .independent, rect: independent),
+            Button(mode: .masked, rect: masked)
+        ])
+    }
+
+    /// 点击命中的模式（两段按钮之外 → nil）
+    func hitTest(_ point: CGPoint) -> MultiWindowOutputMode? {
+        buttons.first { $0.rect.contains(point) }?.mode
+    }
+}

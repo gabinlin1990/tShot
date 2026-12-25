@@ -249,6 +249,72 @@ func runMultiWindowCaptureTests() -> Int {
         tb.expect(false, "缺抓图：应该仍能拼出图")
     }
 
+    // ============================================================
+    // MARK: - 5) 按实际遮罩出图：只保留选中窗口矩形内的冻结屏像素，其余透明
+    // ============================================================
+
+    let greenCanvas = mwSolidImage(width: 60, height: 60, red: 0, green: 255, blue: 0)
+    if let masked = MultiWindowCompose.maskedImage(selection: smallSelection, croppedCanvas: greenCanvas) {
+        tb.expectEqual(masked.width, 60, "按遮罩出图：画布宽 60px")
+        tb.expectEqual(masked.height, 60, "按遮罩出图：画布高 60px")
+        tb.expect(mwIsGreen(mwPixel(masked, col: 5, row: 30)), "窗口 B 独占区内保留实际画面")
+        tb.expect(mwIsGreen(mwPixel(masked, col: 55, row: 30)), "窗口 A 独占区内保留实际画面")
+        tb.expect(mwIsGreen(mwPixel(masked, col: 30, row: 20)), "两窗口重叠区保留实际画面")
+        tb.expect(mwIsClear(mwPixel(masked, col: 55, row: 50)), "窗口外的空缺处透明")
+        tb.expect(mwIsClear(mwPixel(masked, col: 0, row: 0)), "画布角落窗口外透明")
+    } else {
+        tb.expect(false, "按实际遮罩出图：应成功")
+    }
+
+    // 选了桌面壁纸底板：整屏都在遮罩内 → 整屏冻结画面原样保留（不按窗口矩形透明）
+    var desktopSmallSelection = smallSelection
+    desktopSmallSelection.toggleDesktop()
+    let screenGreen = mwSolidImage(width: 100, height: 100, red: 0, green: 255, blue: 0)
+    if let maskedDesktop = MultiWindowCompose.maskedImage(selection: desktopSmallSelection,
+                                                          croppedCanvas: screenGreen) {
+        tb.expectEqual(maskedDesktop.width, 100, "桌面底板按遮罩：整屏宽 100px")
+        tb.expect(mwIsGreen(mwPixel(maskedDesktop, col: 5, row: 5)), "桌面底板按遮罩：窗口外也保留实际屏幕画面")
+    } else {
+        tb.expect(false, "桌面底板按实际遮罩：应成功")
+    }
+
+    tb.expectEqual(MultiWindowCompose.maskedImage(selection: MultiWindowSelection(screenFrame: smallScreen),
+                                                  croppedCanvas: greenCanvas), nil,
+                   "空选择按遮罩出图 → nil")
+
+    // ============================================================
+    // MARK: - 6) 出图方式选择条布局（顶部居中两段按钮）
+    // ============================================================
+
+    let controlBounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    let control = MultiWindowModeControlLayout.make(in: controlBounds)
+    tb.expectEqual(control.frame.width, 234, "选择条宽 = 2×112 + 2×4 + 2")
+    tb.expectEqual(control.frame.height, 32, "选择条高 = 24 + 2×4")
+    tb.expectEqual(control.frame.midX, controlBounds.midX, "水平居中")
+    tb.expectEqual(control.frame.maxY, controlBounds.maxY - 44, "贴顶留 44pt（避开菜单栏 / 刘海）")
+    tb.expectEqual(control.buttons.map(\.mode), [.independent, .masked], "两个按钮顺序固定：独立截图 / 按实际遮罩")
+    if control.buttons.count == 2 {
+        let independent = control.buttons[0].rect
+        let masked = control.buttons[1].rect
+        tb.expect(control.frame.contains(independent), "独立截图按钮在选择条内")
+        tb.expect(control.frame.contains(masked), "按遮罩按钮在选择条内")
+        tb.expectEqual(masked.minX - independent.maxX, 2, "两段按钮间距 2pt")
+        tb.expectEqual(independent.width, 112, "按钮宽 112pt")
+        tb.expectEqual(independent.height, 24, "按钮高 24pt")
+        tb.expectEqual(control.hitTest(CGPoint(x: independent.midX, y: independent.midY)), .independent,
+                       "点独立截图按钮命中 .independent")
+        tb.expectEqual(control.hitTest(CGPoint(x: masked.midX, y: masked.midY)), .masked,
+                       "点按遮罩按钮命中 .masked")
+        tb.expectEqual(control.hitTest(CGPoint(x: masked.minX - 1, y: masked.midY)), nil,
+                       "按钮间隙不算命中")
+        tb.expectEqual(control.hitTest(CGPoint(x: control.frame.midX, y: control.frame.minY - 5)), nil,
+                       "选择条外不算命中")
+    }
+    let narrow = MultiWindowModeControlLayout.make(in: CGRect(x: 0, y: 0, width: 400, height: 300))
+    tb.expectEqual(narrow.frame.midX, 200, "窄屏同样居中")
+    tb.expectEqual(Set([MultiWindowOutputMode.independent.title, MultiWindowOutputMode.masked.title]).count, 2,
+                   "两种出图方式标题互不相同")
+
     if tb.failures == 0 {
         print("✅ MultiWindowCapture \(tb.checks) 项断言全部通过")
     } else {

@@ -80,6 +80,55 @@ enum MultiWindowCompose {
         return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
+    /// 「按实际遮罩出图」用：从冻结屏裁出来的画布图里只保留选中窗口矩形内的实际像素，其余透明。
+    /// 选了桌面底板 → 整屏都在遮罩内，原样返回（整屏所见）。
+    /// - Parameters:
+    ///   - selection: 多窗口选择（画布 = `selection.canvasRect` 的全局坐标）
+    ///   - croppedCanvas: 按 `canvasRect` 从该屏冻结快照裁出来的图（像素尺寸可能与 点×scale 有取整差，按实际宽高换算）
+    static func maskedImage(selection: MultiWindowSelection, croppedCanvas: CGImage) -> CGImage? {
+        guard let canvas = selection.canvasRect, canvas.width > 0, canvas.height > 0,
+              croppedCanvas.width > 0, croppedCanvas.height > 0 else { return nil }
+        if selection.includesDesktop { return croppedCanvas }
+
+        let width = croppedCanvas.width
+        let height = croppedCanvas.height
+        let scaleX = CGFloat(width) / canvas.width
+        let scaleY = CGFloat(height) / canvas.height
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+
+        // 选中窗口矩形（同一方向多个矩形 → nonzero 绕数即并集，重叠不会互相抵消）
+        let clipPath = CGMutablePath()
+        var hasRect = false
+        for target in selection.windows {
+            let frame = target.frame
+            guard !frame.isNull, frame.width > 0, frame.height > 0 else { continue }
+            let left = ((frame.minX - canvas.minX) * scaleX).rounded()
+            let right = ((frame.maxX - canvas.minX) * scaleX).rounded()
+            let top = ((canvas.maxY - frame.maxY) * scaleY).rounded()
+            let bottom = ((canvas.maxY - frame.minY) * scaleY).rounded()
+            let rect = CGRect(x: left,
+                              y: CGFloat(height) - bottom,   // 左上原点 → CGContext 左下原点
+                              width: max(1, right - left),
+                              height: max(1, bottom - top))
+            clipPath.addRect(rect)
+            hasRect = true
+        }
+        guard hasRect else { return nil }
+        ctx.addPath(clipPath)
+        ctx.clip()
+        ctx.draw(croppedCanvas, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
+    }
+
     /// 按方案把窗口抓图（+ 可选壁纸底图）拼成一张 RGBA 画布。
     /// - Parameters:
     ///   - plan: `plan(selection:scale:)` 的结果
