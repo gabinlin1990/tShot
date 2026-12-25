@@ -180,6 +180,7 @@ swiftc -O \
   Tests/Capabilities/LongCapture/StitchTests.swift \
   Tests/Capabilities/LongCapture/BlockRegistrationTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \
+  Tests/Capabilities/LongCapture/PixelClosedLoopTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
   Tests/Domain/AutoScrollPlanTests.swift \

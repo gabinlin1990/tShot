@@ -87,6 +87,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runAutoScrollTickerTests(), 0, "自动滚动一拍接线断言有失败")
     }
 
+    func testPixelClosedLoop() {
+        XCTAssertEqual(runPixelClosedLoopTests(), 0, "自动滚动像素级闭环断言有失败")
+    }
+
     func testOCRCrop() {
         XCTAssertEqual(runOCRCropTests(), 0, "OCR 裁剪断言有失败")
     }
