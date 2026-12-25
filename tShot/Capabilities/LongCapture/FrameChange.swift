@@ -76,6 +76,16 @@ enum FrameChangeProbe {
         return estimateShift(previous: lineSignatures(previous), current: lineSignatures(current))
     }
 
+    /// 按滚动轴估位移（长截图配准提示用）：垂直用行指纹（正 = 向下滚），横向用列指纹（正 = 向右滚）。
+    /// 轴向必须跟着会话锁定的方向走 —— 横向滚动的两帧在行指纹上几乎没有位移，
+    /// 拿行指纹算出来的「位移」全是噪声，提示和速度估计都会错。
+    /// - Returns: 正数 = 向下 / 向右滚；负数 = 向上 / 向左滚；0 = 没动；nil = 估不出
+    static func estimateShift(previous: CanvasView, current: CanvasView, horizontal: Bool) -> Int? {
+        guard previous.width == current.width, previous.height == current.height else { return nil }
+        guard horizontal else { return estimateShift(previous: previous, current: current) }
+        return estimateShift(previous: columnSignatures(previous), current: columnSignatures(current))
+    }
+
     /// 已有行指纹时的位移估计（流式抓帧：指纹直接从 `CVPixelBuffer` 算，帧不拷进内存）
     /// - Returns: 0 = 没动；nil = 行数不一致 / 太短 / 匹配度太低，估不出
     static func estimateShift(previous: [UInt64], current: [UInt64]) -> Int? {

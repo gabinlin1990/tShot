@@ -111,8 +111,8 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
     private var stream: SCStream?
     private var onFrame: ((Frame) -> Void)?
     private var onStop: ((String) -> Void)?
-    /// 选区像素尺寸（判帧尺寸是否正常 / sourceRect 没生效时的裁剪目标）
-    private var pixelSize = CGSize.zero
+    /// 选区像素尺寸（`preparePlan` 算出来的）：在 `startCapture` **之前**就交给上层
+    private var onReady: ((CGSize) -> Void)?
     private var stopped = false
     /// 首帧边框自检还没做
     private var needsBorderCheck = true
@@ -130,19 +130,18 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         super.init()
     }
 
-    /// 选区像素尺寸（`preparePlan` 给的；起流成功后有效）
-    var expectedPixelSize: CGSize {
-        lock.lock()
-        defer { lock.unlock() }
-        return pixelSize
-    }
-
     /// 起流：建 filter + 配置（与轮询抓帧同一套排除 / 尺寸口径）→ `startCapture`。
     /// 抛错时调用方负责回退到轮询抓帧。
-    func start(onFrame: @escaping (Frame) -> Void, onStop: @escaping (String) -> Void) async throws {
+    /// - Parameter onReady: 选区像素尺寸就绪回调，**在 `startCapture` 之前**调用（可能在任意线程）。
+    ///   为什么必须提前：`startCapture` 一返回系统就可能立刻回调第一帧，上层若到那时才知道选区尺寸，
+    ///   `sourceRect` 没生效（拿回整屏）时的兜底裁剪会落空，整屏帧就被当成首帧拼进画布。
+    func start(onFrame: @escaping (Frame) -> Void,
+               onStop: @escaping (String) -> Void,
+               onReady: @escaping (CGSize) -> Void) async throws {
         lock.withLock {
             self.onFrame = onFrame
             self.onStop = onStop
+            self.onReady = onReady
         }
         let plan = try await ScreenRegionCapturer.preparePlan(
             screen: screen,
@@ -161,6 +160,7 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         stream = nil
         onFrame = nil
         onStop = nil
+        onReady = nil
         lock.unlock()
         guard let active else { return }
         Task { try? await active.stopCapture() }
@@ -176,13 +176,15 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         config.capturesAudio = false
         let stream = SCStream(filter: plan.filter, configuration: config, delegate: self)
         // 先把这条流登记成「当前流」（帧回调据此丢掉旧流的残留帧）：起流期间已经停了就直接返回
-        let alreadyStopped = lock.withLock { () -> Bool in
-            if stopped { return true }
+        let registration = lock.withLock { () -> (alreadyStopped: Bool, onReady: ((CGSize) -> Void)?) in
+            if stopped { return (true, nil) }
             self.stream = stream
-            pixelSize = plan.pixelSize
-            return false
+            return (false, onReady)
         }
-        if alreadyStopped { return }
+        if registration.alreadyStopped { return }
+        // 尺寸先交给上层，再 startCapture：流一起来系统就可能立刻回调帧（首帧边框自检重建 filter 时
+        // 也走这里，所以放在 startCapture 里而不是 start 里，重建后换的尺寸同样能送上去）
+        registration.onReady?(plan.pixelSize)
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
             try await stream.startCapture()
@@ -227,6 +229,7 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         let handler = onStop
         onStop = nil
         onFrame = nil
+        onReady = nil
         let active = stream
         stream = nil
         lock.unlock()
