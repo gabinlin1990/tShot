@@ -34,14 +34,32 @@ struct ShelfEntry: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        fileName = try c.decode(String.self, forKey: .fileName)
+        let rawID = try c.decode(String.self, forKey: .id)
+        let rawFileName = try c.decode(String.self, forKey: .fileName)
+        // id / fileName 之后会被直接拼成暂存目录里的路径（`{fileName}`、`{id}.doc.json`、`{id}.source.png`）：
+        // `../x.png` 这类值能读写 / 删到暂存目录之外。不是纯文件名 → 抛错，让上层只丢这一条（其余条目照旧可用）。
+        guard ShelfStore.isSafeFileName(rawID), ShelfStore.isSafeFileName(rawFileName) else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: c.codingPath + [CodingKeys.fileName],
+                      debugDescription: "id / fileName 不是纯文件名")
+            )
+        }
+        id = rawID
+        fileName = rawFileName
         createdAt = try c.decode(Date.self, forKey: .createdAt)
-        pixelWidth = try c.decode(Int.self, forKey: .pixelWidth)
-        pixelHeight = try c.decode(Int.self, forKey: .pixelHeight)
-        pointWidth = try c.decode(Double.self, forKey: .pointWidth)
-        pointHeight = try c.decode(Double.self, forKey: .pointHeight)
-        revision = max(1, try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1)
+        // 数值字段钳制：缺字段 / 类型不对仍然抛错（上层丢弃整条，不会解出半条坏数据），
+        // 但负数 / 非有限值只归零、条目保留 —— 别让负尺寸流进缩略图与贴图窗口的尺寸计算。
+        let rawPixelWidth = try c.decode(Int.self, forKey: .pixelWidth)
+        let rawPixelHeight = try c.decode(Int.self, forKey: .pixelHeight)
+        let rawPointWidth = try c.decode(Double.self, forKey: .pointWidth)
+        let rawPointHeight = try c.decode(Double.self, forKey: .pointHeight)
+        pixelWidth = max(0, rawPixelWidth)
+        pixelHeight = max(0, rawPixelHeight)
+        pointWidth = ShelfStore.sanitizedPoint(rawPointWidth)
+        pointHeight = ShelfStore.sanitizedPoint(rawPointHeight)
+        // 老索引没有 revision → 1；写坏成 <= 0 也归 1
+        let rawRevision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1
+        revision = max(1, rawRevision)
     }
 
     var pointSize: CGSize { CGSize(width: pointWidth, height: pointHeight) }
@@ -181,19 +199,116 @@ struct ShelfStore {
 
     private var indexURL: URL { directory.appendingPathComponent("index.json") }
 
-    /// 全部暂存条目（最新在前）；索引缺失 / 损坏当空
-    func entries() -> [ShelfEntry] {
-        guard let data = try? Data(contentsOf: indexURL),
-              let list = try? JSONDecoder().decode([ShelfEntry].self, from: data) else {
-            return []
-        }
-        return list
+    /// 纯文件名判定：非空、不含路径分隔符、不是 `.` / `..`、等于自己的 lastPathComponent。
+    /// 索引里的 `id` / `fileName` 会被直接拼成暂存目录里的路径（历史窗口、文档读写、删除都在拼），
+    /// 只有纯文件名才保证落点始终在暂存目录内 → 不合法就把整条丢弃。
+    static func isSafeFileName(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != ".." else { return false }
+        guard !name.contains("/"), !name.contains("\0") else { return false }
+        return (name as NSString).lastPathComponent == name
     }
 
-    private func saveEntries(_ list: [ShelfEntry]) {
-        guard let data = try? JSONEncoder().encode(list) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: indexURL, options: .atomic)
+    /// 点尺寸钳制：非有限（NaN / ±inf）与负数一律按 0 —— 非法数值不能流进布局与渲染计算
+    static func sanitizedPoint(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return max(0, value)
+    }
+
+    /// 读取索引时的单条容错包装：一条坏数据（缺字段 / 类型不对 / id、fileName 不是纯文件名）
+    /// 只丢掉它自己，不连累整表 —— 否则「一条坏记录 → 整表作废 → 下次存入把索引覆盖成只剩新条目」，
+    /// 旧条目的图片 / 文档文件会永久变成孤儿。
+    private struct LossyShelfEntry: Decodable {
+        let entry: ShelfEntry?
+
+        init(from decoder: Decoder) throws {
+            entry = try? ShelfEntry(from: decoder)
+        }
+    }
+
+    /// 索引读取结果（内部用）
+    private struct IndexLoad {
+        /// 可用条目（逐条容错 + 按 id 去重，最新在前）
+        let entries: [ShelfEntry]
+        /// 覆写前是否需要把现有 index.json 另存为 `index.corrupt-<ts>.json`（原始证据别丢）
+        let needsBackup: Bool
+    }
+
+    /// 读索引：文件不存在 → 空；整份不是合法 JSON 数组 → 空但标记要备份；
+    /// 单条坏数据只丢那一条（同时标记要备份），重复 id 只保留先出现的（索引最新在前）。
+    private func loadIndex() -> IndexLoad {
+        guard let data = try? Data(contentsOf: indexURL) else {
+            // 还没有索引（首次运行 / 已清空）或读不出来：都没有可保留的原始证据
+            return IndexLoad(entries: [], needsBackup: false)
+        }
+        guard let lossy = try? JSONDecoder().decode([LossyShelfEntry].self, from: data) else {
+            // 顶层就不是 JSON 数组（截断 / 乱码 / 被占成目录）→ 当空，但要备份，别被新索引静默覆盖
+            return IndexLoad(entries: [], needsBackup: true)
+        }
+        var list: [ShelfEntry] = []
+        var seen = Set<String>()
+        var dropped = 0
+        for item in lossy {
+            guard let entry = item.entry else {
+                dropped += 1
+                continue
+            }
+            // 重复 id 只留先出现的（最新在前）：下游拿 id 建字典（历史窗口）时才不会 trap
+            guard seen.insert(entry.id).inserted else {
+                dropped += 1
+                continue
+            }
+            list.append(entry)
+        }
+        return IndexLoad(entries: list, needsBackup: dropped > 0)
+    }
+
+    /// 全部暂存条目（最新在前）；索引缺失 / 损坏当空，单条坏数据跳过，重复 id 去重
+    func entries() -> [ShelfEntry] {
+        loadIndex().entries
+    }
+
+    /// 原子写索引。覆盖前若现有 index.json 已经坏了（整体解不出 / 有条目被丢弃），
+    /// 先把原始内容另存为 `index.corrupt-<timestamp>.json`：既留下排障证据，也保证
+    /// 「坏索引 → 新索引」这一步不静默丢掉原始数据（旧条目文件还在盘上，索引不能被悄悄抹平）。
+    /// - Returns: 是否写成功；失败时调用方要回滚刚写进暂存目录的图片文件并向上报失败
+    @discardableResult
+    private func saveEntries(_ list: [ShelfEntry]) -> Bool {
+        guard let data = try? JSONEncoder().encode(list) else { return false }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            return false
+        }
+        if loadIndex().needsBackup {
+            // 备份不成功也继续写：否则用户再也存不进新截图（备份只是尽力留证据）
+            backupCorruptIndex()
+        }
+        do {
+            try data.write(to: indexURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 把当前（坏掉的）index.json 另存为 `index.corrupt-<毫秒时间戳>.json`；
+    /// 同名已存在时追加序号，避免连坏两次时把上一份证据覆盖掉。
+    private func backupCorruptIndex() {
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        // 只备份普通文件（index.json 若被一个目录占住，复制它没有意义）
+        guard fm.fileExists(atPath: indexURL.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            return
+        }
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        var name = "index.corrupt-\(stamp).json"
+        var attempt = 1
+        while fm.fileExists(atPath: directory.appendingPathComponent(name).path) {
+            name = "index.corrupt-\(stamp)-\(attempt).json"
+            attempt += 1
+        }
+        try? fm.copyItem(at: indexURL, to: directory.appendingPathComponent(name))
     }
 
     /// 存入一张截图：写 PNG → 插到最前 → 超出 `maxCount` 删最旧（连文件）。
@@ -244,7 +359,7 @@ struct ShelfStore {
         }
     }
 
-    /// 文件写好后的统一收尾：建条目 → 插到最前 → 超上限删最旧 → 存索引 → 发变更通知
+    /// 文件写好后的统一收尾：建条目 → 插到最前 → 存索引 → 超上限删最旧 → 发变更通知
     private func finalizeAdd(id: String, fileName: String,
                              pixelWidth: Int, pixelHeight: Int, pointSize: CGSize,
                              createdAt: Date, maxCount: Int) -> ShelfEntry? {
@@ -262,25 +377,46 @@ struct ShelfStore {
         var list = entries()
         list.insert(entry, at: 0)
         let limit = Self.clampedMaxCount(maxCount)
+        // 超上限的条目先从索引里剔掉，等索引写成功后再删它们的文件：
+        // 顺序不能反 —— 先删文件再写索引的话，索引写失败就成了「索引里还在、文件已经没了」的幽灵条目。
+        var evicted: [ShelfEntry] = []
         while list.count > limit {
-            let dropped = list.removeLast()
+            evicted.append(list.removeLast())
+        }
+        guard saveEntries(list) else {
+            // 索引没写上：回滚刚写进目录的成品 PNG 并报失败，别留一个谁也指不到的孤儿文件
+            if let url = containedFileURL(fileName) { try? FileManager.default.removeItem(at: url) }
+            return nil
+        }
+        for dropped in evicted {
             removeFiles(id: dropped.id, fileName: dropped.fileName)
         }
-        saveEntries(list)
         postDidChange()
         return entry
     }
 
-    // MARK: - 可编辑文档（`{id}.doc.json` + 可选未标注源图 `{id}.source.png`）
+    // MARK: - 路径拼装（全部收敛到这里，防止拼到暂存目录之外）
 
-    /// 文档在暂存目录里的文件名（`{id}.doc.json`）
-    func documentURL(id: String) -> URL {
-        directory.appendingPathComponent("\(id).doc.json")
+    /// 非法文件名时用的哨兵 URL：暂存目录内一个必然不存在的名字 —— 读它当缺失、删它是空操作，
+    /// 绝不越出暂存目录（替代把 `../x` 直接拼进路径的做法）。
+    private var rejectedURL: URL { directory.appendingPathComponent(".tshot-rejected-path") }
+
+    /// 合法纯文件名 → 暂存目录内的 URL；不合法（含 `/`、`.`、`..`）→ nil，拒绝拼到目录外
+    private func containedFileURL(_ fileName: String) -> URL? {
+        guard Self.isSafeFileName(fileName) else { return nil }
+        return directory.appendingPathComponent(fileName)
     }
 
-    /// 独立源图在暂存目录里的文件名（`{id}.source.png`）
+    // MARK: - 可编辑文档（`{id}.doc.json` + 可选未标注源图 `{id}.source.png`）
+
+    /// 文档在暂存目录里的文件名（`{id}.doc.json`）；id 非法 → 哨兵路径（读写都当缺失，不越界）
+    func documentURL(id: String) -> URL {
+        containedFileURL("\(id).doc.json") ?? rejectedURL
+    }
+
+    /// 独立源图在暂存目录里的文件名（`{id}.source.png`）；id 非法 → 哨兵路径
     func sourceImageURL(id: String) -> URL {
-        directory.appendingPathComponent("\(id).source.png")
+        containedFileURL("\(id).source.png") ?? rejectedURL
     }
 
     /// 读某条条目的可编辑文档；文件缺失 / 损坏 / 版本不认 → nil（降级只读）
@@ -297,16 +433,16 @@ struct ShelfStore {
     /// 是否可进历史编辑器（文档合法且引用的源图文件实际存在）
     func hasDocument(id: String) -> Bool {
         guard let entry = entries().first(where: { $0.id == id }),
-              let document = document(for: entry) else { return false }
-        let sourceURL = directory.appendingPathComponent(document.sourceFileName)
+              let document = document(for: entry),
+              let sourceURL = containedFileURL(document.sourceFileName) else { return false }
         return FileManager.default.fileExists(atPath: sourceURL.path)
     }
 
     /// 是否可进历史编辑器且未超过大图保护阈值（历史窗口 / 菜单据此置灰；超大图条目只读）
     func canEditDocument(id: String) -> Bool {
         guard let entry = entries().first(where: { $0.id == id }),
-              let document = document(for: entry) else { return false }
-        let sourceURL = directory.appendingPathComponent(document.sourceFileName)
+              let document = document(for: entry),
+              let sourceURL = containedFileURL(document.sourceFileName) else { return false }
         guard FileManager.default.fileExists(atPath: sourceURL.path) else { return false }
         return CaptureEditorPolicy.canEdit(width: document.sourcePixelWidth,
                                            height: document.sourcePixelHeight)
@@ -314,8 +450,8 @@ struct ShelfStore {
 
     /// 读文档引用的未标注源图；缺失 / 损坏 / 像素尺寸与文档不符 → nil
     func sourceImage(for document: CaptureDocument) -> CGImage? {
-        let url = directory.appendingPathComponent(document.sourceFileName)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let url = containedFileURL(document.sourceFileName),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               image.width == document.sourcePixelWidth,
               image.height == document.sourcePixelHeight else {
@@ -399,12 +535,13 @@ struct ShelfStore {
               let existing = document(for: list[index]) else { return nil }
         guard image.width > 0, image.height > 0,
               draft.canvasSize.width > 0, draft.canvasSize.height > 0 else { return nil }
+        // 成品路径（entries() 已校验过 fileName 是纯文件名，这里再收敛一次拼装，绝不落到目录外）
+        guard let finalURL = containedFileURL(list[index].fileName) else { return nil }
 
         // 1) 源图原本指回成品：先转存成独立源图，再覆盖成品
         var sourceFileName = existing.sourceFileName
         if sourceFileName == list[index].fileName {
             let sourceURL = sourceImageURL(id: entryID)
-            let finalURL = directory.appendingPathComponent(list[index].fileName)
             do {
                 if FileManager.default.fileExists(atPath: sourceURL.path) {
                     try FileManager.default.removeItem(at: sourceURL)
@@ -430,7 +567,6 @@ struct ShelfStore {
         }
 
         // 2) 新成品先写临时文件，再原子替换（写失败不动旧成品）
-        let finalURL = directory.appendingPathComponent(list[index].fileName)
         guard Self.writePNGAtomically(image, to: finalURL) else { return nil }
 
         // 3) 文档 + 条目元数据（宽高随旋转 / 裁剪变化，revision +1）
@@ -449,7 +585,8 @@ struct ShelfStore {
             revision: old.revision + 1
         )
         list[index] = updated
-        saveEntries(list)
+        // 索引写失败要能看到（以前 `try?` 静默吞掉）：成品 / 文档已替换但元数据没落盘 → 报 nil
+        guard saveEntries(list) else { return nil }
         _ = pruneSourcesIfNeeded(protecting: entryID)
         postDidChange()
         return updated
@@ -480,10 +617,11 @@ struct ShelfStore {
         }
     }
 
-    /// 删掉一条目对应的全部文件（成品 PNG + 文档 + 独立源图）
+    /// 删掉一条目对应的全部文件（成品 PNG + 文档 + 独立源图）；每个路径都过纯文件名校验，
+    /// 索引被改坏也删不到暂存目录之外
     private func removeFiles(id: String, fileName: String) {
         let fm = FileManager.default
-        try? fm.removeItem(at: directory.appendingPathComponent(fileName))
+        if let url = containedFileURL(fileName) { try? fm.removeItem(at: url) }
         try? fm.removeItem(at: documentURL(id: id))
         try? fm.removeItem(at: sourceImageURL(id: id))
     }
@@ -501,8 +639,8 @@ struct ShelfStore {
         let fm = FileManager.default
         var items: [ExtraSourceItem] = []
         for entry in entries() {
-            guard let doc = document(for: entry), doc.sourceFileName != entry.fileName else { continue }
-            let url = directory.appendingPathComponent(doc.sourceFileName)
+            guard let doc = document(for: entry), doc.sourceFileName != entry.fileName,
+                  let url = containedFileURL(doc.sourceFileName) else { continue }
             guard let attributes = try? fm.attributesOfItem(atPath: url.path),
                   let size = attributes[.size] as? NSNumber else { continue }
             items.append(ExtraSourceItem(entryID: entry.id,
@@ -540,7 +678,7 @@ struct ShelfStore {
         for item in items.reversed() {          // 从最旧开始清理
             guard total > Int64(budget) else { break }
             guard !protected.contains(item.entryID) else { continue }
-            try? fm.removeItem(at: directory.appendingPathComponent(item.sourceFile))
+            if let url = containedFileURL(item.sourceFile) { try? fm.removeItem(at: url) }
             try? fm.removeItem(at: documentURL(id: item.entryID))
             total -= item.bytes
             evicted += 1
@@ -561,10 +699,10 @@ struct ShelfStore {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 
-    /// 读回某条暂存的图片；文件丢了 / 损坏返回 nil
+    /// 读回某条暂存的图片；文件丢了 / 损坏 / 文件名不合法返回 nil
     func image(for entry: ShelfEntry) -> CGImage? {
-        let url = directory.appendingPathComponent(entry.fileName)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard let url = containedFileURL(entry.fileName),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
@@ -577,9 +715,8 @@ struct ShelfStore {
     /// 读缩略图：ImageIO 直接按最长边缩到 maxPixel，不把整张原图解码进内存
     /// （菜单 / 历史网格用；原图可能是一屏 4K 或几万像素的长图）
     func thumbnail(for entry: ShelfEntry, maxPixel: Int = 96) -> CGImage? {
-        guard maxPixel > 0 else { return nil }
-        let url = directory.appendingPathComponent(entry.fileName)
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard maxPixel > 0, let url = containedFileURL(entry.fileName),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -594,25 +731,31 @@ struct ShelfStore {
         return thumbnail(for: entry, maxPixel: maxPixel)
     }
 
-    /// 删掉一条暂存（索引 + 成品 / 文档 / 源图文件）；不存在返回 false
+    /// 删掉一条暂存（索引 + 成品 / 文档 / 源图文件）；不存在 / 索引写失败返回 false
     @discardableResult
     func remove(id: String) -> Bool {
         var list = entries()
         guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
         let entry = list.remove(at: index)
+        // 先写索引再删文件：索引写失败时条目与文件都还在，不会留下「索引里有、文件已经没了」的幽灵条目
+        guard saveEntries(list) else { return false }
         removeFiles(id: entry.id, fileName: entry.fileName)
-        saveEntries(list)
         postDidChange()
         return true
     }
 
-    /// 清空全部暂存（索引 + 所有成品 / 文档 / 源图）
+    /// 清空全部暂存（索引 + 所有成品 / 文档 / 源图）。
+    /// 先删索引：索引删不掉就不动文件（否则索引还在却把图片删了，条目变成幽灵）
     func clear() {
         let fm = FileManager.default
-        for entry in entries() {
+        let list = entries()
+        if fm.fileExists(atPath: indexURL.path) {
+            try? fm.removeItem(at: indexURL)
+        }
+        guard !fm.fileExists(atPath: indexURL.path) else { return }
+        for entry in list {
             removeFiles(id: entry.id, fileName: entry.fileName)
         }
-        try? fm.removeItem(at: indexURL)
         postDidChange()
     }
 

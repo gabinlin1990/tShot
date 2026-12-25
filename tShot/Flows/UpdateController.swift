@@ -1,6 +1,7 @@
 import Cocoa
 import CryptoKit
 import os
+import Security
 
 private let updateLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Update")
 
@@ -17,9 +18,9 @@ final class UpdateController {
 
     /// 发布页（检查失败 / 用户想看全部版本时打开；默认 GitHub，调试覆盖或只成功 Gitee 源时可能切换）
     var releasesPageURL = UpdateSourceCatalog.githubReleasesPageURL
-    /// 调试覆盖的单个 appcast 地址（`-TSHOTAppcastURL ...`；设置后只用它，不查 Gitee，且不要求签名）
+    /// 调试覆盖的单个 appcast 地址（`-TSHOTAppcastURL ...`，仅 Debug 构建；设置后只用它，不查 Gitee，且不要求签名）
     private var overrideAppcastURL: URL?
-    /// 是否用 `-TSHOTReleasesPageURL` 固定了发布页（固定后不再随可用源切换）
+    /// 是否用 `-TSHOTReleasesPageURL` 固定了发布页（固定后不再随可用源切换；Release 构建恒为 false）
     private var releasesPageOverridden = false
     /// 24 小时内自动检查过就不再查（手动「检查更新…」不受限）
     let lastCheckedKey = "tShot.update.lastCheckedAt"
@@ -36,8 +37,42 @@ final class UpdateController {
     }
 
     /// 调试 / 测试用覆盖键：启动参数 `-TSHOTAppcastURL http://127.0.0.1:8000/appcast.json`（也写入 UserDefaults 可读）
+    /// **只有 Debug 构建会读它们**，见 `DebugOverrides`
     static let appcastOverrideKey = "TSHOTAppcastURL"
     static let releasesPageOverrideKey = "TSHOTReleasesPageURL"
+
+    /// 调试覆盖（**仅 Debug 构建**）：`-TSHOTAppcastURL` / `-TSHOTReleasesPageURL`。
+    ///
+    /// Release 构建里这两个键连读都不读（`#if DEBUG` 直接编译成 nil）：它们是 UserDefaults 里的普通键，
+    /// 同一个用户的任何进程 `defaults write` 一下就能改 —— 覆盖 appcast 地址等于「不验签 + 装上任意包」，
+    /// 覆盖发布页地址等于「打开发布页」能打开任意 URL。发布构建不能留这样的口子。
+    private enum DebugOverrides {
+        #if DEBUG
+        /// 只认回环地址（本机临时起的假更新源）：调试开关不该变成指向任意地址的信任绕过。
+        /// 也要求 scheme 是 http(s)（`file://` 之类不走网络栈，没必要放进来）。
+        static func loopbackURL(_ raw: String?) -> URL? {
+            guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+                  let url = URL(string: raw),
+                  let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  let host = url.host?.lowercased(),
+                  host == "127.0.0.1" || host == "localhost" || host == "::1" else { return nil }
+            return url
+        }
+
+        /// 调试覆盖的单个 appcast 地址；没配 / 不是回环地址 → nil
+        static var appcastURL: URL? {
+            loopbackURL(UserDefaults.standard.string(forKey: UpdateController.appcastOverrideKey))
+        }
+
+        /// 调试覆盖的发布页地址；没配 / 不是回环地址 → nil
+        static var releasesPageURL: URL? {
+            loopbackURL(UserDefaults.standard.string(forKey: UpdateController.releasesPageOverrideKey))
+        }
+        #else
+        static var appcastURL: URL? { nil }
+        static var releasesPageURL: URL? { nil }
+        #endif
+    }
 
     private var isChecking = false
     private var isDownloading = false
@@ -49,11 +84,11 @@ final class UpdateController {
     private var attemptedDownloadSources: [String] = []
 
     private init() {
-        let defaults = UserDefaults.standard
-        if let raw = defaults.string(forKey: Self.appcastOverrideKey), let url = URL(string: raw) {
+        // 调试覆盖只在 Debug 构建里生效（Release 里 DebugOverrides 恒返回 nil，连 UserDefaults 都不读）
+        if let url = DebugOverrides.appcastURL {
             overrideAppcastURL = url
         }
-        if let raw = defaults.string(forKey: Self.releasesPageOverrideKey), let url = URL(string: raw) {
+        if let url = DebugOverrides.releasesPageURL {
             releasesPageURL = url
             releasesPageOverridden = true
         }
@@ -135,7 +170,8 @@ final class UpdateController {
         let failureError: UpdateError?
     }
 
-    /// 拉取 appcast：调试覆盖走单源不验签；生产并发查 GitHub + Gitee 两源，选验签通过且版本最高的一份
+    /// 拉取 appcast：调试覆盖（仅 Debug 构建，且仅回环地址）走单源不验签；
+    /// 生产并发查 GitHub + Gitee 两源，选验签通过且版本最高的一份
     @MainActor
     private func fetchFeed() async throws -> UpdateFeed {
         if let overrideAppcastURL {
@@ -317,7 +353,7 @@ final class UpdateController {
         }.value
     }
 
-    /// ditto 解压到临时目录并校验解出来的 App 的 bundle id；返回新 App 的 URL。
+    /// ditto 解压到临时目录并校验解出来的 App（路径安全 → bundle id → 代码签名 / Team ID）；返回新 App 的 URL。
     /// 取消（`Task.cancel`）时 terminate ditto、删掉解压目录并抛 `CancellationError`。
     func unzipAndValidate(_ zipURL: URL,
                           expectedBundleID: String? = Bundle.main.bundleIdentifier) async throws -> URL {
@@ -327,6 +363,10 @@ final class UpdateController {
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
 
         do {
+            // 解压前先看条目清单：带 `..` / 绝对路径的 zip 直接拒，别让它往解压目录外写文件
+            try await Self.validateZipEntries(zipURL)
+            try Task.checkCancellation()
+
             let process = CancelableProcess(executableURL: URL(fileURLWithPath: "/usr/bin/ditto"),
                                             arguments: ["-x", "-k", zipURL.path, directory.path])
             let status = try await process.run()
@@ -334,11 +374,21 @@ final class UpdateController {
             try Task.checkCancellation()
 
             let entries = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-            guard let appURL = entries.first(where: { $0.pathExtension == "app" }),
-                  let bundle = Bundle(url: appURL),
-                  bundle.bundleIdentifier == expectedBundleID else {
+            guard let appURL = entries.first(where: { $0.pathExtension == "app" }) else {
                 throw UpdateError.bundleMismatch
             }
+            // 解压出来的 .app 必须真在解压目录里（先解析符号链接）：zip 里塞一个指向别处的软链，
+            // 后面「验签 / 清隔离 / 装进 Applications」就会作用在解压目录之外的路径上
+            guard UpdateInstall.isInside(appURL, directory: directory) else {
+                updateLogger.error("更新包解出的 App 解析符号链接后跑出了解压目录，已拒绝：\(appURL.path, privacy: .public)")
+                throw UpdateError.bundleMismatch
+            }
+            guard let bundle = Bundle(url: appURL), bundle.bundleIdentifier == expectedBundleID else {
+                throw UpdateError.bundleMismatch
+            }
+            // bundle id 一样不等于「是同一个开发者发的」：解压后先让系统验签（签名有效 + Team ID 与当前 App 一致），
+            // 通过才清 quarantine —— 否则「清隔离 + 装进 Applications」等于绕开 Gatekeeper 装任意 App
+            try Self.verifyCodeSignature(ofAppAt: appURL)
             // 沙盒里 URLSession 下的 zip 带 com.apple.quarantine，解压后 .app 也带着 —— 不清掉的话
             // 替换安装（或拖进「应用程序」）后一启动就被 Gatekeeper 拦成「打不开」
             UpdateInstall.stripQuarantine(from: appURL)
@@ -349,7 +399,85 @@ final class UpdateController {
         }
     }
 
-    /// 无 UI 的完整准备流程：下载 → SHA-256 校验 → 解压 → bundle id 校验；返回新 App 的 URL。
+    /// 解压前用 `/usr/bin/unzip -Z1` 列出 zip 条目（`Process` + 参数数组，不走 shell）：
+    /// 列清单失败（退出码非 0 / 解不出条目名）或发现绝对路径 / `..` 上跳条目 → 整包拒掉（`unzipFailed`）。
+    private static func validateZipEntries(_ zipURL: URL) async throws {
+        let process = CancelableProcess(executableURL: URL(fileURLWithPath: "/usr/bin/unzip"),
+                                        arguments: ["-Z1", zipURL.path],
+                                        capturesStandardOutput: true)
+        let status = try await process.run()
+        guard status == 0 else {
+            updateLogger.error("更新包条目清单读取失败：unzip -Z1 退出码 \(status, privacy: .public)")
+            throw UpdateError.unzipFailed
+        }
+        // 条目名按 UTF-8 解（unzip -Z1 一行一条）；解不出来说明包本身不干净，一并拒掉
+        guard let listing = String(data: process.standardOutputData, encoding: .utf8) else {
+            updateLogger.error("更新包条目清单不是 UTF-8 文本，已拒绝")
+            throw UpdateError.unzipFailed
+        }
+        let entries = listing.split(separator: "\n").map(String.init)
+        guard !entries.isEmpty else {
+            updateLogger.error("更新包条目清单为空，已拒绝")
+            throw UpdateError.unzipFailed
+        }
+        if let bad = entries.first(where: { !UpdateInstall.isSafeArchiveEntry($0) }) {
+            updateLogger.error("更新包含可疑路径条目，已拒绝：\(bad, privacy: .public)")
+            throw UpdateError.unzipFailed
+        }
+    }
+
+    /// 校验解压出的新包是**同一个开发者**签的：整包签名有效，且签名里的 Team ID 与当前运行的 App 一致。
+    ///
+    /// appcast 的 Ed25519 签名只保证「这份 appcast 是我发的 + zip 的 SHA-256 对得上」，管不到 zip 里的 .app
+    /// 是不是同一个 Team 签的、有没有被换过 —— 只有让系统（Security 框架）验签才知道，
+    /// 这也是清 quarantine（放开 Gatekeeper）之前必须先过的一关。
+    ///
+    /// 当前 App 自己取不到 Team ID（本地 Debug 构建 / ad-hoc 签名，没有开发者证书）时，退化成
+    /// 「新包签名有效即可」：本地本来就没有证书可比，硬比 Team ID 只会把调试用的更新流程堵死。
+    /// 失败一律抛 `UpdateError.bundleMismatch`（复用已有文案，不新增 L10n 词条）。
+    private static func verifyCodeSignature(ofAppAt appURL: URL) throws {
+        guard isSignatureValid(ofAppAt: appURL) else {
+            throw UpdateError.bundleMismatch
+        }
+        guard let expectedTeam = teamIdentifier(ofAppAt: Bundle.main.bundleURL) else {
+            updateLogger.info("签名校验：当前 App 没有 Team ID（ad-hoc / 本地构建），只要求新包签名有效")
+            return
+        }
+        let newTeam = teamIdentifier(ofAppAt: appURL)
+        guard newTeam == expectedTeam else {
+            updateLogger.error("签名校验：Team ID 不一致（更新包 \(newTeam ?? "无", privacy: .public)，当前 App \(expectedTeam, privacy: .public)），已拒绝安装")
+            throw UpdateError.bundleMismatch
+        }
+    }
+
+    /// 静态代码签名校验：`SecStaticCodeCheckValidity` 全架构校验整包（代码 + 资源封印）。
+    /// 不签名 / 签名被改过 / 文件被换过 → false（未签名的包 `SecStaticCodeCreateWithPath` 就返回 errSecCSUnsigned）
+    private static func isSignatureValid(ofAppAt url: URL) -> Bool {
+        var code: SecStaticCode?
+        let created = SecStaticCodeCreateWithPath(url as CFURL, [], &code)
+        guard created == errSecSuccess, let code else {
+            updateLogger.error("签名校验：无法读取静态代码 \(url.lastPathComponent, privacy: .public)（\(created, privacy: .public)）")
+            return false
+        }
+        let validity = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil)
+        guard validity == errSecSuccess else {
+            updateLogger.error("签名校验：签名无效 \(url.lastPathComponent, privacy: .public)（\(validity, privacy: .public)）")
+            return false
+        }
+        return true
+    }
+
+    /// bundle 签名信息里的 Team ID；读不到 / 没有（ad-hoc 签名、平台二进制）→ nil
+    private static func teamIdentifier(ofAppAt url: URL) -> String? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any] else { return nil }
+        return dict[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    /// 无 UI 的完整准备流程：下载 → SHA-256 校验 → 条目清单检查 → 解压 → bundle id / 代码签名校验；返回新 App 的 URL。
     /// 供测试 / 命令行复用（界面流程在 `startDownload` 里调用它）。
     /// - `reporter`：下载 / 校验 / 解压各阶段的进度出口；取消时抛 `CancellationError` 并清掉临时文件
     func downloadAndPrepare(feed: UpdateFeed,
@@ -742,6 +870,7 @@ final class UpdateController {
 }
 
 /// 跑一个子进程并等它退出（不阻塞调用线程）；支持协作取消：取消时 terminate 子进程，`run()` 抛 `CancellationError`。
+/// 可选收集标准输出（`capturesStandardOutput`）：`run()` 返回时输出已经收完，用 `standardOutputData` 读。
 final class CancelableProcess: @unchecked Sendable {
     private let process = Process()
     private let lock = NSLock()
@@ -749,10 +878,32 @@ final class CancelableProcess: @unchecked Sendable {
     private var cancelled = false
     private var finished = false
     private var terminated = false
+    /// 收集标准输出时的管道（不收集 = nil）
+    private let outputPipe: Pipe?
+    private let outputLock = NSLock()
+    private var outputData = Data()
+    /// 收输出的后台读线程已经起来了（`run()` 失败时不会起，也就不用等它的信号量）
+    private var drainingOutput = false
+    /// 输出读到 EOF 的信号（子进程退出后管道才 EOF）
+    private let outputDrained = DispatchSemaphore(value: 0)
 
-    init(executableURL: URL, arguments: [String]) {
+    init(executableURL: URL, arguments: [String], capturesStandardOutput: Bool = false) {
         process.executableURL = executableURL
         process.arguments = arguments
+        if capturesStandardOutput {
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            outputPipe = pipe
+        } else {
+            outputPipe = nil
+        }
+    }
+
+    /// 子进程的标准输出（只有 `capturesStandardOutput: true` 时才有内容；`run()` 返回后调用保证是完整的）
+    var standardOutputData: Data {
+        outputLock.lock()
+        defer { outputLock.unlock() }
+        return outputData
     }
 
     /// 等进程退出；返回退出码。被取消 → 抛 `CancellationError`
@@ -770,6 +921,7 @@ final class CancelableProcess: @unchecked Sendable {
                 process.terminationHandler = { [weak self] proc in
                     self?.resume(status: proc.terminationStatus)
                 }
+                startDrainingOutput()
                 do {
                     try process.run()
                 } catch {
@@ -782,6 +934,37 @@ final class CancelableProcess: @unchecked Sendable {
         } onCancel: {
             cancel()
         }
+    }
+
+    /// 另起一个后台线程把管道读到 EOF（和 `VisionOCRRecognizer` 收 helper 输出的写法一致）：
+    /// 边跑边收，子进程写满管道缓冲也不会卡住；输出在 `resume` 之前收完，调用方拿到的清单是完整的
+    private func startDrainingOutput() {
+        guard let pipe = outputPipe else { return }
+        outputLock.lock()
+        if drainingOutput {
+            outputLock.unlock()
+            return
+        }
+        drainingOutput = true
+        outputLock.unlock()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            if let self {
+                self.outputLock.lock()
+                self.outputData.append(data)
+                self.outputLock.unlock()
+            }
+            self?.outputDrained.signal()
+        }
+    }
+
+    /// 等标准输出收干净：子进程退出后管道就 EOF 了；万一写端被别处还占着，最多等 1 秒，不无限卡住流程
+    private func waitForOutputDrain() {
+        outputLock.lock()
+        let waiting = drainingOutput
+        outputLock.unlock()
+        guard waiting else { return }
+        _ = outputDrained.wait(timeout: .now() + 1)
     }
 
     private func cancel() {
@@ -809,6 +992,8 @@ final class CancelableProcess: @unchecked Sendable {
         self.continuation = nil
         let wasCancelled = cancelled
         lock.unlock()
+        // 先等输出收完再回调调用方（否则 `standardOutputData` 可能是半截的）
+        waitForOutputDrain()
         if wasCancelled {
             continuation.resume(throwing: CancellationError())
         } else {
@@ -825,6 +1010,8 @@ final class CancelableProcess: @unchecked Sendable {
         finished = true
         self.continuation = nil
         lock.unlock()
+        // 进程没拉起来：把自己这端的写端关掉，让收输出的线程读到 EOF 退出（否则它会一直挂着）
+        try? outputPipe?.fileHandleForWriting.close()
         continuation.resume(throwing: error)
     }
 }

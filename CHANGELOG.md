@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（静态审计 P0）：录屏失败不再删唯一成品 / 更新验签加固 / 暂存索引抗损坏 / ScreenRecorder 数据竞争
+- **录屏保存失败不删唯一成品**：`RecordingFlowController+Preview` 的 `saveDirectly` / `copyToClipboard` / `promptSave` 失败时不再 `removeItem(result.url)`（磁盘满 / bookmark 失效 / 外置卷拔出时那可能是唯一一份录像）；新增 `RecordingOutput.install`：目标不存在直接 move、已存在先 move 到同目录临时名再 `replaceItemAt` 原子替换（不再「先删目标再 move」，任何失败路径都不删源）
+- **更新链路**：`TSHOTAppcastURL` / `TSHOTReleasesPageURL` 调试覆盖键只在 Debug 构建读取（Release 里连读都不读；Debug 下也只接受回环地址 `127.0.0.1` / `localhost` / `::1`）——它们曾让 `defaults write` 一下就能拉未验签 appcast；解压前 `unzip -Z1` 校验 zip 条目（拒绝 `/` 开头与 `..` 段）；解压后 `realpath` 校验 `.app` 没借符号链接逃出解压目录；安装前 `SecStaticCodeCheckValidity` 验签 + 与当前 App 的 Team ID 比对（当前 App 无 Team ID 时退化为「签名有效即可」），通过后才 `stripQuarantine`（`removexattr` 带 `XATTR_NOFOLLOW`）；`CancelableProcess` 增加标准输出收集（后台读管道到 EOF，`run()` 返回时输出完整）
+- **暂存索引 `index.json` 当不可信输入**：逐条容错解码（坏条目跳过、`id`/`fileName` 必须是纯文件名否则丢弃、数值钳制、重复 id 去重保留先出现的）；`saveEntries` 覆写前把解不出的旧索引另存 `index.corrupt-<ts>.json`；写索引失败回滚刚写的 PNG 并返回 nil；`HistoryWindowController` 的 `Dictionary(uniqueKeysWithValues:)` 改 `uniquingKeysWith`（重复 id 不再 trap）
+- **`ScreenRecorder` 数据竞争**：`stateLock` 保护 `writer` / `isRecording` / `isPaused` / `mixer` / `compositor` / 麦克风 / 摄像头等共享状态（`isRecording` / `isPaused` 等对外改为锁内读的只读属性）；回调路径在锁内一次性取本地强引用再入 `frameQueue`；`stop()` / `cancel()` 走「锁内置位并取走引用 → 停流/停外设 → `frameQueue.sync` 排空 → finish/cancel」
+- 测试：`ShelfStoreTests` 146 → 180、`OutputFormatTests` 236 → 249；全量 68 组 / 7664 项；`docs/TESTING.md` 同步
+
 ## [1.0.61] - 2026-12-26
 
 ### 修复：长截图自动滚动在真实流程里没反应（进长截图后前台还是 tShot、合成滚轮到不了底层 App）
