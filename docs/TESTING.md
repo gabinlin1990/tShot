@@ -18,7 +18,7 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
-- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 63 个测试组、6839 项断言（所有测试文件统一用 `TestBed`，不再各自复制 expect 断言函数；`TestBed` 的 message 参数默认空串）。发版时 `scripts/release.sh` 会用 `bash scripts/test.sh --check-docs` 校验这里的数字与实际输出一致，不一致会中止发版。
+- 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 64 个测试组、6921 项断言（所有测试文件统一用 `TestBed`，不再各自复制 expect 断言函数；`TestBed` 的 message 参数默认空串）。发版时 `scripts/release.sh` 会用 `bash scripts/test.sh --check-docs` 校验这里的数字与实际输出一致，不一致会中止发版。
 - **系统级自动化入口**（`Tests/Domain/AutomationCommandTests.swift`，84 项）：8 个动作表与 URL 往返、kebab-case ID、是否需要空闲流程；URL 大小写 / 尾斜杠 / 省略 host 合法变体，非 tshot scheme / 未知动作 / 空动作 / query / fragment / 额外路径 / 端口 / user 拒绝；互斥矩阵（截图 / 录屏 / 取色任一忙时 6 个占用动作拒绝、贴图 / 历史窗口放行）；中英错误文案且英文无中文残留。
 - **设置页自动排版**（`Tests/Domain/SettingsFormLayoutTests.swift`，43 项）：空 / 多行分区高度公式、行槽位自顶向下递增与行距、行不越出上下留白、文案换行（行高变高）时后续行与分区整体下移且不重叠、页面高度 / 分区槽位 / 底边距保留。界面侧的行高由 AppKit cell 实测，不依赖此单测覆盖绘制。
 - **版本化快照传输层**（`Tests/Domain/VersionedSnapshotStoreTests.swift`，17 项）：`VersionedSnapshotStore` 编码→解码往返、扁平 JSON 带 `version` 不套嵌套层、nil / 非 JSON / 缺字段 / 字段类型不对 / 旧版本 / 未知版本 → nil、UserDefaults 读 / 写 / clear 与 key 隔离。
@@ -72,4 +72,5 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - 提交 / push 前可以启用仓库自带的钩子：`bash scripts/install-git-hooks.sh`（启用后 `git push` 前自动跑 `scripts/test.sh`）
 - 纯逻辑改动请先补单测；AppKit 界面部分至少保证 `swiftc -typecheck` 通过
 - **新增能力（v1.0.30）**：`WindowCapturePickerTests` 23（鼠标下窗口选取 / 遮挡剔除）、`RecordingTrimTests` 108 + `RecordingTrimExportTests` 80（裁剪区间纯逻辑：单段夹取拖动、多段分割 / 删段 / 拖动微调 / 播放跳过空隙 / 多段文案与帧数；真实 mp4 / HEVC / gif / HEIC 动图导出（HEVC 保留 hvc1 与音轨）、2 秒 GIF 多段拼接与边界帧截断、MP4 多段拼接保留音轨）、`AutoScrollPlanTests` 178（自动滚动节奏/自适应/权限/坐标换算）。
+- **录屏叠加增强**（`Tests/Domain/RecordingOverlayTests.swift`，74 项）：键盘按键文字拼装（字母 / 组合键修饰顺序 / 空格 / 回车 / 方向键 / 功能键 / 无字符回退 / 纯修饰键不显示）、淡出曲线与可见条目过滤（过期剔除、最多 4 条）；叠加几何（标注视图坐标 → 输出像素变换、右下角画中画宽高比 / 留白 / 竖构图限高 / 圆角、按键字号夹取 / 胶囊尺寸 / 整排居中不重叠）；音量表（dB 归一化、点亮段数、警示段、上升快回落慢）；`RecordingOverlayState`（标注增删撤销清空、按键、reset）；`RecordingOptionsStore` 新字段往返与老快照回退；`RecordingCompositor` 像素级验证（无叠加原样返回、标注只描边且上下方向正确、摄像头画中画与外部不变、按键胶囊底色、过期按键不合成）；`AccessibilityItemsTests` / `AccessibilityAuditTests` 同步控制条新增「标注 / 按键 / 镜头」开关（3 开关、11 个焦点控件）
 - **新增能力（v1.0.32）**：`SelectionNumericEditTests` 73（选区数值编辑解析/夹取/像素换算）、`OutputTransformTests` + `FileNameTemplateTests` 63（整图旋转翻转像素级、模板渲染清洗截断回退）、`ColorToolsTests` 120（HEX/RGB/HSL、格式/最近取色存储回退、色块行布局）、`WindowCapturePickerTests`、`AutoScrollPlanTests`、`RecordingTrimTests` + `RecordingTrimExportTests`。

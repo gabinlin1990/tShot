@@ -30,7 +30,7 @@ tShot/
 │   ├── FloatingPanel（无边框浮窗唯一配置入口：borderless+nonactivating、isFloatingPanel 先于 level、collectionBehavior 三件套）—— 控制条 / 倒计时 HUD / 通知 / 识别进度 / 预览 / 贴图共用
 │   ├── SettingsWindowController（+Pages 表单自动排版：makeSection 收集行，addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls 按内容实测行高，y / 分区高度交给 SettingsFormLayout）、SettingsSectionView、HelpButton（`?` 说明按钮：悬停 tooltip / 点击气泡 / 读屏同文案）、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController（+ 历史重编辑按钮 / OCR / 双击进编辑器）、DocumentEditorWindowController（普通窗口 + `SelectionView` 文档编辑模式承载 `CaptureDocument`，缩放适配屏幕）
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
-│   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
+│   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController、RecordingAnnotationController（实时标注画布 + 工具条）、RecordingKeystrokeMonitor（全局按键监听）、RecordingAudioMeterController（音量表浮窗）
 │   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗 + 翻译行 / 原文译文切换）
 │   ├── AutomationToastController（自动化入口错误轻提示，顶部居中、非阻塞）
 │   └── ThumbnailNotificationController（缩略通知浮窗；带可编辑文档时右下角「编辑」按钮直接开历史编辑器）
@@ -78,7 +78,7 @@ docs/                   # 文档（本目录）
 - **Translation**（`Capabilities/Translation/`）：`TranslationModels`（语种 / 方向 / 可用状态 / `TranslationDirectionPolicy` 方向策略 / `TranslationBatchPlanner` 按行批量回填 / `TranslationFailure`）/ `TranslationLanguageDetector`（NaturalLanguage 本机识别文本语种）/ `TextTranslating`（窄协议）/ `TranslationService`（按系统版本造翻译器，macOS 14 返回 nil）/ `SystemTextTranslator`（macOS 15+：`LanguageAvailability` 判方向可用状态，借透明 SwiftUI `.translationTask` 宿主取得 `TranslationSession` 批量翻译；界面侧不直接 import Translation / SwiftUI）
 - **Capture**（`Capabilities/Capture/`）：`ScreenCapturer`（逐屏冻结截图 / 按像素矩形裁剪 / 自家窗口排除白名单 / 多窗口 `captureWindows` 一次列内容逐窗抓完整窗口）、`DesktopWallpaper`（多窗口「桌面壁纸当底板」：按屏读桌面壁纸 aspect-fill 到画布像素尺寸）
 - **OCR 界面与编排**（不在能力层）：`OCRProgressHUD`、`OCRResultPanelController`（`UI/`，含翻译行 / 原文译文切换）、`OCRSelectionService`（`Flows/`，给结果浮窗注入 `TranslationService.makeTranslator()`）
-- **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `GIFVideoWriter.swift` 里的 `AnimatedImageVideoWriter`（ImageIO 增量写 GIF / HEIC 动图，按采样率抽帧）/ `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture` / `MicrophonePolicy` / `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`
+- **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `GIFVideoWriter.swift` 里的 `AnimatedImageVideoWriter`（ImageIO 增量写 GIF / HEIC 动图，按采样率抽帧）/ `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture`（含 `MicrophoneDeviceCatalog` 设备枚举）/ `MicrophonePolicy` / `CameraCapture`（摄像头画中画采样）/ `RecordingOverlayState`（线程安全叠加层状态）/ `RecordingCompositor`（32BGRA 帧上烧录实时标注 / 按键 / 画中画）/ `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`；纯几何 / 文案在 `Domain/RecordingOverlayLayout`、`Domain/RecordingKeystroke`（含 `AudioLevelMeter`）
 - **LongCapture**（`Capabilities/LongCapture/`）：`LongCaptureModels` / `PixelBuffer` / `ScrollStitch` / `LongImageStitcher` / `LongCaptureSession` / `FixedBand` / `CapturePacing`
 
 ## 截图流程

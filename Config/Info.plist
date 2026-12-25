@@ -43,6 +43,8 @@
 	<string>Copyright © 2026 linjiabin. Licensed under Apache-2.0.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>tShot 需要访问麦克风以在录屏时采集旁白声音 / tShot uses the microphone to record voice narration.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>tShot 需要访问摄像头以在录屏时叠加画中画 / tShot uses the camera to overlay picture-in-picture while recording.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSViewGestureRecognizerIsExclusive</key>

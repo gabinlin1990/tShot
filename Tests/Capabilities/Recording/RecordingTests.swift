@@ -522,7 +522,7 @@ func runRecordingTests() -> Int {
                                          gifFactoryFormats.append(format)
                                          return gifMockWriter
                                      },
-                                     makeMicrophone: {
+                                     makeMicrophone: { _ in
                                          gifMicCreated += 1
                                          return RecordingMicMock()
                                      })
@@ -575,7 +575,7 @@ func runRecordingTests() -> Int {
     var heicsMicCreated = 0
     let heicsRecorder = ScreenRecorder(stream: heicsStream,
                                        makeWriter: { _ in heicsWriter },
-                                       makeMicrophone: {
+                                       makeMicrophone: { _ in
                                            heicsMicCreated += 1
                                            return RecordingMicMock()
                                        })

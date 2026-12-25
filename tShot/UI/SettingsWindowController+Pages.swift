@@ -689,6 +689,29 @@ extension SettingsWindowController {
                     "「直接保存到目录」不弹预览/保存面板；「自行选择保存路径」保留预览小窗。帧率 / 清晰度 / 音量等采集参数在开始录屏时的控制条上现选；GIF / HEIC 动图不含声音。",
                     "Save to Folder skips preview and prompts; Choose Save Location keeps the preview window. Frame rate, quality and audio are picked on the control bar when starting a recording; GIF and animated HEIC have no audio."
                 ))
+            },
+            makeSection(L10n.t("音频输入", "Audio Input"), width: width) { b in
+                // 列当前可用麦克风；已选设备不在了也保留一条，避免下拉悄悄跳回默认
+                let devices = MicrophoneDeviceCatalog.availableDevices()
+                let current = RecordingOptionsStore.load()
+                var entries: [(id: String?, title: String)] = [(nil, L10n.t("系统默认", "System Default"))]
+                for device in devices {
+                    entries.append((device.id, device.name))
+                }
+                if let selected = current.microphoneDeviceID, !devices.contains(where: { $0.id == selected }) {
+                    entries.append((selected, L10n.t("已断开的麦克风", "Disconnected microphone")))
+                }
+                self.recordingMicrophoneEntries = entries
+                let selectedIndex = entries.firstIndex(where: { $0.id == current.microphoneDeviceID }) ?? 0
+                self.addPopupRow(to: b, label: L10n.t("麦克风设备", "Microphone"),
+                                 popup: self.recordingMicrophonePopup, popupWidth: 260,
+                                 titles: entries.map(\.title),
+                                 selectedIndex: selectedIndex,
+                                 action: #selector(self.recordingMicrophoneChanged))
+                self.addHint(to: b, L10n.t(
+                    "录屏时采集旁白用的输入设备（控制条上打开「✓ 麦克风」才会采集）；选的设备拔掉后自动回退系统默认。",
+                    "Input device used for narration while recording (turn on “✓ Mic” on the control bar to capture). If the chosen device is unplugged, the system default is used."
+                ))
             }
         ]
     }

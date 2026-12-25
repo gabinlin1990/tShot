@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreMedia
+import CoreVideo
 import Foundation
 import ScreenCaptureKit
 import os
@@ -69,6 +70,8 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
         config.width = pixelSize.width
         config.height = pixelSize.height
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(frameRate))
+        // 固定 32BGRA：录制叠加层（标注 / 按键 / 画中画）合成器直接在这份像素格式上画
+        config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = options.showsCursor
         config.capturesAudio = options.capturesSystemAudio
         if options.capturesSystemAudio {

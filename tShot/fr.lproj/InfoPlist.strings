@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot utilise le microphone pour enregistrer la narration vocale pendant l’enregistrement de l’écran.";
+"NSCameraUsageDescription" = "tShot utilise la caméra pour incruster une image caméra pendant l’enregistrement de l’écran.";
