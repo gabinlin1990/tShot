@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增：长截图支持向上滚动（吸顶栏留在最顶、新内容插在其下方）
+- `LongCaptureSession` 允许候选 `.down` / `.up`（默认两者都试，带符号 hint 优先对应方向）；方向锁定后继续同向拼；向上时固定条带按锁定时高度维护画布顶部结构
+- `CanvasBuffer` 支持活动首行偏移 `startRow`：`prepareUpward()` 把首帧挪到映射末尾预留头部空间（只搬一次），`appendUp(frame:newLines:topBand:trailingBand:crossShift:)` 把旧吸顶栏暂存后往前搬、新内容取帧顶部（吸顶栏下方）插到吸顶栏之后且不再移动正文，`view` / 导出 / 预览 / 相等比较全部按活动偏移读取；预览新增 `CanvasPreviewAnchor`（向上滚看顶部、向下滚看底部）
+- `ScrollStitch` / `BlockRegistration` 支持 `.up` 镜像配准：向上取画布头部与帧底部前缘窄带、接缝 `newLines = nextBlockTop - baseBlockTop`、`RegistrationScratch` 区分 `noteAppended` / `notePrepended` 与 `cachedDirection`；`FrameChangeProbe` 的带符号位移提示接入控制器（负值 = 向上，速度按绝对值）
+- 反向滚动：`LongCaptureSession.append` 在配准失败时用 `isAlreadyCaptured`（唯一行指纹投票找候选 + `ScrollStitch.regionsMatch` 全分辨率复核）判定帧内容是否已在画布中段，是则 `.ignored` 不重复拼、否则才计失败
+- UI / 文档：选区边框提示与预览空态改为「支持向下 / 向上」；README / FEATURES / USAGE / ARCHITECTURE / TESTING 同步；横向滚动仍不支持
+- 测试：`LongCaptureSessionTests` 补向上识别 / 续拼 / 反向忽略 / 带符号 hint 快路径；`LongCaptureCaptureTests` 补向上吸顶栏、底栏、双栏与反向滚回；`CanvasBufferTests` 补 `prepareUpward` / `appendUp` / 头部保持 / 顶部预览 / 内存后端向上前插
+
 ### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure
 - `RecordingAudioTests` 麦克风失败原因断言改用 `L10n.t("麦克风采集失败：没权限", "Microphone capture failed: 没权限")`，不再硬编码中文（CI 英文系统原先失败 1/280）

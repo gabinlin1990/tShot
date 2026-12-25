@@ -134,8 +134,8 @@ final class LongCapturePreviewView: NSView {
             NSImage(cgImage: canvas, size: size).draw(in: drawRect)
             NSGraphicsContext.restoreGraphicsState()
         } else {
-            drawCenteredText(L10n.t("向下滚动页面开始拼接（仅支持向下）",
-                                    "Scroll down to start stitching (down only)"), in: rects.preview,
+            drawCenteredText(L10n.t("向下或向上滚动页面开始拼接",
+                                    "Scroll down or up to start stitching"), in: rects.preview,
                              color: palette.options.increaseContrast ? palette.textSecondary : palette.textMuted, size: 11)
         }
 

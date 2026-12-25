@@ -72,7 +72,7 @@ Dual displays: **Settings → Capture → "Cross-screen capture"** (off by defau
 - Annotation tools: `1` rectangle, `2` ellipse, `3` line, `4` arrow, `5` pen, `6` mosaic / privacy redaction, `7` text, `8` number, `9` highlighter
 - Selection shortcuts: `↩` confirm, `U` save as file, `C` copy color, `O` OCR, `S` long capture, `T` pin, `R` / `H` / `V` rotate / flip horizontally / flip vertically, `⌘C` force copy, `⌘Z` / `⇧⌘Z` undo / redo, `?` shortcut cheat sheet, `ESC` cancel
 - Forgot a key? Press `?` on the overlay; all 8 global hotkeys and selection tool shortcuts are configurable in Settings
-- Long capture only supports **scrolling down**: enter long-capture mode and scroll down inside the selection yourself; the left panel previews and stitches live
+- Long capture supports **scrolling down and up** (horizontal is not supported): enter long-capture mode and scroll down or up inside the selection yourself; the left panel previews and stitches live. When scrolling up, the sticky header stays at the very top of the long image and new content is inserted below it; scrolling back over already-captured content is ignored instead of being stitched again
 - Recording flow: press ⌥⌘R → select a region → choose frame rate (10–60 fps) / resolution (Native / 1080p / 720p) / countdown / cursor / system audio / microphone on the control bar → press Return or click "Start Recording"; while recording you can pause or stop from the menu bar, and trim the kept range before saving. GIF has no audio
 
 Full operation reference: [docs/USAGE.md](docs/USAGE.md) (Chinese).
@@ -81,7 +81,7 @@ Full operation reference: [docs/USAGE.md](docs/USAGE.md) (Chinese).
 
 - **Capture**: native-resolution frozen-screen overlay, window highlight / click to select, **multi-window capture (hold Shift to pick windows / desktop backing)**, snapping and 8-way resize, cross-screen selection, numeric selection editing, direct full-screen / window capture, delayed capture (3 / 5 / 10 s), repeat last selection, rotate / flip image, include-cursor toggle, filename template
 - **Annotation**: rectangle, ellipse, line, arrow, pen, highlighter, text, number, privacy redaction (mosaic / Gaussian blur / solid fill); custom HSV color picker and presets, line width / font size / font family, move / resize / rotate arrow after selection / double-click to re-edit, delete / duplicate, undo & redo
-- **Long capture** (scroll down only), **Pin** (keep on screen: resize, opacity, click-through; ⌥⌘P pins the latest), **History** (thumbnail grid, Space for Quick Look preview)
+- **Long capture** (scroll down / up), **Pin** (keep on screen: resize, opacity, click-through; ⌥⌘P pins the latest), **History** (thumbnail grid, Space for Quick Look preview)
 - **OCR**: local Vision, offline text recognition plus QR / barcode detection, switchable Accurate / Fast modes; result panel supports system offline translation (macOS 15+, selectable language pair, toggle original / translation)
 - **Color picker**: global picker (⌥⌘C) and overlay picker (`C`); HEX / RGB / HSL formats; click a recent color swatch to copy
 - **Recording**: selection recording, outputs MP4 (H.264 + AAC) or GIF (no audio); can record system audio and microphone together (mixed into one track); frame rate / resolution / countdown / cursor toggles, pause / resume, post-recording preview and range trimming

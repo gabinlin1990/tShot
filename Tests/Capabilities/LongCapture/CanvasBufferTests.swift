@@ -92,6 +92,34 @@ func runCanvasBufferTests() -> Int {
     tb.expect(withFooter.equals(PixelBuffer(width: W, height: H + 3, pixels: footerExpected)),
               "带 trailingBand 的追加 = 画布 + 帧 rows 5..<8（不含底栏 2 行）")
 
+    // 向上滚：prepareUpward 把首帧挪到末尾留头部空间；appendUp 把新内容插在吸顶栏之后（吸顶栏只保留第一份）
+    let upFrame = cbContent(width: W, height: 10, seed: 31)
+    let upSource = CanvasBuffer(width: W, maxRows: 12)
+    tb.expect(upSource.append(upFrame), "向上用例新帧 append")
+    let upBuf = CanvasBuffer(width: W, maxRows: 40)
+    tb.expect(upBuf.append(frame), "向上用例首帧 append")
+    tb.expect(upBuf.prepareUpward(), "prepareUpward 成功")
+    tb.expectEqual(upBuf.startRow, 32, "首帧 8 行挪到 maxRows 40 末尾 → startRow = 32")
+    tb.expect(upBuf.appendUp(frame: upSource.view, newLines: 3, topBand: 2, trailingBand: 2),
+              "appendUp：newLines 3、吸顶栏 2、底栏 2")
+    let rb = W * 4
+    var expectedUp = Array(frame.pixels[0..<(2 * rb)])
+    expectedUp += Array(upFrame.pixels[(2 * rb)..<(5 * rb)])
+    expectedUp += Array(frame.pixels[(2 * rb)..<(8 * rb)])
+    tb.expect(upBuf.equals(PixelBuffer(width: W, height: 11, pixels: expectedUp)),
+              "appendUp 结果 = 原吸顶栏 2 行 + 新帧内容 rows 2..<5 + 旧内容 rows 2..<8")
+    tb.expectEqual(upBuf.startRow, 29, "前插 3 行后 startRow 前移 3（32 → 29）")
+    let upFrame2 = cbContent(width: W, height: 8, seed: 41)
+    let upSource2 = CanvasBuffer(width: W, maxRows: 8)
+    tb.expect(upSource2.append(upFrame2), "向上第二帧 append")
+    tb.expect(upBuf.appendUp(frame: upSource2.view, newLines: 2, topBand: 2, trailingBand: 0),
+              "再 appendUp 2 行")
+    var expectedUp2 = Array(frame.pixels[0..<(2 * rb)])
+    expectedUp2 += Array(upFrame2.pixels[(2 * rb)..<(4 * rb)])
+    expectedUp2 += Array(expectedUp[(2 * rb)..<expectedUp.count])
+    tb.expect(upBuf.equals(PixelBuffer(width: W, height: 13, pixels: expectedUp2)),
+              "多次前插：吸顶栏仍是首帧那 2 行，新内容按最新在前插入吸顶栏后")
+
     // 超上限：拒绝且高度不变
     let beforeHeight = buffer.height
     let huge = cbContent(width: W, height: 40, seed: 3)
@@ -146,6 +174,16 @@ func runCanvasBufferTests() -> Int {
     } else {
         tb.expect(false, "长画布 makePreviewCGImage 失败")
     }
+    // 向上滚：预览取画布最顶部（吸顶栏 + 最新内容）
+    if let topPreview = tallPreviewBuffer.makePreviewCGImage(pixelWidth: 4, viewportAspect: 1,
+                                                              anchor: .top),
+       let topOut = PixelBuffer(cgImage: topPreview) {
+        let firstOutRow = Array(topOut.pixels[0..<(4 * 4)])
+        let firstSrcRow = Array(tallSrc.pixels[0..<(4 * 4)])
+        tb.expect(firstOutRow == firstSrcRow, "anchor .top 预览取画布最顶部")
+    } else {
+        tb.expect(false, "top 预览生成失败")
+    }
     if let shortPreview = tallPreviewBuffer.makePreviewCGImage(pixelWidth: 4, viewportAspect: 4) {
         tb.expect(shortPreview.width == 4 && shortPreview.height == 8, "矮画布不裁：输出整张比例缩略")
     } else {
@@ -181,6 +219,24 @@ func runCanvasBufferTests() -> Int {
         tb.expect(back == ram.toPixelBuffer(), "内存后端 CGImage 读回一致")
     } else {
         tb.expect(false, "内存后端 CGImage 失败")
+    }
+
+    // 内存后端 + 向上插入：prepareUpward 预分配 maxRows 并挪到末尾，appendUp 结果与 mmap 一致
+    setenv("TSHOT_CANVAS_RAM", "1", 1)
+    let ramUp = CanvasBuffer(width: W, maxRows: 40)
+    unsetenv("TSHOT_CANVAS_RAM")
+    tb.expect(!ramUp.isMapped, "内存后端向上画布")
+    tb.expect(ramUp.append(frame), "内存后端向上首帧")
+    tb.expect(ramUp.prepareUpward(), "内存后端 prepareUpward")
+    tb.expectEqual(ramUp.startRow, 32, "内存后端 startRow = 32")
+    tb.expect(ramUp.appendUp(frame: upSource.view, newLines: 3, topBand: 2, trailingBand: 2),
+              "内存后端 appendUp")
+    tb.expect(ramUp.equals(PixelBuffer(width: W, height: 11, pixels: expectedUp)),
+              "内存后端 appendUp 结果与 mmap 一致")
+    if let ramUpImage = ramUp.makeCGImage(), let ramUpBack = PixelBuffer(cgImage: ramUpImage) {
+        tb.expect(ramUpBack == ramUp.toPixelBuffer(), "内存后端向上画布 CGImage 读回一致")
+    } else {
+        tb.expect(false, "内存后端向上画布 CGImage 失败")
     }
 
     // 超出初始容量（触发内存后端 realloc）仍正确

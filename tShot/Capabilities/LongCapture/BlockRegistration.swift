@@ -18,21 +18,44 @@ final class RegistrationScratch {
     var textureV: [Double] = []
     /// 上一帧成功追加的行数（-1 = 没有可用缓存；0 = 画布没变；>0 = 画布尾部追加了这么多行）
     var pendingAppend: Int = -1
+    /// 上一帧成功在头部前插的行数（-1 = 没有可用缓存；0 = 画布没变；>0 = 画布头部插入了这么多行）
+    var pendingPrepend: Int = -1
     /// 缓存 baseField 对应的画布总行数
     var cachedCanvasLines: Int = -1
+    /// 缓存 baseField 对应的滚动方向（向下取画布尾 / 向上取画布头；方向不同不能复用）
+    var cachedDirection: ScrollDirection?
 
     /// 会话在「成功追加 n 行」后调用（下一次 Context 构建据此增量平移 baseField）
     func noteAppended(_ newLines: Int) {
         guard cachedCanvasLines >= 0, newLines > 0 else {
-            pendingAppend = -1
+            resetPending()
             return
         }
         pendingAppend = newLines
+        pendingPrepend = -1
+    }
+
+    /// 会话在「成功前插 n 行」后调用（下一次 Context 构建据此前移内容并插入新的顶部行）
+    func notePrepended(_ newLines: Int) {
+        guard cachedCanvasLines >= 0, newLines > 0 else {
+            resetPending()
+            return
+        }
+        pendingPrepend = newLines
+        pendingAppend = -1
     }
 
     /// 会话在「这次没动画布」后调用（失败 / 忽略 / 到上限）：下次直接复用缓存 baseField
     func noteCanvasUnchanged() {
-        if cachedCanvasLines >= 0 { pendingAppend = 0 }
+        if cachedCanvasLines >= 0 {
+            pendingAppend = 0
+            pendingPrepend = 0
+        }
+    }
+
+    private func resetPending() {
+        pendingAppend = -1
+        pendingPrepend = -1
     }
 }
 
@@ -83,6 +106,7 @@ enum BlockRegistration {
 
     struct Context {
         let config: StitchConfig
+        let direction: ScrollDirection
         let frameLines: Int
         let band: Int
         let ds: Int
@@ -127,7 +151,7 @@ enum BlockRegistration {
         private init?<F: PixelSource, C: PixelSource>(frameSource frame: F, canvasSource canvas: C,
                                                       direction: ScrollDirection, config: StitchConfig,
                                                       scratch: RegistrationScratch? = nil) {
-            guard direction == .down else { return nil }
+            guard direction == .down || direction == .up else { return nil }
             // 帧底部的固定条带（底部工具栏）不参与配准：有效帧高 = 原帧高 - 底部条带。
             // 之后所有行坐标（baseField / frameField / contentStart..End / seam）都在「有效帧高」坐标系里。
             let trailingBand = max(0, config.trailingFixedBandLines)
@@ -143,10 +167,12 @@ enum BlockRegistration {
                   frameLineLength == canvasLineLength, frameLines <= canvasLines else { return nil }
 
             self.config = config
+            self.direction = direction
             self.frameLines = frameLines
             self.band = max(0, config.fixedBandLines)
 
-            let baseBandStart = canvasLines - frameLines
+            // 基带来源：向下滚取画布尾部有效帧高；向上滚取画布头部有效帧高（吸顶栏 + 顶部内容区）
+            let baseBandStart = direction == .down ? canvasLines - frameLines : 0
             // 只沿「横向」降采样（灰度块平均到约 256 列），滚动方向（线）保持 1:1 全分辨率：
             // 细文字行在降采样里一旦跨格就会丢失，而滚动方向的像素级对齐正是最关键的定位依据。
             let ds = max(1, (frameLineLength + 255) / 256)
@@ -162,25 +188,51 @@ enum BlockRegistration {
             let integralSq: [Double]
             if let scratch {
                 // 复用大数组：不再每帧分配/释放 ~6MB（调用方保证上一次 Context 已用完）。
-                // baseField（画布尾部 frameLines 行的降采样）还能跨帧增量维护：滚动方向（行）1:1 不降采样，
-                // 上一帧追加了 n 行 → 新 baseField = 旧 baseField 上移 n 行 + 上一帧 frameField 的末 n 行（逐位精确，不扫画布）。
+                // baseField 还能跨帧增量维护：
+                // - 向下：新 baseField = 旧 baseField 上移 n 行 + 上一帧 frameField 的末 n 行
+                // - 向上：吸顶栏不动，新 baseField = 吸顶栏 + 上一帧 frameField 的顶部 n 行 + 旧内容下移 n 行
                 let expectedCount = gridLines * gridCols
-                let shift = scratch.pendingAppend
-                let canReuseBase = shift >= 0 && shift < frameLines
-                    && scratch.cachedCanvasLines + shift == canvasLines
-                    && scratch.baseField.count == expectedCount
-                    && scratch.frameField.count == expectedCount
+                let pendingShift = direction == .down ? scratch.pendingAppend : scratch.pendingPrepend
+                let band = self.band
+                let canReuseBase: Bool
+                if direction == .down {
+                    canReuseBase = pendingShift >= 0 && pendingShift < frameLines
+                        && scratch.cachedDirection == direction
+                        && scratch.cachedCanvasLines + pendingShift == canvasLines
+                        && scratch.baseField.count == expectedCount
+                        && scratch.frameField.count == expectedCount
+                } else {
+                    canReuseBase = pendingShift >= 0 && pendingShift < frameLines - band
+                        && scratch.cachedDirection == direction
+                        && scratch.cachedCanvasLines + pendingShift == canvasLines
+                        && scratch.baseField.count == expectedCount
+                        && scratch.frameField.count == expectedCount
+                }
                 if canReuseBase {
-                    if shift > 0 {
+                    if pendingShift > 0 {
                         let stride = MemoryLayout<Float>.stride
-                        scratch.baseField.withUnsafeMutableBufferPointer { bp in
-                            scratch.frameField.withUnsafeBufferPointer { fp in
-                                let dst = bp.baseAddress!
-                                let src = fp.baseAddress!
-                                let keepRows = frameLines - shift
-                                memmove(dst, dst + shift * gridCols, keepRows * gridCols * stride)
-                                memcpy(dst + keepRows * gridCols, src + keepRows * gridCols,
-                                       shift * gridCols * stride)
+                        if direction == .down {
+                            scratch.baseField.withUnsafeMutableBufferPointer { bp in
+                                scratch.frameField.withUnsafeBufferPointer { fp in
+                                    let dst = bp.baseAddress!
+                                    let src = fp.baseAddress!
+                                    let keepRows = frameLines - pendingShift
+                                    memmove(dst, dst + pendingShift * gridCols, keepRows * gridCols * stride)
+                                    memcpy(dst + keepRows * gridCols, src + keepRows * gridCols,
+                                           pendingShift * gridCols * stride)
+                                }
+                            }
+                        } else {
+                            // 向上：新画布顶部有效帧高 = 吸顶栏（保持画布原样）+ 上一帧视口内容区；
+                            // 上一帧 frameField 的内容区正好是现在画布顶部的内容区（新内容 + 重叠旧内容）
+                            scratch.baseField.withUnsafeMutableBufferPointer { bp in
+                                scratch.frameField.withUnsafeBufferPointer { fp in
+                                    let dst = bp.baseAddress!
+                                    let src = fp.baseAddress!
+                                    memcpy(dst + band * gridCols,
+                                           src + band * gridCols,
+                                           (frameLines - band) * gridCols * stride)
+                                }
                             }
                         }
                     }
@@ -193,7 +245,9 @@ enum BlockRegistration {
                     }
                 }
                 scratch.pendingAppend = -1     // 已消费；本次结果由会话重新通知
+                scratch.pendingPrepend = -1
                 scratch.cachedCanvasLines = canvasLines
+                scratch.cachedDirection = direction
                 frame.withPixelBase { p in
                     Self.fillDownsampleGray(into: &scratch.frameField, width: frame.pixelWidth, pixels: p,
                                             lineStart: 0, lines: frameLines,
@@ -356,8 +410,15 @@ enum BlockRegistration {
             switch mode {
             case .narrow:
                 let bandHeight = max(blockHeight, Int(Double(contentHeight) * 0.4))
-                searchStart = contentStart
-                searchEnd = min(contentEnd - blockHeight, contentStart + bandHeight - blockHeight)
+                if direction == .down {
+                    // 向下滚：新内容从底部进，旧内容在画面上移 → 在帧顶部 40% 找
+                    searchStart = contentStart
+                    searchEnd = min(contentEnd - blockHeight, contentStart + bandHeight - blockHeight)
+                } else {
+                    // 向上滚：新内容从顶部进，旧内容在画面下移 → 在帧底部 40% 找
+                    searchEnd = contentEnd - blockHeight
+                    searchStart = max(contentStart, contentEnd - bandHeight)
+                }
             case .full:
                 searchStart = contentStart
                 searchEnd = contentEnd - blockHeight
@@ -396,7 +457,7 @@ enum BlockRegistration {
                 var blockSearchStart = searchStart
                 var blockSearchEnd = searchEnd
                 if let hint = focusHint {
-                    let center = block.line - hint
+                    let center = direction == .down ? block.line - hint : block.line + hint
                     blockSearchStart = max(searchStart, center - focusRadius)
                     blockSearchEnd = min(searchEnd, center + focusRadius)
                     if blockSearchStart > blockSearchEnd { continue }
@@ -474,10 +535,16 @@ enum BlockRegistration {
                     continue
                 }
 
-                // seamY = nextTop + (frameLines - baseTop) → newLines = frameLines - seamY
-                let seam = BlockRegistration.seamY(nextBlockStart: bestLine, deltaBottom: block.deltaBottom)
-                guard seam < frameLines else { continue }
-                let shiftPx = frameLines - seam
+                // 向下：seamY = nextTop + (frameLines - baseTop) → newLines = frameLines - seamY
+                // 向上：新内容从顶部进，旧内容下移 → newLines = nextTop - baseTop
+                let shiftPx: Int
+                if direction == .down {
+                    let seam = BlockRegistration.seamY(nextBlockStart: bestLine, deltaBottom: block.deltaBottom)
+                    guard seam < frameLines else { continue }
+                    shiftPx = frameLines - seam
+                } else {
+                    shiftPx = bestLine - block.line
+                }
                 guard shiftPx > 0 else { continue }
                 let crossCells = bestCross - block.cross
                 votes.append(Vote(shiftPx: shiftPx, crossCells: crossCells, score: bestScore))

@@ -330,8 +330,9 @@ final class LongCaptureController: @unchecked Sendable {
         if let last = lastSeenFrame {
             let frameLines = buffer.height
             if let shift = FrameChangeProbe.estimateShift(previous: last.view, current: view),
-               shift > 0, frameLines > 0 {
-                shiftFraction = Double(shift) / Double(frameLines)
+               shift != 0, frameLines > 0 {
+                // 带符号：正 = 向下滚，负 = 向上滚；速度按位移绝对值，提示原样交给会话试方向
+                shiftFraction = Double(abs(shift)) / Double(frameLines)
                 shiftHint = shift
             }
         }
@@ -344,10 +345,12 @@ final class LongCaptureController: @unchecked Sendable {
         switch result {
         case .started, .appended:
             canvasVersion += 1
-            // 预览按面板视口像素尺寸输出（只取底部可见那段，约 1MB），别把整幅画布再拷一份当预览；
-            // 也不能按「最长边」压成小图，否则细长画布拉满视口会糊掉
-            previewCache = session.canvas?.makePreviewCGImage(pixelWidth: previewPixelWidth,
-                                                               viewportAspect: previewViewportAspect)
+            // 预览按面板视口像素尺寸输出（只取最新那一段，约 1MB），别把整幅画布再拷一份当预览；
+            // 也不能按「最长边」压成小图，否则细长画布拉满视口会糊掉——向下滚看底部，向上滚看顶部
+            previewCache = session.canvas?.makePreviewCGImage(
+                pixelWidth: previewPixelWidth,
+                viewportAspect: previewViewportAspect,
+                anchor: session.direction == .up ? .top : .bottom)
         default:
             break
         }
@@ -794,8 +797,8 @@ private final class LongCaptureBorderView: NSView {
         border.stroke()
 
         // 提示文字：选区上方，放不下放下面；带深色小底板，什么背景上都看得清
-        let text = L10n.t("向下滚动页面自动拼接（仅支持向下）· 左侧实时预览",
-                          "Scroll down to auto-stitch (down only) · live preview on the left")
+        let text = L10n.t("滚动页面自动拼接（支持向下 / 向上）· 左侧实时预览",
+                          "Scroll to auto-stitch (down / up) · live preview on the left")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white

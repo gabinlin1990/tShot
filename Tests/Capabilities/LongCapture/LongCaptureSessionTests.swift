@@ -65,21 +65,33 @@ func runLongCaptureSessionTests() -> Int {
     tb.expectEqual(s.add(frame(y: 96)), .appended(direction: .down, newLines: 48), "继续向下 48")
     tb.expect(s.canvas == lcCrop(content, x: 0, y: 0, width: W, height: 216), "画布 == 内容 0..216 行")
 
+    // 向下锁定后反向滚回已拼过的上方内容 → 已在画布中段，当没动忽略，不重复拼
+    tb.expectEqual(s.add(frame(y: 0)), .ignored, "向下后反向滚回 y=0 → ignored")
+    tb.expectEqual(s.consecutiveFailures, 0, "向下反向已拼内容不算失败")
+    tb.expect(s.canvas == lcCrop(content, x: 0, y: 0, width: W, height: 216), "向下反向 ignored 画布不变")
+
     // ============================================================
-    // MARK: - 仅支持向下滚动：向上 / 水平位移不拼入
+    // MARK: - 自动识别方向：向上（新内容从顶部进）
     // ============================================================
 
     var up = LongCaptureSession()
     tb.expectEqual(up.add(frame(y: 240)), .started, "向上：从 240 开始")
-    let upResult = up.add(frame(y: 192))
-    if case .appended = upResult {
-        tb.expect(false, "只支持向下滚动：向上位移不应拼入，实际 \(upResult)")
-    } else {
-        tb.expect(true, "只支持向下滚动：向上位移不拼入")
-    }
-    tb.expect(up.direction == nil, "方向不锁定为向上（只支持向下）")
-    tb.expect(up.canvas == lcCrop(content, x: 0, y: 240, width: W, height: H), "画布保持首帧不变")
+    tb.expectEqual(up.add(frame(y: 192)), .appended(direction: .up, newLines: 48),
+                   "向上位移 48 → 识别为向上滚并拼入")
+    tb.expectEqual(up.direction, .up, "方向锁定为向上")
+    tb.expectBufferEqual(up.canvas, lcCrop(content, x: 0, y: 192, width: W, height: 168),
+                         "向上画布 == 内容 192..360 行（逐像素一致）")
+    tb.expectEqual(up.add(frame(y: 144)), .appended(direction: .up, newLines: 48), "继续向上 48")
+    tb.expectBufferEqual(up.canvas, lcCrop(content, x: 0, y: 144, width: W, height: 216),
+                         "继续向上画布 == 内容 144..360 行")
 
+    // 锁定向上后反向滚回已拼过的内容 → 已在画布中段，当没动忽略，不重复拼
+    tb.expectEqual(up.add(frame(y: 240)), .ignored, "反向滚回已拼内容 → ignored（不重复拼）")
+    tb.expectEqual(up.consecutiveFailures, 0, "反向已拼内容不算失败")
+    tb.expectBufferEqual(up.canvas, lcCrop(content, x: 0, y: 144, width: W, height: 216),
+                         "反向 ignored 画布不变")
+
+    // 水平方向仍不支持
     let wide = lcContent(width: 420, height: 96)
     func wideFrame(x: Int) -> PixelBuffer { lcCrop(wide, x: x, y: 0, width: 120, height: 96) }
 
@@ -87,12 +99,12 @@ func runLongCaptureSessionTests() -> Int {
     right.add(wideFrame(x: 0))
     let rightResult = right.add(wideFrame(x: 48))
     if case .appended = rightResult {
-        tb.expect(false, "只支持向下滚动：水平位移不应拼入，实际 \(rightResult)")
+        tb.expect(false, "水平位移不应拼入，实际 \(rightResult)")
     } else {
-        tb.expect(true, "只支持向下滚动：水平位移不拼入")
+        tb.expect(true, "水平位移不拼入")
     }
-    tb.expect(right.direction == nil, "方向不锁定为水平（只支持向下）")
-    tb.expect(right.canvas == wideFrame(x: 0), "画布保持首帧不变")
+    tb.expect(right.direction == nil, "方向不锁定为水平")
+    tb.expect(right.canvas == wideFrame(x: 0), "水平失败画布保持首帧不变")
 
     // ============================================================
     // MARK: - 拼不上：失败计数 & 计数清零
@@ -164,6 +176,23 @@ func runLongCaptureSessionTests() -> Int {
     case .failure(let failure):
         tb.expect(false, "hint 猜错不该失败：\(failure)")
     }
+    // 向上：带符号提示（负 = 向上）同样走快路径；结果对齐 48
+    switch ScrollStitch.align(frame: frame(y: 192), canvas: frame(y: 240), direction: .up,
+                              hintNewLines: -48) {
+    case .success(let alignment):
+        tb.expectEqual(alignment.newLines, 48, "向上 hint -48 → 对齐 48")
+    case .failure(let failure):
+        tb.expect(false, "向上 hint 不该失败：\(failure)")
+    }
+    // 方向不匹配的提示不启用快路径（向下传负提示仍能靠完整搜索对齐）
+    switch ScrollStitch.align(frame: frame(y: 192), canvas: frame(y: 240), direction: .up,
+                              hintNewLines: 48) {
+    case .success(let alignment):
+        tb.expectEqual(alignment.newLines, 48, "向上方向收到正提示 → 忽略提示仍对齐 48")
+    case .failure(let failure):
+        tb.expect(false, "向上方向收到反向提示不该失败：\(failure)")
+    }
+
     // 同一份 scratch 连续复用两轮：结果一致（数组复写不串数据）
     let scratch = RegistrationScratch()
     let firstRun = ScrollStitch.align(frame: frame(y: 48), canvas: frame(y: 0), direction: .down,

@@ -65,6 +65,48 @@ private func capBottomStickyFrame(content: PixelBuffer, footer: PixelBuffer, y: 
     return PixelBuffer(width: content.width, height: height, pixels: data)
 }
 
+/// 期望长图：顶部吸顶栏 `topBand` 行 + 内容 rows [contentY, contentY + contentRows)
+private func capHeaderContentFrame(content: PixelBuffer, header: PixelBuffer,
+                                   contentY: Int, contentRows: Int, topBand: Int) -> PixelBuffer {
+    let rowBytes = content.width * 4
+    let height = topBand + contentRows
+    var data = [UInt8](repeating: 0, count: content.width * height * 4)
+    for row in 0..<topBand {
+        let src = row * rowBytes
+        let dst = row * rowBytes
+        data.replaceSubrange(dst..<(dst + rowBytes), with: header.pixels[src..<(src + rowBytes)])
+    }
+    for row in 0..<contentRows {
+        let src = (contentY + row) * rowBytes
+        let dst = (topBand + row) * rowBytes
+        data.replaceSubrange(dst..<(dst + rowBytes), with: content.pixels[src..<(src + rowBytes)])
+    }
+    return PixelBuffer(width: content.width, height: height, pixels: data)
+}
+
+/// 上下都有固定栏的选区画面：顶部 `topBand` 行吸顶栏、底部 `bottomBand` 行底栏逐帧一致，中间是内容 rows [y + row]
+private func capBothStickyFrame(content: PixelBuffer, header: PixelBuffer, footer: PixelBuffer,
+                               y: Int, height: Int, topBand: Int, bottomBand: Int) -> PixelBuffer {
+    let rowBytes = content.width * 4
+    var data = [UInt8](repeating: 0, count: content.width * height * 4)
+    for row in 0..<topBand {
+        let src = row * rowBytes
+        let dst = row * rowBytes
+        data.replaceSubrange(dst..<(dst + rowBytes), with: header.pixels[src..<(src + rowBytes)])
+    }
+    for row in topBand..<(height - bottomBand) {
+        let src = (y + row) * rowBytes
+        let dst = row * rowBytes
+        data.replaceSubrange(dst..<(dst + rowBytes), with: content.pixels[src..<(src + rowBytes)])
+    }
+    for row in 0..<bottomBand {
+        let src = row * rowBytes
+        let dst = (height - bottomBand + row) * rowBytes
+        data.replaceSubrange(dst..<(dst + rowBytes), with: footer.pixels[src..<(src + rowBytes)])
+    }
+    return PixelBuffer(width: content.width, height: height, pixels: data)
+}
+
 /// 暗色 UI 长内容：90% 以上是近黑背景，只有稀疏的亮色「文字行」（复现浏览器暗色聊天/代码页）。
 /// 这种内容下「整块平均亮度差」会被大片背景稀释，必须靠逐行比对才能区分真实位移和错位。
 private func capSparseContent(width: Int, height: Int, seed: Int = 0) -> PixelBuffer {
@@ -404,6 +446,63 @@ func runLongCaptureCaptureTests() -> Int {
     tb.expectBufferEqual(bottomSession.canvas, expectedBottomCanvas,
                          "长图 = 内容 0..128 行（底栏不出现，也不重复拼）")
     tb.expectEqual(bottomSession.canvas?.height, 48 + (H - BAND), "长图高度不含底栏")
+
+    // ============================================================
+    // MARK: - 向上滚动：吸顶栏留在最顶，新内容插在其下方；反向滚回已拼内容忽略
+    // ============================================================
+
+    // 吸顶栏 + 向上滚：首帧 y=240 → 向上 48 到 y=192（可见内容 232..359 行）
+    var upHeader = LongCaptureSession()
+    tb.expectEqual(upHeader.add(sticky(y: 240)), .started, "向上吸顶栏：首帧 started")
+    tb.expectEqual(upHeader.add(sticky(y: 192)), .appended(direction: .up, newLines: 48),
+                   "向上吸顶栏：向上位移 48 拼入")
+    tb.expectEqual(upHeader.direction, .up, "向上吸顶栏：方向锁定向上")
+    tb.expectEqual(upHeader.fixedBandLines, BAND, "向上吸顶栏：检测出吸顶栏 40 行")
+    tb.expectBufferEqual(upHeader.canvas,
+                         capHeaderContentFrame(content: content, header: header,
+                                               contentY: 232, contentRows: 128, topBand: BAND),
+                         "向上吸顶栏：长图 = 吸顶栏 40 行 + 内容 232..360 行（吸顶栏只在最顶一份）")
+    tb.expectEqual(upHeader.add(sticky(y: 144)), .appended(direction: .up, newLines: 48),
+                   "向上吸顶栏：继续向上 48")
+    tb.expectBufferEqual(upHeader.canvas,
+                         capHeaderContentFrame(content: content, header: header,
+                                               contentY: 184, contentRows: 176, topBand: BAND),
+                         "向上吸顶栏：长图 = 吸顶栏 + 内容 184..360 行")
+
+    // 反向滚回已拼过的内容 → ignored，绝不重复拼
+    tb.expectEqual(upHeader.add(sticky(y: 240)), .ignored, "向上后反向滚回 y=240 → ignored")
+    tb.expectEqual(upHeader.consecutiveFailures, 0, "反向已拼内容不算失败")
+    tb.expectBufferEqual(upHeader.canvas,
+                         capHeaderContentFrame(content: content, header: header,
+                                               contentY: 184, contentRows: 176, topBand: BAND),
+                         "反向 ignored 后长图不变")
+
+    // 底栏 + 向上滚：底栏不拼进长图
+    var upBottom = LongCaptureSession()
+    tb.expectEqual(upBottom.add(bottomSticky(y: 240)), .started, "向上底栏：首帧 started")
+    tb.expectEqual(upBottom.add(bottomSticky(y: 192)), .appended(direction: .up, newLines: 48),
+                   "向上底栏：向上位移 48 拼入")
+    tb.expectEqual(upBottom.trailingFixedBandLines, BAND, "向上底栏：检测出底栏 40 行")
+    tb.expectBufferEqual(upBottom.canvas,
+                         capCrop(content, x: 0, y: 192, width: W, height: 128),
+                         "向上底栏：长图 = 内容 192..320 行（不含底栏）")
+
+    // 吸顶栏 + 底栏 + 向上滚：顶栏留在最顶、底栏不进图
+    let TOP = 20, BOTTOM = 20
+    func bothSticky(y: Int) -> PixelBuffer {
+        capBothStickyFrame(content: content, header: header, footer: footer,
+                           y: y, height: H, topBand: TOP, bottomBand: BOTTOM)
+    }
+    var upBoth = LongCaptureSession()
+    tb.expectEqual(upBoth.add(bothSticky(y: 240)), .started, "向上双栏：首帧 started")
+    tb.expectEqual(upBoth.add(bothSticky(y: 216)), .appended(direction: .up, newLines: 24),
+                   "向上双栏：向上位移 24 拼入")
+    tb.expectEqual(upBoth.fixedBandLines, TOP, "向上双栏：检测出吸顶栏 20 行")
+    tb.expectEqual(upBoth.trailingFixedBandLines, BOTTOM, "向上双栏：检测出底栏 20 行")
+    tb.expectBufferEqual(upBoth.canvas,
+                         capHeaderContentFrame(content: content, header: header,
+                                               contentY: 236, contentRows: 104, topBand: TOP),
+                         "向上双栏：长图 = 吸顶栏 20 行 + 内容 236..340 行（底栏不进图）")
 
     // ============================================================
     // MARK: - 会话：自动检测吸顶栏 + 拼接不重不漏

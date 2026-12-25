@@ -4,8 +4,8 @@ import Foundation
 /// 把一帧一帧的选区画面变成「累进拼接 + 失败计数」。
 /// 不负责抓帧、滚动和界面——那些在 LongCaptureController 里。
 ///
-/// **只支持向下滚动**（内容上移、新内容从底部进来）：用户滚动长页面都是往下看，
-/// 向上 / 向左 / 向右不再支持（不再保留那些方向的全幅重建分支）。
+/// **支持向下 / 向上滚动**：向下 = 内容上移、新内容从底部进来；向上 = 内容下移、新内容从顶部进来
+/// （新内容插在吸顶栏下方，吸顶栏仍只在长图最顶部保留一份）。向左 / 向右（横向）暂不支持。
 ///
 /// 两条刻意不做的取舍（宁可不拼，也不能重影 / 吞内容）：
 /// 1. **不做「链式补偿」**：某一帧没拼上时，虽然它后面的帧可能和它对得上，但那一帧相对画布的位置是未知的，
@@ -15,6 +15,9 @@ import Foundation
 ///    （`StitchConfig.fixedBandLines` / `trailingFixedBandLines`），探针与整段比对都跳过它；
 ///    顶部条带只在首帧保留一次，底部条带从首帧和后续追加里都裁掉、绝不拼进长图；
 ///    位移一旦大到会把顶部条带又拼一遍（重叠区整个落在固定条带里）就判失败。
+///
+/// 反向滚动（如锁定向下后用户往上滚）：帧内容若已在画布中段（`isAlreadyCaptured` 全分辨率复核通过）
+/// 就当 `.ignored` 不推进，不重复拼；对不上再按失败计数并提示。
 struct LongCaptureSession {
     enum FrameResult: Equatable {
         /// 第一帧：画布建立
@@ -33,7 +36,7 @@ struct LongCaptureSession {
     private(set) var canvas: CanvasBuffer?
     /// Context 大数组复用（不每帧分配/释放 ~6MB）
     private var registrationScratch = RegistrationScratch()
-    /// 第一次识别出内容位移后锁定（只支持向下滚动，锁定值恒为 `.down`）
+    /// 第一次识别出内容位移后锁定（`.down` 或 `.up`；横向不支持）
     private(set) var direction: ScrollDirection?
     /// 连续拼不上的次数（成功后清零）
     private(set) var consecutiveFailures = 0
@@ -47,8 +50,10 @@ struct LongCaptureSession {
     private(set) var hasAlignmentRisk = false
 
     let config: StitchConfig
-    /// 候选滚动方向（仅为兼容旧调用/单测保留；**只支持 `.down`**，其它方向会被忽略）
+    /// 候选滚动方向（默认向下 / 向上；水平方向不支持，会被忽略）
     let candidateDirections: [ScrollDirection]
+    /// 向上锁定时的顶部 / 底部固定条带高度：画布顶部吸顶栏结构按锁定高度维护
+    private var upwardLockedBands: (leading: Int, trailing: Int)?
 
     /// 最近几帧的逐行指纹（检测固定元素条带用：只在「同一位置好几帧都一样、而下面内容在变」时才算固定元素）。
     /// 只存几十 KB 的哈希，不保留整帧像素 —— 常驻内存只有画布 + 控制器手里的 mmap 帧缓冲
@@ -66,7 +71,7 @@ struct LongCaptureSession {
     private static let bandForgetAfter = 3
 
     init(config: StitchConfig = .default,
-         candidateDirections: [ScrollDirection] = [.down]) {
+         candidateDirections: [ScrollDirection] = [.down, .up]) {
         self.config = config
         self.candidateDirections = candidateDirections
     }
@@ -98,53 +103,84 @@ struct LongCaptureSession {
             return .started
         }
 
-        // 方向已锁定（恒为向下）：只按向下拼
+        // 方向已锁定：按锁定的方向继续拼；向上时固定条带按锁定高度维护画布顶部结构
         let detected = bands()
-        if direction != nil {
-            return append(frame: frame, direction: .down, hintNewLines: hintNewLines,
-                          bands: detected)
+        if let direction {
+            let bands = direction == .up ? (upwardLockedBands ?? detected) : detected
+            return append(frame: frame, direction: direction, hintNewLines: hintNewLines, bands: bands)
         }
 
-        // 方向未定：只支持向下滚动，其它方向不再尝试
-        guard candidateDirections.contains(.down) else {
+        // 还没开始拼接前，画布就是首帧整幅（包含底部固定条带）；检测到底部条带后先把误收的底栏裁掉，
+        // 让画布高度 = 有效帧高（后续所有顶栏/底栏都在配准与追加里跳过）。
+        guard let buffer = canvas else { return .ignored }
+        if detected.trailing > 0, buffer.height == frame.height, buffer.startRow == 0 {
+            _ = buffer.dropTrailingRows(detected.trailing)
+        }
+        // 方向未定：在候选方向里试（只支持向下 / 向上；带符号提示优先试对应方向）
+        var candidates = candidateDirections.filter { $0 == .down || $0 == .up }
+        if candidates.isEmpty {
             consecutiveFailures += 1
             registrationScratch.noteCanvasUnchanged()
             return .failed(.lowConfidence(bestCost: .infinity))
         }
-        // 还没开始拼接前，画布就是首帧整幅（包含底部固定条带）；检测到底部条带后先把误收的底栏裁掉，
-        // 让画布高度 = 有效帧高（后续所有顶栏/底栏都在配准与追加里跳过）。
-        if detected.trailing > 0, let buffer = canvas, buffer.height == frame.height {
-            _ = buffer.dropTrailingRows(detected.trailing)
+        if let hintNewLines {
+            let hinted: ScrollDirection? = hintNewLines > 0 ? .down : (hintNewLines < 0 ? .up : nil)
+            if let hinted, candidates.contains(hinted) {
+                candidates.removeAll { $0 == hinted }
+                candidates.insert(hinted, at: 0)
+            }
         }
         let stitched = config.withFixedBands(leading: detected.leading, trailing: detected.trailing)
-        switch ScrollStitch.align(frame: frame, canvas: canvas!.view, direction: .down, config: stitched,
-                                  scratch: registrationScratch, hintNewLines: hintNewLines) {
-        case .success(let alignment) where alignment.newLines > 0:
-            direction = .down
-            return append(frame: frame, direction: .down, hintNewLines: hintNewLines, bands: detected)
-        case .success:
-            registrationScratch.noteCanvasUnchanged()
-            return .ignored
-        case .failure(let failure):
-            consecutiveFailures += 1
-            if failure == .ambiguous { hasAlignmentRisk = true }
-            registrationScratch.noteCanvasUnchanged()
-            return .failed(failure)
+        var lastFailure: StitchFailure = .lowConfidence(bestCost: .infinity)
+        var sawAmbiguous = false
+        for candidate in candidates {
+            switch ScrollStitch.align(frame: frame, canvas: buffer.view, direction: candidate,
+                                      config: stitched, scratch: registrationScratch,
+                                      hintNewLines: hintNewLines) {
+            case .success(let alignment) where alignment.newLines > 0:
+                if candidate == .up {
+                    guard buffer.prepareUpward() else { continue }
+                    upwardLockedBands = detected
+                }
+                direction = candidate
+                return append(frame: frame, direction: candidate, hintNewLines: hintNewLines,
+                              bands: detected)
+            case .success:
+                registrationScratch.noteCanvasUnchanged()
+                return .ignored
+            case .failure(let failure):
+                lastFailure = failure
+                if failure == .ambiguous { sawAmbiguous = true }
+                registrationScratch.noteCanvasUnchanged()
+            }
         }
+        consecutiveFailures += 1
+        registrationScratch.noteCanvasUnchanged()
+        if sawAmbiguous {
+            hasAlignmentRisk = true
+            return .failed(.ambiguous)
+        }
+        return .failed(lastFailure)
     }
 
-    /// 配准 + 拼接：向下滚直接往 `CanvasBuffer` 尾部追加新行（mmap/内存，零整幅拷贝、零整帧拷贝）。
+    /// 配准 + 拼接：向下尾部追加、向上吸顶栏之后前插（mmap/内存，零整幅拷贝、零整帧拷贝）。
     /// `bands`：本帧已算过的顶部 / 底部固定条带高度（一帧只检测一次，避免重复累计 miss）
     private mutating func append(frame: CanvasView, direction: ScrollDirection,
                                  hintNewLines: Int? = nil,
                                  bands: (leading: Int, trailing: Int)) -> FrameResult {
-        guard direction == .down else { return .ignored }
+        guard direction == .down || direction == .up else { return .ignored }
         let stitched = config.withFixedBands(leading: bands.leading, trailing: bands.trailing)
         guard let buffer = canvas else { return .ignored }
         let alignment: StitchAlignment
-        switch ScrollStitch.align(frame: frame, canvas: buffer.view, direction: .down, config: stitched,
-                                  scratch: registrationScratch, hintNewLines: hintNewLines) {
+        switch ScrollStitch.align(frame: frame, canvas: buffer.view, direction: direction,
+                                  config: stitched, scratch: registrationScratch,
+                                  hintNewLines: hintNewLines) {
         case .failure(let failure):
+            // 反向滚动 / 滚回已拼过的段落：帧内容已在画布中段（全分辨率复核通过）→ 当没动忽略，不重复拼
+            if isAlreadyCaptured(frame: frame, bands: bands) {
+                registrationScratch.noteCanvasUnchanged()
+                return .ignored
+            }
             consecutiveFailures += 1
             if failure == .ambiguous { hasAlignmentRisk = true }
             registrationScratch.noteCanvasUnchanged()
@@ -162,18 +198,89 @@ struct LongCaptureSession {
             registrationScratch.noteCanvasUnchanged()
             return .limitReached
         }
-        guard buffer.appendDown(frame: frame, newLines: alignment.newLines,
-                                crossShift: alignment.crossShift,
-                                trailingBand: bands.trailing) else {
+        let appended: Bool
+        switch direction {
+        case .down:
+            appended = buffer.appendDown(frame: frame, newLines: alignment.newLines,
+                                         crossShift: alignment.crossShift,
+                                         trailingBand: bands.trailing)
+        case .up:
+            appended = buffer.appendUp(frame: frame, newLines: alignment.newLines,
+                                       topBand: bands.leading, trailingBand: bands.trailing,
+                                       crossShift: alignment.crossShift)
+        default:
+            appended = false
+        }
+        guard appended else {
             consecutiveFailures += 1
             registrationScratch.noteCanvasUnchanged()
             return .failed(.sizeMismatch)
         }
-        // 画布尾部追加了 n 行：通知配准缓存，下一帧 baseField 用增量平移而不是重扫画布
-        registrationScratch.noteAppended(alignment.newLines)
+        // 通知配准缓存下一帧 baseField 用增量维护（向下平移叠加尾行 / 向上直接取上一帧内容区）
+        if direction == .up {
+            registrationScratch.notePrepended(alignment.newLines)
+        } else {
+            registrationScratch.noteAppended(alignment.newLines)
+        }
         consecutiveFailures = 0
         hasAlignmentRisk = false
-        return .appended(direction: .down, newLines: alignment.newLines)
+        return .appended(direction: direction, newLines: alignment.newLines)
+    }
+
+    /// 帧内容区是否已完整存在于画布中段（反向滚动 / 滚回已截过的内容）：
+    /// 用行指纹唯一命中投票找候选起点，再用与配准同一套全分辨率逐行复核（`ScrollStitch.regionsMatch`）确认，
+    /// 宁可判失败也不误忽略新内容。
+    private func isAlreadyCaptured(frame: CanvasView, bands: (leading: Int, trailing: Int)) -> Bool {
+        guard let buffer = canvas else { return false }
+        let canvasView = buffer.view
+        let contentStart = bands.leading
+        let contentHeight = frame.height - bands.trailing - bands.leading
+        guard contentHeight > 2, frame.width == canvasView.width,
+              canvasView.height >= contentHeight,
+              canvasView.height >= contentStart + contentHeight else { return false }
+        let frameHashes = FrameChangeProbe.lineSignatures(frame)
+        let canvasHashes = FrameChangeProbe.lineSignatures(canvasView)
+        guard frameHashes.count >= frame.height, canvasHashes.count == canvasView.height else { return false }
+        var framePositions: [UInt64: Int] = [:]
+        var frameRepeated = Set<UInt64>()
+        for index in contentStart..<(contentStart + contentHeight) {
+            if framePositions.updateValue(index, forKey: frameHashes[index]) != nil {
+                frameRepeated.insert(frameHashes[index])
+            }
+        }
+        var canvasPositions: [UInt64: Int] = [:]
+        var canvasRepeated = Set<UInt64>()
+        let scanStart = min(contentStart, canvasView.height)
+        for index in scanStart..<canvasView.height {
+            if canvasPositions.updateValue(index, forKey: canvasHashes[index]) != nil {
+                canvasRepeated.insert(canvasHashes[index])
+            }
+        }
+        var votes: [Int: Int] = [:]
+        for index in contentStart..<(contentStart + contentHeight) {
+            let hash = frameHashes[index]
+            guard !frameRepeated.contains(hash), !canvasRepeated.contains(hash),
+                  let canvasIndex = canvasPositions[hash] else { continue }
+            // 帧第 contentStart 行（内容区顶部）对应画布第 startY 行
+            let delta = canvasIndex - index
+            let startY = contentStart + delta
+            guard startY >= scanStart, startY + contentHeight <= canvasView.height else { continue }
+            votes[delta, default: 0] += 1
+        }
+        let ranked = votes.sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            return abs(lhs.key) < abs(rhs.key)
+        }
+        for (delta, _) in ranked.prefix(4) {
+            let startY = contentStart + delta
+            guard startY >= scanStart, startY + contentHeight <= canvasView.height else { continue }
+            if ScrollStitch.regionsMatch(frame: frame, frameStart: contentStart,
+                                         canvas: canvasView, canvasStart: startY,
+                                         lineCount: contentHeight, config: config) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - 固定元素（顶部吸顶栏 / 底部工具栏）
