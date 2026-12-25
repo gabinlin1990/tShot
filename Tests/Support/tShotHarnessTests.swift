@@ -258,6 +258,10 @@ final class tShotHarnessTests: XCTestCase {
     func testAccessibilityAudit() {
         XCTAssertEqual(runAccessibilityAuditTests(), 0, "无障碍补充检查（对比度 / 透明度 / 焦点 / 浮窗）断言有失败")
     }
+
+    func testPermissionResume() {
+        XCTAssertEqual(runPermissionResumeTests(), 0, "授权后自动继续（偏好 / 等待状态机）断言有失败")
+    }
     }
 
 }

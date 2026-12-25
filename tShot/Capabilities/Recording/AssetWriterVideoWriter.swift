@@ -3,7 +3,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
-/// VideoFrameWriting 的 AVFoundation 实现：H.264 视频 + （可选）AAC 音频 → .mp4，流式写入（不攒帧在内存）。
+/// VideoFrameWriting 的 AVFoundation 实现：H.264 / HEVC 视频 + （可选）AAC 音频 → .mp4，流式写入（不攒帧在内存）。
 /// macOS 26+ 用新的 inputReceiver 接口（appendImmediately / start() / receiver.finish()）；
 /// macOS 14–25 走旧的 AVAssetWriterInput（在 LegacyAssetWriterEngine 里，按 26 弃用隔离，不产生警告）。
 final class AssetWriterVideoWriter: VideoFrameWriting {
@@ -45,20 +45,29 @@ final class AssetWriterVideoWriter: VideoFrameWriting {
 // MARK: - 共用小工具
 
 extension VideoFormat {
-    /// AVAssetWriter 可写的容器类型；GIF 不走 AVFoundation（由 GIFVideoWriter 写），返回 nil
+    /// AVAssetWriter 可写的容器类型；动图（GIF / HEIC 序列）不走 AVFoundation（由 AnimatedImageVideoWriter 写），返回 nil
     var avFileType: AVFileType? {
         switch self {
-        case .mp4: return .mp4
-        case .gif: return nil
+        case .mp4, .hevc: return .mp4
+        case .gif, .heics: return nil
+        }
+    }
+
+    /// AVAssetWriter 用的视频编码器；动图格式返回 nil
+    var avVideoCodec: AVVideoCodecType? {
+        switch self {
+        case .mp4: return .h264
+        case .hevc: return .hevc
+        case .gif, .heics: return nil
         }
     }
 }
 
 /// 两个引擎共用的收尾结果计算 / 输出参数
 private enum AssetWriterSupport {
-    static func videoSettings(pixelSize: RecordingPixelSize) -> [String: Any] {
+    static func videoSettings(pixelSize: RecordingPixelSize, codec: AVVideoCodecType) -> [String: Any] {
         [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoCodecKey: codec,
             AVVideoWidthKey: pixelSize.width,
             AVVideoHeightKey: pixelSize.height
         ]
@@ -131,7 +140,7 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
         self.frameRate = RecordingGeometry.normalizedFrameRate(frameRate)
         try AssetWriterSupport.prepareOutputURL(url)
 
-        guard let fileType = format.avFileType else {
+        guard let fileType = format.avFileType, let videoCodec = format.avVideoCodec else {
             throw RecordingError.writerFailed(
                 L10n.t("AVAssetWriter 不支持 %@ 格式", "AVAssetWriter does not support %@", String(describing: (format.displayName)))
             )
@@ -140,7 +149,7 @@ private final class ModernAssetWriterEngine: VideoFrameWriting {
             let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
             let videoInput = AVAssetWriterInput(
                 mediaType: .video,
-                outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize)
+                outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize, codec: videoCodec)
             )
             let videoReceiver = writer.inputReceiver(for: videoInput)
 
@@ -294,7 +303,7 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
         self.frameRate = RecordingGeometry.normalizedFrameRate(frameRate)
         try AssetWriterSupport.prepareOutputURL(url)
 
-        guard let fileType = format.avFileType else {
+        guard let fileType = format.avFileType, let videoCodec = format.avVideoCodec else {
             throw RecordingError.writerFailed(
                 L10n.t("AVAssetWriter 不支持 %@ 格式", "AVAssetWriter does not support %@", String(describing: (format.displayName)))
             )
@@ -303,7 +312,7 @@ private final class LegacyAssetWriterEngine: VideoFrameWriting {
             let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
             let videoInput = AVAssetWriterInput(
                 mediaType: .video,
-                outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize)
+                outputSettings: AssetWriterSupport.videoSettings(pixelSize: pixelSize, codec: videoCodec)
             )
             videoInput.expectsMediaDataInRealTime = true
             guard writer.canAdd(videoInput) else {

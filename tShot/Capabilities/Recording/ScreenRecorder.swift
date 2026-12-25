@@ -10,7 +10,7 @@ private let recordingRecorderLogger = Logger(subsystem: Bundle.main.bundleIdenti
 /// 这个文件本身只依赖 CoreMedia / Foundation（系统实现在 ScreenRecorder+Live.swift 里接上），所以可单测。
 final class ScreenRecorder {
     private let stream: any ScreenStreaming
-    /// 按输出格式选择写入器：.mp4 → AssetWriterVideoWriter，.gif → GIFVideoWriter
+    /// 按输出格式选择写入器：.mp4 / .hevc → AssetWriterVideoWriter，.gif / .heics → AnimatedImageVideoWriter
     private let makeWriter: (VideoFormat) -> any VideoFrameWriting
     /// 麦克风采集工厂（nil = 没接线，开了麦克风选项也只能降级为不带麦克风）；参数是所选设备 ID（nil = 系统默认）
     private let makeMicrophone: ((String?) -> any MicrophoneCapturing)?
@@ -125,7 +125,7 @@ final class ScreenRecorder {
         let writer = makeWriter(format)
         let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)
         let writerFrameRate = format.supportsSamplingRate
-            ? RecordingGeometry.normalizedGIFSampleRate(gifSampleRate)
+            ? RecordingGeometry.normalizedSampleRate(gifSampleRate, format: format)
             : options.normalizedFrameRate
         do {
             try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: writerFrameRate,

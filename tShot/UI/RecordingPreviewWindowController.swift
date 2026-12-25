@@ -37,7 +37,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     var currentTrim: RecordingTrim { trim }
 
     init(result: RecordingResult, fileSize: Int64, format: VideoFormat = .mp4) {
-        if format == .gif {
+        // 动图（GIF / HEIC 序列）用 ImageIO 逐帧播放；MP4（H.264 / HEVC）用 AVPlayer
+        let isAnimatedImage = format.supportsSamplingRate
+        if isAnimatedImage {
             player = nil
         } else {
             let avPlayer = AVPlayer(url: result.url)
@@ -50,7 +52,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                                                                          pixelSize: result.pixelSize,
                                                                          fileSize: fileSize))
         previewView = view
-        if format == .gif {
+        if isAnimatedImage {
             let gif = GIFPreviewPlayer(url: result.url, maxPixelSize: 960,
                                        rangeStart: 0, rangeEnd: duration)
             gif?.onFrame = { [weak view] image in view?.attachFrame(image) }
@@ -1095,11 +1097,18 @@ private final class GIFPreviewPlayer {
     }
 
     private static func frameDelay(of source: CGImageSource, index: Int) -> TimeInterval {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
-              let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any] else { return 0.1 }
-        let unclamped = (gif[kCGImagePropertyGIFUnclampedDelayTime] as? NSNumber)?.doubleValue
-        let clamped = (gif[kCGImagePropertyGIFDelayTime] as? NSNumber)?.doubleValue
-        let delay = unclamped ?? clamped ?? 0.1
-        return delay > 0 ? delay : 0.1
+        // GIF 看 GIF 字典、HEIC 图像序列看 HEICS 字典（两套键名不同，逐个认）
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any] else { return 0.1 }
+        let dictionaries: [(String, String, String)] = [
+            (kCGImagePropertyGIFDictionary as String, kCGImagePropertyGIFUnclampedDelayTime as String, kCGImagePropertyGIFDelayTime as String),
+            (kCGImagePropertyHEICSDictionary as String, kCGImagePropertyHEICSUnclampedDelayTime as String, kCGImagePropertyHEICSDelayTime as String)
+        ]
+        for (dictionaryKey, unclampedKey, clampedKey) in dictionaries {
+            guard let frame = properties[dictionaryKey] as? [String: Any] else { continue }
+            let unclamped = (frame[unclampedKey] as? NSNumber)?.doubleValue
+            let clamped = (frame[clampedKey] as? NSNumber)?.doubleValue
+            if let delay = unclamped ?? clamped, delay > 0 { return delay }
+        }
+        return 0.1
     }
 }

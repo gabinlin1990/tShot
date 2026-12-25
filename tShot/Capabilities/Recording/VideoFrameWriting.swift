@@ -2,9 +2,9 @@ import CoreMedia
 import Foundation
 
 /// 视频（+ 可选音频）帧写入接口：把 CMSampleBuffer 帧流式写进文件。
-/// 默认实现：AssetWriterVideoWriter（AVFoundation H.264 视频 + AAC 音频 → mp4）与
-/// GIFVideoWriter（ImageIO 增量写 GIF，按 frameRate 抽帧、无音频）。
-/// 单测或以后换封装（HEVC、不同码率策略）只换这一层，调用方不用动。
+/// 默认实现：AssetWriterVideoWriter（AVFoundation H.264 / HEVC 视频 + AAC 音频 → mp4）与
+/// AnimatedImageVideoWriter（ImageIO 增量写 GIF / HEIC 动图，按 frameRate 抽帧、无音频）。
+/// 单测或换封装（如不同码率策略）只换这一层，调用方不用动。
 protocol VideoFrameWriting: AnyObject {
     /// 是否还能接帧（写入器背压时返回 false，调用方可以丢帧）
     var isReadyForMoreMediaData: Bool { get }
@@ -14,7 +14,8 @@ protocol VideoFrameWriting: AnyObject {
     var audioFrameCount: Int { get }
 
     /// 准备写文件：创建编码器（includesAudio 时再加一条 AAC 音频输入）、清空可能存在的旧文件。
-    /// `format` 决定容器类型（.mp4 / .gif）；GIF 时 `frameRate` 是采样率（fps），includesAudio 被忽略。
+    /// `format` 决定容器 / 编码（.mp4 → H.264、.hevc → HEVC、.gif / .heics → ImageIO 动图）；
+    /// 动图格式时 `frameRate` 是采样率（fps），includesAudio 被忽略。
     /// 失败抛 RecordingError（.writerFailed 等）。
     func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws
 
