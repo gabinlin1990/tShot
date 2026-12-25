@@ -224,6 +224,44 @@ enum ScreenCapturer {
         }
     }
 
+    /// 多窗口截图用：一次列 `SCShareableContent`，按窗口号逐个抓完整窗口（独立抓取，被遮挡也完整）。
+    /// 返回 窗口号 → 完整窗口抓图；窗口不存在 / 抓取失败抛错。
+    struct WindowCaptureRequest {
+        let windowID: CGWindowID
+        let pointSize: CGSize
+    }
+
+    static func captureWindows(_ requests: [WindowCaptureRequest]) async throws -> [CGWindowID: CGImage] {
+        guard !requests.isEmpty else { return [:] }
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
+            throw CaptureError.captureFailed(error.localizedDescription)
+        }
+        var images: [CGWindowID: CGImage] = [:]
+        for request in requests {
+            guard let window = content.windows.first(where: { $0.windowID == request.windowID }) else {
+                throw CaptureError.windowNotFound
+            }
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let scale = CGFloat(filter.pointPixelScale)
+            let factor = scale > 0 ? scale : 1
+            let config = SCStreamConfiguration()
+            config.width = max(Int((request.pointSize.width * factor).rounded()), 1)
+            config.height = max(Int((request.pointSize.height * factor).rounded()), 1)
+            config.captureResolution = .best   // Retina 不降采样
+            config.showsCursor = false         // 不拍鼠标
+            do {
+                images[request.windowID] = try await SCScreenshotManager.captureImage(contentFilter: filter,
+                                                                                     configuration: config)
+            } catch {
+                throw CaptureError.captureFailed(error.localizedDescription)
+            }
+        }
+        return images
+    }
+
     /// 把整屏截图按选区（全局屏幕坐标）裁出来，返回像素尺寸的图
     static func crop(_ image: CGImage, screen: NSScreen, globalRect: CGRect) throws -> CGImage {
         guard let crop = CaptureGeometry.pixelRect(

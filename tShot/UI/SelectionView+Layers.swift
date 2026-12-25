@@ -17,7 +17,8 @@ import QuartzCore
 struct SelectionVectorKeys: Equatable {
     struct Dim: Equatable {
         let bounds: CGRect
-        let highlight: CGRect?
+        /// 保持原亮度的挖洞矩形（普通选区 1 个；多窗口选区是各选中窗口，或多个包整屏）
+        let highlights: [CGRect]
     }
     struct Border: Equatable {
         let selection: CGRect
@@ -26,6 +27,9 @@ struct SelectionVectorKeys: Equatable {
     }
     struct WindowHighlight: Equatable {
         let rect: CGRect?
+    }
+    struct MultiBorders: Equatable {
+        let rects: [CGRect]
     }
     struct Crosshair: Equatable {
         let cursor: CGPoint?
@@ -39,6 +43,7 @@ struct SelectionVectorKeys: Equatable {
     let dim: Dim
     let border: Border
     let windowHighlight: WindowHighlight
+    let multiBorders: MultiBorders
     let crosshair: Crosshair
     let guides: Guides
 }
@@ -117,6 +122,14 @@ extension SelectionView {
             windowHighlightLayer.shadowRadius = 4
             windowHighlightLayer.shadowOffset = .zero
 
+            multiBorderLayer.fillColor = nil
+            multiBorderLayer.strokeColor = Self.windowHighlightColor.cgColor
+            multiBorderLayer.lineWidth = 1.5
+            multiBorderLayer.shadowColor = Self.windowHighlightColor.cgColor
+            multiBorderLayer.shadowOpacity = 0.55
+            multiBorderLayer.shadowRadius = 4
+            multiBorderLayer.shadowOffset = .zero
+
             crosshairLayer.fillColor = nil
             crosshairLayer.strokeColor = Self.crosshairColor.cgColor
             crosshairLayer.lineWidth = 1
@@ -163,7 +176,7 @@ extension SelectionView {
             tooltipLayer.masksToBounds = true
             tooltipLayer.isHidden = true
 
-            for sub in [baseLayer, dimLayer, windowHighlightLayer, crosshairLayer, guidesLayer,
+            for sub in [baseLayer, dimLayer, windowHighlightLayer, multiBorderLayer, crosshairLayer, guidesLayer,
                         selectionBorderLayer, handlesFillLayer, handlesStrokeLayer,
                         passiveBorderLayer, annotationLayer, overlayLayer, tooltipLayer] {
                 host.addSublayer(sub)
@@ -177,7 +190,7 @@ extension SelectionView {
         }
         let frame = bounds
         baseLayer.frame = frame
-        for shape in [dimLayer, windowHighlightLayer, crosshairLayer, guidesLayer,
+        for shape in [dimLayer, windowHighlightLayer, multiBorderLayer, crosshairLayer, guidesLayer,
                       selectionBorderLayer, handlesFillLayer, handlesStrokeLayer, passiveBorderLayer] {
             shape.frame = frame
         }
@@ -188,7 +201,7 @@ extension SelectionView {
     /// 所有内容层统一跟窗口 backingScaleFactor 对齐：底图原始像素 1:1 映射、矢量层按 2x 光栅化、叠加位图 1:1 贴回。
     private func applyContentsScale(_ scale: CGFloat) {
         layer?.contentsScale = scale
-        for sub in [baseLayer, dimLayer, windowHighlightLayer, crosshairLayer, guidesLayer,
+        for sub in [baseLayer, dimLayer, windowHighlightLayer, multiBorderLayer, crosshairLayer, guidesLayer,
                     selectionBorderLayer, handlesFillLayer, handlesStrokeLayer, passiveBorderLayer,
                     annotationLayer, overlayLayer, tooltipLayer] {
             if sub.contentsScale != scale {
@@ -230,23 +243,35 @@ extension SelectionView {
             guard !passive, let frame = highlightedWindow, frame.width > 1, frame.height > 1 else { return nil }
             return frame
         }()
-        let guidesActive = !passive && hasHighlight && (snapGuideX != nil || snapGuideY != nil)
+        // 多窗口选区：暗化蒙层挖掉各选中窗口（选了桌面底板 → 挖整屏 = 不暗化）；
+        // 普通选区 / 被动跨屏仍是单个矩形
+        let multi = passive ? nil : multiWindowSelection
+        let dimHighlights: [CGRect] = {
+            if let multi {
+                return multi.includesDesktop ? [boundsRect] : multiWindowSelectedViewRects
+            }
+            return hasHighlight ? [highlight] : []
+        }()
+        // 多窗口选区几何锁定：不画八向手柄 / 不显示普通选区边框，改由 multiBorderLayer 描各选中窗口
+        let activeBorderHighlight: CGRect? = (multi == nil && hasHighlight) ? highlight : nil
+        let guidesActive = !passive && hasHighlight && !isMultiWindowPicking && (snapGuideX != nil || snapGuideY != nil)
         let crosshairCursor: CGPoint? = (!passive && !hidesMeasuringChrome) ? cursorPoint : nil
         let keys = SelectionVectorKeys(
-            dim: .init(bounds: boundsRect, highlight: hasHighlight ? highlight : nil),
-            border: .init(selection: selection, activeHighlight: hasHighlight ? highlight : nil, passive: passive),
+            dim: .init(bounds: boundsRect, highlights: dimHighlights),
+            border: .init(selection: selection, activeHighlight: activeBorderHighlight, passive: passive),
             windowHighlight: .init(rect: highlightedRect),
+            multiBorders: .init(rects: multi == nil ? [] : multiWindowBorderRects),
             crosshair: .init(cursor: crosshairCursor, bounds: boundsRect),
             guides: .init(x: guidesActive ? snapGuideX : nil, y: guidesActive ? snapGuideY : nil, bounds: boundsRect)
         )
         let old = vectorLayerKeys
         if old?.dim != keys.dim {
-            // 暗化蒙层（偶奇规则：大矩形 + 选区 → 选区保持原亮度）
+            // 暗化蒙层（偶奇规则：大矩形 + 挖洞矩形 → 洞内保持原亮度）
             let dimPath = CGMutablePath()
             dimPath.addRect(keys.dim.bounds)
-            if let highlight = keys.dim.highlight { dimPath.addRect(highlight) }
+            for highlight in keys.dim.highlights { dimPath.addRect(highlight) }
             dimLayer.path = dimPath
-            dimLayer.fillRule = keys.dim.highlight != nil ? .evenOdd : .nonZero
+            dimLayer.fillRule = keys.dim.highlights.isEmpty ? .nonZero : .evenOdd
         }
         if old?.windowHighlight != keys.windowHighlight {
             if let frame = keys.windowHighlight.rect {
@@ -255,6 +280,17 @@ extension SelectionView {
             } else {
                 windowHighlightLayer.isHidden = true
                 windowHighlightLayer.path = nil
+            }
+        }
+        if old?.multiBorders != keys.multiBorders {
+            if keys.multiBorders.rects.isEmpty {
+                multiBorderLayer.isHidden = true
+                multiBorderLayer.path = nil
+            } else {
+                let path = CGMutablePath()
+                for rect in keys.multiBorders.rects { path.addRect(rect) }
+                multiBorderLayer.isHidden = false
+                multiBorderLayer.path = path
             }
         }
         if old?.crosshair != keys.crosshair {

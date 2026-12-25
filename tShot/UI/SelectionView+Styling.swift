@@ -13,8 +13,10 @@ struct ToolbarLayoutCacheKey: Equatable {
 extension SelectionView {
     // MARK: - 工具栏布局 / 绘制
 
-    /// 拖框 / 拉伸选区期间不算「定下来」：先不摆工具栏，免得它跟着光标一路飘（x 跟着移动的边、贴边来回翻）。
+    /// 拖框 / 拉伸选区期间不算「定下来」：先不摆工具栏，免得它跟着光标一路飘（x 跟着移动的边、贴边来回翻）；
+    /// Shift 多窗口点选期间也先不摆（松手定稿后再出现）。
     var toolbarHiddenByDrag: Bool {
+        if isMultiWindowPicking { return true }
         switch drag.mode {
         case .creating, .resizing:
             return true

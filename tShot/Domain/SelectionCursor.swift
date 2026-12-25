@@ -16,12 +16,14 @@ enum SelectionCursorShape: Equatable {
 /// 所以光标提示和真实交互永远一致，不会出现"看着能拖结果按下是别的"。
 enum SelectionCursor {
     /// 悬停在该点时的光标。工具栏 / 色盘上永远给箭头（那里是按钮，不是画布）。
+    /// - Parameter locksSelectionGeometry: 多窗口选区（几何锁定，只允许标注）：选区手柄 / 移动 / 重框都不可用 → 箭头
     static func shape(at point: CGPoint,
                       selection: CGRect,
                       annotations: [Annotation],
                       selectedAnnotationIndex: Int?,
                       activeTool: AnnotationTool?,
-                      isOverToolbar: Bool = false) -> SelectionCursorShape {
+                      isOverToolbar: Bool = false,
+                      locksSelectionGeometry: Bool = false) -> SelectionCursorShape {
         guard !isOverToolbar else { return .arrow }
 
         switch SelectionInteraction.press(at: point, selection: selection, annotations: annotations,
@@ -36,11 +38,11 @@ enum SelectionCursor {
         case .lockedSelection:
             return .arrow
         case .resizingSelection(let handle):
-            return shape(for: handle)
+            return locksSelectionGeometry ? .arrow : shape(for: handle)
         case .movingSelection:
-            return .openHand
+            return locksSelectionGeometry ? .arrow : .openHand
         case .creatingSelection:
-            return .crosshair
+            return locksSelectionGeometry ? .arrow : .crosshair
         }
     }
 

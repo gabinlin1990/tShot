@@ -135,6 +135,29 @@ func runSelectionCursorTests() -> Int {
     tb.expectEqual(SelectionCursor.shape(for: AnnotationHandle.arrowTail), .openHand, "箭头尾端 → 抓手")
     tb.expectEqual(SelectionCursor.shape(for: AnnotationHandle.arrowTip), .openHand, "箭头尖端 → 抓手")
 
+    // MARK: 3) 多窗口选区（几何锁定）：移动 / 拉伸 / 重框的提示都退成箭头；标注工具与标注仍可用
+
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 200, y: 180), selection: selection, annotations: [],
+                                         selectedAnnotationIndex: nil, activeTool: nil,
+                                         locksSelectionGeometry: true),
+                   .arrow, "多窗口选区内部 → 箭头（不能移动）")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 300, y: 180), selection: selection, annotations: [],
+                                         selectedAnnotationIndex: nil, activeTool: nil,
+                                         locksSelectionGeometry: true),
+                   .arrow, "多窗口选区手柄位 → 箭头（没有手柄）")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 50, y: 60), selection: selection, annotations: [],
+                                         selectedAnnotationIndex: nil, activeTool: nil,
+                                         locksSelectionGeometry: true),
+                   .arrow, "多窗口选区外 → 箭头（不能再框选）")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 200, y: 180), selection: selection, annotations: [],
+                                         selectedAnnotationIndex: nil, activeTool: .rectangle,
+                                         locksSelectionGeometry: true),
+                   .crosshair, "多窗口选区 + 激活工具 → 仍可画标注（十字准星）")
+    tb.expectEqual(SelectionCursor.shape(at: CGPoint(x: 150, y: 140), selection: selection, annotations: [rectAnn],
+                                         selectedAnnotationIndex: nil, activeTool: nil,
+                                         locksSelectionGeometry: true),
+                   .openHand, "多窗口选区里选中已有标注 → 仍可拖（抓手）")
+
     if tb.failures == 0 {
         print("✅ SelectionCursor \(tb.checks) 项断言全部通过")
     } else {

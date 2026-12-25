@@ -32,6 +32,18 @@ final class CaptureFlowController {
 
     private var maskTargets: [MaskTarget] = []
     private var isPreparing = false
+    /// Shift 按住 / 松开监听（多窗口点选模式）
+    private var shiftFlagsMonitor: Any?
+    private var lastShiftDown = false
+    /// 正在做多窗口点选的起始屏（其它屏在 Shift 松开前吞掉点击，避免同时起第二个选区）
+    private weak var multiWindowOwnerView: SelectionView?
+    /// 多窗口选区预抓结果：Shift 松开定稿后立刻逐窗抓取 + 拼画布，确认 / 保存 / 贴图 / OCR 直接复用
+    private struct MultiWindowCompositeCache {
+        let view: SelectionView
+        let selection: MultiWindowSelection
+        let task: Task<CGImage, Error>
+    }
+    private var multiWindowCompositeCache: MultiWindowCompositeCache?
     /// 延时截图进行中（倒计时窗 + 取消用）
     private var countdownTask: Task<Void, Never>?
     private var countdownHUD: CaptureCountdownHUD?
@@ -369,6 +381,21 @@ final class CaptureFlowController {
                     self.clearCrossScreenHighlights()
                 }
             }
+            // 多窗口截图（iShot 式）：Shift 点选窗口 / 桌面；选择集合变了 → 仲裁起始屏 + 作废旧预抓
+            view.onMultiWindowSelectionChanged = { [weak self, weak view] selection in
+                guard let self, let view else { return }
+                self.handleMultiWindowSelectionChanged(view: view, selection: selection)
+            }
+            // 松开 Shift 定稿 → 立刻预抓窗口图（确认时几乎不用等）
+            view.onMultiWindowFinalized = { [weak self, weak view] _ in
+                guard let self, let view, let index = self.maskIndex(of: view) else { return }
+                self.prefetchMultiWindowComposite(ownerIndex: index)
+            }
+            // 多窗口选区按 O / OCR：识别合成后的画布（不是冻结屏上的并集裁剪）
+            view.onMultiWindowOCR = { [weak self, weak view] _ in
+                guard let self, let view, let index = self.maskIndex(of: view) else { return }
+                self.performMultiWindowOCR(ownerIndex: index)
+            }
             view.onConfirm = { [weak self, weak view] viewRect, annotations, transform in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.performConfirm(ownerIndex: index, viewRect: viewRect, annotations: annotations,
@@ -376,16 +403,8 @@ final class CaptureFlowController {
             }
             view.onPin = { [weak self, weak view] viewRect, annotations, transform in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
-                do {
-                    let result = try self.composeAndClose(ownerIndex: index, viewRect: viewRect,
-                                                          annotations: annotations, transform: transform)
-                    PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
-                    captureLogger.info("已贴图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                    self.addToShelf(image: result.image, pointSize: result.pointSize)
-                    self.notify(image: result.image, action: .pin)
-                } catch {
-                    self.showError(error)
-                }
+                self.performPin(ownerIndex: index, viewRect: viewRect, annotations: annotations,
+                                transform: transform)
             }
             // ⌘C：强制复制到剪贴板（不受「确认动作」设置影响），复制后关遮罩
             view.onCopy = { [weak self, weak view] viewRect, annotations, transform in
@@ -395,16 +414,9 @@ final class CaptureFlowController {
             }
             // 保存：保存面板要能在取消后回到遮罩继续编辑，所以只合成、不关遮罩
             view.onSave = { [weak self, weak view] viewRect, annotations, transform in
-                guard let self, let view, let index = self.maskIndex(of: view),
-                      let globalRect = self.globalRect(ownerIndex: index, viewRect: viewRect) else { return }
-                do {
-                    let result = try self.composeFinalImage(targets: self.maskTargets, ownerIndex: index,
-                                                            globalRect: globalRect, viewRect: viewRect,
-                                                            annotations: annotations, transform: transform)
-                    self.promptSave(result.image, pointSize: result.pointSize)
-                } catch {
-                    self.showError(error)
-                }
+                guard let self, let view, let index = self.maskIndex(of: view) else { return }
+                self.performSave(ownerIndex: index, viewRect: viewRect, annotations: annotations,
+                                 transform: transform)
             }
             // 注意：这里只弱引用 window，不要捕获整屏冻结图（item / image）；
             // 否则 MaskWindow → contentView(SelectionView) → 闭包 → MaskWindow 形成环，
@@ -441,6 +453,7 @@ final class CaptureFlowController {
         MaskEscapeMonitor.shared.start { [weak self] in
             self?.closeMaskWindows()
         }
+        installShiftMonitor()
     }
 
     // MARK: - 跨屏遮罩的释放
@@ -494,8 +507,32 @@ final class CaptureFlowController {
     /// 回车 / 工具栏 ✓：按设置的「确认动作」走。
     /// - 保存动作先不关遮罩（保存面板取消后还能回来继续编辑）
     /// - 复制 / 贴图动作：合成完立刻关遮罩再执行
+    /// - 多窗口选区：先逐窗抓取拼画布（异步），再走同一套出口；不记「上次选区」（重复上次选区是整屏裁剪）
     private func performConfirm(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                                 transform: OutputTransform) {
+        if isMultiWindowOwner(ownerIndex: ownerIndex) {
+            Task { @MainActor in
+                do {
+                    let preferences = OutputPreferencesStore.load()
+                    let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
+                                                                             viewRect: viewRect,
+                                                                             annotations: annotations,
+                                                                             transform: transform)
+                    if preferences.confirmAction == .save {
+                        captureLogger.info("确认截图（多窗口 / 保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                        self.promptSave(result.image, pointSize: result.pointSize)
+                    } else {
+                        self.closeMaskWindows()
+                        captureLogger.info("确认截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                        self.performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                                  screenRect: result.globalRect)
+                    }
+                } catch {
+                    self.showError(error)
+                }
+            }
+            return
+        }
         do {
             let preferences = OutputPreferencesStore.load()
             if preferences.confirmAction == .save {
@@ -525,6 +562,23 @@ final class CaptureFlowController {
     /// ⌘C 强制复制：合成后关遮罩，固定走「复制到剪贴板」（其余自动保存 / 暂存 / 通知照旧）
     private func performCopy(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                              transform: OutputTransform) {
+        if isMultiWindowOwner(ownerIndex: ownerIndex) {
+            Task { @MainActor in
+                do {
+                    let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
+                                                                             viewRect: viewRect,
+                                                                             annotations: annotations,
+                                                                             transform: transform)
+                    self.closeMaskWindows()
+                    captureLogger.info("复制截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                    self.performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                              screenRect: result.globalRect, forcedAction: .copy)
+                } catch {
+                    self.showError(error)
+                }
+            }
+            return
+        }
         do {
             let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
                                              annotations: annotations, transform: transform)
@@ -533,6 +587,251 @@ final class CaptureFlowController {
                                  screenRect: result.globalRect, forcedAction: .copy)
         } catch {
             showError(error)
+        }
+    }
+
+    /// 工具栏贴图：合成完立刻关遮罩，把图钉在屏幕上（多窗口走异步合成）
+    private func performPin(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                            transform: OutputTransform) {
+        if isMultiWindowOwner(ownerIndex: ownerIndex) {
+            Task { @MainActor in
+                do {
+                    let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
+                                                                             viewRect: viewRect,
+                                                                             annotations: annotations,
+                                                                             transform: transform)
+                    self.closeMaskWindows()
+                    PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
+                    captureLogger.info("已贴图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                    self.addToShelf(image: result.image, pointSize: result.pointSize)
+                    self.notify(image: result.image, action: .pin)
+                } catch {
+                    self.showError(error)
+                }
+            }
+            return
+        }
+        do {
+            let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
+                                             annotations: annotations, transform: transform)
+            PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
+            captureLogger.info("已贴图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+            addToShelf(image: result.image, pointSize: result.pointSize)
+            notify(image: result.image, action: .pin)
+        } catch {
+            showError(error)
+        }
+    }
+
+    /// 工具栏保存：只合成、不关遮罩（保存面板取消后回来继续编辑；多窗口走异步合成）
+    private func performSave(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                             transform: OutputTransform) {
+        if isMultiWindowOwner(ownerIndex: ownerIndex) {
+            Task { @MainActor in
+                do {
+                    let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
+                                                                             viewRect: viewRect,
+                                                                             annotations: annotations,
+                                                                             transform: transform)
+                    self.promptSave(result.image, pointSize: result.pointSize)
+                } catch {
+                    self.showError(error)
+                }
+            }
+            return
+        }
+        guard let globalRect = globalRect(ownerIndex: ownerIndex, viewRect: viewRect) else { return }
+        do {
+            let result = try composeFinalImage(targets: maskTargets, ownerIndex: ownerIndex,
+                                               globalRect: globalRect, viewRect: viewRect,
+                                               annotations: annotations, transform: transform)
+            promptSave(result.image, pointSize: result.pointSize)
+        } catch {
+            showError(error)
+        }
+    }
+
+    // MARK: - 多窗口截图（iShot 式）：Shift 点选 / 预抓 / 合成
+
+    /// 本地监听 Shift 按下 / 松开（遮罩铺开后装，关遮罩时拆）：
+    /// 按下 → 各屏遮罩进入多窗口点选模式；松开 → 定稿并预抓窗口图。
+    private func installShiftMonitor() {
+        uninstallShiftMonitor()
+        shiftFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged]) { [weak self] event in
+            self?.handleShiftFlagsChanged(event)
+            return event
+        }
+        // 遮罩铺开时 Shift 已经按着（热键前按住）：直接进多窗口点选，并记下状态等松开时定稿
+        lastShiftDown = NSEvent.modifierFlags.contains(.shift)
+        if lastShiftDown {
+            for target in maskTargets {
+                target.view.acceptsMultiWindowPicking = true
+            }
+            for target in maskTargets {
+                target.view.beginMultiWindowPicking()
+            }
+        }
+    }
+
+    private func uninstallShiftMonitor() {
+        if let monitor = shiftFlagsMonitor {
+            NSEvent.removeMonitor(monitor)
+            shiftFlagsMonitor = nil
+        }
+        lastShiftDown = false
+    }
+
+    private func handleShiftFlagsChanged(_ event: NSEvent) {
+        let down = event.modifierFlags.contains(.shift)
+        // 保存面板 / 提示窗期间遮罩暂时下屏：不响应 Shift，避免在系统面板里切换大小写时误触
+        guard !isSaving, maskTargets.contains(where: { $0.window.isVisible }) else {
+            lastShiftDown = down
+            return
+        }
+        guard down != lastShiftDown else { return }
+        lastShiftDown = down
+        if down {
+            multiWindowOwnerView = nil
+            for target in maskTargets {
+                target.view.acceptsMultiWindowPicking = true
+            }
+            for target in maskTargets {
+                target.view.beginMultiWindowPicking()
+            }
+        } else {
+            // 先定稿起始屏（会释放其它屏遮罩），再给剩下的视图收尾
+            let owner = multiWindowOwnerView
+            owner?.endMultiWindowPicking()
+            for target in maskTargets where target.view !== owner {
+                target.view.endMultiWindowPicking()
+            }
+            multiWindowOwnerView = nil
+        }
+    }
+
+    /// 多窗口选择集合变化：只允许一块屏当起始屏（其它屏在 Shift 松开前吞掉点击），并作废旧预抓结果
+    private func handleMultiWindowSelectionChanged(view: SelectionView, selection: MultiWindowSelection?) {
+        if selection != nil {
+            if multiWindowOwnerView == nil || multiWindowOwnerView === view {
+                multiWindowOwnerView = view
+                for target in maskTargets where target.view !== view {
+                    // 其它屏也置成「点选抑制」状态（不管它们是靠 flagsChanged 还是鼠标按下才进的点选）
+                    target.view.beginMultiWindowPicking()
+                    target.view.acceptsMultiWindowPicking = false
+                }
+            }
+        } else if multiWindowOwnerView === view {
+            multiWindowOwnerView = nil
+            for target in maskTargets {
+                target.view.acceptsMultiWindowPicking = true
+            }
+        }
+        if let cache = multiWindowCompositeCache, cache.view === view {
+            multiWindowCompositeCache = nil
+        }
+    }
+
+    /// 当前屏是不是多窗口选区（已定稿）
+    private func isMultiWindowOwner(ownerIndex: Int) -> Bool {
+        guard maskTargets.indices.contains(ownerIndex) else { return false }
+        return maskTargets[ownerIndex].view.multiWindowSelection != nil
+    }
+
+    /// 取（或启动）多窗口合成任务：一次列出 SCShareableContent → 逐窗抓完整窗口 → 可选壁纸底板 → 拼画布。
+    /// 同一块屏 + 同一个选择集合复用同一个 Task（Shift 松开定稿时预抓，确认 / 保存 / 贴图 / OCR 复用）。
+    private func multiWindowCompositeTask(ownerIndex: Int,
+                                          selection: MultiWindowSelection) -> Task<CGImage, Error>? {
+        guard maskTargets.indices.contains(ownerIndex) else { return nil }
+        let owner = maskTargets[ownerIndex]
+        if let cache = multiWindowCompositeCache, cache.view === owner.view, cache.selection == selection {
+            return cache.task
+        }
+        let scale = owner.view.window?.backingScaleFactor ?? owner.screen.backingScaleFactor
+        guard let plan = MultiWindowCompose.plan(selection: selection, scale: scale) else { return nil }
+        let requests = selection.windows.map {
+            ScreenCapturer.WindowCaptureRequest(windowID: $0.windowID, pointSize: $0.fullFrame.size)
+        }
+        let screen = owner.screen
+        let includesDesktop = selection.includesDesktop
+        let task = Task { () throws -> CGImage in
+            let images = try await ScreenCapturer.captureWindows(requests)
+            var background: CGImage?
+            if includesDesktop {
+                background = await DesktopWallpaper.image(for: screen, pixelSize: plan.canvasSize)
+            }
+            guard let composed = MultiWindowCompose.compose(plan: plan, windowImages: images,
+                                                            background: background) else {
+                throw CaptureError.cropFailed
+            }
+            return composed
+        }
+        multiWindowCompositeCache = MultiWindowCompositeCache(view: owner.view, selection: selection, task: task)
+        return task
+    }
+
+    /// 松开 Shift 定稿后预抓（失败留给确认时报错；这里只启动）
+    private func prefetchMultiWindowComposite(ownerIndex: Int) {
+        guard maskTargets.indices.contains(ownerIndex) else { return }
+        let view = maskTargets[ownerIndex].view
+        guard let selection = view.multiWindowSelection else { return }
+        _ = multiWindowCompositeTask(ownerIndex: ownerIndex, selection: selection)
+    }
+
+    /// 取多窗口合成后的基础画布（窗口图 + 壁纸底板，无标注）
+    @MainActor
+    private func composeMultiWindowBase(ownerIndex: Int) async throws -> (image: CGImage, globalRect: CGRect) {
+        guard maskTargets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
+        let owner = maskTargets[ownerIndex]
+        guard let selection = owner.view.multiWindowSelection,
+              let globalRect = selection.canvasRect,
+              let task = multiWindowCompositeTask(ownerIndex: ownerIndex, selection: selection) else {
+            throw CaptureError.cropFailed
+        }
+        do {
+            let image = try await task.value
+            return (image, globalRect)
+        } catch {
+            if let cache = multiWindowCompositeCache, cache.view === owner.view {
+                multiWindowCompositeCache = nil
+            }
+            throw error
+        }
+    }
+
+    /// 多窗口选区的最终合成：基础画布 → 标注（`viewRect` = 画布在视图里的矩形，与像素一一对应）→ 整图变换
+    @MainActor
+    private func composeMultiWindowFinalImage(ownerIndex: Int, viewRect: CGRect,
+                                              annotations: [Annotation],
+                                              transform: OutputTransform) async throws -> ComposedImage {
+        let base = try await composeMultiWindowBase(ownerIndex: ownerIndex)
+        let rendered = AnnotationRenderer.render(on: base.image, selection: viewRect, annotations: annotations)
+        return finishedComposition(image: rendered, selection: base.globalRect, transform: transform)
+    }
+
+    /// 多窗口选区按 O / OCR 按钮：识别合成后的画布（异步合成 → 关遮罩 → 交给 OCR）
+    private func performMultiWindowOCR(ownerIndex: Int) {
+        Task { @MainActor in
+            do {
+                let base = try await self.composeMultiWindowBase(ownerIndex: ownerIndex)
+                guard self.maskTargets.indices.contains(ownerIndex) else { return }
+                let owner = self.maskTargets[ownerIndex]
+                let view = owner.view
+                self.closeMaskWindows()
+                OCRSelectionService.shared.recognize(
+                    croppedImage: base.image,
+                    screenRect: base.globalRect,
+                    screen: owner.screen,
+                    onSuccess: { [weak view] in
+                        view?.announceAccessibility(AccessibilityLabels.ocrFinished())
+                    },
+                    onError: { [weak view] message in
+                        view?.announceAccessibility(AccessibilityLabels.ocrFailed(message), priority: .high)
+                        self.showOCRError(message)
+                    }
+                )
+            } catch {
+                self.showError(error)
+            }
         }
     }
 
@@ -697,6 +996,9 @@ final class CaptureFlowController {
 
     private func closeMaskWindows() {
         MaskEscapeMonitor.shared.stop()
+        uninstallShiftMonitor()
+        multiWindowOwnerView = nil
+        multiWindowCompositeCache = nil
         for target in maskTargets {
             // 断开视图上的全部回调，帮整屏快照 / 冻结图尽快释放
             let view = target.view
@@ -710,6 +1012,9 @@ final class CaptureFlowController {
             view.onCancel = nil
             view.onSelectionChanged = nil
             view.onSelectionSettled = nil
+            view.onMultiWindowSelectionChanged = nil
+            view.onMultiWindowFinalized = nil
+            view.onMultiWindowOCR = nil
             target.window.makeFirstResponder(nil)
             target.window.close()
             // 立刻断开窗口对 SelectionView（整屏截图 + 遮罩位图）的引用，不等 AppKit 释放窗口

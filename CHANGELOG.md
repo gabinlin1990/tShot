@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 新增：多窗口截图（iShot 式）
+- 进截图遮罩后**按住 Shift**：点窗口切换选中（蓝框）、点桌面空白切换壁纸底板；**松开 Shift** 定稿，工具栏与标注 / 贴图 / OCR / 保存 / 复制 / 暂存 / 旋转翻转照常
+- 每个选中窗口用 ScreenCaptureKit 独立抓完整窗口（被遮挡也能截全），按桌面原位置、原前后层级拼成一张图：没选桌面时空缺处透明；选了桌面先铺当前壁纸（`NSWorkspace.desktopImageURL` aspect-fill）；画布 = 窗口可见 frame 并集或整屏
+- 定稿后几何锁定（不可移动 / 拉伸；没标注时点选区外可重新框选；再按 Shift 可加减窗口，改选清空标注）；不支持长截图；OCR 识别合成后的画布；一次多窗口点选只在起始屏生效；不记入「重复上次选区」
+- 纯逻辑新增 `MultiWindowCapture`（选择模型）/ `MultiWindowCompose`（画布方案 + 像素级拼图），能力层新增 `ScreenCapturer.captureWindows` / `DesktopWallpaper`；`WindowCandidateProvider` 候选带窗口号与裁剪后全局 frame
+- 测试：新增 `MultiWindowCaptureTests`（60 项）与 `SelectionCursorTests` 多窗口锁定光标断言；`scripts/test.sh` 全部通过
 ### 调整：状态栏菜单与设置侧栏按功能分组排序
 - 状态栏菜单按使用路径分组并加分隔线：**截图**（截图 / 全屏截图 / 窗口截图 / 延时截图 / 重复上次选区）→ **录屏**（录制屏幕… / 暂停录制）→ **工具**（文字识别… / 取色）→ **贴图与历史**（贴图最近一张 / 历史截图… / 最近截图 / 贴图）→ **设置与应用**（设置… / 显示引导 / 拷贝诊断信息 / 检查更新…）→ 退出 tShot；「取色」不再插在截图组中间
 - 设置侧栏分区顺序与菜单对齐，改为功能优先：**截图 → 录屏 → 标注 → OCR → 快捷键 → 通用**（`SettingsPage.allCases` 顺序即侧栏顺序）；打开设置默认停在第一项「截图」

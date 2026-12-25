@@ -45,7 +45,8 @@ extension SelectionView {
     func refreshWindowCandidates() {
         // 截图遮罩：自家普通窗口（设置 / 历史等）也在冻结画面里，吸附候选要包含它们；
         // 录屏选区：冻结图排除自家窗口（避免把控制条等录进去），候选也排除。
-        windowFrames = WindowCandidateProvider.candidateFrames(in: self, includeOwnWindows: !isRecordingPicker)
+        windowCandidates = WindowCandidateProvider.candidateWindows(in: self, includeOwnWindows: !isRecordingPicker)
+        windowFrames = windowCandidates.map(\.viewFrame)
         windowCandidatesLoaded = true
     }
 
@@ -57,10 +58,12 @@ extension SelectionView {
     }
 
     /// 光标下的候选窗口 → 高亮框。
-    /// 只在「没在拖动、且还没定下选区」时高亮：单击窗口 / 拖框一旦定下选区，
-    /// 就退出选窗口的吸附预览（否则蓝框会和选区边框叠在一起，看起来还停在吸附态）。
+    /// 只在「没在拖动、且还没定下选区（或正在 Shift 多窗口点选）」时高亮：
+    /// 单击窗口 / 拖框一旦定下选区，就退出选窗口的吸附预览
+    /// （否则蓝框会和选区边框叠在一起，看起来还停在吸附态）。
     func updateHighlightedWindow(at point: CGPoint?) {
-        guard case .none = drag.mode, selection.isNull, let point else {
+        let canHighlight = selection.isNull || isMultiWindowPicking
+        guard case .none = drag.mode, canHighlight, let point else {
             if highlightedWindow != nil { highlightedWindow = nil }
             return
         }
@@ -136,10 +139,16 @@ extension SelectionView {
     /// 悬停光标：选区外十字准星 / 选区内抓手 / 手柄对应方向的拉伸 / 工具栏箭头
     func applyHoverCursor(at point: CGPoint) {
         guard textEditor == nil, numericEditor == nil, case .none = drag.mode else { return }
+        // Shift 多窗口点选：只做点选，给箭头（不给十字 / 抓手）
+        if isMultiWindowPicking {
+            SelectionCursor.apply(.arrow)
+            return
+        }
         let shape = SelectionCursor.shape(at: point, selection: selection, annotations: annotations,
                                           selectedAnnotationIndex: selectedAnnotationIndex,
                                           activeTool: session.activeTool,
-                                          isOverToolbar: isOverToolbarOrPicker(point))
+                                          isOverToolbar: isOverToolbarOrPicker(point),
+                                          locksSelectionGeometry: multiWindowSelection != nil)
         SelectionCursor.apply(shape)
     }
 

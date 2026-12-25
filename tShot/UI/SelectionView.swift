@@ -25,6 +25,8 @@ class SelectionView: NSView {
     let baseLayer = CALayer()
     let dimLayer = CAShapeLayer()
     let windowHighlightLayer = CAShapeLayer()
+    /// 多窗口选区：选中窗口各自的蓝色边框（可多个矩形；几何锁定，不画八向手柄）
+    let multiBorderLayer = CAShapeLayer()
     let crosshairLayer = CAShapeLayer()
     let guidesLayer = CAShapeLayer()
     let selectionBorderLayer = CAShapeLayer()
@@ -83,6 +85,8 @@ class SelectionView: NSView {
     var cursorPoint: CGPoint?
     /// 屏幕上的候选窗口 frame（视图坐标；供吸附与悬停高亮）
     var windowFrames: [CGRect] = []
+    /// 候选窗口（带窗口号 + 完整全局 frame；多窗口点选 / 抓取用）——与 `windowFrames` 同源同顺序
+    var windowCandidates: [WindowCandidateProvider.WindowCandidate] = []
     /// 候选窗口是否已经抓过（进遮罩时抓一次，避免每次鼠标移动都查窗口列表）
     var windowCandidatesLoaded = false
     /// 光标下正在高亮的候选窗口
@@ -108,6 +112,19 @@ class SelectionView: NSView {
     var onPin: ((CGRect, [Annotation], OutputTransform) -> Void)?
     /// ⌘C 复制到剪贴板：把选区（视图坐标）、标注与整图变换交出去（控制器合成后强制复制）
     var onCopy: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    /// 多窗口选区（iShot 式）：nil = 不是多窗口选区；非 nil 时选区几何锁定（只能标注），
+    /// 最终合成走控制器逐窗抓取（见 `MultiWindowCapture` / `MultiWindowCompose`）
+    var multiWindowSelection: MultiWindowSelection?
+    /// 正在按住 Shift 做多窗口点选（点窗口 / 点桌面空白切换选中）
+    var isMultiWindowPicking = false
+    /// 控制器仲裁：当前屏是否允许接多窗口点选（别的屏已经开始多窗口选区时本屏置 false，直到 Shift 松开）
+    var acceptsMultiWindowPicking = true
+    /// 多窗口选中集合变化（每次点选切换；nil = 清空）
+    var onMultiWindowSelectionChanged: ((MultiWindowSelection?) -> Void)?
+    /// 松开 Shift 定稿多窗口选区（控制器据此预抓窗口图）
+    var onMultiWindowFinalized: ((MultiWindowSelection) -> Void)?
+    /// 多窗口选区按 O / OCR 按钮：识别合成后的画布（控制器合成好再交给 OCR）
+    var onMultiWindowOCR: ((CGRect) -> Void)?
 
     /// 导出前的整图变换（顺时针旋转 90° / 水平翻转 / 垂直翻转）。
     /// 只影响最终合成图，选区与标注坐标不变；重新框选 / 选区作废时重置。
@@ -144,10 +161,17 @@ class SelectionView: NSView {
     var isPassiveCrossScreen: Bool { crossScreenHighlight != nil }
 
     /// 选区已经定下来（有效选区 + 没在调整选区）：收起十字线 / 放大镜取色 / 尺寸角标这些「测量态」装饰。
+    /// 多窗口点选（Shift 按住）时也收起测量装饰（只留窗口高亮 / 选中框）。
     var hidesMeasuringChrome: Bool {
         guard !isRecordingPicker, !isPassiveCrossScreen else { return false }
+        if isMultiWindowPicking { return true }
         guard !drag.isAdjustingSelection else { return false }
         return SelectionGeometry.isValid(selection)
+    }
+
+    /// 当前是不是多窗口选区（已定稿、几何锁定，只允许标注；再按住 Shift 可重新点选窗口）
+    var isMultiWindowSettled: Bool {
+        multiWindowSelection != nil && !isMultiWindowPicking
     }
 
     init(frame frameRect: NSRect, snapshot: ScreenSnapshot) {

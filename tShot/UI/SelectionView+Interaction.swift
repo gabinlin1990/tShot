@@ -6,6 +6,10 @@ extension SelectionView {
     // MARK: - 鼠标
 
     override func mouseDown(with event: NSEvent) {
+        // 遮罩刚开出时 Shift 已经按着（热键前就按住 Shift）：补进多窗口点选，不依赖 flagsChanged
+        if event.modifierFlags.contains(.shift), !isMultiWindowPicking {
+            beginMultiWindowPicking()
+        }
         handleMouseDown(atPoint: clamped(convert(event.locationInWindow, from: nil)),
                         clickCount: event.clickCount)
     }
@@ -77,6 +81,16 @@ extension SelectionView {
             }
         }
 
+        // 多窗口截图：按住 Shift 时点窗口 / 点桌面空白切换选中（不进入普通拖框 / 双击编辑）
+        if isMultiWindowPicking {
+            // 别的屏已经开始多窗口选区：本屏在 Shift 松开前吞掉点击（避免又起一个普通选区）
+            guard acceptsMultiWindowPicking else { return }
+            drag.mode = .creating
+            drag.anchor = point
+            drag.draftAnnotation = nil
+            return
+        }
+
         // ①.5 双击已有文本标注 → 重新进入原位文字编辑（预填原文；工具激活时也能双击）
         if !isRecordingPicker, clickCount == 2, textEditor == nil,
            let index = SelectionInteraction.textAnnotationIndex(at: point, annotations: annotations) {
@@ -88,15 +102,33 @@ extension SelectionView {
         // ①.6 双击选区内部（没工具、没标注）→ 打开数值精确输入面板（Tab 键同效）
         if clickCount == 2, session.activeTool == nil, annotations.isEmpty,
            SelectionGeometry.isValid(selection), selection.contains(point),
-           canOpenNumericEditor() {
+           multiWindowSelection == nil, canOpenNumericEditor() {
             openNumericEditor()
             return
         }
 
-        // ②–⑦ 交互判定（纯函数 SelectionInteraction）→ 进入对应模式
-        switch SelectionInteraction.press(at: point, selection: selection, annotations: annotations,
-                                          selectedAnnotationIndex: selectedAnnotationIndex,
-                                          activeTool: session.activeTool) {
+        // ②–⑦ 交互判定（纯函数 SelectionInteraction）→ 进入对应模式。
+        // 多窗口选区已定稿时几何锁死：只放行标注交互，选区手柄 / 移动 / 重新框选一律忽略。
+        let press = SelectionInteraction.press(at: point, selection: selection, annotations: annotations,
+                                               selectedAnnotationIndex: selectedAnnotationIndex,
+                                               activeTool: session.activeTool)
+        if multiWindowSelection != nil {
+            switch press {
+            case .movingSelection, .resizingSelection:
+                // 多窗口选区不能整体移动 / 拉伸
+                session.deselectAnnotation()
+                needsDisplay = true
+                return
+            case .creatingSelection:
+                // 点选区外（暗区）：清掉多窗口选区，按普通流程重新拉框（与普通选区点外面一致）
+                multiWindowSelection = nil
+                highlightedWindow = nil
+                onMultiWindowSelectionChanged?(nil)
+            case .resizeSelectedAnnotation, .drawNew, .moveAnnotation, .lockedSelection:
+                break
+            }
+        }
+        switch press {
         case .resizeSelectedAnnotation(let handle):
             guard let index = selectedAnnotationIndex else { return }
             beginEdit()
@@ -209,6 +241,8 @@ extension SelectionView {
         let centered = event.modifierFlags.contains(.control)   // 按住 Control 从中心缩放
         switch drag.mode {
         case .creating:
+            // Shift 多窗口点选模式下拖动：退出多窗口点选，按原行为拉正方形框
+            if isMultiWindowPicking { cancelMultiWindowForRegionDrag() }
             // 建框：拖动点吸附到窗口边 / 屏幕边 / 角（起点保持按下位置；跨屏时允许越过本屏边缘）
             selection = snappedCreateRect(from: drag.anchor, to: freePoint, snapping: snapping,
                                           constrainSquare: square, centered: centered)
@@ -274,6 +308,16 @@ extension SelectionView {
         let centered = event.modifierFlags.contains(.control)   // 按住 Control 从中心缩放
         switch drag.mode {
         case .creating:
+            // Shift 多窗口点选：单击（没拖出框）→ 切换光标下的窗口 / 桌面底板选中；当选完松开 Shift 才定稿
+            if isMultiWindowPicking, SelectionSnap.isClick(from: drag.anchor, to: freePoint) {
+                drag.mode = .none
+                clearSnapGuides()
+                toggleMultiWindow(at: point)
+                updateHighlightedWindow(at: point)
+                updateHoverCursor(at: point)
+                postAccessibilityLayoutChanged()
+                return
+            }
             // 单击（没拖出框）→ 光标下的窗口整体做选区（iShot 式）；拖拽 → 拖动点吸附后建框（起点不吸）
             selection = SelectionSnap.finishedCreating(from: drag.anchor, to: freePoint,
                                                        windowFrames: windowFrames,

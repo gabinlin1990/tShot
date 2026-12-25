@@ -104,6 +104,8 @@ extension SelectionView {
     /// 工具区快捷键 → 现有操作（与点工具栏按钮 / 点 ✓ / 按方向键走同一批方法，不另起逻辑）。
     /// 行前先查 `SelectionShortcuts.blockReason`：录制选区只放行确认 / 取消，无有效选区 / 不可撤销等给轻提示。
     func performShortcut(_ command: SelectionShortcuts.Command) {
+        // Shift 多窗口点选期间只放行取消；确认 / 标注工具 / 保存等都要等松开 Shift 定稿后再用
+        if isMultiWindowPicking, command != .cancel { return }
         let hasValidSelection = SelectionGeometry.isValid(selection)
         if let reason = SelectionShortcuts.blockReason(for: command,
                                                        isRecordingPicker: isRecordingPicker,
@@ -163,6 +165,8 @@ extension SelectionView {
         }
         // 已经开始标注（有标注存在）→ 大选区锁定，方向键也不挪选区
         guard !selection.isNull, annotations.isEmpty else { return }
+        // 多窗口选区几何锁定：方向键不挪选区（选中标注已在上面单独处理）
+        guard multiWindowSelection == nil else { return }
         performEdit {
             selection = SelectionGeometry.moved(rect: selection,
                                                 to: CGPoint(x: selection.minX + dx, y: selection.minY + dy),
@@ -223,6 +227,16 @@ extension SelectionView {
             NSSound.beep()
             return
         }
+        // 多窗口选区：识别的是合成后的画布（由控制器逐窗抓取拼好再交给 OCR），不是冻结屏并集裁剪
+        if multiWindowSelection != nil {
+            guard let onMultiWindowOCR else {
+                NSSound.beep()
+                return
+            }
+            announceAccessibility(AccessibilityLabels.ocrStarted())
+            onMultiWindowOCR(selection)
+            return
+        }
         announceAccessibility(AccessibilityLabels.ocrStarted())
         // 选区 → 全局屏幕坐标：给「正在识别文字…」进度提示定位用（贴选区上方）
         let windowRect = convert(selection, to: nil)
@@ -260,6 +274,11 @@ extension SelectionView {
     /// 点「长截图」：把选区交出去（控制器负责关遮罩、切到滚动监测 + 实时拼接模式）
     func longCapture() {
         guard SelectionGeometry.isValid(selection) else { return }
+        // 多窗口选区是多张独立窗口抓图拼出来的，没有可滚动的连续画面（iShot 同样不支持）
+        if multiWindowSelection != nil {
+            showShortcutToast(L10n.t("多窗口截图不支持长截图", "Long capture isn't available for multi-window capture"))
+            return
+        }
         onLongCapture?(selection)
     }
 

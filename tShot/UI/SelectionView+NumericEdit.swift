@@ -13,7 +13,7 @@ extension SelectionView {
     func canOpenNumericEditor() -> Bool {
         guard !isPassiveCrossScreen, !isShortcutHelpVisible, textEditor == nil,
               numericEditor == nil, SelectionGeometry.isValid(selection),
-              annotations.isEmpty else { return false }
+              annotations.isEmpty, multiWindowSelection == nil else { return false }
         if case .none = drag.mode { return true }
         return false
     }
