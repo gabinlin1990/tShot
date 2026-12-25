@@ -434,9 +434,13 @@ extension SettingsWindowController {
                     section.addSubview(versionLabel)
                     section.addSubview(checkButton)
                 }
+                self.addCheckboxRow(to: b, checkbox: self.updateReminderCheckbox,
+                                    title: L10n.t("自动检查并提醒更新", "Check for Updates Automatically"),
+                                    isOn: !UpdatePreferencesStore.load().autoRemindersDisabled,
+                                    action: #selector(self.updateReminderToggled))
                 self.addHint(to: b, L10n.t(
-                    "启动后 24 小时内最多自动检查一次；也可以随时在这里手动检查。",
-                    "Checks automatically at most once every 24 hours after launch; you can also check manually here."
+                    "启动后 24 小时内最多自动检查一次；发现新版本时可选择跳过该版本或不再提醒（关掉上面的开关）。手动检查始终可用。",
+                    "Checks automatically at most once every 24 hours after launch. When an update is found you can skip that version or turn reminders off (the switch above). Manual checks always work."
                 ))
             }
         ]

@@ -81,6 +81,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     // 启动分区
     let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     var launchAtLoginHint: NSTextField?
+    // 更新分区：自动检查 / 提醒开关（「不再提醒」后在这里重新打开）
+    let updateReminderCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     // 左侧导航 / 右侧表单
     let sidebarTable = NSTableView()
     let sidebarScrollView = NSScrollView()
@@ -629,9 +631,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         StatusBarVisibility.showsIcon = (statusBarCheckbox.state == .on)
     }
 
-    /// 首次引导里也能切状态栏图标：回到设置窗口时复选框跟着同步
+    /// 设置 → 通用 → 更新：「自动检查并提醒更新」开关（= 「不再提醒」的反面）
+    @objc func updateReminderToggled() {
+        var preferences = UpdatePreferencesStore.load()
+        preferences.autoRemindersDisabled = (updateReminderCheckbox.state == .off)
+        UpdatePreferencesStore.save(preferences)
+    }
+
+    /// 首次引导里也能切状态栏图标；更新面板里点了「不再提醒」：回到设置窗口时复选框跟着同步
     func windowDidBecomeKey(_ notification: Notification) {
         statusBarCheckbox.state = StatusBarVisibility.showsIcon ? .on : .off
+        updateReminderCheckbox.state = UpdatePreferencesStore.load().autoRemindersDisabled ? .off : .on
     }
 
     /// 「1.0.5 (6)」：当前版本号（设置 → 通用 → 更新里显示）
