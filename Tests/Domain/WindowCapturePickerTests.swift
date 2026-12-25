@@ -56,6 +56,15 @@ func runWindowCapturePickerTests() -> Int {
                   "Quartz → Cocoa 坐标翻转（主屏高度 - (Y + 高度)）")
     tb.expectEqual(single.first?.obscures, true, "alpha 1.0 → 不透明（构成遮挡）")
 
+    // 调用方传空 ownPIDs / ownOwnerName（窗口截图允许截自家普通窗口：设置 / 历史等）
+    let ownAllowed = WindowCapturePicker.candidates(
+        from: [wcpInfo(number: 50, pid: 999, owner: "tShot", bounds: CGRect(x: 10, y: 10, width: 200, height: 100))],
+        ownPIDs: [],
+        ownOwnerName: nil,
+        primaryScreenHeight: primaryHeight
+    )
+    tb.expectEqual(ownAllowed.map(\.windowID), [50], "调用方不排自家进程时，自家普通窗口保留为候选")
+
     // 各类该被过滤掉的条目
     let noisy: [[String: Any]] = [
         wcpInfo(number: 1, layer: 1),                              // 非普通层（菜单栏 / Dock）

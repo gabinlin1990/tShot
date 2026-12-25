@@ -54,7 +54,8 @@ final class ColorPickerFlowController {
                 // 贴图窗口算进画面（与选区截图同一口径）
                 let image = try await ScreenCapturer.captureFullScreen(
                     screen,
-                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers)
+                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+                    includesOwnWindows: true
                 )
                 // 生成原始分辨率冻结快照（遮罩底图 1:1 显示）
                 guard let snapshot = ScreenSnapshot(image: image) else {

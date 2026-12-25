@@ -122,7 +122,8 @@ final class CaptureFlowController {
                 //    贴图窗口算进画面：二次截图能把贴在屏幕上的图一起框进去。
                 let frozen = try await ScreenCapturer.captureFrozenScreens(
                     includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
-                    showsCursor: self.showsCursorInCapture
+                    showsCursor: self.showsCursorInCapture,
+                    includesOwnWindows: true
                 )
                 // 2. 再用快照铺遮罩
                 self.presentMask(frozen: frozen)
@@ -170,7 +171,8 @@ final class CaptureFlowController {
                 let image = try await ScreenCapturer.captureFullScreen(
                     screen,
                     includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
-                    showsCursor: self.showsCursorInCapture
+                    showsCursor: self.showsCursorInCapture,
+                    includesOwnWindows: true
                 )
                 self.recordLastSelection(screen: screen, rect: screen.frame)
                 captureLogger.info("全屏截图: \(image.width)×\(image.height)px @ \(screen.localizedName, privacy: .public)")
@@ -286,7 +288,8 @@ final class CaptureFlowController {
                     let image = try await ScreenCapturer.captureFullScreen(
                         screen,
                         includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
-                        showsCursor: showsCursor
+                        showsCursor: showsCursor,
+                        includesOwnWindows: true
                     )
                     images.append(image)
                     specs.append(CrossScreenCompose.ScreenSpec(

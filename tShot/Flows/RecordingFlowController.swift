@@ -89,6 +89,8 @@ final class RecordingFlowController {
             let window = MaskWindow(screen: item.screen, snapshot: item.snapshot)
             guard let view = window.contentView as? SelectionView else { continue }
             view.isRecordingPicker = true
+            // isRecordingPicker 会影响候选窗口是否含自家窗口；属性改完后重抓一次（录屏选区排除自家）
+            view.refreshWindowCandidates()
 
             view.onCancel = { [weak self] in
                 self?.cancelAll()

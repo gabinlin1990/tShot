@@ -43,7 +43,9 @@ extension SelectionView {
 
     /// 抓一次屏幕上的候选窗口（遮罩铺好后抓；CGWindowList 只读 frame，不需要额外授权）
     func refreshWindowCandidates() {
-        windowFrames = WindowCandidateProvider.candidateFrames(in: self)
+        // 截图遮罩：自家普通窗口（设置 / 历史等）也在冻结画面里，吸附候选要包含它们；
+        // 录屏选区：冻结图排除自家窗口（避免把控制条等录进去），候选也排除。
+        windowFrames = WindowCandidateProvider.candidateFrames(in: self, includeOwnWindows: !isRecordingPicker)
         windowCandidatesLoaded = true
     }
 

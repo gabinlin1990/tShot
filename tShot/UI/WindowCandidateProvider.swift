@@ -5,12 +5,13 @@ import Cocoa
 /// 屏幕录制权限之外不需要额外授权）。坐标统一换算成遮罩视图坐标（y 向上）。
 enum WindowCandidateProvider {
     /// 读取候选窗口 frame（`view` 的坐标系），过滤掉：
-    /// - 自己 App 的窗口（同进程 / 同 bundle）
-    /// - 桌面、Dock、菜单栏等非普通层（`kCGWindowLayer != 0`）
+    /// - 自己 App 的窗口（仅 `includeOwnWindows == false` 时；截图遮罩里自家普通窗口已入画，也要能吸附 / 高亮；
+    ///   录屏选区冻结图里没有自家窗口，所以传 false）
+    /// - 桌面、Dock、菜单栏等非普通层（`kCGWindowLayer != 0`；遮罩 / 浮窗 / 状态栏项都在非 0 层，自动排除）
     /// - 不在屏上 / 全透明 / 尺寸无效的窗口
     /// - 与当前屏幕不相交的窗口（其它屏上的）
     /// - 被前面的不透明窗口完全盖住的窗口（CGWindowList 按前→后返回，交给 `SelectionSnap.visibleWindows` 扣）
-    static func candidateFrames(in view: NSView) -> [CGRect] {
+    static func candidateFrames(in view: NSView, includeOwnWindows: Bool = true) -> [CGRect] {
         guard let window = view.window else { return [] }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
@@ -23,8 +24,10 @@ enum WindowCandidateProvider {
 
         for info in list {
             guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
-            if let pid = info[kCGWindowOwnerPID as String] as? Int, pid_t(pid) == ownPID { continue }
-            if let owner = info[kCGWindowOwnerName as String] as? String, owner == ownBundle { continue }
+            if !includeOwnWindows {
+                if let pid = info[kCGWindowOwnerPID as String] as? Int, pid_t(pid) == ownPID { continue }
+                if let owner = info[kCGWindowOwnerName as String] as? String, owner == ownBundle { continue }
+            }
             let alpha = info[kCGWindowAlpha as String] as? Double ?? 1
             if alpha <= 0.01 { continue }
             if let onScreen = info[kCGWindowIsOnscreen as String] as? Bool, !onScreen { continue }
@@ -55,17 +58,12 @@ enum WindowCandidateProvider {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
 
-        // 本 App 的所有进程（主进程 + 同 bundle id 的进程，XPC 等）都不算候选
-        var ownPIDs: Set<Int32> = [ProcessInfo.processInfo.processIdentifier]
-        if let ownBundle = Bundle.main.bundleIdentifier {
-            for app in NSWorkspace.shared.runningApplications where app.bundleIdentifier == ownBundle {
-                ownPIDs.insert(app.processIdentifier)
-            }
-        }
+        // 自家普通窗口（层 0：设置 / 历史 / 更新说明 / OCR 结果等）也允许被窗口截图——自己的界面也要能截自己；
+        // 遮罩 / 浮窗 / 状态栏项都是非 0 层，仍由 WindowCapturePicker 的 layer 过滤排除。
         let candidates = WindowCapturePicker.candidates(
             from: list,
-            ownPIDs: ownPIDs,
-            ownOwnerName: NSRunningApplication.current.localizedName ?? ProcessInfo.processInfo.processName,
+            ownPIDs: [],
+            ownOwnerName: nil,
             primaryScreenHeight: primaryScreenHeight()
         )
         let screenFrames = NSScreen.screens.map(\.frame)

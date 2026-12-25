@@ -76,10 +76,13 @@ enum ScreenCapturer {
     ///   默认排除全部自家窗口（遮罩/控制条/提示等不入画），贴图窗口要能被二次截图框进去就传它们的 windowNumber。
     /// - Parameter showsCursor: 是否把系统光标画进画面（设置 → 截图「截图包含鼠标指针」，默认关 = 与旧版一致）。
     ///   走 SCStreamConfiguration.showsCursor，不需要额外权限；录屏的光标开关是独立设置，互不影响。
+    /// - Parameter includesOwnWindows: 是否把自家 App 的普通窗口也抓进画面（截图 / 取色 = true：设置 / 历史 / 更新说明等
+    ///   自己也要能截；录屏 / 录屏选区 = false：要隐藏控制条 / 红框等自家浮窗，且录制本身也排除自家 App）。
     /// - Parameter shareableContent: 已经列好的系统可共享内容（多屏批量抓取时复用；nil = 现列一次）。
     static func captureFullScreen(_ screen: NSScreen,
                                   includingOwnWindowNumbers: Set<CGWindowID> = [],
                                   showsCursor: Bool = false,
+                                  includesOwnWindows: Bool = false,
                                   shareableContent: SCShareableContent? = nil) async throws -> CGImage {
         let content: SCShareableContent
         if let shareableContent {
@@ -93,15 +96,21 @@ enum ScreenCapturer {
             throw CaptureError.displayNotFound
         }
 
-        // 把自家 App 的窗口从画面里排除（状态栏图标等）；贴图窗口例外，照常入画
-        let exclusion = OwnWindowExclusion(
-            listedWindowIDs: OwnWindowListing.onScreenWindowIDs(),
-            ownBundleID: Bundle.main.bundleIdentifier
-        )
-        let ownWindows = content.windows.filter { window in
-            guard !includingOwnWindowNumbers.contains(window.windowID) else { return false }
-            return exclusion.excludes(windowID: window.windowID,
-                                      bundleID: window.owningApplication?.bundleIdentifier)
+        let ownWindows: [SCWindow]
+        if includesOwnWindows {
+            // 截图 / 取色：自家普通窗口（设置 / 历史 / 更新说明 / OCR 结果等）照常入画——自己的界面也要能截
+            ownWindows = []
+        } else {
+            // 录屏 / 录屏选区：把自家 App 的窗口从画面里排除（状态栏图标 / 控制条 / 红框等）；贴图窗口例外，照常入画
+            let exclusion = OwnWindowExclusion(
+                listedWindowIDs: OwnWindowListing.onScreenWindowIDs(),
+                ownBundleID: Bundle.main.bundleIdentifier
+            )
+            ownWindows = content.windows.filter { window in
+                guard !includingOwnWindowNumbers.contains(window.windowID) else { return false }
+                return exclusion.excludes(windowID: window.windowID,
+                                          bundleID: window.owningApplication?.bundleIdentifier)
+            }
         }
 
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
@@ -134,7 +143,8 @@ enum ScreenCapturer {
     ///   返回顺序与 `NSScreen.screens` 一致；调用方拿到即可铺遮罩。
     static func captureFrozenScreens(
         includingOwnWindowNumbers: Set<CGWindowID> = [],
-        showsCursor: Bool = false
+        showsCursor: Bool = false,
+        includesOwnWindows: Bool = false
     ) async throws -> [(screen: NSScreen, snapshot: ScreenSnapshot)] {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return [] }
@@ -148,6 +158,7 @@ enum ScreenCapturer {
                         boxedScreen.screen,
                         includingOwnWindowNumbers: ownWindowIDs,
                         showsCursor: showsCursor,
+                        includesOwnWindows: includesOwnWindows,
                         shareableContent: content.content
                     )
                     guard let snapshot = ScreenSnapshot(image: image) else {
