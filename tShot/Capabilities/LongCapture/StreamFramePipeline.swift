@@ -101,8 +101,9 @@ final class StreamFramePipeline<Payload> {
     // MARK: - 消费（消费线程）
 
     /// 消费环里「攒够位移」的那一帧：按位移选帧 → 喂帧 → 拼不上时按时间序补拼中间帧 → 重试原帧 → dropUpTo。
+    /// 没有够位移的帧时只留最新两帧像素（其余立刻放掉，别攥着 SCStream 的采样缓冲把它憋停）。
     /// - Returns: true = 消费掉了一帧（调用方可以继续看环里还有没有下一帧）；
-    ///   false = 环里没有够位移的帧（都还太密，留在环里当补拼素材）或环已空。
+    ///   false = 环里没有够位移的帧（最新两帧留下当候选 / 补拼素材，更旧的已放掉）或环已空。
     @discardableResult
     func consumeNextReadyFrame() -> Bool {
         let horizontal = isHorizontal()
@@ -116,7 +117,18 @@ final class StreamFramePipeline<Payload> {
         let pending = lastProcessedPTS.map { after in
             snapshot.frames.filter { CMTimeCompare($0.pts, after) > 0 }
         } ?? snapshot.frames
-        guard let chosen = selectFrame(from: pending, horizontal: horizontal) else { return false }
+        guard let chosen = selectFrame(from: pending, horizontal: horizontal) else {
+            // 没攒够位移的帧不能一直攥在环里：环里每一帧都持有 SCStream 交来的 `CVPixelBuffer`，
+            // 而 SCStream 的采样缓冲池只有几块 —— 被我们攥满之后流就直接停摆、再也不回调新帧。
+            // 画面静止时（所有帧 shift == 0，全被 skip）正好踩中：一帧都不会被消费，环里越攒越多，
+            // 之后用户怎么滚都没有帧进来，画布永远停在首帧（方向提示却照常显示）。
+            // 只留最新两帧：它们仍是相对 `lastSignatures` 累计位移最大的候选帧，也给大跳时当中间补拼素材。
+            if pending.count > StreamFramePolicy.maxPendingWithoutSelection {
+                let cutoff = pending[pending.count - StreamFramePolicy.maxPendingWithoutSelection - 1]
+                lock.withLock { _ = ring.dropUpTo(cutoff.pts) }
+            }
+            return false
+        }
         consume(chosen.frame, shiftLines: chosen.shiftLines, horizontal: horizontal)
         return true
     }

@@ -8,6 +8,11 @@
 - `UpdateNotesPanelController` 去掉滚动视图上的硬覆盖：不再写死 `scrollerStyle = .overlay` 与 `autohidesScrollers = true`（改为跟随系统「显示滚动条」设置，鼠标用户也能看到、拖动原生滚动条）；不再放大 `verticalLineScroll`（正文行高 × 3 ≈ 57pt，是 NSScrollView 默认 10pt 的 5.7 倍，滚轮一格跳 2~3 行）与 `verticalPageScroll`；滚动步长 / 滚动条样式全部交回 NSScrollView 系统默认，不自建 scrollWheel 监听
 - 验证：离线用合成滚轮 / 触控板像素增量（`CGEvent`）在假更新源面板上对比滚动位移与系统默认一致；`scripts/test.sh --check-docs` 全量通过
 
+### 修复：长截图流式抓帧在静止画面下把 SCStream 憋停（方向出来了、图一直不拼）
+- 根因：`StreamFrameRing` 里每帧都持有 SCStream 交来的 `CVPixelBuffer`，而 SCStream 的采样缓冲池只有几块；画面静止时所有帧位移都是 0、全被 `StreamFramePolicy.decide` 判为 `.skip`，一帧都不会被 `consume`，环里的像素缓冲只进不出 → 缓冲池被占满后 SCStream 直接停摆、再也不回调新帧（真机实测：开始长截图后只来了 4 帧 `complete` 就再无回调）。之后用户怎么滚、方向提示（滚轮监听 / 自动滚动锁向下）照常显示，画布却永远停在首帧
+- `StreamFramePipeline.consumeNextReadyFrame` 在没有选中帧时立刻放掉旧帧：按 `StreamFramePolicy.maxPendingWithoutSelection = 2` 只留最新两帧（仍是相对上次已处理帧累计位移最大的候选帧，也给大跳时当中间补拼素材，补拼语义不变）
+- 测试：`LongCaptureStreamTests` 补 15 项（静止画面连喂 6 帧位移 0 → 环里只留最新两帧、之后画面动了照常选中拼入；4 帧太密只留最新两帧后大跳仍补拼成功、画布逐像素一致），186 → 201；文档同步 `docs/TESTING.md`（68 组 / 7596 项）、`docs/ARCHITECTURE.md`
+
 ## [1.0.58] - 2026-12-25
 
 ### 新增：长截图选区内的滚轮方向提示（选区内滚一下立刻给方向，帧配准照旧兜底）

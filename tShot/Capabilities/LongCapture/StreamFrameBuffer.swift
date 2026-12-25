@@ -107,6 +107,12 @@ enum StreamFramePolicy {
         return fraction >= minimumShiftFraction ? .process : .skip
     }
 
+    /// 没有攒够位移的帧时，环里最多留几帧像素（其余立刻放掉）。
+    /// 环里的帧每帧攥着一块 SCStream 交来的 `CVPixelBuffer`，而采样缓冲池只有几块 ——
+    /// 攥满之后 SCStream 直接停摆、再也不回调新帧（画面静止时全被 skip、一帧都不会被消费，正好踩中）。
+    /// 留最新两帧：仍是相对上次已处理帧累计位移最大的候选，也给大跳时当中间补拼素材；再多就又会占满缓冲池。
+    static let maxPendingWithoutSelection = 2
+
     /// 拼不上时要不要用中间帧补拼。
     /// 只有「重叠不足 / 置信不足」这类**靠更密的帧能救**的失败才补；尺寸不一致（帧和画布对不上）
     /// 与歧义（重复内容，宁可不拼）补了也没用，白花 CPU 还可能多出一次失败计数。
