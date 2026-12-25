@@ -32,6 +32,18 @@ extension AppDelegate {
         }
     }
 
+    @objc func menuFullScreenRecording() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startFullScreenRecording()
+        }
+    }
+
+    @objc func menuWindowRecording() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startWindowRecording()
+        }
+    }
+
     @objc func menuOCR() {
         DispatchQueue.main.async { [weak self] in
             self?.startOCR()
@@ -86,6 +98,19 @@ extension AppDelegate {
     func startRecording() {
         guard !captureFlow.isBusy, !colorPickerFlow.isBusy else { return }
         recordingFlow.start()
+    }
+
+    /// 全屏录屏直达入口（热键 / 菜单）：不进选区遮罩，直接录鼠标所在屏整屏。
+    /// 截图 / 取色 / 录屏流程进行中忽略；权限与互斥由 `RecordingFlowController` 再检查一次。
+    func startFullScreenRecording() {
+        guard !captureFlow.isBusy, !colorPickerFlow.isBusy else { return }
+        recordingFlow.startFullScreenRecording()
+    }
+
+    /// 窗口录屏直达入口（热键 / 菜单）：不进选区遮罩，直接录鼠标下最前一个可见普通窗口。
+    func startWindowRecording() {
+        guard !captureFlow.isBusy, !colorPickerFlow.isBusy else { return }
+        recordingFlow.startWindowRecording()
     }
 
     /// 全局取色入口（热键 / 菜单「取色」）：抓鼠标所在屏冻结画面 → 全屏取色遮罩，

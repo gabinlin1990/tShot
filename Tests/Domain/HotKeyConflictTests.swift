@@ -14,6 +14,8 @@ func runHotKeyConflictTests() -> Int {
     let fullScreen = HotKeyConfig(keyCode: UInt32(kVK_ANSI_F), modifiers: optCmd)
     let window = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W), modifiers: optCmd)
     let recording = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: optCmd)
+    let fullScreenRecording = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey | cmdKey | shiftKey))
+    let windowRecording = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey | cmdKey | shiftKey))
     let pin = HotKeyConfig(keyCode: UInt32(kVK_ANSI_P), modifiers: optCmd)
     let history = HotKeyConfig(keyCode: UInt32(kVK_ANSI_H), modifiers: optCmd)
     let ocr = HotKeyConfig(keyCode: UInt32(kVK_ANSI_O), modifiers: optCmd)
@@ -23,6 +25,8 @@ func runHotKeyConflictTests() -> Int {
         .fullScreen: fullScreen,
         .window: window,
         .recording: recording,
+        .fullScreenRecording: fullScreenRecording,
+        .windowRecording: windowRecording,
         .pin: pin,
         .history: history,
         .ocr: ocr,
@@ -77,6 +81,16 @@ func runHotKeyConflictTests() -> Int {
              "取色槽位录到截图的组合 → 冲突在截图")
     tb.expect(HotKeyConflict.check(candidate: ocr, slot: .colorPicker, all: all) == .ocr,
              "取色槽位录到 OCR 的组合 → 冲突在 OCR")
+    tb.expect(HotKeyConflict.check(candidate: fullScreenRecording, slot: .capture, all: all) == .fullScreenRecording,
+             "截图槽位录到全屏录屏的组合 → 冲突在全屏录屏")
+    tb.expect(HotKeyConflict.check(candidate: windowRecording, slot: .recording, all: all) == .windowRecording,
+             "录屏槽位录到窗口录屏的组合 → 冲突在窗口录屏")
+    tb.expect(HotKeyConflict.check(candidate: fullScreenRecording, slot: .windowRecording, all: all) == .fullScreenRecording,
+             "窗口录屏槽位录到全屏录屏的组合 → 冲突在全屏录屏")
+    tb.expect(HotKeyConflict.check(candidate: recording, slot: .fullScreenRecording, all: all) == .recording,
+             "全屏录屏槽位录到录屏的组合 → 冲突在录屏")
+    // Shift 区分：⌥⌘R（录屏） vs ⌥⇧⌘R（全屏录屏）不算同一个组合
+    tb.expect(!HotKeyConflict.same(recording, fullScreenRecording), "录屏与全屏录屏（多 Shift）不算相同")
 
     // 全新组合 → 不冲突
     let fresh = HotKeyConfig(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | shiftKey))
@@ -95,6 +109,10 @@ func runHotKeyConflictTests() -> Int {
              "窗口截图上再次录到窗口原值 → 不算冲突")
     tb.expect(HotKeyConflict.check(candidate: recording, slot: .recording, all: all) == nil,
              "录屏上再次录到录屏原值 → 不算冲突")
+    tb.expect(HotKeyConflict.check(candidate: fullScreenRecording, slot: .fullScreenRecording, all: all) == nil,
+             "全屏录屏上再次录到全屏录屏原值 → 不算冲突")
+    tb.expect(HotKeyConflict.check(candidate: windowRecording, slot: .windowRecording, all: all) == nil,
+             "窗口录屏上再次录到窗口录屏原值 → 不算冲突")
     tb.expect(HotKeyConflict.check(candidate: pin, slot: .pin, all: all) == nil,
              "贴图上再次录到贴图原值 → 不算冲突")
     tb.expect(HotKeyConflict.check(candidate: history, slot: .history, all: all) == nil,
@@ -119,7 +137,7 @@ func runHotKeyConflictTests() -> Int {
     // MARK: - 3) duplicates：全部槽位两两配对检查
     // ============================================================
 
-    tb.expectEqual(HotKeyConflict.duplicates(in: all).count, 0, "默认八槽位互不冲突")
+    tb.expectEqual(HotKeyConflict.duplicates(in: all).count, 0, "默认十槽位互不冲突")
     let clashing: [HotKeySlot: HotKeyConfig] = [.capture: capture, .recording: capture, .pin: pin]
     let pairs = HotKeyConflict.duplicates(in: clashing)
     tb.expectEqual(pairs.count, 1, "截图与录屏撞车 → 1 对重复")
@@ -133,11 +151,13 @@ func runHotKeyConflictTests() -> Int {
 
     let names = HotKeySlot.allCases.map { HotKeyConflict.name(of: $0) }
     tb.expect(names.allSatisfy { !$0.isEmpty }, "槽位名都非空")
-    tb.expectEqual(Set(names).count, 8, "八个槽位名互不相同")
+    tb.expectEqual(Set(names).count, 10, "十个槽位名互不相同")
     tb.expectEqual(HotKeyConflict.name(of: .capture), L10n.t("截图", "Capture"), "截图槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .fullScreen), L10n.t("全屏截图", "Full Screen"), "全屏截图槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .window), L10n.t("窗口截图", "Window"), "窗口截图槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .recording), L10n.t("录屏", "Recording"), "录屏槽位名（当前语言）")
+    tb.expectEqual(HotKeyConflict.name(of: .fullScreenRecording), L10n.t("全屏录屏", "Full Screen Recording"), "全屏录屏槽位名（当前语言）")
+    tb.expectEqual(HotKeyConflict.name(of: .windowRecording), L10n.t("窗口录屏", "Window Recording"), "窗口录屏槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .pin), L10n.t("贴图", "Pin"), "贴图槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .history), L10n.t("历史截图", "History"), "历史截图槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .ocr), L10n.t("文字识别", "OCR"), "文字识别槽位名（当前语言）")

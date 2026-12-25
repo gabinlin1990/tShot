@@ -228,6 +228,34 @@ func runRecordingTests() -> Int {
     tb.expect(!RecordingGeometry.isValid(region: RecordingRegion(displayID: 1, selection: CGRect(x: 0, y: 0, width: 0.5, height: 100),
                                                               screenFrame: screen, scale: 2)), "亚 1 点选区无效")
 
+    // MARK: 直达录屏区域（全屏 / 窗口）
+    tb.expectEqual(RecordingGeometry.fullScreenRegion(screenFrame: screen, displayID: 1, scale: 2),
+                   RecordingRegion(displayID: 1, selection: screen, screenFrame: screen, scale: 2),
+                   "全屏录屏区域 = 该屏整屏")
+    tb.expect(RecordingGeometry.fullScreenRegion(screenFrame: .zero, displayID: 1, scale: 2) == nil,
+              "零尺寸全屏区域返回 nil")
+    tb.expect(RecordingGeometry.fullScreenRegion(screenFrame: screen, displayID: 1, scale: 0) == nil,
+              "scale=0 全屏区域返回 nil")
+    let windowInside = CGRect(x: 100, y: 120, width: 400, height: 300)
+    tb.expectEqual(RecordingGeometry.windowRegion(windowFrame: windowInside, screenFrame: screen,
+                                                  displayID: 1, scale: 2),
+                   RecordingRegion(displayID: 1, selection: windowInside, screenFrame: screen, scale: 2),
+                   "完整在屏内的窗口 → 录窗口 frame")
+    let windowCrossing = CGRect(x: 1300, y: 800, width: 400, height: 300)
+    tb.expectEqual(RecordingGeometry.windowRegion(windowFrame: windowCrossing, screenFrame: screen,
+                                                  displayID: 1, scale: 2)?.selection,
+                   CGRect(x: 1300, y: 800, width: 140, height: 100),
+                   "部分出屏的窗口 → 只录该屏上的可见交集")
+    tb.expect(RecordingGeometry.windowRegion(windowFrame: CGRect(x: 2000, y: 100, width: 300, height: 200),
+                                             screenFrame: screen, displayID: 1, scale: 2) == nil,
+              "完全在屏外 → nil")
+    tb.expect(RecordingGeometry.windowRegion(windowFrame: CGRect(x: 100, y: 100, width: 0, height: 100),
+                                             screenFrame: screen, displayID: 1, scale: 2) == nil,
+              "零宽窗口 → nil")
+    tb.expect(RecordingGeometry.windowRegion(windowFrame: CGRect(x: 100, y: 100, width: 200, height: 200),
+                                             screenFrame: screen, displayID: 1, scale: 0) == nil,
+              "scale=0 窗口区域 → nil")
+
     // MARK: sourceRect（Cocoa 左下原点 → 屏幕左上原点）
     let src = RecordingGeometry.sourceRect(for: region)
     tb.expectEqual(src, CGRect(x: 100, y: 900 - 350, width: 300, height: 150), "主屏上选区翻 Y")

@@ -54,13 +54,18 @@ final class RecordingControlPanel {
         controlView.postAccessibilityLayoutChanged()
     }
 
-    /// 倒计时：显示「N 秒后开始录制」+ ✕ 取消（点开始后先倒数再真正开录）
-    func showCountdown(seconds: Int) {
+    /// 倒计时：显示「N 秒后开始录制」+ ✕ 取消（点开始后先倒数再真正开录）。
+    /// `near` / `in` 非 nil 时按选区重新贴放（直达入口没有先经过就绪控制条的 `showReady` 定位）；
+    /// 选区录屏仍传同一选区，位置不变。
+    func showCountdown(seconds: Int, near screenRect: CGRect? = nil, in screen: NSScreen? = nil) {
         stopTimer()
         controlView.mode = .countdown
         controlView.elapsedText = L10n.t("%@ 秒后开始录制", "Starting in %@s", String(describing: (seconds)))
         controlView.needsDisplay = true
         resize(to: Self.recordingSize)   // 倒计时/录制态都是窄条，✕ / 停止 贴右
+        if let screenRect, let screen {
+            place(near: screenRect, in: screen)
+        }
         panel.orderFrontRegardless()
         controlView.postAccessibilityLayoutChanged()
     }

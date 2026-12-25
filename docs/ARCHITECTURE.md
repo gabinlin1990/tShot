@@ -34,7 +34,7 @@ tShot/
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
 │   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知；`start(ocr:)` 全局 OCR 选区自动识别）
 │   ├── OCRSelectionService.swift（选区裁剪 → OCR 识别 → 结果浮窗 / 错误文案）
-│   ├── RecordingFlowController.swift（+Preview / +Alerts）
+│   ├── RecordingFlowController.swift（+Preview / +Alerts；选区录屏 + 全屏 / 窗口录屏直达）
 │   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接）
 ├── Capabilities/       # 能力层（可替换、不依赖界面）
 │   ├── OCR/            # Vision 识别 + 裁剪 + 选项存储

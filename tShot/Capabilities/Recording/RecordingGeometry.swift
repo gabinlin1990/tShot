@@ -51,6 +51,28 @@ enum RecordingGeometry {
         region.scale > 0 && region.selection.width >= 1 && region.selection.height >= 1
     }
 
+    /// 全屏录屏直达区域：鼠标所在屏整屏（区域 = 该屏 frame）
+    static func fullScreenRegion(screenFrame: CGRect,
+                                 displayID: CGDirectDisplayID,
+                                 scale: CGFloat) -> RecordingRegion? {
+        let region = RecordingRegion(displayID: displayID, selection: screenFrame,
+                                     screenFrame: screenFrame, scale: scale)
+        return isValid(region: region) ? region : nil
+    }
+
+    /// 窗口录屏直达区域：窗口 frame 与所在屏的可见交集（跨屏 / 部分屏外只录该屏上可见部分；
+    /// 录屏按屏幕区域采，不随窗口移动）。无效 / 完全在屏外返回 nil
+    static func windowRegion(windowFrame: CGRect,
+                             screenFrame: CGRect,
+                             displayID: CGDirectDisplayID,
+                             scale: CGFloat) -> RecordingRegion? {
+        let visible = windowFrame.standardized.intersection(screenFrame.standardized)
+        guard !visible.isNull, !visible.isEmpty else { return nil }
+        let region = RecordingRegion(displayID: displayID, selection: visible,
+                                     screenFrame: screenFrame, scale: scale)
+        return isValid(region: region) ? region : nil
+    }
+
     /// 给 ScreenCaptureKit 的 SCStreamConfiguration.sourceRect：
     /// 相对该屏幕左上角原点的点坐标（Cocoa 左下原点选区 → 翻 Y）。
     static func sourceRect(for region: RecordingRegion) -> CGRect {
