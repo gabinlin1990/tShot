@@ -1,0 +1,328 @@
+import Cocoa
+import os
+
+private let documentEditLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "DocumentEdit")
+
+/// 历史截图重新编辑的流程编排：
+/// 从 `ShelfStore` 读文档 + 未标注源图 → 打开 `DocumentEditorWindowController` →
+/// 确认 / 保存 / 贴图 / 复制时重新渲染、原地更新暂存条目（保留源图）、再执行对应确认动作。
+///
+/// 同一时间只开一个编辑窗口；输出语义沿用截图确认动作（复制 / 保存到目录 / 保存面板 / 贴图）。
+final class DocumentEditFlowController {
+    /// App 内共用一份：同一时间只开一个历史编辑窗口（历史窗口 / 菜单入口都走它）
+    static let shared = DocumentEditFlowController()
+
+    private var editor: DocumentEditorWindowController?
+
+    private init() {}
+
+    /// 当前是否有编辑窗口打开（供外部判断互斥 / 菜单状态）
+    var isEditing: Bool { editor != nil }
+
+    /// 从确认通知上的「编辑」进入：源图在后台异步编码落盘，通知刚弹出时文档可能还差几百毫秒就绪；
+    /// 未就绪则短轮询等待（约 1.5 秒），成功即打开，最终仍没有文档再走正常提示
+    func openEntryFromNotification(entryID: String) {
+        retryOpenFromNotification(entryID: entryID, attemptsLeft: 10)
+    }
+
+    private func retryOpenFromNotification(entryID: String, attemptsLeft: Int) {
+        if let editor {
+            editor.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let store = ShelfStore()
+        guard let entry = store.entries().first(where: { $0.id == entryID }) else {
+            NSSound.beep()
+            return
+        }
+        if store.hasDocument(id: entryID) {
+            _ = openEditor(for: entry)
+            return
+        }
+        guard attemptsLeft > 0 else {
+            _ = openEditor(for: entry)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.retryOpenFromNotification(entryID: entryID, attemptsLeft: attemptsLeft - 1)
+        }
+    }
+
+    /// 打开某条暂存的可编辑窗口；文档或源图缺失返回 false（不崩、给出提示）
+    @discardableResult
+    func openEditor(for entry: ShelfEntry) -> Bool {
+        if let editor {
+            editor.window?.makeKeyAndOrderFront(nil)
+            return true
+        }
+        let store = ShelfStore()
+        guard let document = store.document(for: entry) else {
+            showAlert(title: L10n.t("无法编辑", "Can't Edit"),
+                      message: L10n.t("这条截图缺少可编辑源图或文档（可能已被清理）。仍可复制 / 贴图 / 识别文字。",
+                                      "This screenshot has no editable source or document (it may have been cleaned up). Copy, pin, or recognize text instead."))
+            return false
+        }
+        guard CaptureEditorPolicy.canEdit(width: document.sourcePixelWidth,
+                                         height: document.sourcePixelHeight) else {
+            showAlert(title: L10n.t("无法编辑", "Can't Edit"),
+                      message: L10n.t("图片过大，暂不支持在编辑器中重新编辑。仍可复制 / 贴图 / 识别文字。",
+                                      "This image is too large to re-edit in the editor. Copy, pin, or recognize text instead."))
+            return false
+        }
+        guard let source = store.sourceImage(for: document),
+              let snapshot = ScreenSnapshot(image: source) else {
+            showAlert(title: L10n.t("无法编辑", "Can't Edit"),
+                      message: L10n.t("这条截图缺少可编辑源图或文档（可能已被清理）。仍可复制 / 贴图 / 识别文字。",
+                                      "This screenshot has no editable source or document (it may have been cleaned up). Copy, pin, or recognize text instead."))
+            return false
+        }
+        let controller = DocumentEditorWindowController(entryID: entry.id,
+                                                         document: document,
+                                                         sourceSnapshot: snapshot)
+        controller.onConfirm = { [weak self] selection, annotations, transform in
+            self?.handleConfirm(selection: selection, annotations: annotations, transform: transform)
+        }
+        controller.onSave = { [weak self] selection, annotations, transform in
+            self?.handleSave(selection: selection, annotations: annotations, transform: transform)
+        }
+        controller.onPin = { [weak self] selection, annotations, transform in
+            self?.handlePin(selection: selection, annotations: annotations, transform: transform)
+        }
+        controller.onCopy = { [weak self] selection, annotations, transform in
+            self?.handleCopy(selection: selection, annotations: annotations, transform: transform)
+        }
+        controller.onCancel = { [weak self] in
+            self?.closeEditor()
+        }
+        controller.onWindowClose = { [weak self] in
+            self?.editor = nil
+        }
+        editor = controller
+        controller.present()
+        return true
+    }
+
+    private func closeEditor() {
+        editor?.close()
+        editor = nil
+    }
+
+    // MARK: - 渲染 / 更新暂存
+
+    private struct Composed {
+        let draft: CaptureDocumentDraft
+        let image: CGImage
+        let pointSize: CGSize
+    }
+
+    /// 用文档 + 当前选区 / 标注 / 变换重新渲染最终图（与截图出图同一套 `AnnotationRenderer`）
+    private func compose(editor: DocumentEditorWindowController,
+                         selection: CGRect,
+                         annotations: [Annotation],
+                         transform: OutputTransform) -> Composed? {
+        let document = editor.captureDocument
+        guard SelectionGeometry.isValid(selection) else {
+            showAlert(title: L10n.t("无法出图", "Can't Render"),
+                      message: L10n.t("选区太小或无效，请调整裁剪框后再试。",
+                                      "The selection is too small or invalid. Adjust the crop and try again."))
+            return nil
+        }
+        guard let output = CaptureDocumentRenderer.render(document: document,
+                                                          source: editor.sourceSnapshot.previewImage,
+                                                          selection: selection,
+                                                          annotations: annotations,
+                                                          transform: transform) else {
+            showAlert(title: L10n.t("无法出图", "Can't Render"),
+                      message: L10n.t("无法从源图裁出当前选区，请调整裁剪框后再试。",
+                                      "Could not crop the selection from the source image. Adjust the crop and try again."))
+            return nil
+        }
+        let draft = CaptureDocumentDraft(canvasSize: document.canvasSize,
+                                         selection: selection,
+                                         annotations: annotations,
+                                         transform: transform)
+        return Composed(draft: draft, image: output.image, pointSize: output.pointSize)
+    }
+
+    /// 渲染并原地更新历史条目（成品 PNG + 文档，revision +1，保留未标注源图）
+    private func saveComposed(_ composed: Composed, entryID: String) -> Bool {
+        let updated = ShelfStore().updateDocument(composed.draft,
+                                                 image: composed.image,
+                                                 pointSize: composed.pointSize,
+                                                 for: entryID)
+        guard updated != nil else {
+            showAlert(title: L10n.t("保存失败", "Save failed"),
+                      message: L10n.t("无法更新这条历史截图（条目可能已被删除，或磁盘写入失败）。",
+                                      "Could not update this saved screenshot (the item may have been deleted, or the disk write failed)."))
+            return false
+        }
+        documentEditLogger.info("历史截图已更新: \(composed.image.width, privacy: .public)×\(composed.image.height, privacy: .public)（标注 \(composed.draft.annotations.count) 个）")
+        return true
+    }
+
+    // MARK: - 确认动作
+
+    private func handleConfirm(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
+        guard let editor else { return }
+        let preferences = OutputPreferencesStore.load()
+        if preferences.confirmAction == .save {
+            handleSave(selection: selection, annotations: annotations, transform: transform)
+            return
+        }
+        guard let composed = compose(editor: editor, selection: selection,
+                                     annotations: annotations, transform: transform),
+              saveComposed(composed, entryID: editor.entryID) else { return }
+        let entryID = editor.entryID
+        switch preferences.confirmAction {
+        case .copy:
+            performCopyOutput(composed, preferences: preferences, entryID: entryID)
+            closeEditor()
+        case .pin:
+            performPinOutput(composed, preferences: preferences, entryID: entryID)
+            closeEditor()
+        case .saveToDirectory:
+            if performSaveToDirectoryOutput(composed, preferences: preferences, entryID: entryID) {
+                closeEditor()
+            }
+        case .save:
+            break   // 上面已提前走 handleSave
+        }
+    }
+
+    private func handleCopy(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
+        guard let editor,
+              let composed = compose(editor: editor, selection: selection,
+                                     annotations: annotations, transform: transform),
+              saveComposed(composed, entryID: editor.entryID) else { return }
+        let preferences = OutputPreferencesStore.load()
+        performCopyOutput(composed, preferences: preferences, entryID: editor.entryID)
+        closeEditor()
+    }
+
+    private func handlePin(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
+        guard let editor,
+              let composed = compose(editor: editor, selection: selection,
+                                     annotations: annotations, transform: transform),
+              saveComposed(composed, entryID: editor.entryID) else { return }
+        let preferences = OutputPreferencesStore.load()
+        performPinOutput(composed, preferences: preferences, entryID: editor.entryID)
+        closeEditor()
+    }
+
+    /// 工具栏保存：选位置写出；取消则留在编辑器继续改（不更新暂存）
+    private func handleSave(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
+        guard let editor,
+              let composed = compose(editor: editor, selection: selection,
+                                     annotations: annotations, transform: transform) else { return }
+        let preferences = OutputPreferencesStore.load()
+        let panel = NSSavePanel()
+        panel.title = L10n.t("保存截图", "Save Screenshot")
+        panel.prompt = L10n.t("保存", "Save")
+        panel.nameFieldStringValue = ScreenshotOutput.saveName(preferences: preferences)
+        panel.allowedContentTypes = [preferences.imageFormat.contentType]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+        do {
+            try ScreenshotOutput.write(composed.image, to: url,
+                                       format: preferences.imageFormat,
+                                       quality: preferences.imageQuality)
+        } catch {
+            showAlert(title: L10n.t("保存失败", "Save failed"),
+                      message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return
+        }
+        guard saveComposed(composed, entryID: editor.entryID) else { return }
+        notify(image: composed.image, action: .save, savedURL: url, editEntryID: editor.entryID)
+        closeEditor()
+    }
+
+    // MARK: - 输出动作（与截图确认动作同语义）
+
+    private func performCopyOutput(_ composed: Composed, preferences: OutputPreferences, entryID: String) {
+        do {
+            _ = try ScreenshotOutput.copyToPasteboard(composed.image)
+        } catch {
+            showAlert(title: L10n.t("复制失败", "Copy failed"),
+                      message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return
+        }
+        let autoSaved = autoSave(image: composed.image, preferences: preferences)
+        notify(image: composed.image, action: .copy, autoSavedURL: autoSaved, editEntryID: entryID)
+    }
+
+    private func performPinOutput(_ composed: Composed, preferences: OutputPreferences, entryID: String) {
+        PinManager.shared.pin(image: composed.image, pointSize: composed.pointSize, near: nil)
+        let autoSaved = autoSave(image: composed.image, preferences: preferences)
+        notify(image: composed.image, action: .pin, autoSavedURL: autoSaved, editEntryID: entryID)
+    }
+
+    private func performSaveToDirectoryOutput(_ composed: Composed, preferences: OutputPreferences,
+                                             entryID: String) -> Bool {
+        let current = refreshedPreferences(preferences)
+        let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
+        let didAccess = directory.startAccessingSecurityScopedResource()
+        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
+        do {
+            let url = try ScreenshotOutput.autoSave(composed.image, in: directory,
+                                                    format: current.imageFormat,
+                                                    quality: current.imageQuality,
+                                                    template: current.fileNameTemplate,
+                                                    context: .empty)
+            notify(image: composed.image, action: .saveToDirectory, savedURL: url, editEntryID: entryID)
+            return true
+        } catch {
+            showAlert(title: L10n.t("保存失败", "Save failed"),
+                      message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return false
+        }
+    }
+
+    private func autoSave(image: CGImage, preferences: OutputPreferences) -> URL? {
+        guard preferences.autoSaveEnabled else { return nil }
+        let current = refreshedPreferences(preferences)
+        let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
+        let didAccess = directory.startAccessingSecurityScopedResource()
+        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
+        do {
+            return try ScreenshotOutput.autoSave(image, in: directory,
+                                                 format: current.imageFormat,
+                                                 quality: current.imageQuality,
+                                                 template: current.fileNameTemplate,
+                                                 context: .empty)
+        } catch {
+            documentEditLogger.error("自动保存失败: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    private func refreshedPreferences(_ preferences: OutputPreferences) -> OutputPreferences {
+        if let refreshed = OutputPreferencesStore.refreshedPreferencesIfBookmarkStale(preferences) {
+            OutputPreferencesStore.save(refreshed)
+            return refreshed
+        }
+        return preferences
+    }
+
+    private func notify(image: CGImage, action: ConfirmAction,
+                        savedURL: URL? = nil, autoSavedURL: URL? = nil,
+                        editEntryID: String? = nil) {
+        let notice = OutputNotice.make(action: action,
+                                       pixelWidth: image.width, pixelHeight: image.height,
+                                       savedFileName: savedURL?.lastPathComponent,
+                                       autoSavedFileName: autoSavedURL?.lastPathComponent)
+        ThumbnailNotificationPresenter.shared.show(image: image, notice: notice,
+                                                   fileURL: savedURL ?? autoSavedURL,
+                                                   editEntryID: editEntryID)
+    }
+
+    private func showAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.runModal()
+    }
+}
