@@ -216,6 +216,34 @@ func runAccessibilityAuditTests() -> Int {
                                                                  bounds: barBounds, isEnabled: false)
     tb.expect(disabledTrimItems.allSatisfy { !$0.isEnabled }, "导出中 / 不可裁剪时滑块禁用")
 
+    // 多段裁剪：每段各有起点 / 终点滑块（id 带段下标，动作带 (段, 端)）
+    let multiTrim = RecordingTrim(segments: [
+        RecordingTrimSegment(start: 1, end: 3),
+        RecordingTrimSegment(start: 6, end: 8)
+    ])
+    let multiItems = AccessibilityItems.recordingTrimItems(trim: multiTrim, duration: 10, bounds: barBounds)
+    tb.expectEqual(multiItems.count, 4, "多段裁剪条暴露 4 个滑块（每段起止各一）")
+    tb.expectEqual(multiItems.map(\.id),
+                   ["recording.trim.0.start", "recording.trim.0.end",
+                    "recording.trim.1.start", "recording.trim.1.end"],
+                   "多段滑块元素 id 带段下标")
+    tb.expectEqual(multiItems[2].action,
+                   .recordingTrim(RecordingTrimHandle(segment: 1, edge: .start)),
+                   "第二段起点滑块动作带段下标")
+    tb.expectEqual(multiItems[3].action,
+                   .recordingTrim(RecordingTrimHandle(segment: 1, edge: .end)),
+                   "第二段终点滑块动作带段下标")
+    tb.expectEqual(multiItems[0].value, "00:01.0", "多段：第一段起点时间")
+    tb.expectEqual(multiItems[3].value, "00:08.0", "多段：第二段终点时间")
+    tb.expectEqual(multiItems[2].frame,
+                   RecordingTrimLayout.handleRect(handle: RecordingTrimHandle(segment: 1, edge: .start),
+                                                  trim: multiTrim, duration: 10, in: barBounds),
+                   "多段滑块 frame 与把手矩形一致")
+    tb.expectEqual(RecordingTrimLayout.handleRect(handle: RecordingTrimHandle(segment: 1, edge: .end),
+                                                  trim: multiTrim, duration: 10, in: barBounds).midX,
+                   barBounds.minX + 5.5 + 89 * 0.8,
+                   "第二段终点把手中心按 80% 定位")
+
     // ============================================================
     // MARK: - 5) VoiceOver 标签（录屏 / 历史 / OCR）中英
     // ============================================================
@@ -250,6 +278,8 @@ func runAccessibilityAuditTests() -> Int {
     tb.expectContains(AccessibilityLabels.recordingStatusHelp(), "右键", "中文：录制状态项帮助")
     tb.expectEqual(AccessibilityLabels.recordingTrimStart(), "裁剪起点", "中文：裁剪起点标签")
     tb.expectEqual(AccessibilityLabels.recordingTrimEnd(), "裁剪终点", "中文：裁剪终点标签")
+    tb.expectEqual(AccessibilityLabels.recordingTrimSegmentStart(0), "第 1 段起点", "中文：多段起点标签")
+    tb.expectEqual(AccessibilityLabels.recordingTrimSegmentEnd(1), "第 2 段终点", "中文：多段终点标签")
     tb.expectContains(AccessibilityLabels.recordingTrimHelp(), "Shift", "中文：裁剪条帮助提到 Shift")
     tb.expectEqual(AccessibilityLabels.recordingOutputToast(title: "录屏已保存", detail: "a.mp4"),
                    "录屏已保存，a.mp4", "中文：录屏输出提示标签")
@@ -274,11 +304,15 @@ func runAccessibilityAuditTests() -> Int {
     tb.expectEqual(AccessibilityLabels.recordingTrimGroup(), "Trim range", "英文：裁剪条组标签")
     tb.expectEqual(AccessibilityLabels.recordingTrimStart(), "Trim start", "英文：裁剪起点")
     tb.expectEqual(AccessibilityLabels.recordingTrimEnd(), "Trim end", "英文：裁剪终点")
+    tb.expectEqual(AccessibilityLabels.recordingTrimSegmentStart(0), "Segment 1 start", "英文：多段起点标签")
+    tb.expectEqual(AccessibilityLabels.recordingTrimSegmentEnd(1), "Segment 2 end", "英文：多段终点标签")
     tb.expectEqual(AccessibilityLabels.recordingOutputToast(title: "Recording saved", detail: "a.mp4"),
                    "Recording saved, a.mp4", "英文：录屏输出提示标签")
     let trimItemsEN = AccessibilityItems.recordingTrimItems(trim: trimBase, duration: 10, bounds: barBounds)
     tb.expectEqual(trimItemsEN[0].label, "Trim start", "英文：裁剪条起点滑块标签")
     tb.expectEqual(trimItemsEN[1].label, "Trim end", "英文：裁剪条终点滑块标签")
+    let multiItemsEN = AccessibilityItems.recordingTrimItems(trim: multiTrim, duration: 10, bounds: barBounds)
+    tb.expectEqual(multiItemsEN[2].label, "Segment 2 start", "英文：多段第二段起点滑块标签")
 
     // 英文标签无中文残留（浮窗 VoiceOver 文案同样兜底）
     let englishLabels = [
@@ -297,6 +331,8 @@ func runAccessibilityAuditTests() -> Int {
         AccessibilityLabels.recordingTrimGroup(),
         AccessibilityLabels.recordingTrimStart(),
         AccessibilityLabels.recordingTrimEnd(),
+        AccessibilityLabels.recordingTrimSegmentStart(0),
+        AccessibilityLabels.recordingTrimSegmentEnd(0),
         AccessibilityLabels.recordingTrimHelp(),
         AccessibilityLabels.recordingPreviewBusy(),
         AccessibilityLabels.recordingOutputToastHelp(opensFile: true),

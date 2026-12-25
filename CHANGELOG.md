@@ -7,7 +7,7 @@
 ### 新增：箭头 / 直线样式（实线·虚线·点线 + 单向 / 双向箭头）
 - `Annotation` 增加 `lineStyle`（`LineDashStyle`: 实线 / 虚线 / 点线；`ArrowHeadStyle`: 单向 / 双向）；`AnnotationPainter` 按线型设置虚线模式（点线用短实段 + 圆头），箭头头部始终实线，双向在尾端展开反向箭头翼；`AnnotationGeometry.arrowHeads` 统一计算两端头部，叠加层包围盒 / 无障碍 frame 同步覆盖尾端箭头
 - 属性区：箭头 / 直线显示**线型**按钮（显示当前文字、点击弹菜单切换），箭头另显示**箭头方向**按钮（显示单向 / 双向、点击切换）；选中标注时作用于所有选中箭头 / 直线并可撤销，否则改当前工具默认；按工具记忆并持久化到 `ToolStyleStore`（老快照 / 未知值回退实线 + 单向）
-- 测试：`AnnotationPainterTests` 补实线 / 虚线 / 点线间隙与双向箭头尾部箭头翼像素断言；`AnnotationToolsTests` 补 `arrowHeads` / 短划模式；`DocumentModelTests` / `StylePersistenceTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `L10nTooltipTests` 同步补断言（合并 main 后 63 组 / 6610 项）；9 份译文表补 9 条新文案（每语言 563 条）
+- 测试：`AnnotationPainterTests` 补实线 / 虚线 / 点线间隙与双向箭头尾部箭头翼像素断言；`AnnotationToolsTests` 补 `arrowHeads` / 短划模式；`DocumentModelTests` / `StylePersistenceTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `L10nTooltipTests` 同步补断言（合并 main 后 63 组 / 6708 项）；9 份译文表补 9 条新文案（每语言 563 条）
 
 ### 新增：标注不透明度与文本装饰（背景 / 边框 / 阴影）
 - **不透明度**：属性区新增不透明度按钮（显示百分比，点击弹菜单选 100% / 75% / 50% / 25%）；选中标注时同步改所有选中（多选联动，可撤销），否则改当前工具默认；打码 / 橡皮擦不显示该按钮，打码绘制固定不透明（避免淡开露出被遮挡内容）；`Annotation` 增加 `opacity`（0.2–1），`AnnotationPainter` 统一用 `context.setAlpha` 生效；按工具记忆并持久化到 `ToolStyleStore`（老快照缺字段回退 1，越界夹取）
@@ -20,6 +20,14 @@
 - **画笔橡皮擦工具**：新增第 10 个标注工具 `.eraser`（工具栏图标 + 默认快捷键 **E**，属性区只显示橡皮大小滑块 8–48 点、不显示颜色区，样式独立持久化）；沿拖动路径擦除画笔 / 高亮笔笔迹（`AnnotationGeometry.erasing`：剔除半径内点，擦断拆成多段并沿用颜色 / 线宽，整段擦空丢弃，方框/箭头/文本等不参与）；一次拖动从按下前快照重算、松手整体记一步撤销，支持点击擦除
 - 本地化：新增橡皮擦 / 上移一层 / 下移一层 / 先选中标注 / 橡皮大小等 8 条文案，9 份译文表同步补齐（每语言 544 条）
 - 测试：`AnnotationSessionTests` / `DocumentModelTests` / `AnnotationToolsTests` / `SelectionInteractionTests` / `SelectionDragStateTests` / `SelectionShortcutsTests` / `ToolbarLayoutTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言（合并 main 后 62 组 / 5685 项）
+
+### 新增：录屏后期裁剪支持多段保留 / 剪掉中段 / 拼接
+- 裁剪区间从「只留一段」扩为**多段保留**：`RecordingTrim` 改存 `segments: [RecordingTrimSegment]`（按时间升序、每段不短于 0.5 秒；相邻两段 = 切口还没拉开，拼满全程仍算未裁剪、不重复转码），`start` / `end` / `duration`（各段合计）等旧接口保持可用
+- 多段编辑纯逻辑（`Domain/RecordingTrim.swift`）：`splitting(at:totalDuration:)` 在播放头处把所在保留段切成两段；`removingSegment(at:)` / `removingSegment(containing:totalDuration:)` 剪掉某段（其余段自动接起来，只剩一段时不可剪）；`dragging` / `nudging` 按 `(段下标, 起点/终点)` 把手调整、不越过相邻段并保持每段最短时长；`clamped` 多段夹取（越界夹回、重叠合并、太短补足）
+- 预览窗裁剪条升级为多段：每段高亮显示、各有起止把手；新增「分割」按钮（在播放头处切开）与「剪掉此段」按钮（剪掉播放头所在的保留段）；刚分割开时贴合在接缝上的把手按拖动方向自动选择收左段终点 / 右段起点；`Tab` / `Shift+Tab` 在全部把手间依次切换，`←/→` 微调，`↑/↓` 上/下一个把手；VoiceOver 每段起止各暴露一个滑块（`recording.trim.<段>.<start|end>`，单段沿用旧 id / 标签）
+- 预览播放按保留段跳过剪掉的空隙（MP4 周期观察者与 GIF 逐帧播放器共用 `playbackJump`：落到空隙 / 段尾跳到下一段开头，最后一段播完回到第一段循环）；点裁剪条跳转改走 `nearestKeptTime`（空隙里贴到最近一段）；GIF 预览也更新播放头时间并支持分割 / 剪掉此段
+- 导出拼接（`Capabilities/Recording/RecordingTrimmer`）：MP4（H.264 / HEVC）把各保留段依次插入同一条视频轨 / 音轨后按对应编码器重编码导出（音轨按段截取并和视频对齐）；GIF / HEIC 动图按保留段顺序写出各段重叠帧（边界帧按重叠时长截断、输出延迟按容器精度量化不漂移），结果时长 = 各段时长之和
+- 测试：`RecordingTrimTests` 补多段（时长合计 / 夹取合并 / 分割 / 删段 / 多段拖动与微调 / 播放跳转 / 最近保留位置 / 多段文案与帧数换算）；`RecordingTrimExportTests` 补真实 2 秒 GIF 多段导出（含边界帧切开）与 MP4 多段拼接导出（保留音轨）；`AccessibilityAuditTests` 补多段滑块 id / 标签 / 动作 / 几何
 
 ### 新增：全屏 / 窗口录屏直达
 - 状态栏菜单新增「全屏录屏」「窗口录屏」，并新增两个独立全局热键槽位：全屏录屏默认 ⌥⇧⌘R、窗口录屏默认 ⌥⇧⌘W；不进选区遮罩，直接录鼠标所在屏整屏 / 鼠标下最前面的可见普通窗口（排除自家 App 窗口；窗口按所在屏上的可见交集录制，不随窗口移动）

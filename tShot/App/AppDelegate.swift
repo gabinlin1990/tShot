@@ -305,6 +305,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // 系统级自动化入口：启动期间缓存的 URL / 快捷指令命令补发
         flushPendingAutomationCommands()
+
+        // 调试用（自动滚动闭环遥测）：设置 TSHOT_LONGCAPTURE_DEBUG_RECT 时自动进长截图，不用手拖选区
+        if ProcessInfo.processInfo.environment["TSHOT_LONGCAPTURE_DEBUG_RECT"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.captureFlow.debugBeginLongCaptureFromEnvironmentIfRequested()
+            }
+        }
     }
 
     /// 系统级自动化 URL Scheme（Info.plist 注册的 `tshot://...`）
