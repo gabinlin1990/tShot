@@ -141,6 +141,7 @@ swiftc -O \
   tShot/Domain/RecordingTrim.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/AutoScrollPlan.swift \
+  tShot/Domain/AutoScrollTicker.swift \
   tShot/Domain/BoundedFrameQueue.swift \
   tShot/Domain/AutoScrollFeature.swift \
   tShot/Domain/LongCaptureStreamFeature.swift \
@@ -185,6 +186,8 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCaptureStreamTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
   Tests/Domain/AutoScrollPlanTests.swift \
+  Tests/Domain/AutoScrollLoopTests.swift \
+  Tests/Domain/AutoScrollTickerTests.swift \
   Tests/Capabilities/LongCapture/CanvasBufferTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/DocumentModelTests.swift \
