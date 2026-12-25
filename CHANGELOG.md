@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 新增：可编辑文档覆盖跨屏拼图与多窗口「按实际遮罩出图」
+- 通用能力：`Annotation.mapped(by:)` 把 9 种标注几何按仿射变换映射到合成画布坐标（保留 id / 颜色 / 线宽 / 字号 / 格子大小 / 文本内容）；`CrossScreenCombine.viewToCanvasTransform` / `canvasAnnotations` 把某块屏的视图点坐标换算为拼接画布点坐标（按 placement + canvas 点尺寸，含 y 翻转；水平 / 垂直拼接均支持）
+- 跨屏「拼成一张图」：`crossScreenResults` 额外拼一份未标注组合底图作源图，各屏标注换算到画布点坐标写入文档；`CrossScreenPiece` 增 `unannotatedImage`；重复上次选区的跨屏拼成一张也用成品本身作源图文档
+- 多窗口「按实际遮罩出图」：`composeMultiWindowFinalImage` masked 分支携带未标注遮罩画布底图 + 平移后的标注文档（画布原点 = 视图选区左下）；多窗口确认 / ⌘C / 贴图 / 保存均把文档传给暂存并支持通知「编辑」；「独立截图」仍只读
+- 测试：`DocumentModelTests` 补标注映射 / 跨屏画布变换（133 → 187 项）；全量 60 组 / 5418 项；文档同步（FEATURES / USAGE / ARCHITECTURE / TESTING / CHANGELOG）
+
 ### 新增：可编辑截图文档覆盖更多截图路径 + 确认通知直接「编辑」
 - 重复上次选区：单屏（`startRepeatLastSelection`）确认时携带整屏源图 + 本屏视图选区 + 空标注 / 无变换文档；跨屏重复在「分别当两次截图」路径各自带文档（「拼成一张图」仍只读）
 - 跨屏截图「分别当两次截图」：`crossScreenResults` 每张输出携带该屏整屏源图 / `canvasSize` / 该屏标注 / 该屏变换文档；确认 / ⌘C / 贴图 / 保存 / 跨屏保存各分支统一把文档传给暂存；`promptSaveCrossScreen` 逐张传文档

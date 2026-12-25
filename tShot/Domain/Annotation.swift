@@ -185,6 +185,52 @@ private struct ShapeDTO: Codable {
     }
 }
 
+// MARK: - 几何映射（合成画布换坐标系：跨屏拼图 / 多窗口合成）
+
+extension Annotation {
+    /// 几何按仿射变换映射到另一坐标系（框 / 点 / 折线点 / 文本与马赛克框 / 序号中心）。
+    /// 颜色、稳定 id、`lineWidth`（线宽 / 字号 / 格子大小）、文字内容、字体家族、序号都保持不变：
+    /// 画布点坐标与标注原视图点坐标是同一“点”尺度（跨屏 1x+2x 归一 / 多窗口平铺只改位置与点映射，
+    /// 导出时由输出 CTM 统一换算到画布像素），所以线宽等不能跟着坐标变换再缩一遍。
+    func mapped(by transform: CGAffineTransform) -> Annotation {
+        let newShape: Shape
+        switch shape {
+        case .rectangle(let rect):
+            newShape = .rectangle(Self.mapRect(rect, by: transform))
+        case .ellipse(let rect):
+            newShape = .ellipse(rect: Self.mapRect(rect, by: transform))
+        case .arrow(let from, let to):
+            newShape = .arrow(from: from.applying(transform), to: to.applying(transform))
+        case .line(let from, let to):
+            newShape = .line(from: from.applying(transform), to: to.applying(transform))
+        case .brush(let points):
+            newShape = .brush(points: points.map { $0.applying(transform) })
+        case .highlighter(let points):
+            newShape = .highlighter(points: points.map { $0.applying(transform) })
+        case .text(let rect, let text, let fontFamily):
+            newShape = .text(rect: Self.mapRect(rect, by: transform), text: text, fontFamily: fontFamily)
+        case .step(let center, let number):
+            newShape = .step(center: center.applying(transform), number: number)
+        case .mosaic(let rect):
+            newShape = .mosaic(rect: Self.mapRect(rect, by: transform))
+        }
+        return Annotation(id: id, shape: newShape, color: color, lineWidth: lineWidth)
+    }
+
+    /// 矩形四角映射后的外接矩形（只用于平移 / 均匀缩放；翻转也能得到正宽高）
+    private static func mapRect(_ rect: CGRect, by transform: CGAffineTransform) -> CGRect {
+        let p1 = CGPoint(x: rect.minX, y: rect.minY).applying(transform)
+        let p2 = CGPoint(x: rect.maxX, y: rect.minY).applying(transform)
+        let p3 = CGPoint(x: rect.minX, y: rect.maxY).applying(transform)
+        let p4 = CGPoint(x: rect.maxX, y: rect.maxY).applying(transform)
+        let minX = min(min(p1.x, p2.x), min(p3.x, p4.x))
+        let maxX = max(max(p1.x, p2.x), max(p3.x, p4.x))
+        let minY = min(min(p1.y, p2.y), min(p3.y, p4.y))
+        let maxY = max(max(p1.y, p2.y), max(p3.y, p4.y))
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+}
+
 /// NSColor 的 sRGB 四分量表示（不依赖 NSKeyedArchiver，JSON 可读、跨版本稳定）。
 private struct ColorDTO: Codable {
     var r: Double

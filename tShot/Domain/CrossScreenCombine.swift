@@ -110,6 +110,46 @@ enum CrossScreenCombine {
         return Plan(canvasSize: canvasSize, scale: scale, placed: placed)
     }
 
+    /// 拼接画布的点尺寸（像素尺寸 ÷ 统一后的像素比）
+    static func canvasPointSize(of plan: Plan) -> CGSize {
+        guard plan.scale > 0 else { return .zero }
+        return CGSize(width: plan.canvasSize.width / plan.scale,
+                      height: plan.canvasSize.height / plan.scale)
+    }
+
+    /// 某块参与拼接的图：屏幕视图坐标（点，左下原点）→ 拼接画布坐标（点，左下原点）。
+    ///
+    /// 映射关系：该屏视图里的选区 `viewRect` 对应画布上的 `placement`（像素、左上原点、顶对齐 / 左对齐），
+    /// 画布点尺寸 = `canvasSize ÷ scale`；先归一化到选区内部 (u,v)，再落到 placement，
+    /// 最后把像素翻到画布的「左下原点点坐标」（y 轴翻转）。几何是纯平移 + 缩放（无旋转）。
+    /// 用于把各屏的矢量标注换算到「未标注合成底图」的文档坐标（跨屏拼成一张图的历史再编辑）。
+    static func viewToCanvasTransform(plan: Plan, imageIndex: Int, viewRect: CGRect) -> CGAffineTransform? {
+        guard plan.scale > 0, plan.canvasSize.width > 0, plan.canvasSize.height > 0,
+              !viewRect.isNull, viewRect.width > 0, viewRect.height > 0,
+              viewRect.minX.isFinite, viewRect.minY.isFinite,
+              let placed = plan.placed.first(where: { $0.imageIndex == imageIndex }) else { return nil }
+        let placement = placed.placement
+        guard placement.width > 0, placement.height > 0 else { return nil }
+        let sx = placement.width / (viewRect.width * plan.scale)
+        let sy = placement.height / (viewRect.height * plan.scale)
+        let canvasHeightPoints = plan.canvasSize.height / plan.scale
+        let tx = placement.minX / plan.scale - viewRect.minX * sx
+        let ty = canvasHeightPoints
+            - (placement.minY + placement.height) / plan.scale
+            - viewRect.minY * sy
+        guard sx.isFinite, sy.isFinite, tx.isFinite, ty.isFinite else { return nil }
+        return CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: tx, ty: ty)
+    }
+
+    /// 某块屏的矢量标注 → 拼接画布坐标（调 `viewToCanvasTransform` 做几何映射；颜色 / 线宽等不变）
+    static func canvasAnnotations(_ annotations: [Annotation], plan: Plan,
+                                  imageIndex: Int, viewRect: CGRect) -> [Annotation]? {
+        guard let transform = viewToCanvasTransform(plan: plan, imageIndex: imageIndex, viewRect: viewRect) else {
+            return nil
+        }
+        return annotations.map { $0.mapped(by: transform) }
+    }
+
     /// 按方案把各块图（通常是已渲染标注的选区图）画进一张透明画布；低倍屏的块会被放大到统一像素比。
     static func compose(plan: Plan, images: [CGImage]) -> CGImage? {
         let width = Int(plan.canvasSize.width.rounded())

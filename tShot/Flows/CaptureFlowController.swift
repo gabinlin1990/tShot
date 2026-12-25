@@ -461,11 +461,17 @@ final class CaptureFlowController {
                           let combined = CrossScreenCombine.compose(plan: plan, images: [crop1, crop2]) else {
                         throw CaptureError.cropFailed
                     }
-                    let canvasPoints = CGSize(width: plan.canvasSize.width / plan.scale,
-                                              height: plan.canvasSize.height / plan.scale)
+                    let canvasPoints = CrossScreenCombine.canvasPointSize(of: plan)
                     let union = primary.union(secondary)
+                    // 重复上次选区（跨屏拼成一张）：无标注长图即源图，历史可回编辑 / 裁剪
+                    let combinedDraft = CaptureDocumentDraft(
+                        canvasSize: canvasPoints,
+                        selection: CGRect(origin: .zero, size: canvasPoints),
+                        annotations: [], transform: .identity
+                    )
                     results = [ComposedImage(image: combined, pointSize: canvasPoints,
-                                             globalRect: CGRect(origin: union.origin, size: canvasPoints))]
+                                             globalRect: CGRect(origin: union.origin, size: canvasPoints),
+                                             document: combinedDraft, sourceImage: nil)]
                 }
                 captureLogger.info("重复上次选区（跨屏）: \(results.count) 张，\(preferences.crossScreenOutputMode.rawValue)")
                 if preferences.confirmAction == .save {
@@ -727,6 +733,8 @@ final class CaptureFlowController {
         let transform: OutputTransform
         /// 已把该屏标注烧进去的裁剪图（像素）
         let image: CGImage
+        /// 未标注的该屏裁剪块（像素）：拼成一张图时再拼一份未标注底图作可编辑源图
+        let unannotatedImage: CGImage
         /// 该屏未标注整屏源图 + 画布点尺寸 + 该屏自己的标注（「分别当两次截图」生成可编辑文档用）
         let sourceImage: CGImage
         let canvasSize: CGSize
@@ -779,6 +787,7 @@ final class CaptureFlowController {
                                            screenFrame: target.screen.frame,
                                            viewRect: viewRectForView, globalRect: globalRect,
                                            transform: transformForView, image: rendered,
+                                           unannotatedImage: cropped,
                                            sourceImage: target.snapshot.previewImage,
                                            canvasSize: target.view.bounds.size,
                                            annotations: annotationsForView))
@@ -825,6 +834,7 @@ final class CaptureFlowController {
         }
 
         let images = ordered.map(\.piece.image)
+        let unannotatedImages = ordered.map(\.piece.unannotatedImage)
         let combinePieces = ordered.enumerated().map { slot, item in
             CrossScreenCombine.Piece(
                 imageIndex: slot,
@@ -839,13 +849,38 @@ final class CaptureFlowController {
               let combined = CrossScreenCombine.compose(plan: plan, images: images) else {
             throw CaptureError.cropFailed
         }
-        let canvasPoints = CGSize(width: plan.canvasSize.width / plan.scale,
-                                  height: plan.canvasSize.height / plan.scale)
+        let canvasPoints = CrossScreenCombine.canvasPointSize(of: plan)
         var union = CGRect.null
         for item in ordered { union = union.union(item.piece.globalRect) }
         let outputRect = CGRect(origin: union.isNull ? .zero : union.origin, size: canvasPoints)
+
+        // 拼成一张图的可编辑文档：再拼一份未标注合成底图作源图，把各屏标注换到拼接画布坐标
+        var combinedDraft: CaptureDocumentDraft?
+        var combinedSource: CGImage?
+        if let base = CrossScreenCombine.compose(plan: plan, images: unannotatedImages) {
+            var canvasAnnotations: [Annotation] = []
+            var mappedAll = true
+            for (slot, item) in ordered.enumerated() {
+                guard let mapped = CrossScreenCombine.canvasAnnotations(item.piece.annotations,
+                                                                        plan: plan,
+                                                                        imageIndex: slot,
+                                                                        viewRect: item.piece.viewRect) else {
+                    mappedAll = false
+                    break
+                }
+                canvasAnnotations.append(contentsOf: mapped)
+            }
+            if mappedAll, SelectionGeometry.isValid(CGRect(origin: .zero, size: canvasPoints)) {
+                combinedDraft = CaptureDocumentDraft(canvasSize: canvasPoints,
+                                                     selection: CGRect(origin: .zero, size: canvasPoints),
+                                                     annotations: canvasAnnotations,
+                                                     transform: transform)
+                combinedSource = base
+            }
+        }
         return CrossScreenResult(
-            images: [finishedComposition(image: combined, selection: outputRect, transform: transform)],
+            images: [finishedComposition(image: combined, selection: outputRect, transform: transform,
+                                         document: combinedDraft, sourceImage: combinedSource)],
             lastSelection: lastSelection
         )
     }
@@ -885,12 +920,14 @@ final class CaptureFlowController {
                                                                              transform: transform)
                     if preferences.confirmAction == .save {
                         captureLogger.info("确认截图（多窗口 / 保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                        self.promptSave(result.image, pointSize: result.pointSize)
+                        self.promptSave(result.image, pointSize: result.pointSize,
+                                        document: result.document, sourceImage: result.sourceImage)
                     } else {
                         self.closeMaskWindows()
                         captureLogger.info("确认截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                         self.performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                                  screenRect: result.globalRect)
+                                                  screenRect: result.globalRect,
+                                                  document: result.document, sourceImage: result.sourceImage)
                     }
                 } catch {
                     self.showError(error)
@@ -962,7 +999,8 @@ final class CaptureFlowController {
                     self.closeMaskWindows()
                     captureLogger.info("复制截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                     self.performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                              screenRect: result.globalRect, forcedAction: .copy)
+                                              screenRect: result.globalRect, forcedAction: .copy,
+                                              document: result.document, sourceImage: result.sourceImage)
                 } catch {
                     self.showError(error)
                 }
@@ -1065,7 +1103,8 @@ final class CaptureFlowController {
                                                                              viewRect: viewRect,
                                                                              annotations: annotations,
                                                                              transform: transform)
-                    self.promptSave(result.image, pointSize: result.pointSize)
+                    self.promptSave(result.image, pointSize: result.pointSize,
+                                    document: result.document, sourceImage: result.sourceImage)
                 } catch {
                     self.showError(error)
                 }
@@ -1305,7 +1344,21 @@ final class CaptureFlowController {
         if owner.view.multiWindowOutputMode == .masked {
             let base = try composeMultiWindowMaskedBase(ownerIndex: ownerIndex)
             let rendered = AnnotationRenderer.render(on: base.image, selection: viewRect, annotations: annotations)
-            return finishedComposition(image: rendered, selection: base.globalRect, transform: transform)
+            // 按实际遮罩出图：未标注底图（冻结屏按选中窗口遮罩出的画布）作源图；
+            // 标注从遮罩视图坐标平移到画布点坐标（canvas 原点 = 视图里选区左下角），之后可历史回编辑
+            var draft: CaptureDocumentDraft?
+            if SelectionGeometry.isValid(viewRect) {
+                let canvasSize = viewRect.size
+                let translation = CGAffineTransform(translationX: -viewRect.minX, y: -viewRect.minY)
+                draft = CaptureDocumentDraft(
+                    canvasSize: canvasSize,
+                    selection: CGRect(origin: .zero, size: canvasSize),
+                    annotations: annotations.map { $0.mapped(by: translation) },
+                    transform: transform
+                )
+            }
+            return finishedComposition(image: rendered, selection: base.globalRect, transform: transform,
+                                       document: draft, sourceImage: base.image)
         }
         guard let selection = owner.view.multiWindowSelection,
               let canvas = selection.canvasRect,

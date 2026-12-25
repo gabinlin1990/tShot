@@ -287,6 +287,128 @@ func runDocumentModelTests() -> Int {
     rotatedDraft.transform = OutputTransform(quarterTurns: 1)
     tb.expect(!rotatedDraft.isPristineFullCanvas, "有变换的草稿不算干净")
 
+    // MARK: 8) 标注几何映射 / 跨屏拼接画布坐标换算（合成底图可编辑文档用）
+
+    let move = CGAffineTransform(translationX: 10, y: -4)
+    let scaleBy2 = CGAffineTransform(scaleX: 2, y: 2)
+    let rectAnnotation = Annotation(shape: .rectangle(CGRect(x: 1, y: 2, width: 10, height: 20)),
+                                    color: red, lineWidth: 5)
+    let scaledRect = rectAnnotation.mapped(by: scaleBy2)
+    tb.expectEqual(scaledRect.id, rectAnnotation.id, "mapped 保留稳定 id")
+    tb.expectEqual(scaledRect.shape, .rectangle(CGRect(x: 2, y: 4, width: 20, height: 40)),
+                   "mapped 缩放几何")
+    tb.expectEqual(scaledRect.lineWidth, 5, "mapped 不缩线宽（画布点与视图点同尺度）")
+    tb.expect(scaledRect.color.isEqual(red), "mapped 保留颜色")
+
+    let mapCases: [(Annotation, Annotation.Shape)] = [
+        (Annotation(shape: .rectangle(CGRect(x: 1, y: 2, width: 10, height: 20)), color: red, lineWidth: 4),
+         .rectangle(CGRect(x: 11, y: -2, width: 10, height: 20))),
+        (Annotation(shape: .ellipse(rect: CGRect(x: 3, y: 4, width: 20, height: 10)), color: blue, lineWidth: 5),
+         .ellipse(rect: CGRect(x: 13, y: 0, width: 20, height: 10))),
+        (Annotation(shape: .arrow(from: CGPoint(x: 1, y: 1), to: CGPoint(x: 50, y: 60)), color: green, lineWidth: 3),
+         .arrow(from: CGPoint(x: 11, y: -3), to: CGPoint(x: 60, y: 56))),
+        (Annotation(shape: .line(from: CGPoint(x: 2, y: 2), to: CGPoint(x: 9, y: 9)), color: red, lineWidth: 2),
+         .line(from: CGPoint(x: 12, y: -2), to: CGPoint(x: 19, y: 5))),
+        (Annotation(shape: .brush(points: [CGPoint(x: 0, y: 0), CGPoint(x: 4, y: 6)]), color: blue, lineWidth: 7),
+         .brush(points: [CGPoint(x: 10, y: -4), CGPoint(x: 14, y: 2)])),
+        (Annotation(shape: .highlighter(points: [CGPoint(x: 1, y: 5), CGPoint(x: 20, y: 5)]),
+                    color: gold, lineWidth: 16),
+         .highlighter(points: [CGPoint(x: 11, y: 1), CGPoint(x: 30, y: 1)])),
+        (Annotation(shape: .text(rect: CGRect(x: 5, y: 6, width: 80, height: 30), text: "你好",
+                                 fontFamily: "PingFang SC"), color: textColor, lineWidth: 24),
+         .text(rect: CGRect(x: 15, y: 2, width: 80, height: 30), text: "你好", fontFamily: "PingFang SC")),
+        (Annotation(shape: .step(center: CGPoint(x: 15, y: 15), number: 7), color: red, lineWidth: 32),
+         .step(center: CGPoint(x: 25, y: 11), number: 7)),
+        (Annotation(shape: .mosaic(rect: CGRect(x: 10, y: 20, width: 40, height: 30)),
+                    color: .white, lineWidth: 12),
+         .mosaic(rect: CGRect(x: 20, y: 16, width: 40, height: 30)))
+    ]
+    for (index, item) in mapCases.enumerated() {
+        let mapped = item.0.mapped(by: move)
+        tb.expectEqual(mapped.shape, item.1, "mapped 平移形态 \(index)")
+        tb.expectEqual(mapped.id, item.0.id, "mapped 平移保留 id \(index)")
+        tb.expectEqual(mapped.lineWidth, item.0.lineWidth, "mapped 平移保留 lineWidth \(index)")
+        tb.expect(mapped.color.isEqual(item.0.color), "mapped 平移保留颜色 \(index)")
+    }
+
+    // 跨屏拼接：视图点 → 拼接画布点（水平 2x 两块 / 垂直排列 / 未知块 / 零选区 / 零 scale）
+    let horizontalPlan = CrossScreenCombine.Plan(
+        canvasSize: CGSize(width: 800, height: 400), scale: 2,
+        placed: [
+            CrossScreenCombine.Placed(imageIndex: 0,
+                                      placement: CGRect(x: 0, y: 0, width: 400, height: 200),
+                                      targetPixelSize: CGSize(width: 400, height: 200)),
+            CrossScreenCombine.Placed(imageIndex: 1,
+                                      placement: CGRect(x: 400, y: 0, width: 400, height: 200),
+                                      targetPixelSize: CGSize(width: 400, height: 200))
+        ]
+    )
+    tb.expectEqual(CrossScreenCombine.canvasPointSize(of: horizontalPlan), CGSize(width: 400, height: 200),
+                   "拼接画布点尺寸 = 像素 ÷ scale")
+    tb.expectEqual(CrossScreenCombine.canvasPointSize(
+        of: CrossScreenCombine.Plan(canvasSize: CGSize(width: 10, height: 10), scale: 0, placed: [])),
+                   .zero, "scale 0 → 画布点尺寸 .zero")
+    if let leftTf = CrossScreenCombine.viewToCanvasTransform(
+        plan: horizontalPlan, imageIndex: 0, viewRect: CGRect(x: 10, y: 20, width: 100, height: 50)
+    ),
+       let rightTf = CrossScreenCombine.viewToCanvasTransform(
+        plan: horizontalPlan, imageIndex: 1, viewRect: CGRect(x: 5, y: 6, width: 80, height: 40)
+    ) {
+        tb.expectEqual(CGPoint(x: 10, y: 20).applying(leftTf), CGPoint(x: 0, y: 100),
+                       "左块选区左下 → 画布 (0,100)")
+        tb.expectEqual(CGPoint(x: 110, y: 70).applying(leftTf), CGPoint(x: 200, y: 200),
+                       "左块选区右上 → 画布 (200,200)")
+        tb.expectEqual(CGPoint(x: 5, y: 6).applying(rightTf), CGPoint(x: 200, y: 100),
+                       "右块选区左下 → 画布 (200,100)")
+        tb.expectEqual(CGPoint(x: 85, y: 46).applying(rightTf), CGPoint(x: 400, y: 200),
+                       "右块选区右上 → 画布 (400,200)")
+        let mapped = CrossScreenCombine.canvasAnnotations(
+            [Annotation(shape: .rectangle(CGRect(x: 10, y: 20, width: 100, height: 50)),
+                        color: red, lineWidth: 4)],
+            plan: horizontalPlan, imageIndex: 0, viewRect: CGRect(x: 10, y: 20, width: 100, height: 50)
+        )
+        tb.expectEqual(mapped?.first?.shape, .rectangle(CGRect(x: 0, y: 100, width: 200, height: 100)),
+                       "跨屏标注换算到画布选区（线宽保持 4）")
+        tb.expectEqual(mapped?.first?.lineWidth, 4, "跨屏标注换算线宽不变")
+    } else {
+        tb.expect(false, "水平拼接画布变换生成失败")
+    }
+    tb.expect(CrossScreenCombine.viewToCanvasTransform(
+        plan: horizontalPlan, imageIndex: 9, viewRect: CGRect(x: 0, y: 0, width: 10, height: 10)) == nil,
+              "未知块下标 → 变换 nil")
+    tb.expect(CrossScreenCombine.viewToCanvasTransform(
+        plan: horizontalPlan, imageIndex: 0, viewRect: CGRect(x: 0, y: 0, width: 0, height: 10)) == nil,
+              "零宽选区 → 变换 nil")
+
+    let verticalPlan = CrossScreenCombine.Plan(
+        canvasSize: CGSize(width: 400, height: 800), scale: 2,
+        placed: [
+            CrossScreenCombine.Placed(imageIndex: 0,
+                                      placement: CGRect(x: 0, y: 0, width: 400, height: 400),
+                                      targetPixelSize: CGSize(width: 400, height: 400)),
+            CrossScreenCombine.Placed(imageIndex: 1,
+                                      placement: CGRect(x: 0, y: 400, width: 400, height: 400),
+                                      targetPixelSize: CGSize(width: 400, height: 400))
+        ]
+    )
+    if let topTf = CrossScreenCombine.viewToCanvasTransform(
+        plan: verticalPlan, imageIndex: 0, viewRect: CGRect(x: 10, y: 20, width: 100, height: 80)
+    ),
+       let bottomTf = CrossScreenCombine.viewToCanvasTransform(
+        plan: verticalPlan, imageIndex: 1, viewRect: CGRect(x: 10, y: 20, width: 100, height: 80)
+    ) {
+        tb.expectEqual(CGPoint(x: 10, y: 20).applying(topTf), CGPoint(x: 0, y: 200),
+                       "垂直上块选区左下 → 画布上半 (0,200)")
+        tb.expectEqual(CGPoint(x: 110, y: 100).applying(topTf), CGPoint(x: 200, y: 400),
+                       "垂直上块选区右上 → 画布顶 (200,400)")
+        tb.expectEqual(CGPoint(x: 10, y: 20).applying(bottomTf), CGPoint(x: 0, y: 0),
+                       "垂直下块选区左下 → 画布原点 (0,0)")
+        tb.expectEqual(CGPoint(x: 110, y: 100).applying(bottomTf), CGPoint(x: 200, y: 200),
+                       "垂直下块选区右上 → 画布中缝 (200,200)")
+    } else {
+        tb.expect(false, "垂直拼接画布变换生成失败")
+    }
+
     if tb.failures == 0 {
         print("✅ DocumentModel \(tb.checks) 项断言全部通过")
     } else {
