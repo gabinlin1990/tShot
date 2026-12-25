@@ -1,7 +1,9 @@
 #!/bin/bash
 # 打 Release 包 + 生成 appcast.json（自建更新器用）。
-# 用法: bash scripts/make-release.sh ["更新说明"]
+# 用法: bash scripts/make-release.sh --notes-file <当前版本更新说明.md>
+#       或 bash scripts/make-release.sh ["更新说明"]（兼容旧用法）
 # 产物: build/release/tShot-<版本>.zip、build/release/appcast.json
+# 更新说明 / appcast history 的唯一出处：docs/RELEASE_NOTES.md（面向用户，功能 / 修复 / 优化）
 # 签名: 默认用 Apple Development 证书（个人团队，Team 47P7D42GZW）签名 —— TCC 授权按「identifier + 证书」
 #       记录，换版本重建后仍然有效（不再每次更新都要重新授权屏幕录制）。
 #       可用 TSHOT_SIGN_IDENTITY / TSHOT_DEVELOPMENT_TEAM 覆盖；设 TSHOT_ADHOC=1 退回 ad-hoc 签名。
@@ -9,7 +11,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 REPO="${TSHOT_REPO:-gabinlin1990/tShot}"
-NOTES="${1:-}"
+if [ "${1:-}" = "--notes-file" ]; then
+  [ -n "${2:-}" ] && [ -f "$2" ] || { echo "找不到更新说明文件：${2:-}" >&2; exit 1; }
+  NOTES="$(cat "$2")"
+else
+  NOTES="${1:-}"
+fi
 
 VER=$(grep -m1 '"MARKETING_VERSION"' tShot.xcodeproj/project.xcproj | sed -E 's/.*: *"([^"]+)".*/\1/')
 if [ -z "$VER" ]; then
@@ -58,16 +65,15 @@ echo "==> 生成 appcast.json"
 python3 - "$VER" "$ZIP_URL" "$SHA" "$NOTES" > build/release/appcast.json <<'PY'
 import json, re, sys
 version, zip_url, sha, notes = sys.argv[1:5]
-# history：从 CHANGELOG.md 摘出每个已发布版本的说明（新→旧），跨版本更新时客户端会把
-# 「当前版本之后到目标版本」的所有版本说明都列出来（UpdateFeed.notesSince）
+# history：从 docs/RELEASE_NOTES.md 摘出每个已发布版本的**用户可见**说明（新→旧），
+# 跨版本更新时客户端会把「当前版本之后到目标版本」的所有版本说明都列出来（UpdateFeed.notesSince）。
+# 技术细节只写 CHANGELOG.md，不进 appcast（避免把内部实现暴露给用户）。
 history = []
 try:
-    with open("CHANGELOG.md", encoding="utf-8") as fh:
-        changelog = fh.read()
-    for match in re.finditer(r"^## \[([^\]]+)\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.S | re.M):
+    with open("docs/RELEASE_NOTES.md", encoding="utf-8") as fh:
+        release_notes = fh.read()
+    for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\][^\n]*\n(.*?)(?=^## \[|\Z)", release_notes, re.S | re.M):
         entry_version = match.group(1).strip()
-        if not re.match(r"^\d+\.\d+\.\d+$", entry_version):
-            continue  # 跳过 [Unreleased] 等
         body = match.group(2).strip()
         if body:
             history.append({"version": entry_version, "notes": body})
@@ -89,7 +95,9 @@ echo "  build/release/${ZIP_NAME}"
 echo "  build/release/appcast.json"
 echo "  sha256 = ${SHA}"
 echo
-echo "下一步（上传到 GitHub Releases）："
-echo "  git tag v${VER} && git push origin v${VER}"
-echo "  gh release create v${VER} build/release/${ZIP_NAME} build/release/appcast.json --title \"v${VER}\" --notes \"${NOTES}\""
-echo "  （没有 gh CLI：网页 Releases → Draft a new release → 选 v${VER} → 上传上面两个文件 → Publish）"
+echo "下一步："
+echo "  - 完整一键发版（自动升版本 / 提交 / tag / 推送 / GitHub Release）：bash scripts/release.sh"
+echo "  - 或手动上传（注意：手动流程需自己保证版本号与 CHANGELOG / RELEASE_NOTES 已归档）："
+echo "      git tag v${VER} && git push origin v${VER}"
+echo "      gh release create v${VER} build/release/${ZIP_NAME} build/release/appcast.json --title \"v${VER}\" --notes \"${NOTES}\""
+echo "      （没有 gh CLI：网页 Releases → Draft a new release → 选 v${VER} → 上传上面两个文件 → Publish）"

@@ -24,6 +24,11 @@
 ### 修复：设置页顶部长副标题贴线难看
 - 去掉设置页页头的副标题说明行（快捷键页「八个全局快捷键：…」等 6 页长副标题），页头只保留大标题 + 分隔线，高度 44 → 34pt，不再出现文字贴着分隔线像下划线的观感
 
+### 开发：一键发版脚本与面向用户的发版说明
+- 新增通用发版脚本 `scripts/release.sh` + 项目配置 `scripts/release.conf`：校验发版说明 → 跑测试 → 升版本号 / 构建号 → 归档 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` → `make-release.sh` 打包 → 提交 `release: vX.Y.Z（简述）` → 打 tag → 推送 → `gh release create`
+- 新增 `docs/RELEASE_NOTES.md` 作为用户可见发版说明唯一出处：按 `功能 / 修复 / 优化` 分类、只写产品层面不提技术细节；GitHub Release 正文、App 内更新弹窗与 appcast `history` 都取它（`make-release.sh` 不再从 `CHANGELOG.md` 摘技术条目进 history）
+- 新增项目发版 skill `.opencode/skills/release/SKILL.md`；同步 `docs/RELEASE.md`、`AGENTS.md`
+
 ## [1.0.44] - 2026-12-24
 
 ### 修复：发现新版本更新说明滚动不够丝滑（对妙控鼠标 / 触控板更友好）
