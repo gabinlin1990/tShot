@@ -88,6 +88,8 @@ func runAutoScrollPlanTests() -> Int {
                   "同一个失败数不再干等 → 用当前（已减半）步长探一步")
     tb.expectEqual(failing.lines, policy.baseLines / 2, "试探那一拍不再重复减半")
     tb.expectEqual(failing.respondedFailureCount, 1, "试探不改变失败计数记忆")
+    tb.expectEqual(failing.next(.init(consecutiveFailures: 1)), .wait(after: policy.holdAfterFailure),
+                  "同一失败数只试探一次：再下一拍回到等待（反馈滞后时不会每拍都发滚）")
 
     tb.expectEqual(failing.next(.init(consecutiveFailures: 2)), .wait(after: policy.holdAfterFailure),
                   "试探又拼不上（失败数 1→2）：新的失败数 → 再停一拍")

@@ -127,6 +127,8 @@ struct AutoScrollPlan: Equatable, Sendable {
     /// 用来区分「新的失败」和「停过一拍、反馈里还是同一个失败数」——后者必须发一小步试探，
     /// 否则不滚动 → 画面不动 → 永远等不到新帧把 consecutiveFailures 清零 → 卡死到无进度误停
     private(set) var respondedFailureCount: Int = 0
+    /// 已经为哪一档连续失败发过「小步试探」滚动（同一失败数只探一次，其余拍继续等反馈）
+    private(set) var probedFailureCount: Int = 0
     /// 上一拍发过 wait（停顿/失败等待）：等这一拍（停顿结束）再结算一次换算测量。
     /// 不停顿就结算会把「还在路上的滚动行数」算进分母 → 每行像素被低估、目标步长翻倍
     private var awaitingSettle = false
@@ -158,12 +160,18 @@ struct AutoScrollPlan: Equatable, Sendable {
         if feedback.consecutiveFailures > 0 {
             if feedback.consecutiveFailures == respondedFailureCount {
                 // 已经为这个失败数停过一拍，反馈里还是同一个数（没有新帧拼上把它清零）：
-                // 不能再接着等 —— 不滚就没有画面位移、就没有新帧、失败永远清不掉。
-                // 用减半后的步长发一小步试探：拼上了自然清零，拼不上失败数会累加到阈值
-                stepsInBurst += 1
-                totalSteps += 1
-                linesSinceMeasurement += lines
-                return .scroll(lines: lines, after: policy.stepInterval)
+                // 不能一直干等（不滚 → 画面不动 → 永远等不到新帧清零失败），
+                // 但也不能每拍都发试探滚（反馈滞后时同一失败数会连着出现好多拍，会把滚动量怼爆）——
+                // 每一档失败只发一次小步试探，其余拍继续等新帧把失败数清零或累加
+                if probedFailureCount != feedback.consecutiveFailures {
+                    probedFailureCount = feedback.consecutiveFailures
+                    stepsInBurst += 1
+                    totalSteps += 1
+                    linesSinceMeasurement += lines
+                    return .scroll(lines: lines, after: policy.stepInterval)
+                }
+                awaitingSettle = true
+                return .wait(after: policy.holdAfterFailure)
             }
             respondedFailureCount = feedback.consecutiveFailures
             stepsInBurst = 0
@@ -173,6 +181,7 @@ struct AutoScrollPlan: Equatable, Sendable {
             return .wait(after: policy.holdAfterFailure)
         }
         respondedFailureCount = 0
+        probedFailureCount = 0
         // 一轮发满 → 停顿一下，并让步长慢慢恢复到目标
         if stepsInBurst >= policy.burstSteps {
             stepsInBurst = 0

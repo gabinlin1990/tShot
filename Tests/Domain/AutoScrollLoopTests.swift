@@ -41,6 +41,26 @@ private struct ClosedLoopWorld {
     var failFromFrame: Int? = nil
     /// 仿真时间上限（防死循环）
     var maxSimulatedTime: TimeInterval = 90
+    /// 非 nil 时按这个种子给配准耗时 / 抓帧间隔 / 计时器加确定性抖动 + 偶发卡顿（属性测试用）；
+    /// nil = 完全确定的理想时序（所有固定场景保持原样）
+    var jitterSeed: UInt64? = nil
+}
+
+/// 确定性 64 位伪随机（SplitMix64）：同一种子 → 同一串数，CI 上可复现
+private struct SplitMix64 {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed &+ 0x9E3779B97F4A7C15 }
+    mutating func next() -> UInt64 {
+        state = state &+ 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+    /// 0..1 均匀分布
+    mutating func unit() -> Double { Double(next() >> 11) / Double(UInt64.max >> 11) }
+    /// low...high 均匀分布
+    mutating func range(_ low: Double, _ high: Double) -> Double { low + (high - low) * unit() }
 }
 
 private struct ClosedLoopResult {
@@ -93,6 +113,8 @@ private final class ClosedLoopSimulator {
 
     // tick（autoScrollQueue）
     var nextTickAt: TimeInterval? = 0.15
+    /// 抖动源（world.jitterSeed 非 nil 时启用）
+    var rng: SplitMix64?
 
     var result = ClosedLoopResult()
 
@@ -100,6 +122,7 @@ private final class ClosedLoopSimulator {
         self.world = world
         self.plan = AutoScrollPlan(policy: world.policy)
         self.maxScroll = Double(max(0, world.documentHeight - world.viewportHeight))
+        self.rng = world.jitterSeed.map { SplitMix64(seed: $0) }
     }
 
     func run() -> ClosedLoopResult {
@@ -148,13 +171,26 @@ private final class ClosedLoopSimulator {
         // 帧间位移 = 这一帧和上一帧抓到的页面位置差（≈「快速对比」估到的位移）
         let shift = lastCaptureOffset.map { Int((scrollOffset - $0).rounded()) } ?? 0
         lastCaptureOffset = scrollOffset
-        let readyAt = max(now, workFreeAt) + world.frameProcessDelay
+        var processDelay = world.frameProcessDelay
+        if var rng {
+            processDelay *= rng.range(0.7, 1.3)
+            self.rng = rng
+        }
+        let readyAt = max(now, workFreeAt) + processDelay
         workFreeAt = readyAt
         pendingFrames.append((frameCounter, now, shift, readyAt))
         frameCounter += 1
         result.capturedFrames += 1
         result.maxFrameShift = max(result.maxFrameShift, shift)
-        nextCaptureAt = now + pacer.interval
+        if var rng {
+            let jitter = rng.range(0.8, 1.2)
+            // 偶发抓帧慢半拍（系统繁忙 / 抓屏超时）：约 4%
+            let stall: TimeInterval = rng.unit() < 0.04 ? rng.range(0.06, 0.18) : 0
+            self.rng = rng
+            nextCaptureAt = now + pacer.interval * jitter + stall
+        } else {
+            nextCaptureAt = now + pacer.interval
+        }
     }
 
     private func process(_ frame: (index: Int, captureAt: TimeInterval, shiftPx: Int, readyAt: TimeInterval)) {
@@ -199,6 +235,14 @@ private final class ClosedLoopSimulator {
         }
     }
 
+    /// 计时器 leeway 抖动（0~10ms，对应控制器 schedule 的 leeway）；无抖动源时为 0
+    private func nextTimerJitter() -> TimeInterval {
+        guard var rng else { return 0 }
+        let jitter = rng.range(0, 0.01)
+        self.rng = rng
+        return jitter
+    }
+
     private func tick() {
         result.tickCount += 1
         let linesBefore = plan.lines
@@ -209,11 +253,11 @@ private final class ClosedLoopSimulator {
             result.scrollTicks += 1
             result.emittedLines += Int(lines)
             pendingScrolls.append((now + world.scrollDelay, Double(lines) * world.pxPerLine))
-            nextTickAt = now + after
+            nextTickAt = now + after + nextTimerJitter()
         case .wait(let after):
             result.waitTicks += 1
             if visibleFeedback.consecutiveFailures > 0 { result.waitWithFailures += 1 }
-            nextTickAt = now + after
+            nextTickAt = now + after + nextTimerJitter()
         case .stop(let reason):
             result.stopReason = reason
         }
@@ -367,6 +411,89 @@ func runAutoScrollLoopTests() -> Int {
         tb.expect(r.endTime < 6, "连续失败：应及时停，不空转（\(r.endTime)s）")
         tb.expect(!r.timedOut, "连续失败：不应超时")
     }
+
+    // ============================================================
+    // MARK: - 随机世界属性测试（确定性种子：抖动 + 偶发卡顿 + 随机尺寸/参数）
+    // ============================================================
+
+    // 每个种子生成一个世界：视口 800~1600px、文档 3~10 屏、每行 15~60px、
+    // 反馈滞后 0~200ms、配准 30~100ms，再叠上计时器 leeway / 抓帧间隔 / 配准耗时抖动与偶发卡顿。
+    // 断言不变量：不超时；最终停在 noProgress 且**必须真的滚到了底**（旧 bug 就是没到底却报 noProgress）；
+    // 画布覆盖文档；步长在 [minLines, maxLines] 内。
+    for seed in UInt64(1)...24 {
+        var rng = SplitMix64(seed: seed)
+        var w = ClosedLoopWorld()
+        w.viewportHeight = Int(rng.range(800, 1600).rounded())
+        w.documentHeight = w.viewportHeight * Int(rng.range(3, 10).rounded())
+        w.pxPerLine = rng.range(15, 60)
+        w.scrollDelay = rng.range(0.01, 0.04)
+        w.frameProcessDelay = rng.range(0.03, 0.10)
+        w.feedbackPublishDelay = rng.range(0, 0.20)
+        w.failShiftPx = Int(Double(w.viewportHeight) * 0.75)
+        w.jitterSeed = seed
+        let r = runLoop(w)
+        let tag = "随机世界 seed=\(seed) vh=\(w.viewportHeight) doc=\(w.documentHeight) pxLine=\(Int(w.pxPerLine)) lag=\(Int(w.feedbackPublishDelay * 1000))ms"
+        tb.expect(!r.timedOut, "\(tag)：不应超时（t=\(r.endTime)）")
+        tb.expect(isNoProgress(r.stopReason), "\(tag)：应无进度停，实际 \(String(describing: r.stopReason))")
+        tb.expect(r.reachedBottom, "\(tag)：报无进度就必须真的滚到底（偏移 \(Int(r.scrollOffset))/\(Int(Double(w.documentHeight - w.viewportHeight)))）")
+        if r.failedFrames == 0 {
+            tb.expect(r.canvasHeight >= w.documentHeight - w.viewportHeight,
+                      "\(tag)：无失败帧时画布覆盖文档（\(r.canvasHeight)/\(w.documentHeight)）")
+        } else {
+            // 失败帧按设计会留缺口（不猜位移），只要求画布确实长起来了
+            tb.expect(r.canvasHeight > w.viewportHeight, "\(tag)：有失败帧但画布仍在增长（\(r.canvasHeight)）")
+        }
+        tb.expect(r.finalLines >= policy.minLines && r.finalLines <= policy.maxLines,
+                  "\(tag)：步长夹在上下限内（\(r.finalLines)）")
+    }
+
+    // ============================================================
+    // MARK: - 参数扫掠：默认附近稳健区 + 过密节拍的兜底行为
+    // ============================================================
+
+    // 苛刻世界：反馈滞后 150ms + 配准 80ms + 每行 50px + 抖动。
+    // - stepInterval 0.07 / 0.12（默认及更慢）属稳健区：各 holdAfterFailure × burstSteps 都应滚到底后无进度停
+    //   （允许偶发失败帧，但失败后要能恢复继续滚）；
+    // - stepInterval 0.05（比抓帧/配准周期还密）：不要求成功，但只允许「到底无进度停」或「及时 tooManyFailures 收工」，
+    //   不允许卡住 / 超时 / 没到底却报无进度（实测 0.05 下多拍滚动会叠进同一帧 → 连续拼不上，靠阈值兜底）。
+    var sweepStable = 0
+    var sweepDegraded = 0
+    for stepInterval in [0.05, 0.07, 0.12] {
+        for holdAfterFailure in [0.5, 0.9] {
+            for burstSteps in [3, 4, 6] {
+                var p = AutoScrollPolicy()
+                p.stepInterval = stepInterval
+                p.holdAfterFailure = holdAfterFailure
+                p.burstSteps = burstSteps
+                var w = ClosedLoopWorld()
+                w.feedbackPublishDelay = 0.15
+                w.frameProcessDelay = 0.08
+                w.pxPerLine = 50
+                w.policy = p
+                w.jitterSeed = 1000 &+ UInt64(sweepStable + sweepDegraded)
+                let r = runLoop(w)
+                let tag = "扫掠 step=\(stepInterval) hold=\(holdAfterFailure) burst=\(burstSteps)"
+                tb.expect(!r.timedOut, "\(tag)：不应超时")
+                tb.expect(r.finalLines >= p.minLines && r.finalLines <= p.maxLines,
+                          "\(tag)：步长夹在上下限内（\(r.finalLines)）")
+                if isNoProgress(r.stopReason) {
+                    tb.expect(r.reachedBottom, "\(tag)：报无进度就必须真的滚到底")
+                } else {
+                    tb.expect(isTooManyFailures(r.stopReason),
+                              "\(tag)：只允许无进度 / 连续失败两种收工原因（实际 \(String(describing: r.stopReason))）")
+                }
+                if stepInterval >= 0.07 {
+                    tb.expect(isNoProgress(r.stopReason), "\(tag)（稳健区）：应无进度停，实际 \(String(describing: r.stopReason))")
+                    tb.expect(r.reachedBottom, "\(tag)（稳健区）：应滚到底")
+                    sweepStable += 1
+                } else {
+                    sweepDegraded += 1
+                }
+            }
+        }
+    }
+    tb.expectEqual(sweepStable, 12, "稳健区扫掠 2×2×3 = 12 档")
+    tb.expectEqual(sweepDegraded, 6, "过密节拍（0.05）兜底行为扫掠 1×2×3 = 6 档")
 
     // ============================================================
     // MARK: - 结果

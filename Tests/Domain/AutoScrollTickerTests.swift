@@ -59,6 +59,9 @@ func runAutoScrollTickerTests() -> Int {
     tb.expectEqual(failing.tick(.init(feedback: failedInput)),
                    .scroll(lines: policy.baseLines / 2, nextDelay: policy.stepInterval),
                    "同一失败数第二拍：用小步长试探（不透传成第二次等待）")
+    tb.expectEqual(failing.tick(.init(feedback: failedInput)),
+                   .wait(nextDelay: policy.holdAfterFailure),
+                   "同一失败数只探一次：第三拍回到等待")
 
     // 无进度（画布高度一直不变）累积到阈值 → 收工
     var stuck = AutoScrollTicker()
