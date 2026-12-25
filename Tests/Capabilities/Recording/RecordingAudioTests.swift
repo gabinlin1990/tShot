@@ -961,7 +961,9 @@ func runRecordingAudioTests() -> Int {
         options.capturesMicrophone = true
         _ = aRun { try await recorder.start(region: region, outputURL: outputURL, options: options) }
         tb.expectEqual(writer.startedIncludesAudio, true, "麦克风失败但有系统声音：仍加音轨")
-        tb.expectEqual(recorder.microphoneStartFailureDescription, "麦克风采集失败：没权限", "记录失败原因文案")
+        tb.expectEqual(recorder.microphoneStartFailureDescription,
+                       L10n.t("麦克风采集失败：没权限", "Microphone capture failed: 没权限"),
+                       "记录失败原因文案")
         if let video = aVideoBuffer(ptsSeconds: 0) { stream.emit(video) }
         if let sysBuffer = aCanonicalBuffer(left: [0.25, 0.25], right: [0.25, 0.25], pts: aPTS(seconds: 0.2)) {
             stream.emitAudio(sysBuffer)

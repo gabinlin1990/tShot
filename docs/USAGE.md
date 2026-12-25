@@ -26,6 +26,7 @@ macOS 的 TCC 要求用户手动授权，只需一次：
 | 操作 | 效果 |
 |---|---|
 | 当前热键（默认 **⌥⌘A**）/ 菜单栏图标 → 截图 | 唤起遮罩（屏幕冻结）；菜单里「截图」右侧显示的是当前生效热键 |
+| **系统级自动化入口**（快捷指令 / `tshot://`） | 快捷指令 App：8 个动作（选区截图 / 全屏截图 / 窗口截图 / 选区文字识别 / 取色 / 贴最近一张截图 / 打开历史截图 / 重复上次选区截图）。终端 / 脚本：`open "tshot://capture"`（其他动作：`capture-fullscreen` / `capture-window` / `ocr` / `color-picker` / `pin-latest` / `history` / `repeat-last`）。只触发、不等待完成、不回传结果、不带参数；流程占用时拒绝（快捷指令显示错误，URL 顶部轻提示）；不控制录屏 |
 | tShot 窗口 / 遮罩在前台时按 **⌘Q** | 退出 tShot（App 菜单里的「退出 tShot ⌘Q」；状态栏右键菜单里也有「退出 tShot」）——tShot 是 accessory App，补了最小 `NSApp.mainMenu` 才让 ⌘Q 在激活时生效 |
 | 菜单「设置…」（⌘,） | 左侧分区导航 + 右侧简洁表单：**截图**（默认保存行为 / 自动保存与默认目录 / 图片格式 + `?` 说明 / 图片质量 / 截图暂存 1–30 张）、**录屏**（默认保存行为 / 默认保存目录 / 视频格式 + `?` 说明 / GIF 采样率 + `?` 说明）、**标注**（工具样式说明 + 恢复默认 + **工具区快捷键编辑表**：键帽样式展示、点击录制新键位、冲突红框拒绝、单条 / 全部恢复默认）、**OCR**（识别精度精确/快速 + **识别语言**两列复选框：20 种主流语言默认全选、至少保留一种，按系统 Vision 支持范围过滤 + **运行依赖**：依赖库 `Vision.framework`、最低系统版本 `macOS 14.0`、当前系统版本与是否满足）、**快捷键**（八个录制框：截图 / 全屏截图 / 窗口截图 / 录屏 / 贴图 / 历史截图 / 文字识别 / 取色，冲突会红边提示）、**通用**（语言 / 状态栏 / 开机自启） |
 | 悬停 / 点击设置里文件类型旁的 `?` | 悬停显示 tooltip，点击弹出气泡显示当前图片 / 视频格式在当前界面语言下的说明（PNG 无损支持透明、JPEG 有损兼容、HEIC 体积小、TIFF 无损最大、MP4 兼容性最好、GIF 256 色动图不含声音）与 GIF 采样率说明；切语言后说明同步换语言 |
@@ -99,4 +100,4 @@ macOS 的 TCC 要求用户手动授权，只需一次：
 
 换热键：状态栏菜单 →「设置…」里直接录制；截图默认 `HotKeyConfig.defaultValue`（⌥⌘A）、全屏截图默认 `HotKeyConfig.fullScreenDefaultValue`（⌥⌘F）、窗口截图默认 `HotKeyConfig.windowDefaultValue`（⌥⌘W）、录屏默认 `HotKeyConfig.recordingDefaultValue`（⌥⌘R）、贴图默认 `HotKeyConfig.pinDefaultValue`（⌥⌘P）、历史截图默认 `HotKeyConfig.historyDefaultValue`（⌥⌘H）、文字识别默认 `HotKeyConfig.ocrDefaultValue`（⌥⌘O）、取色默认 `HotKeyConfig.colorPickerDefaultValue`（⌥⌘C），按 `HotKeySlot`（capture / fullScreen / window / recording / pin / history / ocr / colorPicker）分别存 UserDefaults；与其它槽位冲突会红边拒绝保存。选区工具区快捷键在 设置 → 标注页 点击键帽录制，默认值见上表。
 
-界面动效尊重系统「减弱动态效果」：开启后遮罩 / 贴图 / 缩略通知跳过淡入淡出动画。VoiceOver 开启时，键盘切工具、复制取色、OCR 开始 / 完成 / 失败、快捷键速查打开、快捷键不可用原因等会播报 announcement。
+界面动效尊重系统「减弱动态效果」：开启后遮罩 / 贴图 / 缩略通知跳过淡入淡出动画。浮窗配色尊重「增强对比度」与「降低透明度」，切换系统设置即时生效。VoiceOver 开启时，键盘切工具、复制取色、OCR 开始 / 完成 / 失败、快捷键速查打开、快捷键不可用原因等会播报 announcement；录屏控制条 / 录屏预览 / OCR 结果 / 历史截图窗口支持键盘焦点循环（`Tab` / 方向键 / 空格 / 回车 / `Esc`）与 VoiceOver 标签 / 值 / 帮助，裁剪条起点 / 终点可用方向键或 VoiceOver 增减微调。

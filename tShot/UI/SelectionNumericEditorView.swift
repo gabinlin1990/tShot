@@ -35,7 +35,7 @@ final class SelectionNumericEditorView: NSView, NSTextFieldDelegate {
             field.cell?.isScrollable = true
             field.cell?.wraps = false
             field.wantsLayer = true
-            field.layer?.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.14).cgColor
+            field.layer?.backgroundColor = PanelStyle.currentPalette.buttonFillColor.cgColor
             field.layer?.cornerRadius = 3
             field.stringValue = String(values[item.field])
             field.delegate = self
@@ -93,8 +93,8 @@ final class SelectionNumericEditorView: NSView, NSTextFieldDelegate {
         CATransaction.setDisableActions(true)
         for (key, control) in fields {
             let active = key == field
-            control.layer?.backgroundColor = NSColor(calibratedWhite: 1,
-                                                     alpha: active ? 0.30 : 0.14).cgColor
+            let palette = PanelStyle.currentPalette
+            control.layer?.backgroundColor = (active ? palette.buttonHoverFillColor : palette.buttonFillColor).cgColor
         }
         CATransaction.commit()
     }
@@ -159,7 +159,7 @@ final class SelectionNumericEditorView: NSView, NSTextFieldDelegate {
         PanelStyle.fillPanel(in: bounds, cornerRadius: 7)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 10, weight: .medium),
-            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.62)
+            .foregroundColor: PanelStyle.currentPalette.textSecondary
         ]
         for item in layout.items {
             let rect = localRect(item.labelRect)

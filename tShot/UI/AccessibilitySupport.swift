@@ -93,6 +93,16 @@ extension NSView {
     func announceAccessibility(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
         AccessibilityAnnouncement.post(message, priority: priority)
     }
+
+    /// 键盘焦点环（自绘控件用；Increase Contrast 时自动加粗）
+    func drawAccessibilityFocusRing(in rect: CGRect, cornerRadius: CGFloat,
+                                    palette: PanelStyle.Palette = PanelStyle.currentPalette) {
+        let path = NSBezierPath(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5),
+                                xRadius: cornerRadius, yRadius: cornerRadius)
+        path.lineWidth = palette.focusRingWidth
+        palette.focusRingColor.setStroke()
+        path.stroke()
+    }
 }
 
 /// VoiceOver 操作反馈的统一出口（不依赖具体视图；应用级公告）

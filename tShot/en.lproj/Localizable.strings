@@ -1,0 +1,10 @@
+"automation.action.description" = "Trigger a tShot action from Shortcuts.";
+"automation.action.dialog" = "Triggered tShot.";
+"automation.capture.title" = "Capture Selection";
+"automation.capture-fullscreen.title" = "Capture Full Screen";
+"automation.capture-window.title" = "Capture Window";
+"automation.ocr.title" = "Recognize Text in Selection";
+"automation.color-picker.title" = "Pick Color";
+"automation.pin-latest.title" = "Pin Latest Screenshot";
+"automation.history.title" = "Open Screenshot History";
+"automation.repeat-last.title" = "Repeat Last Selection Capture";

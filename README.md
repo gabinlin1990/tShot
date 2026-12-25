@@ -1,12 +1,24 @@
+<p align="center">
+  <img src="docs/images/app-icon-128.png" width="96" height="96" alt="tShot icon">
+</p>
+
 # tShot
 
-[简体中文](README.md) | [English](README.en.md)
+<sub>[简体中文](README.md) | [English](README.en.md)</sub>
 
-轻量原生的 macOS 截图 / 录屏工具。Swift + AppKit + ScreenCaptureKit，零第三方依赖、完全离线、不收集任何数据。
+[![CI](https://github.com/gabinlin1990/tShot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gabinlin1990/tShot/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/gabinlin1990/tShot?label=release)](https://github.com/gabinlin1990/tShot/releases)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-lightgrey.svg)
+
+轻量原生的 macOS 截图 / 录屏工具。Swift + AppKit + ScreenCaptureKit，零第三方依赖。
+核心功能全部在本机完成，**不上传截图 / 录屏 / 文本，不收集遥测，不需要账号**；只有「检查 / 下载更新」由 App 主动联网（详见下方[联网与隐私](#联网与隐私)）。
+
+![tShot 界面示意（非实机截图）](docs/images/overview.svg)
 
 ## 安装与首次打开
 
-需要 macOS 14 及以上。从 [Releases](https://github.com/gabinlin1990/tShot/releases) 下载最新版本 `tShot-<版本>.zip`，或看下面的「自行编译」。
+需要 macOS 14 及以上。从 [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) 或 [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) 下载最新版本 `tShot-<版本>.zip`（两边发布相同资产，应用内检查更新也会自动选可用源），或看下面的「自行编译」。
 
 首次打开步骤：
 
@@ -15,6 +27,29 @@
 3. 打开后不会出现 Dock 图标，而是弹出首次引导窗（列出 8 个快捷键，并写明菜单栏图标可显示 / 设置在哪 / 权限怎么给：可直接勾选「在状态栏显示 tShot 图标」、点「打开设置…」或「打开系统设置」；之后可从菜单「显示引导」再次打开）。主状态栏图标默认隐藏，也可在 **设置（⌘,）→ 通用 → 状态栏** 打开。
 4. 按 **⌥⌘A** 发起第一次截图，按提示点「打开系统设置」；在 **系统设置 → 隐私与安全性 → 屏幕录制** 勾选 **tShot**（列表里没有就点 `+` 从「应用程序」添加），然后**退出并重新打开 tShot**。
 5. 其他权限按需申请：录旁白时申请**麦克风**；开启长截图自动滚动时申请**辅助功能**。
+
+## 联网与隐私
+
+### 不上传任何用户数据
+
+- **完全本机完成**：截图、标注、OCR（文字 / 二维码）、取色、贴图、历史暂存、长截图、录屏都在本机处理
+- **不做服务端上传**：没有账号、遥测统计、广告、崩溃上报或第三方 SDK；不会把截图、录屏、OCR 文本或任何使用数据发到任何服务器
+- **本地存储**：配置在 `UserDefaults`，截图暂存在 `Application Support/tShot/shelf`，只保存在本机
+
+### App 自己需要联网的功能（只读取公开信息，不上传）
+
+| 功能 | 触发方式 | 联网做什么 |
+|---|---|---|
+| 检查更新 | 启动后延迟自动检查（24 小时最多一次）或菜单「检查更新…」 | HTTPS 读取 GitHub / Gitee 的公开 Release 信息（`appcast.json`，含版本号、校验和与更新说明） |
+| 下载更新 | 用户在更新弹窗点「下载并安装」后 | 从 GitHub 或 Gitee 下载同版本安装包 zip，再本地做 SHA-256 与签名校验；**不点下载不会下载安装包** |
+
+这两个功能断网或访问不通时不影响其他功能（自动检查失败会静默跳过）。
+「更新信息」使用内置公钥做 Ed25519 验签，防中间人替换更新源或篡改安装包。
+
+### 需要下载资源、但不是 tShot 上传的功能
+
+- **OCR 结果翻译**（macOS 15+）：翻译走 macOS 系统的设备端翻译模型；若对应语言包尚未安装，系统会弹窗并由 macOS 自行下载语言资源（这一次需要联网，由系统负责）。tShot 不接任何上传接口，也不会把待翻译文本发到自己的服务。
+- 除上述内容外，tShot 不发起其它网络请求。
 
 ## 怎么用
 
@@ -76,6 +111,7 @@ bash scripts/test.sh    # 或者不打开 Xcode，命令行跑测试
 | [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox 适配 |
 | [docs/RELEASE.md](docs/RELEASE.md) | 打包发布与自动更新 |
 | [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | 变更 / 贡献 / 安全 |
+| [Issues](https://github.com/gabinlin1990/tShot/issues/new/choose) | 反馈问题 / 功能建议（有模板） |
 
 ## 许可证
 

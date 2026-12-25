@@ -29,9 +29,10 @@ final class RecordingControlPanel {
     init() {
         controlView = ControlView(frame: NSRect(origin: .zero, size: Self.readySize))
         // 默认层级 = 遮罩之上（选区时也能点）
-        panel = FloatingPanel.make(contentRect: NSRect(origin: .zero, size: Self.readySize),
-                                   contentView: controlView)
-        panel.becomesKeyOnlyIfNeeded = true
+        // 非激活但可成为 key：点一下控制条 / Tab 进来后能用键盘操作，且不会把别的 App 激活
+        panel = RecordingControlPanelWindow(contentRect: NSRect(origin: .zero, size: Self.readySize),
+                                            contentView: controlView)
+        panel.becomesKeyOnlyIfNeeded = false
 
         controlView.onStart = { [weak self] in self?.onStart?() }
         controlView.onStop = { [weak self] in self?.onStop?() }
@@ -44,6 +45,7 @@ final class RecordingControlPanel {
                    onOptionsChange: @escaping (RecordingOptions) -> Void) {
         stopTimer()
         controlView.mode = .ready
+        controlView.resetKeyboardFocus()
         controlView.options = options
         controlView.onOptionsChange = onOptionsChange
         controlView.elapsedText = ""
@@ -58,6 +60,7 @@ final class RecordingControlPanel {
     func showCountdown(seconds: Int) {
         stopTimer()
         controlView.mode = .countdown
+        controlView.resetKeyboardFocus()
         controlView.elapsedText = L10n.t("%@ 秒后开始录制", "Starting in %@s", String(describing: (seconds)))
         controlView.needsDisplay = true
         resize(to: Self.recordingSize)   // 倒计时/录制态都是窄条，✕ / 停止 贴右
@@ -137,8 +140,65 @@ final class RecordingControlPanel {
         var onCancel: (() -> Void)?
 
         /// 上一项选项在「就绪态」点开/切换后回调（由面板存进 UserDefaults）
-        override var acceptsFirstResponder: Bool { false }
+        override var acceptsFirstResponder: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        /// 键盘焦点当前落在那颗按钮上（Tab / 方向键切换，绘制白色焦点环；VoiceOver 不受影响）
+        var focusedButton: RecordButton? {
+            didSet { if oldValue != focusedButton { needsDisplay = true } }
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            let buttons = RecordingControlKeyboard.activeButtons(for: phase)
+            if focusedButton == nil || !buttons.contains(focusedButton!) {
+                focusedButton = buttons.first
+            }
+            needsDisplay = true
+            return true
+        }
+
+        override func resignFirstResponder() -> Bool {
+            needsDisplay = true
+            return true
+        }
+
+        /// 模式切换（就绪 ↔ 倒计时）后重新对齐焦点；面板本来就是 key 时保留焦点环
+        func resetKeyboardFocus() {
+            let buttons = RecordingControlKeyboard.activeButtons(for: phase)
+            focusedButton = window?.firstResponder === self ? buttons.first : nil
+            needsDisplay = true
+        }
+
+        private func handleKeyboard(_ command: RecordingControlKeyboard.Command) {
+            let buttons = RecordingControlKeyboard.activeButtons(for: phase)
+            switch command {
+            case .next, .previous:
+                focusedButton = RecordingControlKeyboard.nextFocus(current: focusedButton,
+                                                                   buttons: buttons,
+                                                                   forward: command == .next)
+            case .activate:
+                if let focusedButton {
+                    perform(focusedButton)
+                } else {
+                    focusedButton = buttons.first
+                }
+            case .cancel:
+                perform(.cancel)
+            }
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if let command = RecordingControlKeyboard.command(keyCode: event.keyCode,
+                                                               shift: event.modifierFlags.contains(.shift)) {
+                handleKeyboard(command)
+                return
+            }
+            super.keyDown(with: event)
+        }
+
+        override func cancelOperation(_ sender: Any?) {
+            perform(.cancel)
+        }
 
         /// 悬停位置（鼠标不动不重绘；进出/移动时更新高亮）
         private var hoveredPoint: CGPoint?
@@ -200,6 +260,8 @@ final class RecordingControlPanel {
 
         override func accessibilityLabel() -> String? { AccessibilityLabels.recordingGroup() }
 
+        override func accessibilityHelp() -> String? { AccessibilityLabels.recordingGroupHelp() }
+
         override func accessibilityChildren() -> [Any]? {
             let items = AccessibilityItems.recordingItems(phase: phase,
                                                           size: bounds.size,
@@ -212,7 +274,7 @@ final class RecordingControlPanel {
         }
 
         override func draw(_ dirtyRect: NSRect) {
-            // 底板：统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
+            // 底板：统一面板外观（按 Increase Contrast / Reduce Transparency 自动调底色 / 边框）
             PanelStyle.fillPanel(in: bounds)
 
             switch mode {
@@ -223,19 +285,51 @@ final class RecordingControlPanel {
             case .recording:
                 drawRecording()
             }
+
+            // 键盘焦点环：只有本视图是第一响应者时显示（鼠标点击 / Tab 进来都能看到）
+            if window?.firstResponder === self, let focusedButton,
+               let rect = rect(for: focusedButton) {
+                drawAccessibilityFocusRing(in: rect, cornerRadius: 6, palette: palette)
+            }
+        }
+
+        private var palette: PanelStyle.Palette { PanelStyle.currentPalette }
+
+        /// 每个按钮在视图坐标里的矩形（焦点环 / 命中共用）
+        private func rect(for button: RecordButton) -> CGRect? {
+            switch button {
+            case .start: return startRect
+            case .frameRate: return frameRateRect
+            case .quality: return qualityRect
+            case .countdown: return countdownRect
+            case .sound: return soundRect
+            case .microphone: return microphoneRect
+            case .cursor: return cursorRect
+            case .cancel: return cancelRect
+            case .stop: return stopRect
+            }
+        }
+
+        /// 小胶囊底色：开启 / 常态 / 悬停 / 禁用都走统一调色板
+        private func pillFill(hovered: Bool, enabled: Bool = true) -> NSColor {
+            let palette = self.palette
+            if !enabled { return palette.disabledFillColor }
+            return hovered ? palette.buttonHoverFillColor : palette.buttonFillColor
         }
 
         private func drawCountdown() {
+            let palette = self.palette
             drawText(elapsedText,
                      in: CGRect(x: 12, y: 0, width: 118, height: bounds.height),
-                     color: .white, size: 12, weight: .medium, align: .left)
+                     color: palette.textPrimary, size: 12, weight: .medium, align: .left)
             let cancel = NSBezierPath(roundedRect: cancelRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: isHovered(cancelRect) ? 0.26 : 0.14).setFill()
+            pillFill(hovered: isHovered(cancelRect)).setFill()
             cancel.fill()
-            drawText("✕", in: cancelRect, color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 12, weight: .medium)
+            drawText("✕", in: cancelRect, color: palette.textPrimary, size: 12, weight: .medium)
         }
 
         private func drawReady() {
+            let palette = self.palette
             // [● 开始录制]
             let button = NSBezierPath(roundedRect: startRect, xRadius: 6, yRadius: 6)
             if isHovered(startRect) {
@@ -244,80 +338,77 @@ final class RecordingControlPanel {
                 NSColor(srgbRed: 0.90, green: 0.26, blue: 0.22, alpha: 1).setFill()
             }
             button.fill()
+            if palette.options.increaseContrast {
+                NSColor.white.setStroke()
+                button.lineWidth = 1.5
+                button.stroke()
+            }
             let dot = NSBezierPath(ovalIn: CGRect(x: startRect.minX + 9, y: startRect.midY - 4, width: 8, height: 8))
-            NSColor.white.setFill()
+            palette.textPrimary.setFill()
             dot.fill()
             drawText(L10n.t("开始录制", "Start Recording"),
                      in: CGRect(x: startRect.minX + 24, y: startRect.minY, width: startRect.width - 28, height: startRect.height),
-                     color: .white, size: 12, weight: .medium, align: .left)
+                     color: palette.textPrimary, size: 12, weight: .medium, align: .left)
 
             // [15 fps ▾]
             let fpsPill = NSBezierPath(roundedRect: frameRateRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: isHovered(frameRateRect) ? 0.26 : 0.14).setFill()
+            pillFill(hovered: isHovered(frameRateRect)).setFill()
             fpsPill.fill()
             drawText("\(options.normalizedFrameRate) fps ▾", in: frameRateRect,
-                     color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
+                     color: palette.textPrimary, size: 11, weight: .medium)
 
             // [原画 ▾]
             let qualityPill = NSBezierPath(roundedRect: qualityRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: isHovered(qualityRect) ? 0.26 : 0.14).setFill()
+            pillFill(hovered: isHovered(qualityRect)).setFill()
             qualityPill.fill()
             drawText("\(options.quality.shortDisplayName) ▾", in: qualityRect,
-                     color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
+                     color: palette.textPrimary, size: 11, weight: .medium)
 
             // [3 秒 ▾ / 不定时 ▾]
             let countdownPill = NSBezierPath(roundedRect: countdownRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: isHovered(countdownRect) ? 0.26 : 0.14).setFill()
+            pillFill(hovered: isHovered(countdownRect)).setFill()
             countdownPill.fill()
             let countdownTitle = options.countdownSeconds == 0
                 ? L10n.t("不定时 ▾", "Off ▾")
                 : L10n.t("%@ 秒 ▾", "%@s ▾", String(describing: (options.countdownSeconds)))
             drawText(countdownTitle, in: countdownRect,
-                     color: NSColor(calibratedWhite: 1, alpha: 0.92), size: 11, weight: .medium)
+                     color: palette.textPrimary, size: 11, weight: .medium)
 
             // [✓ 声音 / 声音]（系统声音开关：关掉时暗一点，不带勾）
             let soundPill = NSBezierPath(roundedRect: soundRect, xRadius: 6, yRadius: 6)
-            let soundAlpha: CGFloat = options.capturesSystemAudio
-                ? (isHovered(soundRect) ? 0.26 : 0.18)
-                : (isHovered(soundRect) ? 0.14 : 0.06)
-            NSColor(calibratedWhite: 1, alpha: soundAlpha).setFill()
+            pillFill(hovered: isHovered(soundRect), enabled: options.capturesSystemAudio).setFill()
             soundPill.fill()
             drawText(options.capturesSystemAudio ? L10n.t("✓ 声音", "✓ Sound") : L10n.t("声音", "Sound"),
                      in: soundRect,
-                     color: options.capturesSystemAudio ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
+                     color: options.capturesSystemAudio ? palette.textPrimary : palette.textDisabled,
                      size: 11, weight: .medium)
 
             // [✓ 麦克风 / 麦克风]（麦克风旁白开关：关掉时暗一点，不带勾）
             let microphonePill = NSBezierPath(roundedRect: microphoneRect, xRadius: 6, yRadius: 6)
-            let micAlpha: CGFloat = options.capturesMicrophone
-                ? (isHovered(microphoneRect) ? 0.26 : 0.18)
-                : (isHovered(microphoneRect) ? 0.14 : 0.06)
-            NSColor(calibratedWhite: 1, alpha: micAlpha).setFill()
+            pillFill(hovered: isHovered(microphoneRect), enabled: options.capturesMicrophone).setFill()
             microphonePill.fill()
             drawText(options.capturesMicrophone ? L10n.t("✓ 麦克风", "✓ Mic") : L10n.t("麦克风", "Mic"),
                      in: microphoneRect,
-                     color: options.capturesMicrophone ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
+                     color: options.capturesMicrophone ? palette.textPrimary : palette.textDisabled,
                      size: 11, weight: .medium)
 
             // [✓ 光标]（关掉时暗一点，不带勾）
             let cursorPill = NSBezierPath(roundedRect: cursorRect, xRadius: 6, yRadius: 6)
-            let cursorAlpha: CGFloat = options.showsCursor
-                ? (isHovered(cursorRect) ? 0.26 : 0.18)
-                : (isHovered(cursorRect) ? 0.14 : 0.06)
-            NSColor(calibratedWhite: 1, alpha: cursorAlpha).setFill()
+            pillFill(hovered: isHovered(cursorRect), enabled: options.showsCursor).setFill()
             cursorPill.fill()
             drawText(options.showsCursor ? L10n.t("✓ 光标", "✓ Cursor") : L10n.t("光标", "Cursor"), in: cursorRect,
-                     color: options.showsCursor ? .white : NSColor(calibratedWhite: 1, alpha: 0.4),
+                     color: options.showsCursor ? palette.textPrimary : palette.textDisabled,
                      size: 11, weight: .medium)
 
             // [✕]
             let cancel = NSBezierPath(roundedRect: cancelRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: isHovered(cancelRect) ? 0.26 : 0.14).setFill()
+            pillFill(hovered: isHovered(cancelRect)).setFill()
             cancel.fill()
-            drawText("✕", in: cancelRect, color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 12, weight: .medium)
+            drawText("✕", in: cancelRect, color: palette.textPrimary, size: 12, weight: .medium)
         }
 
         private func drawRecording() {
+            let palette = self.palette
             // 红点
             let dot = NSBezierPath(ovalIn: CGRect(x: 12, y: bounds.midY - 5, width: 10, height: 10))
             NSColor(srgbRed: 0.95, green: 0.23, blue: 0.19, alpha: 1).setFill()
@@ -325,17 +416,17 @@ final class RecordingControlPanel {
             // 计时
             drawText(elapsedText,
                      in: CGRect(x: 28, y: 0, width: 74, height: bounds.height),
-                     color: .white, size: 13, weight: .semibold, align: .left, monospaced: true)
+                     color: palette.textPrimary, size: 13, weight: .semibold, align: .left, monospaced: true)
             // [■ 停止]
             let stop = NSBezierPath(roundedRect: stopRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 1, alpha: isHovered(stopRect) ? 0.28 : 0.16).setFill()
+            pillFill(hovered: isHovered(stopRect)).setFill()
             stop.fill()
             let square = NSBezierPath(rect: CGRect(x: stopRect.minX + 9, y: stopRect.midY - 4.5, width: 9, height: 9))
-            NSColor.white.setFill()
+            palette.textPrimary.setFill()
             square.fill()
             drawText(L10n.t("停止", "Stop"),
                      in: CGRect(x: stopRect.minX + 24, y: stopRect.minY, width: stopRect.width - 26, height: stopRect.height),
-                     color: .white, size: 12, weight: .medium, align: .left)
+                     color: palette.textPrimary, size: 12, weight: .medium, align: .left)
         }
 
         private func drawText(_ string: String, in rect: CGRect, color: NSColor, size: CGFloat,
@@ -356,36 +447,33 @@ final class RecordingControlPanel {
             text.draw(in: CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height))
         }
 
-        override func mouseDown(with event: NSEvent) {
-            let point = convert(event.locationInWindow, from: nil)
+        private func button(at point: CGPoint) -> RecordButton? {
             switch mode {
             case .ready:
-                if startRect.contains(point) {
-                    perform(.start)
-                } else if frameRateRect.contains(point) {
-                    perform(.frameRate)
-                } else if qualityRect.contains(point) {
-                    perform(.quality)
-                } else if countdownRect.contains(point) {
-                    perform(.countdown)
-                } else if soundRect.contains(point) {
-                    perform(.sound)
-                } else if microphoneRect.contains(point) {
-                    perform(.microphone)
-                } else if cursorRect.contains(point) {
-                    perform(.cursor)
-                } else if cancelRect.contains(point) {
-                    perform(.cancel)
-                }
+                if startRect.contains(point) { return .start }
+                if frameRateRect.contains(point) { return .frameRate }
+                if qualityRect.contains(point) { return .quality }
+                if countdownRect.contains(point) { return .countdown }
+                if soundRect.contains(point) { return .sound }
+                if microphoneRect.contains(point) { return .microphone }
+                if cursorRect.contains(point) { return .cursor }
+                if cancelRect.contains(point) { return .cancel }
             case .countdown:
-                if cancelRect.contains(point) {
-                    perform(.cancel)
-                }
+                if cancelRect.contains(point) { return .cancel }
             case .recording:
-                if stopRect.contains(point) {
-                    perform(.stop)
-                }
+                if stopRect.contains(point) { return .stop }
             }
+            return nil
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            guard let target = button(at: point) else { return }
+            // 点一下同时接键盘焦点：后面可以用方向键 / Tab / 空格继续操作
+            window?.makeKey()
+            window?.makeFirstResponder(self)
+            focusedButton = target
+            perform(target)
         }
 
         /// 按钮 / 开关动作（鼠标点击与 VoiceOver 按下走同一份）
@@ -497,5 +585,21 @@ final class RecordingControlPanel {
             needsDisplay = true
             postAccessibilityLayoutChanged()   // 标签里的倒计时变了
         }
+    }
+}
+
+/// 录制控制条面板：无边框非激活，但允许成为 key window（不激活 App），
+/// 这样点一下 / Tab 进来后键盘方向键、空格、Esc 都能用。
+private final class RecordingControlPanelWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    init(contentRect: CGRect, contentView: NSView) {
+        super.init(contentRect: contentRect,
+                   styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered,
+                   defer: false)
+        FloatingPanel.configure(self)
+        self.contentView = contentView
     }
 }

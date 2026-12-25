@@ -153,6 +153,7 @@ swiftc -O \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
   tShot/Domain/DiagnosticsReport.swift \
   Tests/Support/TestBed.swift \
+  tShot/Domain/AutomationCommand.swift \
   tShot/Domain/ColorValueFormat.swift \
   tShot/Domain/ColorCopyFormatStore.swift \
   tShot/Domain/RecentColorStore.swift \
@@ -191,6 +192,7 @@ swiftc -O \
   Tests/Domain/ScreenSnapshotTests.swift \
   Tests/Domain/L10nTooltipTests.swift \
   Tests/Domain/AccessibilityItemsTests.swift \
+  Tests/Domain/AccessibilityAuditTests.swift \
   Tests/Capabilities/Recording/RecordingTests.swift \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \
   Tests/Capabilities/Recording/RecordingTimelineTests.swift \
@@ -217,6 +219,7 @@ swiftc -O \
   Tests/Domain/SettingsFormLayoutTests.swift \
   Tests/Capabilities/Translation/TranslationTests.swift \
   Tests/Domain/ColorToolsTests.swift \
+  Tests/Domain/AutomationCommandTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 

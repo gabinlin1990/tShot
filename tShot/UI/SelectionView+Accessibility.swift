@@ -92,7 +92,7 @@ extension SelectionView {
             adjustLineWidth(bySteps: invocation == .increment ? 1 : -1)
         case .pickerAdjust(let channel):
             adjustPickerChannel(channel, bySteps: invocation == .increment ? 1 : -1)
-        case .preview, .recording, .pin:
+        case .preview, .recording, .recordingTrim, .pin:
             break   // 不属于选区视图的元素
         }
     }
