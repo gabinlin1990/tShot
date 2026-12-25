@@ -27,6 +27,42 @@ struct TextDecoration: Equatable, Codable {
     var isNone: Bool { !background && !border && !shadow }
 }
 
+/// 线条线型（箭头 / 直线）
+enum LineDashStyle: String, CaseIterable, Codable, Equatable {
+    case solid
+    case dashed
+    case dotted
+
+    var displayName: String {
+        switch self {
+        case .solid: return L10n.t("实线", "Solid")
+        case .dashed: return L10n.t("虚线", "Dashed")
+        case .dotted: return L10n.t("点线", "Dotted")
+        }
+    }
+}
+
+/// 箭头两端（单向 = 只有尖端有头；双向 = 尾端也有头）
+enum ArrowHeadStyle: String, CaseIterable, Codable, Equatable {
+    case single
+    case double
+
+    var displayName: String {
+        switch self {
+        case .single: return L10n.t("单向", "Single")
+        case .double: return L10n.t("双向", "Double")
+        }
+    }
+}
+
+/// 箭头 / 直线的样式（线型 + 箭头端数；其它标注忽略）
+struct LineStyle: Equatable, Codable {
+    var dash: LineDashStyle = .solid
+    var arrowHead: ArrowHeadStyle = .single
+
+    static let plain = LineStyle()
+}
+
 /// 一个标注（坐标使用与选区相同的视图坐标系，左下原点，单位点）
 /// lineWidth 的含义随形态而定：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径；橡皮擦 = 直径。
 /// opacity 是整体不透明度（0.2–1）；打码区域固定不透明（避免露出被遮挡内容）。
@@ -55,6 +91,8 @@ struct Annotation: Equatable {
     var opacity: CGFloat = 1
     /// 文本装饰（背景 / 边框 / 阴影；非文本标注忽略）
     var textDecoration: TextDecoration = .none
+    /// 箭头 / 直线样式（线型 + 箭头端数；其它形态忽略）
+    var lineStyle: LineStyle = .plain
 
     /// 不透明度可调范围（下限保证淡淡一笔仍可见；打码区域不开放透明度）
     static let opacityRange: ClosedRange<CGFloat> = 0.2...1
@@ -80,5 +118,6 @@ struct Annotation: Equatable {
             && lhs.color.isEqual(rhs.color)
             && lhs.opacity == rhs.opacity
             && lhs.textDecoration == rhs.textDecoration
+            && lhs.lineStyle == rhs.lineStyle
     }
 }

@@ -293,6 +293,51 @@ func runAnnotationPainterTests() -> Int {
     let noShadowPixel = paintPixel(withBackground, width: 48, height: 44, x: 24, y: 7)
     tb.expect(paintIsWhite(noShadowPixel), "对照：未开阴影时底块下方仍为白")
 
+    // MARK: 8) 线条线型（实线 / 虚线 / 点线）与双向箭头
+    func drawRowLine(_ style: LineStyle) -> [UInt8] {
+        let image = paintMakeImage(width: 48, height: 24) { ctx in
+            AnnotationPainter.draw([
+                Annotation(shape: .line(from: CGPoint(x: 4, y: 12), to: CGPoint(x: 44, y: 12)),
+                           color: red, lineWidth: 2, lineStyle: style)
+            ], mosaic: nil, in: ctx)
+        }
+        return paintPixels(of: image)
+    }
+    let solidLinePixels = drawRowLine(LineStyle(dash: .solid))
+    let dashedLinePixels = drawRowLine(LineStyle(dash: .dashed))
+    let dottedLinePixels = drawRowLine(LineStyle(dash: .dotted))
+    tb.expect(paintIsRed(paintPixel(solidLinePixels, width: 48, height: 24, x: 12, y: 12)),
+              "实线：x=12 处有红色笔画")
+    tb.expect(paintIsWhite(paintPixel(dashedLinePixels, width: 48, height: 24, x: 12, y: 12)),
+              "虚线：x=12 落在间隙里（白）")
+    tb.expect(paintIsRed(paintPixel(dashedLinePixels, width: 48, height: 24, x: 7, y: 12)),
+              "虚线：x=7 落在第一段实线上（红）")
+    tb.expect(paintIsWhite(paintPixel(dottedLinePixels, width: 48, height: 24, x: 11, y: 12)),
+              "点线：x=11 落在两点之间（白）")
+    tb.expect(paintIsRed(paintPixel(dottedLinePixels, width: 48, height: 24, x: 4, y: 12)),
+              "点线：x=4 落在第一个圆点上（红）")
+
+    func drawArrow(_ style: LineStyle) -> [UInt8] {
+        let image = paintMakeImage(width: 48, height: 24) { ctx in
+            AnnotationPainter.draw([
+                Annotation(shape: .arrow(from: CGPoint(x: 6, y: 12), to: CGPoint(x: 42, y: 12)),
+                           color: blue, lineWidth: 4, lineStyle: style)
+            ], mosaic: nil, in: ctx)
+        }
+        return paintPixels(of: image)
+    }
+    let singleArrowPixels = drawArrow(LineStyle(dash: .solid, arrowHead: .single))
+    let doubleArrowPixels = drawArrow(LineStyle(dash: .solid, arrowHead: .double))
+    tb.expect(paintIsWhite(paintPixel(singleArrowPixels, width: 48, height: 24, x: 16, y: 16)),
+              "单向箭头：尾端附近无箭头翼（白）")
+    tb.expect(paintIsBlue(paintPixel(doubleArrowPixels, width: 48, height: 24, x: 16, y: 16)),
+              "双向箭头：尾端展开反向箭头翼（蓝）")
+    tb.expect(paintIsBlue(paintPixel(doubleArrowPixels, width: 48, height: 24, x: 24, y: 12)),
+              "双向箭头：箭身仍连在两端之间")
+    let dashedArrowPixels = drawArrow(LineStyle(dash: .dashed, arrowHead: .single))
+    tb.expect(paintIsBlue(paintPixel(dashedArrowPixels, width: 48, height: 24, x: 39, y: 12)),
+              "虚线箭头：尖端头部保持实线（不会被虚线切碎）")
+
     if tb.failures == 0 {
         print("✅ AnnotationPainter \(tb.checks) 项断言全部通过")
     } else {

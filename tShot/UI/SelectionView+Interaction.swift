@@ -218,7 +218,8 @@ extension SelectionView {
                 shape: shape,
                 color: style.color,
                 lineWidth: style.lineWidth,
-                opacity: tool == .mosaic ? 1 : style.opacity
+                opacity: tool == .mosaic ? 1 : style.opacity,
+                lineStyle: style.lineStyle
             )
 
         case .moveAnnotation(let index):

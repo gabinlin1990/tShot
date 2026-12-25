@@ -9,6 +9,8 @@ struct ToolStyle: Equatable {
     var opacity: CGFloat = 1
     /// 文本工具默认装饰（背景 / 边框 / 阴影；其它工具忽略）
     var textDecoration: TextDecoration = .none
+    /// 箭头 / 直线默认样式（线型 + 箭头端数；其它工具忽略）
+    var lineStyle: LineStyle = .plain
 }
 
 /// 每种工具各自的属性 + 文本字体家族 + 「上次用的工具」。
@@ -149,13 +151,28 @@ struct ToolStyleStore: Equatable {
         styles[tool] = style
     }
 
+    /// 改箭头 / 直线线型（实线 / 虚线 / 点线）
+    mutating func setLineDash(_ dash: LineDashStyle, for tool: AnnotationTool) {
+        var style = style(for: tool)
+        style.lineStyle.dash = dash
+        styles[tool] = style
+    }
+
+    /// 改箭头端数（单向 / 双向）
+    mutating func setArrowHead(_ arrowHead: ArrowHeadStyle, for tool: AnnotationTool) {
+        var style = style(for: tool)
+        style.lineStyle.arrowHead = arrowHead
+        styles[tool] = style
+    }
+
     /// 把选中/刚画的标注的属性记为该类型的当前属性（并记下「上次用的工具」）
     mutating func adopt(_ annotation: Annotation) {
         let kind = Self.kind(of: annotation.shape)
         lastTool = kind
         styles[kind] = ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth,
                                  opacity: kind == .mosaic ? 1 : Annotation.clampedOpacity(annotation.opacity),
-                                 textDecoration: annotation.textDecoration)
+                                 textDecoration: annotation.textDecoration,
+                                 lineStyle: annotation.lineStyle)
         if case .text(_, _, let family) = annotation.shape {
             textFontFamily = family
         }
@@ -238,6 +255,8 @@ extension ToolStyleStore {
         var textBackground: Bool?
         var textBorder: Bool?
         var textShadow: Bool?
+        var lineDash: String?
+        var arrowHead: String?
     }
 
     /// 整份持久化快照（version = 1）
@@ -313,7 +332,9 @@ extension ToolStyleStore {
                            opacity: opacity,
                            textBackground: style.textDecoration.background,
                            textBorder: style.textDecoration.border,
-                           textShadow: style.textDecoration.shadow)
+                           textShadow: style.textDecoration.shadow,
+                           lineDash: style.lineStyle.dash.rawValue,
+                           arrowHead: style.lineStyle.arrowHead.rawValue)
     }
 
     private static func load(from defaults: UserDefaults, key: String) -> ToolStyleStore? {
@@ -338,6 +359,10 @@ extension ToolStyleStore {
             let decoration = TextDecoration(background: record.textBackground ?? false,
                                             border: record.textBorder ?? false,
                                             shadow: record.textShadow ?? false)
+            let lineStyle = LineStyle(
+                dash: record.lineDash.flatMap(LineDashStyle.init(rawValue:)) ?? .solid,
+                arrowHead: record.arrowHead.flatMap(ArrowHeadStyle.init(rawValue:)) ?? .single
+            )
             let color = NSColor(
                 srgbRed: CGFloat(min(max(record.r, 0), 1)),
                 green: CGFloat(min(max(record.g, 0), 1)),
@@ -345,7 +370,8 @@ extension ToolStyleStore {
                 alpha: CGFloat(min(max(record.a, 0), 1))
             )
             styles[tool] = ToolStyle(color: color, lineWidth: lineWidth,
-                                     opacity: opacity, textDecoration: decoration)
+                                     opacity: opacity, textDecoration: decoration,
+                                     lineStyle: lineStyle)
         }
 
         guard let lastTool = AnnotationTool(persistenceKey: snapshot.lastTool) else { return nil }

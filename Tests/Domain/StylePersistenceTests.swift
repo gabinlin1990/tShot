@@ -77,6 +77,8 @@ func runStylePersistenceTests() -> Int {
     store.noteUsed(.mosaic)                   // 最后 lastTool = 马赛克
     store.setOpacity(0.5, for: .rectangle)
     store.setTextDecoration(TextDecoration(background: true, border: true, shadow: true))
+    store.setLineDash(.dashed, for: .arrow)
+    store.setArrowHead(.double, for: .arrow)
 
     tb.expect(store.save(to: defaults, key: ToolStyleStore.defaultPersistenceKey), "save(to:key:) 返回 true")
     tb.expect(store.save(to: defaults), "save(to:) 默认 key 返回 true")
@@ -103,11 +105,17 @@ func runStylePersistenceTests() -> Int {
     tb.expectEqual(textRecord?["textBackground"] as? Bool, true, "快照记录文本背景开关")
     tb.expectEqual(textRecord?["textBorder"] as? Bool, true, "快照记录文本边框开关")
     tb.expectEqual(textRecord?["textShadow"] as? Bool, true, "快照记录文本阴影开关")
+    let arrowRecord = stylesJSON?["arrow"] as? [String: Any]
+    tb.expectEqual(arrowRecord?["lineDash"] as? String, "dashed", "快照记录箭头线型 dashed")
+    tb.expectEqual(arrowRecord?["arrowHead"] as? String, "double", "快照记录箭头端数 double")
 
     let reloaded = ToolStyleStore(persistingTo: defaults)
     tb.expectClose(reloaded.style(for: .rectangle).opacity, 0.5, "方框不透明度往返一致")
     tb.expectEqual(reloaded.style(for: .text).textDecoration,
                    TextDecoration(background: true, border: true, shadow: true), "文本装饰往返一致")
+    tb.expectEqual(reloaded.style(for: .arrow).lineStyle, LineStyle(dash: .dashed, arrowHead: .double),
+                   "箭头线型 / 端数往返一致")
+    tb.expectEqual(reloaded.style(for: .line).lineStyle, .plain, "未改的直线保持实线 + 单向")
     tb.expect(spColorsMatch(reloaded.style(for: .rectangle).color, blue), "方框颜色往返一致")
     tb.expectClose(reloaded.style(for: .rectangle).lineWidth, 9, "方框线宽往返一致")
     tb.expect(spColorsMatch(reloaded.style(for: .ellipse).color, green), "椭圆颜色往返一致")
@@ -152,6 +160,7 @@ func runStylePersistenceTests() -> Int {
     let legacyLoaded = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)
     tb.expectEqual(legacyLoaded.style(for: .rectangle).opacity, 1, "老样式快照缺 opacity → 默认 1")
     tb.expectEqual(legacyLoaded.style(for: .rectangle).textDecoration, .none, "老样式快照缺文本装饰 → 全关")
+    tb.expectEqual(legacyLoaded.style(for: .rectangle).lineStyle, .plain, "老样式快照缺线型 → 实线 + 单向")
     defaults.set(Data("{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4,\"opacity\":99,\"textBackground\":true}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}".utf8),
                  forKey: legacyStyleKey)
     let clampedLoaded = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)
@@ -159,6 +168,10 @@ func runStylePersistenceTests() -> Int {
     tb.expectEqual(clampedLoaded.style(for: .rectangle).textDecoration,
                    TextDecoration(background: true, border: false, shadow: false),
                    "只开的文本装饰开关按字段载入")
+    defaults.set(Data("{\"version\":1,\"styles\":{\"arrow\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4,\"lineDash\":\"wavy\",\"arrowHead\":\"triple\"}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"arrow\"}".utf8),
+                 forKey: legacyStyleKey)
+    let unknownLineStyle = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)
+    tb.expectEqual(unknownLineStyle.style(for: .arrow).lineStyle, .plain, "未知线型 / 箭头端数字符串回退默认")
     defaults.removeObject(forKey: legacyStyleKey)
 
     // 没改过的工具保持默认（各工具互不影响）

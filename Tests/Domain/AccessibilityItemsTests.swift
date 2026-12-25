@@ -249,6 +249,23 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(solidItems, id: "toolbar.mosaicType")?.value, "纯色色块", "中文：类型按钮值 = 纯色色块")
     tb.expect(aItem(solidItems, id: "toolbar.slider") == nil, "纯色色块：不暴露大小滑块")
 
+    // 箭头：线型 / 箭头方向按钮（值显示当前选项）
+    let arrowLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                  styleKind: .arrow, toolCount: tools.count, colorCount: 5)
+    guard let arrowLayout else { tb.expect(false, "箭头布局应存在"); return tb.failures }
+    let arrowItems = AccessibilityItems.toolbarItems(
+        layout: arrowLayout, tools: tools, styleKind: .arrow, lineWidth: 4,
+        canUndo: false, canRedo: false, activeTool: .arrow, selectedColorIndex: nil, isPickerOpen: false,
+        lineStyle: LineStyle(dash: .dashed, arrowHead: .double))
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.lineDash")?.label, "线型", "中文：线型按钮标签")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.lineDash")?.value, "虚线", "线型值 = 虚线")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.lineDash")?.frame, arrowLayout.lineDashButtonRect,
+                   "线型按钮 frame 来自布局")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.arrowHead")?.label, "箭头方向", "中文：箭头方向按钮标签")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.arrowHead")?.value, "双向", "箭头方向值 = 双向")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.arrowHead")?.action, .toolbar(.arrowHead),
+                   "箭头方向按钮带点击动作")
+
     // 元素 id 不重复（VoiceOver 靠它区分元素）
     let ids = expandedItems.map(\.id)
     tb.expectEqual(Set(ids).count, ids.count, "同一份元素清单里 id 不重复")

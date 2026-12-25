@@ -39,6 +39,26 @@ enum AnnotationGeometry {
         )
     }
 
+    /// 一条箭头头部的三个点（左翼 / 尖 / 右翼）
+    struct ArrowHeadGeometry: Equatable {
+        let apex: CGPoint
+        let left: CGPoint
+        let right: CGPoint
+    }
+
+    /// 箭头头部列表：单向只有尖端；双向再加尾端一个反向箭头（两翼绕尾端展开）
+    static func arrowHeads(from tail: CGPoint, to tip: CGPoint, lineWidth: CGFloat,
+                           style: ArrowHeadStyle) -> [ArrowHeadGeometry] {
+        var heads: [ArrowHeadGeometry] = []
+        if let tipHead = arrowHeadPoints(from: tail, to: tip, lineWidth: lineWidth) {
+            heads.append(ArrowHeadGeometry(apex: tip, left: tipHead.left, right: tipHead.right))
+        }
+        if style == .double, let tailHead = arrowHeadPoints(from: tip, to: tail, lineWidth: lineWidth) {
+            heads.append(ArrowHeadGeometry(apex: tail, left: tailHead.left, right: tailHead.right))
+        }
+        return heads
+    }
+
     // MARK: - 标注编辑命中 / 变形
 
     /// 方框四角手柄命中（容差 8 点；小框按短边 1/4 缩小，中心留出能拖动主体的区域）
@@ -212,7 +232,7 @@ enum AnnotationGeometry {
                     for run in runs where run.count >= 2 {
                         result.append(Annotation(shape: .brush(points: run),
                                                  color: annotation.color, lineWidth: annotation.lineWidth,
-                                                 opacity: annotation.opacity))
+                                                 opacity: annotation.opacity, lineStyle: annotation.lineStyle))
                     }
                 }
             case .highlighter(let points):
@@ -223,7 +243,7 @@ enum AnnotationGeometry {
                     for run in runs where run.count >= 2 {
                         result.append(Annotation(shape: .highlighter(points: run),
                                                  color: annotation.color, lineWidth: annotation.lineWidth,
-                                                 opacity: annotation.opacity))
+                                                 opacity: annotation.opacity, lineStyle: annotation.lineStyle))
                     }
                 }
             default:

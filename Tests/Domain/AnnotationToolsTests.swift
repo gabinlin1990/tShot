@@ -208,6 +208,31 @@ func runAnnotationToolsTests() -> Int {
     tb.expectEqual(decoPath.boundingBoxOfPath, CGRect(x: 0, y: 0, width: 40, height: 20),
                    "文本装饰圆角路径覆盖整框")
 
+    // MARK: 线型 / 箭头样式（arrowHeads 单向 / 双向、dash 模式）
+    let singleHeads = AnnotationGeometry.arrowHeads(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 40, y: 0),
+                                                    lineWidth: 4, style: .single)
+    tb.expectEqual(singleHeads.count, 1, "单向箭头只有尖端一个头部")
+    tb.expectEqual(singleHeads.first?.apex, CGPoint(x: 40, y: 0), "单向头部尖 = tip")
+    let doubleHeads = AnnotationGeometry.arrowHeads(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 40, y: 0),
+                                                    lineWidth: 4, style: .double)
+    tb.expectEqual(doubleHeads.count, 2, "双向箭头有首尾两个头部")
+    tb.expectEqual(doubleHeads[0].apex, CGPoint(x: 40, y: 0), "第 1 个头在尖端")
+    tb.expectEqual(doubleHeads[1].apex, CGPoint(x: 0, y: 0), "第 2 个头在尾端")
+    tb.expect(doubleHeads[1].left.x > 0 && doubleHeads[1].right.x > 0, "尾端箭头两翼朝箭身方向展开")
+    tb.expectEqual(doubleHeads[1].left, AnnotationGeometry.arrowHeadPoints(from: CGPoint(x: 40, y: 0),
+                                                                          to: CGPoint(x: 0, y: 0),
+                                                                          lineWidth: 4)?.left,
+                   "尾端头部与反向 arrowHeadPoints 一致")
+    tb.expect(AnnotationPainter.dashLengths(for: .solid, lineWidth: 4).isEmpty, "实线没有虚线模式")
+    tb.expectEqual(AnnotationPainter.dashLengths(for: .dashed, lineWidth: 4).count, 2, "虚线有 2 个长度段")
+    tb.expectEqual(AnnotationPainter.dashLengths(for: .dotted, lineWidth: 4).count, 2, "点线有 2 个长度段")
+    tb.expect(AnnotationPainter.dashLengths(for: .dotted, lineWidth: 4)[0] < AnnotationPainter.dashLengths(for: .dashed, lineWidth: 4)[0],
+              "点线的实段比虚线短")
+    tb.expectEqual(LineDashStyle.solid.displayName, "实线", "线型中文显示名")
+    tb.expectEqual(ArrowHeadStyle.double.displayName, "双向", "箭头端数中文显示名")
+    tb.expectEqual(LineDashStyle.dashed.rawValue, "dashed", "线型持久化键稳定")
+    tb.expectEqual(ArrowHeadStyle.double.rawValue, "double", "箭头端数持久化键稳定")
+
     if tb.failures == 0 {
         print("✅ AnnotationTools \(tb.checks) 项断言全部通过")
     } else {

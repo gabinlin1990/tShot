@@ -168,6 +168,18 @@ enum SelectionToolbarPainter {
             drawTextDecorationIcon(item, in: rect, color: isOn ? .black : palette.textPrimary)
         }
 
+        // 线型按钮（箭头 / 直线）：显示当前线型，点击弹实线 / 虚线 / 点线菜单
+        if let rect = layout.lineDashButtonRect {
+            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .lineDash, cornerRadius: 5, palette: palette)
+            drawCenteredText(style.lineStyle.dash.displayName, in: rect, color: palette.textPrimary, size: 11)
+        }
+
+        // 箭头端数按钮（箭头）：显示单向 / 双向，点击切换
+        if let rect = layout.arrowHeadButtonRect {
+            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .arrowHead, cornerRadius: 5, palette: palette)
+            drawCenteredText(style.lineStyle.arrowHead.displayName, in: rect, color: palette.textPrimary, size: 11)
+        }
+
         // 大小滑块（线宽 1–20 / 字号 8–72 / 打码大小 4–40，可拖；纯色色块不显示）
         if let track = layout.sliderTrackRect {
             let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)

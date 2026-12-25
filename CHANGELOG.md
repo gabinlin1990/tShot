@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 新增：箭头 / 直线样式（实线·虚线·点线 + 单向 / 双向箭头）
+- `Annotation` 增加 `lineStyle`（`LineDashStyle`: 实线 / 虚线 / 点线；`ArrowHeadStyle`: 单向 / 双向）；`AnnotationPainter` 按线型设置虚线模式（点线用短实段 + 圆头），箭头头部始终实线，双向在尾端展开反向箭头翼；`AnnotationGeometry.arrowHeads` 统一计算两端头部，叠加层包围盒 / 无障碍 frame 同步覆盖尾端箭头
+- 属性区：箭头 / 直线显示**线型**按钮（显示当前文字、点击弹菜单切换），箭头另显示**箭头方向**按钮（显示单向 / 双向、点击切换）；选中标注时作用于所有选中箭头 / 直线并可撤销，否则改当前工具默认；按工具记忆并持久化到 `ToolStyleStore`（老快照 / 未知值回退实线 + 单向）
+- 测试：`AnnotationPainterTests` 补实线 / 虚线 / 点线间隙与双向箭头尾部箭头翼像素断言；`AnnotationToolsTests` 补 `arrowHeads` / 短划模式；`DocumentModelTests` / `StylePersistenceTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `L10nTooltipTests` 同步补断言（63 组 / 6262 项）；9 份译文表补 9 条新文案（每语言 563 条）
+
 ### 新增：标注不透明度与文本装饰（背景 / 边框 / 阴影）
 - **不透明度**：属性区新增不透明度按钮（显示百分比，点击弹菜单选 100% / 75% / 50% / 25%）；选中标注时同步改所有选中（多选联动，可撤销），否则改当前工具默认；打码 / 橡皮擦不显示该按钮，打码绘制固定不透明（避免淡开露出被遮挡内容）；`Annotation` 增加 `opacity`（0.2–1），`AnnotationPainter` 统一用 `context.setAlpha` 生效；按工具记忆并持久化到 `ToolStyleStore`（老快照缺字段回退 1，越界夹取）
 - **文本背景 / 边框 / 阴影**：文本属性区新增三个独立开关（开启反色高亮）：背景用当前颜色铺圆角底并自动切换反差字色；边框画圆角描边；阴影给底色块或文字加柔和投影；`TextBoxRenderer` 统一渲染（预览与导出共用），原位编辑近似预览；`Annotation` 增加 `textDecoration`，按文本工具记忆并持久化（老快照缺失回退全关）

@@ -108,6 +108,30 @@ extension SelectionView {
         postAccessibilityLayoutChanged()
     }
 
+    /// 线型菜单：实线 / 虚线 / 点线（当前档打勾；选后改选中箭头·直线 / 当前工具默认并进撤销）
+    func showLineDashMenu(from rect: CGRect) {
+        session.didPickPreset()
+        let menu = NSMenu()
+        let current = currentStyle().lineStyle.dash
+        for (index, dash) in LineDashStyle.allCases.enumerated() {
+            let item = NSMenuItem(title: dash.displayName,
+                                  action: #selector(selectLineDashFromMenu(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.state = (dash == current) ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.minY - 4), in: self)
+    }
+
+    @objc private func selectLineDashFromMenu(_ sender: NSMenuItem) {
+        let options = LineDashStyle.allCases
+        guard options.indices.contains(sender.tag) else { return }
+        applyLineDash(options[sender.tag])
+        postAccessibilityLayoutChanged()
+    }
+
     /// 文本工具点一下：在点击处（作为左上角）放一个覆盖式编辑框开始输入（iShot 式）
     func beginTextEditing(in rect: CGRect) {
         beginTextEditing(in: rect, initialText: "", existing: nil)

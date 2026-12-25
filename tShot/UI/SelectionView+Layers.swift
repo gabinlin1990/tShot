@@ -512,9 +512,9 @@ extension SelectionView {
         case .arrow(let tail, let tip):
             rect = CGRect(x: min(tail.x, tip.x), y: min(tail.y, tip.y),
                           width: abs(tip.x - tail.x), height: abs(tip.y - tail.y))
-            if let head = AnnotationGeometry.arrowHeadPoints(from: tail, to: tip,
-                                                             lineWidth: annotation.lineWidth) {
-                for point in [head.left, head.right] {
+            for head in AnnotationGeometry.arrowHeads(from: tail, to: tip, lineWidth: annotation.lineWidth,
+                                                      style: annotation.lineStyle.arrowHead) {
+                for point in [head.left, head.right, head.apex] {
                     rect = rect.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
                 }
             }

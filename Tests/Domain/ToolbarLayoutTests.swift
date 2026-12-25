@@ -148,6 +148,37 @@ func runToolbarLayoutTests() -> Int {
     tb.expectEqual(r.item(at: CGPoint(x: r.opacityButtonRect!.midX, y: r.opacityButtonRect!.midY), tools: tools),
                    .opacity, "方框点不透明度按钮 → opacity")
 
+    // 箭头：不透明度 + 线型 + 箭头端数 + 滑块；直线只有线型（没有箭头端数）
+    let arrowLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                  styleKind: .arrow, toolCount: 5, colorCount: 5)
+    guard let arrow = arrowLayout else { tb.expect(false, "箭头工具应能布局"); return tb.failures }
+    tb.expect(arrow.opacityButtonRect != nil && arrow.lineDashButtonRect != nil && arrow.arrowHeadButtonRect != nil,
+              "箭头显示不透明度 / 线型 / 箭头端数按钮")
+    tb.expect(arrow.fontButtonRect == nil && arrow.typeButtonRect == nil && arrow.textBackgroundRect == nil,
+              "箭头不显示文本装饰 / 字体 / 类型按钮")
+    tb.expect(arrow.opacityButtonRect!.midX > arrow.customColorRect!.midX, "箭头不透明度在色盘右边")
+    tb.expect(arrow.lineDashButtonRect!.midX > arrow.opacityButtonRect!.midX, "线型按钮在不透明度右边")
+    tb.expect(arrow.arrowHeadButtonRect!.midX > arrow.lineDashButtonRect!.midX, "箭头端数按钮在线型右边")
+    tb.expect(arrow.sliderTrackRect!.midX > arrow.arrowHeadButtonRect!.midX, "滑块在箭头端数右边")
+    tb.expectEqual(arrow.item(at: CGPoint(x: arrow.lineDashButtonRect!.midX, y: arrow.lineDashButtonRect!.midY),
+                              tools: tools), .lineDash, "点线型按钮 → lineDash")
+    tb.expectEqual(arrow.item(at: CGPoint(x: arrow.arrowHeadButtonRect!.midX, y: arrow.arrowHeadButtonRect!.midY),
+                              tools: tools), .arrowHead, "点箭头端数按钮 → arrowHead")
+    tb.expectEqual(arrow.rect(for: .lineDash, tools: tools), arrow.lineDashButtonRect, "lineDash rect")
+    tb.expectEqual(arrow.rect(for: .arrowHead, tools: tools), arrow.arrowHeadButtonRect, "arrowHead rect")
+    // attrsWidth=146+56+60+54+160=476 > toolsRowWidth 416 → width=8+476+8=492
+    tb.expectClose(arrow.frame.width, 492, "箭头属性区宽 492")
+
+    let lineLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                 styleKind: .line, toolCount: 5, colorCount: 5)
+    guard let lineL = lineLayout else { tb.expect(false, "直线工具应能布局"); return tb.failures }
+    tb.expect(lineL.lineDashButtonRect != nil, "直线显示线型按钮")
+    tb.expect(lineL.arrowHeadButtonRect == nil, "直线不显示箭头端数按钮")
+    tb.expect(lineL.opacityButtonRect != nil && lineL.sliderTrackRect != nil, "直线显示不透明度与滑块")
+    // attrsWidth=146+56+60+160=422 > 416 → width=8+422+8=438
+    tb.expectClose(lineL.frame.width, 438, "直线属性区宽 438")
+    tb.expect(layout.lineDashButtonRect == nil && layout.arrowHeadButtonRect == nil, "方框不显示线型 / 箭头端数")
+
     // MARK: 5) 命中：各按钮 / 色点 / 滑块加宽区
 
     tb.expectEqual(layout.item(at: CGPoint(x: layout.confirmRect.midX, y: layout.confirmRect.midY), tools: tools), .confirm, "点 ✓ → confirm")

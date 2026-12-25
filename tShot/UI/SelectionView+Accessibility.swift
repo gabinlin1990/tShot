@@ -55,7 +55,8 @@ extension SelectionView {
                 confirmAction: OutputPreferencesStore.load().confirmAction,
                 redactionStyle: currentRedactionStyle(),
                 opacity: style.opacity,
-                textDecoration: style.textDecoration
+                textDecoration: style.textDecoration,
+                lineStyle: style.lineStyle
             )
         }
 

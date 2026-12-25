@@ -532,7 +532,8 @@ enum AccessibilityItems {
                              confirmAction: ConfirmAction = .copy,
                              redactionStyle: RedactionStyle = .mosaic,
                              opacity: CGFloat = 1,
-                             textDecoration: TextDecoration = .none) -> [AccessibilityItem] {
+                             textDecoration: TextDecoration = .none,
+                             lineStyle: LineStyle = .plain) -> [AccessibilityItem] {
         var items: [AccessibilityItem] = []
 
         // 第一行：5 个工具
@@ -652,6 +653,26 @@ enum AccessibilityItems {
                 action: .toolbar(.textShadow)
             ))
         }
+        if let rect = layout.lineDashButtonRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.lineDash",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .lineDash),
+                value: lineStyle.dash.displayName,
+                frame: rect,
+                action: .toolbar(.lineDash)
+            ))
+        }
+        if let rect = layout.arrowHeadButtonRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.arrowHead",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .arrowHead),
+                value: lineStyle.arrowHead.displayName,
+                frame: rect,
+                action: .toolbar(.arrowHead)
+            ))
+        }
         if let track = layout.sliderTrackRect {
             // 滑块热区比轨道宽一点（好拖），无障碍元素用同一个命中区
             let frame = layout.sliderHitRect() ?? track
@@ -684,6 +705,8 @@ enum AccessibilityItems {
         case .textBackground: return "textBackground"
         case .textBorder: return "textBorder"
         case .textShadow: return "textShadow"
+        case .lineDash: return "lineDash"
+        case .arrowHead: return "arrowHead"
         case .color(let index): return "color.\(index)"
         case .customColor: return "customColor"
         case .undo: return "undo"
@@ -898,7 +921,17 @@ enum AccessibilityItems {
             return rect
         case .step(let center, _):
             return AnnotationGeometry.stepRect(center: center, lineWidth: annotation.lineWidth)
-        case .arrow(let from, let to), .line(let from, let to):
+        case .arrow(let from, let to):
+            var box = CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
+                             width: abs(to.x - from.x), height: abs(to.y - from.y))
+            for head in AnnotationGeometry.arrowHeads(from: from, to: to, lineWidth: annotation.lineWidth,
+                                                      style: annotation.lineStyle.arrowHead) {
+                for point in [head.left, head.right] {
+                    box = box.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
+                }
+            }
+            return box
+        case .line(let from, let to):
             return CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
                           width: abs(to.x - from.x), height: abs(to.y - from.y))
         case .brush(let points), .highlighter(let points):

@@ -152,6 +152,39 @@ extension SelectionView {
         needsDisplay = true
     }
 
+    /// 改箭头 / 直线线型（实线 / 虚线 / 点线）：选中箭头或直线时改它们，否则改当前工具默认
+    func applyLineDash(_ dash: LineDashStyle) {
+        let kind = styleKind()
+        performEdit {
+            for index in selectedAnnotationIndices {
+                switch annotations[index].shape {
+                case .arrow, .line:
+                    annotations[index].lineStyle.dash = dash
+                default:
+                    break
+                }
+            }
+            styleStore.setLineDash(dash, for: kind)
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+    }
+
+    /// 改箭头端数（单向 / 双向）：选中箭头时改它，否则改箭头工具默认
+    func applyArrowHead(_ arrowHead: ArrowHeadStyle) {
+        let kind = styleKind()
+        performEdit {
+            for index in selectedAnnotationIndices {
+                if case .arrow = annotations[index].shape {
+                    annotations[index].lineStyle.arrowHead = arrowHead
+                }
+            }
+            styleStore.setArrowHead(arrowHead, for: kind)
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+    }
+
     /// 改线宽 / 字号 / 打码大小（格子或模糊半径）：对所有选中标注生效（各自夹在自己工具类型的范围）
     func applyLineWidth(_ width: CGFloat) {
         let kind = styleKind()
@@ -317,6 +350,13 @@ extension SelectionView {
             var decoration = currentStyle().textDecoration
             decoration.shadow.toggle()
             applyTextDecoration(decoration)
+        case .lineDash:
+            if let rect = toolbarLayout()?.lineDashButtonRect {
+                showLineDashMenu(from: rect)
+            }
+        case .arrowHead:
+            let next: ArrowHeadStyle = currentStyle().lineStyle.arrowHead == .double ? .single : .double
+            applyArrowHead(next)
         case .customColor:
             if session.isPickerOpen {
                 session.setPickerOpen(false)

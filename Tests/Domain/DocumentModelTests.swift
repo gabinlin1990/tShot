@@ -38,6 +38,12 @@ func runDocumentModelTests() -> Int {
     var decorated = a
     decorated.textDecoration.background = true
     tb.expect(decorated != a, "文本装饰不同 → 值不等")
+    var styled = a
+    styled.lineStyle.dash = .dashed
+    tb.expect(styled != a, "线型不同 → 值不等")
+    tb.expectEqual(LineDashStyle.allCases, [.solid, .dashed, .dotted], "线型枚举顺序：实线 / 虚线 / 点线")
+    tb.expectEqual(ArrowHeadStyle.allCases, [.single, .double], "箭头端数枚举顺序：单向 / 双向")
+    tb.expectEqual(LineStyle.plain, LineStyle(dash: .solid, arrowHead: .single), "默认线型 = 实线 + 单向")
     tb.expectEqual(Annotation.clampedOpacity(0.1), 0.2, "不透明度下限夹到 0.2")
     tb.expectEqual(Annotation.clampedOpacity(5), 1, "不透明度上限夹到 1")
     tb.expectEqual(Annotation.clampedOpacity(.nan), 1, "非有限不透明度回退 1")
@@ -143,6 +149,17 @@ func runDocumentModelTests() -> Int {
     tb.expectEqual(store.style(for: .text).textDecoration,
                    TextDecoration(background: true, border: false, shadow: true),
                    "adopt 文本标注带走文本装饰")
+    store.setLineDash(.dashed, for: .arrow)
+    store.setArrowHead(.double, for: .arrow)
+    tb.expectEqual(store.style(for: .arrow).lineStyle, LineStyle(dash: .dashed, arrowHead: .double),
+                   "箭头工具记录虚线 + 双向")
+    tb.expectEqual(store.style(for: .line).lineStyle, .plain, "改箭头样式不影响直线工具")
+    let adoptedArrow = Annotation(shape: .arrow(from: .zero, to: CGPoint(x: 20, y: 20)),
+                                  color: red, lineWidth: 4,
+                                  lineStyle: LineStyle(dash: .dotted, arrowHead: .double))
+    store.adopt(adoptedArrow)
+    tb.expectEqual(store.style(for: .arrow).lineStyle, LineStyle(dash: .dotted, arrowHead: .double),
+                   "adopt 箭头标注带走线型与箭头端数")
 
     store.setColor(blue, for: .rectangle)
     tb.expect(store.style(for: .rectangle).color.isEqual(blue), "改方框颜色")
