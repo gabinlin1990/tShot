@@ -313,7 +313,7 @@ final class LongCaptureController: @unchecked Sendable {
             reuseAsScratch(previous, matching: buffer)
             return FrameOutcome(result: .ignored, snapshot: makeSnapshot())
         }
-        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔 + 给配准一个搜索窗口提示（只支持向下滚动）
+        // 「快速对比图片变化」（便宜，不算配准）：估滚动速度 → 算采样间隔 + 给配准一个搜索窗口提示（带符号，正数 = 向下滚）
         var shiftFraction: Double?
         var shiftHint: Int?
         if let last = lastSeenFrame {

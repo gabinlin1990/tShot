@@ -172,8 +172,16 @@ func runLongCaptureCaptureTests() -> Int {
                    "同一帧 → 位移 0")
     tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc0, current: fc1), 30,
                    "向下滚 30 行 → 指纹估出 30")
-    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc1, current: fc0), 30,
-                   "向上滚 30 行 → 估出 30（绝对值）")
+    tb.expectEqual(FrameChangeProbe.estimateShift(previous: fc1, current: fc0), -30,
+                   "向上滚 30 行 → -30（带符号，正数=向下）")
+    tb.expectEqual(BlockRegistration.focusRadius(forHint: 48, frameLines: 2000), 96,
+                   "小位移提示 → 基准 96 行搜索半径")
+    tb.expectEqual(BlockRegistration.focusRadius(forHint: 600, frameLines: 2000), 300,
+                   "提示 600 行 → 半径放大到 300（按提示一半）")
+    tb.expectEqual(BlockRegistration.focusRadius(forHint: 9000, frameLines: 2000), 1000,
+                   "提示很大 → 最多半帧（1000）")
+    tb.expectEqual(BlockRegistration.focusRadius(forHint: 0, frameLines: 0), 96,
+                   "无效帧高 → 基准 96")
     tb.expect(FrameChangeProbe.estimateShift(previous: fc0,
                                               current: capContent(width: 80, height: 100, seed: 99)) == nil,
               "完全不同的画面 → 估不出（nil）")

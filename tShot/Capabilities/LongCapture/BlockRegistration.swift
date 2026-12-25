@@ -55,6 +55,15 @@ enum BlockRegistration {
         return line + height <= contentEnd
     }
 
+    /// 帧间位移提示的搜索半径：基准 96 行；提示越大按一半提示放大（最多半帧），
+    /// 避免快滚时真实位移超出固定窗口，提示快路径直接失效退化到完整搜索。
+    static func focusRadius(forHint hintNewLines: Int, frameLines: Int) -> Int {
+        let base = 96
+        guard frameLines > 0 else { return base }
+        let scaled = max(base, max(0, hintNewLines) / 2)
+        return min(max(1, frameLines / 2), scaled)
+    }
+
     // MARK: - 上下文
 
     enum SearchMode {
@@ -326,7 +335,7 @@ enum BlockRegistration {
         /// - Parameters:
         ///   - focusNewLines: 快速位移估计提示（帧间指纹估出来的位移）；只在 `.narrow` 下生效：
         ///     每块只在「它大概会落在的位置 ± focusRadius 行」附近搜（范围小 3~8 倍）；没命中调用方会退回完整窄带/全图搜索
-        func search(mode: SearchMode, focusNewLines: Int? = nil, focusRadius: Int = 64) -> SearchResult {
+        func search(mode: SearchMode, focusNewLines: Int? = nil, focusRadius: Int = 96) -> SearchResult {
             let blockHeight = blocks.first?.height ?? 0
             let blockWidth = blocks.first?.width ?? 0
             guard blockHeight > 0, blockWidth > 0 else { return .none }

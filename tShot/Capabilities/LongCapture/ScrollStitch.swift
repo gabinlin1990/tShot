@@ -64,12 +64,14 @@ enum ScrollStitch {
             return .failure(.lowConfidence(bestCost: .infinity))
         }
 
-        // 2a. 有「快速位移估计」提示（帧间指纹，~0.3ms）时：先只在提示 ±96 行里做同样的块级预检。
+        // 2a. 有「快速位移估计」提示（帧间指纹）时：先在提示附近（半径随提示大小自适应）做同样的块级预检。
         //     命中且过了全分辨率复核就直接用；没命中退回下面完整窄带 → 全图兜底
         //     （结论与不开提示完全一致，只是快路径的搜索范围小 3~8 倍）
         if let hintNewLines, hintNewLines > 0,
            case .matched(let approx, let radius, let crossShift) =
-               context.search(mode: .narrow, focusNewLines: hintNewLines),
+               context.search(mode: .narrow, focusNewLines: hintNewLines,
+                              focusRadius: BlockRegistration.focusRadius(forHint: hintNewLines,
+                                                                         frameLines: frameLines)),
            let alignment = refineAndValidate(frame: frame, canvas: canvas,
                                              config: config, approxNewLines: approx,
                                              radius: radius, crossShift: crossShift,
