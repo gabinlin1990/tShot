@@ -127,6 +127,13 @@ struct AutoScrollPlan: Equatable, Sendable {
     /// 用来区分「新的失败」和「停过一拍、反馈里还是同一个失败数」——后者必须发一小步试探，
     /// 否则不滚动 → 画面不动 → 永远等不到新帧把 consecutiveFailures 清零 → 卡死到无进度误停
     private(set) var respondedFailureCount: Int = 0
+    /// 上一拍发过 wait（停顿/失败等待）：等这一拍（停顿结束）再结算一次换算测量。
+    /// 不停顿就结算会把「还在路上的滚动行数」算进分母 → 每行像素被低估、目标步长翻倍
+    private var awaitingSettle = false
+    /// 这一拍看到的画布高度增量（像素）
+    private var tickDelta = 0
+    /// 上一次结算以来累计的画布高度增量（像素）：每拍都累，停顿后结算时一起算
+    private var unsettledDelta = 0
 
     init(policy: AutoScrollPolicy = .default) {
         self.policy = policy
@@ -136,6 +143,7 @@ struct AutoScrollPlan: Equatable, Sendable {
     /// 下一拍：按会话状态决定「滚 / 等 / 停」
     mutating func next(_ feedback: Feedback) -> Action {
         observeProgress(feedback)
+        settleMeasurementIfNeeded()
         // 到上限 / 有歧义：再滚也拼不出东西，直接停
         if feedback.isAtLimit { return .stop(.reachedLimit) }
         if feedback.hasAlignmentRisk { return .stop(.alignmentRisk) }
@@ -161,7 +169,7 @@ struct AutoScrollPlan: Equatable, Sendable {
             stepsInBurst = 0
             backedOff = true
             lines = policy.clampLines(lines / 2)
-            linesSinceMeasurement = 0
+            awaitingSettle = true
             return .wait(after: policy.holdAfterFailure)
         }
         respondedFailureCount = 0
@@ -171,6 +179,7 @@ struct AutoScrollPlan: Equatable, Sendable {
             let cap = calibratedLines(for: feedback) ?? policy.recoveryCap
             lines = min(cap, lines + policy.recoveryStep)
             if lines >= cap { backedOff = false }
+            awaitingSettle = true
             return .wait(after: policy.pauseAfterBurst)
         }
         // 没在退避：按闭环目标步长（选区帧高 × 目标比例 / 实测 lines→像素）走
@@ -187,6 +196,7 @@ struct AutoScrollPlan: Equatable, Sendable {
     /// - 长高了 → 无进度计数清零，并用「高度增量 / 已发滚轮行数」校正 lines→像素 换算（1/2 平滑，抗抖动）
     /// - 没长 → 无进度计数累加（第一拍只记基准；`canvasHeightPx == 0` 拿不到画布尺寸时整拍不参与判断）
     private mutating func observeProgress(_ feedback: Feedback) {
+        tickDelta = 0
         guard feedback.canvasHeightPx > 0 else { return }
         if let previous = lastCanvasHeightPx {
             let height = feedback.canvasHeightPx
@@ -195,19 +205,33 @@ struct AutoScrollPlan: Equatable, Sendable {
             } else {
                 noProgressBeats += 1
             }
-            let delta = height - previous
-            if delta > 0, linesSinceMeasurement > 0 {
-                let observed = Double(delta) / Double(linesSinceMeasurement)
-                if let current = pixelsPerLine {
-                    pixelsPerLine = (current + observed) * 0.5
-                } else {
-                    pixelsPerLine = observed
-                }
-                linesSinceMeasurement = 0
-            }
+            tickDelta = max(0, height - previous)
+            unsettledDelta += tickDelta
             lastCanvasHeightPx = max(previous, height)
         } else {
             lastCanvasHeightPx = feedback.canvasHeightPx
+            tickDelta = 0
+        }
+    }
+
+    /// 结算一次换算测量：只在「上一拍刚停顿过（wait）」的这一拍做——
+    /// 停顿期间在途帧都已落地，这一拍看到的画布增量正好对应上一段的 `linesSinceMeasurement`。
+    private mutating func settleMeasurementIfNeeded() {
+        guard awaitingSettle else { return }
+        awaitingSettle = false
+        let delta = unsettledDelta
+        let lines = linesSinceMeasurement
+        unsettledDelta = 0
+        linesSinceMeasurement = 0
+        guard delta > 0, lines > 0 else { return }
+        let observed = Double(delta) / Double(lines)
+        if let current = pixelsPerLine {
+            // 明显偏离当前估算的样本直接丢掉（典型：临近/已经滚到底，滚动被页面夹住，
+            // 画布只涨了一小截 → 每行像素被算小 → 目标步长无端放大）
+            guard observed >= current * 0.5, observed <= current * 2.0 else { return }
+            pixelsPerLine = (current + observed) * 0.5
+        } else {
+            pixelsPerLine = observed
         }
     }
 

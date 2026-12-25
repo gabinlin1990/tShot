@@ -231,24 +231,39 @@ func runAutoScrollPlanTests() -> Int {
     tb.expectEqual(recovering.lines, policy.recoveryCap, "多轮之后回到基准步长")
 
     // ============================================================
-    // MARK: - 闭环步长：按选区帧高定目标，实测 lines→像素 校正
+    // MARK: - 闭环步长：按选区帧高定目标，实测 lines→像素 校正（停顿后结算）
     // ============================================================
 
+    let viewportH = 1000
     // 还没实测换算：先用基准步长 8 行
     var closed = AutoScrollPlan()
-    let viewportH = 1000
     tb.expectEqual(closed.next(.init(canvasHeightPx: viewportH, viewportHeightPx: viewportH)),
                    .scroll(lines: policy.baseLines, after: policy.stepInterval),
                    "还没实测换算 → 先用基准步长")
     tb.expectEqual(closed.pixelsPerLine, nil, "第一次推进前还没量到换算")
-    // 8 行发了之后画布涨了 200px → 实测 25px/行；目标位移 = 1000 × 1/4 = 250px → 10 行/步
-    let closedMeasured = AutoScrollPlan.Feedback(canvasHeightPx: viewportH + 200,
+
+    // 一轮途中画布涨了也不立刻结算：此刻反馈里还有在途滚动行没落地，
+    // 直接拿增量 / 行数会把每行像素算小 → 目标步长被放大（反馈滞后的老毛病）
+    tb.expectEqual(closed.next(.init(canvasHeightPx: viewportH + 200, viewportHeightPx: viewportH)),
+                   .scroll(lines: policy.baseLines, after: policy.stepInterval),
+                   "一轮还没发满 → 继续按基准步长")
+    tb.expectEqual(closed.pixelsPerLine, nil, "途中（没停顿过）不结算换算")
+    _ = closed.next(.init(canvasHeightPx: viewportH + 400, viewportHeightPx: viewportH))
+    _ = closed.next(.init(canvasHeightPx: viewportH + 600, viewportHeightPx: viewportH))
+    tb.expectEqual(closed.next(.init(canvasHeightPx: viewportH + 800, viewportHeightPx: viewportH)),
+                   .wait(after: policy.pauseAfterBurst), "发满一轮 → 停顿等配准追上")
+    tb.expectEqual(closed.pixelsPerLine, nil, "停顿那一拍还不结算（给在途帧落地的机会）")
+
+    // 整轮停顿后结算：一轮 4×8=32 行、画布共涨 800px → 25px/行；
+    // 目标位移 = 1000 × 1/4 = 250px → 250 / 25 = 10 行/步
+    let closedMeasured = AutoScrollPlan.Feedback(canvasHeightPx: viewportH + 800,
                                                  viewportHeightPx: viewportH)
     tb.expectEqual(closed.next(closedMeasured), .scroll(lines: 10, after: policy.stepInterval),
-                   "实测 25px/行 + 1000px 帧高 → 目标 250px → 10 行/步")
-    tb.expectClose(closed.pixelsPerLine ?? 0, 25, "lines→像素 = 200px / 8 行 = 25")
+                   "停顿后结算：实测 25px/行 + 1000px 帧高 → 目标 250px → 10 行/步")
+    tb.expectClose(closed.pixelsPerLine ?? 0, 25, "lines→像素 = 800px / 32 行 = 25")
+
     // 失败：步长减半，恢复期间不直接跳回闭环目标
-    tb.expectEqual(closed.next(.init(consecutiveFailures: 1, canvasHeightPx: viewportH + 200,
+    tb.expectEqual(closed.next(.init(consecutiveFailures: 1, canvasHeightPx: viewportH + 800,
                                      viewportHeightPx: viewportH)),
                    .wait(after: policy.holdAfterFailure), "失败 → 停顿（步长减半）")
     tb.expectEqual(closed.lines, 5, "10 行失败 → 减半到 5 行")
@@ -260,14 +275,20 @@ func runAutoScrollPlanTests() -> Int {
 
     // 同一换算（25px/行）下更大选区：2000px 帧高 → 目标 500px → 20 行/步
     var bigViewport = AutoScrollPlan()
-    _ = bigViewport.next(.init(canvasHeightPx: 2000, viewportHeightPx: 2000))
-    tb.expectEqual(bigViewport.next(.init(canvasHeightPx: 2200, viewportHeightPx: 2000)),
+    for i in 0..<policy.burstSteps {
+        _ = bigViewport.next(.init(canvasHeightPx: 2000 + i * 200, viewportHeightPx: 2000))
+    }
+    _ = bigViewport.next(.init(canvasHeightPx: 2000 + policy.burstSteps * 200, viewportHeightPx: 2000))
+    tb.expectEqual(bigViewport.next(.init(canvasHeightPx: 2000 + policy.burstSteps * 200, viewportHeightPx: 2000)),
                    .scroll(lines: 20, after: policy.stepInterval),
                    "2000px 选区（同一 25px/行）→ 目标 500px → 20 行/步")
     // 超过最大步长时夹到 maxLines
     var cappedViewport = AutoScrollPlan()
-    _ = cappedViewport.next(.init(canvasHeightPx: 4000, viewportHeightPx: 4000))
-    tb.expectEqual(cappedViewport.next(.init(canvasHeightPx: 4200, viewportHeightPx: 4000)),
+    for i in 0..<policy.burstSteps {
+        _ = cappedViewport.next(.init(canvasHeightPx: 4000 + i * 200, viewportHeightPx: 4000))
+    }
+    _ = cappedViewport.next(.init(canvasHeightPx: 4000 + policy.burstSteps * 200, viewportHeightPx: 4000))
+    tb.expectEqual(cappedViewport.next(.init(canvasHeightPx: 4000 + policy.burstSteps * 200, viewportHeightPx: 4000)),
                    .scroll(lines: policy.maxLines, after: policy.stepInterval),
                    "4000px 选区目标 1000px（40 行）→ 夹到 maxLines")
 

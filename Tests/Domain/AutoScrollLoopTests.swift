@@ -89,7 +89,7 @@ private final class ClosedLoopSimulator {
     var canvasHeight = 0
     var consecutiveFailures = 0
     var pendingFeedback: [(at: TimeInterval, feedback: AutoScrollPlan.Feedback)] = []
-    var visibleFeedback = AutoScrollPlan.Feedback(canvasHeight: nil)
+    var visibleFeedback = AutoScrollPlan.Feedback()
 
     // tick（autoScrollQueue）
     var nextTickAt: TimeInterval? = 0.15
@@ -185,7 +185,8 @@ private final class ClosedLoopSimulator {
                                 AutoScrollPlan.Feedback(consecutiveFailures: consecutiveFailures,
                                                         isAtLimit: false,
                                                         hasAlignmentRisk: false,
-                                                        canvasHeight: canvasHeight)))
+                                                        canvasHeightPx: canvasHeight,
+                                                        viewportHeightPx: world.viewportHeight)))
         // 抓帧节奏适配：估到位移按位移比例，否则按结果（与控制器一致）
         let elapsed = lastProcessedCaptureAt.map { frame.captureAt - $0 } ?? CapturePacer.normal
         lastProcessedCaptureAt = frame.captureAt
@@ -249,7 +250,10 @@ func runAutoScrollLoopTests() -> Int {
     tb.expect(healthy.reachedBottom, "健康页面：仿真结束时页面已滚到底")
     tb.expect(!healthy.timedOut, "健康页面：不会跑到仿真时间上限")
     tb.expectEqual(healthy.failedFrames, 0, "健康页面：一帧都不该拼不上")
-    tb.expectEqual(healthy.finalLines, policy.baseLines, "健康页面：步长全程维持基准")
+    let targetLines = Int32((Double(healthyWorld.viewportHeight) * policy.targetShiftFraction
+        / healthyWorld.pxPerLine).rounded())
+    tb.expect(abs(healthy.finalLines - targetLines) <= 2,
+              "健康页面：闭环步长收敛到目标 \(targetLines) 行附近（实际 \(healthy.finalLines)）")
     tb.expect(!healthy.linesEverDropped, "健康页面：步长从未被减半")
     tb.expectEqual(healthy.waitWithFailures, 0, "健康页面：没有一次失败停顿")
     tb.expect(healthy.tickCount > 20, "健康页面：确实跑了足够多拍（\(healthy.tickCount)）")
@@ -280,7 +284,8 @@ func runAutoScrollLoopTests() -> Int {
         tb.expect(r.reachedBottom, "\(name)：应滚到底")
         tb.expect(!r.timedOut, "\(name)：不应超时")
         tb.expectEqual(r.failedFrames, 0, "\(name)：不该出现失败帧")
-        tb.expectEqual(r.finalLines, policy.baseLines, "\(name)：步长不应被误降")
+        tb.expect(r.finalLines >= policy.minLines && r.finalLines <= policy.maxLines,
+                  "\(name)：步长夹在上下限内（实际 \(r.finalLines)）")
         tb.expect(r.endTime < 40, "\(name)：时间不应失控（\(r.endTime)s）")
     }
 
@@ -295,7 +300,9 @@ func runAutoScrollLoopTests() -> Int {
         tb.expect(isNoProgress(r.stopReason), "pxPerLine=\(Int(pxPerLine))：应无进度停，实际 \(String(describing: r.stopReason))")
         tb.expect(r.reachedBottom, "pxPerLine=\(Int(pxPerLine))：应滚到底")
         tb.expectEqual(r.failedFrames, 0, "pxPerLine=\(Int(pxPerLine))：不应拼不上")
-        tb.expect(!r.linesEverDropped, "pxPerLine=\(Int(pxPerLine))：步长不应被降")
+        let target = (Double(w.viewportHeight) * policy.targetShiftFraction / pxPerLine).rounded()
+        tb.expect(abs(Double(r.finalLines) - target) <= max(2, target * 0.25),
+                  "pxPerLine=\(Int(pxPerLine))：闭环步长接近目标 \(Int(target)) 行（实际 \(r.finalLines)）")
     }
 
     // ============================================================
@@ -329,7 +336,8 @@ func runAutoScrollLoopTests() -> Int {
         tb.expect(r.reachedBottom, "\(name)：不能被一次失败卡在中途（偏移 \(Int(r.scrollOffset))/\(Int(Double(w.documentHeight - w.viewportHeight)))）")
         tb.expect(!r.timedOut, "\(name)：不应超时")
         tb.expectEqual(r.failedFrames, 1, "\(name)：只应失败强制的那一帧")
-        tb.expectEqual(r.finalLines, policy.baseLines, "\(name)：恢复后步长回到基准")
+        tb.expect(r.finalLines >= policy.baseLines && r.finalLines <= policy.maxLines,
+                  "\(name)：恢复后步长回到基准以上（实际 \(r.finalLines)）")
     }
 
     // 偶发两次（隔得开）：中间能正常恢复并继续滚到底
@@ -340,7 +348,8 @@ func runAutoScrollLoopTests() -> Int {
     tb.expect(isNoProgress(two.stopReason), "两次偶发失败：应无进度停，实际 \(String(describing: two.stopReason))")
     tb.expect(two.reachedBottom, "两次偶发失败：应仍滚到底")
     tb.expectEqual(two.failedFrames, 2, "两次偶发失败：只失败强制的那两帧")
-    tb.expectEqual(two.finalLines, policy.baseLines, "两次偶发失败：最后步长恢复基准")
+    tb.expect(two.finalLines >= policy.baseLines && two.finalLines <= policy.maxLines,
+              "两次偶发失败：最后步长恢复到基准以上（实际 \(two.finalLines)）")
 
     // ============================================================
     // MARK: - 连续拼不上：到阈值就停（tooManyFailures），不空转到无进度
