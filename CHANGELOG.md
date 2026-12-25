@@ -9,6 +9,11 @@
 - 修复：`UpdateNotesPanelController.run` 改成 `async`（`withCheckedContinuation` 非模态等待），`UpdateController.promptUpdate` 改 `async` 并 `await`；关闭窗口 / 五个按钮都走 `finish(with:)` 恢复 continuation 并关窗。滚动视图本身保持系统默认（不写死 scrollerStyle / 行步长）
 - 验证：同一条带 phase + 惯性的合成手势流（16ms/帧）在旧模态面板上只触发 1 次 bounds 跳变（0→237），改成非模态后 60Hz 逐帧推进（0→1→2→5→10→18→…→233）；`scripts/test.sh --check-docs` 全过
 
+### 加固：流式抓帧「停摆看门狗」+ 缓冲真被释放的回归测试
+- `StreamWatchdog`（`Capabilities/LongCapture/StreamFrameBuffer.swift`，纯逻辑）：流式抓帧期间超过 `silenceTimeout`（2 秒）没有任何 sample 回调（含 idle 帧）就判「流停摆」。`ScreenRegionStreamCapturer` 在 `startCapture` 成功后挂 0.5 秒一跳的看门狗定时器、每个 sample 回调刷新时间戳；超时走 `notifyStop` → 控制器 `fallbackToPolling` 回退轮询抓帧（重建 filter / 停止时撤表）。即便再有系统侧原因把流憋停，长截图也不会卡死在首帧
+- `LongCaptureStreamTests` 补 17 项（201 → 218）：`StreamWatchdog` 纯逻辑（起流 2 秒无回调判停摆、有回调重新计时、边界值与常量）；引用计数 payload 验**真的释放**——`TrackedPayload`（class，init/deinit 计数）接进 `StreamFramePipeline`：6 帧静止只留最新两帧时存活的 payload 恰好 2 个（旧帧的 `CVPixelBuffer` 真被放掉，不只是 `pendingCount` 变小）、选中帧拼完环里 0 个存活、`reset` 后全部释放
+- 文档：`docs/TESTING.md`（68 组 / 7613 项）、`docs/ARCHITECTURE.md`、本文件
+
 ## [1.0.59] - 2026-12-26
 
 ### 修复：发现新版本更新说明面板恢复原生鼠标滚动

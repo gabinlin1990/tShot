@@ -57,6 +57,20 @@ private func streamColumnCrop(_ buffer: PixelBuffer, x: Int, width: Int, height:
 }
 
 
+/// 引用计数版 payload（验「环里攥着的帧真的被释放」）：初始化 +1、deinit -1。
+/// 用它才能测出「没选中的旧帧只从计数里消失、CVPixelBuffer 还攥着不放」这类生命周期问题。
+private final class TrackedPayload {
+    let buffer: PixelBuffer
+    static var live = 0
+
+    init(_ buffer: PixelBuffer) {
+        self.buffer = buffer
+        Self.live += 1
+    }
+
+    deinit { Self.live -= 1 }
+}
+
 /// 消费端模拟：**驱动真实的 `StreamFramePipeline`**（不再在测试里照抄一遍 drain 循环），
 /// 只把「像素喂给会话」这一步接到真实的 `LongCaptureSession` 上 —— 接线与
 /// `LongCaptureController` 一一对应（`isHorizontal` 看会话锁定的方向、指纹按轴向取、
@@ -589,6 +603,54 @@ func runLongCaptureStreamTests() -> Int {
     tb.expectEqual(trimmed.stats.backfillRecovered, 1, "补拼后重试原帧成功")
     tb.expectBufferEqual(trimmed.canvas, streamCrop(simContent, y: 0, width: simW, height: 152 + simH),
                          "补拼后画布 = 内容 0..312 逐像素一致")
+
+    // ---- 引用计数 payload：验「没被选中的旧帧真的被释放」（不是只把 pendingCount 变小）----
+    TrackedPayload.live = 0
+    var trackedFeeds = 0
+    let trackedPipeline = StreamFramePipeline<TrackedPayload>(
+        isHorizontal: { false },
+        signatures: { frame, _ in FrameChangeProbe.lineSignatures(frame.payload.buffer.view) },
+        frameLines: { frame, _ in frame.payload.buffer.height },
+        feed: { _, _ in trackedFeeds += 1; return nil },
+        shouldStop: { false }
+    )
+    // 6 帧一模一样的画面：第一帧被选中（还没基准），其余 5 帧位移 0 全跳过 → 只留最新两帧
+    for index in 1...6 {
+        _ = trackedPipeline.enqueue(pts: pts(index), payload: TrackedPayload(simFrame(0)))
+    }
+    var trackedConsumed = 0
+    while trackedPipeline.consumeNextReadyFrame() { trackedConsumed += 1 }
+    tb.expectEqual(trackedConsumed, 1, "引用计数 payload：只消费了 1 帧（基准帧）")
+    tb.expectEqual(trackedFeeds, 1, "引用计数 payload：只喂过 1 次会话")
+    tb.expectEqual(trackedPipeline.pendingCount, 2, "引用计数 payload：环里只留最新两帧")
+    tb.expectEqual(TrackedPayload.live, 2,
+                   "旧帧的像素引用真的被释放（只有环里留下的 2 帧 payload 还活着，实际 \(TrackedPayload.live)）")
+    // 画面动了：位移 40 行 → 选中拼入；选中的帧和环里留下的旧帧之后都释放掉
+    _ = trackedPipeline.enqueue(pts: pts(7), payload: TrackedPayload(simFrame(40)))
+    tb.expect(trackedPipeline.consumeNextReadyFrame(), "引用计数 payload：位移够的新帧被选中")
+    tb.expectEqual(trackedPipeline.pendingCount, 0, "引用计数 payload：拼完环里不留帧")
+    tb.expectEqual(TrackedPayload.live, 0, "拼完环里不留任何 payload（选中的帧也释放了）")
+    // 暂停 / 结束的 reset 也要把环里 payload 放掉
+    _ = trackedPipeline.enqueue(pts: pts(8), payload: TrackedPayload(simFrame(40)))
+    _ = trackedPipeline.enqueue(pts: pts(9), payload: TrackedPayload(simFrame(48)))
+    tb.expectEqual(TrackedPayload.live, 2, "两帧在环里（2 个 payload 活着）")
+    trackedPipeline.reset()
+    tb.expectEqual(TrackedPayload.live, 0, "reset 后环里的 payload 全部释放")
+
+    // ============================================================
+    // MARK: - 流停摆看门狗 StreamWatchdog（超时没有任何 sample 回调 → 判停摆、回退轮询）
+    // ============================================================
+
+    var watchdog = StreamWatchdog(startedAt: 10)
+    tb.expect(!watchdog.isSilent(at: 11.5), "起流后 1.5 秒内没有回调 → 不算停摆")
+    tb.expect(!watchdog.isSilent(at: 11.99), "还差 0.01 秒到阈值 → 不算停摆")
+    tb.expect(watchdog.isSilent(at: 12.0), "起流后满 2 秒没任何回调 → 判停摆")
+    watchdog.noteCallback(at: 12.5)
+    tb.expect(!watchdog.isSilent(at: 13.0), "有回调就重新计时")
+    tb.expect(!watchdog.isSilent(at: 14.49), "从最后一次回调起 1.99 秒 → 不算停摆")
+    tb.expect(watchdog.isSilent(at: 14.5), "从最后一次回调起满 2 秒 → 判停摆")
+    tb.expectEqual(StreamWatchdog.silenceTimeout, 2.0, "停摆阈值 2 秒")
+    tb.expectEqual(StreamWatchdog.checkInterval, 0.5, "看门狗检查间隔 0.5 秒")
 
     // ============================================================
     // MARK: - 横向滚动：会话锁定 .right 后按列指纹选帧，流程与垂直一致

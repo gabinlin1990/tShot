@@ -125,6 +125,34 @@ enum StreamFramePolicy {
     }
 }
 
+/// 流式抓帧「停摆」看门狗（纯逻辑可单测）：SCStream 正常时以 ~60fps 回调（包括 idle 状态帧），
+/// 一旦超过 `silenceTimeout` 没有任何 sample 回调，就认为流停摆了（比如采样缓冲池被别的因素占满 /
+/// 系统把流挂起）—— 上层据此回退轮询抓帧，不让长截图整个卡死在首帧。
+/// 时间基准用单调时钟（`ProcessInfo.systemUptime`），不怕系统时间跳变。
+struct StreamWatchdog {
+    /// 多久没有任何 sample 回调算停摆：正常回调间隔 ~16ms，留足余量不被偶发抖动误判
+    static let silenceTimeout: TimeInterval = 2.0
+    /// 看门狗检查间隔
+    static let checkInterval: TimeInterval = 0.5
+
+    /// 最近一次「有生命迹象」的时刻：起流时刻，或最近一次 sample 回调
+    private(set) var lastAliveAt: TimeInterval
+
+    init(startedAt uptime: TimeInterval) {
+        self.lastAliveAt = uptime
+    }
+
+    /// 收到一次 sample 回调（任何状态、包括被过滤掉的 idle 帧都算流还活着）
+    mutating func noteCallback(at uptime: TimeInterval) {
+        lastAliveAt = uptime
+    }
+
+    /// 到 `uptime` 为止是否已静默满阈值（没有任何回调 ≥ `silenceTimeout`）
+    func isSilent(at uptime: TimeInterval) -> Bool {
+        uptime - lastAliveAt >= Self.silenceTimeout
+    }
+}
+
 /// 长截图每会话的诊断计数（纯逻辑，可单测）：会话结束只打一条汇总，不逐帧刷屏。
 /// 轮询抓帧与流式抓帧共用一份（处理 / 拼入 / 失败分类两边都记），但**收帧口径分开**：
 /// - `received` / `selected` / `skipped` 只说流式抓帧（进环的帧数 / 选中处理的帧数 / 被跳过的帧数）；

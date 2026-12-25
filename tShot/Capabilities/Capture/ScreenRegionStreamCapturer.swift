@@ -118,6 +118,10 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
     private var needsBorderCheck = true
     /// 已经为「首帧带边框」重建过一次 filter（只重建一次，不无限重试）
     private var didRebuildForBorder = false
+    /// 流停摆看门狗（只在 sampleQueue 上读写）：超过阈值没收到任何 sample 回调 → 通知上层回退轮询
+    private var watchdog = StreamWatchdog(startedAt: 0)
+    /// 看门狗的定时器（stop / 通知停止时取消；`lock` 保护）
+    private var watchdogTimer: DispatchSourceTimer?
 
     init(screen: NSScreen,
          selection: CGRect,
@@ -161,6 +165,8 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         onFrame = nil
         onStop = nil
         onReady = nil
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
         lock.unlock()
         guard let active else { return }
         Task { try? await active.stopCapture() }
@@ -188,6 +194,8 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
             try await stream.startCapture()
+            // 流起来了就把停摆看门狗挂上（只在 sampleQueue 上碰 watchdog 自身）
+            sampleQueue.async { [weak self] in self?.armWatchdog() }
         } catch {
             lock.withLock { if self.stream === stream { self.stream = nil } }
             throw CaptureError.captureFailed(error.localizedDescription)
@@ -202,6 +210,9 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         didRebuildForBorder = true
         let previous = stream
         stream = nil
+        // 旧流要停掉重建：先撤掉旧的看门狗（新流 startCapture 成功后会重新挂）
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
         lock.unlock()
         guard shouldRebuild else { return }
         Task { [weak self] in
@@ -222,6 +233,29 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         }
     }
 
+    // MARK: - 流停摆看门狗
+
+    /// 挂表（只在 sampleQueue 上调）：从起流时刻重新计时，每 `checkInterval` 查一次有没有静默超时
+    private func armWatchdog() {
+        let timer = DispatchSource.makeTimerSource(queue: sampleQueue)
+        timer.schedule(deadline: .now() + StreamWatchdog.checkInterval,
+                       repeating: StreamWatchdog.checkInterval)
+        timer.setEventHandler { [weak self] in self?.checkWatchdog() }
+        lock.lock()
+        watchdog = StreamWatchdog(startedAt: ProcessInfo.processInfo.systemUptime)
+        watchdogTimer?.cancel()
+        watchdogTimer = timer
+        lock.unlock()
+        timer.activate()
+    }
+
+    /// 检查是否已静默满阈值：是就把流停掉并通知上层（走 `notifyStop` → 回退轮询抓帧）
+    private func checkWatchdog() {
+        let isStopped = lock.withLock { stopped }
+        guard !isStopped, watchdog.isSilent(at: ProcessInfo.processInfo.systemUptime) else { return }
+        notifyStop("流式抓帧连续 \(Int(StreamWatchdog.silenceTimeout)) 秒没有任何帧回调（流停摆）")
+    }
+
     private func notifyStop(_ reason: String) {
         lock.lock()
         guard !stopped else { lock.unlock(); return }
@@ -232,6 +266,8 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         onReady = nil
         let active = stream
         stream = nil
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
         lock.unlock()
         if let active { Task { try? await active.stopCapture() } }
         handler?(reason)
@@ -240,6 +276,8 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
     // MARK: - SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        // 任何 sample 回调（哪怕随后被过滤掉的 idle / 非 screen 帧）都算「流还活着」
+        watchdog.noteCallback(at: ProcessInfo.processInfo.systemUptime)
         guard type == .screen, sampleBuffer.isValid else { return }
         // SCStream 会反复给状态帧（idle / blank / suspended 等）：只接受完整画面帧
         guard let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
