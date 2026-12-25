@@ -73,6 +73,7 @@ swiftc -O \
   tShot/Domain/FileNameTemplate.swift \
   tShot/Domain/CaptureNamingContext.swift \
   tShot/Domain/ShelfStore.swift \
+  tShot/Domain/CaptureDocument.swift \
   tShot/Domain/VersionedSnapshotStore.swift \
   tShot/Domain/SettingsFormLayout.swift \
   tShot/Domain/AnnotationGeometry.swift \

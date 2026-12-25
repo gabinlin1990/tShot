@@ -19,16 +19,205 @@ struct Annotation: Equatable {
     }
 
     /// 创建时生成；拷贝/改形状/进历史快照都保持同一个 id
-    let id: ID = ID()
+    let id: ID
     var shape: Shape
     var color: NSColor
     var lineWidth: CGFloat
+
+    /// 常规创建（id 自动生成）；解码文档时传回原 id
+    init(id: ID = ID(), shape: Shape, color: NSColor, lineWidth: CGFloat) {
+        self.id = id
+        self.shape = shape
+        self.color = color
+        self.lineWidth = lineWidth
+    }
 
     /// 值相等：比较内容（形状 / 颜色 / 线宽），**不比较 id**。
     /// 这样历史栈的「前后相同则忽略」和单测里按内容比较都照常工作，身份另由 id 承担。
     static func == (lhs: Annotation, rhs: Annotation) -> Bool {
         lhs.shape == rhs.shape
             && lhs.lineWidth == rhs.lineWidth
-            && lhs.color.isEqual(rhs.color)
+            && colorsEqual(lhs.color, rhs.color)
+    }
+
+    /// 颜色按 sRGB 分量比较（`.white` 这类灰度色与 sRGB 白视为同色：
+    /// 文档 JSON 往返会把颜色统一成 sRGB，比较不能因色彩空间不同误判不等）
+    private static func colorsEqual(_ lhs: NSColor, _ rhs: NSColor) -> Bool {
+        let a = lhs.usingColorSpace(.sRGB)
+        let b = rhs.usingColorSpace(.sRGB)
+        guard let a, let b else { return lhs.isEqual(rhs) }
+        return abs(a.redComponent - b.redComponent) < 0.0001
+            && abs(a.greenComponent - b.greenComponent) < 0.0001
+            && abs(a.blueComponent - b.blueComponent) < 0.0001
+            && abs(a.alphaComponent - b.alphaComponent) < 0.0001
     }
 }
+
+// MARK: - Codable（可编辑截图文档持久化用）
+
+extension Annotation: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id, shape, color, lineWidth
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decodeIfPresent(ID.self, forKey: .id) ?? ID()
+        let shapeDTO = try container.decode(ShapeDTO.self, forKey: .shape)
+        let shape = try shapeDTO.decodedShape()
+        let color = try container.decode(ColorDTO.self, forKey: .color).nsColor
+        let lineWidth = try container.decode(CGFloat.self, forKey: .lineWidth)
+        guard lineWidth.isFinite else {
+            throw DecodingError.dataCorruptedError(forKey: .lineWidth, in: container,
+                                                   debugDescription: "lineWidth must be finite")
+        }
+        self.init(id: id, shape: shape, color: color, lineWidth: lineWidth)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(ShapeDTO(shape), forKey: .shape)
+        try container.encode(ColorDTO(color), forKey: .color)
+        try container.encode(lineWidth, forKey: .lineWidth)
+    }
+}
+
+/// 标注形态的稳定 JSON 表示（枚举带关联值不能直接跨版本持久化，用带 kind 的扁平结构）。
+private struct ShapeDTO: Codable {
+    enum Kind: String, Codable {
+        case rectangle, ellipse, arrow, line, brush, highlighter, text, step, mosaic
+    }
+
+    var kind: Kind
+    var rect: CGRect?
+    var from: CGPoint?
+    var to: CGPoint?
+    var points: [CGPoint]?
+    var text: String?
+    var fontFamily: String?
+    var center: CGPoint?
+    var number: Int?
+
+    init(_ shape: Annotation.Shape) {
+        switch shape {
+        case .rectangle(let rect):
+            kind = .rectangle; self.rect = rect
+        case .ellipse(let rect):
+            kind = .ellipse; self.rect = rect
+        case .arrow(let from, let to):
+            kind = .arrow; self.from = from; self.to = to
+        case .line(let from, let to):
+            kind = .line; self.from = from; self.to = to
+        case .brush(let points):
+            kind = .brush; self.points = points
+        case .highlighter(let points):
+            kind = .highlighter; self.points = points
+        case .text(let rect, let text, let fontFamily):
+            kind = .text; self.rect = rect; self.text = text; self.fontFamily = fontFamily
+        case .step(let center, let number):
+            kind = .step; self.center = center; self.number = number
+        case .mosaic(let rect):
+            kind = .mosaic; self.rect = rect
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(Kind.self, forKey: .kind)
+        rect = try container.decodeIfPresent(CGRect.self, forKey: .rect)
+        from = try container.decodeIfPresent(CGPoint.self, forKey: .from)
+        to = try container.decodeIfPresent(CGPoint.self, forKey: .to)
+        points = try container.decodeIfPresent([CGPoint].self, forKey: .points)
+        text = try container.decodeIfPresent(String.self, forKey: .text)
+        fontFamily = try container.decodeIfPresent(String.self, forKey: .fontFamily)
+        center = try container.decodeIfPresent(CGPoint.self, forKey: .center)
+        number = try container.decodeIfPresent(Int.self, forKey: .number)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, rect, from, to, points, text, fontFamily, center, number
+    }
+
+    /// 解码为标注形态；缺字段 / 数值非法抛 `DecodingError`（不崩）。
+    func decodedShape() throws -> Annotation.Shape {
+        func require<T>(_ value: T?, _ name: String) throws -> T {
+            guard let value else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [],
+                                                        debugDescription: "missing \(name) for \(kind.rawValue)"))
+            }
+            return value
+        }
+        switch kind {
+        case .rectangle:
+            let r = try require(rect, "rect")
+            guard r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite rect"))
+            }
+            return .rectangle(r)
+        case .ellipse:
+            let r = try require(rect, "rect")
+            guard r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite rect"))
+            }
+            return .ellipse(rect: r)
+        case .arrow:
+            return .arrow(from: try require(from, "from"), to: try require(to, "to"))
+        case .line:
+            return .line(from: try require(from, "from"), to: try require(to, "to"))
+        case .brush:
+            return .brush(points: try require(points, "points"))
+        case .highlighter:
+            return .highlighter(points: try require(points, "points"))
+        case .text:
+            return .text(rect: try require(rect, "rect"),
+                         text: try require(text, "text"),
+                         fontFamily: try require(fontFamily, "fontFamily"))
+        case .step:
+            return .step(center: try require(center, "center"), number: try require(number, "number"))
+        case .mosaic:
+            let r = try require(rect, "rect")
+            guard r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite rect"))
+            }
+            return .mosaic(rect: r)
+        }
+    }
+}
+
+/// NSColor 的 sRGB 四分量表示（不依赖 NSKeyedArchiver，JSON 可读、跨版本稳定）。
+private struct ColorDTO: Codable {
+    var r: Double
+    var g: Double
+    var b: Double
+    var a: Double
+
+    init(_ color: NSColor) {
+        let rgb = color.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        r = Double(rgb.redComponent)
+        g = Double(rgb.greenComponent)
+        b = Double(rgb.blueComponent)
+        a = Double(rgb.alphaComponent)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        r = try c.decode(Double.self, forKey: .r)
+        g = try c.decode(Double.self, forKey: .g)
+        b = try c.decode(Double.self, forKey: .b)
+        a = try c.decode(Double.self, forKey: .a)
+        guard [r, g, b, a].allSatisfy(\.isFinite) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite color component"))
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case r, g, b, a }
+
+    var nsColor: NSColor {
+        NSColor(srgbRed: CGFloat(min(max(r, 0), 1)),
+                green: CGFloat(min(max(g, 0), 1)),
+                blue: CGFloat(min(max(b, 0), 1)),
+                alpha: CGFloat(min(max(a, 0), 1)))
+    }
+}
+

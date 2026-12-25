@@ -1,3 +1,4 @@
+import Cocoa
 import CoreGraphics
 import Foundation
 
@@ -214,6 +215,211 @@ func runShelfStoreTests() -> Int {
         tb.expect(false, "ShelfStore.thumbnail 生成失败")
     }
     tb.expect(thumbStore.thumbnail(id: thumbEntry?.id ?? "", maxPixel: 0) == nil, "maxPixel 0 → nil")
+
+    // ============================================================
+    // MARK: - 可编辑文档（CaptureDocument）持久化 / 历史更新 / 清理
+    // ============================================================
+
+    let docStore = ShelfStore(directory: root.appendingPathComponent("docs", isDirectory: true))
+    let docImage = shMakeImage(width: 80, height: 40, seed: 11)
+    let docEntry = docStore.add(image: docImage, pointSize: CGSize(width: 40, height: 20),
+                                createdAt: t0, maxCount: 5)!
+    let sourceImage = shMakeImage(width: 120, height: 70, seed: 12)
+    let sourceData = ScreenshotOutput.pngData(sourceImage)!
+    let rectAnnotation = Annotation(shape: .rectangle(CGRect(x: 6, y: 8, width: 12, height: 10)),
+                                    color: NSColor(srgbRed: 1, green: 0.2, blue: 0.1, alpha: 1), lineWidth: 3)
+    let draftA = CaptureDocumentDraft(canvasSize: CGSize(width: 60, height: 35),
+                                      selection: CGRect(x: 4, y: 5, width: 50, height: 28),
+                                      annotations: [rectAnnotation],
+                                      transform: .identity)
+    tb.expect(docStore.attachDocument(draftA, sourceImageData: sourceData,
+                                      sourcePixelSize: CGSize(width: 120, height: 70), to: docEntry.id),
+              "挂可编辑文档（独立源图）")
+    tb.expect(docStore.hasDocument(id: docEntry.id), "hasDocument = true")
+    tb.expect(fm.fileExists(atPath: docStore.documentURL(id: docEntry.id).path), "doc.json 已写盘")
+    tb.expect(fm.fileExists(atPath: docStore.sourceImageURL(id: docEntry.id).path), "source.png 已写盘")
+    if let doc = docStore.document(for: docEntry), let loadedSource = docStore.sourceImage(for: doc) {
+        tb.expectEqual(doc.canvasSize, CGSize(width: 60, height: 35), "文档画布尺寸往返")
+        tb.expectEqual(doc.selection, draftA.selection, "文档选区往返")
+        tb.expectEqual(doc.annotations, draftA.annotations, "文档标注往返")
+        tb.expectEqual(loadedSource.width, 120, "源图宽读回 120")
+        tb.expectEqual(loadedSource.height, 70, "源图高读回 70")
+    } else {
+        tb.expect(false, "读回文档与源图")
+    }
+
+    // 原地更新：成品 / 文档替换、revision +1、源图保留
+    let newFinal = shMakeImage(width: 50, height: 28, seed: 13)
+    let draftB = CaptureDocumentDraft(canvasSize: draftA.canvasSize,
+                                      selection: CGRect(x: 8, y: 6, width: 40, height: 22),
+                                      annotations: [],
+                                      transform: OutputTransform(quarterTurns: 1, flippedHorizontally: false))
+    let updatedEntry = docStore.updateDocument(draftB, image: newFinal,
+                                               pointSize: CGSize(width: 22, height: 40), for: docEntry.id)
+    tb.expect(updatedEntry != nil, "历史更新返回更新后的条目")
+    tb.expectEqual(updatedEntry?.revision ?? 0, 2, "更新后 revision +1")
+    tb.expectEqual(updatedEntry?.pixelWidth ?? 0, 50, "更新后像素宽 50")
+    tb.expectEqual(updatedEntry?.pixelHeight ?? 0, 28, "更新后像素高 28")
+    tb.expectEqual(updatedEntry?.pointSize, CGSize(width: 22, height: 40), "更新后点尺寸 22×40")
+    if let docB = updatedEntry.flatMap({ docStore.document(for: $0) }),
+       let srcB = docStore.sourceImage(for: docB) {
+        tb.expectEqual(docB.selection, draftB.selection, "更新后选区往返")
+        tb.expectEqual(docB.transform, draftB.transform, "更新后变换往返")
+        tb.expectEqual(srcB.width, 120, "更新后源图仍为原图 120")
+        tb.expectEqual(srcB.height, 70, "更新后源图仍为原图 70")
+    } else {
+        tb.expect(false, "更新后读回文档与源图")
+    }
+    if let finalBack = docStore.image(id: docEntry.id) {
+        tb.expect(finalBack.width == 50 && finalBack.height == 28, "更新后成品已替换为 50×28")
+    } else {
+        tb.expect(false, "更新后读回成品")
+    }
+
+    // 全画布无标注无变换：源图引用成品，不重复写 source.png
+    let pristineStore = ShelfStore(directory: root.appendingPathComponent("pristine", isDirectory: true))
+    let pristineImg = shMakeImage(width: 30, height: 18, seed: 14)
+    let pristineEntry = pristineStore.add(image: pristineImg, pointSize: CGSize(width: 30, height: 18),
+                                          createdAt: t0, maxCount: 5)!
+    let pristineDraft = CaptureDocumentDraft(canvasSize: CGSize(width: 30, height: 18),
+                                             selection: CGRect(x: 0, y: 0, width: 30, height: 18),
+                                             annotations: [], transform: .identity)
+    tb.expect(pristineStore.attachDocument(pristineDraft, sourceImageData: nil, to: pristineEntry.id),
+              "干净全画布截图的文档挂载")
+    tb.expect(!fm.fileExists(atPath: pristineStore.sourceImageURL(id: pristineEntry.id).path),
+              "干净全画布不写独立源图")
+    if let pDoc = pristineStore.document(for: pristineEntry) {
+        tb.expectEqual(pDoc.sourceFileName, pristineEntry.fileName, "源图引用成品文件")
+        tb.expect(pristineStore.sourceImage(for: pDoc) != nil, "按文档读回成品作为源图")
+    } else {
+        tb.expect(false, "干净全画布文档读回")
+    }
+    let nonPristine = CaptureDocumentDraft(canvasSize: CGSize(width: 30, height: 18),
+                                           selection: CGRect(x: 1, y: 1, width: 20, height: 10),
+                                           annotations: [], transform: .identity)
+    let anotherEntry = pristineStore.add(image: shMakeImage(width: 30, height: 18, seed: 15),
+                                         pointSize: CGSize(width: 30, height: 18), createdAt: t0, maxCount: 5)!
+    tb.expect(!pristineStore.attachDocument(nonPristine, sourceImageData: nil, to: anotherEntry.id),
+              "有裁剪的草稿不能引用成品当源图")
+    tb.expect(!pristineStore.hasDocument(id: anotherEntry.id), "挂载失败 → 仍不可编辑")
+
+    // 源图原指回成品的干净条目重编辑：先转存旧成品为 source.png 再覆盖成品
+    let editedDraft = CaptureDocumentDraft(canvasSize: CGSize(width: 30, height: 18),
+                                           selection: CGRect(x: 0, y: 0, width: 30, height: 18),
+                                           annotations: [rectAnnotation], transform: .identity)
+    let editedEntry = pristineStore.updateDocument(editedDraft,
+                                                   image: shMakeImage(width: 30, height: 18, seed: 16),
+                                                   pointSize: CGSize(width: 30, height: 18),
+                                                   for: pristineEntry.id)
+    tb.expect(editedEntry != nil, "干净全画布条目更新成功")
+    if let eDoc = editedEntry.flatMap({ pristineStore.document(for: $0) }) {
+        tb.expectEqual(eDoc.sourceFileName,
+                       pristineStore.sourceImageURL(id: pristineEntry.id).lastPathComponent,
+                       "更新后源图转存为独立 source.png")
+        tb.expect(pristineStore.sourceImage(for: eDoc) != nil
+                    && pristineStore.hasDocument(id: pristineEntry.id),
+                  "转存后源图可读")
+    } else {
+        tb.expect(false, "更新后读回转存文档")
+    }
+
+    // 删除 / 超上限淘汰：doc + source 一起清理
+    docStore.remove(id: docEntry.id)
+    tb.expect(!fm.fileExists(atPath: docStore.documentURL(id: docEntry.id).path), "删除条目同时删 doc.json")
+    tb.expect(!fm.fileExists(atPath: docStore.sourceImageURL(id: docEntry.id).path), "删除条目同时删 source.png")
+    pristineStore.remove(id: pristineEntry.id)
+    tb.expect(!fm.fileExists(atPath: pristineStore.sourceImageURL(id: pristineEntry.id).path),
+              "删除转存条目同时删源图")
+
+    let capDoc = ShelfStore(directory: root.appendingPathComponent("capdoc", isDirectory: true))
+    let oldEntry = capDoc.add(image: shMakeImage(width: 40, height: 24, seed: 20),
+                              pointSize: CGSize(width: 20, height: 12), createdAt: t0, maxCount: 1)!
+    tb.expect(capDoc.attachDocument(draftA, sourceImageData: sourceData,
+                                    sourcePixelSize: CGSize(width: 120, height: 70), to: oldEntry.id),
+              "淘汰测试：挂文档")
+    let newEntry = capDoc.add(image: shMakeImage(width: 40, height: 24, seed: 21),
+                              pointSize: CGSize(width: 20, height: 12),
+                              createdAt: t0.addingTimeInterval(1), maxCount: 1)!
+    tb.expect(capDoc.entries().map(\.id) == [newEntry.id], "淘汰测试：只剩新条目")
+    tb.expect(!fm.fileExists(atPath: capDoc.documentURL(id: oldEntry.id).path), "淘汰旧条目同时删 doc.json")
+    tb.expect(!fm.fileExists(atPath: capDoc.sourceImageURL(id: oldEntry.id).path), "淘汰旧条目同时删 source.png")
+
+    // 损坏文档 / 缺失源图 → hasDocument false（降级只读）
+    let brokenEntry = docStore.add(image: shMakeImage(width: 20, height: 12, seed: 30),
+                                   pointSize: CGSize(width: 20, height: 12), createdAt: t0, maxCount: 5)!
+    tb.expect(docStore.attachDocument(draftA, sourceImageData: sourceData,
+                                      sourcePixelSize: CGSize(width: 120, height: 70), to: brokenEntry.id),
+              "损坏测试：挂文档")
+    try? Data("not json".utf8).write(to: docStore.documentURL(id: brokenEntry.id))
+    if let refreshed = docStore.entries().first(where: { $0.id == brokenEntry.id }) {
+        tb.expect(docStore.document(for: refreshed) == nil, "doc 损坏 → nil")
+    }
+    tb.expect(!docStore.hasDocument(id: brokenEntry.id), "doc 损坏 → 不可编辑")
+
+    let noSrcEntry = docStore.add(image: shMakeImage(width: 20, height: 12, seed: 31),
+                                  pointSize: CGSize(width: 20, height: 12), createdAt: t0, maxCount: 5)!
+    _ = docStore.attachDocument(draftA, sourceImageData: sourceData,
+                                sourcePixelSize: CGSize(width: 120, height: 70), to: noSrcEntry.id)
+    try? fm.removeItem(at: docStore.sourceImageURL(id: noSrcEntry.id))
+    tb.expect(!docStore.hasDocument(id: noSrcEntry.id), "缺源图 → 不可编辑")
+
+    // 文档渲染器：选区裁切 / 点尺寸 / 整图变换输出尺寸 / 源图尺寸不符拒绝
+    let renderSource = shMakeImage(width: 120, height: 70, seed: 40)
+    let renderDoc = CaptureDocument(sourceFileName: "render.source.png",
+                                    sourcePixelWidth: 120, sourcePixelHeight: 70,
+                                    canvasSize: CGSize(width: 60, height: 35),
+                                    selection: CGRect(x: 10, y: 5, width: 30, height: 20),
+                                    annotations: [rectAnnotation],
+                                    transform: .identity)
+    if let plain = CaptureDocumentRenderer.render(document: renderDoc, source: renderSource,
+                                                  selection: renderDoc.selection,
+                                                  annotations: renderDoc.annotations,
+                                                  transform: .identity) {
+        tb.expectEqual(plain.image.width, 60, "文档渲染输出宽 60（30pt × 2x）")
+        tb.expectEqual(plain.image.height, 40, "文档渲染输出高 40（20pt × 2x）")
+        tb.expectEqual(plain.pointSize, CGSize(width: 30, height: 20), "文档渲染点尺寸 30×20")
+    } else {
+        tb.expect(false, "文档渲染基础用例失败")
+    }
+    let rotatedTransform = OutputTransform(quarterTurns: 1, flippedHorizontally: false)
+    if let rotated = CaptureDocumentRenderer.render(document: renderDoc, source: renderSource,
+                                                     selection: renderDoc.selection,
+                                                     annotations: renderDoc.annotations,
+                                                     transform: rotatedTransform) {
+        tb.expectEqual(rotated.image.width, 40, "旋转 90° 输出宽 40")
+        tb.expectEqual(rotated.image.height, 60, "旋转 90° 输出高 60")
+        tb.expectEqual(rotated.pointSize, CGSize(width: 20, height: 30), "旋转 90° 点尺寸 20×30")
+    } else {
+        tb.expect(false, "文档渲染旋转变换失败")
+    }
+    tb.expect(CaptureDocumentRenderer.render(document: renderDoc, source: renderSource,
+                                             selection: CGRect(x: -100, y: -100, width: 10, height: 10),
+                                             annotations: [], transform: .identity) == nil,
+              "选区完全在画布外 → 渲染 nil")
+    let wrongSizeSource = shMakeImage(width: 60, height: 40, seed: 41)
+    tb.expect(CaptureDocumentRenderer.render(document: renderDoc, source: wrongSizeSource,
+                                             selection: renderDoc.selection,
+                                             annotations: renderDoc.annotations,
+                                             transform: .identity) == nil,
+              "源图像素尺寸与文档不符 → 渲染 nil")
+
+    // 旧索引没有 revision → 解码默认 1
+    let legacyEntry = ShelfEntry(id: "legacy", fileName: "legacy.png", createdAt: t0,
+                                 pixelWidth: 10, pixelHeight: 8, pointWidth: 5, pointHeight: 4, revision: 3)
+    if let encoded = try? JSONEncoder().encode([legacyEntry]),
+       var array = try? JSONSerialization.jsonObject(with: encoded) as? [[String: Any]],
+       var first = array.first {
+        first.removeValue(forKey: "revision")
+        array[0] = first
+        if let stripped = try? JSONSerialization.data(withJSONObject: array),
+           let decoded = try? JSONDecoder().decode([ShelfEntry].self, from: stripped) {
+            tb.expectEqual(decoded.first?.revision ?? -1, 1, "旧索引缺 revision → 默认 1")
+        } else {
+            tb.expect(false, "旧索引缺 revision 解码")
+        }
+    } else {
+        tb.expect(false, "构造旧索引 JSON")
+    }
 
     // ============================================================
     // MARK: - 结果

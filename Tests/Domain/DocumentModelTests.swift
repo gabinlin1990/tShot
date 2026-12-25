@@ -164,6 +164,116 @@ func runDocumentModelTests() -> Int {
     tb.expectEqual(ToolStyleStore.sliderRange(for: .text).lowerBound, 8, "文本范围下限 8")
     tb.expectEqual(ToolStyleStore.sliderRange(for: .mosaic).upperBound, 40, "马赛克范围上限 40")
 
+    // MARK: 7) CaptureDocument / Annotation Codable / OutputTransform Codable（历史可编辑文档）
+
+    let gold = NSColor(srgbRed: 1.0, green: 0.8, blue: 0.0, alpha: 0.35)
+    let textColor = NSColor(srgbRed: 0.1, green: 0.5, blue: 0.9, alpha: 1)
+    let allShapes: [Annotation] = [
+        Annotation(shape: .rectangle(CGRect(x: 1, y: 2, width: 30, height: 40)), color: red, lineWidth: 4),
+        Annotation(shape: .ellipse(rect: CGRect(x: 3, y: 4, width: 20, height: 10)), color: blue, lineWidth: 5),
+        Annotation(shape: .arrow(from: CGPoint(x: 1, y: 1), to: CGPoint(x: 50, y: 60)), color: green, lineWidth: 3),
+        Annotation(shape: .line(from: CGPoint(x: 2, y: 2), to: CGPoint(x: 9, y: 9)), color: red, lineWidth: 2),
+        Annotation(shape: .brush(points: [CGPoint(x: 0, y: 0), CGPoint(x: 4, y: 6), CGPoint(x: 9, y: 2)]),
+                   color: blue, lineWidth: 7),
+        Annotation(shape: .highlighter(points: [CGPoint(x: 1, y: 5), CGPoint(x: 20, y: 5)]),
+                   color: gold, lineWidth: 16),
+        Annotation(shape: .text(rect: CGRect(x: 5, y: 6, width: 80, height: 30), text: "你好 tShot",
+                                fontFamily: "PingFang SC"), color: textColor, lineWidth: 24),
+        Annotation(shape: .step(center: CGPoint(x: 15, y: 15), number: 7), color: red, lineWidth: 32),
+        Annotation(shape: .mosaic(rect: CGRect(x: 10, y: 20, width: 40, height: 30)), color: .white, lineWidth: 12)
+    ]
+    if let data = try? JSONEncoder().encode(allShapes),
+       let decoded = try? JSONDecoder().decode([Annotation].self, from: data) {
+        tb.expectEqual(decoded.count, allShapes.count, "标注 Codable 往返条数一致")
+        tb.expect(decoded.map(\.id) == allShapes.map(\.id), "标注 Codable 保留稳定 id")
+        for index in allShapes.indices {
+            tb.expectEqual(decoded[index].shape, allShapes[index].shape, "标注形态 \(index) 往返一致")
+            tb.expectClose(decoded[index].lineWidth, allShapes[index].lineWidth, "标注线宽 \(index) 往返一致")
+            let a = decoded[index].color.usingColorSpace(.sRGB)
+            let b = allShapes[index].color.usingColorSpace(.sRGB)
+            tb.expect(a != nil && b != nil
+                        && abs((a?.redComponent ?? 0) - (b?.redComponent ?? 0)) < 0.001
+                        && abs((a?.greenComponent ?? 0) - (b?.greenComponent ?? 0)) < 0.001
+                        && abs((a?.blueComponent ?? 0) - (b?.blueComponent ?? 0)) < 0.001
+                        && abs((a?.alphaComponent ?? 0) - (b?.alphaComponent ?? 0)) < 0.001,
+                      "标注颜色 \(index) 往返一致（sRGB 分量）")
+        }
+    } else {
+        tb.expect(false, "标注 Codable 往返编码 / 解码失败")
+    }
+    tb.expect((try? JSONDecoder().decode(Annotation.self, from: Data("{}".utf8))) == nil,
+              "标注缺字段 → 解码失败（不崩）")
+    tb.expect((try? JSONDecoder().decode(Annotation.self,
+                                        from: Data(#"{"shape":{"kind":"arrow"},"color":{"r":1,"g":0,"b":0,"a":1},"lineWidth":2}"#.utf8))) == nil,
+              "标注形态缺必要关联值 → 解码失败（不崩）")
+
+    // OutputTransform Codable：8 个状态往返 + 越界归一化 + 缺字段默认 identity
+    var transformList: [OutputTransform] = []
+    for turns in 0..<4 {
+        for flipped in [false, true] {
+            transformList.append(OutputTransform(quarterTurns: turns, flippedHorizontally: flipped))
+        }
+    }
+    if let data = try? JSONEncoder().encode(transformList),
+       let decoded = try? JSONDecoder().decode([OutputTransform].self, from: data) {
+        tb.expectEqual(decoded, transformList, "OutputTransform 8 个状态 Codable 往返一致")
+    } else {
+        tb.expect(false, "OutputTransform Codable 往返失败")
+    }
+    let badTransform = try? JSONDecoder().decode(OutputTransform.self,
+                                                 from: Data(#"{"quarterTurns":7,"flippedHorizontally":true}"#.utf8))
+    tb.expectEqual(badTransform, OutputTransform(quarterTurns: 3, flippedHorizontally: true),
+                   "OutputTransform 解码越界圈数 → 归一化到 0...3")
+    let emptyTransform = try? JSONDecoder().decode(OutputTransform.self, from: Data("{}".utf8))
+    tb.expectEqual(emptyTransform, .identity, "OutputTransform 缺字段 → identity")
+
+    // CaptureDocument：合法文档编码 / 解码往返；非法几何 / 版本 / 源文件名拒绝
+    let captureDoc = CaptureDocument(sourceFileName: "abc.source.png",
+                              sourcePixelWidth: 300, sourcePixelHeight: 200,
+                              canvasSize: CGSize(width: 150, height: 100),
+                              selection: CGRect(x: 10, y: 12, width: 80, height: 60),
+                              annotations: allShapes,
+                              transform: OutputTransform(quarterTurns: 1, flippedHorizontally: true))
+    if let data = CaptureDocument.encode(captureDoc), let decoded = CaptureDocument.decode(from: data) {
+        tb.expectEqual(decoded, captureDoc, "CaptureDocument 编码 / 解码往返一致")
+        tb.expectEqual(decoded.annotations.map(\.id), allShapes.map(\.id), "文档标注 id 稳定往返")
+        tb.expectEqual(decoded.canvasSize, CGSize(width: 150, height: 100), "文档画布尺寸往返")
+    } else {
+        tb.expect(false, "CaptureDocument 编解码失败")
+    }
+    var badVersion = captureDoc
+    badVersion.version = 2
+    tb.expect(CaptureDocument.encode(badVersion) == nil, "未知版本文档不能编码")
+    if let raw = try? JSONEncoder().encode(badVersion) {
+        tb.expect(CaptureDocument.decode(from: raw) == nil, "未知版本文档解码 → nil")
+    }
+    var badSelection = captureDoc
+    badSelection.selection = CGRect(x: -500, y: -500, width: 10, height: 10)
+    tb.expect(CaptureDocument.encode(badSelection) == nil, "选区完全在画布外 → 非法")
+    var zeroCanvas = captureDoc
+    zeroCanvas.canvasWidth = 0
+    tb.expect(CaptureDocument.encode(zeroCanvas) == nil, "画布尺寸为 0 → 非法")
+    var badSourceName = captureDoc
+    badSourceName.sourceFileName = "../escape.png"
+    tb.expect(CaptureDocument.encode(badSourceName) == nil, "源图文件名带路径 → 非法")
+    tb.expect(CaptureDocument.decode(from: Data("not json".utf8)) == nil, "非 JSON → 文档解码 nil")
+    tb.expect(CaptureDocument.decode(from: nil) == nil, "空数据 → 文档解码 nil")
+
+    // CaptureDocumentDraft：是否干净全画布（决定源图可否引用成品）
+    let fullDraft = CaptureDocumentDraft(canvasSize: CGSize(width: 100, height: 80),
+                                         selection: CGRect(x: 0, y: 0, width: 100, height: 80),
+                                         annotations: [], transform: .identity)
+    tb.expect(fullDraft.isPristineFullCanvas, "全画布 + 无标注 + 无变换 → 干净")
+    var croppedDraft = fullDraft
+    croppedDraft.selection = CGRect(x: 5, y: 5, width: 50, height: 40)
+    tb.expect(!croppedDraft.isPristineFullCanvas, "裁剪过的草稿不算干净")
+    var annotatedDraft = fullDraft
+    annotatedDraft.annotations = [allShapes[0]]
+    tb.expect(!annotatedDraft.isPristineFullCanvas, "有标注的草稿不算干净")
+    var rotatedDraft = fullDraft
+    rotatedDraft.transform = OutputTransform(quarterTurns: 1)
+    tb.expect(!rotatedDraft.isPristineFullCanvas, "有变换的草稿不算干净")
+
     if tb.failures == 0 {
         print("✅ DocumentModel \(tb.checks) 项断言全部通过")
     } else {

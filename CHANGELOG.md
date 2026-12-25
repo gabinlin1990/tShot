@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 新增：历史截图重新编辑 / 重新裁剪 / 直接 OCR（可编辑截图文档）
+- 暂存新增「可编辑文档」`CaptureDocument`（`Domain/CaptureDocument.swift`，版本化 JSON `{id}.doc.json`）：未标注源图（`{id}.source.png`，全画布无标注无变换时直接引用成品 `{id}.png`）+ 选区裁剪框 + 矢量标注 + 整图旋转 / 翻转；成品 PNG 只是派生产物，历史编辑不会拿烧录过的成品当底图；`Annotation` / `OutputTransform` 补 Codable（颜色 sRGB 分量、`Annotation` 颜色相等改按 sRGB 分量比较）
+- `ShelfStore`：`ShelfEntry.revision`（旧索引缺字段默认 1）；新增 `attachDocument` / `updateDocument` / `document(for:)` / `sourceImage(for:)` / `hasDocument(id:)`；删除 / 清空 / 超上限淘汰一并删除 doc + source；重编辑源图指回成品的条目先转存 `{id}.source.png` 再覆盖成品
+- 截图确认写入文档：普通单屏截图（整屏冻结源图后台异步 PNG 编码，不阻塞确认 / 剪贴板）、全屏截图、窗口截图直达；跨屏 / 多窗口 / 重复上次选区 / 长截图暂不生成文档
+- 历史窗口：底栏新增 **编辑 / 识别文字**（`E` / `O`、右键菜单同项），双击带文档条目进编辑器（无文档仍复制）；缩略图缓存改按 id + revision 失效；直接 OCR 复用 `OCRSelectionService` 结果浮窗（复制 / 翻译 / 条码链接照旧，关窗焦点还给历史窗）；`OCRSelectionService.restoreKeyWindow` 改为恢复打开前的 firstResponder
+- 新增 `DocumentEditorWindowController`（普通可缩放窗口 + `NSScrollView` 缩放适配 + `SelectionView` 文档编辑模式）与 `DocumentEditFlowController`（读文档 / 源图 → 编辑 → 渲染更新暂存 → 复用确认动作输出）；`SelectionView` 文档模式关掉窗口候选高亮 / 吸附 / 多窗口点选 / 长截图（给提示），**改裁剪框移动 / 拉伸 / 重新框选都不清空标注**（标注锚画布坐标，导出按选区裁），有标注也允许数值改选区；工具栏 ✓ / ⌘C / 贴图 / 保存均原地更新同一条目并 revision +1
+- 状态栏「最近截图」子菜单：有文档的条目新增「编辑…」
+- 新增 15 条界面文案并补齐 9 份 `L10nCatalog*` 译文（每语言 551 条）
+- 测试：`DocumentModelTests` 补标注 / 变换 / 文档 Codable、非法几何 / 版本 / 路径穿越拒绝、草稿干净判定（62 → 128 项）；`ShelfStoreTests` 补文档附着 / 源图读写 / 原地更新 / 删除与淘汰清理 / 损坏与缺源图降级 / 旧索引 revision 回退 / 文档渲染器（49 → 104 项）；全量 60 组 / 5350 项
+
 ### 文档：README 支持中英文切换
 - 新增 `README.en.md` 英文版（与中文版内容同步：安装与首次打开、快捷键与用法、功能、自行编译、文档索引、许可证）；`README.md` 顶部加 `简体中文 | English` 切换链接，英文版顶部可切回中文
 - 注：`docs/` 下详细文档目前仍为中文

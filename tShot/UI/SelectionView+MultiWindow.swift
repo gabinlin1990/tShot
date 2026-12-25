@@ -52,7 +52,7 @@ extension SelectionView {
     /// 普通选框按住 Shift 仍是正方形约束）。
     func beginMultiWindowPicking() {
         guard allowsMultiWindowPicking, !isPassiveCrossScreen, !isRecordingPicker, !autoOCROnRelease,
-              !crossScreenSelectionBlocked else { return }
+              !isDocumentEditor, !crossScreenSelectionBlocked else { return }
         guard textEditor == nil, numericEditor == nil, !session.isPickerOpen, !isShortcutHelpVisible else { return }
         guard multiWindowSelection != nil || selection.isNull else { return }
         if case .none = drag.mode {} else { return }

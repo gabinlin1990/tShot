@@ -20,6 +20,9 @@ class SelectionView: NSView {
     let snapshot: ScreenSnapshot
     /// 取色值格式（HEX / RGB / HSL）：进遮罩时读一次当前设置，放大镜信息行与 `C` 复制都按它输出
     let copyFormat: ColorValueFormat
+    /// 历史编辑窗口模式：普通窗口里的文档画布，不是整屏遮罩 →
+    /// 关掉窗口候选高亮 / 吸附 / 多窗口点选等屏幕期能力；改选区裁切框不清空标注（标注锚在画布上）
+    let isDocumentEditor: Bool
 
     // 分层渲染的图层（见 SelectionView+Layers.swift）：底图 / 暗化蒙层 / 选区与装饰 / 局部离屏叠加层
     let baseLayer = CALayer()
@@ -184,9 +187,10 @@ class SelectionView: NSView {
         multiWindowSelection != nil && !isMultiWindowPicking
     }
 
-    init(frame frameRect: NSRect, snapshot: ScreenSnapshot) {
+    init(frame frameRect: NSRect, snapshot: ScreenSnapshot, isDocumentEditor: Bool = false) {
         self.snapshot = snapshot
         self.copyFormat = ColorCopyFormatStore.load()
+        self.isDocumentEditor = isDocumentEditor
         styleStore = ToolStyleStore(persistingTo: .standard)
         super.init(frame: frameRect)
         wantsLayer = true
