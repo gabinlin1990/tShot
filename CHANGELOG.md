@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 变更：长截图抓帧改用 SCStream 连续抓帧（PTS 环缓冲 + 中间帧补拼 + 自动回退）
+- **流式抓帧（默认）**：长截图会话期间用一条 `SCStream` 连续抓选区（`sourceRect` 只抓选区 / 32BGRA / `captureResolution = .best` / 不拍光标 / `minimumFrameInterval` 1/60 / `queueDepth` 3），只取 `SCFrameStatus == .complete` 的帧并带上 `CMSampleBuffer` PTS；filter / 配置与轮询抓帧共用 `ScreenRegionCapturer.preparePlan`（同一套自家窗口排除：显式浮窗 windowNumber ∪ CGWindowList PID ∪ bundleID，贴图窗照常入画；等自家窗口被 SCK 列出；同样做首帧边框蓝线自检）
+- **帧不逐帧全量拷贝**：流回调只把 `(PTS, CVPixelBuffer)` 塞进有界 PTS 环（`StreamFrameRing`，容量 8，满了挤掉最旧，避免滞留过多像素缓冲）；`workQueue` 上按需挑帧——用行指纹估位移（直接在锁住的像素区抽样，不拷像素），位移攒到约 1/8 帧高（目标仍是 1/4 帧高）才把那一帧画进两块轮换复用的 mmap 帧缓冲喂 `LongCaptureSession`，去重（逐字节相同 / `DHash` 近似静止）与配准判定与轮询路径完全共用
+- **中间帧补拼**：某帧 `add` 返回 `.failed`（重叠不足 / 置信不足）且环里还有「上次已处理帧之后、当前帧之前」的未处理中间帧时，按时间顺序把这些中间帧逐帧喂给 `LongCaptureSession`（每帧都走正常配准 / 校验，不猜位移、不做链式位置推断），中间帧真的补上内容后再重试原来那帧；`ambiguous`（重复内容）/ `sizeMismatch` 不补拼。失败提示语义不变（仍是「滚慢一点」/「对齐存在风险」，未拼上的部分不入图）
+- **自动回退 + 生命周期**：起流失败（权限 / 系统错误 / 首帧重建 filter 后仍失败）或中途 `didStopWithError` → 自动回退到原 `ScreenRegionCapturer` 轮询抓帧，画布与会话状态不丢；结束 / 取消立刻停流；暂停（保存面板）期间帧直接丢弃，恢复前清掉环里陈旧帧与「上一帧 / 已处理 PTS」状态，暂停期旧帧不会被拼进去；配准仍在 `workQueue`，主线程只刷预览
+- **诊断**：每会话只在结束用现有 Logger 打一条汇总（收帧 / 跳过 / 处理 / 拼入 / 失败分类计数 / 中间帧补回 / 回退次数），不再逐帧打「这一帧没拼上」日志
+- **隐藏调试开关**：`Domain/LongCaptureStreamFeature`（`tShot.longCapture.streamCapture` / `TSHOT_LONG_CAPTURE_STREAM`，优先级环境变量 > defaults > 默认 true），置 false 强制走原轮询路径做 A/B 对比；不新增用户可见设置项
+- 测试：新增测试组 `LongCaptureStreamTests`（开关解析、PTS 环有界与中间帧挑选、选帧与补拼决策、会话诊断汇总、行指纹版位移估计含带行填充像素区，以及端到端模拟：太密的帧跳过 → 大跳失败 → 中间帧补拼 → 重试成功、画布逐像素一致无重复无错位，暂停后丢帧不拼旧画面）；文档同步 `docs/FEATURES.md` / `docs/ARCHITECTURE.md` / `docs/TESTING.md`
+
 ### 优化：长截图抓帧与配准解耦（有界帧队列）
 - 之前抓帧循环是串行「抓一帧 → 等 workQueue 配准拼接 → 回主线程刷预览 → 睡」，每帧几毫秒到几十毫秒的配准时间（转像素 / dHash / 位移估计 / 块级配准 / 拼接）全部串进采样间隔里，实际采样周期 = 抓帧 + 配准 + 间隔，稍重的页面就达不到 `CapturePacer` 定的节奏
 - 现在抓帧循环只管按节奏抓选区画面（`ScreenRegionCapturer`），把帧 + 抓帧时刻投进**有界帧队列**（`Domain/BoundedFrameQueue`，容量 2），立刻睡到下一拍；`workQueue` 上按序取帧做配准/拼接，按每帧结果更新抓帧节奏（`CapturePacer` 间隔仍按「抓帧时刻之差」算位移速度，口径不变），再回主线程刷预览——抓帧与配准重叠进行，配准不再占用采样间隔

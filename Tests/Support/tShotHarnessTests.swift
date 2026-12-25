@@ -67,6 +67,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runLongCaptureCaptureTests(), 0, "长截图抓帧断言有失败")
     }
 
+    func testLongCaptureStream() {
+        XCTAssertEqual(runLongCaptureStreamTests(), 0, "长截图流式抓帧断言有失败")
+    }
+
     func testLongCapturePreviewLayout() {
         XCTAssertEqual(runLongCapturePreviewLayoutTests(), 0, "长截图预览布局断言有失败")
     }
