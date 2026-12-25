@@ -35,7 +35,7 @@ tShot/Flows/          流程编排（截图 / 录屏 / 长截图）
 tShot/Capabilities/   能力层：OCR / Recording / LongCapture，对外只暴露窄协议 + 纯数据模型
 Tests/                断言代码（CLI + XCTest 共用）
 tShotTests/           XCTest 入口包装
-scripts/              test.sh、make-release.sh、install-git-hooks.sh
+scripts/              test.sh、release.sh（通用发版）、release.conf、make-release.sh、install-git-hooks.sh
 docs/                 项目文档
 ```
 
@@ -70,4 +70,5 @@ docs/                 项目文档
 | `docs/DEVELOPMENT.md` | 开发约定、扩展指南、上架待办 |
 | `docs/TESTING.md` | 测试方式、断言分组 |
 | `docs/SANDBOX.md` | 沙盒适配与验证清单 |
-| `docs/RELEASE.md` | 打包发布、自动更新 |
+| `docs/RELEASE.md` | 打包发布、自动更新（发版：`bash scripts/release.sh`） |
+| `.opencode/skills/release/SKILL.md` | 发版 skill：流程 + 发版说明写法（产品层面，功能 / 修复 / 优化） |
