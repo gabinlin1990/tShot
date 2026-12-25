@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.51] - 2026-12-25
+
 ### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure
 - `RecordingAudioTests` 麦克风失败原因断言改用 `L10n.t("麦克风采集失败：没权限", "Microphone capture failed: 没权限")`，不再硬编码中文（CI 英文系统原先失败 1/280）
