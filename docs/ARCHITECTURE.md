@@ -30,13 +30,13 @@ tShot/
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
 │   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗 + 翻译行 / 原文译文切换）
-│   └── ThumbnailNotificationController
+│   └── ThumbnailNotificationController（缩略通知浮窗；带可编辑文档时右下角「编辑」按钮直接开历史编辑器）
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
-│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知，确认时把可编辑文档（单屏普通截图 / 全屏 / 窗口直达）附着到暂存条目；`start(ocr:)` 全局 OCR 选区自动识别）
+│   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知，确认时把可编辑文档（单屏普通截图 / 全屏 / 窗口直达 / 重复上次选区单屏 / 跨屏分别当两次截图）附着到暂存条目；`start(ocr:)` 全局 OCR 选区自动识别）
 │   ├── DocumentEditFlowController.swift（历史重编辑流程：读文档 + 源图 → 打开编辑器 → 确认 / 保存 / 贴图 / 复制时重新渲染、原地更新暂存并复用确认动作输出；默认动作 `.save` 走保存面板、取消留编辑器）
 │   ├── OCRSelectionService.swift（选区裁剪 → OCR 识别 → 结果浮窗 / 错误文案）
 │   ├── RecordingFlowController.swift（+Preview / +Alerts）
-│   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接）
+│   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接；完成 / 保存写入暂存时挂无标注可编辑文档，源图引用长图成品）
 ├── Capabilities/       # 能力层（可替换、不依赖界面）
 │   ├── OCR/            # Vision 识别 + 裁剪 + 选项存储
 │   ├── Translation/    # 系统 Translation 翻译（macOS 15+，SwiftUI translationTask 宿主）+ 方向策略 + 按行批量回填 + 语种识别

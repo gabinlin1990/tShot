@@ -131,15 +131,16 @@ final class DocumentEditFlowController {
         guard let composed = compose(editor: editor, selection: selection,
                                      annotations: annotations, transform: transform),
               saveComposed(composed, entryID: editor.entryID) else { return }
+        let entryID = editor.entryID
         switch preferences.confirmAction {
         case .copy:
-            performCopyOutput(composed, preferences: preferences)
+            performCopyOutput(composed, preferences: preferences, entryID: entryID)
             closeEditor()
         case .pin:
-            performPinOutput(composed, preferences: preferences)
+            performPinOutput(composed, preferences: preferences, entryID: entryID)
             closeEditor()
         case .saveToDirectory:
-            if performSaveToDirectoryOutput(composed, preferences: preferences) {
+            if performSaveToDirectoryOutput(composed, preferences: preferences, entryID: entryID) {
                 closeEditor()
             }
         case .save:
@@ -153,7 +154,7 @@ final class DocumentEditFlowController {
                                      annotations: annotations, transform: transform),
               saveComposed(composed, entryID: editor.entryID) else { return }
         let preferences = OutputPreferencesStore.load()
-        performCopyOutput(composed, preferences: preferences)
+        performCopyOutput(composed, preferences: preferences, entryID: editor.entryID)
         closeEditor()
     }
 
@@ -163,7 +164,7 @@ final class DocumentEditFlowController {
                                      annotations: annotations, transform: transform),
               saveComposed(composed, entryID: editor.entryID) else { return }
         let preferences = OutputPreferencesStore.load()
-        performPinOutput(composed, preferences: preferences)
+        performPinOutput(composed, preferences: preferences, entryID: editor.entryID)
         closeEditor()
     }
 
@@ -194,13 +195,13 @@ final class DocumentEditFlowController {
             return
         }
         guard saveComposed(composed, entryID: editor.entryID) else { return }
-        notify(image: composed.image, action: .save, savedURL: url)
+        notify(image: composed.image, action: .save, savedURL: url, editEntryID: editor.entryID)
         closeEditor()
     }
 
     // MARK: - 输出动作（与截图确认动作同语义）
 
-    private func performCopyOutput(_ composed: Composed, preferences: OutputPreferences) {
+    private func performCopyOutput(_ composed: Composed, preferences: OutputPreferences, entryID: String) {
         do {
             _ = try ScreenshotOutput.copyToPasteboard(composed.image)
         } catch {
@@ -209,16 +210,17 @@ final class DocumentEditFlowController {
             return
         }
         let autoSaved = autoSave(image: composed.image, preferences: preferences)
-        notify(image: composed.image, action: .copy, autoSavedURL: autoSaved)
+        notify(image: composed.image, action: .copy, autoSavedURL: autoSaved, editEntryID: entryID)
     }
 
-    private func performPinOutput(_ composed: Composed, preferences: OutputPreferences) {
+    private func performPinOutput(_ composed: Composed, preferences: OutputPreferences, entryID: String) {
         PinManager.shared.pin(image: composed.image, pointSize: composed.pointSize, near: nil)
         let autoSaved = autoSave(image: composed.image, preferences: preferences)
-        notify(image: composed.image, action: .pin, autoSavedURL: autoSaved)
+        notify(image: composed.image, action: .pin, autoSavedURL: autoSaved, editEntryID: entryID)
     }
 
-    private func performSaveToDirectoryOutput(_ composed: Composed, preferences: OutputPreferences) -> Bool {
+    private func performSaveToDirectoryOutput(_ composed: Composed, preferences: OutputPreferences,
+                                             entryID: String) -> Bool {
         let current = refreshedPreferences(preferences)
         let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
         let didAccess = directory.startAccessingSecurityScopedResource()
@@ -229,7 +231,7 @@ final class DocumentEditFlowController {
                                                     quality: current.imageQuality,
                                                     template: current.fileNameTemplate,
                                                     context: .empty)
-            notify(image: composed.image, action: .saveToDirectory, savedURL: url)
+            notify(image: composed.image, action: .saveToDirectory, savedURL: url, editEntryID: entryID)
             return true
         } catch {
             showAlert(title: L10n.t("保存失败", "Save failed"),
@@ -265,13 +267,15 @@ final class DocumentEditFlowController {
     }
 
     private func notify(image: CGImage, action: ConfirmAction,
-                        savedURL: URL? = nil, autoSavedURL: URL? = nil) {
+                        savedURL: URL? = nil, autoSavedURL: URL? = nil,
+                        editEntryID: String? = nil) {
         let notice = OutputNotice.make(action: action,
                                        pixelWidth: image.width, pixelHeight: image.height,
                                        savedFileName: savedURL?.lastPathComponent,
                                        autoSavedFileName: autoSavedURL?.lastPathComponent)
         ThumbnailNotificationPresenter.shared.show(image: image, notice: notice,
-                                                   fileURL: savedURL ?? autoSavedURL)
+                                                   fileURL: savedURL ?? autoSavedURL,
+                                                   editEntryID: editEntryID)
     }
 
     private func showAlert(title: String, message: String) {

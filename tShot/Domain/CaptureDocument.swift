@@ -136,6 +136,21 @@ struct CaptureDocumentDraft: Equatable {
     var annotations: [Annotation]
     var transform: OutputTransform
 
+    /// 从一张整屏（未标注）源图里裁一块的文档草稿：源图 = 整屏抓图，画布 = 屏幕点尺寸，
+    /// 选区用该屏视图坐标（原点 = 屏幕左下角），无标注 / 无变换（重复上次选区、跨屏分别两张用）
+    static func fullScreenRegion(canvasSize: CGSize, selection: CGRect) -> CaptureDocumentDraft {
+        CaptureDocumentDraft(canvasSize: canvasSize, selection: selection,
+                             annotations: [], transform: .identity)
+    }
+
+    /// 全局屏幕坐标里的选区（左下原点，点）→ 某块屏视图坐标里的选区（原点 = 该屏左下角）
+    static func screenLocalSelection(globalRect: CGRect, screenFrame: CGRect) -> CGRect {
+        let rect = globalRect.standardized
+        return CGRect(x: rect.minX - screenFrame.minX,
+                      y: rect.minY - screenFrame.minY,
+                      width: rect.width, height: rect.height)
+    }
+
     /// 全画布选区 + 无标注 + 无变换（源图可直接引用成品图）
     var isPristineFullCanvas: Bool {
         annotations.isEmpty

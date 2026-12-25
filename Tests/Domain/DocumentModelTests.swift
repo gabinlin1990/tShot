@@ -264,9 +264,22 @@ func runDocumentModelTests() -> Int {
                                          selection: CGRect(x: 0, y: 0, width: 100, height: 80),
                                          annotations: [], transform: .identity)
     tb.expect(fullDraft.isPristineFullCanvas, "全画布 + 无标注 + 无变换 → 干净")
-    var croppedDraft = fullDraft
+        var croppedDraft = fullDraft
     croppedDraft.selection = CGRect(x: 5, y: 5, width: 50, height: 40)
     tb.expect(!croppedDraft.isPristineFullCanvas, "裁剪过的草稿不算干净")
+    // 整屏源图裁一块的草稿 / 全局点 → 屏幕视图坐标
+    let local = CaptureDocumentDraft.screenLocalSelection(
+        globalRect: CGRect(x: 1512, y: -100, width: 40, height: 30),
+        screenFrame: CGRect(x: 1440, y: 0, width: 1920, height: 1080))
+    tb.expectEqual(local, CGRect(x: 72, y: -100, width: 40, height: 30), "第二块屏选区换算到本屏视图坐标")
+    let regionDraft = CaptureDocumentDraft.fullScreenRegion(canvasSize: CGSize(width: 200, height: 100),
+                                                            selection: CGRect(x: 10, y: 10, width: 50, height: 40))
+    tb.expectEqual(regionDraft.annotations, [], "整屏裁块草稿无标注")
+    tb.expectEqual(regionDraft.transform, .identity, "整屏裁块草稿无变换")
+    tb.expect(!regionDraft.isPristineFullCanvas, "整屏裁块草稿不是全画布")
+    tb.expectEqual(CaptureDocumentDraft.fullScreenRegion(canvasSize: CGSize(width: 30, height: 18),
+                                                         selection: CGRect(x: 0, y: 0, width: 30, height: 18))
+                    .isPristineFullCanvas, true, "全屏裁全画布草稿仍是干净全画布")
     var annotatedDraft = fullDraft
     annotatedDraft.annotations = [allShapes[0]]
     tb.expect(!annotatedDraft.isPristineFullCanvas, "有标注的草稿不算干净")

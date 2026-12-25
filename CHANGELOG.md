@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增：可编辑截图文档覆盖更多截图路径 + 确认通知直接「编辑」
+- 重复上次选区：单屏（`startRepeatLastSelection`）确认时携带整屏源图 + 本屏视图选区 + 空标注 / 无变换文档；跨屏重复在「分别当两次截图」路径各自带文档（「拼成一张图」仍只读）
+- 跨屏截图「分别当两次截图」：`crossScreenResults` 每张输出携带该屏整屏源图 / `canvasSize` / 该屏标注 / 该屏变换文档；确认 / ⌘C / 贴图 / 保存 / 跨屏保存各分支统一把文档传给暂存；`promptSaveCrossScreen` 逐张传文档
+- 长截图：`LongCaptureController.addToShelf` 完成 / 保存写入暂存时挂无标注文档（源图引用长图成品，不额外占盘），历史里可补标注 / 重新裁剪
+- 缩略通知：`ThumbnailNotificationPresenter.show(..., editEntryID:)`；带可编辑文档的本次截图右下角显示「编辑」按钮（`ThumbnailNotificationLayout.editButtonRect` / 细节文案让位），点击直接经 `DocumentEditFlowController.shared` 打开该条编辑器；点其余区域仍是原 Finder / 复制行为；`CaptureFlowController.addToShelf` 改为返回条目 id，`notify` 透传；编辑器输出的通知也带「编辑」
+- 暂仍未连可编辑文档：跨屏拼成一张图、多窗口（独立 / 按实际遮罩）；旧条目仍只读
+- 测试：`DocumentModelTests` 补整屏裁块草稿与全局 → 屏幕局部选区换算（128 → 133 项）；`ThumbnailNotificationTests` 补「编辑」按钮布局与细节让位（59 → 68 项）；全量 60 组 / 5364 项
+
 ### 新增：历史截图重新编辑 / 重新裁剪 / 直接 OCR（可编辑截图文档）
 - 暂存新增「可编辑文档」`CaptureDocument`（`Domain/CaptureDocument.swift`，版本化 JSON `{id}.doc.json`）：未标注源图（`{id}.source.png`，全画布无标注无变换时直接引用成品 `{id}.png`）+ 选区裁剪框 + 矢量标注 + 整图旋转 / 翻转；成品 PNG 只是派生产物，历史编辑不会拿烧录过的成品当底图；`Annotation` / `OutputTransform` 补 Codable（颜色 sRGB 分量、`Annotation` 颜色相等改按 sRGB 分量比较）
 - `ShelfStore`：`ShelfEntry.revision`（旧索引缺字段默认 1）；新增 `attachDocument` / `updateDocument` / `document(for:)` / `sourceImage(for:)` / `hasDocument(id:)`；删除 / 清空 / 超上限淘汰一并删除 doc + source；重编辑源图指回成品的条目先转存 `{id}.source.png` 再覆盖成品

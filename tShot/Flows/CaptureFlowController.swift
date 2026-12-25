@@ -369,7 +369,23 @@ final class CaptureFlowController {
                 }
                 self.recordLastSelection(screen: targetScreens[0], rect: plan.selection)
                 captureLogger.info("重复上次选区: \(image.width)×\(image.height)px @ (\(Int(plan.selection.minX)), \(Int(plan.selection.minY)))（\(plan.pieces.count) 块屏）")
-                self.performConfirmAction(image: image, pointSize: plan.selection.size, screenRect: plan.selection)
+                // 单屏重复上次选区：源图 = 本次整屏抓图，选区换成本屏视图坐标 → 进历史可重新编辑 / 裁剪
+                var draft: CaptureDocumentDraft?
+                var sourceImage: CGImage?
+                if plan.pieces.count == 1, let piece = plan.pieces.first,
+                   images.indices.contains(piece.screenIndex),
+                   targetScreens.indices.contains(piece.screenIndex) {
+                    let screen = targetScreens[piece.screenIndex]
+                    draft = CaptureDocumentDraft.fullScreenRegion(
+                        canvasSize: screen.frame.size,
+                        selection: CaptureDocumentDraft.screenLocalSelection(globalRect: plan.selection,
+                                                                             screenFrame: screen.frame)
+                    )
+                    sourceImage = images[piece.screenIndex]
+                }
+                self.performConfirmAction(image: image, pointSize: plan.selection.size,
+                                          screenRect: plan.selection,
+                                          document: draft, sourceImage: sourceImage)
             } catch {
                 self.showError(error)
             }
@@ -414,9 +430,22 @@ final class CaptureFlowController {
                                                        secondaryRect: secondary)
                 var results: [ComposedImage] = []
                 if preferences.crossScreenOutputMode == .separate {
+                    // 分别当两次截图：每张各自带整屏源图 + 本屏选区，历史里可分别重编辑
+                    let draft1 = CaptureDocumentDraft.fullScreenRegion(
+                        canvasSize: primaryScreen.frame.size,
+                        selection: CaptureDocumentDraft.screenLocalSelection(globalRect: primary,
+                                                                             screenFrame: primaryScreen.frame)
+                    )
+                    let draft2 = CaptureDocumentDraft.fullScreenRegion(
+                        canvasSize: secondaryScreen.frame.size,
+                        selection: CaptureDocumentDraft.screenLocalSelection(globalRect: secondary,
+                                                                             screenFrame: secondaryScreen.frame)
+                    )
                     results = [
-                        ComposedImage(image: crop1, pointSize: primary.size, globalRect: primary),
-                        ComposedImage(image: crop2, pointSize: secondary.size, globalRect: secondary)
+                        ComposedImage(image: crop1, pointSize: primary.size, globalRect: primary,
+                                      document: draft1, sourceImage: primaryImage),
+                        ComposedImage(image: crop2, pointSize: secondary.size, globalRect: secondary,
+                                      document: draft2, sourceImage: secondaryImage)
                     ]
                 } else {
                     let pieces = [
@@ -445,7 +474,8 @@ final class CaptureFlowController {
                     self.saveLastSelection(savedRecord)
                     for result in results {
                         self.performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                                  screenRect: result.globalRect)
+                                                  screenRect: result.globalRect,
+                                                  document: result.document, sourceImage: result.sourceImage)
                     }
                 }
             } catch {
@@ -697,6 +727,10 @@ final class CaptureFlowController {
         let transform: OutputTransform
         /// 已把该屏标注烧进去的裁剪图（像素）
         let image: CGImage
+        /// 该屏未标注整屏源图 + 画布点尺寸 + 该屏自己的标注（「分别当两次截图」生成可编辑文档用）
+        let sourceImage: CGImage
+        let canvasSize: CGSize
+        let annotations: [Annotation]
     }
 
     private struct CrossScreenResult {
@@ -744,7 +778,10 @@ final class CaptureFlowController {
             pieces.append(CrossScreenPiece(index: index, screenDisplayID: target.screen.displayID,
                                            screenFrame: target.screen.frame,
                                            viewRect: viewRectForView, globalRect: globalRect,
-                                           transform: transformForView, image: rendered))
+                                           transform: transformForView, image: rendered,
+                                           sourceImage: target.snapshot.previewImage,
+                                           canvasSize: target.view.bounds.size,
+                                           annotations: annotationsForView))
         }
         guard pieces.count >= 2 else { return nil }
 
@@ -773,9 +810,16 @@ final class CaptureFlowController {
 
         let preferences = OutputPreferencesStore.load()
         if preferences.crossScreenOutputMode == .separate {
-            let images = ordered.map { item in
-                finishedComposition(image: item.piece.image, selection: item.piece.globalRect,
-                                    transform: item.piece.transform)
+            // 分别当两次截图：每张对应一屏的「整屏源图 + 本屏选区 + 本屏标注 + 本屏变换」，可分别回编辑
+            let images = ordered.map { item -> ComposedImage in
+                let piece = item.piece
+                let draft = CaptureDocumentDraft(canvasSize: piece.canvasSize,
+                                                 selection: piece.viewRect,
+                                                 annotations: piece.annotations,
+                                                 transform: piece.transform)
+                return finishedComposition(image: piece.image, selection: piece.globalRect,
+                                           transform: piece.transform,
+                                           document: draft, sourceImage: piece.sourceImage)
             }
             return CrossScreenResult(images: images, lastSelection: lastSelection)
         }
@@ -810,7 +854,8 @@ final class CaptureFlowController {
     private func promptSaveCrossScreen(_ images: [ComposedImage], record: LastCaptureSelection? = nil) {
         var savedAny = false
         for result in images {
-            guard promptSave(result.image, pointSize: result.pointSize) else { break }
+            guard promptSave(result.image, pointSize: result.pointSize,
+                             document: result.document, sourceImage: result.sourceImage) else { break }
             savedAny = true
         }
         // 保存成功后才记「上次选区」（与单屏保存面板取消不记录一致）
@@ -865,7 +910,8 @@ final class CaptureFlowController {
                     for result in cross.images {
                         captureLogger.info("确认截图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
                         performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                             screenRect: result.globalRect)
+                                             screenRect: result.globalRect,
+                                             document: result.document, sourceImage: result.sourceImage)
                     }
                 }
                 return
@@ -931,7 +977,8 @@ final class CaptureFlowController {
                 for result in cross.images {
                     captureLogger.info("复制截图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
                     performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                         screenRect: result.globalRect, forcedAction: .copy)
+                                         screenRect: result.globalRect, forcedAction: .copy,
+                                         document: result.document, sourceImage: result.sourceImage)
                 }
                 return
             }
@@ -964,8 +1011,10 @@ final class CaptureFlowController {
                     self.closeMaskWindows()
                     PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
                     captureLogger.info("已贴图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                    self.addToShelf(image: result.image, pointSize: result.pointSize)
-                    self.notify(image: result.image, action: .pin)
+                    let entryID = self.addToShelf(image: result.image, pointSize: result.pointSize,
+                                                  document: result.document, sourceImage: result.sourceImage)
+                    self.notify(image: result.image, action: .pin,
+                                editEntryID: result.document == nil ? nil : entryID)
                 } catch {
                     self.showError(error)
                 }
@@ -981,8 +1030,10 @@ final class CaptureFlowController {
                     PinManager.shared.pin(image: result.image, pointSize: result.pointSize,
                                           near: result.globalRect)
                     captureLogger.info("已贴图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
-                    addToShelf(image: result.image, pointSize: result.pointSize)
-                    notify(image: result.image, action: .pin)
+                    let entryID = addToShelf(image: result.image, pointSize: result.pointSize,
+                                             document: result.document, sourceImage: result.sourceImage)
+                    notify(image: result.image, action: .pin,
+                           editEntryID: result.document == nil ? nil : entryID)
                 }
                 return
             }
@@ -995,9 +1046,10 @@ final class CaptureFlowController {
                                              annotations: annotations, transform: transform)
             PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
             captureLogger.info("已贴图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-            addToShelf(image: result.image, pointSize: result.pointSize,
-                       document: result.document, sourceImage: result.sourceImage)
-            notify(image: result.image, action: .pin)
+            let entryID = addToShelf(image: result.image, pointSize: result.pointSize,
+                                     document: result.document, sourceImage: result.sourceImage)
+            notify(image: result.image, action: .pin,
+                   editEntryID: result.document == nil ? nil : entryID)
         } catch {
             showError(error)
         }
@@ -1339,17 +1391,20 @@ final class CaptureFlowController {
                 showError(error)
                 return
             }
-            addToShelf(image: output.image, pointSize: output.pointSize, pngData: pngForShelf,
-                       document: document, sourceImage: sourceImage)
+            let entryID = addToShelf(image: output.image, pointSize: output.pointSize, pngData: pngForShelf,
+                                     document: document, sourceImage: sourceImage)
             let autoSaved = autoSave(image: output.image, preferences: preferences)
-            notify(image: output.image, action: .copy, autoSavedURL: autoSaved)
+            notify(image: output.image, action: .copy, autoSavedURL: autoSaved,
+                   editEntryID: document == nil ? nil : entryID)
 
         case .pin:
             PinManager.shared.pin(image: image, pointSize: pointSize, near: screenRect)
             captureLogger.info("已贴图: \(image.width)×\(image.height)")
-            addToShelf(image: image, pointSize: pointSize, document: document, sourceImage: sourceImage)
+            let entryID = addToShelf(image: image, pointSize: pointSize,
+                                     document: document, sourceImage: sourceImage)
             let autoSaved = autoSave(image: image, preferences: preferences)
-            notify(image: image, action: .pin, autoSavedURL: autoSaved)
+            notify(image: image, action: .pin, autoSavedURL: autoSaved,
+                   editEntryID: document == nil ? nil : entryID)
 
         case .saveToDirectory:
             saveToDirectory(image: output.image, pointSize: output.pointSize, preferences: preferences,
@@ -1375,8 +1430,10 @@ final class CaptureFlowController {
                                                     template: current.fileNameTemplate,
                                                     context: naming)
             captureLogger.info("已保存到默认目录: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
-            addToShelf(image: image, pointSize: pointSize, document: document, sourceImage: sourceImage)
-            notify(image: image, action: .saveToDirectory, savedURL: url)
+            let entryID = addToShelf(image: image, pointSize: pointSize,
+                                     document: document, sourceImage: sourceImage)
+            notify(image: image, action: .saveToDirectory, savedURL: url,
+                   editEntryID: document == nil ? nil : entryID)
         } catch {
             showError(error)
         }
@@ -1414,8 +1471,10 @@ final class CaptureFlowController {
     }
 
     /// 缩略通知浮窗（不抢焦点，2.5s 自动消失；有文件时点一下在 Finder 里显示）
+    /// - Parameter editEntryID: 本次存入的暂存条目 id（带可编辑文档时传）：通知上出现「编辑」按钮，点了直接进编辑器
     private func notify(image: CGImage, action: ConfirmAction,
-                        savedURL: URL? = nil, autoSavedURL: URL? = nil) {
+                        savedURL: URL? = nil, autoSavedURL: URL? = nil,
+                        editEntryID: String? = nil) {
         let notice = OutputNotice.make(
             action: action,
             pixelWidth: image.width,
@@ -1424,7 +1483,8 @@ final class CaptureFlowController {
             autoSavedFileName: autoSavedURL?.lastPathComponent
         )
         ThumbnailNotificationPresenter.shared.show(image: image, notice: notice,
-                                                   fileURL: savedURL ?? autoSavedURL)
+                                                   fileURL: savedURL ?? autoSavedURL,
+                                                   editEntryID: editEntryID)
     }
 
     // MARK: - 全局 OCR 选区
@@ -1642,7 +1702,7 @@ final class CaptureFlowController {
     /// - Parameter sourceImage: 未标注源图（nil = 源图引用成品，要求草稿是全画布无标注无变换）
     private func addToShelf(image: CGImage, pointSize: CGSize, pngData: Data? = nil,
                             document: CaptureDocumentDraft? = nil,
-                            sourceImage: CGImage? = nil) {
+                            sourceImage: CGImage? = nil) -> String? {
         let store = ShelfStore()
         let saved: ShelfEntry?
         if let pngData {
@@ -1651,9 +1711,9 @@ final class CaptureFlowController {
         } else {
             saved = store.add(image: image, pointSize: pointSize)
         }
-        guard let saved else { return }
+        guard let saved else { return nil }
         captureLogger.info("已存入截图暂存（最多 \(ShelfStore.loadMaxCount()) 张）")
-        guard let document else { return }
+        guard let document else { return saved.id }
         if let sourceImage {
             // 整屏源图 PNG 编码较重：后台编码后再挂文档（不阻塞确认 / 剪贴板）
             let pixelSize = CGSize(width: sourceImage.width, height: sourceImage.height)
@@ -1675,6 +1735,7 @@ final class CaptureFlowController {
                 captureLogger.info("可编辑文档保存失败（全画布无标注文档未附着）")
             }
         }
+        return saved.id
     }
 
     /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑。
@@ -1720,9 +1781,10 @@ final class CaptureFlowController {
                     recordLastSelection(screen: recordSelection.screen, rect: recordSelection.rect)
                 }
                 captureLogger.info("已保存到: \(url.path, privacy: .public)（\(finalImage.width)×\(finalImage.height)）")
-                addToShelf(image: finalImage, pointSize: finalPointSize,
-                           document: document, sourceImage: sourceImage)
-                notify(image: finalImage, action: .save, savedURL: url)
+                let entryID = addToShelf(image: finalImage, pointSize: finalPointSize,
+                                         document: document, sourceImage: sourceImage)
+                notify(image: finalImage, action: .save, savedURL: url,
+                       editEntryID: document == nil ? nil : entryID)
                 return true
             } catch {
                 closeMaskWindows()
