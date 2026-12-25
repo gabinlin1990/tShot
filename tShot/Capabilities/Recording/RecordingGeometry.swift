@@ -14,6 +14,12 @@ enum RecordingGeometry {
     /// 设置窗口下拉里可选的 GIF 采样率档位
     static let selectableGIFSampleRates = [5, 10, 15, 20, 30]
 
+    /// HEIC 动图（HEIF 图像序列）采样率上限：每帧最短 0.1 秒，所以最多 10 fps；默认 10 fps
+    static let maxHEICSSampleRate = 10
+    static let defaultHEICSSampleRate = 10
+    /// 设置窗口下拉里可选的 HEIC 动图采样率档位
+    static let selectableHEICSSampleRates = [5, 10]
+
     /// 帧率夹在 1...60
     static func normalizedFrameRate(_ frameRate: Int) -> Int {
         min(max(frameRate, minFrameRate), maxFrameRate)
@@ -24,11 +30,25 @@ enum RecordingGeometry {
         min(max(sampleRate, minGIFSampleRate), maxGIFSampleRate)
     }
 
+    /// 按动图格式归一化采样率：GIF 1...30；HEIC 动图 1...10（每帧最短 0.1 秒）；视频格式原样返回
+    static func normalizedSampleRate(_ sampleRate: Int, format: VideoFormat) -> Int {
+        switch format {
+        case .gif: return normalizedGIFSampleRate(sampleRate)
+        case .heics: return min(max(sampleRate, minGIFSampleRate), maxHEICSSampleRate)
+        case .mp4, .hevc: return sampleRate
+        }
+    }
+
     /// 采样率下拉选项：固定档位 + 当前值（兼容手改快照里的非标准值，避免下拉无选中项）
     static func gifSampleRateOptions(current: Int? = nil) -> [Int] {
-        var options = selectableGIFSampleRates
+        sampleRateOptions(format: .gif, current: current)
+    }
+
+    /// 按格式的采样率下拉选项：固定档位 + 当前值（当前值按该格式归一化后再补进来）
+    static func sampleRateOptions(format: VideoFormat, current: Int? = nil) -> [Int] {
+        var options = format == .heics ? selectableHEICSSampleRates : selectableGIFSampleRates
         if let current {
-            let normalized = normalizedGIFSampleRate(current)
+            let normalized = normalizedSampleRate(current, format: format)
             if !options.contains(normalized) {
                 options.append(normalized)
                 options.sort()

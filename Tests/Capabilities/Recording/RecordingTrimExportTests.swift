@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 private let tb = TestBed("RecordingTrimExportTests.swift")
 
 // 录后裁剪的真实导出单测：
-// - GIF：用 GIFVideoWriter 造一段 1 秒动图 → RecordingTrimmer 裁区间 → 用 ImageIO 读回帧数与总时长
+// - GIF：用 AnimatedImageVideoWriter 造一段 1 秒动图 → RecordingTrimmer 裁区间 → 用 ImageIO 读回帧数与总时长
 // - MP4：用 AVAssetWriter 造一段「视频 + 音轨」的 mp4 → RecordingTrimmer 裁区间 →
 //        检查新文件时长、视频轨、**音轨仍在**（音轨保留是验收点）
 // - 区间 = 全程时原样返回（不转码、不复制文件）
@@ -60,7 +60,7 @@ private func rtePixelBuffer(width: Int, height: Int, gray: UInt8) -> CVPixelBuff
     return buffer
 }
 
-/// 带真实图像缓冲的测试帧（GIFVideoWriter 需要 CVPixelBuffer）
+/// 带真实图像缓冲的测试帧（AnimatedImageVideoWriter 需要 CVPixelBuffer）
 private func rteImageSampleBuffer(ptsSeconds: Double, width: Int = 8, height: Int = 8, gray: UInt8 = 128) -> CMSampleBuffer? {
     guard let pixelBuffer = rtePixelBuffer(width: width, height: height, gray: gray) else { return nil }
     var formatDescription: CMVideoFormatDescription?
@@ -84,7 +84,7 @@ private func rteImageSampleBuffer(ptsSeconds: Double, width: Int = 8, height: In
 
 /// 造一段 10 帧 × 0.1 秒 = 1.0 秒的 GIF（10 fps）
 private func rteMakeGIF(at url: URL) throws {
-    let writer = GIFVideoWriter()
+    let writer = AnimatedImageVideoWriter()
     try writer.start(writingTo: url, pixelSize: RecordingPixelSize(width: 8, height: 8),
                      frameRate: 10, includesAudio: false, format: .gif)
     for index in 0..<10 {
@@ -114,8 +114,8 @@ private func rteReadGIF(_ url: URL) -> (frames: Int, totalDelay: Double, loopCou
     return (count, total, loop)
 }
 
-/// 造一段「H.264 视频 + AAC 音轨」的 mp4（视频 15 fps、音频 48kHz 立体声，音视频交替写入避免互等）
-private func rteMakeMovie(at url: URL, duration: Double, includesAudio: Bool) throws {
+/// 造一段「视频（默认 H.264，可传 .hevc）+ AAC 音轨」的 mp4（视频 15 fps、音频 48kHz 立体声，音视频交替写入避免互等）
+private func rteMakeMovie(at url: URL, duration: Double, includesAudio: Bool, codec: AVVideoCodecType = .h264) throws {
     let width = 64
     let height = 48
     let fps = 15
@@ -126,7 +126,7 @@ private func rteMakeMovie(at url: URL, duration: Double, includesAudio: Bool) th
     }
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
     let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoCodecKey: codec,
         AVVideoWidthKey: width,
         AVVideoHeightKey: height
     ])
@@ -221,6 +221,56 @@ private func rteInspectMovie(_ url: URL) -> (duration: Double, videoTracks: Int,
     case .success(let value): return (value.0, value.1, value.2)
     case .failure: return (0, 0, 0)
     }
+}
+
+/// 读回 mp4 视频轨的编码 FourCC（H.264 = avc1 / HEVC = hvc1；读不到返回 nil）
+private func rteVideoSubtype(_ url: URL) -> String? {
+    let result = rteRun { () async throws -> String? in
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first,
+              let description = try await track.load(.formatDescriptions).first else { return nil }
+        let subtype = CMFormatDescriptionGetMediaSubType(description)
+        let bytes: [UInt8] = [
+            UInt8((subtype >> 24) & 0xFF), UInt8((subtype >> 16) & 0xFF),
+            UInt8((subtype >> 8) & 0xFF), UInt8(subtype & 0xFF)
+        ]
+        return String(bytes: bytes, encoding: .ascii)
+    }
+    if case .success(let value) = result { return value }
+    return nil
+}
+
+/// 造一段 10 帧 × 0.1 秒 = 1.0 秒的动图（10 fps；GIF 或 HEIC 图像序列）
+private func rteMakeAnimation(at url: URL, format: VideoFormat) throws {
+    let writer = AnimatedImageVideoWriter()
+    try writer.start(writingTo: url, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                     frameRate: 10, includesAudio: false, format: format)
+    for index in 0..<10 {
+        guard let buffer = rteImageSampleBuffer(ptsSeconds: Double(index) / 10.0, gray: UInt8(index * 20)) else {
+            throw RecordingError.writerFailed("测试动图帧构造失败")
+        }
+        writer.append(buffer)
+    }
+    _ = rteRun { try await writer.finish() }
+}
+
+/// 读回动图（GIF / HEIC 图像序列）的帧数与各帧延迟合计
+private func rteReadAnimation(_ url: URL, format: VideoFormat) -> (frames: Int, totalDelay: Double, loopCount: Int?) {
+    guard let container = AnimatedImageContainer.resolve(format),
+          let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return (0, 0, nil) }
+    let count = CGImageSourceGetCount(source)
+    var total = 0.0
+    for index in 0..<count {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any]
+        let frame = properties?[container.dictionaryKey] as? [String: Any]
+        let delay = (frame?[container.unclampedDelayKey] as? NSNumber)?.doubleValue
+            ?? (frame?[container.delayKey] as? NSNumber)?.doubleValue ?? 0
+        total += delay
+    }
+    let containerProps = CGImageSourceCopyProperties(source, nil) as? [String: Any]
+    let containerDict = containerProps?[container.dictionaryKey] as? [String: Any]
+    let loop = (containerDict?[container.loopKey] as? NSNumber)?.intValue
+    return (count, total, loop)
 }
 
 func runRecordingTrimExportTests() -> Int {
@@ -375,6 +425,55 @@ func runRecordingTrimExportTests() -> Int {
         }
     } catch {
         tb.expect(false, "MP4 裁剪测试不应抛错：\(error)")
+    }
+
+    // MARK: HEIC 动图裁剪（ImageIO 真实读写，延迟按 0.1 秒量化）
+    do {
+        let heicsURL = root.appendingPathComponent("source.heics")
+        try rteMakeAnimation(at: heicsURL, format: .heics)
+        let before = rteReadAnimation(heicsURL, format: .heics)
+        tb.expectEqual(before.frames, 10, "源 HEIC 动图有 10 帧")
+        tb.expectClose(before.totalDelay, 1.0, "源 HEIC 动图总时长 1.0 秒", tolerance: 0.02)
+
+        let source = RecordingResult(url: heicsURL, duration: 1.0, frameCount: 10,
+                                     pixelSize: RecordingPixelSize(width: 8, height: 8), audioFrameCount: 0)
+        let trim = RecordingTrim(start: 0.2, end: 0.7)
+        if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: trim, format: .heics) }) {
+            tb.expect(result.url != heicsURL, "HEIC 动图裁剪写到新文件")
+            tb.expectEqual(result.url.pathExtension, "heics", "裁剪后的文件仍是 heics")
+            tb.expectEqual(result.audioFrameCount, 0, "HEIC 动图没有音轨")
+            let after = rteReadAnimation(result.url, format: .heics)
+            tb.expectEqual(after.frames, 5, "裁剪后的 HEIC 动图只有区间内的 5 帧")
+            tb.expectClose(after.totalDelay, 0.5, "裁剪后的 HEIC 动图总时长 0.5 秒", tolerance: 0.02)
+            tb.expectEqual(after.loopCount, before.loopCount, "HEIC 动图循环次数沿用原动图（ImageIO 固定 1）")
+        } else {
+            tb.expect(false, "HEIC 动图裁剪不应失败")
+        }
+    } catch {
+        tb.expect(false, "HEIC 动图裁剪测试不应抛错：\(error)")
+    }
+
+    // MARK: HEVC 裁剪（AVFoundation 真实导出，保持 HEVC 编码并保留音轨）
+    do {
+        let hevcURL = root.appendingPathComponent("source-hevc.mp4")
+        try rteMakeMovie(at: hevcURL, duration: 1.0, includesAudio: true, codec: .hevc)
+        tb.expectEqual(rteVideoSubtype(hevcURL), "hvc1", "源 mp4 视频轨是 HEVC（hvc1）")
+        let source = RecordingResult(url: hevcURL, duration: 1.0, frameCount: 15,
+                                     pixelSize: RecordingPixelSize(width: 64, height: 48), audioFrameCount: 10)
+        let trim = RecordingTrim(start: 0.2, end: 0.8)
+        if case .success(let result) = rteRun({ try await RecordingTrimmer.trimmed(source, trim: trim, format: .hevc) }) {
+            tb.expect(result.url != hevcURL, "HEVC 裁剪写到新文件")
+            tb.expectEqual(result.url.pathExtension, "mp4", "裁剪后的 HEVC 文件仍是 mp4")
+            let info = rteInspectMovie(result.url)
+            tb.expectEqual(info.videoTracks, 1, "裁剪后的 HEVC mp4 有 1 条视频轨")
+            tb.expectEqual(info.audioTracks, 1, "裁剪后的 HEVC mp4 保留音轨")
+            tb.expectClose(info.duration, 0.6, "裁剪后的 HEVC mp4 时长 0.6 秒", tolerance: 0.25)
+            tb.expectEqual(rteVideoSubtype(result.url), "hvc1", "裁剪后视频轨仍是 HEVC（没被重编成 H.264）")
+        } else {
+            tb.expect(false, "HEVC 裁剪不应失败")
+        }
+    } catch {
+        tb.expect(false, "HEVC 裁剪测试不应抛错：\(error)")
     }
 
     if tb.failures == 0 {
