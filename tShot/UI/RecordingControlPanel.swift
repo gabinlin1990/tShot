@@ -134,8 +134,10 @@ final class RecordingControlPanel {
 
     // MARK: - 内容视图
 
-    private final class ControlView: NSView {
-        var mode: Mode = .ready
+    private final class ControlView: NSView, NSViewToolTipOwner {
+        var mode: Mode = .ready {
+            didSet { if oldValue != mode { refreshToolTips() } }
+        }
         var elapsedText: String = ""
         /// 当前选中的帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标（就绪态展示并可点选）
         var options = RecordingOptions()
@@ -208,6 +210,69 @@ final class RecordingControlPanel {
         /// 悬停位置（鼠标不动不重绘；进出/移动时更新高亮）
         private var hoveredPoint: CGPoint?
         private var hoverTrackingArea: NSTrackingArea?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            refreshToolTips()
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            refreshToolTips()
+        }
+
+        /// 每个按钮都挂上文字说明（悬停一两秒出现），不懂某个胶囊是干嘛的不用猜
+        private func refreshToolTips() {
+            removeAllToolTips()
+            for button in RecordingControlKeyboard.activeButtons(for: phase) {
+                if let rect = rect(for: button) {
+                    addToolTip(rect, owner: self, userData: nil)
+                }
+            }
+        }
+
+        private func buttonHelp(_ button: RecordButton) -> String {
+            switch button {
+            case .start:
+                return L10n.t("开始录制（回车也能开始）", "Start recording (Return also starts)")
+            case .stop:
+                return L10n.t("停止录制并保存", "Stop recording and save")
+            case .cancel:
+                return L10n.t("取消录制（Esc）", "Cancel recording (Esc)")
+            case .frameRate:
+                return L10n.t("帧率：每秒录多少帧（10 / 15 / 24 / 30 / 60）",
+                              "Frame rate: frames per second (10 / 15 / 24 / 30 / 60)")
+            case .quality:
+                return L10n.t("清晰度：原画保持原分辨率，高清限 1080p，标清限 720p",
+                              "Quality: Original keeps native resolution, HD caps at 1080p, SD at 720p")
+            case .countdown:
+                return L10n.t("倒计时：点开始后先倒数几秒再真正开录", "Countdown: wait a few seconds before recording starts")
+            case .sound:
+                return L10n.t("声音：是否录电脑正在播放的声音（开着带 ✓）",
+                              "Sound: record the computer's audio (✓ when on)")
+            case .microphone:
+                return L10n.t("麦克风：是否录你的说话声（开着带 ✓）",
+                              "Microphone: record your voice (✓ when on)")
+            case .cursor:
+                return L10n.t("光标：是否把鼠标指针录进视频（开着带 ✓）",
+                              "Cursor: include the mouse pointer in the video (✓ when on)")
+            case .liveAnnotation:
+                return L10n.t("标注：录制时在录屏区旁显示工具栏，可边录边画箭头 / 方框等",
+                              "Draw: show an annotation toolbar while recording (arrows, boxes, pen)")
+            case .keystrokes:
+                return L10n.t("按键：把键盘按键显示在画面底部（需输入监控权限）",
+                              "Keys: show pressed keys at the bottom of the video (needs Input Monitoring)")
+            case .camera:
+                return L10n.t("镜头：右下角叠加摄像头画中画（需摄像头权限）",
+                              "Cam: overlay the camera picture-in-picture in the corner (needs Camera access)")
+            }
+        }
+
+        func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
+                  point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+            guard let button = button(at: point) else { return "" }
+            return buttonHelp(button)
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -359,21 +424,21 @@ final class RecordingControlPanel {
             dot.fill()
             drawText(L10n.t("开始录制", "Start Recording"),
                      in: CGRect(x: startRect.minX + 24, y: startRect.minY, width: startRect.width - 28, height: startRect.height),
-                     color: palette.textPrimary, size: 12, weight: .medium, align: .left)
+                     color: palette.textPrimary, size: 13, weight: .medium, align: .left)
 
             // [15 fps ▾]
             let fpsPill = NSBezierPath(roundedRect: frameRateRect, xRadius: 6, yRadius: 6)
             pillFill(hovered: isHovered(frameRateRect)).setFill()
             fpsPill.fill()
             drawText("\(options.normalizedFrameRate) fps ▾", in: frameRateRect,
-                     color: palette.textPrimary, size: 11, weight: .medium)
+                     color: palette.textPrimary, size: 12, weight: .medium)
 
             // [原画 ▾]
             let qualityPill = NSBezierPath(roundedRect: qualityRect, xRadius: 6, yRadius: 6)
             pillFill(hovered: isHovered(qualityRect)).setFill()
             qualityPill.fill()
             drawText("\(options.quality.shortDisplayName) ▾", in: qualityRect,
-                     color: palette.textPrimary, size: 11, weight: .medium)
+                     color: palette.textPrimary, size: 12, weight: .medium)
 
             // [3 秒 ▾ / 不定时 ▾]
             let countdownPill = NSBezierPath(roundedRect: countdownRect, xRadius: 6, yRadius: 6)
@@ -383,33 +448,33 @@ final class RecordingControlPanel {
                 ? L10n.t("不定时 ▾", "Off ▾")
                 : L10n.t("%@ 秒 ▾", "%@s ▾", String(describing: (options.countdownSeconds)))
             drawText(countdownTitle, in: countdownRect,
-                     color: palette.textPrimary, size: 11, weight: .medium)
+                     color: palette.textPrimary, size: 12, weight: .medium)
 
-            // [✓ 声音 / 声音]（系统声音开关：关掉时暗一点，不带勾）
+            // [✓ 声音 / 声音]（系统声音开关：开着带勾亮白，关着也看得清，用次要白）
             let soundPill = NSBezierPath(roundedRect: soundRect, xRadius: 6, yRadius: 6)
-            pillFill(hovered: isHovered(soundRect), enabled: options.capturesSystemAudio).setFill()
+            pillFill(hovered: isHovered(soundRect)).setFill()
             soundPill.fill()
             drawText(options.capturesSystemAudio ? L10n.t("✓ 声音", "✓ Sound") : L10n.t("声音", "Sound"),
                      in: soundRect,
-                     color: options.capturesSystemAudio ? palette.textPrimary : palette.textDisabled,
-                     size: 11, weight: .medium)
+                     color: options.capturesSystemAudio ? palette.textPrimary : palette.textSecondary,
+                     size: 12, weight: .medium)
 
-            // [✓ 麦克风 / 麦克风]（麦克风旁白开关：关掉时暗一点，不带勾）
+            // [✓ 麦克风 / 麦克风]（麦克风旁白开关：开着带勾亮白，关着用次要白）
             let microphonePill = NSBezierPath(roundedRect: microphoneRect, xRadius: 6, yRadius: 6)
-            pillFill(hovered: isHovered(microphoneRect), enabled: options.capturesMicrophone).setFill()
+            pillFill(hovered: isHovered(microphoneRect)).setFill()
             microphonePill.fill()
             drawText(options.capturesMicrophone ? L10n.t("✓ 麦克风", "✓ Mic") : L10n.t("麦克风", "Mic"),
                      in: microphoneRect,
-                     color: options.capturesMicrophone ? palette.textPrimary : palette.textDisabled,
-                     size: 11, weight: .medium)
+                     color: options.capturesMicrophone ? palette.textPrimary : palette.textSecondary,
+                     size: 12, weight: .medium)
 
-            // [✓ 光标]（关掉时暗一点，不带勾）
+            // [✓ 光标]（开着带勾亮白，关着用次要白）
             let cursorPill = NSBezierPath(roundedRect: cursorRect, xRadius: 6, yRadius: 6)
-            pillFill(hovered: isHovered(cursorRect), enabled: options.showsCursor).setFill()
+            pillFill(hovered: isHovered(cursorRect)).setFill()
             cursorPill.fill()
             drawText(options.showsCursor ? L10n.t("✓ 光标", "✓ Cursor") : L10n.t("光标", "Cursor"), in: cursorRect,
-                     color: options.showsCursor ? palette.textPrimary : palette.textDisabled,
-                     size: 11, weight: .medium)
+                     color: options.showsCursor ? palette.textPrimary : palette.textSecondary,
+                     size: 12, weight: .medium)
 
             // [✓ 标注 / 标注]（录制中实时标注工具条开关）
             drawTogglePill(options.liveAnnotation, rect: liveAnnotationRect,
@@ -430,15 +495,15 @@ final class RecordingControlPanel {
             drawText("✕", in: cancelRect, color: palette.textPrimary, size: 12, weight: .medium)
         }
 
-        /// 画一个开关胶囊（开 / 关标签由调用方给）
+        /// 画一个开关胶囊（开 / 关标签由调用方给）；关着时也是可点的按钮，用次要白保证看得清
         private func drawTogglePill(_ enabled: Bool, rect: CGRect, on: String, off: String) {
             let palette = self.palette
             let pill = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
-            pillFill(hovered: isHovered(rect), enabled: enabled).setFill()
+            pillFill(hovered: isHovered(rect)).setFill()
             pill.fill()
             drawText(enabled ? on : off, in: rect,
-                     color: enabled ? palette.textPrimary : palette.textDisabled,
-                     size: 11, weight: .medium)
+                     color: enabled ? palette.textPrimary : palette.textSecondary,
+                     size: 12, weight: .medium)
         }
 
         private func drawRecording() {

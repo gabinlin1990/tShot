@@ -30,7 +30,7 @@ enum RecordingAnnotationTool: Equatable, CaseIterable {
 /// 画下的标注写进 `RecordingOverlayState`，由 `RecordingCompositor` 烧进视频帧；
 /// 画布本身是自家窗口（ScreenCaptureKit 按 bundle 排除），不会把预览残影录进去。
 final class RecordingAnnotationController {
-    static let toolbarSize = CGSize(width: 356, height: 34)
+    static let toolbarSize = CGSize(width: 376, height: 64)
 
     private let region: CGRect
     private let overlay: RecordingOverlayState
@@ -263,13 +263,21 @@ final class AnnotationCanvasView: NSView {
 
 // MARK: - 工具条
 
-private final class ToolbarView: NSView {
+private final class ToolbarView: NSView, NSViewToolTipOwner {
     var activeTool: RecordingAnnotationTool = .hand
     var onSelectTool: ((RecordingAnnotationTool) -> Void)?
     var onUndo: (() -> Void)?
     var onClear: (() -> Void)?
     private var hoveredPoint: CGPoint?
     private var hoverTrackingArea: NSTrackingArea?
+
+    /// 工具行：按钮高 28、字号 12；底部一行 11pt 操作说明（当前模式 + 怎么画 / 怎么恢复鼠标）
+    private static let inset: CGFloat = 8
+    private static let gap: CGFloat = 4
+    private static let buttonHeight: CGFloat = 28
+    private static let hintHeight: CGFloat = 16
+    private static let topPad: CGFloat = 8
+    private static let bottomPad: CGFloat = 8
 
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -281,32 +289,42 @@ private final class ToolbarView: NSView {
     }
 
     private static let items: [Item] = RecordingAnnotationTool.allCases.map { .tool($0) } + [.undo, .clear]
-    /// 各工具宽度（文字多的宽一点）
-    private static let widths: [CGFloat] = [46, 46, 46, 46, 46, 46, 46]
 
-    private func rects() -> [(Item, CGRect)] {
-        let inset: CGFloat = 8
-        let gap: CGFloat = 4
-        let available = bounds.width - inset * 2 - gap * CGFloat(Self.items.count - 1)
-        let totalWidths = Self.widths.reduce(0, +)
-        let scale = available / totalWidths
+    /// 按钮矩形 + 底部说明文字矩形（绘制 / 命中 / tooltip 共用）
+    private static func layout(in size: CGSize) -> (buttons: [(item: Item, rect: CGRect)], hint: CGRect) {
+        let count = CGFloat(items.count)
+        let width = max(0, (size.width - inset * 2 - gap * (count - 1)) / count)
+        let buttonY = size.height - topPad - buttonHeight
         var x = inset
-        var result: [(Item, CGRect)] = []
-        for (index, item) in Self.items.enumerated() {
-            let width = Self.widths[index] * scale
-            result.append((item, CGRect(x: x, y: 5, width: width, height: 24)))
+        var buttons: [(item: Item, rect: CGRect)] = []
+        for item in items {
+            buttons.append((item, CGRect(x: x, y: buttonY, width: width, height: buttonHeight)))
             x += width + gap
         }
-        return result
+        let hint = CGRect(x: inset, y: bottomPad,
+                          width: max(0, size.width - inset * 2), height: hintHeight)
+        return (buttons, hint)
+    }
+
+    private func rects() -> [(item: Item, rect: CGRect)] {
+        Self.layout(in: bounds.size).buttons
     }
 
     private func item(at point: CGPoint) -> Item? {
-        rects().first(where: { $0.1.contains(point) })?.0
+        rects().first(where: { $0.rect.contains(point) })?.item
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         rebuildHoverTrackingArea(&hoverTrackingArea, mouseMoved: true, alwaysActive: true)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        removeAllToolTips()
+        for (_, rect) in rects() {
+            addToolTip(rect, owner: self, userData: nil)
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -334,15 +352,57 @@ private final class ToolbarView: NSView {
         }
     }
 
+    /// 当前状态的一句话操作说明
+    private var hintText: String {
+        if activeTool.draws {
+            return L10n.t("正在标注：在录屏区按住拖拽绘制 · Esc 或点「操作」恢复鼠标",
+                          "Drawing: drag on the recording area · Esc or Move gives clicks back")
+        }
+        return L10n.t("选一个工具后在录屏区拖拽画标注（会录进视频）",
+                      "Pick a tool, then drag on the recording area (drawn into the video)")
+    }
+
+    private func help(for item: Item) -> String {
+        switch item {
+        case .tool(let tool):
+            switch tool {
+            case .hand:
+                return L10n.t("操作：鼠标照常点下面的 App，不画标注（点穿透）",
+                              "Move: clicks go to your apps, nothing is drawn")
+            case .arrow:
+                return L10n.t("箭头：在录屏区按住拖拽画箭头（会录进视频）",
+                              "Arrow: drag on the recording area (drawn into the video)")
+            case .rectangle:
+                return L10n.t("方框：在录屏区按住拖拽画矩形框", "Box: drag to draw a rectangle")
+            case .ellipse:
+                return L10n.t("椭圆：在录屏区按住拖拽画椭圆", "Oval: drag to draw an oval")
+            case .brush:
+                return L10n.t("画笔：在录屏区按住拖拽自由手绘", "Pen: drag to draw freehand")
+            }
+        case .undo:
+            return L10n.t("撤销上一笔标注（画布上按 Esc 回到操作）", "Undo the last annotation")
+        case .clear:
+            return L10n.t("清空全部标注", "Clear all annotations")
+        }
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
+              point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        guard let item = item(at: point) else { return "" }
+        return help(for: item)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         PanelStyle.fillPanel(in: bounds)
         let palette = PanelStyle.currentPalette
-        for (item, rect) in rects() {
+        let layout = Self.layout(in: bounds.size)
+        for (item, rect) in layout.buttons {
             let isActive: Bool
             let title: String
             switch item {
             case .tool(let tool):
-                isActive = tool == activeTool && tool.draws
+                // 「操作」也算当前模式（高亮），一眼看出现在画不画标注
+                isActive = tool == activeTool
                 title = tool.title
             case .undo:
                 isActive = false
@@ -359,13 +419,29 @@ private final class ToolbarView: NSView {
                 (hovered ? palette.buttonHoverFillColor : palette.buttonFillColor).setFill()
             }
             path.fill()
+            if hovered && !isActive {
+                NSColor.white.withAlphaComponent(palette.options.increaseContrast ? 0.9 : 0.35).setStroke()
+                path.lineWidth = palette.options.increaseContrast ? 1.5 : 1
+                path.stroke()
+            }
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
                 .foregroundColor: palette.textPrimary
             ]
             let text = NSAttributedString(string: title, attributes: attributes)
             let size = text.size()
             text.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
         }
+
+        // 底部操作说明（单行，超长截断）
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let hintAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: activeTool.draws ? palette.textPrimary : palette.textSecondary,
+            .paragraphStyle: paragraph
+        ]
+        NSAttributedString(string: hintText, attributes: hintAttributes)
+            .draw(in: layout.hint)
     }
 }

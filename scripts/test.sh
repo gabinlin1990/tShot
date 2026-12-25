@@ -156,6 +156,7 @@ swiftc -O \
   tShot/Domain/UpdateProgress.swift \
   tShot/Domain/OutputFormat.swift \
   tShot/Domain/RecordingOutputPreferencesStore.swift \
+  tShot/Domain/RecordingPreviewPreferencesStore.swift \
   tShot/Domain/RecordingOutput.swift \
   tShot/Domain/OutputNotice.swift \
   tShot/Domain/ThumbnailNotificationLayout.swift \

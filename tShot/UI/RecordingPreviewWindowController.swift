@@ -3,16 +3,19 @@ import Cocoa
 import ImageIO
 
 /// 录后预览小窗：点「停止录制」之后、弹保存面板之前，先让你看一眼录成什么样。
+/// - **「自动播放」跟「点进度条定位」分开**：底部 `自动播放` 勾选框（持久化，默认关）决定打开预览时是否自动开始播；
+///   点裁剪条只把播放头跳到该位置，不改播放状态（正在播就接着播，暂停着就停在那一帧）
+/// - 点「播放 / 暂停」（或空格）手动播 / 停；播放中「在此处分割 / 剪掉此段」置灰（不随播放头逐帧闪），暂停后可用
 /// - MP4 用 AVPlayerLayer 循环播放；GIF 用按需解码的流式逐帧播放（只保留当前帧，不把整段动图读进内存）
-/// - 下面一行显示「时长 · 尺寸 · 文件大小」
-/// - 再下面是裁剪条：每段保留区间各有起止把手（去头 / 去尾 / 剪掉中段），可「分割」成多段、「剪掉此段」，
-///   各段按时间顺序拼接；区间等于全程就是不裁剪
+/// - 播放行显示「播放 / 暂停」+ 当前时间 / 总时长 + 「时长 · 尺寸 · 文件大小」
+/// - 裁剪条：每段保留区间各有起止把手（去头 / 去尾 / 剪掉中段），播放头所在段会描边标出，
+///   可「在此处分割」成多段、「剪掉此段」，各段按时间顺序拼接；区间等于全程就是不裁剪
 /// - 「保存…」→ 走现有的 NSSavePanel 逻辑（`onSave`，带上当前裁剪区间）；
 ///   「丢弃」/ Esc / 关窗 → 删掉临时文件（`onDiscard`）
 /// - 裁剪导出期间由流程层调 `setTrimming(true)`：按钮禁用 + 显示「正在裁剪…」，导出成功后才收窗
 /// - 录制已经停了（红框、点击光圈都收掉了），所以用普通 floating 层级就够了
 final class RecordingPreviewWindowController: NSWindowController, NSWindowDelegate {
-    private static let contentSize = CGSize(width: 480, height: 448)
+    private static let contentSize = CGSize(width: 520, height: 490)
 
     /// 点「保存…」：带上当前裁剪区间（等于全程表示没裁剪，流程层直接走原保存流程）
     var onSave: ((RecordingTrim) -> Void)?
@@ -33,6 +36,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     private var didFinish = false
     /// 正在按裁剪区间导出：期间忽略丢弃 / 关窗，直到流程层收窗
     private var isTrimming = false
+    /// 当前是否在播放（打开时是否自动开始由「自动播放」开关决定；播放中不逐帧重算编辑按钮）
+    private var isPlaying = false
+    /// 录屏预览偏好（「自动播放」开关，持久化）
+    private var previewPreferences = RecordingPreviewPreferencesStore.load()
 
     /// 当前裁剪区间（= 全程表示不裁剪）
     var currentTrim: RecordingTrim { trim }
@@ -101,6 +108,18 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
         previewView.onTogglePlayback = { [weak self] in self?.togglePreviewPlayback() }
         previewView.onSeekTime = { [weak self] time in self?.seekPreview(to: time) }
+        previewView.configureAutoPlay(previewPreferences.autoPlay)
+        previewView.onAutoPlayToggled = { [weak self] on in
+            guard let self else { return }
+            self.previewPreferences.autoPlay = on
+            RecordingPreviewPreferencesStore.save(self.previewPreferences)
+            // 勾上立刻开始播；取消时若正在播就停下（之后打开预览停在第一帧）
+            if on {
+                self.playPreview()
+            } else if self.isPlaying {
+                self.pausePreview()
+            }
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -121,12 +140,25 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
         window?.makeKeyAndOrderFront(nil)
-        player?.play()
-        gifPlayer?.play()
+        // 先把播放头摆在开头第一帧；要不要自动开始播由「自动播放」开关决定（默认关）
+        setPlaying(false)
+        if let player {
+            player.pause()
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            previewView.setPlayheadTime(0)
+        } else {
+            gifPlayer?.prepare()
+            previewView.setPlayheadTime(gifPlayer == nil ? nil : trim.start)
+        }
+        if previewPreferences.autoPlay {
+            playPreview()
+        }
     }
 
     /// 关闭窗口（红叉）= 丢弃（裁剪导出中关窗不算丢弃，导出会继续走完）
     func windowWillClose(_ notification: Notification) {
+        isPlaying = false
+        previewView.setPlaying(false)
         player?.pause()
         gifPlayer?.stop()
         finish(save: false)
@@ -144,7 +176,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
     // MARK: - 裁剪
 
-    /// 裁剪条变了：记下新区间；松手时把预览播放头挪回保留区间（落在空隙里就跳到下一段）
+    /// 裁剪条变了：记下新区间（不改播放状态）；松手时把预览播放头挪回保留区间（落在空隙里就跳到下一段）
     private func applyTrim(_ newTrim: RecordingTrim, committed: Bool) {
         guard !isTrimming else { return }
         let clamped = newTrim.clamped(to: duration)
@@ -186,24 +218,48 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
     }
 
-    /// 空格：暂停 / 继续预览（MP4 和 GIF 都响应）
+    /// 播放按钮 / 空格：开始 ↔ 暂停预览（MP4 和 GIF 都响应）
     private func togglePreviewPlayback() {
         guard !isTrimming, !didFinish else { return }
-        if let player {
-            if player.timeControlStatus == .playing {
-                player.pause()
-            } else {
-                player.play()
-            }
+        if isPlaying {
+            pausePreview()
         } else {
-            gifPlayer?.togglePause()
+            playPreview()
         }
     }
 
-    /// 点裁剪条轨道：预览播放头跳到该时刻（落在剪掉的空隙里就取最近的保留位置）
+    private func playPreview() {
+        guard !isTrimming, !didFinish else { return }
+        if let player {
+            player.play()
+        } else {
+            gifPlayer?.play()
+        }
+        setPlaying(true)
+    }
+
+    private func pausePreview() {
+        guard !didFinish else { return }
+        if let player {
+            player.pause()
+        } else {
+            gifPlayer?.pause()
+        }
+        setPlaying(false)
+    }
+
+    /// 记录播放状态并同步到界面（按钮标题 + 暂停时按当前播放头刷新编辑按钮可用性）
+    private func setPlaying(_ playing: Bool) {
+        isPlaying = playing
+        previewView.setPlaying(playing)
+    }
+
+    /// 点裁剪条轨道：只把播放头跳到该时刻（落在剪掉的空隙里就取最近的保留位置）；
+    /// 不改播放状态——正在播就接着从新位置播，暂停着就停在那一帧
     private func seekPreview(to time: TimeInterval) {
         guard !isTrimming, !didFinish else { return }
         let target = trim.nearestKeptTime(to: time, totalDuration: duration)
+        previewView.setPlayheadTime(target)
         if let player {
             player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                         toleranceBefore: .zero, toleranceAfter: .zero)
@@ -212,7 +268,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
     }
 
-    /// 把播放头挪到（当前若在保留区间里就不动）下一个保留位置并继续播
+    /// 把播放头挪到（当前若在保留区间里就不动）最近的保留位置（不改播放状态）
     private func seekPlaybackIfOutsideKept() {
         guard let player else { return }
         let current = player.currentTime().seconds
@@ -220,12 +276,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
               let target = trim.playbackJump(from: current, totalDuration: duration) else { return }
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: .zero, toleranceAfter: .zero)
-        if !didFinish {
-            player.play()
-        }
+        previewView.setPlayheadTime(target)
     }
 
-    /// 把播放头挪到第一段保留区间开头并继续播
+    /// 把播放头挪到第一段保留区间开头并继续播（循环播完一段回到开头）
     private func seekPlayerToTrimStart() {
         guard let player else { return }
         let start = trim.isFull(duration: duration) ? 0 : trim.start
@@ -240,6 +294,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
     func setTrimming(_ trimming: Bool) {
         guard !didFinish else { return }
         isTrimming = trimming
+        if trimming { pausePreview() }
         gifPlayer?.setSuspended(trimming)
         previewView.setBusy(trimming)
     }
@@ -248,6 +303,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
     /// 停播 + 断开视图 + 摘 delegate（`close()` 会走 windowWillClose，所以先摘 delegate）
     private func teardown() {
+        isPlaying = false
+        previewView.setPlaying(false)
         player?.pause()
         if let timeObserver, let player {
             player.removeTimeObserver(timeObserver)
@@ -297,9 +354,11 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         /// 松手（把预览播放头挪到新区间）
         var onTrimCommitted: ((RecordingTrim) -> Void)?
         var onResetTrim: (() -> Void)?
-        /// 空格：暂停 / 继续预览
+        /// 播放按钮 / 空格：暂停 / 继续预览
         var onTogglePlayback: (() -> Void)?
-        /// 点裁剪条空白：预览跳到该时刻
+        /// 勾 / 取消「自动播放」：由控制器持久化并决定立即播放或暂停
+        var onAutoPlayToggled: ((Bool) -> Void)?
+        /// 点裁剪条空白：预览跳到该时刻（只定位，不改播放状态）
         var onSeekTime: ((TimeInterval) -> Void)?
 
         private let videoView = VideoView(frame: .zero)
@@ -307,6 +366,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         private let trimBar = TrimBarView(frame: .zero)
         private let summaryLabel = NSTextField(labelWithString: "")
         private let rangeLabel = NSTextField(labelWithString: "")
+        private let hintLabel = NSTextField(labelWithString: "")
+        private let playButton = NSButton(title: "", target: nil, action: nil)
+        private let timeLabel = NSTextField(labelWithString: "")
+        private let autoPlayCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
         private let resetButton = NSButton(title: "", target: nil, action: nil)
         private let splitButton = NSButton(title: "", target: nil, action: nil)
         private let deleteSegmentButton = NSButton(title: "", target: nil, action: nil)
@@ -316,7 +379,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         private var trim = RecordingTrim(start: 0, end: 0)
         private var duration: TimeInterval = 0
         private var isBusy = false
-        /// 当前播放头位置（秒）；「分割 / 剪掉此段」都以它为准
+        /// 当前是否在播放：播放中不逐帧重算编辑按钮（避免按钮随播放头来回闪）
+        private(set) var isPlaying = false
+        /// 当前播放头位置（秒）；「在此处分割 / 剪掉此段」都以它为准
         private var playheadTime: TimeInterval?
 
         init(frame: NSRect, summary: String) {
@@ -325,17 +390,50 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             // 之前 imageView 在 MP4 模式下也可见（黑底盖在 AVPlayerLayer 上面）→ 预览窗黑屏但文件本身正常。
             videoView.isHidden = true
             imageView.isHidden = true
-            layoutSubviews()
 
             summaryLabel.stringValue = summary
-            summaryLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            summaryLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
             summaryLabel.textColor = .secondaryLabelColor
-            summaryLabel.alignment = .center
+            summaryLabel.alignment = .right
+            summaryLabel.lineBreakMode = .byTruncatingHead
             summaryLabel.setAccessibilityHelp(L10n.t("时长 · 尺寸 · 文件大小", "Duration · size · file size"))
 
-            rangeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            rangeLabel.textColor = .secondaryLabelColor
+            rangeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            rangeLabel.textColor = .labelColor
             rangeLabel.lineBreakMode = .byTruncatingTail
+
+            // 一句人话说明操作逻辑（按钮名字和播放头的关系都在这）
+            hintLabel.stringValue = L10n.t(
+                "拖动两端把手调整要保留的片段；点进度条把播放头跳到该位置（不改播放状态），暂停后用「在此处分割」切成两段，或「剪掉此段」删掉这一段。",
+                "Drag handles to choose what to keep. Click the bar to seek (play state stays as is); when paused, split or cut the segment there.")
+            hintLabel.font = .systemFont(ofSize: 12)
+            hintLabel.textColor = .secondaryLabelColor
+            hintLabel.maximumNumberOfLines = 2
+            hintLabel.lineBreakMode = .byWordWrapping
+            hintLabel.cell?.wraps = true
+            hintLabel.cell?.isScrollable = false
+            hintLabel.cell?.usesSingleLineMode = false
+
+            playButton.bezelStyle = .rounded
+            playButton.imagePosition = .imageLeading
+            playButton.target = self
+            playButton.action = #selector(didClickPlayPause)
+            playButton.toolTip = L10n.t("播放 / 暂停预览（空格）", "Play / pause preview (Space)")
+            playButton.setAccessibilityHelp(L10n.t("播放 / 暂停预览（空格）", "Play / pause preview (Space)"))
+
+            timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            timeLabel.textColor = .labelColor
+            timeLabel.alignment = .left
+            timeLabel.lineBreakMode = .byTruncatingTail
+
+            // 「自动播放」开关：跟「点进度条定位」分开——进度条只负责跳转，要不要自动播由这里决定
+            autoPlayCheckbox.title = L10n.t("自动播放", "Auto-play")
+            autoPlayCheckbox.font = .systemFont(ofSize: 13)
+            autoPlayCheckbox.toolTip = L10n.t("打开预览时自动开始播放；关掉后每次打开停在第一帧，点「播放」/ 空格才播（进度条定位不受影响）",
+                                              "Start playing automatically when the preview opens; when off, it stays on the first frame until you press Play / Space (clicking the bar just seeks)")
+            autoPlayCheckbox.setAccessibilityHelp(L10n.t("打开预览时自动开始播放", "Start playing automatically when the preview opens"))
+            autoPlayCheckbox.target = self
+            autoPlayCheckbox.action = #selector(didClickAutoPlay)
 
             videoView.setAccessibilityElement(true)
             videoView.setAccessibilityRole(.image)
@@ -344,33 +442,29 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             imageView.setAccessibilityLabel(AccessibilityLabels.recordingPreviewImage())
             imageView.setAccessibilityHelp(AccessibilityLabels.recordingPreviewImageHelp())
 
-            resetButton.title = L10n.t("恢复全程", "Full length")
+            resetButton.title = L10n.t("恢复全程", "Full Length")
             resetButton.bezelStyle = .rounded
-            resetButton.controlSize = .small
-            resetButton.font = .systemFont(ofSize: 11)
             resetButton.target = self
             resetButton.action = #selector(didClickReset)
+            resetButton.toolTip = L10n.t("取消裁剪，保留整段录制", "Clear the trim and keep the whole recording")
+            resetButton.setAccessibilityHelp(L10n.t("取消裁剪，保留整段录制", "Clear the trim and keep the whole recording"))
 
-            splitButton.title = L10n.t("分割", "Split")
+            splitButton.title = L10n.t("在此处分割", "Split Here")
             splitButton.bezelStyle = .rounded
-            splitButton.controlSize = .small
-            splitButton.font = .systemFont(ofSize: 11)
             splitButton.target = self
             splitButton.action = #selector(didClickSplit)
-            splitButton.toolTip = L10n.t("在播放头处把当前保留段切成两段",
-                                         "Split the kept segment at the playhead")
-            splitButton.setAccessibilityHelp(L10n.t("在播放头处把当前保留段切成两段",
+            splitButton.toolTip = L10n.t("在播放头当前位置把保留片段切成两段（先暂停并点进度条定位）",
+                                         "Split the kept segment at the playhead (pause and click the bar to position it)")
+            splitButton.setAccessibilityHelp(L10n.t("在播放头当前位置把保留片段切成两段",
                                                     "Split the kept segment at the playhead"))
             deleteSegmentButton.title = L10n.t("剪掉此段", "Cut Segment")
             deleteSegmentButton.bezelStyle = .rounded
-            deleteSegmentButton.controlSize = .small
-            deleteSegmentButton.font = .systemFont(ofSize: 11)
             deleteSegmentButton.target = self
             deleteSegmentButton.action = #selector(didClickDeleteSegment)
-            deleteSegmentButton.toolTip = L10n.t("剪掉播放头所在的保留段（只剩一段时不可用）",
-                                                 "Remove the kept segment under the playhead (needs more than one segment)")
-            deleteSegmentButton.setAccessibilityHelp(L10n.t("剪掉播放头所在的保留段（只剩一段时不可用）",
-                                                            "Remove the kept segment under the playhead (needs more than one segment)"))
+            deleteSegmentButton.toolTip = L10n.t("剪掉播放头所在的那一段（只剩一段时不可用）",
+                                                 "Remove the kept segment at the playhead (needs more than one segment)")
+            deleteSegmentButton.setAccessibilityHelp(L10n.t("剪掉播放头所在的那一段（只剩一段时不可用）",
+                                                            "Remove the kept segment at the playhead (needs more than one segment)"))
 
             spinner.style = .spinning
             spinner.controlSize = .small
@@ -404,6 +498,10 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             }
             trimBar.onTogglePlayback = { [weak self] in self?.onTogglePlayback?() }
             trimBar.onDiscard = { [weak self] in self?.onDiscard?() }
+
+            layoutSubviews()
+            refreshPlayButton()
+            refreshTimeLabel()
             wireKeyViewLoop()
         }
 
@@ -411,12 +509,41 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             fatalError("init(coder:) has not been implemented")
         }
 
-        /// 把当前裁剪区间同步到裁剪条 + 区间文案（不回调，避免和拖动互相触发）
-        /// 播放头时间（nil = 隐藏）
+        /// 播放头位置（nil = 隐藏）；播放中只更新画面 / 时间文案，不重算编辑按钮（按钮不会跟着播放闪）
         func setPlayheadTime(_ seconds: TimeInterval?) {
             playheadTime = seconds
             trimBar.playheadTime = seconds
+            refreshTimeLabel()
+            if !isPlaying {
+                updateEditButtons()
+            }
+        }
+
+        /// 播放状态切换：按钮换成「播放 / 暂停」；编辑按钮只在暂停时可用（播放中变灰，不随播放头闪）
+        func setPlaying(_ playing: Bool) {
+            isPlaying = playing
+            refreshPlayButton()
             updateEditButtons()
+        }
+
+        /// 同步「自动播放」勾选状态（不回调）
+        func configureAutoPlay(_ on: Bool) {
+            autoPlayCheckbox.state = on ? .on : .off
+        }
+
+        private func refreshPlayButton() {
+            playButton.title = isPlaying ? L10n.t("暂停", "Pause") : L10n.t("播放", "Play")
+            playButton.image = NSImage(systemSymbolName: isPlaying ? "pause.fill" : "play.fill",
+                                       accessibilityDescription: nil)
+            playButton.setAccessibilityLabel(isPlaying ? L10n.t("暂停预览", "Pause preview")
+                                                       : L10n.t("播放预览", "Play preview"))
+        }
+
+        private func refreshTimeLabel() {
+            timeLabel.stringValue = "\(RecordingTrim.formatTime(playheadTime ?? 0)) / \(RecordingTrim.formatTime(duration))"
+            if window?.isVisible == true {
+                NSAccessibility.post(element: timeLabel, notification: .valueChanged)
+            }
         }
 
         func configure(trim: RecordingTrim, duration: TimeInterval) {
@@ -432,19 +559,21 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             deleteSegmentButton.isHidden = !trimmable
             saveButton.title = trimmed ? L10n.t("保存裁剪…", "Save Trim…") : L10n.t("保存…", "Save…")
             refreshRangeLabel()
+            refreshTimeLabel()
             wireKeyViewLoop()
             updateEditButtons()
             postAccessibilityLayoutChanged()
         }
 
-        /// 分割 / 剪掉此段按当前播放头位置能不能用
+        /// 在此处分割 / 剪掉此段按当前播放头位置能不能用（播放中一律不可用：先暂停再编辑）
         private func updateEditButtons() {
-            let usable = RecordingTrim.isTrimmable(duration: duration) && !isBusy
+            let usable = RecordingTrim.isTrimmable(duration: duration) && !isBusy && !isPlaying
             let time = playheadTime
             splitButton.isEnabled = usable && time != nil
                 && time.flatMap { trim.splitting(at: $0, totalDuration: duration) } != nil
             deleteSegmentButton.isEnabled = usable && time != nil
                 && time.flatMap { trim.removingSegment(containing: $0, totalDuration: duration) } != nil
+            playButton.isEnabled = !isBusy
         }
 
         /// 导出中：按钮全部禁用 + 转圈 + 「正在裁剪…」
@@ -452,6 +581,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             isBusy = busy
             saveButton.isEnabled = !busy
             discardButton.isEnabled = !busy
+            playButton.isEnabled = !busy
             resetButton.isEnabled = !busy && RecordingTrim.isTrimmable(duration: duration)
                 && !trim.isFull(duration: duration)
             trimBar.isEnabled = !busy && RecordingTrim.isTrimmable(duration: duration)
@@ -480,9 +610,11 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             }
         }
 
-        /// 显式键盘焦点顺序：预览画面 → 裁剪条 → 分割 → 剪掉此段 → 恢复全程（显示时）→ 保存 → 丢弃 → 回到画面
+        /// 显式键盘焦点顺序：自动播放 → 播放 → 裁剪条 → 在此处分割 → 剪掉此段 → 恢复全程（显示时）→ 保存 → 丢弃 → 回到自动播放
         private func wireKeyViewLoop() {
-            nextKeyView = trimBar
+            nextKeyView = autoPlayCheckbox
+            autoPlayCheckbox.nextKeyView = playButton
+            playButton.nextKeyView = trimBar
             trimBar.nextKeyView = splitButton.isHidden ? (resetButton.isHidden ? saveButton : resetButton) : splitButton
             splitButton.nextKeyView = deleteSegmentButton
             deleteSegmentButton.nextKeyView = resetButton.isHidden ? saveButton : resetButton
@@ -518,40 +650,58 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             imageView.wantsLayer = true
             imageView.layer?.backgroundColor = NSColor.black.cgColor
             let pad: CGFloat = 16
-            let buttonHeight: CGFloat = 28
-            let buttonWidth: CGFloat = 96
+            let actionHeight: CGFloat = 30
+            let actionWidth: CGFloat = 104
+            let rowGap: CGFloat = 6
 
-            let buttonsY = pad
-            discardButton.frame = CGRect(x: bounds.maxX - pad - buttonWidth, y: buttonsY,
-                                         width: buttonWidth, height: buttonHeight)
-            saveButton.frame = CGRect(x: discardButton.frame.minX - 8 - buttonWidth, y: buttonsY,
-                                      width: buttonWidth, height: buttonHeight)
+            // 底部主操作：保存（默认按钮）/ 丢弃；左边是「自动播放」开关
+            discardButton.frame = CGRect(x: bounds.maxX - pad - actionWidth, y: pad,
+                                         width: actionWidth, height: actionHeight)
+            saveButton.frame = CGRect(x: discardButton.frame.minX - 10 - actionWidth, y: pad,
+                                      width: actionWidth, height: actionHeight)
+            let autoSize = autoPlayCheckbox.sizeThatFits(NSSize(width: bounds.width, height: 24))
+            autoPlayCheckbox.frame = CGRect(x: pad, y: pad + (actionHeight - 22) / 2,
+                                            width: ceil(autoSize.width) + 4, height: 22)
 
-            let labelY = buttonsY + buttonHeight + 8
-            summaryLabel.frame = CGRect(x: pad, y: labelY, width: bounds.width - pad * 2, height: 16)
-
-            // 裁剪区：区间文案 + 「恢复全程」一行，下面一条双把手裁剪条
-            let rangeY = labelY + 16 + 6
-            resetButton.frame = CGRect(x: bounds.maxX - pad - 72, y: rangeY, width: 72, height: 20)
-            spinner.frame = CGRect(x: resetButton.frame.minX - 16 - 6, y: rangeY + 3, width: 12, height: 12)
-            rangeLabel.frame = CGRect(x: pad, y: rangeY + 2,
-                                      width: max(0, spinner.frame.minX - 8 - pad), height: 16)
-
-            let trimBarY = rangeY + 20 + 6
-            trimBar.frame = CGRect(x: pad, y: trimBarY, width: bounds.width - pad * 2, height: 36)
-
-            // 裁剪编辑行：分割（在播放头处切开）/ 剪掉此段（剪掉播放头所在的保留段）
-            let editRowY = trimBar.frame.maxY + 4
-            let editRowHeight: CGFloat = 22
+            // 裁剪编辑行：[在此处分割] [剪掉此段] ……… [恢复全程]（统一 13pt 常规按钮，不再用 11pt 小字）
+            let editRowY = pad + actionHeight + 10
+            let editRowHeight: CGFloat = 28
             var editX = pad
             for button in [splitButton, deleteSegmentButton] {
-                let size = button.sizeThatFits(NSSize(width: bounds.width, height: editRowHeight))
-                let width = ceil(size.width)
+                let fitted = button.sizeThatFits(NSSize(width: bounds.width, height: editRowHeight))
+                let width = max(88, ceil(fitted.width) + 20)
                 button.frame = CGRect(x: editX, y: editRowY, width: width, height: editRowHeight)
-                editX += width + 8
+                editX += width + 10
             }
+            let resetFitted = resetButton.sizeThatFits(NSSize(width: bounds.width, height: editRowHeight))
+            let resetWidth = max(92, ceil(resetFitted.width) + 20)
+            resetButton.frame = CGRect(x: bounds.maxX - pad - resetWidth, y: editRowY,
+                                       width: resetWidth, height: editRowHeight)
 
-            let videoY = editRowY + editRowHeight + 8
+            // 区间文案（保留区间 + 保留时长）
+            let rangeY = editRowY + editRowHeight + rowGap
+            spinner.frame = CGRect(x: bounds.maxX - pad - 12, y: rangeY + 3, width: 12, height: 12)
+            rangeLabel.frame = CGRect(x: pad, y: rangeY,
+                                      width: max(0, spinner.frame.minX - 8 - pad), height: 18)
+
+            // 裁剪条（拖动把手 / 点轨道定位）
+            let trimBarY = rangeY + 18 + rowGap
+            trimBar.frame = CGRect(x: pad, y: trimBarY, width: bounds.width - pad * 2, height: 36)
+
+            // 操作说明（两行内讲清：拖把手、点进度条定位、分割 / 剪掉此段）
+            let hintY = trimBar.frame.maxY + rowGap
+            hintLabel.frame = CGRect(x: pad, y: hintY, width: bounds.width - pad * 2, height: 32)
+
+            // 播放行：[▶ 播放] [00:03.0 / 00:12.3] ……… [时长 · 尺寸 · 文件大小]
+            let playY = hintY + 32 + rowGap
+            playButton.frame = CGRect(x: pad, y: playY, width: 104, height: actionHeight)
+            timeLabel.frame = CGRect(x: playButton.frame.maxX + 10, y: playY, width: 150, height: actionHeight)
+            summaryLabel.frame = CGRect(x: timeLabel.frame.maxX + 8, y: playY,
+                                        width: max(0, bounds.maxX - pad - timeLabel.frame.maxX - 8),
+                                        height: actionHeight)
+
+            // 画面（占满上方剩余空间）
+            let videoY = playY + actionHeight + rowGap
             let contentFrame = CGRect(x: pad, y: videoY, width: bounds.width - pad * 2,
                                       height: max(0, bounds.height - videoY - pad))
             videoView.frame = contentFrame
@@ -559,13 +709,17 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
             addSubview(videoView)
             addSubview(imageView)
-            addSubview(trimBar)
+            addSubview(playButton)
+            addSubview(timeLabel)
             addSubview(summaryLabel)
+            addSubview(hintLabel)
+            addSubview(trimBar)
             addSubview(rangeLabel)
             addSubview(spinner)
             addSubview(resetButton)
             addSubview(splitButton)
             addSubview(deleteSegmentButton)
+            addSubview(autoPlayCheckbox)
             addSubview(saveButton)
             addSubview(discardButton)
             wireKeyViewLoop()
@@ -585,7 +739,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 onTogglePlayback?()
                 return
             }
-            if event.keyCode == 48 {   // Tab / Shift+Tab：预览 → 裁剪条 → 恢复全程 → 保存 → 丢弃
+            if event.keyCode == 48 {   // Tab / Shift+Tab
                 if event.modifierFlags.contains(.shift) {
                     window?.selectPreviousKeyView(self)
                 } else {
@@ -597,6 +751,14 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
 
         override var acceptsFirstResponder: Bool { true }
+
+        @objc private func didClickPlayPause() {
+            onTogglePlayback?()
+        }
+
+        @objc private func didClickAutoPlay() {
+            onAutoPlayToggled?(autoPlayCheckbox.state == .on)
+        }
 
         @objc private func didClickSave() {
             onSave?()
@@ -610,9 +772,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             onResetTrim?()
         }
 
-        /// 在播放头处把当前保留段切成两段（两段都保留，切口把手可再拖开 / 剪掉其中一段）
+        /// 在播放头处把当前保留段切成两段（播放中按钮是禁用的；暂停后按当前位置切）
         @objc private func didClickSplit() {
-            guard !isBusy,
+            guard !isBusy, !isPlaying,
                   let time = playheadTime,
                   let updated = trim.splitting(at: time, totalDuration: duration) else {
                 NSSound.beep()
@@ -627,7 +789,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         /// 剪掉播放头所在的保留段（其余段自动接起来）
         @objc private func didClickDeleteSegment() {
-            guard !isBusy,
+            guard !isBusy, !isPlaying,
                   let time = playheadTime,
                   let updated = trim.removingSegment(containing: time, totalDuration: duration) else {
                 NSSound.beep()
@@ -842,6 +1004,23 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 context.fillPath()
             }
 
+            // 播放头所在的那一段描个白边：「剪掉此段」剪的就是它，一眼能看出「此段」是哪段
+            if let playheadTime, duration > 0,
+               let current = trim.segments.first(where: {
+                   playheadTime >= $0.start - RecordingTrim.tolerance && playheadTime <= $0.end + RecordingTrim.tolerance
+               }) {
+                let startX = x(for: current.start)
+                let endX = x(for: current.end)
+                let outline = NSBezierPath(roundedRect: CGRect(x: startX, y: trackRect.minY - 1,
+                                                               width: max(0, endX - startX),
+                                                               height: trackRect.height + 2),
+                                           xRadius: (trackRect.height + 2) / 2,
+                                           yRadius: (trackRect.height + 2) / 2)
+                NSColor.white.withAlphaComponent(highContrast ? 0.95 : 0.7).setStroke()
+                outline.lineWidth = 1.5
+                outline.stroke()
+            }
+
             // 播放头：细竖线（白线配深描边，在浅色/高亮区间上都看得清）
             if let playheadTime, duration > 0 {
                 let fraction = trim.fraction(of: playheadTime, totalDuration: duration)
@@ -890,7 +1069,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 let time = trim.time(for: activeHandle)
                 let text = RecordingTrim.formatTime(time)
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold),
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
                     .foregroundColor: NSColor.labelColor
                 ]
                 let textSize = (text as NSString).size(withAttributes: attrs)
@@ -1129,13 +1308,34 @@ private final class GIFPreviewPlayer {
         self.currentTime = self.trim.start
     }
 
-    func play() {
+    /// 打开预览先停在第一帧（不自动播放）；之后点「播放」/ 空格才走 timer
+    func prepare() {
+        guard !isActive else { return }
         isActive = true
-        isPaused = false
+        isPaused = true
         isSuspended = false
         currentTime = trim.start
         currentIndex = -1
+        showFrame(at: currentTime)
+    }
+
+    /// 开始 / 继续播放（已定位过就从当前位置接着播；首次从保留区间开头播）
+    func play() {
+        if !isActive {
+            isActive = true
+            currentTime = trim.start
+            currentIndex = -1
+        }
+        isPaused = false
+        isSuspended = false
         schedule()
+    }
+
+    func pause() {
+        guard isActive else { return }
+        isPaused = true
+        timer?.invalidate()
+        timer = nil
     }
 
     func stop() {
@@ -1150,12 +1350,10 @@ private final class GIFPreviewPlayer {
 
     func togglePause() {
         guard isActive, !isSuspended else { return }
-        isPaused.toggle()
         if isPaused {
-            timer?.invalidate()
-            timer = nil
+            play()
         } else {
-            schedule()
+            pause()
         }
     }
 
