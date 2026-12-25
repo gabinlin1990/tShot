@@ -43,7 +43,7 @@ final class SystemTextTranslator: TextTranslating {
         )
         let run = TranslationHostRun()
         let translations: [String: String] = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: String], TranslationFailure>) in
                 run.start(in: hostView, configuration: configuration, requests: requests,
                           continuation: continuation)
             }
