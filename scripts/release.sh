@@ -28,6 +28,12 @@ ASSUME_YES=0
 die() { echo "错误：$*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
+# Gitee 镜像的 git 命令：显式走默认 ssh，避开仓库本地 core.sshCommand（通常给 GitHub 钉了另一把 key）
+# 需要指定 key 时设 GITEE_SSH_COMMAND，例如 'ssh -i ~/.ssh/id_ed25519_gitee'
+gitee_git() {
+  GIT_SSH_COMMAND="${GITEE_SSH_COMMAND:-ssh}" git "$@"
+}
+
 # 读取 Gitee 访问令牌：优先环境变量 GITEE_TOKEN，其次 ~/.config/tshot/gitee-token（或 GITEE_TOKEN_FILE）
 gitee_token() {
   if [ -n "${GITEE_TOKEN:-}" ]; then
@@ -121,8 +127,8 @@ if [ "$SKIP_PUBLISH" = "0" ] && [ "$DRY_RUN" = "0" ]; then
     command -v curl >/dev/null || die "缺少 curl（Gitee 镜像发布需要）"
     GITEE_TOKEN_VALUE="$(gitee_token)"
     [ -n "$GITEE_TOKEN_VALUE" ] || die "Gitee 镜像发布需要令牌：export GITEE_TOKEN=... 或写入 ~/.config/tshot/gitee-token（Gitee 私人令牌勾选 projects 权限）"
-    if ! gitee_tag="$(git ls-remote --tags "$GITEE_PUSH_URL" "refs/tags/$TAG")"; then
-      die "无法访问 Gitee 仓库 $GITEE_PUSH_URL（检查 SSH key / 仓库是否存在）"
+    if ! gitee_tag="$(gitee_git ls-remote --tags "$GITEE_PUSH_URL" "refs/tags/$TAG")"; then
+      die "无法访问 Gitee 仓库 ${GITEE_PUSH_URL}（检查 SSH key / 仓库是否存在）"
     fi
     [ -z "$gitee_tag" ] || die "Gitee 已存在 tag $TAG（${GITEE_PUSH_URL}）"
     gitee_check="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-check.XXXXXX")"
@@ -389,8 +395,8 @@ if [ "$SKIP_PUBLISH" = "0" ]; then
 
   if [ "$GITEE_ENABLED" = "1" ]; then
     step "推送到 Gitee 镜像（${GITEE_REPO}）"
-    git push "$GITEE_PUSH_URL" "$BRANCH"
-    git push "$GITEE_PUSH_URL" "$TAG"
+    gitee_git push "$GITEE_PUSH_URL" "$BRANCH"
+    gitee_git push "$GITEE_PUSH_URL" "$TAG"
 
     step "创建 Gitee Release $TAG"
     publish_gitee_release "$GITEE_TOKEN_VALUE" "$TAG" "$NEXT_VERSION" "$BRANCH" "$NOTES_TMP" "${ASSETS[@]}"

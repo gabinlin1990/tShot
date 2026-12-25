@@ -10,11 +10,14 @@
 - `MultiWindowCompose.plan` 改为网格平铺方案（`Piece` 去掉 `sourceUnitRect` / `sourcePixelRect`）；`compose` 直接画完整窗口图；控制器缓存改为保存逐窗完整抓图，基础画布（OCR）与最终图（逐窗标注→平铺）复用；输出点尺寸按平铺画布像素 ÷ 像素比
 - 测试：`MultiWindowCaptureTests` 更新平铺几何与像素级断言（含 2 窗并排、3 窗 2 列网格、完整屏外窗口、桌面底板、缺图留空，86 → 90 项）；`scripts/test.sh` 59 组全部通过
 
+## [1.0.49] - 2026-12-25
+
 ### 开发：更新器支持 GitHub / Gitee 多源 + appcast Ed25519 签名
 - 多源检查（`Domain/UpdateSources.swift` 唯一出处）：并发查 GitHub `releases/latest/download/appcast.json` 与 Gitee `api/v5/repos/gabinlin/tShop/releases/latest`（实测公开仓库免令牌 HTTP 200）→ 取 assets 里 `appcast.json` 下载地址；每个源先验签，任一源成功即可、都成功取最高版本，同版本 `sha256` / `minOS` 不一致整次拒绝；发布页跟随唯一成功源（`TSHOTReleasesPageURL` 可覆盖）
 - 多源下载：`make-release.sh` 在配置 `GITEE_REPO` 时把 Gitee 同版本 zip 写进 `appcast.json` 的 `zipMirrors`；客户端并发下载 `zipURL` + `zipMirrors`，第一个 SHA-256 校验通过者胜出
 - 防中间人：`appcast.json` 增 `signature`（Ed25519，`signingPayload` 长度前缀编码覆盖 version / minOS / zipURL / zipMirrors / sha256 / notes / history）；App 内置固定公钥，验签失败或缺签名拒绝该源（带签名的 feed 才可信，避免只靠 HTTPS + appcast 自带 sha256 被整包替换）；`scripts/appcast-sign.swift` 提供 keygen / sign（CryptoKit，零第三方依赖），私钥默认 `~/.config/tshot/appcast-signing-key`（已生成并备份提示写进 `docs/RELEASE.md`），`make-release.sh` 找不到私钥直接失败
 - 调试覆盖 `-TSHOTAppcastURL` 保持单源、不查 Gitee、不要求签名；同步 `docs/RELEASE.md` / `docs/DEVELOPMENT.md` / `.opencode/skills/release/SKILL.md`
+- 发版脚本：Gitee 镜像 git 命令改用独立 `GITEE_SSH_COMMAND`（默认 `ssh`，避免仓库本地给 GitHub 钉的 `core.sshCommand` 导致 Gitee Permission denied）；修复报错文案里 `$GITEE_PUSH_URL` 紧邻中文全角括号被当成变量名一部分的 unbound variable
 - 测试：`UpdateTests` 补 Gitee Release 解析、zipMirrors 过滤去重、多源合并/冲突拒绝、Ed25519 签名验签与篡改（notes / zipMirrors / sha256 / history）拒绝（更新器共 144 项断言）
 
 ## [1.0.48] - 2026-12-25
