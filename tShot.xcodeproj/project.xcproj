@@ -152,7 +152,7 @@
         "CODE_SIGN_ENTITLEMENTS": "tShot.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
-        "CURRENT_PROJECT_VERSION": "51",
+        "CURRENT_PROJECT_VERSION": "53",
         "ENABLE_APP_SANDBOX": "YES",
         "ENABLE_USER_SELECTED_FILES": "readwrite",
         "GENERATE_INFOPLIST_FILE": "NO",
