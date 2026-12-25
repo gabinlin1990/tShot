@@ -576,7 +576,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         refreshVideoFormatControls()
     }
 
-    /// 视频格式控件 + 格式旁 ? 说明 + GIF 采样率行（仅 GIF 显示）跟着当前设置走
+    /// 视频格式控件 + 格式旁 ? 说明 + 动图采样率行（仅 GIF / HEIC 动图显示，档位按格式给）跟着当前设置走
     func refreshVideoFormatControls() {
         let preferences = RecordingOutputPreferencesStore.load()
         if let index = VideoFormat.allCases.firstIndex(of: preferences.videoFormat) {
@@ -585,12 +585,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         videoFormatHelpButton?.setHelp(preferences.videoFormat.helpText)
 
         let supportsSampling = preferences.videoFormat.supportsSamplingRate
-        let options = RecordingGeometry.gifSampleRateOptions(current: preferences.gifSampleRate)
+        let options = RecordingGeometry.sampleRateOptions(format: preferences.videoFormat,
+                                                          current: preferences.gifSampleRate)
         gifSampleRatePopup.removeAllItems()
         for rate in options {
             gifSampleRatePopup.addItem(withTitle: "\(rate) fps")
         }
-        let normalizedRate = RecordingGeometry.normalizedGIFSampleRate(preferences.gifSampleRate)
+        let normalizedRate = RecordingGeometry.normalizedSampleRate(preferences.gifSampleRate, format: preferences.videoFormat)
         if let index = options.firstIndex(of: normalizedRate) {
             gifSampleRatePopup.selectItem(at: index)
         }
@@ -598,7 +599,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         gifSampleRatePopup.isHidden = !supportsSampling
         gifSampleRateLabel?.isHidden = !supportsSampling
 
-        // 非 GIF：隐藏按钮并清掉说明（tooltip 置 nil，读屏文本置空）
+        // 非动图格式：隐藏按钮并清掉说明（tooltip 置 nil，读屏文本置空）
         gifSampleRateHelpButton?.isHidden = !(preferences.videoFormat.samplingRateHelpText != nil)
         gifSampleRateHelpButton?.setHelp(preferences.videoFormat.samplingRateHelpText)
     }
@@ -606,10 +607,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc func gifSampleRateChanged() {
         let index = gifSampleRatePopup.indexOfSelectedItem
         let current = RecordingOutputPreferencesStore.load()
-        let options = RecordingGeometry.gifSampleRateOptions(current: current.gifSampleRate)
+        let options = RecordingGeometry.sampleRateOptions(format: current.videoFormat, current: current.gifSampleRate)
         guard options.indices.contains(index) else { return }
         var preferences = current
-        preferences.gifSampleRate = RecordingGeometry.normalizedGIFSampleRate(options[index])
+        preferences.gifSampleRate = RecordingGeometry.normalizedSampleRate(options[index], format: current.videoFormat)
         RecordingOutputPreferencesStore.save(preferences)
     }
 
