@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.58] - 2026-12-25
+
 ### 新增：长截图选区内的滚轮方向提示（选区内滚一下立刻给方向，帧配准照旧兜底）
 - `ScrollWheelDirectionMonitor`（`Capabilities/LongCapture/`）：用 `NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel])` 只听选区内的滚轮事件（`cgEvent.location` 与选区矩形按 CG 全局坐标比对）；滚轮属鼠标类事件，不需要辅助功能 / 输入监控授权（Apple 文档只要求按键类事件）；过滤掉自己进程投出的合成事件（自动滚动 `AutoScrollEventPoster` 的 `eventSourceUnixProcessID == getpid()`）；暂停 / 结束后不再收
 - `ScrollEventDirectionResolver`（纯逻辑可单测）：按阈值累计增量并判主轴——`scrollingDeltaY < 0` → 向下、`> 0` → 向上，`scrollingDeltaX < 0` → 向右、`> 0` → 向左（系统已按「自然滚动」偏好自动翻转增量，不再乘 -1）；精细滚轮 / 触控板累计 4 点、普通滚轮 1 行才算数，反向抵消，同向不重复上报，`reset` 清累计
