@@ -12,6 +12,8 @@ import Foundation
 struct AutoScrollTicker {
     /// 暂停（保存面板开着）时多久再看一眼
     static let pausedRetryDelay: TimeInterval = 0.3
+    /// 光标还没停进选区中心时多久再看一眼（等主线程把 `parkCursor` 跑完）
+    static let cursorParkRetryDelay: TimeInterval = 0.03
 
     private(set) var plan: AutoScrollPlan
 
@@ -25,14 +27,20 @@ struct AutoScrollTicker {
         var isPaused: Bool
         var cursorLeftSelection: Bool
         var feedback: AutoScrollPlan.Feedback
+        /// 光标已经停进选区中心了吗（`parkCursor` 跑完才 true；默认 true 兼容既有调用）。
+        /// `parkCursor` 挂在主线程 asyncAfter 上，主线程忙时会晚到 —— 没停好前先等，
+        /// 别把「光标还在按钮上」当成用户把鼠标移出了选区。
+        var isCursorParked: Bool
 
         init(isFinished: Bool = false, isPaused: Bool = false,
              cursorLeftSelection: Bool = false,
-             feedback: AutoScrollPlan.Feedback = .init()) {
+             feedback: AutoScrollPlan.Feedback = .init(),
+             isCursorParked: Bool = true) {
             self.isFinished = isFinished
             self.isPaused = isPaused
             self.cursorLeftSelection = cursorLeftSelection
             self.feedback = feedback
+            self.isCursorParked = isCursorParked
         }
     }
 
@@ -55,6 +63,8 @@ struct AutoScrollTicker {
         if input.isFinished { return .finish }
         // 暂停中（保存面板开着）：先别滚底层 App，隔一会儿再看
         if input.isPaused { return .pauseRetry(after: Self.pausedRetryDelay) }
+        // 光标还没停进选区中心（parkCursor 还没跑完）：先等等，别误判成「鼠标移出选区」
+        if !input.isCursorParked { return .wait(nextDelay: Self.cursorParkRetryDelay) }
         // 光标被挪出选区：滚轮会按真实光标落到别的窗口 → 立刻停（不推进计划状态）
         if input.cursorLeftSelection { return .stop(.cursorLeftSelection) }
         switch plan.next(input.feedback) {

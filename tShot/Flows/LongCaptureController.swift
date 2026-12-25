@@ -132,6 +132,10 @@ final class LongCaptureController: @unchecked Sendable {
     /// 会话状态摘要：workQueue 上写（`makeSnapshot`），autoScrollQueue 上读（决定下一拍）
     private let autoScrollFeedbackLock = NSLock()
     private var autoScrollFeedback = AutoScrollPlan.Feedback()
+    /// 光标是否已经停进选区中心（`parkCursor` 跑完才置 true）：`parkCursor` 挂在主线程 asyncAfter 上，
+    /// 主线程忙的时候会被推迟 —— 第一拍 tick 先等它落地，别把「光标还在按钮上」误判成「鼠标移出选区」
+    private let autoScrollParkLock = NSLock()
+    private var autoScrollCursorParked = false
 
     /// 抓帧循环 / 窗口事件（主线程）之间共享的开关
     private let stateLock = NSLock()
@@ -333,9 +337,17 @@ final class LongCaptureController: @unchecked Sendable {
         guard let previousApp,
               previousApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               !previousApp.isActive else { return }
-        if NSApp.isActive {
-            NSApp.yieldActivation(to: previousApp)
-        } else {
+        guard NSApp.isActive else {
+            previousApp.activate(options: [])
+            return
+        }
+        // macOS 14+：`yieldActivation(to:)` 只是「允许对方激活」，**不会**真的把前台切过去
+        // （文档原文：Calling this method will not deactivate the current app, nor will it activate
+        // the other app）。只让出许可不请对方激活的话，tShot 仍是前台 App：
+        // 自动滚动发出的合成滚轮事件到不了底下的 App（真实滚轮不受影响，所以手动滚正常）。
+        // 所以先让出许可，再请对方主动激活（`activate(from:options:)` 是新 API；失败退回老的 activate）。
+        NSApp.yieldActivation(to: previousApp)
+        if !previousApp.activate(from: NSRunningApplication.current, options: []) {
             previousApp.activate(options: [])
         }
     }
@@ -939,10 +951,12 @@ final class LongCaptureController: @unchecked Sendable {
                 "failureStopThreshold": policy.failureStopThreshold,
                 "noProgressStopAfterMs": policy.noProgressStopAfter * 1000
             ])
+            setAutoScrollCursorParked(false)
             // 鼠标点击事件（mouseDown/mouseUp）收尾后再把光标停进选区，避免 mouseUp 落到别的窗口
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
                 guard let self, self.autoScrollActive, !self.isFinished else { return }
                 poster.parkCursor()
+                self.setAutoScrollCursorParked(true)
             }
             autoScrollQueue.async { [weak self] in
                 guard let self else { return }
@@ -984,7 +998,8 @@ final class LongCaptureController: @unchecked Sendable {
         let input = AutoScrollTicker.Input(isFinished: isFinished,
                                            isPaused: isPaused,
                                            cursorLeftSelection: poster.cursorLeftSelection(),
-                                           feedback: currentAutoScrollFeedback())
+                                           feedback: currentAutoScrollFeedback(),
+                                           isCursorParked: isAutoScrollCursorParked)
         let linesBefore = ticker.plan.lines
         let stepsBefore = ticker.plan.stepsInBurst
         let decision = ticker.tick(input)
@@ -1034,6 +1049,18 @@ final class LongCaptureController: @unchecked Sendable {
             emitTick("wait", ["afterMs": nextDelay * 1000])
             scheduleNext(nextDelay, leewayMs: 10)
         }
+    }
+
+    private var isAutoScrollCursorParked: Bool {
+        autoScrollParkLock.lock()
+        defer { autoScrollParkLock.unlock() }
+        return autoScrollCursorParked
+    }
+
+    private func setAutoScrollCursorParked(_ value: Bool) {
+        autoScrollParkLock.lock()
+        autoScrollCursorParked = value
+        autoScrollParkLock.unlock()
     }
 
     /// 会话状态摘要（读锁保护的副本，避免在自动滚动队列上等 workQueue）

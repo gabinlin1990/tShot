@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复：长截图自动滚动在真实流程里没反应（进长截图后前台还是 tShot、合成滚轮到不了底层 App）
+- **根因 1 —— 焦点没真的还回去**：`restorePreviousApp()` 在 `NSApp.isActive` 时只调了 `NSApp.yieldActivation(to: previousApp)`。文档写明它只是「允许对方激活」，**不会**真的把前台切过去 → 进长截图后 tShot 仍是前台 App（实测菜单栏还是 tShot），自动滚动 `CGEvent.post(tap: .cghidEventTap)` 的合成滚轮被自己的全屏遮罩窗口吃掉、到不了 Safari；手动滚轮不受影响（所以手动长截图一直正常）。调试入口 `TSHOT_LONGCAPTURE_DEBUG_RECT` 里 tShot 从未激活（Safari 一直前台），所以自动滚动标定台一直测不出来
+- **修法**：`yieldActivation(to:)` 之后紧接着 `previousApp.activate(from: NSRunningApplication.current, options: [])`（返回 false 退回 `activate(options:)`）；面板 `LongCapturePreviewView` 已有 `acceptsFirstMouse = true`，App 不在前台时第一下点击照样响应（实测 mouseDown 正常收到）
+- **根因 2 —— 第一拍 tick 早于 `parkCursor`**：`parkCursor` 挂在主线程 `asyncAfter(0.08s)`，主线程忙时会延后，而第一拍 tick 在 `+0.15s` 就查 `cursorLeftSelection()` → 光标还在按钮上 → 误判「鼠标移出选区」立刻停机（实测真实点击流程第一拍 `stop(cursorLeftSelection)`）。修法：`AutoScrollTicker.Input.isCursorParked`（`parkCursor` 跑完才置 true），没停好先 `.wait(0.03s)`（不推进计划状态）
+- 验证：按真实流程复现（⌥⌘A 热键 → 拖 980×678 选区 → 工具栏「长截图」→ 点面板「自动滚动」）：修前首拍 `stop(cursorLeftSelection)`、页面 scrollY 不动；修后前台自动回到 Safari、tick 正常发滚（scrollY 20481 → 23681+）
+- 测试：`AutoScrollTickerTests` 补 4 项（26 → 30：`cursorParkRetryDelay` 0.03s、`isCursorParked == false` 先 wait 不判移出、「等」那拍不推进计划状态、停好后照常开滚）；文档同步 `docs/TESTING.md`（68 组 / 7617 项）、`docs/ARCHITECTURE.md`、本文件
+
 ## [1.0.60] - 2026-12-26
 
 ### 修复：发现新版本更新说明的鼠标滚动「一大跳一大跳」不丝滑（模态会话吞掉手势事件）

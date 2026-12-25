@@ -116,6 +116,17 @@ func runAutoScrollTickerTests() -> Int {
                    .scroll(lines: policy.baseLines, nextDelay: policy.stepInterval),
                    "光标回到选区内（如用户挪回来）还能继续滚")
 
+    // 光标还没停进选区中心（parkCursor 挂在主线程 asyncAfter 上，主线程忙时会被推迟）：
+    // 先等它落地，别把「光标还停在自动滚动按钮上」误判成用户把鼠标移出了选区，也别提前发滚
+    var parking = AutoScrollTicker()
+    tb.expectEqual(AutoScrollTicker.cursorParkRetryDelay, 0.03, "等光标停好的重试间隔 0.03s")
+    tb.expectEqual(parking.tick(.init(cursorLeftSelection: true, feedback: healthy, isCursorParked: false)),
+                   .wait(nextDelay: 0.03), "光标还没停好（还在按钮上）→ 先等，不判移出选区")
+    tb.expectEqual(parking.plan.totalSteps, 0, "等光标落地那拍不推进计划状态")
+    tb.expectEqual(parking.tick(.init(cursorLeftSelection: false, feedback: healthy, isCursorParked: true)),
+                   .scroll(lines: policy.baseLines, nextDelay: policy.stepInterval),
+                   "光标停好后就照常开滚")
+
     // ============================================================
     // MARK: - 结果
     // ============================================================
