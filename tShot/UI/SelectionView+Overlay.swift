@@ -45,6 +45,13 @@ extension SelectionView {
 
     /// 抓一次屏幕上的候选窗口（遮罩铺好后抓；CGWindowList 只读 frame，不需要额外授权）
     func refreshWindowCandidates() {
+        // 历史编辑窗口不是全屏遮罩：不抓桌面窗口候选（不吸附 / 不高亮），只保留画布边界吸附
+        if isDocumentEditor {
+            windowCandidates = []
+            windowFrames = []
+            windowCandidatesLoaded = true
+            return
+        }
         // 截图遮罩：自家普通窗口（设置 / 历史等）也在冻结画面里，吸附候选要包含它们；
         // 录屏选区：冻结图排除自家窗口（避免把控制条等录进去），候选也排除。
         windowCandidates = WindowCandidateProvider.candidateWindows(in: self, includeOwnWindows: !isRecordingPicker)
