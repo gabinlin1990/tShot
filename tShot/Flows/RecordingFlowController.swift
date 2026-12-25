@@ -20,6 +20,14 @@ final class RecordingFlowController {
     private var framePanel: RecordingFramePanel?
     /// 录制中的点击光圈（点击穿透、不录进视频）
     private var clickHighlight: ClickHighlightController?
+    /// 录制中叠加层状态（实时标注 / 键盘按键 / 摄像头画中画），录制器与界面共用
+    private var overlay: RecordingOverlayState?
+    /// 实时标注工具条 + 画布
+    private var annotationController: RecordingAnnotationController?
+    /// 键盘按键监听
+    private var keystrokeMonitor: RecordingKeystrokeMonitor?
+    /// 输入音量表
+    private var audioMeter: RecordingAudioMeterController?
     /// 录后预览小窗
     var previewController: RecordingPreviewWindowController?
     private var recorder: ScreenRecorder?
@@ -31,6 +39,8 @@ final class RecordingFlowController {
     private var isFinishing = false
     /// 正在等麦克风权限结果（.notDetermined 的异步 requestAccess）：期间忽略重复点「开始录制」
     private var isResolvingMicrophone = false
+    /// 正在等摄像头权限结果（同上）
+    private var isResolvingCamera = false
 
     /// 录制开始 / 结束（停止、出错、取消）时回调：AppDelegate 用来把停止按钮放到状态栏
     var onRecordingDidStart: ((Date) -> Void)?
@@ -43,7 +53,7 @@ final class RecordingFlowController {
 
     /// 是否正在选区 / 录制 / 收尾 / 等麦克风权限 / 看录后预览（供截图入口互斥）
     var isBusy: Bool {
-        maskWindows.contains { $0.isVisible } || isPreparing || isResolvingMicrophone
+        maskWindows.contains { $0.isVisible } || isPreparing || isResolvingMicrophone || isResolvingCamera
             || recorder != nil || panel != nil || framePanel != nil || previewController != nil
     }
 
@@ -239,7 +249,8 @@ final class RecordingFlowController {
     /// 开始录制当前选区：关掉遮罩 → 麦克风权限决策（仅开了麦克风开关时）
     /// → 有倒计时先倒数（红框常驻、控制条逐秒显示），否则直接开录
     private func startRecording() {
-        guard pendingRegion != nil, recorder == nil, !isFinishing, !isResolvingMicrophone else { return }
+        guard pendingRegion != nil, recorder == nil, !isFinishing,
+              !isResolvingMicrophone, !isResolvingCamera else { return }
         closeMaskWindows()
 
         let outputPreferences = RecordingOutputPreferencesStore.load()
@@ -250,21 +261,64 @@ final class RecordingFlowController {
         activeOutputPreferences = outputPreferences
 
         resolveMicrophoneOption(from: options) { [weak self] resolved in
-            guard let self, let region = self.pendingRegion, self.recorder == nil, !self.isFinishing else { return }
-            self.recordingURL = url
-            if resolved.countdownSeconds > 0 {
-                // 倒计时阶段：录屏区红框常驻不闪 + 控制条「N 秒后开始录制 / ✕」
-                let frame = self.framePanel ?? RecordingFramePanel()
-                frame.showSteady(around: region.selection)
-                self.framePanel = frame
-                let hostScreen = NSScreen.screens.first { $0.displayID == region.displayID } ?? NSScreen.main
-                self.controlPanel().showCountdown(seconds: resolved.countdownSeconds,
-                                                  near: region.selection, in: hostScreen)
-                self.beginCountdown(remaining: resolved.countdownSeconds, region: region, url: url,
-                                    options: resolved, preferences: outputPreferences)
-            } else {
-                self.beginCapture(region: region, url: url, options: resolved, preferences: outputPreferences)
+            guard let self else { return }
+            self.resolveCameraOption(from: resolved) { [weak self] finalOptions in
+                guard let self, let region = self.pendingRegion, self.recorder == nil, !self.isFinishing else { return }
+                self.recordingURL = url
+                if finalOptions.countdownSeconds > 0 {
+                    // 倒计时阶段：录屏区红框常驻不闪 + 控制条「N 秒后开始录制 / ✕」
+                    let frame = self.framePanel ?? RecordingFramePanel()
+                    frame.showSteady(around: region.selection)
+                    self.framePanel = frame
+                    let hostScreen = NSScreen.screens.first { $0.displayID == region.displayID } ?? NSScreen.main
+                    self.controlPanel().showCountdown(seconds: finalOptions.countdownSeconds,
+                                                      near: region.selection, in: hostScreen)
+                    self.beginCountdown(remaining: finalOptions.countdownSeconds, region: region, url: url,
+                                        options: finalOptions, preferences: outputPreferences)
+                } else {
+                    self.beginCapture(region: region, url: url, options: finalOptions, preferences: outputPreferences)
+                }
             }
+        }
+    }
+
+    /// 摄像头权限决策（只有 options.showsCamera 开时才查）：
+    /// 已授权 → 照常叠画中画；未询问 → 异步 requestAccess；拒绝 / 受限 → 弹提示并本次关掉画中画继续。
+    private func resolveCameraOption(from options: RecordingOptions, completion: @escaping (RecordingOptions) -> Void) {
+        guard options.showsCamera else {
+            completion(options)
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            completion(options)
+        case .notDetermined:
+            isResolvingCamera = true
+            recordingFlowLogger.info("请求摄像头权限（异步等结果再决定是否叠画中画）")
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isResolvingCamera = false
+                    var resolved = options
+                    if granted {
+                        recordingFlowLogger.info("摄像头权限已授权")
+                    } else {
+                        resolved.showsCamera = false
+                        self.showCameraPermissionAlert()
+                    }
+                    completion(resolved)
+                }
+            }
+        case .denied, .restricted:
+            var resolved = options
+            resolved.showsCamera = false
+            recordingFlowLogger.info("摄像头权限被拒绝 / 受限，本次录制不叠画中画")
+            showCameraPermissionAlert()
+            completion(resolved)
+        @unknown default:
+            var resolved = options
+            resolved.showsCamera = false
+            completion(resolved)
         }
     }
 
@@ -336,7 +390,9 @@ final class RecordingFlowController {
                               preferences: RecordingOutputPreferences) {
         guard recorder == nil, !isFinishing else { return }
         activeOutputPreferences = preferences
-        let screenRecorder = ScreenRecorder.live()
+        let overlayState = RecordingOverlayState()
+        overlay = overlayState
+        let screenRecorder = ScreenRecorder.live(overlay: overlayState)
         recorder = screenRecorder
 
         // 页面上不留控制条：停止按钮交给状态栏；只留录屏区边框每 5 秒闪一下（点击穿透、不录进视频）
@@ -358,10 +414,13 @@ final class RecordingFlowController {
                 try await screenRecorder.start(region: region, outputURL: url, options: options,
                                                 format: preferences.videoFormat,
                                                 gifSampleRate: preferences.gifSampleRate)
+                self.startAuxiliaryOverlays(region: region, options: options,
+                                            preferences: preferences, recorder: screenRecorder)
             } catch {
                 self.recorder = nil
                 self.recordingURL = nil
                 self.activeOutputPreferences = nil
+                self.stopAuxiliaryOverlays()
                 try? FileManager.default.removeItem(at: url)
                 self.panel?.close()
                 self.panel = nil
@@ -375,6 +434,48 @@ final class RecordingFlowController {
         }
     }
 
+    // MARK: - 录制中叠加辅助（实时标注 / 按键显示 / 音量表）
+
+    /// 录制真正开始后拉起叠加辅助：实时标注工具条、键盘按键监听、输入音量表
+    private func startAuxiliaryOverlays(region: RecordingRegion, options: RecordingOptions,
+                                        preferences: RecordingOutputPreferences, recorder: ScreenRecorder) {
+        // 开录是异步的：启动期间用户可能已经点了停止 / 取消，这时别再拉起叠加层
+        guard let overlay, !isFinishing, self.recorder === recorder else { return }
+        if options.liveAnnotation {
+            let controller = RecordingAnnotationController(around: region.selection, overlay: overlay)
+            controller.start()
+            annotationController = controller
+        }
+        if options.displaysKeystrokes {
+            let monitor = RecordingKeystrokeMonitor(overlay: overlay)
+            monitor.start()
+            keystrokeMonitor = monitor
+        }
+        // 音量表：录制格式有声音且开了系统声音 / 麦克风任一路才显示
+        if preferences.videoFormat.supportsAudio,
+           options.capturesSystemAudio || options.capturesMicrophone {
+            let meter = RecordingAudioMeterController(around: region.selection)
+            meter.start()
+            recorder.onAudioLevel = { [weak meter] peak in
+                meter?.update(peakAmplitude: peak)
+            }
+            audioMeter = meter
+        }
+    }
+
+    /// 收起全部叠加辅助并清空叠加层状态（停止 / 取消 / 出错共用）
+    private func stopAuxiliaryOverlays() {
+        annotationController?.stop()
+        annotationController = nil
+        keystrokeMonitor?.stop()
+        keystrokeMonitor = nil
+        audioMeter?.stop()
+        audioMeter = nil
+        recorder?.onAudioLevel = nil
+        overlay?.reset()
+        overlay = nil
+    }
+
     /// 停止录制：ScreenRecorder 收尾写文件 → 录后预览 → 保存面板
     private func stopRecording() {
         guard let screenRecorder = recorder, !isFinishing else { return }
@@ -386,6 +487,7 @@ final class RecordingFlowController {
         framePanel = nil
         clickHighlight?.stop()
         clickHighlight = nil
+        stopAuxiliaryOverlays()
         onRecordingDidEnd?()
 
         Task { @MainActor in
@@ -435,6 +537,7 @@ final class RecordingFlowController {
         framePanel = nil
         clickHighlight?.stop()
         clickHighlight = nil
+        stopAuxiliaryOverlays()
         previewController?.close()
         previewController = nil
         pendingRegion = nil

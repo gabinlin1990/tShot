@@ -80,6 +80,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let recordingSaveBehaviorPopup = NSPopUpButton()
     let videoFormatPopup = NSPopUpButton()
     let gifSampleRatePopup = NSPopUpButton()
+    // 录屏音频输入设备
+    let recordingMicrophonePopup = NSPopUpButton()
+    /// 下拉条目与设备 ID 的对应（nil = 系统默认；重建页面时填充）
+    var recordingMicrophoneEntries: [(id: String?, title: String)] = []
     var recordingPathLabel: NSTextField?
     var recordingResetButton: NSButton?
     var videoFormatHelpButton: HelpButton?
@@ -560,6 +564,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         var preferences = RecordingOutputPreferencesStore.load()
         preferences.saveBehavior = RecordingSaveBehavior.allCases[index]
         RecordingOutputPreferencesStore.save(preferences)
+    }
+
+    /// 录屏麦克风输入设备切换：存进录屏选项（其它字段原样保留）
+    @objc func recordingMicrophoneChanged() {
+        let index = recordingMicrophonePopup.indexOfSelectedItem
+        guard recordingMicrophoneEntries.indices.contains(index) else { return }
+        var options = RecordingOptionsStore.load()
+        options.microphoneDeviceID = recordingMicrophoneEntries[index].id
+        RecordingOptionsStore.save(options)
     }
 
     /// 选录屏默认保存目录（NSOpenPanel 选文件夹）

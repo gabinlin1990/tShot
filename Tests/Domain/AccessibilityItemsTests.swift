@@ -142,7 +142,8 @@ func runAccessibilityItemsTests() -> Int {
         layout: expanded, tools: tools, styleKind: .rectangle, lineWidth: 4,
         canUndo: false, canRedo: false, activeTool: .rectangle, selectedColorIndex: 2, isPickerOpen: false)
 
-    tb.expectEqual(expandedItems.count, 12 + 5 + 1 + 1, "展开：12 + 5 个颜色 + 自定义颜色 + 滑块 = 19 个元素")
+    tb.expectEqual(expandedItems.count, 12 + 5 + 1 + 1 + 1,
+                   "展开：12 + 5 个颜色 + 自定义颜色 + 不透明度 + 滑块 = 20 个元素")
     let colorItems = expandedItems.filter { $0.id.hasPrefix("toolbar.color.") }
     tb.expectEqual(colorItems.count, 5, "5 个预设颜色圆点")
     tb.expectEqual(colorItems.map(\.label), ["颜色：红", "颜色：黄", "颜色：绿", "颜色：蓝", "颜色：白"],
@@ -152,6 +153,11 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(expandedItems, id: "toolbar.customColor")?.label, "自定义颜色（色盘）", "中文：自定义颜色标签")
     tb.expectEqual(aItem(expandedItems, id: "toolbar.customColor")?.frame, expanded.customColorRect,
                  "自定义颜色 frame = 布局里的色盘按钮矩形")
+    tb.expectEqual(aItem(expandedItems, id: "toolbar.opacity")?.label, "不透明度", "中文：不透明度按钮标签")
+    tb.expectEqual(aItem(expandedItems, id: "toolbar.opacity")?.value, "100%", "匿名/默认不透明度 100%")
+    tb.expectEqual(aItem(expandedItems, id: "toolbar.opacity")?.frame, expanded.opacityButtonRect,
+                 "不透明度 frame = 布局里的按钮矩形")
+    tb.expectEqual(aItem(expandedItems, id: "toolbar.opacity")?.action, .toolbar(.opacity), "不透明度按钮带点击动作")
 
     // 选中态：激活的工具是「方框」，选中的颜色是第 3 个（下标 2）
     tb.expectEqual(aItem(expandedItems, id: "toolbar.tool.0")?.value, "已选中", "激活的工具带「已选中」值")
@@ -175,9 +181,18 @@ func runAccessibilityItemsTests() -> Int {
     guard let textLayout else { return tb.failures }
     let textItems = AccessibilityItems.toolbarItems(
         layout: textLayout, tools: tools, styleKind: .text, lineWidth: 24,
-        canUndo: false, canRedo: false, activeTool: .text, selectedColorIndex: nil, isPickerOpen: true)
+        canUndo: false, canRedo: false, activeTool: .text, selectedColorIndex: nil, isPickerOpen: true,
+        opacity: 0.5, textDecoration: TextDecoration(background: true, border: false, shadow: true))
     tb.expectEqual(aItem(textItems, id: "toolbar.font")?.label, "字体（点击选择系统字体）", "中文：字体按钮标签")
     tb.expectEqual(aItem(textItems, id: "toolbar.font")?.frame, textLayout.fontButtonRect, "字体按钮 frame 来自布局")
+    tb.expectEqual(aItem(textItems, id: "toolbar.opacity")?.value, "50%", "文本不透明度值带百分比")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textBackground")?.label, "文本背景", "中文：文本背景标签")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textBackground")?.value, "已选中", "背景开着 → 已选中")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textBackground")?.frame, textLayout.textBackgroundRect,
+                 "文本背景 frame 来自布局")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textBorder")?.value, nil, "边框关着 → 没有选中值")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textShadow")?.value, "已选中", "阴影开着 → 已选中")
+    tb.expectEqual(aItem(textItems, id: "toolbar.textShadow")?.action, .toolbar(.textShadow), "阴影按钮带点击动作")
     tb.expectEqual(aItem(textItems, id: "toolbar.slider")?.label, "字号：24（拖动调整）", "中文：文本滑块标签 = 字号")
     tb.expectEqual(aItem(textItems, id: "toolbar.customColor")?.value, "已选中", "色盘打开时自定义颜色带选中值")
 
@@ -193,6 +208,7 @@ func runAccessibilityItemsTests() -> Int {
         layout: mosaicLayout, tools: tools, styleKind: .mosaic, lineWidth: 12,
         canUndo: false, canRedo: false, activeTool: .mosaic, selectedColorIndex: nil, isPickerOpen: false)
     tb.expect(mosaicItems.filter { $0.id.hasPrefix("toolbar.color.") }.isEmpty, "马赛克样式：不暴露颜色圆点")
+    tb.expect(aItem(mosaicItems, id: "toolbar.opacity") == nil, "打码不暴露不透明度按钮")
     tb.expectEqual(aItem(mosaicItems, id: "toolbar.mosaicType")?.label, "打码类型", "中文：打码类型按钮标签")
     tb.expectEqual(aItem(mosaicItems, id: "toolbar.mosaicType")?.value, "马赛克", "中文：类型按钮值 = 当前样式")
     tb.expectEqual(aItem(mosaicItems, id: "toolbar.slider")?.label, "马赛克格子大小：12（拖动调整）",
@@ -233,6 +249,23 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(solidItems, id: "toolbar.mosaicType")?.value, "纯色色块", "中文：类型按钮值 = 纯色色块")
     tb.expect(aItem(solidItems, id: "toolbar.slider") == nil, "纯色色块：不暴露大小滑块")
 
+    // 箭头：线型 / 箭头方向按钮（值显示当前选项）
+    let arrowLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                  styleKind: .arrow, toolCount: tools.count, colorCount: 5)
+    guard let arrowLayout else { tb.expect(false, "箭头布局应存在"); return tb.failures }
+    let arrowItems = AccessibilityItems.toolbarItems(
+        layout: arrowLayout, tools: tools, styleKind: .arrow, lineWidth: 4,
+        canUndo: false, canRedo: false, activeTool: .arrow, selectedColorIndex: nil, isPickerOpen: false,
+        lineStyle: LineStyle(dash: .dashed, arrowHead: .double))
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.lineDash")?.label, "线型", "中文：线型按钮标签")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.lineDash")?.value, "虚线", "线型值 = 虚线")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.lineDash")?.frame, arrowLayout.lineDashButtonRect,
+                   "线型按钮 frame 来自布局")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.arrowHead")?.label, "箭头方向", "中文：箭头方向按钮标签")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.arrowHead")?.value, "双向", "箭头方向值 = 双向")
+    tb.expectEqual(aItem(arrowItems, id: "toolbar.arrowHead")?.action, .toolbar(.arrowHead),
+                   "箭头方向按钮带点击动作")
+
     // 元素 id 不重复（VoiceOver 靠它区分元素）
     let ids = expandedItems.map(\.id)
     tb.expectEqual(Set(ids).count, ids.count, "同一份元素清单里 id 不重复")
@@ -250,6 +283,7 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(englishItems, id: "toolbar.color.3")?.label, "Color: Blue", "英文：颜色圆点标签")
     tb.expectEqual(aItem(englishItems, id: "toolbar.undo")?.label, "Undo (⌘Z)", "英文：撤销标签")
     tb.expectEqual(aItem(englishItems, id: "toolbar.slider")?.label, "Line width: 4 (drag)", "英文：滑块标签")
+    tb.expectEqual(aItem(englishItems, id: "toolbar.opacity")?.label, "Opacity", "英文：不透明度标签")
     tb.expectEqual(aItem(englishItems, id: "toolbar.tool.0")?.value, "selected", "英文：选中值 = selected")
     tb.expectEqual(AccessibilityLabels.previewButton(.finish), "Done", "英文：长截图完成按钮")
     tb.expectEqual(AccessibilityLabels.previewButton(.cancel), "Cancel", "英文：长截图取消按钮")
@@ -330,7 +364,7 @@ func runAccessibilityItemsTests() -> Int {
     let readySize = RecordingControlLayout.readySize
     let readyItems = AccessibilityItems.recordingItems(phase: .ready, size: readySize,
                                                        options: options, elapsedText: "")
-    tb.expectEqual(readyItems.count, 8, "就绪态：开始 / 帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 取消 = 8 个元素")
+    tb.expectEqual(readyItems.count, 11, "就绪态：开始 / 帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 标注 / 按键 / 镜头 / 取消 = 11 个元素")
     tb.expectEqual(aItem(readyItems, id: "recording.start")?.label, "开始录制", "中文：开始录制")
     tb.expectEqual(aItem(readyItems, id: "recording.frameRate")?.label, "帧率：15 fps", "中文：帧率标签含当前值")
     tb.expectEqual(aItem(readyItems, id: "recording.quality")?.label, "清晰度：原画", "中文：清晰度标签")
@@ -343,8 +377,12 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(readyItems, id: "recording.start")?.action, .recording(.start), "开始录制带动作")
     tb.expectEqual(aItem(readyItems, id: "recording.cursor")?.frame, RecordingControlLayout.cursorRect(in: readySize),
                  "光标开关 frame 来自 RecordingControlLayout")
+    tb.expectEqual(aItem(readyItems, id: "recording.liveAnnotation")?.label, "实时标注：关", "中文：实时标注关")
+    tb.expectEqual(aItem(readyItems, id: "recording.keystrokes")?.label, "按键显示：关", "中文：按键显示关")
+    tb.expectEqual(aItem(readyItems, id: "recording.camera")?.label, "摄像头画中画：关", "中文：摄像头画中画关")
+    tb.expectEqual(aItem(readyItems, id: "recording.liveAnnotation")?.action, .recording(.liveAnnotation), "实时标注带动作")
     tb.expectEqual(aItem(readyItems, id: "recording.cancel")?.frame,
-                 CGRect(x: 572 - 8 - 32, y: 6, width: 32, height: 24), "就绪态取消按钮贴右边缘")
+                 CGRect(x: 752 - 8 - 32, y: 6, width: 32, height: 24), "就绪态取消按钮贴右边缘")
 
     // 开关状态变了 → 标签跟着变（元素清单是现算的）
     options.showsCursor = false
@@ -392,7 +430,7 @@ func runAccessibilityItemsTests() -> Int {
 
     // MARK: 7) 录制控制条布局（绘制 / 命中 / 无障碍共用一份）
 
-    tb.expectEqual(RecordingControlLayout.readySize, CGSize(width: 572, height: 36), "就绪态尺寸不变")
+    tb.expectEqual(RecordingControlLayout.readySize, CGSize(width: 752, height: 36), "就绪态尺寸含标注 / 按键 / 镜头开关")
     tb.expectEqual(RecordingControlLayout.recordingSize, CGSize(width: 176, height: 36), "录制态尺寸不变")
     let readyRects = [
         RecordingControlLayout.startRect(in: readySize),
@@ -402,6 +440,9 @@ func runAccessibilityItemsTests() -> Int {
         RecordingControlLayout.soundRect(in: readySize),
         RecordingControlLayout.microphoneRect(in: readySize),
         RecordingControlLayout.cursorRect(in: readySize),
+        RecordingControlLayout.liveAnnotationRect(in: readySize),
+        RecordingControlLayout.keystrokesRect(in: readySize),
+        RecordingControlLayout.cameraRect(in: readySize),
         RecordingControlLayout.cancelRect(in: readySize)
     ]
     tb.expect(readyRects.allSatisfy { CGRect(origin: .zero, size: readySize).contains($0) },

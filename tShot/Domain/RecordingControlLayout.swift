@@ -4,13 +4,13 @@ import CoreGraphics
 /// 绘制、鼠标命中与无障碍元素（`AccessibilityItems.recordingItems`）共用这一份矩形，不会对不上。
 /// 坐标：控制条视图坐标（左下原点）。
 enum RecordingControlLayout {
-    /// 就绪态尺寸（含帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标选项控件）
-    static let readySize = CGSize(width: 572, height: 36)
+    /// 就绪态尺寸（含帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 标注 / 按键 / 镜头选项控件）
+    static let readySize = CGSize(width: 752, height: 36)
     /// 录制态 / 倒计时态尺寸（窄条）
     static let recordingSize = CGSize(width: 176, height: 36)
 
-    // MARK: - 就绪态（宽 572）
-    // [开始录制 122][帧率 62][清晰度 64][倒计时 64][声音 58][麦克风 58][光标 54][✕ 32]，间距 6，左右边距 8
+    // MARK: - 就绪态（宽 752）
+    // [开始录制 122][帧率 62][清晰度 64][倒计时 64][声音 58][麦克风 58][光标 54][标注 54][按键 54][镜头 54][✕ 32]，间距 6，左右边距 8
 
     static func startRect(in size: CGSize) -> CGRect {
         CGRect(x: 8, y: 6, width: 122, height: 24)
@@ -38,6 +38,21 @@ enum RecordingControlLayout {
 
     static func cursorRect(in size: CGSize) -> CGRect {
         CGRect(x: 472, y: 6, width: 54, height: 24)
+    }
+
+    /// 录制中实时标注工具条开关
+    static func liveAnnotationRect(in size: CGSize) -> CGRect {
+        CGRect(x: 532, y: 6, width: 54, height: 24)
+    }
+
+    /// 键盘按键显示开关
+    static func keystrokesRect(in size: CGSize) -> CGRect {
+        CGRect(x: 592, y: 6, width: 54, height: 24)
+    }
+
+    /// 摄像头画中画开关
+    static func cameraRect(in size: CGSize) -> CGRect {
+        CGRect(x: 652, y: 6, width: 54, height: 24)
     }
 
     /// ✕ 取消按钮：贴着右边缘（就绪态 / 倒计时态共用）
@@ -77,7 +92,8 @@ enum RecordingControlKeyboard {
     static func activeButtons(for phase: RecordingControlPhase) -> [RecordButton] {
         switch phase {
         case .ready:
-            return [.start, .frameRate, .quality, .countdown, .sound, .microphone, .cursor, .cancel]
+            return [.start, .frameRate, .quality, .countdown, .sound, .microphone, .cursor,
+                    .liveAnnotation, .keystrokes, .camera, .cancel]
         case .countdown:
             return [.cancel]
         case .recording:

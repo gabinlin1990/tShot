@@ -4,6 +4,70 @@
 
 ## [Unreleased]
 
+### 新增：录屏增强（实时标注 / 按键显示 / 摄像头画中画 / 麦克风设备选择 / 音量表）
+- **实时标注**：控制条新增 `✓ 标注`（默认关）；开启后录制中出现小工具条（操作 / 箭头 / 方框 / 椭圆 / 画笔 / 撤销 / 清空），选绘图工具后可在录屏区拖拽画标注，`操作` 恢复点击穿透；标注通过 `AnnotationPainter` 烧进视频帧（录制期间可多笔累积 / 逐笔撤销）
+- **键盘按键显示**：控制条新增 `✓ 按键`（默认关）；录制中用全局 + 本地 NSEvent 监听 keyDown，拼成 `⌘ C` / `⇧⌘ A` / `Space` / `←` 等键名，底部居中显示按键胶囊（停留 2.4 秒、最后 0.45 秒淡出、最多同时 4 个）；无输入监控权限时静默降级为只记 tShot 内按键
+- **摄像头画中画**：控制条新增 `✓ 镜头`（默认关）；AVCaptureSession 采集默认摄像头，右下角圆角画中画（宽 24%、保持画面宽高比、竖构图限高 40%、浅色描边），首次开启请求摄像头权限，拒绝 / 失败降级为不叠画中画继续录；`Config/Info.plist` 与 11 份 `InfoPlist.strings` 补 `NSCameraUsageDescription`
+- **麦克风输入设备选择**：设置 →「录屏」页新增「音频输入」分区，下拉列出当前可用麦克风（含「系统默认」）；选中的设备 ID 存进 `RecordingOptionsStore`（版本化快照新增可选字段，老快照回退默认），设备断开时自动回退系统默认；`AVCaptureMicrophoneCapture` 按设备 ID 启动
+- **输入音量表**：录制中开了系统声音或麦克风（且格式支持音频）时，录屏区旁出现 12 段电平小浮窗（前 8 段绿、后 4 段警示色；-50dB 起算，上升快回落慢，点击穿透）；峰值由 `ScreenRecorder.onAudioLevel` 给出
+- 架构：新增 `RecordingOverlayState`（线程安全叠加层状态）、`RecordingCompositor`（有叠加内容才复制帧并合成，32BGRA 像素缓冲 + CoreGraphics/CoreText，抓屏流固定 32BGRA）、`RecordingOverlayLayout` / `RecordingKeystroke` / `AudioLevelMeter`（纯逻辑），`CameraCapture`（摄像头采样）；`RecordingOptions` 新增 `microphoneDeviceID` / `liveAnnotation` / `displaysKeystrokes` / `showsCamera`；控制条就绪态加宽到 752（新增 3 个开关，键盘焦点顺序与 VoiceOver 同步）
+- 测试：新增 `RecordingOverlayTests`（按键文字 / 淡出、叠加几何、音量表、状态柜、选项持久化与老快照回退、合成器像素级验证：标注方向 / 画中画 / 按键胶囊）；`AccessibilityItemsTests` / `AccessibilityAuditTests` 同步控制条新控件
+
+### 新增：箭头 / 直线样式（实线·虚线·点线 + 单向 / 双向箭头）
+- `Annotation` 增加 `lineStyle`（`LineDashStyle`: 实线 / 虚线 / 点线；`ArrowHeadStyle`: 单向 / 双向）；`AnnotationPainter` 按线型设置虚线模式（点线用短实段 + 圆头），箭头头部始终实线，双向在尾端展开反向箭头翼；`AnnotationGeometry.arrowHeads` 统一计算两端头部，叠加层包围盒 / 无障碍 frame 同步覆盖尾端箭头
+- 属性区：箭头 / 直线显示**线型**按钮（显示当前文字、点击弹菜单切换），箭头另显示**箭头方向**按钮（显示单向 / 双向、点击切换）；选中标注时作用于所有选中箭头 / 直线并可撤销，否则改当前工具默认；按工具记忆并持久化到 `ToolStyleStore`（老快照 / 未知值回退实线 + 单向）
+- 测试：`AnnotationPainterTests` 补实线 / 虚线 / 点线间隙与双向箭头尾部箭头翼像素断言；`AnnotationToolsTests` 补 `arrowHeads` / 短划模式；`DocumentModelTests` / `StylePersistenceTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `L10nTooltipTests` 同步补断言（合并 main 后 63 组 / 6839 项）；9 份译文表补 9 条新文案（每语言 563 条）
+
+### 新增：标注不透明度与文本装饰（背景 / 边框 / 阴影）
+- **不透明度**：属性区新增不透明度按钮（显示百分比，点击弹菜单选 100% / 75% / 50% / 25%）；选中标注时同步改所有选中（多选联动，可撤销），否则改当前工具默认；打码 / 橡皮擦不显示该按钮，打码绘制固定不透明（避免淡开露出被遮挡内容）；`Annotation` 增加 `opacity`（0.2–1），`AnnotationPainter` 统一用 `context.setAlpha` 生效；按工具记忆并持久化到 `ToolStyleStore`（老快照缺字段回退 1，越界夹取）
+- **文本背景 / 边框 / 阴影**：文本属性区新增三个独立开关（开启反色高亮）：背景用当前颜色铺圆角底并自动切换反差字色；边框画圆角描边；阴影给底色块或文字加柔和投影；`TextBoxRenderer` 统一渲染（预览与导出共用），原位编辑近似预览；`Annotation` 增加 `textDecoration`，按文本工具记忆并持久化（老快照缺失回退全关）
+- 测试：`AnnotationPainterTests` 补透明度混合 / 打码不透明 / 文本背景·边框·阴影像素断言；`DocumentModelTests` / `StylePersistenceTests` / `TextEditingStateTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `AnnotationToolsTests` / `L10nTooltipTests` 同步补断言（合并 main 后 63 组 / 6196 项）；9 份译文表补 8 条新文案（合并 main 后每语言 554 条）
+
+### 新增：标注系统增强（多选 / 图层顺序 / 画笔橡皮擦）
+- **多选与批量操作**：**⌘ 点 / ⇧ 点**已有标注切换加入 / 移出选中集合（`AnnotationSession.selectedAnnotationIDs`）；多选时每个选中标注画浅蓝细框，整组拖动（按形状并集夹在选区内、保持相对位置）、方向键整组微调、Delete / Backspace 批量删除、⌘D 批量复制（各偏移 12pt 并选中副本）；属性区颜色 / 大小 / 字体 / 打码类型同时作用于全部选中标注（大小按各自工具类型的滑块范围夹取）
+- **图层顺序调整**：新增 `SelectionShortcuts` 命令「上移一层」**⌘]** / 「下移一层」**⌘[**（可在设置 → 标注页改键）；`AnnotationDocument.reordered` 按选中集合逐层越过相邻未选中标注（连续多选作为整体、相对顺序不变），没选中标注时轻提示「先选中标注」；操作进撤销/重做历史
+- **画笔橡皮擦工具**：新增第 10 个标注工具 `.eraser`（工具栏图标 + 默认快捷键 **E**，属性区只显示橡皮大小滑块 8–48 点、不显示颜色区，样式独立持久化）；沿拖动路径擦除画笔 / 高亮笔笔迹（`AnnotationGeometry.erasing`：剔除半径内点，擦断拆成多段并沿用颜色 / 线宽，整段擦空丢弃，方框/箭头/文本等不参与）；一次拖动从按下前快照重算、松手整体记一步撤销，支持点击擦除
+- 本地化：新增橡皮擦 / 上移一层 / 下移一层 / 先选中标注 / 橡皮大小等 8 条文案，9 份译文表同步补齐（每语言 544 条）
+- 测试：`AnnotationSessionTests` / `DocumentModelTests` / `AnnotationToolsTests` / `SelectionInteractionTests` / `SelectionDragStateTests` / `SelectionShortcutsTests` / `ToolbarLayoutTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言（合并 main 后 62 组 / 5685 项）
+
+### 新增：长截图支持向左 / 向右横向滚动（转置复用纵向管线 + 水平固定栏处理）
+- `LongCaptureSession` 默认候选四向；水平方向在会话内把每帧裁掉原画面顶/底固定栏后转置成内部纵向帧（向右 = 内部 `.down`、向左 = 内部 `.up`），直接复用既有配准 / 追加 / 向上前插 / 反向忽略逻辑，锁定后保存内部条带高度与转置帧复用缓冲
+- `CanvasBuffer.replaceTransposed` 把源帧裁边转置写入内部画布；原画面左/右侧栏在两帧转置指纹里表现为顶部/底部条带（左侧栏留最左一份、右侧栏从首帧裁掉且后续不追加）；`LongCaptureModels.ScrollDirection` 新增 `isHorizontal`
+- 输出与预览换向：`LongCaptureSession.outputPixelWidth/Height`、`outputPixelBuffer()`、`makeOutputCGImage()`、`makePreviewCGImage()`（水平预览转置回原方向）；控制器快照尺寸 / 预览 / 完成·保存·贴图全部走会话输出；`ImageTranspose` 提供纯像素转置与 CGImage 换向
+- 修复 `RegistrationScratch` 跨坐标系复用：新增 `cachedDirection` / `invalidate()`，并在 `fillIntegrals` / `fillTextureIntegrals` 每次清第 0 行/列，避免行列形状互换后积分图残留导致 ZNCC 误判 ambiguous
+- UI / 文档：选区边框提示与预览空态改为四向提示；FEATURES / USAGE / ARCHITECTURE / README（中英）/ TESTING / CHANGELOG 同步；自动滚动仍只向下
+- 测试：`LongCaptureSessionTests` 补向右 / 向左 / 水平反向忽略 / 水平左右侧栏 / 水平顶底固定栏；`CanvasBufferTests` 补 `replaceTransposed` / `makeTransposedCGImage` / `ImageTranspose` 往返与预览换向
+
+### 新增：长截图支持向上滚动（吸顶栏留在最顶、新内容插在其下方）
+- `LongCaptureSession` 允许候选 `.down` / `.up`（默认两者都试，带符号 hint 优先对应方向）；方向锁定后继续同向拼；向上时固定条带按锁定时高度维护画布顶部结构
+- `CanvasBuffer` 支持活动首行偏移 `startRow`：`prepareUpward()` 把首帧挪到映射末尾预留头部空间（只搬一次），`appendUp(frame:newLines:topBand:trailingBand:crossShift:)` 把旧吸顶栏暂存后往前搬、新内容取帧顶部（吸顶栏下方）插到吸顶栏之后且不再移动正文，`view` / 导出 / 预览 / 相等比较全部按活动偏移读取；预览新增 `CanvasPreviewAnchor`（向上滚看顶部、向下滚看底部）
+- `ScrollStitch` / `BlockRegistration` 支持 `.up` 镜像配准：向上取画布头部与帧底部前缘窄带、接缝 `newLines = nextBlockTop - baseBlockTop`、`RegistrationScratch` 区分 `noteAppended` / `notePrepended` 与 `cachedDirection`；`FrameChangeProbe` 的带符号位移提示接入控制器（负值 = 向上，速度按绝对值）
+- 反向滚动：`LongCaptureSession.append` 在配准失败时用 `isAlreadyCaptured`（唯一行指纹投票找候选 + `ScrollStitch.regionsMatch` 全分辨率复核）判定帧内容是否已在画布中段，是则 `.ignored` 不重复拼、否则才计失败
+- UI / 文档：选区边框提示与预览空态改为「支持向下 / 向上」；README / FEATURES / USAGE / ARCHITECTURE / TESTING 同步；横向滚动仍不支持
+- 测试：`LongCaptureSessionTests` 补向上识别 / 续拼 / 反向忽略 / 带符号 hint 快路径；`LongCaptureCaptureTests` 补向上吸顶栏、底栏、双栏与反向滚回；`CanvasBufferTests` 补 `prepareUpward` / `appendUp` / 头部保持 / 顶部预览 / 内存后端向上前插
+
+### 优化：长截图自动滚动默认显示 + 闭环步长 + 光标离开选区自动停止
+- `AutoScrollFeature.isEnabled` 默认改为显示（`false` 仍可用 defaults / `TSHOT_AUTO_SCROLL=0` 隐藏），预览面板默认出现「自动滚动 / 停止滚动」按钮
+- `AutoScrollPlan` 闭环步长：`Feedback` 增加 `canvasHeightPx` / `viewportHeightPx`；`AutoScrollPolicy.targetShiftFraction = 0.25`；用「画布高度增量 ÷ 已发滚轮行数」实测 lines→像素（1/2 平滑），按「选区帧高 × 目标比例 ÷ 每行像素」定步长；失败步长减半并退避，一轮后逐档恢复；未量到换算时保持原基准步长行为
+- `LongCaptureController` 把画布高度 + 选区帧高同步进反馈；`AutoScrollEventPoster` 带选区矩形，`cursorLeftSelection()` 检测到用户鼠标移出选区即停滚；新增 `AutoScrollStopReason.cursorLeftSelection` 及中英文提示
+- 测试：`AutoScrollPlanTests` 补闭环步长 / 实测换算 / 失败退避 / 最大步长夹取 / 默认开启 / 光标离开提示与选区矩形换算断言
+
+### 修复：长截图补齐底部固定栏（底栏不再重复拼进长图 / 不再污染重叠区）
+- `FixedBandDetector.trailingBand`：从尾侧检测逐帧不变的底部工具栏（与吸顶栏共用同一套判定：至少一条非纯色线、没在滚不算、超过半屏截半）；`StitchConfig` 新增 `trailingFixedBandLines` 与 `withFixedBands(leading:trailing:)`
+- `ScrollStitch` / `BlockRegistration` 按「有效帧高 = 帧高 − 底栏高」配准（底栏不参与探针与整段比对）；`CanvasBuffer.appendDown(..., trailingBand:)` 从内容区底部追加新行、跳过帧尾底栏
+- `LongCaptureSession` 同时检测顶部 / 底部条带（各自 miss 计数、连续 3 帧检测不到清零）；方向锁定前识别到底栏时裁掉首帧误收的底栏（`CanvasBuffer.dropTrailingRows`），后续追加都不含底栏
+- 文档：`docs/FEATURES.md` 修正「底栏 / 侧栏」口径（当前支持顶部吸顶栏 + 底部固定栏，不含侧栏）
+- 测试：`LongCaptureCaptureTests` 补底栏检测 / 配准 / 会话拼接断言，`CanvasBufferTests` 补带 trailingBand 追加与裁行断言
+
+### 修复：长截图抓帧节拍把抓屏+配准开销叠加到间隔上（实际周期偏长）
+- `CapturePacer.remainingDelay(target:workElapsed:)`：`CapturePacer` 给的是两次抓帧起点之间的目标周期，之前控制器在「抓屏 + 转像素 + 配准」之后又整段睡满目标间隔，真实周期 = 目标 + 开销（约 2 倍），快滚时更容易丢帧；现在睡眠只补 `max(0, 目标 - 本轮耗时)`，开销超过目标就立刻抓下一帧
+- 测试：`LongCaptureCaptureTests` 补 `remainingDelay` 断言（扣开销 / 刚好用完 / 超支 / 负耗时）
+
+### 优化：长截图帧间位移估计提速并带符号 + 快滚提示窗口自适应
+- `FrameChangeProbe.estimateShift` 从「逐位移 × 整帧重叠扫描」O(行数²) 改为唯一行指纹投票 O(行数)（只对得票最高的少数候选用 overlap 比例复核；重复行过多时退回原逐位移兜底），并返回带符号位移（正数 = 向下滚，负数 = 向上滚）
+- `BlockRegistration.focusRadius(forHint:frameLines:)`：帧间位移提示的搜索半径不再固定（旧 64 行），基准 96 行、按提示一半放大、最多半帧，避免快滚时提示超出窗口直接退化到完整搜索
+- 测试：`LongCaptureCaptureTests` 补带符号位移与搜索半径断言
+
 ### 新增：录屏后期裁剪支持多段保留 / 剪掉中段 / 拼接
 - 裁剪区间从「只留一段」扩为**多段保留**：`RecordingTrim` 改存 `segments: [RecordingTrimSegment]`（按时间升序、每段不短于 0.5 秒；相邻两段 = 切口还没拉开，拼满全程仍算未裁剪、不重复转码），`start` / `end` / `duration`（各段合计）等旧接口保持可用
 - 多段编辑纯逻辑（`Domain/RecordingTrim.swift`）：`splitting(at:totalDuration:)` 在播放头处把所在保留段切成两段；`removingSegment(at:)` / `removingSegment(containing:totalDuration:)` 剪掉某段（其余段自动接起来，只剩一段时不可剪）；`dragging` / `nudging` 按 `(段下标, 起点/终点)` 把手调整、不越过相邻段并保持每段最短时长；`clamped` 多段夹取（越界夹回、重叠合并、太短补足）

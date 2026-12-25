@@ -110,6 +110,11 @@ swiftc -O \
   tShot/Capabilities/Translation/TranslationLanguageDetector.swift \
   tShot/Domain/RecordingOptionsStore.swift \
   tShot/Capabilities/Recording/RecordingModels.swift \
+  tShot/Capabilities/Recording/CameraCapture.swift \
+  tShot/Capabilities/Recording/RecordingOverlayState.swift \
+  tShot/Capabilities/Recording/RecordingCompositor.swift \
+  tShot/Domain/RecordingKeystroke.swift \
+  tShot/Domain/RecordingOverlayLayout.swift \
   tShot/Capabilities/Recording/RecordingGeometry.swift \
   tShot/Capabilities/Recording/VideoFrameWriting.swift \
   tShot/Capabilities/Recording/GIFVideoWriter.swift \
@@ -204,6 +209,7 @@ swiftc -O \
   Tests/Capabilities/Recording/RecordingTimelineTests.swift \
   Tests/Capabilities/Recording/RecordingTrimExportTests.swift \
   Tests/Domain/RecordingTrimTests.swift \
+  Tests/Domain/RecordingOverlayTests.swift \
   Tests/Domain/ShelfStoreTests.swift \
   Tests/Domain/OutputPreferencesTests.swift \
   Tests/Domain/OutputTransformTests.swift \

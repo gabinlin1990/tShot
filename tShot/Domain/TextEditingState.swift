@@ -22,6 +22,10 @@ struct TextEditingState: Equatable {
     var fontSize: CGFloat = TextEditingState.defaultFontSize
     /// 编辑所用颜色（输入框文字 / 光标 / 细边框同色）
     var color: NSColor = .white
+    /// 编辑所用不透明度（新建用文本工具当前值；重新编辑沿用原标注）
+    var opacity: CGFloat = 1
+    /// 编辑所用文本装饰（背景 / 边框 / 阴影）
+    var textDecoration: TextDecoration = .none
 
     /// 默认字号（= 重构前 `SelectionView.textEditorFontSize` 的初值）
     static let defaultFontSize: CGFloat = 24
@@ -34,6 +38,8 @@ struct TextEditingState: Equatable {
             && lhs.fontFamily == rhs.fontFamily
             && lhs.fontSize == rhs.fontSize
             && lhs.color.isEqual(rhs.color)
+            && lhs.opacity == rhs.opacity
+            && lhs.textDecoration == rhs.textDecoration
     }
 
     // MARK: - 纯规则
@@ -54,14 +60,20 @@ struct TextEditingState: Equatable {
         let family: String
         let size: CGFloat
         let color: NSColor
+        let opacity: CGFloat
+        let decoration: TextDecoration
         if let existing {
             family = familyOverride ?? textFontFamily
             size = existing.lineWidth
             color = existing.color
+            opacity = existing.opacity
+            decoration = existing.textDecoration
         } else {
             family = textFontFamily
             size = textToolStyle.lineWidth
             color = textToolStyle.color
+            opacity = textToolStyle.opacity
+            decoration = textToolStyle.textDecoration
         }
 
         // 固定左上角锚点：文字变长向右扩、换行向下扩（不自动换行）
@@ -73,7 +85,9 @@ struct TextEditingState: Equatable {
                                 topLeft: anchor,
                                 fontFamily: family,
                                 fontSize: size,
-                                color: color)
+                                color: color,
+                                opacity: opacity,
+                                textDecoration: decoration)
     }
 
     /// 按当前文字重算自动尺寸框并写回自己的 `rect`（对应 `textEditorDidChange`）：

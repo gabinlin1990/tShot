@@ -53,7 +53,10 @@ extension SelectionView {
                 selectedColorIndex: annotationColors.firstIndex { $0.isEqual(style.color) },
                 isPickerOpen: session.isPickerOpen,
                 confirmAction: OutputPreferencesStore.load().confirmAction,
-                redactionStyle: currentRedactionStyle()
+                redactionStyle: currentRedactionStyle(),
+                opacity: style.opacity,
+                textDecoration: style.textDecoration,
+                lineStyle: style.lineStyle
             )
         }
 

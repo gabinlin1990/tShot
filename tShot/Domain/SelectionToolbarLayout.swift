@@ -5,6 +5,12 @@ enum SelectionToolbarItem: Equatable {
     case tool(AnnotationTool)       // 方框/椭圆/箭头/直线/画笔/高亮笔/文本/序号/马赛克 开关
     case font                       // 文本字体（弹系统字体菜单）
     case mosaicType                 // 打码类型（弹菜单：马赛克 / 高斯模糊 / 纯色色块）
+    case opacity                    // 整体不透明度（弹菜单：100/75/50/25%）
+    case textBackground             // 文本背景开关
+    case textBorder                 // 文本边框开关
+    case textShadow                 // 文本阴影开关
+    case lineDash                   // 线型（实线 / 虚线 / 点线，点击弹菜单）
+    case arrowHead                  // 箭头端数（单向 / 双向，点击切换）
     case color(Int)                 // 预设颜色圆点
     case customColor                // 打开/关闭色盘
     case undo                       // 撤销
@@ -42,6 +48,11 @@ enum SelectionToolbarMetrics {
     static let rightBlockLeftGap: CGFloat = 16
     static let fontButtonWidth: CGFloat = 88
     static let mosaicTypeButtonWidth: CGFloat = 64
+    static let opacityButtonWidth: CGFloat = 50
+    static let lineDashButtonWidth: CGFloat = 54
+    static let arrowHeadButtonWidth: CGFloat = 48
+    static let decorationButtonWidth: CGFloat = 26
+    static let decorationButtonSpacing: CGFloat = 4
     static let pickerSize = CGSize(width: 144, height: 120)
     /// 贴边时与视图边缘保持的最小距离
     static let edge: CGFloat = 8
@@ -56,6 +67,12 @@ struct SelectionToolbarLayout {
     let customColorRect: CGRect?
     let fontButtonRect: CGRect?     // 文本工具：字体按钮
     let typeButtonRect: CGRect?     // 马赛克工具：类型按钮
+    let opacityButtonRect: CGRect?  // 不透明度按钮（打码 / 橡皮擦不显示）
+    let textBackgroundRect: CGRect? // 文本工具：背景开关
+    let textBorderRect: CGRect?     // 文本工具：边框开关
+    let textShadowRect: CGRect?     // 文本工具：阴影开关
+    let lineDashButtonRect: CGRect? // 箭头 / 直线：线型按钮
+    let arrowHeadButtonRect: CGRect? // 箭头：端数按钮（单向 / 双向）
     let sliderTrackRect: CGRect?    // 粗细/字号/打码大小 滑块轨道
     let sliderValueRect: CGRect?    // 滑块右侧数值文字
     let pinRect: CGRect             // 第一行右侧：贴图（钉在屏幕上）
@@ -77,9 +94,14 @@ struct SelectionToolbarLayout {
         guard SelectionGeometry.isValid(selection) else { return nil }
 
         // 马赛克工具里只有「纯色色块」需要选颜色；纯色色块用不到大小滑块（其余两种用颜色圆点挡位换大小滑块）
-        let showsColors = styleKind != .mosaic || redactionStyle == .solidFill
+        // 橡皮擦不吃颜色（只调大小），不显示颜色圆点 / 色盘按钮
+        let showsColors = (styleKind != .mosaic || redactionStyle == .solidFill) && styleKind != .eraser
         let showsFont = styleKind == .text
         let showsType = styleKind == .mosaic
+        let showsOpacity = styleKind != .mosaic && styleKind != .eraser
+        let showsTextDecoration = styleKind == .text
+        let showsLineDash = styleKind == .arrow || styleKind == .line
+        let showsArrowHead = styleKind == .arrow
         let showsSlider = !(styleKind == .mosaic && redactionStyle == .solidFill)
         let edge = SelectionToolbarMetrics.edge
 
@@ -104,10 +126,19 @@ struct SelectionToolbarLayout {
         let fontBlockWidth = showsFont ? 6 + SelectionToolbarMetrics.fontButtonWidth : 0
         let typeGap: CGFloat = (showsType && showsColors) ? 6 : 0
         let typeBlockWidth = showsType ? typeGap + SelectionToolbarMetrics.mosaicTypeButtonWidth : 0
+        let opacityBlockWidth = showsOpacity ? 6 + SelectionToolbarMetrics.opacityButtonWidth : 0
+        let decorationBlockWidth = showsTextDecoration
+            ? 6 + SelectionToolbarMetrics.decorationButtonWidth * 3
+                + SelectionToolbarMetrics.decorationButtonSpacing * 2
+            : 0
+        let lineDashBlockWidth = showsLineDash ? 6 + SelectionToolbarMetrics.lineDashButtonWidth : 0
+        let arrowHeadBlockWidth = showsArrowHead ? 6 + SelectionToolbarMetrics.arrowHeadButtonWidth : 0
         let sliderBlockWidth = showsSlider
             ? 10 + SelectionToolbarMetrics.sliderTrackWidth + 6 + SelectionToolbarMetrics.sliderValueWidth
             : 0
-        let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth + sliderBlockWidth
+        let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth
+            + opacityBlockWidth + decorationBlockWidth + lineDashBlockWidth + arrowHeadBlockWidth
+            + sliderBlockWidth
 
         // 工具按钮宽度：屏幕放不下整行（工具从 7 个增加到 9 个后更容易发生）时按可用宽度收窄，
         // 不低于 minToolWidth，保证工具栏不溢出屏幕
@@ -182,6 +213,12 @@ struct SelectionToolbarLayout {
         var customColorRect: CGRect?
         var fontButtonRect: CGRect?
         var typeButtonRect: CGRect?
+        var opacityButtonRect: CGRect?
+        var textBackgroundRect: CGRect?
+        var textBorderRect: CGRect?
+        var textShadowRect: CGRect?
+        var lineDashButtonRect: CGRect?
+        var arrowHeadButtonRect: CGRect?
         var sliderTrackRect: CGRect?
         var sliderValueRect: CGRect?
         if showsAttributes {
@@ -214,6 +251,36 @@ struct SelectionToolbarLayout {
                                         width: SelectionToolbarMetrics.mosaicTypeButtonWidth, height: 22)
                 cx += SelectionToolbarMetrics.mosaicTypeButtonWidth
             }
+            if showsOpacity {
+                cx += 6
+                opacityButtonRect = CGRect(x: cx, y: bottomMidY - 11,
+                                           width: SelectionToolbarMetrics.opacityButtonWidth, height: 22)
+                cx += SelectionToolbarMetrics.opacityButtonWidth
+            }
+            if showsTextDecoration {
+                cx += 6
+                let buttonTop = bottomMidY - 11
+                let buttonWidth = SelectionToolbarMetrics.decorationButtonWidth
+                let spacing = SelectionToolbarMetrics.decorationButtonSpacing
+                textBackgroundRect = CGRect(x: cx, y: buttonTop, width: buttonWidth, height: 22)
+                cx += buttonWidth + spacing
+                textBorderRect = CGRect(x: cx, y: buttonTop, width: buttonWidth, height: 22)
+                cx += buttonWidth + spacing
+                textShadowRect = CGRect(x: cx, y: buttonTop, width: buttonWidth, height: 22)
+                cx += buttonWidth
+            }
+            if showsLineDash {
+                cx += 6
+                lineDashButtonRect = CGRect(x: cx, y: bottomMidY - 11,
+                                            width: SelectionToolbarMetrics.lineDashButtonWidth, height: 22)
+                cx += SelectionToolbarMetrics.lineDashButtonWidth
+            }
+            if showsArrowHead {
+                cx += 6
+                arrowHeadButtonRect = CGRect(x: cx, y: bottomMidY - 11,
+                                             width: SelectionToolbarMetrics.arrowHeadButtonWidth, height: 22)
+                cx += SelectionToolbarMetrics.arrowHeadButtonWidth
+            }
             if showsSlider {
                 cx += 10
                 sliderTrackRect = CGRect(x: cx, y: bottomMidY - SelectionToolbarMetrics.sliderTrackHeight / 2,
@@ -232,6 +299,12 @@ struct SelectionToolbarLayout {
             customColorRect: customColorRect,
             fontButtonRect: fontButtonRect,
             typeButtonRect: typeButtonRect,
+            opacityButtonRect: opacityButtonRect,
+            textBackgroundRect: textBackgroundRect,
+            textBorderRect: textBorderRect,
+            textShadowRect: textShadowRect,
+            lineDashButtonRect: lineDashButtonRect,
+            arrowHeadButtonRect: arrowHeadButtonRect,
             sliderTrackRect: sliderTrackRect,
             sliderValueRect: sliderValueRect,
             pinRect: pinRect,
@@ -269,6 +342,24 @@ struct SelectionToolbarLayout {
         if let rect = typeButtonRect, rect.contains(point) {
             return .mosaicType
         }
+        if let rect = opacityButtonRect, rect.contains(point) {
+            return .opacity
+        }
+        if let rect = textBackgroundRect, rect.contains(point) {
+            return .textBackground
+        }
+        if let rect = textBorderRect, rect.contains(point) {
+            return .textBorder
+        }
+        if let rect = textShadowRect, rect.contains(point) {
+            return .textShadow
+        }
+        if let rect = lineDashButtonRect, rect.contains(point) {
+            return .lineDash
+        }
+        if let rect = arrowHeadButtonRect, rect.contains(point) {
+            return .arrowHead
+        }
         return nil
     }
 
@@ -280,6 +371,12 @@ struct SelectionToolbarLayout {
             return toolRects[index]
         case .font: return fontButtonRect
         case .mosaicType: return typeButtonRect
+        case .opacity: return opacityButtonRect
+        case .textBackground: return textBackgroundRect
+        case .textBorder: return textBorderRect
+        case .textShadow: return textShadowRect
+        case .lineDash: return lineDashButtonRect
+        case .arrowHead: return arrowHeadButtonRect
         case .color(let index): return colorRects.indices.contains(index) ? colorRects[index] : nil
         case .customColor: return customColorRect
         case .undo: return undoRect

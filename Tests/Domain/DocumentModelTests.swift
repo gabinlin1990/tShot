@@ -29,6 +29,28 @@ func runDocumentModelTests() -> Int {
     tb.expect(twin.id != a.id, "新建的同内容标注 id 不同")
     tb.expect(a == twin, "== 只比内容，不比 id（历史栈前后相同判断照常工作）")
 
+    // 不透明度 / 文本装饰进入值相等；默认 1 / 全关保持旧行为
+    tb.expectEqual(a.opacity, 1, "默认不透明度 = 1")
+    tb.expectEqual(a.textDecoration, .none, "默认文本装饰 = 全关")
+    var translucent = a
+    translucent.opacity = 0.5
+    tb.expect(translucent != a, "不透明度不同 → 值不等")
+    var decorated = a
+    decorated.textDecoration.background = true
+    tb.expect(decorated != a, "文本装饰不同 → 值不等")
+    var styled = a
+    styled.lineStyle.dash = .dashed
+    tb.expect(styled != a, "线型不同 → 值不等")
+    tb.expectEqual(LineDashStyle.allCases, [.solid, .dashed, .dotted], "线型枚举顺序：实线 / 虚线 / 点线")
+    tb.expectEqual(ArrowHeadStyle.allCases, [.single, .double], "箭头端数枚举顺序：单向 / 双向")
+    tb.expectEqual(LineStyle.plain, LineStyle(dash: .solid, arrowHead: .single), "默认线型 = 实线 + 单向")
+    tb.expectEqual(Annotation.clampedOpacity(0.1), 0.2, "不透明度下限夹到 0.2")
+    tb.expectEqual(Annotation.clampedOpacity(5), 1, "不透明度上限夹到 1")
+    tb.expectEqual(Annotation.clampedOpacity(.nan), 1, "非有限不透明度回退 1")
+    tb.expectEqual(Annotation.opacityPresets, [1, 0.75, 0.5, 0.25], "不透明度档位 100/75/50/25%")
+    tb.expectEqual(Annotation.opacityPercent(0.75), 75, "不透明度转显示百分比")
+    tb.expectEqual(Annotation.opacityPercent(2), 100, "越界百分比按夹取后算")
+
     // MARK: 2) AnnotationDocument 按 id 查找（内容相同的两个标注也能分清）
 
     var doc = AnnotationDocument(selection: CGRect(x: 0, y: 0, width: 100, height: 100), annotations: [a, twin])
@@ -56,6 +78,39 @@ func runDocumentModelTests() -> Int {
     let redoDoc = history.redo(current: undoDoc)!
     tb.expect(redoDoc.contains(id: addedID), "重做后新加的标注回来（同一 id）")
 
+    // MARK: 2.5) 图层顺序（上移 / 下移一层）：单个 / 连续多选 / 不连续多选 / 边界不动
+
+    func makeLayer(_ name: String) -> Annotation {
+        Annotation(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 10)), color: red, lineWidth: 2)
+    }
+    let layerA = makeLayer("A"), layerB = makeLayer("B"), layerC = makeLayer("C"), layerD = makeLayer("D")
+    let layers = [layerA, layerB, layerC, layerD]
+    func names(_ list: [Annotation]) -> [String] {
+        list.map { item in
+            if item.id == layerA.id { return "A" }
+            if item.id == layerB.id { return "B" }
+            if item.id == layerC.id { return "C" }
+            if item.id == layerD.id { return "D" }
+            return "?"
+        }
+    }
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerA.id], move: .forward)),
+                   ["B", "A", "C", "D"], "A 上移一层")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerD.id], move: .forward)),
+                   ["A", "B", "C", "D"], "最顶层再上移不动")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerA.id], move: .backward)),
+                   ["A", "B", "C", "D"], "最底层再下移不动")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerD.id], move: .backward)),
+                   ["A", "B", "D", "C"], "D 下移一层")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerA.id, layerB.id], move: .forward)),
+                   ["C", "A", "B", "D"], "连续多选 A+B 整体上移越过 C")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerC.id, layerD.id], move: .backward)),
+                   ["A", "C", "D", "B"], "连续多选 C+D 整体下移越过 B")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerA.id, layerC.id], move: .forward)),
+                   ["B", "A", "D", "C"], "不连续多选 A+C 各自上移一层（保持相对顺序）")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [], move: .forward)),
+                   ["A", "B", "C", "D"], "没选中任何标注 → 原样返回")
+
     // MARK: 3) ToolStyleStore：各工具独立属性
 
     var store = ToolStyleStore()
@@ -70,7 +125,41 @@ func runDocumentModelTests() -> Int {
     tb.expect(store.style(for: .rectangle).color.isEqual(ToolStyleStore.defaultColor), "方框默认主题红")
     tb.expect(store.style(for: .ellipse).color.isEqual(ToolStyleStore.defaultColor), "椭圆默认主题红")
     tb.expect(store.style(for: .line).color.isEqual(ToolStyleStore.defaultColor), "直线默认主题红")
-    tb.expectEqual(ToolStyleStore.defaultStyles.count, 9, "9 种工具都有默认样式")
+    tb.expectEqual(ToolStyleStore.defaultStyles.count, 10, "10 种工具都有默认样式")
+    tb.expectClose(store.style(for: .eraser).lineWidth, 24, "橡皮擦默认直径 24")
+    tb.expectEqual(store.style(for: .text).opacity, 1, "文本默认不透明度 1")
+    tb.expectEqual(store.style(for: .text).textDecoration, .none, "文本默认装饰全关")
+
+    // 不透明度 / 文本装饰独立按工具记录
+    tb.expectEqual(store.setOpacity(0.1, for: .rectangle), 0.2, "不透明度下限夹到 0.2")
+    tb.expectEqual(store.setOpacity(9, for: .arrow), 1, "不透明度上限夹到 1")
+    tb.expectEqual(store.setOpacity(0.5, for: .brush), 0.5, "不透明度 0.5 写回")
+    tb.expectEqual(store.style(for: .brush).opacity, 0.5, "画笔记录了不透明度")
+    tb.expectEqual(store.style(for: .rectangle).opacity, 0.2, "方框记录自己的不透明度")
+    tb.expectEqual(store.style(for: .arrow).opacity, 1, "箭头记录自己的不透明度")
+    let decorationAll = TextDecoration(background: true, border: true, shadow: true)
+    store.setTextDecoration(decorationAll)
+    tb.expectEqual(store.style(for: .text).textDecoration, decorationAll, "文本装饰写回文本工具")
+    tb.expectEqual(store.style(for: .rectangle).textDecoration, .none, "文本装饰不影响方框工具")
+    let adopted = Annotation(shape: .text(rect: rect, text: "x", fontFamily: "PingFang SC"),
+                             color: blue, lineWidth: 30, opacity: 0.6,
+                             textDecoration: TextDecoration(background: true, border: false, shadow: true))
+    store.adopt(adopted)
+    tb.expectEqual(store.style(for: .text).opacity, 0.6, "adopt 文本标注带走不透明度")
+    tb.expectEqual(store.style(for: .text).textDecoration,
+                   TextDecoration(background: true, border: false, shadow: true),
+                   "adopt 文本标注带走文本装饰")
+    store.setLineDash(.dashed, for: .arrow)
+    store.setArrowHead(.double, for: .arrow)
+    tb.expectEqual(store.style(for: .arrow).lineStyle, LineStyle(dash: .dashed, arrowHead: .double),
+                   "箭头工具记录虚线 + 双向")
+    tb.expectEqual(store.style(for: .line).lineStyle, .plain, "改箭头样式不影响直线工具")
+    let adoptedArrow = Annotation(shape: .arrow(from: .zero, to: CGPoint(x: 20, y: 20)),
+                                  color: red, lineWidth: 4,
+                                  lineStyle: LineStyle(dash: .dotted, arrowHead: .double))
+    store.adopt(adoptedArrow)
+    tb.expectEqual(store.style(for: .arrow).lineStyle, LineStyle(dash: .dotted, arrowHead: .double),
+                   "adopt 箭头标注带走线型与箭头端数")
 
     store.setColor(blue, for: .rectangle)
     tb.expect(store.style(for: .rectangle).color.isEqual(blue), "改方框颜色")

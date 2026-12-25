@@ -23,6 +23,8 @@ func runTextEditingStateTests() -> Int {
     tb.expectEqual(fresh.fontFamily, "", "默认字体家族为空串")
     tb.expectEqual(fresh.fontSize, 24, "默认字号 = 24")
     tb.expect(fresh.color.isEqual(NSColor.white), "默认颜色 = 白")
+    tb.expectEqual(fresh.opacity, 1, "默认不透明度 = 1")
+    tb.expectEqual(fresh.textDecoration, .none, "默认文本装饰全关")
     tb.expectEqual(TextEditingState(), fresh, "默认构造出来的两份相等（Equatable）")
 
     // MARK: 按内容算自动尺寸框（等价 textEditorDidChange 里那行 TextBoxRenderer.boundingRect）
@@ -223,6 +225,25 @@ func runTextEditingStateTests() -> Int {
     // 纯函数不碰入参（Annotation / ToolStyle 都是值类型，借用一份回来没被改）
     tb.expect(existing.color.isEqual(red), "begin 不改动传入的标注颜色")
     tb.expectEqual(existing.lineWidth, 36, "begin 不改动传入的标注线宽")
+
+    // 不透明度 / 文本装饰：新建用文本工具当前值，重编辑沿用原标注
+    let styledToolStyle = ToolStyle(color: green, lineWidth: 30, opacity: 0.6,
+                                    textDecoration: TextDecoration(background: true, border: false, shadow: true))
+    let createdStyled = TextEditingState.begin(rect: startRect, initialText: "", existing: nil,
+                                               textFontFamily: "PingFang SC", textToolStyle: styledToolStyle)
+    tb.expectEqual(createdStyled.opacity, 0.6, "新建文本带文本工具当前不透明度")
+    tb.expectEqual(createdStyled.textDecoration, TextDecoration(background: true, border: false, shadow: true),
+                   "新建文本带文本工具当前装饰")
+    let existingStyled = Annotation(shape: .text(rect: CGRect(x: 10, y: 20, width: 80, height: 24),
+                                                text: "旧", fontFamily: "PingFang SC"),
+                                    color: red, lineWidth: 24, opacity: 0.4,
+                                    textDecoration: TextDecoration(background: false, border: true, shadow: false))
+    let reopenedStyled = TextEditingState.begin(rect: CGRect(x: 10, y: 20, width: 80, height: 24),
+                                                initialText: "旧", existing: existingStyled,
+                                                textFontFamily: "PingFang SC", textToolStyle: styledToolStyle)
+    tb.expectEqual(reopenedStyled.opacity, 0.4, "重编辑沿用它自己的不透明度")
+    tb.expectEqual(reopenedStyled.textDecoration, TextDecoration(background: false, border: true, shadow: false),
+                   "重编辑沿用它自己的文本装饰")
 
     // begin 之后接着 fitRect：改文字就重算框，属性（字号/颜色/锚点/重编辑 id）保持不变
     var editing = TextEditingState.begin(rect: startRect, initialText: "旧文字", existing: existing,

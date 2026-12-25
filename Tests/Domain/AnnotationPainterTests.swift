@@ -234,6 +234,110 @@ func runAnnotationPainterTests() -> Int {
     let blurCorner = paintPixel(blurPixels, width: 40, height: 40, x: 0, y: 0)
     tb.expect(blurCorner.r > 20 && blurCorner.r < 230, "高斯模糊：边缘经 clamp 扩展后不透明（\(blurCorner.r)）")
 
+    // MARK: 6) 不透明度：整体 alpha 生效，但隐私打码固定不透明
+    let fadeDraw: (CGFloat, Bool) -> [UInt8] = { opacity, redaction in
+        let image = paintMakeImage(width: 24, height: 24) { ctx in
+            let annotation: Annotation
+            if redaction {
+                annotation = Annotation(shape: .redaction(rect: CGRect(x: 4, y: 4, width: 12, height: 12), style: .solidFill),
+                                        color: red, lineWidth: 12, opacity: opacity)
+            } else {
+                annotation = Annotation(shape: .rectangle(CGRect(x: 4, y: 4, width: 12, height: 12)),
+                                        color: red, lineWidth: 4, opacity: opacity)
+            }
+            AnnotationPainter.draw([annotation], mosaic: nil, in: ctx)
+        }
+        return paintPixels(of: image)
+    }
+    let fullStroke = paintPixel(fadeDraw(1, false), width: 24, height: 24, x: 5, y: 10)
+    let halfStroke = paintPixel(fadeDraw(0.5, false), width: 24, height: 24, x: 5, y: 10)
+    tb.expect(paintIsRed(fullStroke), "不透明度 1：方框边线是纯红")
+    tb.expect(!paintIsRed(halfStroke), "不透明度 0.5：方框边线变淡（不再是纯红）")
+    tb.expect(halfStroke.r > 230 && halfStroke.g > 120 && halfStroke.b > 110,
+              "不透明度 0.5：与白底混合成浅红（\(halfStroke)）")
+    let clippedOpacity = paintPixel(fadeDraw(0.01, false), width: 24, height: 24, x: 5, y: 10)
+    tb.expect(clippedOpacity.g < 240, "不透明度下限 0.2：仍看得见（不会淡到几乎全白）")
+    let solidRedaction = paintPixel(fadeDraw(0.2, true), width: 24, height: 24, x: 8, y: 8)
+    tb.expect(paintIsRed(solidRedaction), "纯色打码忽略不透明度（避免露底），仍为纯红")
+
+    // MARK: 7) 文本装饰：背景填充 / 边框描边 / 投影（统一走 TextBoxRenderer）
+    let textRect = CGRect(x: 4, y: 10, width: 40, height: 24)
+    func drawDecoratedText(_ decoration: TextDecoration) -> [UInt8] {
+        let image = paintMakeImage(width: 48, height: 44) { ctx in
+            AnnotationPainter.draw([
+                Annotation(shape: .text(rect: textRect, text: "T", fontFamily: ""),
+                           color: red, lineWidth: 16, textDecoration: decoration)
+            ], mosaic: nil, in: ctx)
+        }
+        return paintPixels(of: image)
+    }
+    let noDeco = drawDecoratedText(.none)
+    tb.expect(paintIsWhite(paintPixel(noDeco, width: 48, height: 44, x: 36, y: 14)),
+              "无背景：文本右侧空白保持白色")
+    let withBackground = drawDecoratedText(TextDecoration(background: true))
+    tb.expect(paintIsRed(paintPixel(withBackground, width: 48, height: 44, x: 36, y: 14)),
+              "背景开关：文本底色填充为标注色（右侧空白变红）")
+
+    let withBorder = drawDecoratedText(TextDecoration(border: true))
+    let borderPixel = paintPixel(withBorder, width: 48, height: 44, x: 4, y: 22)
+    tb.expect(paintIsRed(borderPixel), "边框开关：左边缘描出边框（\(borderPixel)）")
+    tb.expect(paintIsWhite(paintPixel(withBorder, width: 48, height: 44, x: 36, y: 14)),
+              "只有边框：内部不铺背景色")
+    tb.expect(paintIsWhite(paintPixel(noDeco, width: 48, height: 44, x: 4, y: 22)),
+              "对照：无边框时左边缘为白")
+
+    let withShadow = drawDecoratedText(TextDecoration(background: true, shadow: true))
+    let shadowPixel = paintPixel(withShadow, width: 48, height: 44, x: 24, y: 7)
+    tb.expect(!paintIsWhite(shadowPixel),
+              "阴影开关：底色块下方出现投影（\(shadowPixel)）")
+    let noShadowPixel = paintPixel(withBackground, width: 48, height: 44, x: 24, y: 7)
+    tb.expect(paintIsWhite(noShadowPixel), "对照：未开阴影时底块下方仍为白")
+
+    // MARK: 8) 线条线型（实线 / 虚线 / 点线）与双向箭头
+    func drawRowLine(_ style: LineStyle) -> [UInt8] {
+        let image = paintMakeImage(width: 48, height: 24) { ctx in
+            AnnotationPainter.draw([
+                Annotation(shape: .line(from: CGPoint(x: 4, y: 12), to: CGPoint(x: 44, y: 12)),
+                           color: red, lineWidth: 2, lineStyle: style)
+            ], mosaic: nil, in: ctx)
+        }
+        return paintPixels(of: image)
+    }
+    let solidLinePixels = drawRowLine(LineStyle(dash: .solid))
+    let dashedLinePixels = drawRowLine(LineStyle(dash: .dashed))
+    let dottedLinePixels = drawRowLine(LineStyle(dash: .dotted))
+    tb.expect(paintIsRed(paintPixel(solidLinePixels, width: 48, height: 24, x: 12, y: 12)),
+              "实线：x=12 处有红色笔画")
+    tb.expect(paintIsWhite(paintPixel(dashedLinePixels, width: 48, height: 24, x: 12, y: 12)),
+              "虚线：x=12 落在间隙里（白）")
+    tb.expect(paintIsRed(paintPixel(dashedLinePixels, width: 48, height: 24, x: 7, y: 12)),
+              "虚线：x=7 落在第一段实线上（红）")
+    tb.expect(paintIsWhite(paintPixel(dottedLinePixels, width: 48, height: 24, x: 11, y: 12)),
+              "点线：x=11 落在两点之间（白）")
+    tb.expect(paintIsRed(paintPixel(dottedLinePixels, width: 48, height: 24, x: 4, y: 12)),
+              "点线：x=4 落在第一个圆点上（红）")
+
+    func drawArrow(_ style: LineStyle) -> [UInt8] {
+        let image = paintMakeImage(width: 48, height: 24) { ctx in
+            AnnotationPainter.draw([
+                Annotation(shape: .arrow(from: CGPoint(x: 6, y: 12), to: CGPoint(x: 42, y: 12)),
+                           color: blue, lineWidth: 4, lineStyle: style)
+            ], mosaic: nil, in: ctx)
+        }
+        return paintPixels(of: image)
+    }
+    let singleArrowPixels = drawArrow(LineStyle(dash: .solid, arrowHead: .single))
+    let doubleArrowPixels = drawArrow(LineStyle(dash: .solid, arrowHead: .double))
+    tb.expect(paintIsWhite(paintPixel(singleArrowPixels, width: 48, height: 24, x: 16, y: 16)),
+              "单向箭头：尾端附近无箭头翼（白）")
+    tb.expect(paintIsBlue(paintPixel(doubleArrowPixels, width: 48, height: 24, x: 16, y: 16)),
+              "双向箭头：尾端展开反向箭头翼（蓝）")
+    tb.expect(paintIsBlue(paintPixel(doubleArrowPixels, width: 48, height: 24, x: 24, y: 12)),
+              "双向箭头：箭身仍连在两端之间")
+    let dashedArrowPixels = drawArrow(LineStyle(dash: .dashed, arrowHead: .single))
+    tb.expect(paintIsBlue(paintPixel(dashedArrowPixels, width: 48, height: 24, x: 39, y: 12)),
+              "虚线箭头：尖端头部保持实线（不会被虚线切碎）")
+
     if tb.failures == 0 {
         print("✅ AnnotationPainter \(tb.checks) 项断言全部通过")
     } else {

@@ -17,8 +17,55 @@ enum RedactionStyle: String, CaseIterable, Equatable {
     }
 }
 
+/// 文本装饰（只对文本标注生效）：背景色块 / 描边 / 投影，可独立打开。
+struct TextDecoration: Equatable, Codable {
+    var background: Bool = false
+    var border: Bool = false
+    var shadow: Bool = false
+
+    static let none = TextDecoration()
+    var isNone: Bool { !background && !border && !shadow }
+}
+
+/// 线条线型（箭头 / 直线）
+enum LineDashStyle: String, CaseIterable, Codable, Equatable {
+    case solid
+    case dashed
+    case dotted
+
+    var displayName: String {
+        switch self {
+        case .solid: return L10n.t("实线", "Solid")
+        case .dashed: return L10n.t("虚线", "Dashed")
+        case .dotted: return L10n.t("点线", "Dotted")
+        }
+    }
+}
+
+/// 箭头两端（单向 = 只有尖端有头；双向 = 尾端也有头）
+enum ArrowHeadStyle: String, CaseIterable, Codable, Equatable {
+    case single
+    case double
+
+    var displayName: String {
+        switch self {
+        case .single: return L10n.t("单向", "Single")
+        case .double: return L10n.t("双向", "Double")
+        }
+    }
+}
+
+/// 箭头 / 直线的样式（线型 + 箭头端数；其它标注忽略）
+struct LineStyle: Equatable, Codable {
+    var dash: LineDashStyle = .solid
+    var arrowHead: ArrowHeadStyle = .single
+
+    static let plain = LineStyle()
+}
+
 /// 一个标注（坐标使用与选区相同的视图坐标系，左下原点，单位点）
-/// lineWidth 的含义随形态而定：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径。
+/// lineWidth 的含义随形态而定：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径；橡皮擦 = 直径。
+/// opacity 是整体不透明度（0.2–1）；打码区域固定不透明（避免露出被遮挡内容）。
 struct Annotation: Equatable {
     /// 稳定身份：选中/拖动/撤销恢复都按 id 找，不依赖数组下标。
     typealias ID = UUID
@@ -40,21 +87,50 @@ struct Annotation: Equatable {
     var shape: Shape
     var color: NSColor
     var lineWidth: CGFloat
+    /// 整体不透明度（0.2–1，默认 1 = 完全不透明）；绘制时统一乘到整条标注上
+    var opacity: CGFloat = 1
+    /// 文本装饰（背景 / 边框 / 阴影；非文本标注忽略）
+    var textDecoration: TextDecoration = .none
+    /// 箭头 / 直线样式（线型 + 箭头端数；其它形态忽略）
+    var lineStyle: LineStyle = .plain
+
+    /// 不透明度可调范围（下限保证淡淡一笔仍可见；打码区域不开放透明度）
+    static let opacityRange: ClosedRange<CGFloat> = 0.2...1
+    /// 属性区菜单可选的不透明度档位（从高到低）
+    static let opacityPresets: [CGFloat] = [1, 0.75, 0.5, 0.25]
+
+    /// 夹到合法范围（非有限值回退 1）
+    static func clampedOpacity(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return 1 }
+        return min(max(value, opacityRange.lowerBound), opacityRange.upperBound)
+    }
+
+    /// 不透明度 → 显示用整数百分比（0.75 → 75）
+    static func opacityPercent(_ value: CGFloat) -> Int {
+        Int((clampedOpacity(value) * 100).rounded())
+    }
 
     /// 常规创建（id 自动生成）；解码文档时传回原 id
-    init(id: ID = ID(), shape: Shape, color: NSColor, lineWidth: CGFloat) {
+    init(id: ID = ID(), shape: Shape, color: NSColor, lineWidth: CGFloat,
+         opacity: CGFloat = 1, textDecoration: TextDecoration = .none, lineStyle: LineStyle = .plain) {
         self.id = id
         self.shape = shape
         self.color = color
         self.lineWidth = lineWidth
+        self.opacity = opacity
+        self.textDecoration = textDecoration
+        self.lineStyle = lineStyle
     }
 
-    /// 值相等：比较内容（形状 / 颜色 / 线宽），**不比较 id**。
+    /// 值相等：比较内容（形状 / 颜色 / 线宽 / 不透明度 / 文本装饰 / 线型），**不比较 id**。
     /// 这样历史栈的「前后相同则忽略」和单测里按内容比较都照常工作，身份另由 id 承担。
     static func == (lhs: Annotation, rhs: Annotation) -> Bool {
         lhs.shape == rhs.shape
             && lhs.lineWidth == rhs.lineWidth
             && colorsEqual(lhs.color, rhs.color)
+            && lhs.opacity == rhs.opacity
+            && lhs.textDecoration == rhs.textDecoration
+            && lhs.lineStyle == rhs.lineStyle
     }
 
     /// 颜色按 sRGB 分量比较（`.white` 这类灰度色与 sRGB 白视为同色：
@@ -74,7 +150,7 @@ struct Annotation: Equatable {
 
 extension Annotation: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, shape, color, lineWidth
+        case id, shape, color, lineWidth, opacity, textDecoration, lineStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -88,7 +164,16 @@ extension Annotation: Codable {
             throw DecodingError.dataCorruptedError(forKey: .lineWidth, in: container,
                                                    debugDescription: "lineWidth must be finite")
         }
-        self.init(id: id, shape: shape, color: color, lineWidth: lineWidth)
+        let rawOpacity = try container.decodeIfPresent(CGFloat.self, forKey: .opacity) ?? 1
+        guard rawOpacity.isFinite else {
+            throw DecodingError.dataCorruptedError(forKey: .opacity, in: container,
+                                                   debugDescription: "opacity must be finite")
+        }
+        let opacity = Self.clampedOpacity(rawOpacity)
+        let textDecoration = try container.decodeIfPresent(TextDecoration.self, forKey: .textDecoration) ?? .none
+        let lineStyle = try container.decodeIfPresent(LineStyle.self, forKey: .lineStyle) ?? .plain
+        self.init(id: id, shape: shape, color: color, lineWidth: lineWidth,
+                  opacity: opacity, textDecoration: textDecoration, lineStyle: lineStyle)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -97,6 +182,9 @@ extension Annotation: Codable {
         try container.encode(ShapeDTO(shape), forKey: .shape)
         try container.encode(ColorDTO(color), forKey: .color)
         try container.encode(lineWidth, forKey: .lineWidth)
+        if opacity != 1 { try container.encode(opacity, forKey: .opacity) }
+        if textDecoration != .none { try container.encode(textDecoration, forKey: .textDecoration) }
+        if lineStyle != .plain { try container.encode(lineStyle, forKey: .lineStyle) }
     }
 }
 
@@ -241,7 +329,8 @@ extension Annotation {
         case .redaction(let rect, let style):
             newShape = .redaction(rect: Self.mapRect(rect, by: transform), style: style)
         }
-        return Annotation(id: id, shape: newShape, color: color, lineWidth: lineWidth)
+        return Annotation(id: id, shape: newShape, color: color, lineWidth: lineWidth,
+                          opacity: opacity, textDecoration: textDecoration, lineStyle: lineStyle)
     }
 
     /// 矩形四角映射后的外接矩形（只用于平移 / 均匀缩放；翻转也能得到正宽高）

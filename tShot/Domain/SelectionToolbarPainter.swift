@@ -142,6 +142,44 @@ enum SelectionToolbarPainter {
             drawCenteredText(state.redactionStyle.displayName, in: rect, color: palette.textPrimary, size: 11)
         }
 
+        // 不透明度按钮：显示当前百分比，点击弹 100/75/50/25% 菜单
+        if let rect = layout.opacityButtonRect {
+            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .opacity, cornerRadius: 5, palette: palette)
+            let percent = Annotation.opacityPercent(style.opacity)
+            drawCenteredText("\(percent)%", in: rect, color: palette.textPrimary, size: 11)
+        }
+
+        // 文本装饰开关（背景 / 边框 / 阴影）：开启时按钮反色高亮
+        let decoration = style.textDecoration
+        let decorationButtons: [(CGRect?, SelectionToolbarItem, Bool)] = [
+            (layout.textBackgroundRect, .textBackground, decoration.background),
+            (layout.textBorderRect, .textBorder, decoration.border),
+            (layout.textShadowRect, .textShadow, decoration.shadow)
+        ]
+        for (rect, item, isOn) in decorationButtons {
+            guard let rect else { continue }
+            if isOn {
+                let active = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+                palette.textPrimary.setFill()
+                active.fill()
+            } else {
+                drawIconButtonBackground(rect, isHovered: state.hoveredItem == item, cornerRadius: 5, palette: palette)
+            }
+            drawTextDecorationIcon(item, in: rect, color: isOn ? .black : palette.textPrimary)
+        }
+
+        // 线型按钮（箭头 / 直线）：显示当前线型，点击弹实线 / 虚线 / 点线菜单
+        if let rect = layout.lineDashButtonRect {
+            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .lineDash, cornerRadius: 5, palette: palette)
+            drawCenteredText(style.lineStyle.dash.displayName, in: rect, color: palette.textPrimary, size: 11)
+        }
+
+        // 箭头端数按钮（箭头）：显示单向 / 双向，点击切换
+        if let rect = layout.arrowHeadButtonRect {
+            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .arrowHead, cornerRadius: 5, palette: palette)
+            drawCenteredText(style.lineStyle.arrowHead.displayName, in: rect, color: palette.textPrimary, size: 11)
+        }
+
         // 大小滑块（线宽 1–20 / 字号 8–72 / 打码大小 4–40，可拖；纯色色块不显示）
         if let track = layout.sliderTrackRect {
             let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
@@ -170,6 +208,44 @@ enum SelectionToolbarPainter {
                 drawCenteredText(formatLineWidth(style.lineWidth), in: rect,
                                  color: palette.textSecondary, size: 11)
             }
+        }
+    }
+
+    /// 文本装饰三枚小图标（背景 / 边框 / 阴影）：用 T 字形 + 装饰提示，不依赖 SF Symbols 可用性
+    private static func drawTextDecorationIcon(_ item: SelectionToolbarItem, in rect: CGRect, color: NSColor) {
+        let cx = rect.midX, cy = rect.midY
+        func tPath(dx: CGFloat = 0, dy: CGFloat = 0, scale: CGFloat = 1) -> NSBezierPath {
+            let h = 4 * scale
+            let p = NSBezierPath()
+            p.lineWidth = 1.6 * max(scale, 0.8)
+            p.lineCapStyle = .round
+            p.lineJoinStyle = .round
+            p.move(to: CGPoint(x: cx - h + dx, y: cy + h + dy))
+            p.line(to: CGPoint(x: cx + h + dx, y: cy + h + dy))
+            p.move(to: CGPoint(x: cx + dx, y: cy + h + dy))
+            p.line(to: CGPoint(x: cx + dx, y: cy - h - 0.5 + dy))
+            return p
+        }
+        switch item {
+        case .textBackground:
+            let box = NSBezierPath(roundedRect: rect.insetBy(dx: 3, dy: 3), xRadius: 3, yRadius: 3)
+            color.withAlphaComponent(0.28).setFill()
+            box.fill()
+            color.setStroke()
+            tPath(scale: 0.82).stroke()
+        case .textBorder:
+            let box = NSBezierPath(roundedRect: rect.insetBy(dx: 2.5, dy: 2.5), xRadius: 3, yRadius: 3)
+            box.lineWidth = 1.2
+            color.setStroke()
+            box.stroke()
+            tPath(scale: 0.7).stroke()
+        case .textShadow:
+            color.withAlphaComponent(0.45).setStroke()
+            tPath(dx: 1.4, dy: -1.4, scale: 0.82).stroke()
+            color.setStroke()
+            tPath(scale: 0.82).stroke()
+        default:
+            break
         }
     }
 
@@ -385,6 +461,31 @@ enum SelectionToolbarPainter {
             }
             color.setFill()
             path.fill()
+            return
+        case .eraser:
+            // 斜放的橡皮块 + 底边擦痕
+            let eraser = NSBezierPath()
+            eraser.lineWidth = 1.8
+            eraser.lineCapStyle = .round
+            eraser.lineJoinStyle = .round
+            eraser.move(to: CGPoint(x: center.x - 7, y: center.y - 3))
+            eraser.line(to: CGPoint(x: center.x - 1, y: center.y + 5))
+            eraser.line(to: CGPoint(x: center.x + 6, y: center.y + 5))
+            eraser.line(to: CGPoint(x: center.x + 1, y: center.y - 3))
+            eraser.close()
+            eraser.move(to: CGPoint(x: center.x - 7, y: center.y - 3))
+            eraser.line(to: CGPoint(x: center.x - 3, y: center.y - 8))
+            eraser.line(to: CGPoint(x: center.x + 4, y: center.y - 8))
+            eraser.line(to: CGPoint(x: center.x + 7, y: center.y - 3))
+            color.setStroke()
+            eraser.stroke()
+            let sweep = NSBezierPath()
+            sweep.lineWidth = 1.6
+            sweep.lineCapStyle = .round
+            sweep.move(to: CGPoint(x: center.x - 7, y: center.y - 8.5))
+            sweep.line(to: CGPoint(x: center.x + 7, y: center.y - 8.5))
+            color.withAlphaComponent(0.55).setStroke()
+            sweep.stroke()
             return
         }
         color.setStroke()

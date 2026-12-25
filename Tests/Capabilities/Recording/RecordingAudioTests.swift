@@ -831,7 +831,7 @@ func runRecordingAudioTests() -> Int {
         var micCreated = 0
         let stream = AudioMockStream()
         let writer = AudioMockWriter()
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: {
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in
             micCreated += 1
             return MockMicrophone()
         })
@@ -849,7 +849,7 @@ func runRecordingAudioTests() -> Int {
         let stream = AudioMockStream()
         let writer = AudioMockWriter()
         let mic = MockMicrophone()
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { mic })
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in mic })
         var options = RecordingOptions.default
         options.capturesMicrophone = true
         let startResult = aRun { try await recorder.start(region: region, outputURL: outputURL, options: options) }
@@ -889,7 +889,7 @@ func runRecordingAudioTests() -> Int {
         let stream = AudioMockStream()
         let writer = AudioMockWriter()
         let mic = MockMicrophone()
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { mic })
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in mic })
         var options = RecordingOptions.default
         options.capturesSystemAudio = true
         options.capturesMicrophone = true
@@ -923,7 +923,7 @@ func runRecordingAudioTests() -> Int {
         let writer = AudioMockWriter()
         let mic = MockMicrophone()
         mic.startError = RecordingError.microphoneUnavailable
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { mic })
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in mic })
         var options = RecordingOptions.default
         options.capturesMicrophone = true
         let startResult = aRun { try await recorder.start(region: region, outputURL: outputURL, options: options) }
@@ -955,7 +955,7 @@ func runRecordingAudioTests() -> Int {
         let writer = AudioMockWriter()
         let mic = MockMicrophone()
         mic.startError = RecordingError.microphoneFailed("没权限")
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { mic })
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in mic })
         var options = RecordingOptions.default
         options.capturesSystemAudio = true
         options.capturesMicrophone = true
@@ -995,7 +995,7 @@ func runRecordingAudioTests() -> Int {
         stream.startError = RecordingError.streamFailed("没权限")
         let writer = AudioMockWriter()
         let mic = MockMicrophone()
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { mic })
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in mic })
         var options = RecordingOptions.default
         options.capturesMicrophone = true
         if case .failure(let error) = aRun({ try await recorder.start(region: region, outputURL: outputURL, options: options) }) {
@@ -1015,7 +1015,7 @@ func runRecordingAudioTests() -> Int {
         let writer = AudioMockWriter()
         writer.startError = RecordingError.writerFailed("磁盘满了")
         let mic = MockMicrophone()
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { mic })
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in mic })
         var options = RecordingOptions.default
         options.capturesMicrophone = true
         if case .failure(let error) = aRun({ try await recorder.start(region: region, outputURL: outputURL, options: options) }) {
@@ -1033,7 +1033,7 @@ func runRecordingAudioTests() -> Int {
         let stream = AudioMockStream()
         let writer = AudioMockWriter()
         let mic = MockMicrophone()
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { mic })
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in mic })
         var options = RecordingOptions.default
         options.capturesMicrophone = true
         _ = aRun { try await recorder.start(region: region, outputURL: outputURL, options: options) }
@@ -1057,7 +1057,7 @@ func runRecordingAudioTests() -> Int {
         let stream = AudioMockStream()
         let writer = AudioMockWriter()
         let mic = MockMicrophone()
-        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { mic })
+        let recorder = ScreenRecorder(stream: stream, makeWriter: { _ in writer }, makeMicrophone: { _ in mic })
         var options = RecordingOptions.default
         options.capturesSystemAudio = true
         options.capturesMicrophone = true

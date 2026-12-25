@@ -14,11 +14,14 @@ import CoreGraphics
 final class AutoScrollEventPoster {
     /// 选区中心的屏幕坐标（CGEvent 全局坐标：左上原点、y 向下、点）
     let location: CGPoint
+    /// 选区矩形（CGEvent 全局坐标）：用户把鼠标挪出这里后就该停下自动滚动
+    let selectionRect: CGRect?
     /// 挪光标前用户光标的位置（停止且用户没再动过时恢复）
     private let originalCursor: CGPoint?
 
-    init(location: CGPoint) {
+    init(location: CGPoint, selectionRect: CGRect? = nil) {
         self.location = location
+        self.selectionRect = selectionRect
         self.originalCursor = CGEvent(source: nil)?.location
     }
 
@@ -41,6 +44,13 @@ final class AutoScrollEventPoster {
         let dy = current.y - location.y
         guard dx * dx + dy * dy <= 9 else { return }   // 3pt 内算没动过
         _ = CGWarpMouseCursorPosition(originalCursor)
+    }
+
+    /// 用户是否把鼠标挪出了选区：全局滚轮按真实光标所在窗口派发，光标移到选区外后
+    /// 再发事件可能滚到别的 App / tShot 自己的面板上，必须停下来（返回 false = 没设选区矩形，不判）。
+    func cursorLeftSelection() -> Bool {
+        guard let selectionRect, let current = CGEvent(source: nil)?.location else { return false }
+        return !selectionRect.contains(current)
     }
 
     /// 发一次向下滚动（`lines` 行）；返回是否成功交给系统

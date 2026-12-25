@@ -7,7 +7,7 @@ import Cocoa
 class SelectionView: NSView {
     // 标注工具的可选项（顺序 = 工具栏从左到右）
     let annotationTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
-                                             .brush, .highlighter, .text, .step, .mosaic]
+                                             .brush, .highlighter, .eraser, .text, .step, .mosaic]
     let annotationColors: [NSColor] = [
         NSColor(srgbRed: 1.00, green: 0.23, blue: 0.19, alpha: 1),   // 红
         NSColor(srgbRed: 1.00, green: 0.80, blue: 0.00, alpha: 1),   // 黄
@@ -52,10 +52,16 @@ class SelectionView: NSView {
     var annotations: [Annotation] = []
     var session = AnnotationSession()      // 工具 / 选中标注 id / 色盘开关（纯状态机，有单测）
 
-    /// 当前选中的标注下标：按稳定 id 现查（不存下标，增删/撤销都不会错位）
+    /// 当前选中的所有标注下标（按文档数组顺序；按稳定 id 现查，增删/撤销都不会错位）
+    var selectedAnnotationIndices: [Int] {
+        guard !session.selectedAnnotationIDs.isEmpty else { return [] }
+        return annotations.indices.filter { session.isSelected(annotations[$0].id) }
+    }
+
+    /// 仅单选时的那个标注下标；多选时返回 nil（多选不画单标注手柄 / 不进入单标注专属编辑）
     var selectedAnnotationIndex: Int? {
-        guard let id = session.selectedAnnotationID else { return nil }
-        return annotations.firstIndex { $0.id == id }
+        let indices = selectedAnnotationIndices
+        return indices.count == 1 ? indices[0] : nil
     }
 
     /// 撤销/重做快照（文档内容：选区 + 标注）。
@@ -469,6 +475,17 @@ class SelectionView: NSView {
         case .brush, .highlighter, .text, .step:
             break   // 画笔/高亮笔没有手柄；文本自动尺寸（随字数长）、序号是圆点，也没有手柄
         }
+    }
+
+    /// 多选时给每个选中标注画一圈浅蓝边框（不画手柄，避免误以为能同时拉伸多个）
+    func drawAnnotationSelectionOutline(for annotation: Annotation) {
+        let base = AccessibilityItems.annotationFrame(annotation)
+        guard !base.isNull, base.width > 0 || base.height > 0 else { return }
+        let frame = base.insetBy(dx: -4, dy: -4)
+        let path = NSBezierPath(roundedRect: frame, xRadius: 3, yRadius: 3)
+        path.lineWidth = 1.5
+        NSColor.controlAccentColor.setStroke()
+        path.stroke()
     }
 
 

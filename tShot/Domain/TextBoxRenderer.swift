@@ -76,27 +76,90 @@ enum TextBoxRenderer {
         return CGRect(x: originTopLeft.x, y: originTopLeft.y - height, width: width, height: height)
     }
 
+    /// 与背景色搭配的文字 / 边框对比色：亮底用黑、暗底用白（阈值与序号圆底一致）
+    static func contrastColor(for color: NSColor) -> NSColor {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return .white }
+        let luminance = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
+        return luminance > 0.62 ? .black : .white
+    }
+
+    /// 背景 / 边框用的圆角矩形路径
+    static func decorationPath(for rect: CGRect, size: CGFloat) -> CGPath {
+        let radius = min(max(size * 0.16, 3), min(rect.width, rect.height) / 2)
+        return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
+
     /// 在 y 向上的 CGContext 里把文字画进 rect（rect 用该坐标系）：不自动换行，只按 \n 分行，
     /// 从框顶（rect.maxY）向下排、左对齐。
-    static func draw(text: String, family: String, size: CGFloat, color: NSColor, in rect: CGRect, context: CGContext) {
+    /// - 背景开：以颜色铺圆角底 + 自动反差字色；
+    /// - 边框开：同色圆角描边（有背景时用反差色细描边界）；
+    /// - 阴影开：背景块或文字带柔和黑投影（有背景时投影落在底块上，字不再重复投影）。
+    static func draw(text: String, family: String, size: CGFloat, color: NSColor,
+                     decoration: TextDecoration = .none, in rect: CGRect, context: CGContext) {
         guard !text.isEmpty, !rect.isNull, rect.width >= 1, rect.height >= 1 else { return }
         let rows = lines(of: text)
         guard !rows.isEmpty else { return }
         let font = font(family: family, size: size)
         let lh = ceil(font.ascender - font.descender + font.leading)
+        let drawColor = decoration.background ? contrastColor(for: color) : color
+
+        func drawText() {
+            context.textMatrix = .identity
+            var top = rect.maxY - padding
+            for row in rows {
+                if !row.isEmpty {
+                    let attr = attributed(text: row, family: family, size: size, color: drawColor)
+                    let line = CTLineCreateWithAttributedString(attr as CFAttributedString)
+                    context.textPosition = CGPoint(x: rect.minX + padding, y: top - font.ascender)
+                    CTLineDraw(line, context)
+                }
+                top -= lh + lineSpacing
+            }
+        }
 
         context.saveGState()
-        context.textMatrix = .identity
-        var top = rect.maxY - padding
-        for row in rows {
-            if !row.isEmpty {
-                let attr = attributed(text: row, family: family, size: size, color: color)
-                let line = CTLineCreateWithAttributedString(attr as CFAttributedString)
-                context.textPosition = CGPoint(x: rect.minX + padding, y: top - font.ascender)
-                CTLineDraw(line, context)
+        defer { context.restoreGState() }
+
+        let path = decorationPath(for: rect, size: size)
+
+        // 背景 + 投影：投影只落在底块上（字在底块内不再重复投影）
+        if decoration.background {
+            context.saveGState()
+            defer { context.restoreGState() }
+            if decoration.shadow {
+                context.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 3,
+                                  color: NSColor(calibratedWhite: 0, alpha: 0.55).cgColor)
             }
-            top -= lh + lineSpacing
+            context.addPath(path)
+            context.setFillColor(color.cgColor)
+            context.fillPath()
         }
-        context.restoreGState()
+
+        // 边框
+        if decoration.border {
+            let strokeColor: NSColor
+            if decoration.background {
+                strokeColor = contrastColor(for: color).withAlphaComponent(0.45)
+            } else {
+                strokeColor = color
+            }
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.addPath(path)
+            context.setStrokeColor(strokeColor.cgColor)
+            context.setLineWidth(decoration.background ? 1.2 : 1.5)
+            context.strokePath()
+        }
+
+        // 文字：无背景 + 阴影时投影直接落在字上（提升复杂背景可读性）
+        if decoration.shadow && !decoration.background {
+            context.saveGState()
+            context.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 3,
+                              color: NSColor(calibratedWhite: 0, alpha: 0.7).cgColor)
+            drawText()
+            context.restoreGState()
+        } else {
+            drawText()
+        }
     }
 }
