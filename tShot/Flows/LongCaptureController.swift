@@ -79,7 +79,7 @@ final class LongCaptureController: @unchecked Sendable {
     private let autoScrollQueue = DispatchQueue(label: "tShot.longcapture.autoscroll", qos: .userInteractive)
     /// 自动滚动的计时器与决策状态（只在 autoScrollQueue 上读写）
     private var autoScrollTimer: DispatchSourceTimer?
-    private var autoScrollPlan: AutoScrollPlan?
+    private var autoScrollTicker: AutoScrollTicker?
     private var autoScrollPoster: AutoScrollEventPoster?
     /// 会话状态摘要：workQueue 上写（`makeSnapshot`），autoScrollQueue 上读（决定下一拍）
     private let autoScrollFeedbackLock = NSLock()
@@ -624,10 +624,10 @@ final class LongCaptureController: @unchecked Sendable {
             autoScrollActive = true
             // 点按钮时前台还是底层 App；再让出一次激活，保证滚轮落在它身上
             restorePreviousApp()
-            let plan = AutoScrollPlan()
+            let ticker = AutoScrollTicker()
             let poster = AutoScrollEventPoster(location: selectionEventLocation(),
                                                selectionRect: selectionEventRect())
-            let policy = plan.policy
+            let policy = ticker.plan.policy
             AutoScrollTrace.shared.emit("start", [
                 "selW": Double(selectionScreenRect.width),
                 "selH": Double(selectionScreenRect.height),
@@ -650,7 +650,7 @@ final class LongCaptureController: @unchecked Sendable {
             }
             autoScrollQueue.async { [weak self] in
                 guard let self else { return }
-                self.autoScrollPlan = plan
+                self.autoScrollTicker = ticker
                 self.autoScrollPoster = poster
                 self.autoScrollTimer?.cancel()
                 let timer = DispatchSource.makeTimerSource(queue: self.autoScrollQueue)
@@ -674,74 +674,70 @@ final class LongCaptureController: @unchecked Sendable {
             guard let self else { return }
             self.autoScrollTimer?.cancel()
             self.autoScrollTimer = nil
-            self.autoScrollPlan = nil
+            self.autoScrollTicker = nil
             self.autoScrollPoster?.restoreCursorIfUnmoved()
             self.autoScrollPoster = nil
         }
         refreshPreview()
     }
 
-    /// 自动滚动的一拍（在 `autoScrollQueue` 上）：问 `AutoScrollPlan` 该滚多少 / 等多久 / 收工，
-    /// 再照做。帧仍然由现有抓帧循环抓、现有会话拼，这里只往系统里发滚动事件。
+    /// 自动滚动的一拍（在 `autoScrollQueue` 上）：先把这一拍的外部状态收齐，
+    /// 交给 `AutoScrollTicker` 决定「发滚 / 等 / 停 / 停表」（纯逻辑、可单测），这里只执行副作用。
     private func autoScrollTick() {
-        guard let poster = autoScrollPoster, var plan = autoScrollPlan else { return }
-        guard !isFinished else {
+        guard let poster = autoScrollPoster, var ticker = autoScrollTicker else { return }
+        let input = AutoScrollTicker.Input(isFinished: isFinished,
+                                           isPaused: isPaused,
+                                           cursorLeftSelection: poster.cursorLeftSelection(),
+                                           feedback: currentAutoScrollFeedback())
+        let linesBefore = ticker.plan.lines
+        let stepsBefore = ticker.plan.stepsInBurst
+        let decision = ticker.tick(input)
+        autoScrollTicker = ticker
+
+        func scheduleNext(_ after: TimeInterval, leewayMs: Int) {
+            autoScrollTimer?.schedule(deadline: .now() + after, repeating: .never,
+                                      leeway: .milliseconds(leewayMs))
+        }
+        func emitTick(_ act: String, _ extra: [String: Any]) {
+            var trace: [String: Any] = [
+                "fbFailures": input.feedback.consecutiveFailures,
+                "fbAtLimit": input.feedback.isAtLimit,
+                "fbAlignRisk": input.feedback.hasAlignmentRisk,
+                "fbCanvasH": input.feedback.canvasHeightPx,
+                "fbViewportH": input.feedback.viewportHeightPx,
+                "linesBefore": Int(linesBefore),
+                "stepsBefore": stepsBefore,
+                "linesAfter": Int(ticker.plan.lines),
+                "totalSteps": ticker.plan.totalSteps,
+                "noProgressBeats": ticker.plan.noProgressBeats,
+                "act": act
+            ]
+            for (k, v) in extra { trace[k] = v }
+            AutoScrollTrace.shared.emit("tick", trace)
+        }
+
+        switch decision {
+        case .finish:
             autoScrollTimer?.cancel()
             autoScrollTimer = nil
-            return
-        }
-        // 保存面板开着（暂停中）：先别滚底层 App，等它关掉
-        if isPaused {
-            autoScrollTimer?.schedule(deadline: .now() + 0.3, repeating: .never, leeway: .milliseconds(20))
-            return
-        }
-        // 用户把鼠标挪出选区：滚轮事件会按真实光标落到别的窗口，立刻停（不再发事件）
-        if poster.cursorLeftSelection() {
-            autoScrollTimer?.cancel()
-            autoScrollTimer = nil
-            DispatchQueue.main.async { [weak self] in
-                self?.stopAutoScroll(reason: .cursorLeftSelection)
-            }
-            return
-        }
-        let feedback = currentAutoScrollFeedback()
-        let linesBefore = plan.lines
-        let stepsBefore = plan.stepsInBurst
-        let action = plan.next(feedback)
-        autoScrollPlan = plan
-        // 遥测（仅 `TSHOT_AUTOSCROLL_TRACE=1` 时开）：记这一拍「看到什么状态 → 做了什么」
-        var trace: [String: Any] = [
-            "fbFailures": feedback.consecutiveFailures,
-            "fbAtLimit": feedback.isAtLimit,
-            "fbAlignRisk": feedback.hasAlignmentRisk,
-            "fbCanvasH": feedback.canvasHeightPx,
-            "fbViewportH": feedback.viewportHeightPx,
-            "linesBefore": Int(linesBefore),
-            "stepsBefore": stepsBefore,
-            "linesAfter": Int(plan.lines),
-            "totalSteps": plan.totalSteps,
-            "noProgressBeats": plan.noProgressBeats
-        ]
-        switch action {
-        case .scroll(let lines, let after):
-            let posted = poster.scrollDown(lines: lines)
-            trace["act"] = "scroll"
-            trace["actLines"] = Int(lines)
-            trace["afterMs"] = after * 1000
-            trace["posted"] = posted
-            autoScrollTimer?.schedule(deadline: .now() + after, repeating: .never, leeway: .milliseconds(10))
-        case .wait(let after):
-            trace["act"] = "wait"
-            trace["afterMs"] = after * 1000
-            autoScrollTimer?.schedule(deadline: .now() + after, repeating: .never, leeway: .milliseconds(10))
+        case .pauseRetry(let after):
+            scheduleNext(after, leewayMs: 20)
         case .stop(let reason):
-            trace["act"] = "stop"
-            trace["reason"] = String(describing: reason)
+            // 光标移出选区 / 计划判定停止：先停表，再回主线程收尾
+            autoScrollTimer?.cancel()
+            autoScrollTimer = nil
+            emitTick("stop", ["reason": String(describing: reason)])
             DispatchQueue.main.async { [weak self] in
                 self?.stopAutoScroll(reason: reason)
             }
+        case .scroll(let lines, let nextDelay):
+            let posted = poster.scrollDown(lines: lines)
+            emitTick("scroll", ["actLines": Int(lines), "afterMs": nextDelay * 1000, "posted": posted])
+            scheduleNext(nextDelay, leewayMs: 10)
+        case .wait(let nextDelay):
+            emitTick("wait", ["afterMs": nextDelay * 1000])
+            scheduleNext(nextDelay, leewayMs: 10)
         }
-        AutoScrollTrace.shared.emit("tick", trace)
     }
 
     /// 会话状态摘要（读锁保护的副本，避免在自动滚动队列上等 workQueue）
