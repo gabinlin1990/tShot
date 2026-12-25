@@ -43,7 +43,7 @@ final class SystemTextTranslator: TextTranslating {
         )
         let run = TranslationHostRun()
         let translations: [String: String] = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: String], Error>) in
                 run.start(in: hostView, configuration: configuration, requests: requests,
                           continuation: continuation)
             }
@@ -70,12 +70,12 @@ final class SystemTextTranslator: TextTranslating {
 @available(macOS 15.0, *)
 @MainActor
 private final class TranslationHostRun {
-    private var continuation: CheckedContinuation<[String: String], TranslationFailure>?
+    private var continuation: CheckedContinuation<[String: String], Error>?
     private var hostingView: NSView?
 
     func start(in container: NSView, configuration: TranslationSession.Configuration,
                requests: [TranslationSession.Request],
-               continuation: CheckedContinuation<[String: String], TranslationFailure>) {
+               continuation: CheckedContinuation<[String: String], Error>) {
         self.continuation = continuation
         let host = NSHostingView(rootView: TranslationTaskHostView(
             configuration: configuration,
@@ -102,7 +102,12 @@ private final class TranslationHostRun {
         self.continuation = nil
         hostingView?.removeFromSuperview()
         hostingView = nil
-        continuation.resume(with: outcome)
+        switch outcome {
+        case .success(let map):
+            continuation.resume(returning: map)
+        case .failure(let failure):
+            continuation.resume(throwing: failure)
+        }
     }
 }
 

@@ -34,6 +34,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let captureFlow = CaptureFlowController()
     let recordingFlow = RecordingFlowController()
     let colorPickerFlow = ColorPickerFlowController()
+    /// 系统级自动化入口：启动完成前先缓存（冷启动 `tshot://...` / 快捷指令），didFinish 后补发
+    var automationReady = false
+    var pendingAutomationCommands: [AutomationCommand] = []
     var captureItem: NSMenuItem!
     /// 全屏截图 / 窗口截图直达入口（不进选区遮罩）
     var fullScreenItem: NSMenuItem!
@@ -191,6 +194,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 设置 → 状态栏：显示/隐藏主状态栏图标
         NotificationCenter.default.addObserver(self, selector: #selector(statusBarVisibilityDidChange),
                                                name: StatusBarVisibility.didChangeNotification, object: nil)
+        // Increase Contrast / Reduce Transparency 等辅助功能显示选项变化：重画所有浮层面板
+        NotificationCenter.default.addObserver(self, selector: #selector(accessibilityDisplayOptionsDidChange),
+                                               name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                               object: nil)
 
         // 全局热键：别的 App 在前台时也能唤起截图（默认 ⌥⌘A，可在设置里改）
         hotKeyCenter.onPressed = { [weak self] in
@@ -290,6 +297,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             UpdateController.shared.autoCheckIfDue()
         }
+
+        // 系统级自动化入口：启动期间缓存的 URL / 快捷指令命令补发
+        flushPendingAutomationCommands()
+    }
+
+    /// 系统级自动化 URL Scheme（Info.plist 注册的 `tshot://...`）
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            handleAutomationURL(url)
+        }
     }
 
     /// App 图标被点击/重新打开（例如状态栏图标隐藏时双击 tShot.app）：直接打开设置窗口
@@ -321,6 +338,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 设置 → 状态栏：显示/隐藏主状态栏图标（录制中的红色停止按钮是独立状态项，不受这里影响）
     @objc func statusBarVisibilityDidChange() {
         statusItem.isVisible = StatusBarVisibility.showsIcon
+    }
+
+    /// 系统「增强对比度 / 降低透明度」切换：统一重画面板（并通知卡片式自绘视图刷新）
+    @objc func accessibilityDisplayOptionsDidChange() {
+        PanelStyle.refreshAppearance()
     }
 
     // MARK: - 单实例保护 / 更新后重授权说明

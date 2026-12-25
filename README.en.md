@@ -1,12 +1,25 @@
+<p align="center">
+  <img src="docs/images/app-icon-128.png" width="96" height="96" alt="tShot icon">
+</p>
+
 # tShot
 
-[简体中文](README.md) | **English**
+<sub>[简体中文](README.md) | **English**</sub>
 
-A lightweight, native macOS screenshot & screen recording tool. Swift + AppKit + ScreenCaptureKit, zero third-party dependencies, fully offline, no data collection.
+[![CI](https://github.com/gabinlin1990/tShot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gabinlin1990/tShot/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/gabinlin1990/tShot?label=release)](https://github.com/gabinlin1990/tShot/releases)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-lightgrey.svg)
+
+A lightweight, native macOS screenshot & screen recording tool. Swift + AppKit + ScreenCaptureKit, zero third-party dependencies. All core features run locally: **no screenshots, recordings, or text are uploaded, no telemetry, no account**.
+
+The only network requests made by the app are for **update checks and update downloads** (public GitHub / Gitee releases). OCR translation uses macOS's on-device translation framework; if a language pack is missing, macOS itself downloads it. See [Network & privacy](#network--privacy) below.
+
+![tShot interface illustration (not a real screenshot)](docs/images/overview.svg)
 
 ## Install & first launch
 
-Requires macOS 14 or later. Download the latest `tShot-<version>.zip` from [Releases](https://github.com/gabinlin1990/tShot/releases), or build it yourself below.
+Requires macOS 14 or later. Download the latest `tShot-<version>.zip` from [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) or [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) (both publish the same assets, and the in-app updater falls back between them), or build it yourself below.
 
 First launch steps:
 
@@ -15,6 +28,27 @@ First launch steps:
 3. No Dock icon appears after launch; instead the first-launch guide opens (lists the 10 shortcuts and explains that the menu bar icon can be shown / where Settings is / how to grant permissions: check "Show tShot icon in the menu bar" directly, or click "Open Settings…" / "Open System Settings"; reopen it later from the menu's "Show Guide"). The menu bar icon is hidden by default and can also be enabled in **Settings (⌘,) → General → Menu Bar**.
 4. Press **⌥⌘A** to start your first capture, and click "Open System Settings" when prompted; in **System Settings → Privacy & Security → Screen Recording**, enable **tShot** (if it isn't listed, click `+` and add it from Applications), then **quit and reopen tShot**.
 5. Other permissions are requested as needed: **Microphone** for voice-over recording; **Accessibility** for long-capture auto-scroll.
+
+## Network & privacy
+
+### Nothing is uploaded
+
+- **On-device**: capture, annotation, OCR (text / QR / barcodes), color picker, pin, history shelf, long capture, and recording all run locally.
+- **No account, telemetry, ads, crash reporting, or third-party SDKs**; screenshots, recordings, OCR text, and usage data are never sent to a server.
+- **Local storage only**: preferences in `UserDefaults`, captures in `Application Support/tShot/shelf`.
+
+### Network features used by the app (read-only, no upload)
+
+| Feature | Trigger | What it does online |
+|---|---|---|
+| Check for updates | Automatically after launch (at most once every 24 hours) or menu **Check for Updates…** | Reads the public GitHub / Gitee release `appcast.json` over HTTPS (version, checksum, release notes) |
+| Download update | Only after you click **Download & Install** in the update panel | Downloads the release zip from GitHub or Gitee, then verifies SHA-256 and an Ed25519 signature locally |
+
+If the network is unavailable, these fail silently / fall back and everything else keeps working. Update metadata is signed and verified against a pinned public key to prevent man-in-the-middle tampering.
+
+### Resource downloads by macOS (not uploads by tShot)
+
+- **OCR translation** (macOS 15+): uses macOS's on-device translation model. If the language pack is not installed yet, macOS prompts and downloads the language resource itself (one-time network access managed by the system). tShot exposes no upload endpoint and does not send text to a tShot service.
 
 ## How to use
 
@@ -37,7 +71,7 @@ To capture multiple windows at once: press ⌥⌘A to open the overlay, then **h
 
 Dual displays: **Settings → Capture → "Cross-screen capture"** (off by default). When off, hold **⌘** while releasing a drag to keep the other display; when on, it is kept automatically. Then drag a selection on the other display and press Return to confirm — by default the two selections are stitched into one image by screen position, or you can choose "separate captures".
 
-- Annotation tools: `1` rectangle, `2` ellipse, `3` line, `4` arrow, `5` pen, `6` mosaic, `7` text, `8` number, `9` highlighter
+- Annotation tools: `1` rectangle, `2` ellipse, `3` line, `4` arrow, `5` pen, `6` mosaic / privacy redaction, `7` text, `8` number, `9` highlighter
 - Selection shortcuts: `↩` confirm, `U` save as file, `C` copy color, `O` OCR, `S` long capture, `T` pin, `R` / `H` / `V` rotate / flip horizontally / flip vertically, `⌘C` force copy, `⌘Z` / `⇧⌘Z` undo / redo, `?` shortcut cheat sheet, `ESC` cancel
 - Forgot a key? Press `?` on the overlay; all 10 global hotkeys and selection tool shortcuts are configurable in Settings
 - Long capture only supports **scrolling down**: enter long-capture mode and scroll down inside the selection yourself; the left panel previews and stitches live
@@ -53,7 +87,7 @@ Full operation reference: [docs/USAGE.md](docs/USAGE.md) (Chinese).
 - **OCR**: local Vision, offline text recognition plus QR / barcode detection, switchable Accurate / Fast modes; result panel supports system offline translation (macOS 15+, selectable language pair, toggle original / translation)
 - **Color picker**: global picker (⌥⌘C) and overlay picker (`C`); HEX / RGB / HSL formats; click a recent color swatch to copy
 - **Recording**: selection recording, outputs MP4 (H.264 + AAC) or GIF (no audio); can record system audio and microphone together (mixed into one track); frame rate / resolution / countdown / cursor toggles, pause / resume, post-recording preview and range trimming
-- **Output & interface**: configurable confirm action (copy to clipboard / save directly to folder / choose save location… / pin to screen); image formats PNG / JPEG / HEIC / TIFF + quality; Chinese & English UI, launch at login, hideable menu bar icon, respects Reduce Motion, VoiceOver announcements
+- **Output & interface**: configurable confirm action (copy to clipboard / save directly to folder / choose save location… / pin to screen); image formats PNG / JPEG / HEIC / TIFF + quality; 11 UI languages, launch at login, hideable menu bar icon, respects Reduce Motion, VoiceOver announcements
 
 More details and known limitations: [docs/FEATURES.md](docs/FEATURES.md) (Chinese).
 
@@ -63,7 +97,7 @@ More details and known limitations: [docs/FEATURES.md](docs/FEATURES.md) (Chines
 git clone git@github.com:gabinlin1990/tShot.git
 cd tShot
 open tShot.xcodeproj    # ⌘R in Xcode
-bash scripts/test.sh    # or run tests from the command line without opening Xcode
+bash scripts/test.sh    # or run typecheck + unit tests from the CLI
 ```
 
 ## Documentation

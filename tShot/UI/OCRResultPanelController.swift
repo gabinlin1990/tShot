@@ -15,7 +15,7 @@ final class OCRResultPanelController: NSWindowController {
     /// 这次识别用的精度档位（快速档会在标题里标出来）
     private let level: OCRRecognitionLevel?
     private let canRefine: Bool
-    private let textView = NSTextView()
+    private let textView = OCRResultTextView()
     private let scrollView = NSScrollView()
     private let textCard = OCRTextCardView()
     private let copyButton = NSButton(title: "", target: nil, action: nil)
@@ -91,12 +91,13 @@ final class OCRResultPanelController: NSWindowController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// 浮到最前并接键盘（文本可选中，「复制」/⌘C 可用）
+    /// 浮到最前并接键盘（文本可选中，「复制」/⌘C 可用；Tab 在文本区与按钮之间循环）
     func present() {
         guard let panel = window else { return }
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
+        updateKeyViewLoop()
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(textView)
         textView.setSelectedRange(NSRange(location: 0, length: 0))
@@ -160,13 +161,12 @@ final class OCRResultPanelController: NSWindowController {
     // MARK: - 搭建
 
     private static func panelTitle(level: OCRRecognitionLevel?, isBarcode: Bool) -> String {
-        if level == .fast { return L10n.t("识别结果（快速档）", "Recognized Text (Fast)") }
-        if isBarcode { return L10n.t("识别结果（二维码 / 条码）", "Recognized Barcode") }
-        return L10n.t("识别结果", "Recognized Text")
+        AccessibilityLabels.ocrResultTitle(isFast: level == .fast, isBarcode: isBarcode)
     }
 
     private func setUp(panel: OCRResultPanel) {
         panel.title = Self.panelTitle(level: level, isBarcode: isBarcode)
+        panel.initialFirstResponder = textView
         copyButton.title = L10n.t("复制", "Copy")
         closeButton.title = L10n.t("关闭", "Close")
         refineButton.title = L10n.t("精确识别", "Accurate OCR")
@@ -203,6 +203,9 @@ final class OCRResultPanelController: NSWindowController {
         textView.textContainerInset = NSSize(width: 12, height: 10)
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        textView.setAccessibilityLabel(AccessibilityLabels.ocrResultText())
+        textView.setAccessibilityHelp(AccessibilityLabels.ocrResultTextHelp())
+        textView.setAccessibilityIdentifier("ocr.result.text")
         setDisplayedText(text)
 
         scrollView.autoresizingMask = [.width, .height]
@@ -354,6 +357,20 @@ final class OCRResultPanelController: NSWindowController {
             nextX -= gap + w
         }
         closeButton.frame = NSRect(x: nextX, y: buttonY, width: w, height: h)
+        updateKeyViewLoop()
+    }
+
+    /// 显式键盘焦点顺序（跳过隐藏控件）：文本区 → 关闭 → 复制 → 精确识别 → 打开链接 → 翻译方向 → 翻译 → 原文/译文切换 → 文本区
+    private func updateKeyViewLoop() {
+        var chain: [NSView] = [textView, closeButton, copyButton]
+        if !refineButton.isHidden { chain.append(refineButton) }
+        if !openLinkButton.isHidden { chain.append(openLinkButton) }
+        if !directionPopUp.isHidden { chain.append(directionPopUp) }
+        if !translateButton.isHidden { chain.append(translateButton) }
+        if !translationToggle.isHidden { chain.append(translationToggle) }
+        for (index, view) in chain.enumerated() {
+            view.nextKeyView = chain[(index + 1) % chain.count]
+        }
     }
 
     /// 翻译行：左「方向下拉」→ 右「原文/译文切换（译文出现后才有）」→「翻译」按钮
@@ -605,6 +622,7 @@ final class OCRResultPanelController: NSWindowController {
 
     /// 提示行内容 = 翻译错误（优先）或精确识别提示；都没有就隐藏
     private func refreshHint() {
+        let previous = hintLabel.stringValue
         if let translationHint {
             hintLabel.stringValue = translationHint
             hintLabel.textColor = .systemOrange
@@ -616,6 +634,10 @@ final class OCRResultPanelController: NSWindowController {
         } else {
             hintLabel.stringValue = ""
             hintLabel.isHidden = true
+        }
+        if hintLabel.stringValue != previous, !hintLabel.isHidden, window?.isVisible == true {
+            // VoiceOver 能跟着听到状态变化（精确识别中 / 失败原因 / 翻译失败）
+            NSAccessibility.post(element: hintLabel, notification: .valueChanged)
         }
     }
 
@@ -647,12 +669,34 @@ final class OCRResultPanelController: NSWindowController {
 /// 结果文本的圆角卡片底（跟随系统深浅色；NSTextView 透明叠在上面）
 private final class OCRTextCardView: NSView {
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let borderWidth: CGFloat = increaseContrast ? 2 : 1
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
+                                xRadius: 8, yRadius: 8)
         NSColor.controlBackgroundColor.setFill()
         path.fill()
-        NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
-        path.lineWidth = 1
+        if increaseContrast {
+            NSColor.labelColor.withAlphaComponent(0.45).setStroke()
+        } else {
+            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+        }
+        path.lineWidth = borderWidth
         path.stroke()
+    }
+}
+
+/// 结果文本区：只读可选择；Tab / Shift+Tab 手动切到下一个 / 上一个控件（文本区不会把 Tab 吃成制表符）
+private final class OCRResultTextView: NSTextView {
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 48 {
+            if event.modifierFlags.contains(.shift) {
+                window?.selectPreviousKeyView(self)
+            } else {
+                window?.selectNextKeyView(self)
+            }
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 

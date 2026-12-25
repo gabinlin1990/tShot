@@ -62,3 +62,49 @@ enum RecordingControlLayout {
         CGRect(x: 28, y: 0, width: 74, height: size.height)
     }
 }
+
+/// 录制控制条的键盘焦点顺序（Tab / 方向键切换，空格 / 回车触发，Esc 取消）。
+/// 纯逻辑：键位与焦点循环规则都在这里，UI 侧只把命令落到现有 `perform(_:)`。
+enum RecordingControlKeyboard {
+    enum Command: Equatable {
+        case next
+        case previous
+        case activate
+        case cancel
+    }
+
+    /// 当前阶段可按顺序聚焦的按钮（与视觉从左到右一致）
+    static func activeButtons(for phase: RecordingControlPhase) -> [RecordButton] {
+        switch phase {
+        case .ready:
+            return [.start, .frameRate, .quality, .countdown, .sound, .microphone, .cursor, .cancel]
+        case .countdown:
+            return [.cancel]
+        case .recording:
+            return [.stop]
+        }
+    }
+
+    /// 按键 → 命令（keyCode：Tab 48 / Space 49 / Return 36,76 / Esc 53 / 方向键 123...126）
+    static func command(keyCode: UInt16, shift: Bool) -> Command? {
+        switch keyCode {
+        case 48: return shift ? .previous : .next
+        case 123, 126: return .previous
+        case 124, 125: return .next
+        case 49, 36, 76: return .activate
+        case 53: return .cancel
+        default: return nil
+        }
+    }
+
+    /// 下一个 / 上一个焦点（循环；当前 nil 时正向取第一个、反向取最后一个）
+    static func nextFocus(current: RecordButton?, buttons: [RecordButton], forward: Bool) -> RecordButton? {
+        guard !buttons.isEmpty else { return nil }
+        guard let current, let index = buttons.firstIndex(of: current) else {
+            return forward ? buttons.first : buttons.last
+        }
+        let step = forward ? 1 : -1
+        let nextIndex = ((index + step) % buttons.count + buttons.count) % buttons.count
+        return buttons[nextIndex]
+    }
+}

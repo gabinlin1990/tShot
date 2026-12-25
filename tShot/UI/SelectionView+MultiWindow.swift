@@ -169,11 +169,12 @@ extension SelectionView {
     /// 画顶部出图方式选择条（用当前 NSGraphicsContext，由叠加层离屏位图调用）
     func drawMultiWindowModeControl() {
         guard let layout = multiWindowModeControlLayout() else { return }
-        let pill = NSBezierPath(roundedRect: layout.frame, xRadius: 8, yRadius: 8)
-        NSColor(white: 0.07, alpha: 0.90).setFill()
+        let palette = PanelStyle.currentPalette
+        let pill = PanelStyle.panelPath(in: layout.frame, cornerRadius: 8, borderWidth: palette.borderWidth)
+        palette.fillColor.setFill()
         pill.fill()
-        NSColor(white: 1, alpha: 0.22).setStroke()
-        pill.lineWidth = 1
+        palette.borderColor.setStroke()
+        pill.lineWidth = palette.borderWidth
         pill.stroke()
 
         for button in layout.buttons {
@@ -181,12 +182,18 @@ extension SelectionView {
             if selected {
                 let fill = NSBezierPath(roundedRect: button.rect.insetBy(dx: 0.5, dy: 0.5),
                                         xRadius: 6, yRadius: 6)
-                NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: 0.95).setFill()
+                let opaque = palette.options.reduceTransparency || palette.options.increaseContrast
+                NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: opaque ? 1.0 : 0.95).setFill()
                 fill.fill()
+                if palette.options.increaseContrast {
+                    palette.textPrimary.setStroke()
+                    fill.lineWidth = 1
+                    fill.stroke()
+                }
             }
             let text = NSAttributedString(string: button.mode.title, attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: selected ? .semibold : .regular),
-                .foregroundColor: selected ? NSColor.white : NSColor(white: 1, alpha: 0.78)
+                .foregroundColor: selected ? palette.textPrimary : palette.textSecondary
             ])
             let size = text.size()
             text.draw(at: CGPoint(x: button.rect.midX - size.width / 2,

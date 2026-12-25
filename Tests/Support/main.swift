@@ -24,6 +24,8 @@ private let testRunners: [() -> Int] = [
     runRecordingTrimTests, runRecordingTrimExportTests, runAutoScrollPlanTests,
     runOutputTransformTests, runFileNameTemplateTests, runColorToolsTests,
     runVersionedSnapshotStoreTests, runSettingsFormLayoutTests, runTranslationTests,
+    runAutomationCommandTests,
+    runAccessibilityAuditTests,
 ]
 let failedCount = testRunners.reduce(0) { $0 + $1() }
 exit(failedCount == 0 ? 0 : 1)
