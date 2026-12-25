@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 开发：本地 CI 脚本（与线上 CI 同口径）
+- 新增 `scripts/ci-local.sh`：依次跑 `scripts/test.sh`（typecheck + 断言）与 `xcodebuild test`（验证 Xcode 工程 / `tShotTests` target 配置），零第三方依赖、不联网、`CODE_SIGNING_ALLOWED=NO`
+- 自动定位 Xcode：优先 `DEVELOPER_DIR`，其次 `xcode-select -p`，兜底 `/Applications/Xcode.app`（系统仅装 Command Line Tools 时也能跑）
+- `.githooks/pre-push` 改为执行 `scripts/ci-local.sh`；同步 `AGENTS.md`、`docs/TESTING.md`、`docs/DEVELOPMENT.md`
+
 ## [1.0.50] - 2026-12-25
 
 ### 调整：多窗口「独立截图」改为完整窗口网格平铺（互不重叠）

@@ -1,4 +1,4 @@
 #!/bin/bash
-# 本地提交前的护栏：push 前先跑 unit test + typecheck（等同于 CI）
-echo "==> pre-push：运行 scripts/test.sh"
-bash "$(git rev-parse --show-toplevel)/scripts/test.sh"
+# 本地提交前的护栏：push 前先跑本地 CI（scripts/test.sh + xcodebuild test，与线上 CI 同口径）
+echo "==> pre-push：运行 scripts/ci-local.sh"
+bash "$(git rev-parse --show-toplevel)/scripts/ci-local.sh"
