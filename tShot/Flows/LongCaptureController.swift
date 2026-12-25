@@ -158,6 +158,23 @@ final class LongCaptureController: @unchecked Sendable {
         )
         restorePreviousApp()
         startMonitoring()
+        scheduleDebugAutoScrollIfRequested()
+    }
+
+    /// 调试用（遥测调参）：`TSHOT_AUTO_SCROLL_AUTOSTART=1` 长截图起来后自动开滚，
+    /// `TSHOT_AUTO_SCROLL_SECONDS=20` 跑够秒数自己停。不设环境变量时什么都不做。
+    private func scheduleDebugAutoScrollIfRequested() {
+        guard let delay = AutoScrollFeature.debugAutostartDelay() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.isFinished, self.autoScrollEnabled, !self.autoScrollActive else { return }
+            self.startAutoScroll()
+        }
+        if let seconds = AutoScrollFeature.debugAutostopSeconds() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay + seconds) { [weak self] in
+                guard let self, self.autoScrollActive else { return }
+                self.stopAutoScroll(reason: .userRequested)
+            }
+        }
     }
 
     // MARK: - 悬浮层（选区边框 + 左侧预览面板）
@@ -343,6 +360,33 @@ final class LongCaptureController: @unchecked Sendable {
         if case .failed(let failure) = result {
             longCaptureLogger.info("长图这一帧没拼上: \(String(describing: failure))")
         }
+        if AutoScrollTrace.shared.isEnabled {
+            var frameTrace: [String: Any] = [
+                "canvasH": session.canvas?.height ?? -1,
+                "canvasW": session.canvas?.width ?? -1,
+                "failures": session.consecutiveFailures,
+                "alignRisk": session.hasAlignmentRisk,
+                "atLimit": session.isAtLimit,
+                "hint": shiftHint ?? -1,
+                "shiftFrac": shiftFraction ?? -1
+            ]
+            switch result {
+            case .started:
+                frameTrace["result"] = "started"
+                frameTrace["newLines"] = 0
+            case .appended(_, let newLines):
+                frameTrace["result"] = "appended"
+                frameTrace["newLines"] = newLines
+            case .ignored:
+                frameTrace["result"] = "ignored"
+            case .failed(let failure):
+                frameTrace["result"] = "failed"
+                frameTrace["failure"] = String(describing: failure)
+            case .limitReached:
+                frameTrace["result"] = "limitReached"
+            }
+            AutoScrollTrace.shared.emit("frame", frameTrace)
+        }
         return FrameOutcome(result: result, snapshot: makeSnapshot(), shiftFraction: shiftFraction)
     }
 
@@ -381,6 +425,16 @@ final class LongCaptureController: @unchecked Sendable {
         autoScrollFeedbackLock.lock()
         autoScrollFeedback = feedback
         autoScrollFeedbackLock.unlock()
+        if AutoScrollTrace.shared.isEnabled {
+            AutoScrollTrace.shared.emit("sync", [
+                "canvasH": session.canvas?.height ?? -1,
+                "canvasW": session.canvas?.width ?? -1,
+                "failures": session.consecutiveFailures,
+                "atLimit": session.isAtLimit,
+                "alignRisk": session.hasAlignmentRisk,
+                "version": canvasVersion
+            ])
+        }
 
         return CanvasSnapshot(preview: previewCache,
                               pixelWidth: session.canvas?.width ?? 0,
@@ -488,6 +542,22 @@ final class LongCaptureController: @unchecked Sendable {
             restorePreviousApp()
             let plan = AutoScrollPlan()
             let poster = AutoScrollEventPoster(location: selectionEventLocation())
+            let policy = plan.policy
+            AutoScrollTrace.shared.emit("start", [
+                "selW": Double(selectionScreenRect.width),
+                "selH": Double(selectionScreenRect.height),
+                "scale": Double(screen.backingScaleFactor),
+                "baseLines": Int(policy.baseLines),
+                "minLines": Int(policy.minLines),
+                "maxLines": Int(policy.maxLines),
+                "burstSteps": policy.burstSteps,
+                "stepIntervalMs": policy.stepInterval * 1000,
+                "pauseAfterBurstMs": policy.pauseAfterBurst * 1000,
+                "holdAfterFailureMs": policy.holdAfterFailure * 1000,
+                "recoveryStep": Int(policy.recoveryStep),
+                "failureStopThreshold": policy.failureStopThreshold,
+                "noProgressStopBeats": policy.noProgressStopBeats
+            ])
             // 鼠标点击事件（mouseDown/mouseUp）收尾后再把光标停进选区，避免 mouseUp 落到别的窗口
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
                 guard let self, self.autoScrollActive, !self.isFinished else { return }
@@ -511,6 +581,7 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 停止自动滚动（主线程）：立刻不再发事件，按钮回到「自动滚动」
     private func stopAutoScroll(reason: AutoScrollStopReason) {
+        AutoScrollTrace.shared.emit("stop", ["reason": String(describing: reason)])
         autoScrollActive = false
         autoScrollPermissionNotice = nil
         autoScrollStopNotice = AccessibilityLabels.autoScrollStopReason(reason)
@@ -539,19 +610,43 @@ final class LongCaptureController: @unchecked Sendable {
             autoScrollTimer?.schedule(deadline: .now() + 0.3, repeating: .never, leeway: .milliseconds(20))
             return
         }
-        let action = plan.next(currentAutoScrollFeedback())
+        let feedback = currentAutoScrollFeedback()
+        let linesBefore = plan.lines
+        let stepsBefore = plan.stepsInBurst
+        let action = plan.next(feedback)
         autoScrollPlan = plan
+        // 遥测（仅 `TSHOT_AUTOSCROLL_TRACE=1` 时开）：记这一拍「看到什么状态 → 做了什么」
+        var trace: [String: Any] = [
+            "fbFailures": feedback.consecutiveFailures,
+            "fbAtLimit": feedback.isAtLimit,
+            "fbAlignRisk": feedback.hasAlignmentRisk,
+            "fbCanvasH": feedback.canvasHeight ?? -1,
+            "linesBefore": Int(linesBefore),
+            "stepsBefore": stepsBefore,
+            "linesAfter": Int(plan.lines),
+            "totalSteps": plan.totalSteps,
+            "noProgressBeats": plan.noProgressBeats
+        ]
         switch action {
         case .scroll(let lines, let after):
-            _ = poster.scrollDown(lines: lines)
+            let posted = poster.scrollDown(lines: lines)
+            trace["act"] = "scroll"
+            trace["actLines"] = Int(lines)
+            trace["afterMs"] = after * 1000
+            trace["posted"] = posted
             autoScrollTimer?.schedule(deadline: .now() + after, repeating: .never, leeway: .milliseconds(10))
         case .wait(let after):
+            trace["act"] = "wait"
+            trace["afterMs"] = after * 1000
             autoScrollTimer?.schedule(deadline: .now() + after, repeating: .never, leeway: .milliseconds(10))
         case .stop(let reason):
+            trace["act"] = "stop"
+            trace["reason"] = String(describing: reason)
             DispatchQueue.main.async { [weak self] in
                 self?.stopAutoScroll(reason: reason)
             }
         }
+        AutoScrollTrace.shared.emit("tick", trace)
     }
 
     /// 会话状态摘要（读锁保护的副本，避免在自动滚动队列上等 workQueue）

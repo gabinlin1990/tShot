@@ -1397,6 +1397,25 @@ final class CaptureFlowController {
         alert.runModal()
     }
 
+    /// 调试用（自动滚动闭环遥测）：`TSHOT_LONGCAPTURE_DEBUG_RECT="x,y,w,h"`（CG 全局坐标，左上原点，
+    /// 单位点）→ 跳过选区遮罩直接进长截图，方便脚本重复跑同一块选区。
+    /// 不设环境变量时完全不生效。
+    func debugBeginLongCaptureFromEnvironmentIfRequested() {
+        guard let raw = ProcessInfo.processInfo.environment["TSHOT_LONGCAPTURE_DEBUG_RECT"],
+              !raw.isEmpty else { return }
+        let parts = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard parts.count == 4, parts[2] > 1, parts[3] > 1 else { return }
+        let primaryHeight = NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height
+            ?? NSScreen.screens.first?.frame.height ?? 1080
+        // CG（左上原点 y 向下）→ Cocoa 全局坐标（左下原点 y 向上）
+        let cocoaRect = CGRect(x: parts[0], y: primaryHeight - parts[1] - parts[3],
+                               width: parts[2], height: parts[3])
+        guard let screen = NSScreen.screens.first(where: {
+            $0.frame.contains(CGPoint(x: cocoaRect.midX, y: cocoaRect.midY))
+        }) else { return }
+        beginLongCapture(screen: screen, screenRect: cocoaRect.intersection(screen.frame))
+    }
+
     /// 从遮罩切到长截图模式：遮罩退场 → 还焦点给原 App → 选区滚动监测 + 左侧预览 + 实时拼接
     private func beginLongCapture(screen: NSScreen, screenRect: CGRect) {
         guard longCapture == nil else { return }
