@@ -64,7 +64,7 @@ extension RecordingFlowController {
                 self.closePreview(controller)
                 // 裁剪后的文件接管后续保存 / 丢弃，原临时文件立刻清掉（不留两份）
                 try? FileManager.default.removeItem(at: result.url)
-                recordingFlowLogger.info("录屏已裁剪：\(RecordingTrim.formatTime(trim.start))–\(RecordingTrim.formatTime(trim.end))（\(trim.duration, format: .fixed(precision: 2))s）")
+                recordingFlowLogger.info("录屏已裁剪：\(trim.segmentCount) 段 / 共保留 \(trim.duration, format: .fixed(precision: 2))s（\(trim.rangeText(), privacy: .public)）")
                 self.promptSave(trimmed, preferences: preferences)
             } catch {
                 controller.setTrimming(false)
