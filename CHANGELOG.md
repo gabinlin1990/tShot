@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 优化：长截图自动滚动默认显示 + 闭环步长 + 光标离开选区自动停止
+- `AutoScrollFeature.isEnabled` 默认改为显示（`false` 仍可用 defaults / `TSHOT_AUTO_SCROLL=0` 隐藏），预览面板默认出现「自动滚动 / 停止滚动」按钮
+- `AutoScrollPlan` 闭环步长：`Feedback` 增加 `canvasHeightPx` / `viewportHeightPx`；`AutoScrollPolicy.targetShiftFraction = 0.25`；用「画布高度增量 ÷ 已发滚轮行数」实测 lines→像素（1/2 平滑），按「选区帧高 × 目标比例 ÷ 每行像素」定步长；失败步长减半并退避，一轮后逐档恢复；未量到换算时保持原基准步长行为
+- `LongCaptureController` 把画布高度 + 选区帧高同步进反馈；`AutoScrollEventPoster` 带选区矩形，`cursorLeftSelection()` 检测到用户鼠标移出选区即停滚；新增 `AutoScrollStopReason.cursorLeftSelection` 及中英文提示
+- 测试：`AutoScrollPlanTests` 补闭环步长 / 实测换算 / 失败退避 / 最大步长夹取 / 默认开启 / 光标离开提示与选区矩形换算断言
+
 ### 新增：系统级自动化入口（快捷指令 App Intents + `tshot://` URL Scheme）
 - URL Scheme：`Config/Info.plist` 注册 `tshot`（`CFBundleURLTypes`）；`tshot://<动作>` 支持 `capture` / `capture-fullscreen` / `capture-window` / `ocr` / `color-picker` / `pin-latest` / `history` / `repeat-last`。只接受单个动作，不带参数（带 query / fragment / 额外路径 / 未知动作会明确拒绝）；未启动时先缓存，`applicationDidFinishLaunching` 后补发
 - 快捷指令：新增 8 个 App Intents（每个动作一个 `AppIntent`，`openAppWhenRun = true`）+ `AutomationShortcutsProvider` 中英短语；动作标题 / 描述由系统本地化资源（`en.lproj` / `zh-Hans.lproj` 的 `Localizable.strings`）提供

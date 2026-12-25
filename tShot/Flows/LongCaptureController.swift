@@ -86,6 +86,8 @@ final class LongCaptureController: @unchecked Sendable {
     /// workQueue 刷预览时不再碰 NSScreen）
     private let previewPixelWidth: Int
     private let previewViewportAspect: CGFloat
+    /// 选区帧高（像素）：自动滚动按「帧高 × 目标比例」估每步该滚多少行
+    private let viewportPixelHeight: Int
     /// 是否启用自动滚动（默认隐藏；后台 UserDefaults/环境变量开启）
     private let autoScrollEnabled: Bool
     /// 命名上下文（`{app}` / `{title}` / `{seq}`）：进长截图那一刻的，保存面板用（`{seq}` 保留原值，不重复计数）
@@ -146,6 +148,7 @@ final class LongCaptureController: @unchecked Sendable {
         let backingScale = max(1, screen.backingScaleFactor)
         self.previewPixelWidth = max(1, Int((previewRect.width * backingScale).rounded()))
         self.previewViewportAspect = previewRect.width > 0 ? previewRect.height / previewRect.width : 1
+        self.viewportPixelHeight = max(1, Int((selectionScreenRect.height * backingScale).rounded()))
     }
 
     func start() {
@@ -373,10 +376,12 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 工作队列上：按当前会话状态做一个预览快照（只带缩略预览图 + 尺寸，不带画布像素）
     private func makeSnapshot() -> CanvasSnapshot {
-        // 自动滚动要看同一份会话状态（连续失败 / 到上限 / 对齐风险）：顺手同步给它的队列
+        // 自动滚动要看同一份会话状态（连续失败 / 到上限 / 对齐风险）以及实测进度（画布高度）
         let feedback = AutoScrollPlan.Feedback(consecutiveFailures: session.consecutiveFailures,
                                                isAtLimit: session.isAtLimit,
-                                               hasAlignmentRisk: session.hasAlignmentRisk)
+                                               hasAlignmentRisk: session.hasAlignmentRisk,
+                                               canvasHeightPx: session.canvas?.height ?? 0,
+                                               viewportHeightPx: viewportPixelHeight)
         autoScrollFeedbackLock.lock()
         autoScrollFeedback = feedback
         autoScrollFeedbackLock.unlock()
@@ -486,7 +491,8 @@ final class LongCaptureController: @unchecked Sendable {
             // 点按钮时前台还是底层 App；再让出一次激活，保证滚轮落在它身上
             restorePreviousApp()
             let plan = AutoScrollPlan()
-            let poster = AutoScrollEventPoster(location: selectionEventLocation())
+            let poster = AutoScrollEventPoster(location: selectionEventLocation(),
+                                               selectionRect: selectionEventRect())
             // 鼠标点击事件（mouseDown/mouseUp）收尾后再把光标停进选区，避免 mouseUp 落到别的窗口
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
                 guard let self, self.autoScrollActive, !self.isFinished else { return }
@@ -538,6 +544,15 @@ final class LongCaptureController: @unchecked Sendable {
             autoScrollTimer?.schedule(deadline: .now() + 0.3, repeating: .never, leeway: .milliseconds(20))
             return
         }
+        // 用户把鼠标挪出选区：滚轮事件会按真实光标落到别的窗口，立刻停（不再发事件）
+        if poster.cursorLeftSelection() {
+            autoScrollTimer?.cancel()
+            autoScrollTimer = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.stopAutoScroll(reason: .cursorLeftSelection)
+            }
+            return
+        }
         let action = plan.next(currentAutoScrollFeedback())
         autoScrollPlan = plan
         switch action {
@@ -562,11 +577,21 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 滚动事件落点：选区中心（CGEvent 全局坐标，左上原点），不挪用户的鼠标光标
     private func selectionEventLocation() -> CGPoint {
-        let primaryHeight = NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height
+        AutoScrollGeometry.eventLocation(forCocoaGlobalRect: selectionScreenRect,
+                                         primaryScreenHeight: primaryScreenHeight())
+    }
+
+    /// 选区在 CGEvent 坐标系里的矩形（判断光标是否移出选区用）
+    private func selectionEventRect() -> CGRect {
+        AutoScrollGeometry.eventRect(forCocoaGlobalRect: selectionScreenRect,
+                                     primaryScreenHeight: primaryScreenHeight())
+    }
+
+    /// 主屏高度（CGEvent 左上原点换算用）
+    private func primaryScreenHeight() -> CGFloat {
+        NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height
             ?? NSScreen.screens.first?.frame.height
             ?? screen.frame.height
-        return AutoScrollGeometry.eventLocation(forCocoaGlobalRect: selectionScreenRect,
-                                                primaryScreenHeight: primaryHeight)
     }
 
     /// 当前画布图片（导出用）：在工作队列上同步拿（CGImage 零拷贝借画布内存，provider 会 retain 画布对象，
