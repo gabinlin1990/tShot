@@ -106,7 +106,84 @@ enum SelectionGeometry {
 
     /// 拉伸：基于按下那一刻的 base 矩形，只改手柄对应的边；
     /// 拖过对边用 min/abs 归一化（自动翻转，不会出现负宽高）。
-    static func resized(base: CGRect, handle: Handle, to point: CGPoint) -> CGRect {
+    ///
+    /// `proportional`（按住 Shift）：锁住 base 的宽高比。
+    /// - 四角手柄：对角锚点固定，按「主方向」缩放比例整体放大 / 缩小（拖过对角沿该轴翻转）；
+    /// - 四边中点手柄：对边固定，另一维以中线为中心等比伸缩。
+    /// `bounds` 非空时把等比 scale 夹到不越出 bounds 的最大值（四角锚点在对角、边手柄垂直方向居中）。
+    static func resized(base: CGRect, handle: Handle, to point: CGPoint,
+                        proportional: Bool = false, bounds: CGRect? = nil) -> CGRect {
+        guard proportional, base.width > 0, base.height > 0 else {
+            return resizedFree(base: base, handle: handle, to: point)
+        }
+
+        switch handle {
+        case .bottomLeft, .bottomRight, .topLeft, .topRight:
+            let anchor: CGPoint
+            let outwardX: CGFloat
+            let outwardY: CGFloat
+            switch handle {
+            case .topRight:
+                anchor = CGPoint(x: base.minX, y: base.minY); outwardX = 1; outwardY = 1
+            case .topLeft:
+                anchor = CGPoint(x: base.maxX, y: base.minY); outwardX = -1; outwardY = 1
+            case .bottomRight:
+                anchor = CGPoint(x: base.minX, y: base.maxY); outwardX = 1; outwardY = -1
+            default:
+                anchor = CGPoint(x: base.maxX, y: base.maxY); outwardX = -1; outwardY = -1
+            }
+            let dx = point.x - anchor.x
+            let dy = point.y - anchor.y
+            let signX = dx == 0 ? outwardX : (dx > 0 ? 1 : -1)
+            let signY = dy == 0 ? outwardY : (dy > 0 ? 1 : -1)
+            var scale = max(abs(dx) / base.width, abs(dy) / base.height)
+            if let bounds {
+                let roomX = signX > 0 ? bounds.maxX - anchor.x : anchor.x - bounds.minX
+                let roomY = signY > 0 ? bounds.maxY - anchor.y : anchor.y - bounds.minY
+                scale = min(scale, max(0, roomX / base.width), max(0, roomY / base.height))
+            }
+            let width = base.width * scale
+            let height = base.height * scale
+            return CGRect(x: signX > 0 ? anchor.x : anchor.x - width,
+                          y: signY > 0 ? anchor.y : anchor.y - height,
+                          width: width, height: height)
+
+        case .left, .right:
+            let anchorX = handle == .right ? base.minX : base.maxX
+            let outward: CGFloat = handle == .right ? 1 : -1
+            let dx = point.x - anchorX
+            let sign = dx == 0 ? outward : (dx > 0 ? 1 : -1)
+            var scale = abs(dx) / base.width
+            if let bounds {
+                let verticalRoom = min(base.midY - bounds.minY, bounds.maxY - base.midY)
+                scale = min(scale, max(0, 2 * verticalRoom / base.height))
+            }
+            let width = base.width * scale
+            let height = base.height * scale
+            return CGRect(x: sign > 0 ? anchorX : anchorX - width,
+                          y: base.midY - height / 2,
+                          width: width, height: height)
+
+        case .top, .bottom:
+            let anchorY = handle == .top ? base.minY : base.maxY
+            let outward: CGFloat = handle == .top ? 1 : -1
+            let dy = point.y - anchorY
+            let sign = dy == 0 ? outward : (dy > 0 ? 1 : -1)
+            var scale = abs(dy) / base.height
+            if let bounds {
+                let horizontalRoom = min(base.midX - bounds.minX, bounds.maxX - base.midX)
+                scale = min(scale, max(0, 2 * horizontalRoom / base.width))
+            }
+            let width = base.width * scale
+            let height = base.height * scale
+            return CGRect(x: base.midX - width / 2,
+                          y: sign > 0 ? anchorY : anchorY - height,
+                          width: width, height: height)
+        }
+    }
+
+    /// 自由拉伸（不锁比例）：只改被拖的边，拖过对边自动翻转。
+    private static func resizedFree(base: CGRect, handle: Handle, to point: CGPoint) -> CGRect {
         var minX = base.minX
         var maxX = base.maxX
         var minY = base.minY

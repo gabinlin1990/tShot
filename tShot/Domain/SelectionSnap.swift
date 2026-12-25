@@ -226,12 +226,16 @@ enum SelectionSnap {
     }
 
     /// 拉伸吸附：只吸附被拖动的边，其余边保持 base 不变；结果夹在 bounds 内
+    /// `proportional`（按住 Shift）：吸附后按 base 宽高比等比缩放，等比结果同样不越出 bounds
     static func resized(base: CGRect, handle: SelectionGeometry.Handle, to point: CGPoint,
                         candidates: Candidates, bounds: CGRect,
+                        proportional: Bool = false,
                         threshold: CGFloat = SelectionSnap.threshold) -> CGRect {
         let snapped = snapDraggedPoint(point, handle: handle, candidates: candidates, base: base,
                                        threshold: threshold)
-        return SelectionGeometry.resized(base: base, handle: handle, to: clamped(snapped, in: bounds))
+        return SelectionGeometry.resized(base: base, handle: handle,
+                                         to: clamped(snapped, in: bounds),
+                                         proportional: proportional, bounds: bounds)
     }
 
     /// 整体移动时的吸附偏移：矩形的两条平行边里离候选最近、且候选边与矩形垂向跨度有交叠的那个（没有 → 0）

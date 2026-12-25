@@ -205,7 +205,7 @@ extension SelectionView {
         // 跨屏选区：拖框用「没夹回本屏」的原始点，选区才能越过本屏边缘延伸到相邻屏
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
         let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
-        let square = event.modifierFlags.contains(.shift)       // 按住 Shift 约束正方形
+        let square = event.modifierFlags.contains(.shift)       // 按住 Shift 建框约束正方形 / 拉伸锁宽高比
         let centered = event.modifierFlags.contains(.control)   // 按住 Control 从中心缩放
         switch drag.mode {
         case .creating:
@@ -218,10 +218,12 @@ extension SelectionView {
             selection = snappedMovedRect(to: point, grabOffset: drag.moveGrabOffset, snapping: snapping)
             updateSnapGuides(for: selection, snapping: snapping)
         case .resizing(let handle):
-            // 拉伸选区：只吸附被拖的边（跨屏时允许越过本屏边缘）
+            // 拉伸选区：只吸附被拖的边（跨屏时允许越过本屏边缘）；Shift 锁宽高比
             selection = allowsCrossScreenSelection
-                ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping)
-                : snappedResizedRect(handle, to: point, snapping: snapping)
+                ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping,
+                                                proportional: square)
+                : snappedResizedRect(handle, to: point, snapping: snapping,
+                                     proportional: square)
             updateSnapGuides(for: selection, snapping: snapping)
         case .drawingAnnotation:
             updateDraft(to: point)
@@ -268,7 +270,7 @@ extension SelectionView {
         // 跨屏选区：松手时也按未夹取的原始点算，选区才停得住（不回弹到本屏边缘）
         let freePoint = allowsCrossScreenSelection ? rawPoint : point
         let snapping = !event.modifierFlags.contains(.option)   // 按住 Option 临时关吸附
-        let square = event.modifierFlags.contains(.shift)       // 按住 Shift 约束正方形
+        let square = event.modifierFlags.contains(.shift)       // 按住 Shift 建框约束正方形 / 拉伸锁宽高比
         let centered = event.modifierFlags.contains(.control)   // 按住 Control 从中心缩放
         switch drag.mode {
         case .creating:
@@ -281,8 +283,10 @@ extension SelectionView {
             selection = snappedMovedRect(to: point, grabOffset: drag.moveGrabOffset, snapping: snapping)
         case .resizing(let handle):
             selection = allowsCrossScreenSelection
-                ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping)
-                : snappedResizedRect(handle, to: point, snapping: snapping)
+                ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping,
+                                                proportional: square)
+                : snappedResizedRect(handle, to: point, snapping: snapping,
+                                     proportional: square)
         case .drawingAnnotation:
             updateDraft(to: point)
             finishDraft()

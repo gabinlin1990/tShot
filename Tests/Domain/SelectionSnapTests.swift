@@ -300,6 +300,23 @@ func runSelectionSnapTests() -> Int {
                                                 centered: true),
                  windowA, "centered 不改变单击选窗口")
 
+    // MARK: 13) 拉伸按住 Shift（proportional）：吸附后锁宽高比，结果仍夹在 bounds 内
+
+    let aspectBase = CGRect(x: 100, y: 200, width: 200, height: 150)   // 4:3，x 100..300 y 200..350
+    tb.expectEqual(SelectionSnap.resized(base: aspectBase, handle: .right, to: CGPoint(x: 696, y: 320),
+                                        candidates: candidates, bounds: screen, proportional: true),
+                   CGRect(x: 100, y: 50, width: 600, height: 450),
+                   "Shift 右边：吸附到 700 后按 4:3 放大，高度以中线为中心伸缩")
+    tb.expectEqual(SelectionSnap.resized(base: CGRect(x: 100, y: 700, width: 200, height: 100),
+                                        handle: .topRight, to: CGPoint(x: 696, y: 896),
+                                        candidates: candidates, bounds: screen, proportional: true),
+                   CGRect(x: 100, y: 700, width: 400, height: 200),
+                   "Shift 四角等比 + 吸附 + bounds：宽方向要 3x、顶边只够 2x → 按顶边夹回 400×200")
+    tb.expectEqual(SelectionSnap.resized(base: aspectBase, handle: .right, to: CGPoint(x: 696, y: 320),
+                                        candidates: candidates, bounds: screen),
+                   CGRect(x: 100, y: 200, width: 600, height: 150),
+                   "不按 Shift 仍走原自由拉伸")
+
     if tb.failures == 0 {
         print("✅ SelectionSnap \(tb.checks) 项断言全部通过")
     } else {
