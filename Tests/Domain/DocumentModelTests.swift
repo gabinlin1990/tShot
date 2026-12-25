@@ -56,6 +56,39 @@ func runDocumentModelTests() -> Int {
     let redoDoc = history.redo(current: undoDoc)!
     tb.expect(redoDoc.contains(id: addedID), "重做后新加的标注回来（同一 id）")
 
+    // MARK: 2.5) 图层顺序（上移 / 下移一层）：单个 / 连续多选 / 不连续多选 / 边界不动
+
+    func makeLayer(_ name: String) -> Annotation {
+        Annotation(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 10)), color: red, lineWidth: 2)
+    }
+    let layerA = makeLayer("A"), layerB = makeLayer("B"), layerC = makeLayer("C"), layerD = makeLayer("D")
+    let layers = [layerA, layerB, layerC, layerD]
+    func names(_ list: [Annotation]) -> [String] {
+        list.map { item in
+            if item.id == layerA.id { return "A" }
+            if item.id == layerB.id { return "B" }
+            if item.id == layerC.id { return "C" }
+            if item.id == layerD.id { return "D" }
+            return "?"
+        }
+    }
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerA.id], move: .forward)),
+                   ["B", "A", "C", "D"], "A 上移一层")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerD.id], move: .forward)),
+                   ["A", "B", "C", "D"], "最顶层再上移不动")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerA.id], move: .backward)),
+                   ["A", "B", "C", "D"], "最底层再下移不动")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerD.id], move: .backward)),
+                   ["A", "B", "D", "C"], "D 下移一层")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerA.id, layerB.id], move: .forward)),
+                   ["C", "A", "B", "D"], "连续多选 A+B 整体上移越过 C")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerC.id, layerD.id], move: .backward)),
+                   ["A", "C", "D", "B"], "连续多选 C+D 整体下移越过 B")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [layerA.id, layerC.id], move: .forward)),
+                   ["B", "A", "D", "C"], "不连续多选 A+C 各自上移一层（保持相对顺序）")
+    tb.expectEqual(names(AnnotationDocument.reordered(layers, selectedIDs: [], move: .forward)),
+                   ["A", "B", "C", "D"], "没选中任何标注 → 原样返回")
+
     // MARK: 3) ToolStyleStore：各工具独立属性
 
     var store = ToolStyleStore()
@@ -70,7 +103,8 @@ func runDocumentModelTests() -> Int {
     tb.expect(store.style(for: .rectangle).color.isEqual(ToolStyleStore.defaultColor), "方框默认主题红")
     tb.expect(store.style(for: .ellipse).color.isEqual(ToolStyleStore.defaultColor), "椭圆默认主题红")
     tb.expect(store.style(for: .line).color.isEqual(ToolStyleStore.defaultColor), "直线默认主题红")
-    tb.expectEqual(ToolStyleStore.defaultStyles.count, 9, "9 种工具都有默认样式")
+    tb.expectEqual(ToolStyleStore.defaultStyles.count, 10, "10 种工具都有默认样式")
+    tb.expectClose(store.style(for: .eraser).lineWidth, 24, "橡皮擦默认直径 24")
 
     store.setColor(blue, for: .rectangle)
     tb.expect(store.style(for: .rectangle).color.isEqual(blue), "改方框颜色")

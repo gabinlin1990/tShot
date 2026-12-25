@@ -47,8 +47,8 @@ extension SelectionView {
                 return
             }
         }
-        // 选中标注的编辑键：Delete / Backspace 删除、⌘D 复制（都可撤销，走同一套历史）
-        if selectedAnnotationIndex != nil {
+        // 选中标注的编辑键：Delete / Backspace 删除、⌘D 复制（都可撤销，走同一套历史；多选对整组生效）
+        if !selectedAnnotationIndices.isEmpty {
             if event.keyCode == 51 || event.keyCode == 117 {
                 deleteSelectedAnnotation()
                 return
@@ -111,7 +111,8 @@ extension SelectionView {
                                                        isRecordingPicker: isRecordingPicker,
                                                        hasValidSelection: hasValidSelection,
                                                        canUndo: history.canUndo,
-                                                       canRedo: history.canRedo) {
+                                                       canRedo: history.canRedo,
+                                                       hasSelectedAnnotation: !selectedAnnotationIndices.isEmpty) {
             showShortcutFeedback(reason)
             return
         }
@@ -135,6 +136,10 @@ extension SelectionView {
             flipOutputHorizontally()
         case .flipVertical:
             flipOutputVertically()
+        case .bringForward:
+            reorderSelectedAnnotations(.forward)
+        case .sendBackward:
+            reorderSelectedAnnotations(.backward)
         case .save:
             save()
         case .confirm:
@@ -152,13 +157,20 @@ extension SelectionView {
         }
     }
 
-    /// 方向键平移：选中标注 → 移动标注；否则 → 移动选区（分别夹在选区 / 屏幕内）
+    /// 方向键平移：选中标注 → 移动标注（多选整组一起移）；否则 → 移动选区（分别夹在选区 / 屏幕内）
     func nudgeFocused(dx: CGFloat, dy: CGFloat) {
-        if let index = selectedAnnotationIndex {
+        let indices = selectedAnnotationIndices
+        if !indices.isEmpty {
+            let shapes = indices.map { annotations[$0].shape }
+            let delta = AnnotationGeometry.clampedDelta(
+                for: shapes, delta: CGSize(width: dx, height: dy), within: selection
+            )
             performEdit {
-                annotations[index].shape = AnnotationGeometry.movedShape(
-                    annotations[index].shape, delta: CGSize(width: dx, height: dy), within: selection
-                )
+                for index in indices {
+                    annotations[index].shape = AnnotationGeometry.movedShape(
+                        annotations[index].shape, delta: delta, within: selection
+                    )
+                }
             }
             needsDisplay = true
             return

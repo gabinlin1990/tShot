@@ -14,6 +14,7 @@ struct SelectionDragState {
         case moving                     // 按住选区内部：整体移动
         case resizing(SelectionGeometry.Handle)   // 按住选区边/角手柄：拉伸
         case drawingAnnotation          // 标注模式下：正在画新标注（方框 / 椭圆 / 箭头 / 直线 / …）
+        case erasing                    // 橡皮擦工具：沿着拖动路径擦画笔 / 高亮笔笔迹
         case movingAnnotation           // 拖已选中的标注：整体平移
         case resizingAnnotation(AnnotationHandle) // 拖标注的手柄：改坐标（方框/椭圆四角 / 箭头、直线两端）
         case pickerWheel                // 色盘滚轮里拖
@@ -29,8 +30,14 @@ struct SelectionDragState {
 
     // 标注
     var draftAnnotation: Annotation?       // 正在拖的新标注
-    var annotationDragBase: Annotation?    // 移动/调整标注时：按下前的状态
+    var annotationDragBase: Annotation?    // 调整单个标注时：按下前的状态
+    /// 拖动标注前：所有被拖标注的快照（多选整组拖动用；单选时也有一项）
+    var annotationDragBases: [Annotation] = []
     var annotationDragStart: CGPoint = .zero
+
+    // 橡皮擦：按下前的标注快照 + 累计擦除路径（每次拖动从快照重算，松手整体提交一次历史）
+    var eraseBaseAnnotations: [Annotation] = []
+    var eraserPath: [CGPoint] = []
 
     /// 系统把 ⌃+左键 当右键事件送来时的按下起点（按住 ⌃ 拖动 = 从中心建选区）
     var controlDragAnchor: CGPoint?

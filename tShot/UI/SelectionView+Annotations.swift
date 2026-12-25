@@ -28,12 +28,13 @@ extension SelectionView {
         applyFontFamily(family)
     }
 
-    /// 换字体：选中文本标注时改它；同时成为文本工具的当前字体
+    /// 换字体：选中文本标注时改所有选中的文本；同时成为文本工具的当前字体
     func applyFontFamily(_ family: String) {
         performEdit {
-            if let index = selectedAnnotationIndex,
-               case .text(let rect, let text, _) = annotations[index].shape {
-                annotations[index].shape = .text(rect: rect, text: text, fontFamily: family)
+            for index in selectedAnnotationIndices {
+                if case .text(let rect, let text, _) = annotations[index].shape {
+                    annotations[index].shape = .text(rect: rect, text: text, fontFamily: family)
+                }
             }
             styleStore.setTextFontFamily(family)
         }
@@ -64,12 +65,13 @@ extension SelectionView {
         applyRedactionStyle(styles[sender.tag])
     }
 
-    /// 换打码样式：选中打码标注时立即改它（可撤销），同时成为打码工具的当前样式并持久化
+    /// 换打码样式：选中打码标注时立即改所有选中的打码（可撤销），同时成为打码工具的当前样式并持久化
     func applyRedactionStyle(_ style: RedactionStyle) {
         performEdit {
-            if let index = selectedAnnotationIndex,
-               case .redaction(let rect, _) = annotations[index].shape {
-                annotations[index].shape = .redaction(rect: rect, style: style)
+            for index in selectedAnnotationIndices {
+                if case .redaction(let rect, _) = annotations[index].shape {
+                    annotations[index].shape = .redaction(rect: rect, style: style)
+                }
             }
             styleStore.setRedactionStyle(style)
         }
@@ -185,9 +187,7 @@ extension SelectionView {
             performEdit {
                 if isBlank {
                     annotations.remove(at: index)
-                    if session.selectedAnnotationID == editingID {
-                        session.setSelectedAnnotation(nil)
-                    }
+                    session.removeFromSelection(id: editingID)
                 } else if case .text(_, _, let oldFamily) = annotations[index].shape {
                     annotations[index].shape = .text(rect: rect, text: text, fontFamily: oldFamily)
                 }

@@ -177,33 +177,43 @@ func runToolbarLayoutTests() -> Int {
     // MARK: 7) 9 个工具（椭圆 / 直线加入）：整行宽度 + 窄屏不溢出屏幕
 
     let allTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
-                                      .brush, .highlighter, .text, .step, .mosaic]
-    let nine = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: false,
-                                           styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
-    guard let nineLayout = nine else { tb.expect(false, "9 个工具应能布局"); return tb.failures }
-    tb.expectEqual(nineLayout.toolRects.count, 9, "9 个工具按钮")
-    // toolsWidth = 9*30 + 8*4 = 302；+16 + rightWidth 234 = 552；+padding 16 = 568（1000 宽屏放得下）
-    tb.expectClose(nineLayout.frame.width, 568, "9 个工具行宽 568（宽屏不收窄）")
-    tb.expectClose(nineLayout.toolRects[0].width, SelectionToolbarMetrics.toolWidth, "宽屏下工具宽度保持 30（与右侧按钮同宽）")
-    tb.expectClose(nineLayout.toolRects[1].minX - nineLayout.toolRects[0].maxX, 4, "椭圆按钮紧挨方框（间距 4）")
-    tb.expect(nineLayout.toolRects[8].maxX < nineLayout.pinRect.minX, "第 9 个工具（马赛克）不与右侧按钮重叠")
-    tb.expectEqual(nineLayout.item(at: CGPoint(x: nineLayout.toolRects[1].midX, y: nineLayout.toolRects[1].midY),
+                                      .brush, .highlighter, .eraser, .text, .step, .mosaic]
+    let ten = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: false,
+                                          styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
+    guard let tenLayout = ten else { tb.expect(false, "10 个工具应能布局"); return tb.failures }
+    tb.expectEqual(tenLayout.toolRects.count, 10, "10 个工具按钮")
+    // toolsWidth = 10*30 + 9*4 = 336；+16 + rightWidth 234 = 586；+padding 16 = 602（1000 宽屏放得下）
+    tb.expectClose(tenLayout.frame.width, 602, "10 个工具行宽 602（宽屏不收窄）")
+    tb.expectClose(tenLayout.toolRects[0].width, SelectionToolbarMetrics.toolWidth, "宽屏下工具宽度保持 30（与右侧按钮同宽）")
+    tb.expectClose(tenLayout.toolRects[1].minX - tenLayout.toolRects[0].maxX, 4, "椭圆按钮紧挨方框（间距 4）")
+    tb.expect(tenLayout.toolRects[9].maxX < tenLayout.pinRect.minX, "第 10 个工具（马赛克）不与右侧按钮重叠")
+    tb.expectEqual(tenLayout.item(at: CGPoint(x: tenLayout.toolRects[1].midX, y: tenLayout.toolRects[1].midY),
                                  tools: allTools), .tool(.ellipse), "点第 2 个工具 → 椭圆")
-    tb.expectEqual(nineLayout.item(at: CGPoint(x: nineLayout.toolRects[3].midX, y: nineLayout.toolRects[3].midY),
+    tb.expectEqual(tenLayout.item(at: CGPoint(x: tenLayout.toolRects[3].midX, y: tenLayout.toolRects[3].midY),
                                  tools: allTools), .tool(.line), "点第 4 个工具 → 直线")
+    tb.expectEqual(tenLayout.item(at: CGPoint(x: tenLayout.toolRects[6].midX, y: tenLayout.toolRects[6].midY),
+                                 tools: allTools), .tool(.eraser), "点第 7 个工具 → 橡皮擦")
 
-    // 窄屏（放不下 568 + 两侧 8）：工具按钮收窄，整行不溢出屏幕
-    let narrowBounds = CGRect(x: 0, y: 0, width: 560, height: 800)
+    // 窄屏（放不下 602 + 两侧 8）：工具按钮收窄，整行不溢出屏幕
+    let narrowBounds = CGRect(x: 0, y: 0, width: 600, height: 800)
     let narrow = SelectionToolbarLayout.make(selection: CGRect(x: 100, y: 300, width: 80, height: 60),
                                              bounds: narrowBounds, showsAttributes: false,
                                              styleKind: .rectangle, toolCount: allTools.count, colorCount: 5)
     guard let narrowLayout = narrow else { tb.expect(false, "窄屏也能布局"); return tb.failures }
-    tb.expectEqual(narrowLayout.toolRects.count, 9, "窄屏下 9 个工具都在（不丢工具）")
+    tb.expectEqual(narrowLayout.toolRects.count, 10, "窄屏下 10 个工具都在（不丢工具）")
     tb.expect(narrowLayout.toolRects[0].width < SelectionToolbarMetrics.toolWidth, "窄屏：工具按钮收窄")
     tb.expect(narrowLayout.toolRects[0].width >= SelectionToolbarMetrics.minToolWidth, "窄屏：工具按钮不低于最小宽度")
     tb.expect(narrowLayout.frame.minX >= 8, "窄屏：左边距不小于 8（不溢出屏幕左侧）")
     tb.expect(narrowLayout.frame.maxX <= narrowBounds.width - 8, "窄屏：右边不溢出屏幕")
-    tb.expect(narrowLayout.toolRects[8].maxX < narrowLayout.pinRect.minX, "窄屏：工具仍不与右侧按钮重叠")
+    tb.expect(narrowLayout.toolRects[9].maxX < narrowLayout.pinRect.minX, "窄屏：工具仍不与右侧按钮重叠")
+
+    // 橡皮擦属性区：不显示颜色圆点 / 字体 / 类型，只留橡皮大小滑块
+    let eraserLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                   styleKind: .eraser, toolCount: allTools.count, colorCount: 5)
+    guard let eraser = eraserLayout else { tb.expect(false, "橡皮擦应能布局"); return tb.failures }
+    tb.expect(eraser.colorRects.isEmpty && eraser.customColorRect == nil, "橡皮擦不显示颜色区")
+    tb.expect(eraser.fontButtonRect == nil && eraser.typeButtonRect == nil, "橡皮擦不显示字体 / 类型按钮")
+    tb.expect(eraser.sliderTrackRect != nil && eraser.sliderValueRect != nil, "橡皮擦保留大小滑块")
 
     // 极窄屏：工具按钮收到最小宽度，至少不溢出屏幕左侧
     let tinyBounds = CGRect(x: 0, y: 0, width: 300, height: 800)

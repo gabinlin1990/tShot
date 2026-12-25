@@ -173,6 +173,8 @@ enum AccessibilityLabels {
             return L10n.t("没有可撤销的操作", "Nothing to undo")
         case .nothingToRedo:
             return L10n.t("没有可重做的操作", "Nothing to redo")
+        case .noSelectedAnnotation:
+            return L10n.t("先选中标注", "Select an annotation first")
         case .noColorUnderCursor:
             return L10n.t("光标下没有可取的颜色", "No color under the cursor")
         }

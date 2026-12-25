@@ -70,6 +70,7 @@ enum SelectionToolbarTooltip {
                 return L10n.t("马赛克格子大小：%@（拖动调整）", "Mosaic block size: %@ (drag)", text)
             }
         case .highlighter: return L10n.t("高亮粗细：%@（拖动调整）", "Highlighter width: %@ (drag)", text)
+        case .eraser: return L10n.t("橡皮大小：%@（拖动调整）", "Eraser size: %@ (drag)", text)
         case .step: return L10n.t("序号大小：%@（拖动调整）", "Step size: %@ (drag)", text)
         default: return L10n.t("线宽：%@（拖动调整）", "Line width: %@ (drag)", text)
         }

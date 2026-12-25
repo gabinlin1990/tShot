@@ -378,6 +378,31 @@ enum SelectionToolbarPainter {
             color.setFill()
             path.fill()
             return
+        case .eraser:
+            // 斜放的橡皮块 + 底边擦痕
+            let eraser = NSBezierPath()
+            eraser.lineWidth = 1.8
+            eraser.lineCapStyle = .round
+            eraser.lineJoinStyle = .round
+            eraser.move(to: CGPoint(x: center.x - 7, y: center.y - 3))
+            eraser.line(to: CGPoint(x: center.x - 1, y: center.y + 5))
+            eraser.line(to: CGPoint(x: center.x + 6, y: center.y + 5))
+            eraser.line(to: CGPoint(x: center.x + 1, y: center.y - 3))
+            eraser.close()
+            eraser.move(to: CGPoint(x: center.x - 7, y: center.y - 3))
+            eraser.line(to: CGPoint(x: center.x - 3, y: center.y - 8))
+            eraser.line(to: CGPoint(x: center.x + 4, y: center.y - 8))
+            eraser.line(to: CGPoint(x: center.x + 7, y: center.y - 3))
+            color.setStroke()
+            eraser.stroke()
+            let sweep = NSBezierPath()
+            sweep.lineWidth = 1.6
+            sweep.lineCapStyle = .round
+            sweep.move(to: CGPoint(x: center.x - 7, y: center.y - 8.5))
+            sweep.line(to: CGPoint(x: center.x + 7, y: center.y - 8.5))
+            color.withAlphaComponent(0.55).setStroke()
+            sweep.stroke()
+            return
         }
         color.setStroke()
         path.stroke()

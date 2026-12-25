@@ -11,11 +11,13 @@ extension SelectionView {
             beginMultiWindowPicking()
         }
         handleMouseDown(atPoint: clamped(convert(event.locationInWindow, from: nil)),
-                        clickCount: event.clickCount)
+                        clickCount: event.clickCount,
+                        modifiers: event.modifierFlags)
     }
 
     /// 按下处理（左键；以及按住 ⌃ 拖动时由右键事件转进来的那一路，起点用按下那一刻的位置）
-    func handleMouseDown(atPoint point: CGPoint, clickCount: Int) {
+    /// - Parameter modifiers: 当前修饰键（⌘/⇧ 点标注 = 多选切换；其它路径默认空）
+    func handleMouseDown(atPoint point: CGPoint, clickCount: Int, modifiers: NSEvent.ModifierFlags = []) {
         // 跨屏截图已选满两块屏：其它屏暂时不响应新框选（避免第三块屏也起选区）
         if crossScreenSelectionBlocked { return }
         cursorPoint = point                       // 十字线 / 放大镜跟着光标
@@ -99,6 +101,18 @@ extension SelectionView {
             return
         }
 
+        // ①.4 ⌘ / ⇧ 点已有标注 → 多选切换（加入 / 移出选中集合；不进入拖动，避免误移整组）
+        if !isRecordingPicker, !isMultiWindowPicking,
+           modifiers.intersection([.command, .shift]).isEmpty == false,
+           modifiers.intersection([.option, .control]).isEmpty,
+           let index = SelectionInteraction.annotationIndex(at: point, annotations: annotations) {
+            session.toggleAnnotationSelection(id: annotations[index].id)
+            syncStyleFromSelectedAnnotation()
+            needsDisplay = true
+            postAccessibilityLayoutChanged()
+            return
+        }
+
         // ①.5 双击已有文本标注 → 重新进入原位文字编辑（预填原文；工具激活时也能双击）
         if !isRecordingPicker, clickCount == 2, textEditor == nil,
            let index = SelectionInteraction.textAnnotationIndex(at: point, annotations: annotations) {
@@ -169,6 +183,16 @@ extension SelectionView {
                 beginTextEditing(in: clampedTextRect(placeholder))
                 return
             }
+            if tool == .eraser {
+                // 橡皮擦：从按下点开始累积擦除路径；每次拖动从按下前快照重算（擦断的笔迹拆成多段），松手整体进历史
+                beginEdit()
+                drag.mode = .erasing
+                drag.anchor = point
+                drag.eraserPath = []
+                drag.eraseBaseAnnotations = annotations
+                updateEraser(to: point)
+                return
+            }
             drag.mode = .drawingAnnotation
             drag.anchor = point
             let shape: Annotation.Shape
@@ -185,8 +209,8 @@ extension SelectionView {
                 shape = .brush(points: [point])
             case .highlighter:
                 shape = .highlighter(points: [point])
-            case .step, .text, .mosaic:
-                shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框（打码区域）
+            case .step, .text, .mosaic, .eraser:
+                shape = .rectangle(CGRect(origin: point, size: .zero))   // 拖出框（打码区域；擦除不落形状）
             }
             let style = style(for: tool)
             drag.draftAnnotation = Annotation(
@@ -196,10 +220,14 @@ extension SelectionView {
             )
 
         case .moveAnnotation(let index):
-            selectAnnotation(index)
+            // 点在已选中的成员上 → 保持多选并整组拖动；点在未选中的标注上 → 切成只选它
+            if !session.isSelected(annotations[index].id) {
+                selectAnnotation(index)
+            }
             beginEdit()
             drag.mode = .movingAnnotation
             drag.annotationDragBase = annotations[index]
+            drag.annotationDragBases = selectedAnnotationIndices.map { annotations[$0] }
             drag.annotationDragStart = point
 
         case .lockedSelection:
@@ -269,6 +297,8 @@ extension SelectionView {
             updateSnapGuides(for: selection, snapping: snapping)
         case .drawingAnnotation:
             updateDraft(to: point)
+        case .erasing:
+            updateEraser(to: point)
         case .movingAnnotation:
             moveAnnotation(to: point)
         case .resizingAnnotation(let handle):
@@ -342,6 +372,8 @@ extension SelectionView {
         case .drawingAnnotation:
             updateDraft(to: point)
             finishDraft()
+        case .erasing:
+            updateEraser(to: point)
         case .movingAnnotation:
             moveAnnotation(to: point)
         case .resizingAnnotation(let handle):

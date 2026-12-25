@@ -193,6 +193,74 @@ enum AnnotationGeometry {
         return points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
     }
 
+    // MARK: - 橡皮擦（擦除画笔 / 高亮笔笔迹）
+
+    /// 沿擦除路径 `path` 擦掉画笔 / 高亮笔笔迹里落在半径 `radius` 内的点；
+    /// 笔迹被擦断时按连续保留点拆成多段（每段 >= 2 点），没被擦到的标注原样保留（id 不变）。
+    /// 其它形态（方框 / 箭头 / 文本等）不参与像素擦除（整条删除走选中后 Delete）。
+    static func erasing(_ annotations: [Annotation], along path: [CGPoint], radius: CGFloat) -> [Annotation] {
+        guard !path.isEmpty, radius > 0 else { return annotations }
+        var result: [Annotation] = []
+        result.reserveCapacity(annotations.count)
+        for annotation in annotations {
+            switch annotation.shape {
+            case .brush(let points):
+                let runs = remainingRuns(points, erasingAlong: path, radius: radius)
+                if runs.count == 1, runs[0].count == points.count {
+                    result.append(annotation)
+                } else {
+                    for run in runs where run.count >= 2 {
+                        result.append(Annotation(shape: .brush(points: run),
+                                                 color: annotation.color, lineWidth: annotation.lineWidth))
+                    }
+                }
+            case .highlighter(let points):
+                let runs = remainingRuns(points, erasingAlong: path, radius: radius)
+                if runs.count == 1, runs[0].count == points.count {
+                    result.append(annotation)
+                } else {
+                    for run in runs where run.count >= 2 {
+                        result.append(Annotation(shape: .highlighter(points: run),
+                                                 color: annotation.color, lineWidth: annotation.lineWidth))
+                    }
+                }
+            default:
+                result.append(annotation)
+            }
+        }
+        return result
+    }
+
+    /// 一串点里剔除落到擦除路径 radius 内的点，返回剩下的连续段
+    static func remainingRuns(_ points: [CGPoint], erasingAlong path: [CGPoint], radius: CGFloat) -> [[CGPoint]] {
+        guard !points.isEmpty else { return [] }
+        var runs: [[CGPoint]] = []
+        var current: [CGPoint] = []
+        for point in points {
+            if distanceToPolyline(point, path: path) <= radius {
+                if !current.isEmpty {
+                    runs.append(current)
+                    current = []
+                }
+            } else {
+                current.append(point)
+            }
+        }
+        if !current.isEmpty { runs.append(current) }
+        return runs
+    }
+
+    /// 点到折线的最近距离（单点路径退化为点到点）
+    static func distanceToPolyline(_ point: CGPoint, path: [CGPoint]) -> CGFloat {
+        guard let first = path.first else { return .greatestFiniteMagnitude }
+        if path.count == 1 { return hypot(point.x - first.x, point.y - first.y) }
+        var best = CGFloat.greatestFiniteMagnitude
+        for index in 0..<(path.count - 1) {
+            best = min(best, distanceToSegment(point, from: path[index], to: path[index + 1]))
+        }
+        return best
+    }
+
     /// 箭头整体平移，两端夹在 bounds 内
     static func movedArrow(tail: CGPoint, tip: CGPoint, delta: CGSize, within bounds: CGRect) -> (tail: CGPoint, tip: CGPoint) {
         let minDx = bounds.minX - min(tail.x, tip.x)
@@ -205,6 +273,51 @@ enum AnnotationGeometry {
             tail: CGPoint(x: tail.x + dx, y: tail.y + dy),
             tip: CGPoint(x: tip.x + dx, y: tip.y + dy)
         )
+    }
+
+    /// 标注形状的几何包围盒（不含线宽；用于整组移动 / 多选边框计算）
+    static func shapeBounds(_ shape: Annotation.Shape) -> CGRect {
+        switch shape {
+        case .rectangle(let rect), .ellipse(let rect), .redaction(let rect, _), .text(let rect, _, _):
+            return rect
+        case .arrow(let tail, let tip), .line(let tail, let tip):
+            return CGRect(x: min(tail.x, tip.x), y: min(tail.y, tip.y),
+                          width: abs(tip.x - tail.x), height: abs(tip.y - tail.y))
+        case .brush(let points), .highlighter(let points):
+            return pointsBounds(points)
+        case .step(let center, _):
+            return CGRect(origin: center, size: .zero)
+        }
+    }
+
+    /// 点集包围盒（空点集 → .null）
+    static func pointsBounds(_ points: [CGPoint]) -> CGRect {
+        guard let first = points.first else { return .null }
+        var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+        for point in points.dropFirst() {
+            minX = min(minX, point.x); maxX = max(maxX, point.x)
+            minY = min(minY, point.y); maxY = max(maxY, point.y)
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    /// 多选整组平移的夹取增量：用所有形状包围盒的并集一起夹，保持组内相对位置不被边缘挤变形
+    static func clampedDelta(for shapes: [Annotation.Shape], delta: CGSize, within bounds: CGRect) -> CGSize {
+        guard !shapes.isEmpty else { return .zero }
+        var union = CGRect.null
+        for shape in shapes {
+            let box = shapeBounds(shape)
+            guard !box.isNull else { continue }
+            union = union.isNull ? box : union.union(box)
+        }
+        guard !union.isNull else { return delta }
+        let minDx = bounds.minX - union.minX
+        let maxDx = bounds.maxX - union.maxX
+        let minDy = bounds.minY - union.minY
+        let maxDy = bounds.maxY - union.maxY
+        let dx = min(max(delta.width, min(minDx, maxDx)), max(minDx, maxDx))
+        let dy = min(max(delta.height, min(minDy, maxDy)), max(minDy, maxDy))
+        return CGSize(width: dx, height: dy)
     }
 
     // MARK: - 方向键平移

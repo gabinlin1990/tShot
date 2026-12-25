@@ -84,6 +84,7 @@ func runL10nTooltipTests() -> Int {
     tb.expectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "Font size: 24 (drag)", "英文：文本滑块说明带字号")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "Mosaic block size: 12 (drag)", "英文：马赛克滑块说明带格子大小")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .eraser, value: 24), "Eraser size: 24 (drag)", "英文：橡皮擦滑块说明带大小")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, redactionStyle: .gaussianBlur, value: 12),
                    "Blur radius: 12 (drag)", "英文：高斯模糊滑块说明带模糊半径")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "Line width: 4 (drag)", "英文：线宽滑块说明")
@@ -104,6 +105,7 @@ func runL10nTooltipTests() -> Int {
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "马赛克格子大小：12（拖动调整）", "中文：马赛克滑块说明")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .eraser, value: 24), "橡皮大小：24（拖动调整）", "中文：橡皮擦滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, redactionStyle: .gaussianBlur, value: 12),
                    "模糊半径：12（拖动调整）", "中文：高斯模糊滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.label(for: .mosaicType), "打码类型", "中文：打码类型按钮标签")
@@ -146,7 +148,7 @@ func runL10nTooltipTests() -> Int {
     // MARK: 5) 新增界面语言译文表（每个语言 536 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 536, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 544, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true

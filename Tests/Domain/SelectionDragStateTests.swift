@@ -19,6 +19,8 @@ func runSelectionDragStateTests() -> Int {
     tb.expect(drag.annotationDragBase == nil, "初始没有标注拖动基准")
     tb.expectEqual(drag.annotationDragStart, .zero, "初始标注拖动起点 = 原点")
     tb.expect(drag.draftAnnotation == nil, "初始没有标注草稿")
+    tb.expect(drag.annotationDragBases.isEmpty, "初始没有多选拖动基准")
+    tb.expect(drag.eraseBaseAnnotations.isEmpty && drag.eraserPath.isEmpty, "初始没有橡皮擦路径 / 快照")
     tb.expect(drag.controlDragAnchor == nil, "初始没有 ⌃ 拖动起点")
     tb.expectEqual(drag.controlDragStarted, false, "初始 ⌃ 拖动未起步")
 
@@ -33,7 +35,7 @@ func runSelectionDragStateTests() -> Int {
 
     // 其余模式都不算「正在调整选区」（测量态装饰照旧收起）
     let others: [SelectionDragState.Mode] = [
-        .none, .drawingAnnotation, .movingAnnotation, .resizingAnnotation(.arrowTip),
+        .none, .drawingAnnotation, .erasing, .movingAnnotation, .resizingAnnotation(.arrowTip),
         .pickerWheel, .pickerValue, .widthSlider
     ]
     for mode in others {

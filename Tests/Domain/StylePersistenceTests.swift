@@ -14,7 +14,7 @@ private func spColorsMatch(_ lhs: NSColor, _ rhs: NSColor) -> Bool {
 }
 
 private let spAllTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
-                                           .brush, .highlighter, .text, .step, .mosaic]
+                                           .brush, .highlighter, .eraser, .text, .step, .mosaic]
 
 private func spExpectStoreMatchesDefault(_ store: ToolStyleStore, _ message: String, line: Int = #line) {
     let def = ToolStyleStore()
@@ -85,7 +85,7 @@ func runStylePersistenceTests() -> Int {
     tb.expectEqual(json?["lastTool"] as? String, "mosaic", "快照 lastTool 用稳定字符串键")
     let stylesJSON = json?["styles"] as? [String: Any]
     tb.expect(stylesJSON != nil, "快照含 styles 字典")
-    for key in ["rectangle", "ellipse", "arrow", "line", "brush", "highlighter", "text", "step", "mosaic"] {
+    for key in ["rectangle", "ellipse", "arrow", "line", "brush", "highlighter", "eraser", "text", "step", "mosaic"] {
         tb.expect(stylesJSON?[key] != nil, "styles 用稳定字符串键 \(key)")
     }
     let rectRecord = stylesJSON?["rectangle"] as? [String: Any]
@@ -137,7 +137,7 @@ func runStylePersistenceTests() -> Int {
     tb.expectClose(reloaded.style(for: .arrow).lineWidth, def.style(for: .arrow).lineWidth, "未改的箭头线宽保持默认")
     tb.expect(spColorsMatch(reloaded.style(for: .mosaic).color, def.style(for: .mosaic).color), "未改的马赛克颜色保持默认")
     tb.expectClose(reloaded.style(for: .mosaic).lineWidth, def.style(for: .mosaic).lineWidth, "未改的马赛克格子保持默认")
-    tb.expectEqual(reloaded.styles.count, def.styles.count, "九种工具样式都在")
+    tb.expectEqual(reloaded.styles.count, def.styles.count, "十种工具样式都在")
 
     // 不同 key 互不干扰
     let otherKey = "tShot.toolStyleStore.other"

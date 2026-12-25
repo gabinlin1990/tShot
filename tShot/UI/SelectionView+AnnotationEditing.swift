@@ -34,6 +34,23 @@ extension SelectionView {
         drag.draftAnnotation = draft
     }
 
+    /// 橡皮擦拖动：把本次落点加入擦除路径，并从按下前快照重算（不累积破坏原始笔迹点）
+    func updateEraser(to point: CGPoint) {
+        let inner = clampedToSelection(point)
+        if let last = drag.eraserPath.last {
+            if hypot(inner.x - last.x, inner.y - last.y) < 1.5 { return }
+            drag.eraserPath.append(inner)
+        } else {
+            drag.eraserPath = [inner]
+        }
+        let radius = max(4, style(for: .eraser).lineWidth / 2)
+        let erased = AnnotationGeometry.erasing(drag.eraseBaseAnnotations, along: drag.eraserPath, radius: radius)
+        annotations = erased
+        // 擦除可能删掉 / 拆分了已选中的标注：把不存在的选中 id 移出选中集合
+        session.retainSelection(in: Set(annotations.map(\.id)))
+        needsDisplay = true
+    }
+
     /// 松手：够大才落成正式标注，并让它保持选中（焦点留在刚画的标注上）
     func finishDraft() {
         guard let draft = drag.draftAnnotation else { return }
@@ -79,12 +96,16 @@ extension SelectionView {
         }
     }
 
-    /// 平移选中标注（坐标夹在选区内）
+    /// 平移选中的标注（单选 / 多选整组；坐标按整组包围盒夹在选区内，保持相对位置）
     func moveAnnotation(to point: CGPoint) {
-        guard let index = selectedAnnotationIndex,
-              let base = drag.annotationDragBase else { return }
+        let bases = drag.annotationDragBases
+        guard !bases.isEmpty else { return }
         let delta = CGSize(width: point.x - drag.annotationDragStart.x, height: point.y - drag.annotationDragStart.y)
-        annotations[index].shape = AnnotationGeometry.movedShape(base.shape, delta: delta, within: selection)
+        let clamped = AnnotationGeometry.clampedDelta(for: bases.map(\.shape), delta: delta, within: selection)
+        for base in bases {
+            guard let index = annotations.firstIndex(where: { $0.id == base.id }) else { continue }
+            annotations[index].shape = AnnotationGeometry.movedShape(base.shape, delta: clamped, within: selection)
+        }
     }
 
     /// 拖标注手柄：方框改角（改大小/坐标）、箭头改两端（拖尖端 = 像钟针一样转指向，同时可改长度）
@@ -113,25 +134,40 @@ extension SelectionView {
             break
         }
     }
-    // MARK: - 删除 / 复制选中标注
-
-    /// 删除当前选中的标注（Delete / Backspace）；可撤销
-    func deleteSelectedAnnotation() {
-        guard let index = selectedAnnotationIndex else { return }
+    /// 图层顺序：选中标注上移 / 下移一层（可撤销；选中的 id 保持不变，选中集合不动）
+    func reorderSelectedAnnotations(_ move: AnnotationZOrderMove) {
+        let ids = session.selectedAnnotationIDs
+        guard !ids.isEmpty else { return }
+        let reordered = AnnotationDocument.reordered(annotations, selectedIDs: ids, move: move)
+        guard reordered.map(\.id) != annotations.map(\.id) else { return }
         performEdit {
-            annotations.remove(at: index)
-            session.setSelectedAnnotation(nil)
+            annotations = reordered
         }
     }
 
-    /// 复制当前选中的标注（⌘D）：偏移 12pt 放到右下方，选中新复制出来的那个
-    func duplicateSelectedAnnotation() {
-        guard let index = selectedAnnotationIndex, annotations.indices.contains(index) else { return }
-        let source = annotations[index]
-        let copy = Annotation(shape: offsetShape(source.shape), color: source.color, lineWidth: source.lineWidth)
+    // MARK: - 删除 / 复制选中标注
+
+    /// 删除当前选中的所有标注（Delete / Backspace）；可撤销
+    func deleteSelectedAnnotation() {
+        let ids = session.selectedAnnotationIDs
+        guard !ids.isEmpty else { return }
         performEdit {
-            annotations.append(copy)
-            session.selectAnnotation(id: copy.id)
+            annotations.removeAll { ids.contains($0.id) }
+            session.deselectAnnotation()
+        }
+    }
+
+    /// 复制当前选中的所有标注（⌘D）：偏移 12pt 放到右下方，选中新复制出来的那一组
+    func duplicateSelectedAnnotation() {
+        let indices = selectedAnnotationIndices
+        guard !indices.isEmpty else { return }
+        let copies = indices.map { index -> Annotation in
+            let source = annotations[index]
+            return Annotation(shape: offsetShape(source.shape), color: source.color, lineWidth: source.lineWidth)
+        }
+        performEdit {
+            annotations.append(contentsOf: copies)
+            session.selectAnnotations(Set(copies.map(\.id)))
         }
     }
 

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 新增：标注系统增强（多选 / 图层顺序 / 画笔橡皮擦）
+- **多选与批量操作**：**⌘ 点 / ⇧ 点**已有标注切换加入 / 移出选中集合（`AnnotationSession.selectedAnnotationIDs`）；多选时每个选中标注画浅蓝细框，整组拖动（按形状并集夹在选区内、保持相对位置）、方向键整组微调、Delete / Backspace 批量删除、⌘D 批量复制（各偏移 12pt 并选中副本）；属性区颜色 / 大小 / 字体 / 打码类型同时作用于全部选中标注（大小按各自工具类型的滑块范围夹取）
+- **图层顺序调整**：新增 `SelectionShortcuts` 命令「上移一层」**⌘]** / 「下移一层」**⌘[**（可在设置 → 标注页改键）；`AnnotationDocument.reordered` 按选中集合逐层越过相邻未选中标注（连续多选作为整体、相对顺序不变），没选中标注时轻提示「先选中标注」；操作进撤销/重做历史
+- **画笔橡皮擦工具**：新增第 10 个标注工具 `.eraser`（工具栏图标 + 默认快捷键 **E**，属性区只显示橡皮大小滑块 8–48 点、不显示颜色区，样式独立持久化）；沿拖动路径擦除画笔 / 高亮笔笔迹（`AnnotationGeometry.erasing`：剔除半径内点，擦断拆成多段并沿用颜色 / 线宽，整段擦空丢弃，方框/箭头/文本等不参与）；一次拖动从按下前快照重算、松手整体记一步撤销，支持点击擦除
+- 本地化：新增橡皮擦 / 上移一层 / 下移一层 / 先选中标注 / 橡皮大小等 8 条文案，9 份译文表同步补齐（每语言 544 条）
+- 测试：`AnnotationSessionTests` / `DocumentModelTests` / `AnnotationToolsTests` / `SelectionInteractionTests` / `SelectionDragStateTests` / `SelectionShortcutsTests` / `ToolbarLayoutTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言（60 组 / 5437 项）
+
 ### 新增：隐私打码补高斯模糊与纯色色块
 - 打码工具（原马赛克）的「打码类型」菜单现可选 **马赛克 / 高斯模糊 / 纯色色块**：高斯模糊走 CoreImage（半径 4–40 点滑块，源图 clamp 扩展避免边缘透明），纯色色块用当前颜色实心填充（此时属性区显示颜色圆点 + 色盘、隐藏大小滑块）；三种打码统一预览与导出渲染，坐标手柄 / 拖动 / 复制 / 撤销 / 无障碍描述同步
 - 打码样式存入 `ToolStyleStore` 版本化快照（老快照缺失或未知值回退马赛克），选中已有打码标注时显示/编辑它自己的类型

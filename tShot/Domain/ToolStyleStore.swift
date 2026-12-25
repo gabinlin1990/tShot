@@ -1,7 +1,7 @@
 import Cocoa
 
 /// 一种标注工具自己的属性（各工具独立，不共用）。
-/// lineWidth 的含义随工具：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径。
+/// lineWidth 的含义随工具：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径；橡皮擦 = 橡皮直径。
 struct ToolStyle: Equatable {
     var color: NSColor
     var lineWidth: CGFloat
@@ -38,7 +38,8 @@ struct ToolStyleStore: Equatable {
         .highlighter: ToolStyle(color: NSColor(srgbRed: 1.0, green: 0.86, blue: 0.12, alpha: 1), lineWidth: 16),
         .text: ToolStyle(color: defaultColor, lineWidth: 24),
         .step: ToolStyle(color: defaultColor, lineWidth: 32),
-        .mosaic: ToolStyle(color: .white, lineWidth: 12)
+        .mosaic: ToolStyle(color: .white, lineWidth: 12),
+        .eraser: ToolStyle(color: defaultColor, lineWidth: 24)
     ]
 
     private(set) var styles: [AnnotationTool: ToolStyle]
@@ -69,13 +70,14 @@ struct ToolStyleStore: Equatable {
 
     // MARK: - 纯规则
 
-    /// 该工具滑块的取值范围：方框/椭圆/箭头/直线/画笔 1–20（线宽），文本 8–72（字号），打码 4–40（格子大小 / 模糊半径）
+    /// 该工具滑块的取值范围：方框/椭圆/箭头/直线/画笔 1–20（线宽），文本 8–72（字号），打码 4–40（格子大小 / 模糊半径），橡皮 8–48（直径）
     static func sliderRange(for tool: AnnotationTool) -> ClosedRange<CGFloat> {
         switch tool {
         case .text: return 8...72
         case .mosaic: return 4...40
         case .highlighter: return 6...36
         case .step: return 16...72
+        case .eraser: return 8...48
         default: return minLineWidth...maxLineWidth
         }
     }
@@ -174,6 +176,7 @@ extension AnnotationTool {
         case .text: return "text"
         case .step: return "step"
         case .mosaic: return "mosaic"
+        case .eraser: return "eraser"
         }
     }
 
@@ -188,6 +191,7 @@ extension AnnotationTool {
         case "text": self = .text
         case "step": self = .step
         case "mosaic": self = .mosaic
+        case "eraser": self = .eraser
         default: return nil
         }
     }

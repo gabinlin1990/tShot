@@ -77,7 +77,8 @@ struct SelectionToolbarLayout {
         guard SelectionGeometry.isValid(selection) else { return nil }
 
         // 马赛克工具里只有「纯色色块」需要选颜色；纯色色块用不到大小滑块（其余两种用颜色圆点挡位换大小滑块）
-        let showsColors = styleKind != .mosaic || redactionStyle == .solidFill
+        // 橡皮擦不吃颜色（只调大小），不显示颜色圆点 / 色盘按钮
+        let showsColors = (styleKind != .mosaic || redactionStyle == .solidFill) && styleKind != .eraser
         let showsFont = styleKind == .text
         let showsType = styleKind == .mosaic
         let showsSlider = !(styleKind == .mosaic && redactionStyle == .solidFill)

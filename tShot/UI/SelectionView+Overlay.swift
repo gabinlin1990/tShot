@@ -162,7 +162,7 @@ extension SelectionView {
     /// 拖动中的光标：拉框 / 画标注 → 十字；移动 → 闭手；手柄 → 对应方向的拉伸
     func applyDraggingCursor(for dragMode: SelectionDragState.Mode) {
         switch dragMode {
-        case .creating, .drawingAnnotation:
+        case .creating, .drawingAnnotation, .erasing:
             SelectionCursor.apply(.crosshair)
         case .moving, .movingAnnotation:
             SelectionCursor.apply(.closedHand)

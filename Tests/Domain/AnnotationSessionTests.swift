@@ -147,6 +147,39 @@ func runAnnotationSessionTests() -> Int {
     tb.expectEqual(s.attributesRevealed, false, "resetAll 清掉粘性展开")
     tb.expectEqual(s.showsAttributes, false, "resetAll 后属性区隐藏")
 
+    // MARK: 多选（⌘/⇧ 点已有标注切换加入 / 移除选中集合）
+
+    s.resetAll()
+    s.selectAnnotation(id: idA)
+    s.toggleAnnotationSelection(id: idB)
+    tb.expectEqual(s.selectedAnnotationIDs, [idA, idB], "⌘ 点 B → A+B 同时选中")
+    tb.expect(s.selectedAnnotationID == nil, "多选时单 id 兼容属性返回 nil")
+    tb.expect(s.hasSelection, "多选 hasSelection = true")
+    tb.expectEqual(s.showsAttributes, true, "多选仍显示属性区")
+    tb.expect(s.isSelected(idA) && s.isSelected(idB), "isSelected 对两个都成立")
+    tb.expect(!s.isSelected(idC), "没选中的 id → false")
+
+    s.toggleAnnotationSelection(id: idA)
+    tb.expectEqual(s.selectedAnnotationIDs, [idB], "再 ⌘ 点 A → 移出选中，只剩 B")
+    tb.expectEqual(s.selectedAnnotationID, idB, "剩一个时单 id 兼容属性恢复")
+    s.toggleAnnotationSelection(id: idB)
+    tb.expect(!s.hasSelection, "把最后一个也切掉 → 无选中")
+    tb.expectEqual(s.selectedAnnotationID, nil, "无选中 → 单 id 为 nil")
+    tb.expectEqual(s.showsAttributes, false, "没点过工具、也没选中 → 属性区隐藏")
+
+    s.selectAnnotations([idA, idB, idC])
+    tb.expectEqual(s.selectedAnnotationIDs.count, 3, "一次选中一组（三个）")
+    s.retainSelection(in: [idA, idC])
+    tb.expectEqual(s.selectedAnnotationIDs, [idA, idC], "retainSelection 只留下仍存在的 id")
+    s.removeFromSelection(id: idA)
+    tb.expectEqual(s.selectedAnnotationIDs, [idC], "removeFromSelection 移出单个")
+    s.setSelectedAnnotations([idA, idB])
+    tb.expectEqual(s.selectedAnnotationIDs, [idA, idB], "setSelectedAnnotations 直接恢复一组")
+    s.clickTool(.rectangle)
+    tb.expectEqual(s.selectedAnnotationIDs, [], "切工具清空整个多选集合")
+    s.deselectAnnotation()
+    tb.expectEqual(s.selectedAnnotationIDs, [], "deselectAnnotation 清空多选")
+
     if tb.failures == 0 {
         print("✅ AnnotationSession \(tb.checks) 项断言全部通过")
     } else {
