@@ -10,7 +10,7 @@
 - 保留其它屏后可到另一块屏再拖一个选区（最多两块屏、每屏一个选区；两块屏各有自己的选区 / 工具栏 / 标注；选满后其它屏暂时不响应新框选）
 - 输出可配：默认「拼成一张图」（横向相邻屏左右拼、纵向相邻屏上下拼，顶 / 左对齐、空白透明；顺序默认按屏幕位置，可改按选择顺序；1x+2x 按最大像素比归一；各屏标注先烧进自己那块再拼）；可改「分别当两次截图」（逐张走同一确认动作 / 暂存 / 通知；保存面板逐张弹出）
 - 两块屏选区都会记入「重复上次选区」（按当前跨屏偏好分别重截 / 拼接）；跨屏拼接几何 / 偏好 / 双选区记录单测新增 `CrossScreenCombineTests` 65 项
-- 新增 `Domain/CrossScreenCombine`、`LastCaptureSelectionStore` 第二块选区可选字段、`OutputPreferencesStore` 跨屏偏好（老快照缺字段 / 未知枚举回退默认）；`scripts/test.sh` 58 组全部通过
+- 新增 `Domain/CrossScreenCombine`、`LastCaptureSelectionStore` 第二块选区可选字段、`OutputPreferencesStore` 跨屏偏好（老快照缺字段 / 未知枚举回退默认）；`scripts/test.sh` 59 组全部通过
 
 ### 新增：多窗口截图（iShot 式）
 - 进截图遮罩后**按住 Shift**：点窗口切换选中（蓝框）、点桌面空白切换壁纸底板；**松开 Shift** 定稿，工具栏与标注 / 贴图 / OCR / 保存 / 复制 / 暂存 / 旋转翻转照常
