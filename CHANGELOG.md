@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复：发现新版本更新说明经常滚动无效
+- 根因：上一版引入的 `UpdateNotesSmoothScroller` 用本地 `scrollWheel` 监听吞掉系统原生滚动，改由自建计时器推偏移；计时器没启动（偏移增量小于 0.2pt 门槛被直接丢弃，触控板 / 妙控鼠标慢速轻扫经常命中）或单帧变化很小的时候，滚动事件被吞掉但画面不动，表现为「滚了没反应」
+- 修复：`UpdateNotesPanelController` 删除自定义 `scrollWheel` 监听与缓动器（`UpdateNotesSmoothScroller` / `scrollMonitor` / 定时器），滚动交回 `NSScrollView` 原生处理：触控板 / 妙控鼠标使用系统精确增量与惯性，传统滚轮沿用 `verticalLineScroll = 正文 3 行高` 的步长
+
 ## [1.0.46] - 2026-12-25
 
 ### 新增：跨屏截图（两块屏各一个选区）
