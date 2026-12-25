@@ -51,6 +51,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let ocrLevelPopup = NSPopUpButton()
     let languagePopup = NSPopUpButton()
     let shelfMaxPopup = NSPopUpButton()
+    let sourceBudgetPopup = NSPopUpButton()
     let statusBarCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     /// 授权后自动继续（设置 → 通用 → 权限）
     let permissionResumeCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -698,6 +699,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let count = ShelfStore.minMaxCount + index
         guard count >= ShelfStore.minMaxCount, count <= ShelfStore.maxMaxCount else { return }
         ShelfStore.saveMaxCount(count)
+    }
+
+    @objc func sourceBudgetChanged() {
+        let index = sourceBudgetPopup.indexOfSelectedItem
+        guard ShelfStore.sourceBudgetOptionsBytes.indices.contains(index) else { return }
+        ShelfStore.saveSourceBudgetBytes(ShelfStore.sourceBudgetOptionsBytes[index])
+        // 调低上限立即按预算清理最旧源图（成品保留、对应条目降级只读）
+        _ = ShelfStore().enforceSourceBudget()
     }
 
     @objc func resetPinToDefault() {
