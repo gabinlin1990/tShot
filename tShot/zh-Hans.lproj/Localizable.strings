@@ -1,0 +1,10 @@
+"automation.action.description" = "由快捷指令触发 tShot 动作。";
+"automation.action.dialog" = "已触发 tShot。";
+"automation.capture.title" = "选区截图";
+"automation.capture-fullscreen.title" = "全屏截图";
+"automation.capture-window.title" = "窗口截图";
+"automation.ocr.title" = "选区文字识别";
+"automation.color-picker.title" = "取色";
+"automation.pin-latest.title" = "贴最近一张截图";
+"automation.history.title" = "打开历史截图";
+"automation.repeat-last.title" = "重复上次选区截图";

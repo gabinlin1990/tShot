@@ -30,6 +30,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let captureFlow = CaptureFlowController()
     let recordingFlow = RecordingFlowController()
     let colorPickerFlow = ColorPickerFlowController()
+    /// 系统级自动化入口：启动完成前先缓存（冷启动 `tshot://...` / 快捷指令），didFinish 后补发
+    var automationReady = false
+    var pendingAutomationCommands: [AutomationCommand] = []
     var captureItem: NSMenuItem!
     /// 全屏截图 / 窗口截图直达入口（不进选区遮罩）
     var fullScreenItem: NSMenuItem!
@@ -260,6 +263,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 启动后延迟 5 秒检查更新（24h 内只自动查一次，失败静默、不阻塞启动）
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             UpdateController.shared.autoCheckIfDue()
+        }
+
+        // 系统级自动化入口：启动期间缓存的 URL / 快捷指令命令补发
+        flushPendingAutomationCommands()
+    }
+
+    /// 系统级自动化 URL Scheme（Info.plist 注册的 `tshot://...`）
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            handleAutomationURL(url)
         }
     }
 
