@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.55] - 2026-12-25
+
 ### 修复：长截图自动滚动反馈滞后 / 单帧拼不上时卡死与闭环换算失真
 - 闭环调速：同一失败数下试探滚动只发一次；按实测「画布高度增量 ÷ 已发滚轮行数」平滑缩放步长，底部截断 / 反馈滞后时不再失真；单帧没拼上且无在途滚动时不再误判「到底」而中途停滚
 - 新增 `AutoScrollTicker` 把每拍接线（发滚轮 / 读反馈 / 判停）抽成可测层，`LongCaptureController` 改走该层；新增虚拟时钟闭环仿真 `AutoScrollLoopTests`（随机世界 + 参数扫掠）与 `AutoScrollTickerTests`，`AutoScrollPlanTests` 对齐闭环调速语义
