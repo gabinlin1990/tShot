@@ -106,6 +106,23 @@ func runThumbnailNotificationTests() -> Int {
     let tiny = ThumbnailNotificationLayout.textRect(in: CGRect(x: 0, y: 0, width: 20, height: 20))
     tb.expect(tiny.width >= 0 && tiny.height >= 0, "极窄面板 → 不产生负尺寸")
 
+    // 「编辑」按钮布局：文字区右下角、不压缩略图 / 标题；显示时细节文案区让出按钮宽度
+    let editButton = ThumbnailNotificationLayout.editButtonRect(in: bounds)
+    let detailReserved = ThumbnailNotificationLayout.detailTextRect(in: bounds, reservesEditButton: true)
+    let detailFull = ThumbnailNotificationLayout.detailTextRect(in: bounds, reservesEditButton: false)
+    tb.expect(text.contains(editButton), "编辑按钮在文字区内")
+    tb.expect(detail.contains(editButton), "编辑按钮落在细节行区域")
+    tb.expect(!editButton.intersects(thumb), "编辑按钮不与缩略图重叠")
+    tb.expect(!editButton.intersects(title), "编辑按钮不与标题重叠")
+    tb.expectEqual(detailFull, detail, "不显示编辑按钮时细节区不变")
+    tb.expect(!detailReserved.intersects(editButton), "显示编辑按钮时细节文案区不与按钮重叠")
+    tb.expectClose(editButton.minX - detailReserved.maxX, ThumbnailNotificationLayout.editButtonGap,
+                   "细节文案区与编辑按钮间距 = gap")
+    tb.expect(detailReserved.width > 0, "细节文案区仍保留可读宽度")
+    let narrow = CGRect(x: 0, y: 0, width: 90, height: 40)
+    let narrowButton = ThumbnailNotificationLayout.editButtonRect(in: narrow)
+    tb.expect(narrowButton.width >= 0 && narrowButton.height >= 0, "极窄通知的编辑按钮不出现负尺寸")
+
     // ============================================================
     // MARK: - 5) PanelStyle：统一圆角 / 底色 / 边框 / 淡入时长
     // ============================================================
