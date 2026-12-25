@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 开发：开源协作基础设施与联网口径修正
+- 联网 / 隐私口径统一：README、SECURITY、AGENTS、DEVELOPMENT 不再写「完全离线 / 无任何网络请求」，改为区分「不上传任何用户数据」（核心功能全部本机、无遥测/账号/SDK）、「App 主动联网只读公开信息」（检查更新读取 GitHub/Gitee `appcast.json`、仅在用户确认下载更新时下载 zip 并校验 SHA-256 + Ed25519 签名）与「系统按需下载资源」（OCR 翻译语言包由 macOS 系统弹窗下载，不是 tShot 上传服务）；README 新增「联网与隐私」表
+- 新增 `.github/workflows/ci.yml`：push（任意分支）/ PR / 手动触发，macOS runner 跑 `swift --version` + `bash scripts/test.sh`，20 分钟超时、同 ref 自动取消旧任务
+- README 门面：CI / License / Release / macOS 14+ badge、界面示意图（`docs/images/overview.svg`，约 10 KB 内联 SVG，非实机截图、纯虚构内容）、应用图标、英文简介 `README.en.md`、GitHub + Gitee 下载入口；图片总量约 23 KB
+- 新增 GitHub issue 表单（Bug 报告 / 功能建议 / 安全私下报告链接）与 PR 模板；CONTRIBUTING 行为准则保留
+- 文档同步：`docs/DEVELOPMENT.md` 上架待办里的「不联网」表述改为「联网说明」
+
 ## [1.0.50] - 2026-12-25
 
 ### 调整：多窗口「独立截图」改为完整窗口网格平铺（互不重叠）

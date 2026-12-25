@@ -1,0 +1,81 @@
+name: Bug 报告
+description: 功能异常、崩溃或体验问题
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量写清复现步骤。涉及屏幕录制 / 麦克风权限时，请说明系统设置里的授权状态。
+        如果是安全问题，请**不要**在这里公开细节，按 [SECURITY.md](https://github.com/gabinlin1990/tShot/blob/main/SECURITY.md) 私下报告。
+
+  - type: input
+    id: version
+    attributes:
+      label: tShot 版本
+      placeholder: 例如 1.0.49（设置「通用」页或状态栏「拷贝诊断信息」可见）
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本
+      placeholder: 例如 macOS 14.5 / 15.3
+    validations:
+      required: true
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: 芯片
+      options:
+        - Apple Silicon
+        - Intel
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 按 ⌥⌘A 截图
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      placeholder: 发生了什么；有截图或录屏更好（注意遮挡个人隐私）
+    validations:
+      required: true
+
+  - type: textarea
+    id: permissions
+    attributes:
+      label: 权限状态
+      description: 屏幕录制 / 麦克风 / 辅助功能（如相关）
+      placeholder: 系统设置 → 隐私与安全性 → 屏幕录制里 tShot 是否已勾选、是否重启过 App
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息（可选）
+      description: 状态栏菜单「拷贝诊断信息」粘贴到这里（已自动脱敏路径与个人数据，可按需删改）
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前检查
+      options:
+        - label: 我搜索过已有 issue，没有找到相同的报告
+          required: true

@@ -18,7 +18,7 @@
 - **文案**：界面文案一律 `L10n.t("中文", "English")`（见 `tShot/Domain/L10n.swift`）；日志可用中文或英文
 - **持久化**：UserDefaults 用带 `version` 的 Codable 快照，编解码 / 版本信封 / 读写统一走 `Domain/VersionedSnapshotStore`（各 store 只声明自己的 `private struct Snapshot: Codable, VersionedSnapshot` 与字段映射，字段默认回退 / 越界夹取 / legacy key 迁移留在各自文件；参考 `OutputPreferencesStore`（含沙盒 security-scoped bookmark）/ `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
 - **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
-- **不要引入第三方依赖**（保持零依赖；除「检查更新」访问 GitHub / Gitee Releases 外不发任何网络请求，不上传任何数据）
+- **不要引入第三方依赖**（保持零依赖；除「检查更新 / 下载更新」访问 GitHub / Gitee Releases 外不主动发任何网络请求，不上传任何数据；OCR 翻译语言包由 macOS 系统按需下载）
 
 ## 加一个设置项 / 设置分区
 
@@ -49,6 +49,6 @@
 - [x] 通用二进制：Release 默认 `ARCHS = arm64 x86_64`（`ONLY_ACTIVE_ARCH = NO`），已实测编出 x86_64+arm64 双架构（App 体积约 3.8 MB）；代码无任何架构相关 API/指令
 - [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（测试 target 为 `io.github.gabinlin1990.tshotTests`）；改 ID 会切一次配置域/授权
 - [ ] `DEVELOPMENT_TEAM`、Hardened Runtime
-- [ ] App Store Connect 物料：截图 / 预览 / 中英描述 / 关键词、隐私政策链接、Review Notes（屏幕录制权限流程 + 不联网）
+- [ ] App Store Connect 物料：截图 / 预览 / 中英描述 / 关键词、隐私政策链接、Review Notes（屏幕录制权限流程 + 联网/隐私说明）
 - [ ] 无障碍后续（非阻塞）：选区八向拉伸手柄、标注的选中/移动操作、`setAccessibilityValue` 反向写入
 - [x] VoiceOver 无障碍支持（工具栏 / 长截图预览面板 / 录制控制条 / 贴图窗口：容器 group + 现算的虚拟 NSAccessibilityElement，滑块/色盘用 increment/decrement，纯逻辑在 `Domain/AccessibilityItems.swift`）
