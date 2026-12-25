@@ -1,6 +1,6 @@
 ---
 name: release
-description: tShot 发版 / 发布新版本流程。用户说发版、发布、release、打 tag、上 GitHub Releases、写更新说明时使用。发版说明必须从产品层面写（功能 / 修复 / 优化），不写技术细节；用 scripts/release.sh 一条命令完成校验、打包、提交、推送与 GitHub Release。
+description: tShot 发版 / 发布新版本流程。用户说发版、发布、release、打 tag、上 GitHub Releases / Gitee Releases、写更新说明时使用。发版说明必须从产品层面写（功能 / 修复 / 优化），不写技术细节；用 scripts/release.sh 一条命令完成校验、打包、提交、推送与 GitHub Release（+ 可选 Gitee 镜像 Release）。
 ---
 
 # tShot 发版（release）
@@ -13,8 +13,9 @@ description: tShot 发版 / 发布新版本流程。用户说发版、发布、r
 | 开发者技术明细 | `CHANGELOG.md`（类名、根因、单测、路径等都只写这里） |
 | 版本号 / 分支 / 打包与发布命令 | `scripts/release.conf` |
 | 发版流程脚本 | `scripts/release.sh`（通用流程） + `scripts/make-release.sh`（本项目打包 / appcast） |
+| Gitee 镜像配置 | `scripts/release.conf`（`GITEE_REPO` 留空则只发 GitHub；令牌放 `GITEE_TOKEN` 或 `~/.config/tshot/gitee-token`） |
 
-GitHub Release 正文、App 内更新弹窗、appcast `history` 都来自 `docs/RELEASE_NOTES.md`，不要从 `CHANGELOG.md` 复制技术条目。
+GitHub Release / Gitee Release 正文、App 内更新弹窗、appcast `history` 都来自 `docs/RELEASE_NOTES.md`，不要从 `CHANGELOG.md` 复制技术条目。
 
 ## 发版说明写法（硬性）
 
@@ -50,11 +51,12 @@ GitHub Release 正文、App 内更新弹窗、appcast `history` 都来自 `docs/
    bash scripts/release.sh
    ```
 
-   脚本会依次：校验发版说明 → 跑 `scripts/test.sh` → 写版本号 / 构建号 → 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档成 `## [x.y.z] - 日期` → `make-release.sh` 打包 zip + appcast → 提交 `release: vX.Y.Z（简述）` → 打 tag `vX.Y.Z` → 推送 → `gh release create` 上传 zip 与 `appcast.json`。
+   脚本会依次：校验发版说明 → 跑 `scripts/test.sh` → 写版本号 / 构建号 → 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档成 `## [x.y.z] - 日期`（顶部保留空 `[Unreleased]`）→ `make-release.sh` 打包 zip + appcast → 提交 `release: vX.Y.Z（简述）` → 打 tag `vX.Y.Z` → 推送 → `gh release create` 上传 zip 与 `appcast.json` →（配置了 `GITEE_REPO` 时）推送 Gitee 分支/tag、创建 Gitee Release 并上传同样资产。
 
 ## 注意
 
 - 不要手动改 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` 或手敲 `gh release create`——交给 `scripts/release.sh`，避免版本号、CHANGELOG、appcast、Release 资产不一致。
 - 只想本地打包不发布：`bash scripts/release.sh --skip-publish`（或单独跑 `bash scripts/make-release.sh` 后手动上传）。
 - 发版前如需检查 `gh` 登录态：`gh auth status`。
+- Gitee 镜像已在本项目配置（`GITEE_REPO="gabinlin/tShop"`），发版前确认令牌可用：`GITEE_TOKEN` 或 `~/.config/tshot/gitee-token`（令牌需勾选 `projects` 读写仓库权限），且 `git ls-remote git@gitee.com:gabinlin/tShop.git` 可通。
 - 脚本报「发版说明偏技术」是在提醒重写成产品表述，不要为了绕过而删掉真正的变更。

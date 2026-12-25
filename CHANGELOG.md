@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 开发：发版脚本支持 Gitee 镜像发布
+- `scripts/release.sh` + `scripts/release.conf` 新增可选 Gitee 镜像（`GITEE_REPO` / `GITEE_PUSH_URL` / `GITEE_API_BASE`，本项目指向 `gabinlin/tShop`）：发版时同步 `git push` 分支与 tag，调 Gitee OpenAPI v5 创建同 tag / 标题 / 发版说明的 Release 并上传 `RELEASE_ASSETS`（zip + appcast），打印附件 `browser_download_url`；`dry-run` 展示 Gitee 镜像计划与令牌状态
+- 令牌从环境变量 `GITEE_TOKEN` 或 `~/.config/tshot/gitee-token`（`GITEE_TOKEN_FILE` 可覆盖）读取，不落仓库；前置检查校验令牌存在、Gitee 仓库可达、tag / Release 未占用（401/403 直接提示 `projects` 权限）
+- 文档：`docs/RELEASE.md` 新增「Gitee 镜像发布」；同步 `.opencode/skills/release/SKILL.md`、`scripts/release.conf` 注释
+
 ## [1.0.47] - 2026-12-25
 
 ### 修复：发现新版本更新说明经常滚动无效

@@ -21,13 +21,14 @@ bash scripts/release.sh             # 默认 patch 递增；新功能可 --bump 
 
 脚本按顺序完成：
 
-1. 前置检查（工作区干净、在 `main`、tag 未占用、`CHANGELOG.md` / `docs/RELEASE_NOTES.md` 均有 `[Unreleased]`）
+1. 前置检查（工作区干净、在 `main`、tag 未占用、`CHANGELOG.md` / `docs/RELEASE_NOTES.md` 均有 `[Unreleased]`；配置了 Gitee 时还检查令牌 / Gitee 仓库 / tag 与 Release 未占用）
 2. 校验发版说明结构（只允许 `功能 / 修复 / 优化`，且每类有内容）
 3. 跑 `scripts/test.sh`
 4. 更新版本号（`MARKETING_VERSION`）与构建号（`CURRENT_PROJECT_VERSION` +1）
 5. 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档为 `## [x.y.z] - 日期`（顶部保留新的空 `[Unreleased]` 供下次填写）
 6. 调 `scripts/make-release.sh --notes-file ...` 打包 Release zip 并生成 `appcast.json`
 7. 提交 `release: vX.Y.Z（简述）`、打 tag `vX.Y.Z`、`git push`、`gh release create` 上传 zip 与 `appcast.json`
+8. 若配置了 `GITEE_REPO`：同步 `git push` 分支与 tag 到 Gitee，并创建同 tag / 标题 / 发版说明的 Gitee Release、上传同样的资产
 
 常用选项：`--skip-test`、`--skip-publish`（只本地打包 / 提交 / 打 tag）、`--title`、`--config`、`--yes`。
 
@@ -36,6 +37,30 @@ bash scripts/release.sh             # 默认 patch 递增；新功能可 --bump 
 - `scripts/release.sh` 是**通用发版流程**（版本号递增、说明校验、归档、提交、tag、推送、GitHub Release），不绑死本项目。
 - 项目差异都在 `scripts/release.conf`：项目名 / 仓库 / 分支 / 版本文件与字段 / CHANGELOG 与发版说明路径 / 校验与打包命令 / 发布资产。
 - 换项目（或仓库结构变化）只改配置；`--config <file>` 可切换另一份配置。
+
+### Gitee 镜像发布（可选）
+
+配置里 `GITEE_REPO` 非空时，`release.sh` 会同步镜像到 Gitee（本项目为 `gabinlin/tShop`）：
+
+- `git push git@gitee.com:<GITEE_REPO>.git <branch>` + tag
+- 调 Gitee OpenAPI v5 创建该 tag 的 Release（标题 / 发版说明与 GitHub Release 相同），并上传 `RELEASE_ASSETS` 里的 zip 与 `appcast.json`
+- 配置项：`GITEE_REPO` / `GITEE_PUSH_URL`（默认 `git@gitee.com:<GITEE_REPO>.git`）/ `GITEE_API_BASE`（默认 `https://gitee.com/api/v5`）
+
+首次使用需要准备 Gitee 私人令牌（勾选 `projects` 读写仓库权限），保存到下面任一处（**不要提交进仓库**）：
+
+```bash
+# 方式一：写文件（推荐，发版脚本自动读取）
+mkdir -p ~/.config/tshot
+printf '%s' '<你的 Gitee 私人令牌>' > ~/.config/tshot/gitee-token
+chmod 600 ~/.config/tshot/gitee-token
+
+# 方式二：环境变量（也可用 GITEE_TOKEN_FILE 指定别的令牌文件）
+export GITEE_TOKEN='<你的 Gitee 私人令牌>'
+```
+
+同时本机需要能通过 SSH 推 `git@gitee.com:<GITEE_REPO>.git`（`git ls-remote` 可通）。
+
+说明：Gitee 是**代码 + Release 资产镜像**，`appcast.json` 里的 `zipURL` 和 App 内检查更新源仍指向 GitHub Releases；Gitee 发布失败时脚本会报错退出，GitHub Release 不受影响，可照提示手动补传。
 
 ### 本项目打包脚本
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 通用发版脚本：校验发版说明 → 跑校验 → 升版本号 → 归档 CHANGELOG / 发版说明 → 打包 → 提交打 tag → 推送 → GitHub Release。
+# 通用发版脚本：校验发版说明 → 跑校验 → 升版本号 → 归档 CHANGELOG / 发版说明 → 打包 → 提交打 tag → 推送 → GitHub Release（+ 可选 Gitee 镜像 Release）。
 # 用法: bash scripts/release.sh [选项]
 #   --version X.Y.Z       指定目标版本（默认按 --bump 递增）
 #   --bump patch|minor|major  未指定 --version 时递增哪一位（默认 patch）
@@ -8,7 +8,7 @@
 #   --dry-run             只校验并打印计划，不改文件 / 不提交 / 不推送
 #   --skip-test           跳过 TEST_CMD
 #   --skip-build          跳过 BUILD_CMD（要求产物已存在）
-#   --skip-publish        不 push、不创建 GitHub Release（本地打包 + 提交 + 打 tag）
+#   --skip-publish        不 push、不创建 GitHub / Gitee Release（本地打包 + 提交 + 打 tag）
 #   --yes                 不交互确认，直接执行
 #
 # 项目差异全部放配置文件；发版说明规则见 docs/RELEASE_NOTES.md 与 .opencode/skills/release/SKILL.md。
@@ -27,6 +27,18 @@ ASSUME_YES=0
 
 die() { echo "错误：$*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
+
+# 读取 Gitee 访问令牌：优先环境变量 GITEE_TOKEN，其次 ~/.config/tshot/gitee-token（或 GITEE_TOKEN_FILE）
+gitee_token() {
+  if [ -n "${GITEE_TOKEN:-}" ]; then
+    printf '%s' "$GITEE_TOKEN"
+    return 0
+  fi
+  local token_file="${GITEE_TOKEN_FILE:-$HOME/.config/tshot/gitee-token}"
+  if [ -f "$token_file" ]; then
+    tr -d '\r\n' < "$token_file"
+  fi
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,6 +64,19 @@ done
 : "${VERSION_FILE:?配置缺少 VERSION_FILE}"
 : "${VERSION_KEY:?配置缺少 VERSION_KEY}"
 : "${RELEASE_NOTES_FILE:?配置缺少 RELEASE_NOTES_FILE}"
+
+# Gitee 镜像（GITEE_REPO 留空则关闭；配置里已给默认值，--config 可覆盖）
+GITEE_ENABLED=0
+GITEE_TOKEN_VALUE=""
+if [ -n "${GITEE_REPO:-}" ]; then
+  case "$GITEE_REPO" in
+    */*) ;;
+    *) die "GITEE_REPO 需为 owner/repo：${GITEE_REPO}" ;;
+  esac
+  GITEE_ENABLED=1
+  GITEE_PUSH_URL="${GITEE_PUSH_URL:-git@gitee.com:${GITEE_REPO}.git}"
+  GITEE_API_BASE="${GITEE_API_BASE:-https://gitee.com/api/v5}"
+fi
 
 TODAY="$(TZ=Asia/Shanghai date +%F)"
 
@@ -92,6 +117,32 @@ BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$SKIP_PUBLISH" = "0" ] && [ "$DRY_RUN" = "0" ]; then
   command -v gh >/dev/null || die "缺少 gh（GitHub CLI）"
   ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || die "GitHub Release $TAG 已存在"
+  if [ "$GITEE_ENABLED" = "1" ]; then
+    command -v curl >/dev/null || die "缺少 curl（Gitee 镜像发布需要）"
+    GITEE_TOKEN_VALUE="$(gitee_token)"
+    [ -n "$GITEE_TOKEN_VALUE" ] || die "Gitee 镜像发布需要令牌：export GITEE_TOKEN=... 或写入 ~/.config/tshot/gitee-token（Gitee 私人令牌勾选 projects 权限）"
+    if ! gitee_tag="$(git ls-remote --tags "$GITEE_PUSH_URL" "refs/tags/$TAG")"; then
+      die "无法访问 Gitee 仓库 $GITEE_PUSH_URL（检查 SSH key / 仓库是否存在）"
+    fi
+    [ -z "$gitee_tag" ] || die "Gitee 已存在 tag $TAG（${GITEE_PUSH_URL}）"
+    gitee_check="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-check.XXXXXX")"
+    gitee_http="$(curl -sS -m 20 -G -o "$gitee_check" -w '%{http_code}' \
+      --data-urlencode "access_token=$GITEE_TOKEN_VALUE" \
+      "${GITEE_API_BASE}/repos/${GITEE_REPO}/releases/tags/${TAG}")" || { rm -f "$gitee_check"; die "无法访问 Gitee API（${GITEE_API_BASE}）"; }
+    case "$gitee_http" in
+      200)
+        if [ "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("exists" if d else "")' "$gitee_check")" = "exists" ]; then
+          rm -f "$gitee_check"; die "Gitee Release $TAG 已存在（${GITEE_REPO}）"
+        fi
+        ;;
+      404) ;;
+      401|403)
+        rm -f "$gitee_check"; die "Gitee 令牌无效或无权限（HTTP $gitee_http；需要勾选 projects 读写仓库权限）" ;;
+      *)
+        rm -f "$gitee_check"; die "检查 Gitee Release 失败（HTTP $gitee_http）" ;;
+    esac
+    rm -f "$gitee_check"
+  fi
 fi
 [ -f "$RELEASE_NOTES_FILE" ] || die "找不到发版说明 $RELEASE_NOTES_FILE"
 if [ -n "${CHANGELOG_FILE:-}" ] && [ "$CHANGELOG_FILE" != "" ]; then
@@ -176,6 +227,10 @@ if [ "$DRY_RUN" = "1" ]; then
   [ "$SKIP_TEST" = "0" ] && [ -n "${TEST_CMD:-}" ] && echo "  校验：$TEST_CMD"
   [ "$SKIP_BUILD" = "0" ] && echo "  打包：${BUILD_CMD:-（未配置）}"
   [ "$SKIP_PUBLISH" = "0" ] && echo "  发布：git push origin ${BRANCH} + tag ${TAG} + gh release create ${TAG}（@${REPO}）"
+  if [ "$SKIP_PUBLISH" = "0" ] && [ "$GITEE_ENABLED" = "1" ]; then
+    if [ -n "$(gitee_token)" ]; then gitee_token_state="令牌已设置"; else gitee_token_state="缺少令牌（GITEE_TOKEN / ~/.config/tshot/gitee-token）"; fi
+    echo "  Gitee 镜像：git push ${GITEE_PUSH_URL} ${BRANCH} + tag ${TAG} + Gitee Release 上传资产（${GITEE_REPO}；${gitee_token_state}）"
+  fi
   echo "  （dry-run 未修改任何文件）"
   exit 0
 fi
@@ -278,6 +333,46 @@ git add -- "$VERSION_FILE" ${CHANGELOG_FILE:+"$CHANGELOG_FILE"} "$RELEASE_NOTES_
 git commit -m "release: v${NEXT_VERSION}（${TITLE}）"
 git tag "$TAG"
 
+# 创建 Gitee Release 并上传资产（access_token 走 API 表单 / 文件上传，不落盘、不打印）
+publish_gitee_release() {
+  local token="$1" tag="$2" version="$3" branch="$4" notes_file="$5"; shift 5
+  local api="${GITEE_API_BASE}/repos/${GITEE_REPO}/releases"
+  local resp http release_id asset resp2 http2 url
+
+  resp="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-release.XXXXXX")"
+  if ! http="$(curl -sS -m 60 -o "$resp" -w '%{http_code}' -X POST "$api" \
+    --data-urlencode "access_token=$token" \
+    --data-urlencode "tag_name=$tag" \
+    --data-urlencode "target_commitish=$branch" \
+    --data-urlencode "name=v$version" \
+    --data-urlencode "body@$notes_file" \
+    --data-urlencode "prerelease=false")"; then
+    cat "$resp" >&2; rm -f "$resp"; die "Gitee Release 创建请求失败"
+  fi
+  if [ "$http" != "200" ] && [ "$http" != "201" ]; then
+    cat "$resp" >&2; rm -f "$resp"; die "Gitee Release 创建失败（HTTP $http）"
+  fi
+  release_id="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("id", "") if isinstance(d, dict) else "")' "$resp")"
+  rm -f "$resp"
+  [ -n "$release_id" ] || die "Gitee Release 响应缺少 id"
+  echo "  Gitee Release id=${release_id}（${GITEE_REPO}）"
+
+  for asset in "$@"; do
+    resp2="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-asset.XXXXXX")"
+    if ! http2="$(curl -sS -m 600 -o "$resp2" -w '%{http_code}' -X POST "${api}/${release_id}/attach_files" \
+      -F "access_token=$token" \
+      -F "file=@${asset}")"; then
+      cat "$resp2" >&2; rm -f "$resp2"; die "Gitee 资产上传失败：$asset"
+    fi
+    if [ "$http2" != "200" ] && [ "$http2" != "201" ]; then
+      cat "$resp2" >&2; rm -f "$resp2"; die "Gitee 资产上传失败：$asset（HTTP $http2）"
+    fi
+    url="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("browser_download_url", "") if isinstance(d, dict) else "")' "$resp2")"
+    echo "  ✓ $(basename "$asset")${url:+ -> $url}"
+    rm -f "$resp2"
+  done
+}
+
 if [ "$SKIP_PUBLISH" = "0" ]; then
   step "推送到 GitHub"
   git push origin "$BRANCH"
@@ -288,8 +383,17 @@ if [ "$SKIP_PUBLISH" = "0" ]; then
     --repo "$REPO" \
     --title "v${NEXT_VERSION}" \
     --notes-file "$NOTES_TMP"
+
+  if [ "$GITEE_ENABLED" = "1" ]; then
+    step "推送到 Gitee 镜像（${GITEE_REPO}）"
+    git push "$GITEE_PUSH_URL" "$BRANCH"
+    git push "$GITEE_PUSH_URL" "$TAG"
+
+    step "创建 Gitee Release $TAG"
+    publish_gitee_release "$GITEE_TOKEN_VALUE" "$TAG" "$NEXT_VERSION" "$BRANCH" "$NOTES_TMP" "${ASSETS[@]}"
+  fi
 else
-  step "已跳过推送与 GitHub Release（--skip-publish）"
+  step "已跳过推送与 GitHub / Gitee Release（--skip-publish）"
 fi
 
 step "完成 v${NEXT_VERSION}"
