@@ -25,7 +25,7 @@ tShot/
 │   ├── SelectionView（+Layers 分层渲染 / +Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling / +ShortcutHelp / +NumericEdit）、MaskWindow、SelectionCursor+AppKit
 │   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement + VoiceOver announcement 统一出口）
 │   ├── FloatingPanel（无边框浮窗唯一配置入口：borderless+nonactivating、isFloatingPanel 先于 level、collectionBehavior 三件套）—— 控制条 / 倒计时 HUD / 通知 / 识别进度 / 预览 / 贴图共用
-│   ├── SettingsWindowController（+Pages 表单自动排版：makeSection 收集行，addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls 按内容实测行高，y / 分区高度交给 SettingsFormLayout）、SettingsSectionView、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController
+│   ├── SettingsWindowController（+Pages 表单自动排版：makeSection 收集行，addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls 按内容实测行高，y / 分区高度交给 SettingsFormLayout）、SettingsSectionView、HelpButton（`?` 说明按钮：悬停 tooltip / 点击气泡 / 读屏同文案）、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
 │   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗）

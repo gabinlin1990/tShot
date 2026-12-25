@@ -63,16 +63,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let imageQualityPopup = NSPopUpButton()
     /// 取色格式（HEX / RGB / HSL）：选区按 C 复制、放大镜与全局取色都用它
     let colorFormatPopup = NSPopUpButton()
-    var imageFormatHelpButton: NSButton?
+    var imageFormatHelpButton: HelpButton?
     // 录屏输出分区
     let recordingSaveBehaviorPopup = NSPopUpButton()
     let videoFormatPopup = NSPopUpButton()
     let gifSampleRatePopup = NSPopUpButton()
     var recordingPathLabel: NSTextField?
     var recordingResetButton: NSButton?
-    var videoFormatHelpButton: NSButton?
+    var videoFormatHelpButton: HelpButton?
     var gifSampleRateLabel: NSTextField?
-    var gifSampleRateHelpButton: NSButton?
+    var gifSampleRateHelpButton: HelpButton?
     // 启动分区
     let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     var launchAtLoginHint: NSTextField?
@@ -870,11 +870,3 @@ private final class SidebarBackdropView: NSView {
     }
 }
 
-extension NSButton {
-    /// ? 说明按钮：悬停 tooltip 与读屏器朗读文本共用同一份说明（nil = 清掉说明）
-    func setHelp(_ helpText: String?) {
-        toolTip = helpText
-        setAccessibilityLabel(helpText ?? "")
-        setAccessibilityHelp(helpText ?? "")
-    }
-}
