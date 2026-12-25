@@ -23,7 +23,8 @@ enum SelectionInteraction {
                       selection: CGRect,
                       annotations: [Annotation],
                       selectedAnnotationIndex: Int?,
-                      activeTool: AnnotationTool?) -> SelectionPress {
+                      activeTool: AnnotationTool?,
+                      allowsMovingSelectionWithAnnotations: Bool = false) -> SelectionPress {
         // ② 选中标注的手柄：不论工具是否激活，抓住手柄就能拉伸/改大小（画的优先级让给手柄）
         if let index = selectedAnnotationIndex, annotations.indices.contains(index),
            let handle = handle(at: point, for: annotations[index]) {
@@ -69,7 +70,8 @@ enum SelectionInteraction {
         }
 
         // ⑦ 已经有标注（且没点外侧手柄）→ 大选区锁定：不允许移动 / 重新框选
-        if !annotations.isEmpty {
+        //    历史编辑窗口例外：标注锚在画布上，选区只是导出裁切框 → 允许移动选区（不清标注）
+        if !annotations.isEmpty, !allowsMovingSelectionWithAnnotations {
             return .lockedSelection
         }
 

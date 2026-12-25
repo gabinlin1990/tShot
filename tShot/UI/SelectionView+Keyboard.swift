@@ -40,7 +40,8 @@ extension SelectionView {
                 openNumericEditor()
                 return
             }
-            if !isPassiveCrossScreen, SelectionGeometry.isValid(selection), !annotations.isEmpty {
+            if !isPassiveCrossScreen, SelectionGeometry.isValid(selection),
+               !annotations.isEmpty, !isDocumentEditor {
                 NSSound.beep()
                 showShortcutToast(L10n.t("已有标注时不能用数值输入改选区，先撤销或删除标注",
                                          "Can't edit the selection numerically while annotations exist — undo or delete them first"))
@@ -175,8 +176,8 @@ extension SelectionView {
             needsDisplay = true
             return
         }
-        // 已经开始标注（有标注存在）→ 大选区锁定，方向键也不挪选区
-        guard !selection.isNull, annotations.isEmpty else { return }
+        // 已经开始标注（有标注存在）→ 大选区锁定，方向键也不挪选区（历史编辑：改裁切框不清标注，允许移动）
+        guard !selection.isNull, isDocumentEditor || annotations.isEmpty else { return }
         // 多窗口选区几何锁定：方向键不挪选区（选中标注已在上面单独处理）
         guard multiWindowSelection == nil else { return }
         performEdit {
@@ -286,6 +287,10 @@ extension SelectionView {
     /// 点「长截图」：把选区交出去（控制器负责关遮罩、切到滚动监测 + 实时拼接模式）
     func longCapture() {
         guard SelectionGeometry.isValid(selection) else { return }
+        if isDocumentEditor {
+            showShortcutToast(L10n.t("编辑历史截图时不支持长截图", "Long capture isn't available while editing a saved screenshot"))
+            return
+        }
         // 多窗口选区是多张独立窗口抓图拼出来的，没有可滚动的连续画面（iShot 同样不支持）
         if multiWindowSelection != nil {
             showShortcutToast(L10n.t("多窗口截图不支持长截图", "Long capture isn't available for multi-window capture"))

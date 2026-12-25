@@ -9,11 +9,12 @@ extension SelectionView {
         max(window?.backingScaleFactor ?? 2, 1)
     }
 
-    /// 能不能打开数值编辑：选区已定下来（不在拖框 / 移动 / 拉伸 / 文本编辑）+ 没有标注（有标注则大选区锁定）
+    /// 能不能打开数值编辑：选区已定下来（不在拖框 / 移动 / 拉伸 / 文本编辑）+ 没有标注（有标注则大选区锁定）；
+    /// 历史编辑窗口里选区只是导出裁切框，有标注也允许数值改选区（不清标注）
     func canOpenNumericEditor() -> Bool {
         guard !isPassiveCrossScreen, !isShortcutHelpVisible, textEditor == nil,
               numericEditor == nil, SelectionGeometry.isValid(selection),
-              annotations.isEmpty, multiWindowSelection == nil else { return false }
+              isDocumentEditor || annotations.isEmpty, multiWindowSelection == nil else { return false }
         if case .none = drag.mode { return true }
         return false
     }

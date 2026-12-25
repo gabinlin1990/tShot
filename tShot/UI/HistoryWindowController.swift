@@ -8,7 +8,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     private let store = ShelfStore()
     private var entries: [ShelfEntry] = []
     private var thumbnails: [String: NSImage] = [:]
+    /// 缩略图对应的条目修订号（历史重编辑原地更新同 id 后据此失效缓存）
+    private var thumbnailRevisions: [String: Int] = [:]
     private var selectedID: String?
+    /// 历史重编辑流程（同一时间只开一个编辑窗口）
+    private let editFlow = DocumentEditFlowController.shared
     /// 缩略图后台解码队列（串行，避免打开窗口时主线程一次性解码几十张卡住）
     private let thumbnailQueue = DispatchQueue(label: "tShot.history.thumbnails", qos: .userInitiated)
     /// 每次 reload / 关窗递增：旧的异步解码结果回来时直接丢弃
@@ -25,8 +29,10 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyHint = NSTextField(labelWithString: "")
     private let summaryLabel = NSTextField(labelWithString: "")
+    private let editButton = NSButton(title: "", target: nil, action: nil)
     private let copyButton = NSButton(title: "", target: nil, action: nil)
     private let pinButton = NSButton(title: "", target: nil, action: nil)
+    private let ocrButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "", target: nil, action: nil)
 
     static let windowSize = CGSize(width: 760, height: 540)
@@ -43,7 +49,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         )
         window.title = L10n.t("历史截图", "Screenshot History")
         window.isReleasedWhenClosed = false
-        window.minSize = CGSize(width: 560, height: 400)
+        window.minSize = CGSize(width: 640, height: 400)
         window.center()
 
         super.init(window: window)
@@ -104,6 +110,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         collectionView.onMove = { [weak self] move in self?.moveSelection(move) }
         collectionView.onDeleteSelection = { [weak self] in self?.deleteSelected() }
         collectionView.onQuickLook = { [weak self] in self?.toggleQuickLook() }
+        collectionView.onEditSelection = { [weak self] in self?.editSelected() }
+        collectionView.onOCRSelection = { [weak self] in self?.recognizeSelected() }
 
         scrollView.frame = NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width,
                                   height: bounds.height - Self.bottomBarHeight)
@@ -155,6 +163,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         separator.autoresizingMask = [.width, .minYMargin]
         content.addSubview(separator)
 
+        editButton.bezelStyle = .rounded
+        editButton.target = self
+        editButton.action = #selector(editSelected)
+        content.addSubview(editButton)
+
         copyButton.bezelStyle = .rounded
         copyButton.target = self
         copyButton.action = #selector(copySelected)
@@ -165,6 +178,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         pinButton.target = self
         pinButton.action = #selector(pinSelected)
         content.addSubview(pinButton)
+
+        ocrButton.bezelStyle = .rounded
+        ocrButton.target = self
+        ocrButton.action = #selector(recognizeSelected)
+        content.addSubview(ocrButton)
 
         closeButton.bezelStyle = .rounded
         closeButton.target = self
@@ -183,14 +201,17 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     /// 底栏按钮 / 空态文案布局（窗口尺寸变化时重算）
     private func layoutChrome(in bounds: CGRect) {
+        let gap: CGFloat = 8
         let buttonY: CGFloat = 14
         let buttonHeight: CGFloat = 28
-        closeButton.frame = NSRect(x: bounds.width - Self.horizontalMargin - 70, y: buttonY, width: 70, height: buttonHeight)
-        pinButton.frame = NSRect(x: closeButton.frame.minX - 8 - 104, y: buttonY, width: 104, height: buttonHeight)
-        copyButton.frame = NSRect(x: pinButton.frame.minX - 8 - 132, y: buttonY, width: 132, height: buttonHeight)
+        closeButton.frame = NSRect(x: bounds.width - Self.horizontalMargin - 64, y: buttonY, width: 64, height: buttonHeight)
+        ocrButton.frame = NSRect(x: closeButton.frame.minX - gap - 92, y: buttonY, width: 92, height: buttonHeight)
+        pinButton.frame = NSRect(x: ocrButton.frame.minX - gap - 92, y: buttonY, width: 92, height: buttonHeight)
+        copyButton.frame = NSRect(x: pinButton.frame.minX - gap - 128, y: buttonY, width: 128, height: buttonHeight)
+        editButton.frame = NSRect(x: copyButton.frame.minX - gap - 68, y: buttonY, width: 68, height: buttonHeight)
 
         summaryLabel.frame = NSRect(x: Self.horizontalMargin, y: buttonY + 6,
-                                    width: max(copyButton.frame.minX - Self.horizontalMargin - 16, 60), height: 16)
+                                    width: max(editButton.frame.minX - Self.horizontalMargin - 12, 40), height: 16)
 
         let emptyHeight = bounds.height - Self.bottomBarHeight
         let centerY = emptyHeight / 2
@@ -203,8 +224,14 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     private func localize() {
         window?.title = L10n.t("历史截图", "Screenshot History")
+        editButton.title = L10n.t("编辑", "Edit")
+        editButton.toolTip = L10n.t("重新编辑标注 / 裁剪（E）", "Re-edit annotations / crop (E)")
         copyButton.title = L10n.t("复制到剪贴板", "Copy to Clipboard")
+        copyButton.toolTip = L10n.t("复制当前截图（回车）", "Copy this screenshot (Return)")
         pinButton.title = L10n.t("贴到屏幕", "Pin to Screen")
+        pinButton.toolTip = L10n.t("把这张图钉在屏幕上", "Pin this image to the screen")
+        ocrButton.title = L10n.t("文字识别", "OCR")
+        ocrButton.toolTip = L10n.t("识别这张图里的文字（O）", "Recognize text in this image (O)")
         closeButton.title = L10n.t("关闭", "Close")
         emptyTitle.stringValue = L10n.t("暂无历史截图", "No screenshot history yet")
         emptyHint.stringValue = L10n.t("截图成功后会自动存入这里（最多 %@ 张，可在 设置 → 截图 里调整）。", "Successful captures are stored here automatically (up to %@; adjust in Settings → Capture).", String(describing: (ShelfStore.loadMaxCount())))
@@ -225,9 +252,10 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         let previousID = preservingSelection ? selectedID : nil
         let all = store.entries()
         entries = all
-        // 同一 id 的缩略图缓存复用；已从暂存删掉的顺手从缓存剔除
-        let validIDs = Set(all.map(\.id))
-        thumbnails = thumbnails.filter { validIDs.contains($0.key) }
+        // 同一 id 且 revision 未变的缩略图缓存复用；已删除 / 被重编辑过的失效重解
+        let revisionsByID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.revision) })
+        thumbnails = thumbnails.filter { id, _ in revisionsByID[id] == thumbnailRevisions[id] }
+        thumbnailRevisions = thumbnailRevisions.filter { revisionsByID[$0.key] != nil }
         thumbnailLoadToken &+= 1
         let token = thumbnailLoadToken
 
@@ -247,14 +275,17 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         // 缺缩略图的条目后台渐进解码（新截图 / 首次打开只解码新增的那些）；先显示占位图标
         let store = self.store
         for entry in all where thumbnails[entry.id] == nil {
+            let revision = entry.revision
             thumbnailQueue.async { [weak self] in
                 guard let cgImage = store.thumbnail(for: entry, maxPixel: 480) else { return }
                 let image = NSImage(cgImage: cgImage,
                                     size: CGSize(width: cgImage.width, height: cgImage.height))
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.thumbnailLoadToken == token, self.window?.isVisible == true else { return }
-                    guard let index = self.entries.firstIndex(where: { $0.id == entry.id }) else { return }
+                    guard let index = self.entries.firstIndex(where: { $0.id == entry.id }),
+                          self.entries[index].revision == revision else { return }
                     self.thumbnails[entry.id] = image
+                    self.thumbnailRevisions[entry.id] = revision
                     if let item = self.collectionView.item(at: IndexPath(item: index, section: 0)) as? HistoryThumbnailItem {
                         item.configure(entry: entry, thumbnail: image)
                     }
@@ -274,7 +305,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         emptyContainer.isHidden = !isEmpty
         summaryLabel.stringValue = isEmpty
             ? ""
-            : L10n.t("共 %@ 张 · 双击复制 · 空格预览 · Delete 删除", "%@ stored · double-click copies · Space previews · Delete removes", String(describing: (entries.count)))
+            : L10n.t("共 %@ 张 · 双击编辑 · 空格预览 · Delete 删除", "%@ stored · double-click edits · Space previews · Delete removes", String(describing: (entries.count)))
         if isEmpty {
             summaryLabel.setAccessibilityElement(false)
         } else {
@@ -290,8 +321,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     private func updateActionButtons() {
         let hasSelection = selectedEntry != nil
+        let editable = selectedEntry.map { store.canEditDocument(id: $0.id) } ?? false
+        editButton.isEnabled = editable
         copyButton.isEnabled = hasSelection
         pinButton.isEnabled = hasSelection
+        ocrButton.isEnabled = hasSelection
     }
 
     // MARK: - 展示
@@ -345,6 +379,43 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         }
     }
 
+    /// 编辑选中的历史截图：打开文档编辑器（只有带可编辑文档 / 源图的条目可点）
+    @objc private func editSelected() {
+        guard let entry = selectedEntry else { NSSound.beep(); return }
+        guard store.canEditDocument(id: entry.id) else {
+            NSSound.beep()
+            updateActionButtons()
+            return
+        }
+        _ = editFlow.openEditor(for: entry)
+    }
+
+    /// 直接识别选中历史截图里的文字（不需要进编辑器；结果浮窗复用 OCR 那一套）
+    @objc private func recognizeSelected() {
+        guard let entry = selectedEntry, let image = store.image(for: entry) else {
+            NSSound.beep()
+            reload()
+            return
+        }
+        let screen = window?.screen ?? NSScreen.main
+        OCRSelectionService.shared.recognize(
+            croppedImage: image,
+            screenRect: window?.frame,
+            screen: screen,
+            onSuccess: nil,
+            onError: { [weak self] message in
+                self?.showOCRError(message)
+            }
+        )
+    }
+
+    private func showOCRError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("文字识别失败", "Text recognition failed")
+        alert.informativeText = message
+        alert.runModal()
+    }
+
     @objc private func pinSelected() {
         guard let entry = selectedEntry, let image = store.image(for: entry) else {
             NSSound.beep()
@@ -378,7 +449,17 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
             selectedID = entries[indexPath.item].id
             updateActionButtons()
         }
+        let editable = store.canEditDocument(id: entries[indexPath.item].id)
         let menu = NSMenu()
+        let editItem = NSMenuItem(title: L10n.t("编辑…", "Edit…"), action: #selector(editSelected), keyEquivalent: "")
+        editItem.target = self
+        editItem.isEnabled = editable
+        menu.addItem(editItem)
+        let ocrItem = NSMenuItem(title: L10n.t("文字识别", "Text Recognition"), action: #selector(recognizeSelected), keyEquivalent: "")
+        ocrItem.target = self
+        menu.addItem(ocrItem)
+        menu.addItem(.separator())
+
         let items: [(String, Selector)] = [
             (L10n.t("快速预览（空格）", "Quick Look (Space)"), #selector(quickLookSelected)),
             (L10n.t("复制到剪贴板", "Copy to Clipboard"), #selector(copySelected)),
@@ -408,13 +489,17 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     }
 
 
-    /// 双击缩略图：复制到剪贴板并关闭（和回车一致）
+    /// 双击缩略图：有可编辑文档 → 进编辑器；否则保持旧行为复制到剪贴板并关闭
     private func doubleClicked(_ indexPath: IndexPath) {
         guard entries.indices.contains(indexPath.item) else { return }
         collectionView.selectItems(at: [indexPath], scrollPosition: [])
         selectedID = entries[indexPath.item].id
         updateActionButtons()
-        copySelected()
+        if store.canEditDocument(id: entries[indexPath.item].id) {
+            editSelected()
+        } else {
+            copySelected()
+        }
     }
 
     // MARK: - Quick Look（空格预览原图，系统 QLPreviewPanel 按需读取 PNG）
@@ -490,6 +575,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         closeQuickLookIfNeeded()
         thumbnailLoadToken &+= 1   // 丢弃还在路上的解码结果
         thumbnails.removeAll()
+        thumbnailRevisions.removeAll()
         entries.removeAll()
         selectedID = nil
         collectionView.reloadData()
@@ -553,6 +639,8 @@ private final class HistoryCollectionView: NSCollectionView {
     var onMove: ((HistoryGridNavigation.Move) -> Void)?
     var onDeleteSelection: (() -> Void)?
     var onQuickLook: (() -> Void)?
+    var onEditSelection: (() -> Void)?
+    var onOCRSelection: (() -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -580,6 +668,12 @@ private final class HistoryCollectionView: NSCollectionView {
             onQuickLook?()
             return
         default:
+            // E = 编辑，O = 识别文字（不带 ⌘/⌥/⌃ 修饰键时）
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+            if modifiers.isEmpty, let key = event.charactersIgnoringModifiers?.lowercased() {
+                if key == "e" { onEditSelection?(); return }
+                if key == "o" { onOCRSelection?(); return }
+            }
             super.keyDown(with: event)
         }
     }

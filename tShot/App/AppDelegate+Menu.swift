@@ -170,6 +170,13 @@ extension AppDelegate {
             }
 
             let submenu = NSMenu()
+            if store.canEditDocument(id: entry.id) {
+                let edit = NSMenuItem(title: L10n.t("编辑…", "Edit…"), action: #selector(shelfEdit(_:)), keyEquivalent: "")
+                edit.target = self
+                edit.representedObject = entry.id
+                submenu.addItem(edit)
+                submenu.addItem(.separator())
+            }
             let pin = NSMenuItem(title: L10n.t("贴到屏幕", "Pin to Screen"), action: #selector(shelfPin(_:)), keyEquivalent: "")
             pin.target = self
             pin.representedObject = entry.id
@@ -198,6 +205,18 @@ extension AppDelegate {
         let clear = NSMenuItem(title: L10n.t("清空暂存", "Clear All"), action: #selector(shelfClear), keyEquivalent: "")
         clear.target = self
         recentMenu.addItem(clear)
+    }
+
+    /// 重新编辑一条历史截图（打开文档编辑器）
+    @objc func shelfEdit(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        let store = ShelfStore()
+        guard store.canEditDocument(id: id),
+              let entry = store.entries().first(where: { $0.id == id }) else {
+            NSSound.beep()
+            return
+        }
+        _ = DocumentEditFlowController.shared.openEditor(for: entry)
     }
 
     @objc func shelfPin(_ sender: NSMenuItem) {

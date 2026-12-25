@@ -7,7 +7,7 @@ extension SelectionView {
 
     override func mouseDown(with event: NSEvent) {
         // 遮罩刚开出时 Shift 已经按着（热键前就按住 Shift）：补进多窗口点选，不依赖 flagsChanged
-        if event.modifierFlags.contains(.shift), !isMultiWindowPicking {
+        if event.modifierFlags.contains(.shift), !isMultiWindowPicking, !isDocumentEditor {
             beginMultiWindowPicking()
         }
         handleMouseDown(atPoint: clamped(convert(event.locationInWindow, from: nil)),
@@ -121,8 +121,8 @@ extension SelectionView {
             return
         }
 
-        // ①.6 双击选区内部（没工具、没标注）→ 打开数值精确输入面板（Tab 键同效）
-        if clickCount == 2, session.activeTool == nil, annotations.isEmpty,
+        // ①.6 双击选区内部（没工具、没标注；历史编辑里有标注也行）→ 打开数值精确输入面板（Tab 键同效）
+        if clickCount == 2, session.activeTool == nil, isDocumentEditor || annotations.isEmpty,
            SelectionGeometry.isValid(selection), selection.contains(point),
            multiWindowSelection == nil, canOpenNumericEditor() {
             openNumericEditor()
@@ -133,7 +133,8 @@ extension SelectionView {
         // 多窗口选区已定稿时几何锁死：只放行标注交互，选区手柄 / 移动 / 重新框选一律忽略。
         let press = SelectionInteraction.press(at: point, selection: selection, annotations: annotations,
                                                selectedAnnotationIndex: selectedAnnotationIndex,
-                                               activeTool: session.activeTool)
+                                               activeTool: session.activeTool,
+                                               allowsMovingSelectionWithAnnotations: isDocumentEditor)
         if multiWindowSelection != nil {
             switch press {
             case .movingSelection, .resizingSelection:
@@ -243,7 +244,8 @@ extension SelectionView {
             beginEdit()
             drag.mode = .moving
             drag.moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
-            annotations.removeAll()
+            // 历史编辑：标注锚在画布上不动，移动的只是导出裁切框（清空只限新截图流程）
+            if !isDocumentEditor { annotations.removeAll() }
             drag.draftAnnotation = nil
 
         case .resizingSelection(let handle):
@@ -256,13 +258,19 @@ extension SelectionView {
 
         case .creatingSelection:
             session.deselectAnnotation()
+            if isDocumentEditor {
+                // 历史编辑：重新拉裁剪框也保留已有标注 / 整图变换，改动可撤销
+                beginEdit()
+            }
             drag.mode = .creating
             drag.anchor = point
             selection = CGRect(origin: point, size: .zero)
-            annotations.removeAll()
+            if !isDocumentEditor {
+                annotations.removeAll()
+                outputTransform = .identity      // 重新框选：整图变换（旋转 / 翻转）退回默认
+                session.resetAll()
+            }
             drag.draftAnnotation = nil
-            outputTransform = .identity      // 重新框选：整图变换（旋转 / 翻转）退回默认
-            session.resetAll()
             needsDisplay = true
         }
     }
@@ -397,6 +405,17 @@ extension SelectionView {
 
         // 太小的（只是点了一下）不算选区，清掉
         if !selection.isNull, !SelectionGeometry.isValid(selection) {
+            if isDocumentEditor {
+                // 历史编辑：点了一下 / 框太小只是误触 → 还原按下前的裁剪框，标注与历史都不动
+                selection = changeStartState?.selection ?? selection
+                changeStartState = nil
+                drag.mode = .none
+                clearSnapGuides()
+                needsDisplay = true
+                updateHoverCursor(at: point)
+                updateHighlightedWindow(at: point)
+                return
+            }
             selection = .null
             annotations.removeAll()
             outputTransform = .identity      // 选区作废：整图变换一起重置
@@ -406,9 +425,13 @@ extension SelectionView {
         }
 
         if case .creating = finishedMode {
-            // 重新拉了选区：作为新历史的起点（旧历史清空）
-            history.reset()
-            changeStartState = nil
+            if isDocumentEditor {
+                endEdit()                       // 历史编辑：改裁剪框进撤销历史，不清空历史
+            } else {
+                // 重新拉了选区：作为新历史的起点（旧历史清空）
+                history.reset()
+                changeStartState = nil
+            }
         } else {
             endEdit()                           // 没实际变化会自动忽略
         }
