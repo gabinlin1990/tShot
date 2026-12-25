@@ -13,6 +13,14 @@
 - **隐藏调试开关**：`Domain/LongCaptureStreamFeature`（`tShot.longCapture.streamCapture` / `TSHOT_LONG_CAPTURE_STREAM`，优先级环境变量 > defaults > 默认 true），置 false 强制走原轮询路径做 A/B 对比；不新增用户可见设置项
 - 测试：新增测试组 `LongCaptureStreamTests`（开关解析、PTS 环有界与中间帧挑选、选帧与补拼决策、会话诊断汇总、行指纹版位移估计含带行填充像素区，以及端到端模拟：太密的帧跳过 → 大跳失败 → 中间帧补拼 → 重试成功、画布逐像素一致无重复无错位，暂停后丢帧不拼旧画面）；文档同步 `docs/FEATURES.md` / `docs/ARCHITECTURE.md` / `docs/TESTING.md`
 
+### 新增：全屏 / 窗口录屏直达
+- 状态栏菜单新增「全屏录屏」「窗口录屏」，并新增两个独立全局热键槽位：全屏录屏默认 ⌥⇧⌘R、窗口录屏默认 ⌥⇧⌘W；不进选区遮罩，直接录鼠标所在屏整屏 / 鼠标下最前面的可见普通窗口（排除自家 App 窗口；窗口按所在屏上的可见交集录制，不随窗口移动）
+- 直达入口沿用上次控制条保存的采集选项（帧率 / 清晰度 / 倒计时 / 光标 / 声音 / 麦克风），开倒计时会先显示红框并逐秒倒数、可点 ✕ 取消；停止确认 / 暂停 / 保存 / 预览与选区录屏共用同一链路
+- 快捷键配置同步：`HotKeySlot` 增至 10 个槽位（含持久化 key 与默认值）、设置 → 快捷键新增两个录制框与恢复默认、冲突检测覆盖新槽位（⌥⌘R / ⌥⌘W 加 Shift 区分）、录制新快捷键时一并 suspend / 重新注册、状态栏菜单快捷键显示、首次引导（10 行热键 + 窗口高度按行数算）、诊断信息与 9 份译文表同步更新
+- 权限引导：全屏 / 窗口录屏直达也接入「授权后自动继续」（`PermissionResumeAction.fullScreenRecording` / `.windowRecording`）
+- 纯逻辑：`RecordingGeometry.fullScreenRegion` / `windowRegion`（窗口与所在屏可见交集 / 非法回退 nil）；`WindowCandidateProvider.topmostWindow` 新增 `includeOwnWindows`（窗口录屏排除自家窗口，窗口截图行为不变）
+- 测试：`HotKeyConfigTests` / `HotKeyConflictTests` / `LaunchGuideDiagnosticsTests` / `L10nTooltipTests` 同步新槽位与译文计数；`RecordingTests` 补全屏 / 窗口录屏区域（完整 / 部分出屏 / 屏外 / 非法）
+
 ### 新增：可编辑文档覆盖多窗口「独立截图」+ 源图容量预算 + 大图保护
 - 多窗口「独立截图」：新增共用 `ComposedCanvasGeometry`（视图点 → 合成画布点，跨屏与多窗口共用）；`MultiWindowCompose.viewToCanvasTransform` / `canvasAnnotations` / `WindowMapping`：未标注网格平铺底图作源图，标注按「中心命中窗口（重叠取前）/ 无命中取包围盒交叠最大窗口 / 全不相交丢弃」归属后换算到平铺画布点坐标；`composeMultiWindowFinalImage` 独立分支携文档；确认 / ⌘C / 贴图 / 保存 / 通知编辑全链路生效
 - 源图容量预算：`ShelfStore` 设置快照增可选 `sourceBudgetBytes`（默认 512 MB，选项 256 MB / 512 MB / 1 GB / 2 GB / 4 GB，与最多保存张数互不覆盖，旧快照缺字段默认）；`sourceStorageBytes` / `pruneSourcesIfNeeded` / `enforceSourceBudget`：超预算从最旧独立源图 / 合成底图开始清理（连 doc 一起删、成品保留降级只读），最新一张与刚挂载 / 更新条目始终保留；`attachDocument` / `updateDocument` 自动执行；设置 → 截图 →「截图暂存」加「源图容量上限」下拉，调整即清理
@@ -53,7 +61,7 @@
 - 测试：`LongCaptureCaptureTests` 补有界帧队列 18 项断言（容量下限 / FIFO / 满队列投递返回 false 且不覆盖 / 取走后腾位 / removeAll / 空队列 dequeue 为 nil）
 
 ### 新增：权限引导「授权后自动继续」+ 设置页开关
-- 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
+- 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 全屏录屏 / 窗口录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
 - 设置 → 通用 新增「权限」分区：「授权后自动继续刚才的操作」开关（默认开，`PermissionResumePreferencesStore` 版本化快照，损坏 / 未知版本回退默认开）；关掉后恢复旧行为（只提示，不自动继续）
 - 架构：新增 `Domain/PermissionResume`（`PermissionResumeAction` / 偏好存储 / `PermissionResumeState` 等待状态机，纯逻辑）+ `App/PermissionResumeCenter`（0.5s 轻量轮询 + App 重新激活监听，授权后异步回调 AppDelegate 现有入口）；截图 / 录屏 / 取色 / OCR 权限检查统一走 `ensureScreenRecordingPermission`（系统授权弹窗只弹一次的策略不变），`ScreenPermissionAlert` / 录屏权限弹窗返回用户是否点了「打开系统设置」
 - 测试：新增 `PermissionResumeTests` 37 项（偏好默认值 / 版本化快照 / 损坏与未知版本回退 / 状态机 arm / 未授权保留 / 授权消费一次 / 取消 / 覆盖 / 超时边界）

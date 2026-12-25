@@ -4,13 +4,15 @@ import Carbon.HIToolbox
 /// 全局热键配置：Carbon 键码 + 修饰键（cmdKey/optionKey/controlKey/shiftKey）。
 /// 负责：默认值、UserDefaults 持久化、显示字符串（⌥⌘A）、菜单 keyEquivalent 换算、从 NSEvent 录制。
 /// 快捷键槽位各自独立、各自持久化：
-/// 截图（⌥⌘A）、全屏截图（⌥⌘F）、窗口截图（⌥⌘W）、录屏（⌥⌘R）、贴图（⌥⌘P）、
-/// 历史截图（⌥⌘H）、文字识别 OCR（⌥⌘O）、取色（⌥⌘C）
+/// 截图（⌥⌘A）、全屏截图（⌥⌘F）、窗口截图（⌥⌘W）、录屏（⌥⌘R）、
+/// 全屏录屏（⌥⇧⌘R）、窗口录屏（⌥⇧⌘W）、贴图（⌥⌘P）、历史截图（⌥⌘H）、文字识别 OCR（⌥⌘O）、取色（⌥⌘C）
 enum HotKeySlot: String, CaseIterable {
     case capture
     case fullScreen
     case window
     case recording
+    case fullScreenRecording
+    case windowRecording
     case pin
     case history
     case ocr
@@ -22,6 +24,8 @@ enum HotKeySlot: String, CaseIterable {
         case .fullScreen: return .fullScreenDefaultValue
         case .window: return .windowDefaultValue
         case .recording: return .recordingDefaultValue
+        case .fullScreenRecording: return .fullScreenRecordingDefaultValue
+        case .windowRecording: return .windowRecordingDefaultValue
         case .pin: return .pinDefaultValue
         case .history: return .historyDefaultValue
         case .ocr: return .ocrDefaultValue
@@ -42,6 +46,12 @@ struct HotKeyConfig: Equatable {
     static let windowDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey | cmdKey))
     /// 录屏默认 ⌥⌘R
     static let recordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey | cmdKey))
+    /// 全屏录屏默认 ⌥⇧⌘R（直接录鼠标所在屏整屏，不进选区遮罩）
+    static let fullScreenRecordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R),
+                                                             modifiers: UInt32(optionKey | shiftKey | cmdKey))
+    /// 窗口录屏默认 ⌥⇧⌘W（直接录鼠标下最前面的可见普通窗口，不进选区遮罩）
+    static let windowRecordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W),
+                                                          modifiers: UInt32(optionKey | shiftKey | cmdKey))
     /// 贴图默认 ⌥⌘P（把最近一张暂存截图贴到屏幕上）
     static let pinDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey | cmdKey))
     /// 历史截图默认 ⌥⌘H（打开历史截图选择窗口）
@@ -61,6 +71,10 @@ struct HotKeyConfig: Equatable {
             return ("tShot.hotKey.window.keyCode", "tShot.hotKey.window.modifiers")
         case .recording:
             return ("tShot.hotKey.recording.keyCode", "tShot.hotKey.recording.modifiers")
+        case .fullScreenRecording:
+            return ("tShot.hotKey.fullScreenRecording.keyCode", "tShot.hotKey.fullScreenRecording.modifiers")
+        case .windowRecording:
+            return ("tShot.hotKey.windowRecording.keyCode", "tShot.hotKey.windowRecording.modifiers")
         case .pin:
             return ("tShot.hotKey.pin.keyCode", "tShot.hotKey.pin.modifiers")
         case .history:

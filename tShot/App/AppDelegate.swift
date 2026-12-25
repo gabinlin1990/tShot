@@ -19,6 +19,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let windowHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .window), id: 7)
     /// 录屏热键（默认 ⌥⌘R，可在设置里改）：独立于截图热键
     let recordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .recording), id: 2)
+    /// 全屏录屏热键（默认 ⌥⇧⌘R）：直达录鼠标所在屏整屏
+    let fullScreenRecordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .fullScreenRecording), id: 9)
+    /// 窗口录屏热键（默认 ⌥⇧⌘W）：直达录鼠标下最前面的可见窗口
+    let windowRecordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .windowRecording), id: 10)
     /// 贴图热键（默认 ⌥⌘P）：把最近一张暂存截图贴到屏幕上
     let pinHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .pin), id: 3)
     /// 历史截图热键（默认 ⌥⌘H）：打开历史截图选择窗口
@@ -43,6 +47,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 重复上次选区截图
     var repeatLastItem: NSMenuItem!
     var recordingItem: NSMenuItem!
+    /// 全屏录屏 / 窗口录屏直达入口（不进选区遮罩）
+    var fullScreenRecordingItem: NSMenuItem!
+    var windowRecordingItem: NSMenuItem!
     /// 录制中的「暂停 / 继续录制」（录制时才启用，标题跟着状态变）
     var pauseRecordingItem: NSMenuItem!
     var ocrItem: NSMenuItem!
@@ -109,6 +116,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingItem = NSMenuItem(title: "", action: #selector(menuRecording), keyEquivalent: "")
         recordingItem.target = self
         menu.addItem(recordingItem)
+
+        fullScreenRecordingItem = NSMenuItem(title: "", action: #selector(menuFullScreenRecording), keyEquivalent: "")
+        fullScreenRecordingItem.target = self
+        menu.addItem(fullScreenRecordingItem)
+
+        windowRecordingItem = NSMenuItem(title: "", action: #selector(menuWindowRecording), keyEquivalent: "")
+        windowRecordingItem.target = self
+        menu.addItem(windowRecordingItem)
 
         // 录制中才有用：暂停 / 继续（停止在独立的红色状态项上，这里也留一份入口）
         pauseRecordingItem = NSMenuItem(title: "", action: #selector(menuToggleRecordingPause), keyEquivalent: "")
@@ -212,6 +227,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingHotKeyCenter.register()
         updateRecordingMenuShortcut()
 
+        // 全屏录屏热键：直达录鼠标所在屏整屏（默认 ⌥⇧⌘R，可在设置里改）
+        fullScreenRecordingHotKeyCenter.onPressed = { [weak self] in
+            self?.startFullScreenRecording()
+        }
+        fullScreenRecordingHotKeyCenter.register()
+        updateFullScreenRecordingMenuShortcut()
+
+        // 窗口录屏热键：直达录鼠标下最前面的可见窗口（默认 ⌥⇧⌘W，可在设置里改）
+        windowRecordingHotKeyCenter.onPressed = { [weak self] in
+            self?.startWindowRecording()
+        }
+        windowRecordingHotKeyCenter.register()
+        updateWindowRecordingMenuShortcut()
+
         // 贴图热键：把最近一张暂存截图贴到屏幕上（默认 ⌥⌘P，可在设置里改）
         pinHotKeyCenter.onPressed = { [weak self] in
             self?.pinLatestScreenshot()
@@ -276,6 +305,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // 系统级自动化入口：启动期间缓存的 URL / 快捷指令命令补发
         flushPendingAutomationCommands()
+
+        // 调试用（自动滚动闭环遥测）：设置 TSHOT_LONGCAPTURE_DEBUG_RECT 时自动进长截图，不用手拖选区
+        if ProcessInfo.processInfo.environment["TSHOT_LONGCAPTURE_DEBUG_RECT"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.captureFlow.debugBeginLongCaptureFromEnvironmentIfRequested()
+            }
+        }
     }
 
     /// 系统级自动化 URL Scheme（Info.plist 注册的 `tshot://...`）
