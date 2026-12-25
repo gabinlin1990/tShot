@@ -16,6 +16,9 @@
 - 进度面板细节补齐：下载 / 校验 / 解压每个阶段都可取消（取消即终止下载连接与 `ditto` 子进程并清掉临时文件），进入安装后取消按钮置灰、阶段不再回退；校验 SHA-256 放后台线程
 - 测试：`UpdateTests` 补偏好存取 / 容错 / 归一、跳过与不再提醒策略、单源 / 多源进度聚合与文案、阶段可取消矩阵、进度上报口节流 / 阶段推进 / 校验失败退回下载中
 
+### 修复：长截图自动滚动到页面底部后空转
+- 页面滚到底后画布高度不再增长，原先 `AutoScrollPlan` 只认「拼不上 / 到上限 / 对齐歧义」，会一直发滚轮事件空转；现在 `Feedback` 带上 `canvasHeight`，`AutoScrollPlan` 每拍比对——连续 `noProgressStopBeats`（默认 12 拍，约 1.6 秒）画布高度没有增长就自动停止（`AutoScrollStopReason.noProgress`，警告行提示「可能已滚到底」），中途画布长高则计数清零，拿不到画布尺寸（`nil`）不参与判断
+
 ### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure
 - `RecordingAudioTests` 麦克风失败原因断言改用 `L10n.t("麦克风采集失败：没权限", "Microphone capture failed: 没权限")`，不再硬编码中文（CI 英文系统原先失败 1/280）

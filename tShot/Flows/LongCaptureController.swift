@@ -376,7 +376,8 @@ final class LongCaptureController: @unchecked Sendable {
         // 自动滚动要看同一份会话状态（连续失败 / 到上限 / 对齐风险）：顺手同步给它的队列
         let feedback = AutoScrollPlan.Feedback(consecutiveFailures: session.consecutiveFailures,
                                                isAtLimit: session.isAtLimit,
-                                               hasAlignmentRisk: session.hasAlignmentRisk)
+                                               hasAlignmentRisk: session.hasAlignmentRisk,
+                                               canvasHeight: session.canvas?.height)
         autoScrollFeedbackLock.lock()
         autoScrollFeedback = feedback
         autoScrollFeedbackLock.unlock()
