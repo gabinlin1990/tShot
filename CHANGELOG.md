@@ -7,7 +7,7 @@
 ### 新增：标注不透明度与文本装饰（背景 / 边框 / 阴影）
 - **不透明度**：属性区新增不透明度按钮（显示百分比，点击弹菜单选 100% / 75% / 50% / 25%）；选中标注时同步改所有选中（多选联动，可撤销），否则改当前工具默认；打码 / 橡皮擦不显示该按钮，打码绘制固定不透明（避免淡开露出被遮挡内容）；`Annotation` 增加 `opacity`（0.2–1），`AnnotationPainter` 统一用 `context.setAlpha` 生效；按工具记忆并持久化到 `ToolStyleStore`（老快照缺字段回退 1，越界夹取）
 - **文本背景 / 边框 / 阴影**：文本属性区新增三个独立开关（开启反色高亮）：背景用当前颜色铺圆角底并自动切换反差字色；边框画圆角描边；阴影给底色块或文字加柔和投影；`TextBoxRenderer` 统一渲染（预览与导出共用），原位编辑近似预览；`Annotation` 增加 `textDecoration`，按文本工具记忆并持久化（老快照缺失回退全关）
-- 测试：`AnnotationPainterTests` 补透明度混合 / 打码不透明 / 文本背景·边框·阴影像素断言；`DocumentModelTests` / `StylePersistenceTests` / `TextEditingStateTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `AnnotationToolsTests` / `L10nTooltipTests` 同步补断言（合并 main 后 62 组 / 6146 项）；9 份译文表补 8 条新文案（合并 main 后每语言 554 条）
+- 测试：`AnnotationPainterTests` 补透明度混合 / 打码不透明 / 文本背景·边框·阴影像素断言；`DocumentModelTests` / `StylePersistenceTests` / `TextEditingStateTests` / `ToolbarLayoutTests` / `AccessibilityItemsTests` / `AnnotationToolsTests` / `L10nTooltipTests` 同步补断言（合并 main 后 63 组 / 6196 项）；9 份译文表补 8 条新文案（合并 main 后每语言 554 条）
 
 ### 新增：标注系统增强（多选 / 图层顺序 / 画笔橡皮擦）
 - **多选与批量操作**：**⌘ 点 / ⇧ 点**已有标注切换加入 / 移出选中集合（`AnnotationSession.selectedAnnotationIDs`）；多选时每个选中标注画浅蓝细框，整组拖动（按形状并集夹在选区内、保持相对位置）、方向键整组微调、Delete / Backspace 批量删除、⌘D 批量复制（各偏移 12pt 并选中副本）；属性区颜色 / 大小 / 字体 / 打码类型同时作用于全部选中标注（大小按各自工具类型的滑块范围夹取）
@@ -15,6 +15,12 @@
 - **画笔橡皮擦工具**：新增第 10 个标注工具 `.eraser`（工具栏图标 + 默认快捷键 **E**，属性区只显示橡皮大小滑块 8–48 点、不显示颜色区，样式独立持久化）；沿拖动路径擦除画笔 / 高亮笔笔迹（`AnnotationGeometry.erasing`：剔除半径内点，擦断拆成多段并沿用颜色 / 线宽，整段擦空丢弃，方框/箭头/文本等不参与）；一次拖动从按下前快照重算、松手整体记一步撤销，支持点击擦除
 - 本地化：新增橡皮擦 / 上移一层 / 下移一层 / 先选中标注 / 橡皮大小等 8 条文案，9 份译文表同步补齐（每语言 544 条）
 - 测试：`AnnotationSessionTests` / `DocumentModelTests` / `AnnotationToolsTests` / `SelectionInteractionTests` / `SelectionDragStateTests` / `SelectionShortcutsTests` / `ToolbarLayoutTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言（合并 main 后 62 组 / 5685 项）
+
+### 新增：权限引导「授权后自动继续」+ 设置页开关
+- 屏幕录制权限未授权时仍是「首次系统弹窗 / 之后打开系统设置」；新增：用户点「打开系统设置」后记下这次被挡下的操作（截图 / 全屏 / 窗口 / 重复上次选区 / OCR / 录屏 / 取色），在系统设置勾选 tShot 授权生效、回到 tShot（或系统授权弹窗里直接允许）时**自动重新触发原操作**，不用再按一次快捷键；点「稍后」、改触发其它入口或 5 分钟超时即清掉等待，清掉后不会突然弹遮罩
+- 设置 → 通用 新增「权限」分区：「授权后自动继续刚才的操作」开关（默认开，`PermissionResumePreferencesStore` 版本化快照，损坏 / 未知版本回退默认开）；关掉后恢复旧行为（只提示，不自动继续）
+- 架构：新增 `Domain/PermissionResume`（`PermissionResumeAction` / 偏好存储 / `PermissionResumeState` 等待状态机，纯逻辑）+ `App/PermissionResumeCenter`（0.5s 轻量轮询 + App 重新激活监听，授权后异步回调 AppDelegate 现有入口）；截图 / 录屏 / 取色 / OCR 权限检查统一走 `ensureScreenRecordingPermission`（系统授权弹窗只弹一次的策略不变），`ScreenPermissionAlert` / 录屏权限弹窗返回用户是否点了「打开系统设置」
+- 测试：新增 `PermissionResumeTests` 37 项（偏好默认值 / 版本化快照 / 损坏与未知版本回退 / 状态机 arm / 未授权保留 / 授权消费一次 / 取消 / 覆盖 / 超时边界）
 
 ### 新增：下载更新进度面板与当前下载源提示
 - 下载更新时显示进度面板：阶段（下载 / 校验 / 解压 / 安装）+ 进度条 + 已下载字节 / 百分比 + 取消；多源并发下载，候选失败自动剔除并切到其它源
@@ -27,6 +33,9 @@
 - 设置 → 通用 → 更新 新增「自动检查并提醒更新」开关（「不再提醒」可在此重新打开），提示文案同步说明；回到设置窗口时开关跟随实际状态刷新
 - 进度面板细节补齐：下载 / 校验 / 解压每个阶段都可取消（取消即终止下载连接与 `ditto` 子进程并清掉临时文件），进入安装后取消按钮置灰、阶段不再回退；校验 SHA-256 放后台线程
 - 测试：`UpdateTests` 补偏好存取 / 容错 / 归一、跳过与不再提醒策略、单源 / 多源进度聚合与文案、阶段可取消矩阵、进度上报口节流 / 阶段推进 / 校验失败退回下载中
+
+### 修复：长截图自动滚动到页面底部后空转
+- 页面滚到底后画布高度不再增长，原先 `AutoScrollPlan` 只认「拼不上 / 到上限 / 对齐歧义」，会一直发滚轮事件空转；现在 `Feedback` 带上 `canvasHeight`，`AutoScrollPlan` 每拍比对——连续 `noProgressStopBeats`（默认 12 拍，约 1.6 秒）画布高度没有增长就自动停止（`AutoScrollStopReason.noProgress`，警告行提示「可能已滚到底」），中途画布长高则计数清零，拿不到画布尺寸（`nil`）不参与判断
 
 ### 修复：Xcode 26.6 / 英文系统 CI 兼容
 - `SystemTextTranslator` 的 continuation 统一为 `CheckedContinuation<[String: String], Error>`（与 VisionOCRRecognizer 相同写法）；Xcode 26.6 / Swift 6.3 的 `withCheckedThrowingContinuation` 要求 `any Error`，原先 `TranslationFailure` 导致 CI 类型检查失败（本地 Xcode 27.3 不复现），结束恢复改为 `switch` 分派 success / failure

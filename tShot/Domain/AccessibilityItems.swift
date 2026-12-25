@@ -321,6 +321,10 @@ enum AccessibilityLabels {
                           "Alignment risk — auto scroll stopped")
         case .tooManyFailures(let count):
             return L10n.t("连续 %@ 帧没拼上，自动滚动已停止", "%@ frames failed — auto scroll stopped", String(describing: (count)))
+        case .noProgress(let count):
+            return L10n.t("连续 %@ 拍没有新内容（可能已滚到底），自动滚动已停止",
+                          "%@ beats with no new content (may have reached the bottom) — auto scroll stopped",
+                          String(describing: (count)))
         }
     }
 

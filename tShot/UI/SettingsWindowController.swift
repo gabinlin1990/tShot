@@ -52,6 +52,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let languagePopup = NSPopUpButton()
     let shelfMaxPopup = NSPopUpButton()
     let statusBarCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    /// 授权后自动继续（设置 → 通用 → 权限）
+    let permissionResumeCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     // 截图输出分区
     let confirmActionPopup = NSPopUpButton()
     let captureDelayPopup = NSPopUpButton()
@@ -631,6 +633,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         StatusBarVisibility.showsIcon = (statusBarCheckbox.state == .on)
     }
 
+    /// 设置 → 通用 → 权限：「授权后自动继续」开关（关掉时立刻清掉等待中的恢复）
+    @objc func permissionResumeToggled() {
+        var preferences = PermissionResumePreferencesStore.load()
+        preferences.autoContinueAfterGrant = (permissionResumeCheckbox.state == .on)
+        PermissionResumePreferencesStore.save(preferences)
+        if !preferences.autoContinueAfterGrant {
+            PermissionResumeCenter.shared.cancel()
+        }
+    }
+
     /// 设置 → 通用 → 更新：「自动检查并提醒更新」开关（= 「不再提醒」的反面）
     @objc func updateReminderToggled() {
         var preferences = UpdatePreferencesStore.load()
@@ -641,6 +653,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// 首次引导里也能切状态栏图标；更新面板里点了「不再提醒」：回到设置窗口时复选框跟着同步
     func windowDidBecomeKey(_ notification: Notification) {
         statusBarCheckbox.state = StatusBarVisibility.showsIcon ? .on : .off
+        permissionResumeCheckbox.state = PermissionResumePreferencesStore.load().autoContinueAfterGrant ? .on : .off
         updateReminderCheckbox.state = UpdatePreferencesStore.load().autoRemindersDisabled ? .off : .on
     }
 

@@ -28,6 +28,8 @@ struct AutoScrollPolicy: Equatable, Sendable {
     var recoveryStep: Int32 = 2
     /// 连续拼不上到这个数就自动停止（别再往一个拼不上的页面上怼）
     var failureStopThreshold: Int = 4
+    /// 连续多少拍画布高度没再增长就自动停止（页面大概率已经滚到底，再发滚轮只是空转）
+    var noProgressStopBeats: Int = 12
 
     static let `default` = AutoScrollPolicy()
 
@@ -56,6 +58,8 @@ enum AutoScrollStopReason: Equatable, Sendable {
     case alignmentRisk
     /// 连续拼不上的次数到了阈值
     case tooManyFailures(Int)
+    /// 连续 N 拍画布高度没再增长（页面多半已经滚到底）
+    case noProgress(Int)
 }
 
 /// 自动滚动的决策状态机（纯逻辑）：喂进当前会话状态，吐出「这一拍发多少 / 等多久 / 收工」。
@@ -69,11 +73,15 @@ struct AutoScrollPlan: Equatable, Sendable {
         var isAtLimit: Bool
         /// 是否出现过对齐歧义
         var hasAlignmentRisk: Bool
+        /// 画布当前高度（像素）；nil = 这一拍拿不到画布尺寸（不参与「无进度」判断）
+        var canvasHeight: Int?
 
-        init(consecutiveFailures: Int = 0, isAtLimit: Bool = false, hasAlignmentRisk: Bool = false) {
+        init(consecutiveFailures: Int = 0, isAtLimit: Bool = false,
+             hasAlignmentRisk: Bool = false, canvasHeight: Int? = nil) {
             self.consecutiveFailures = consecutiveFailures
             self.isAtLimit = isAtLimit
             self.hasAlignmentRisk = hasAlignmentRisk
+            self.canvasHeight = canvasHeight
         }
     }
 
@@ -94,6 +102,10 @@ struct AutoScrollPlan: Equatable, Sendable {
     private(set) var stepsInBurst: Int = 0
     /// 一共发了几步（诊断 / 单测用）
     private(set) var totalSteps: Int = 0
+    /// 上一拍看到的画布高度（nil = 还没看到画布，只记基准不计数）
+    private(set) var lastCanvasHeight: Int?
+    /// 连续多少拍画布高度没再增长
+    private(set) var noProgressBeats: Int = 0
 
     init(policy: AutoScrollPolicy = .default) {
         self.policy = policy
@@ -102,11 +114,16 @@ struct AutoScrollPlan: Equatable, Sendable {
 
     /// 下一拍：按会话状态决定「滚 / 等 / 停」
     mutating func next(_ feedback: Feedback) -> Action {
+        observeProgress(feedback.canvasHeight)
         // 到上限 / 有歧义：再滚也拼不出东西，直接停
         if feedback.isAtLimit { return .stop(.reachedLimit) }
         if feedback.hasAlignmentRisk { return .stop(.alignmentRisk) }
         guard feedback.consecutiveFailures < policy.failureStopThreshold else {
             return .stop(.tooManyFailures(feedback.consecutiveFailures))
+        }
+        // 画布高度连续好几拍没长：页面到底了，别再空转发滚轮事件
+        if noProgressBeats >= policy.noProgressStopBeats {
+            return .stop(.noProgress(noProgressBeats))
         }
         // 有失败：这一轮作废、步长减半、停久一点等配准追上（不直接停）
         if feedback.consecutiveFailures > 0 {
@@ -123,6 +140,22 @@ struct AutoScrollPlan: Equatable, Sendable {
         stepsInBurst += 1
         totalSteps += 1
         return .scroll(lines: lines, after: policy.stepInterval)
+    }
+
+    /// 每一拍记一下画布高度：长高了 → 无进度计数清零；没长 → 累加。
+    /// 第一拍只记基准（之前没有可比的高度），`nil`（拿不到画布）不参与判断。
+    private mutating func observeProgress(_ height: Int?) {
+        guard let height else { return }
+        if let last = lastCanvasHeight {
+            if height > last {
+                noProgressBeats = 0
+            } else {
+                noProgressBeats += 1
+            }
+            lastCanvasHeight = max(last, height)
+        } else {
+            lastCanvasHeight = height
+        }
     }
 }
 
