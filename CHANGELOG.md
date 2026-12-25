@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.61] - 2026-12-26
+
 ### 修复：长截图自动滚动在真实流程里没反应（进长截图后前台还是 tShot、合成滚轮到不了底层 App）
 - **根因 1 —— 焦点没真的还回去**：`restorePreviousApp()` 在 `NSApp.isActive` 时只调了 `NSApp.yieldActivation(to: previousApp)`。文档写明它只是「允许对方激活」，**不会**真的把前台切过去 → 进长截图后 tShot 仍是前台 App（实测菜单栏还是 tShot），自动滚动 `CGEvent.post(tap: .cghidEventTap)` 的合成滚轮被自己的全屏遮罩窗口吃掉、到不了 Safari；手动滚轮不受影响（所以手动长截图一直正常）。调试入口 `TSHOT_LONGCAPTURE_DEBUG_RECT` 里 tShot 从未激活（Safari 一直前台），所以自动滚动标定台一直测不出来
 - **修法**：`yieldActivation(to:)` 之后紧接着 `previousApp.activate(from: NSRunningApplication.current, options: [])`（返回 false 退回 `activate(options:)`）；面板 `LongCapturePreviewView` 已有 `acceptsFirstMouse = true`，App 不在前台时第一下点击照样响应（实测 mouseDown 正常收到）
