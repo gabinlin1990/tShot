@@ -905,6 +905,9 @@ final class LongCaptureController: @unchecked Sendable {
             autoScrollPermissionNotice = nil
             autoScrollStopNotice = nil
             autoScrollActive = true
+            // 自动滚动只往下滚：方向是已知的，直接让会话锁定「向下」，
+            // 不再在四个候选方向里逐个试（既慢，也可能被重复内容误锁成向上 / 横向）
+            workQueue.async { [weak self] in _ = self?.session.lockDirectionDown() }
             // 点按钮时前台还是底层 App；再让出一次激活，保证滚轮落在它身上
             restorePreviousApp()
             let ticker = AutoScrollTicker()
@@ -924,7 +927,7 @@ final class LongCaptureController: @unchecked Sendable {
                 "holdAfterFailureMs": policy.holdAfterFailure * 1000,
                 "recoveryStep": Int(policy.recoveryStep),
                 "failureStopThreshold": policy.failureStopThreshold,
-                "noProgressStopBeats": policy.noProgressStopBeats
+                "noProgressStopAfterMs": policy.noProgressStopAfter * 1000
             ])
             // 鼠标点击事件（mouseDown/mouseUp）收尾后再把光标停进选区，避免 mouseUp 落到别的窗口
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
@@ -992,7 +995,7 @@ final class LongCaptureController: @unchecked Sendable {
                 "stepsBefore": stepsBefore,
                 "linesAfter": Int(ticker.plan.lines),
                 "totalSteps": ticker.plan.totalSteps,
-                "noProgressBeats": ticker.plan.noProgressBeats,
+                "noProgressElapsedMs": ticker.plan.noProgressElapsed * 1000,
                 "act": act
             ]
             for (k, v) in extra { trace[k] = v }

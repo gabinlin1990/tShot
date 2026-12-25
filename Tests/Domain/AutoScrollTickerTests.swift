@@ -63,17 +63,23 @@ func runAutoScrollTickerTests() -> Int {
                    .wait(nextDelay: policy.holdAfterFailure),
                    "同一失败数只探一次：第三拍回到等待")
 
-    // 无进度（画布高度一直不变）累积到阈值 → 收工
+    // 无进度（画布高度一直不变）持续到时间窗口 → 收工（按秒算，不按拍数）
     var stuck = AutoScrollTicker()
     var stop: AutoScrollTicker.Decision?
-    var beats = 0
-    while stop == nil, beats < policy.noProgressStopBeats + 20 {
-        beats += 1
+    var ticks = 0
+    while stop == nil, ticks < 400 {
+        ticks += 1
         let decision = stuck.tick(.init(feedback: healthy))
         if case .stop = decision { stop = decision }
     }
-    tb.expectEqual(stop, .stop(.noProgress(policy.noProgressStopBeats)),
-                   "画布高度连续 \(policy.noProgressStopBeats) 拍没长 → 收工（noProgress）")
+    if case .stop(.noProgress(let seconds))? = stop {
+        tb.expectEqual(seconds, Int(policy.noProgressStopAfter),
+                       "画布高度连续 \(policy.noProgressStopAfter) 秒没长 → 收工（noProgress，原因带秒数）")
+    } else {
+        tb.expect(false, "画布高度一直不变 → 应该以 .noProgress 停下，实际 \(String(describing: stop))")
+    }
+    tb.expect(stuck.plan.noProgressElapsed >= policy.noProgressStopAfter, "无进度计时到了窗口才收工")
+    tb.expect(ticks > 12, "按秒计：收工前跑了不止旧阈值 12 拍（ticks = \(ticks)）")
 
     // ============================================================
     // MARK: - 优先级与「不推进计划状态」

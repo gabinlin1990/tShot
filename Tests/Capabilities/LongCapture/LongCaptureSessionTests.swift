@@ -71,6 +71,36 @@ func runLongCaptureSessionTests() -> Int {
     tb.expect(s.canvas == lcCrop(content, x: 0, y: 0, width: W, height: 216), "向下反向 ignored 画布不变")
 
     // ============================================================
+    // MARK: - 直接锁定向下（自动滚动：方向已知，不用四向猜）
+    // ============================================================
+
+    var locked = LongCaptureSession()
+    tb.expectEqual(locked.add(frame(y: 0)), .started, "锁定向下：首帧 started")
+    tb.expect(locked.lockDirectionDown(), "自动滚动开始：直接锁定向下（返回 true）")
+    tb.expectEqual(locked.direction, .down, "方向立刻是向下，不用等下一帧去识别")
+    tb.expectEqual(locked.add(frame(y: 48)), .appended(direction: .down, newLines: 48),
+                   "锁定后第一段滚动画面的结果与自动识别一致")
+    tb.expect(locked.canvas == lcCrop(content, x: 0, y: 0, width: W, height: 168),
+              "锁定向下的画布 == 内容 0..168 行")
+    tb.expect(!locked.lockDirectionDown(), "已经锁上就不再改（返回 false）")
+
+    // 首帧之前就锁上：首帧照常建画布，之后直接按向下拼（不再走候选方向）
+    var earlyLocked = LongCaptureSession()
+    tb.expect(earlyLocked.lockDirectionDown(), "首帧之前也能先锁定向下")
+    tb.expectEqual(earlyLocked.add(frame(y: 0)), .started, "先锁定也能正常建立画布")
+    tb.expectEqual(earlyLocked.add(frame(y: 48)), .appended(direction: .down, newLines: 48),
+                   "先锁定：第一段滚动直接按向下拼入")
+    tb.expect(earlyLocked.canvas == lcCrop(content, x: 0, y: 0, width: W, height: 168),
+              "先锁定的画布 == 内容 0..168 行")
+
+    // 已经锁定了别的方向（用户先手动滚过）→ 不强行改
+    var manualUp = LongCaptureSession()
+    _ = manualUp.add(frame(y: 240))
+    tb.expectEqual(manualUp.add(frame(y: 192)), .appended(direction: .up, newLines: 48), "先手动向上滚 → 锁定向上下")
+    tb.expect(!manualUp.lockDirectionDown(), "已锁定向上时调锁定向下 → 不动（返回 false）")
+    tb.expectEqual(manualUp.direction, .up, "方向仍是向上")
+
+    // ============================================================
     // MARK: - 自动识别方向：向上（新内容从顶部进）
     // ============================================================
 

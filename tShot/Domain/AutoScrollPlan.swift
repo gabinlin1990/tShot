@@ -33,8 +33,12 @@ struct AutoScrollPolicy: Equatable, Sendable {
     var recoveryStep: Int32 = 2
     /// 连续拼不上到这个数就自动停止（别再往一个拼不上的页面上怼）
     var failureStopThreshold: Int = 4
-    /// 连续多少拍画布高度没再增长就自动停止（页面大概率已经滚到底，再发滚轮只是空转）
-    var noProgressStopBeats: Int = 12
+    /// 连续多久（秒）画布高度没再增长就自动停止（页面大概率已经滚到底，再发滚轮只是空转）。
+    /// **按时间而不是按拍数**：一轮里每拍只有 70ms、轮间停顿 0.5s，同样的拍数在不同节奏下横跨的
+    /// 时间能差好几倍；而且从「发出滚轮 → 页面动 → 流帧攒够位移被挑中 → 配准 → 画布快照同步到
+    /// 这一拍」本来就有一整条链路（真机上是几百毫秒），按 12 拍算只给了约 1.6–1.9 秒，
+    /// 第一帧还没拼出来就被判成「已滚到底」——开自动滚动后立刻误停。
+    var noProgressStopAfter: TimeInterval = 3.0
 
     static let `default` = AutoScrollPolicy()
 
@@ -63,7 +67,7 @@ enum AutoScrollStopReason: Equatable, Sendable {
     case alignmentRisk
     /// 连续拼不上的次数到了阈值
     case tooManyFailures(Int)
-    /// 连续 N 拍画布高度没再增长（页面多半已经滚到底）
+    /// 连续 N 秒画布高度没再增长（页面多半已经滚到底）
     case noProgress(Int)
     /// 用户把鼠标挪出了选区（滚轮事件会按真实光标落到别的窗口，不能再发）
     case cursorLeftSelection
@@ -121,8 +125,11 @@ struct AutoScrollPlan: Equatable, Sendable {
     private var linesSinceMeasurement: Int32 = 0
     /// 失败后半步长退避中：恢复期间不直接跳回闭环目标步长
     private var backedOff = false
-    /// 连续多少拍画布高度没再增长
-    private(set) var noProgressBeats: Int = 0
+    /// 画布高度连续多久（秒）没再增长：每拍按上一拍排出去的间隔累加，画布长高就清零
+    private(set) var noProgressElapsed: TimeInterval = 0
+    /// 上一拍排给下一次调用的间隔（秒）：下一次 `next` 进来先把它记进上面那个时间
+    /// （计划自己排的期，所以自己就知道过了多久，不用调用方再传时钟；暂停重排的 0.3s 不经过 plan，不计入）
+    private var pendingElapsed: TimeInterval = 0
     /// 上一次「减半 + 停顿」是对第几次连续失败做的（0 = 最近没在处理失败）。
     /// 用来区分「新的失败」和「停过一拍、反馈里还是同一个失败数」——后者必须发一小步试探，
     /// 否则不滚动 → 画面不动 → 永远等不到新帧把 consecutiveFailures 清零 → 卡死到无进度误停
@@ -144,6 +151,7 @@ struct AutoScrollPlan: Equatable, Sendable {
 
     /// 下一拍：按会话状态决定「滚 / 等 / 停」
     mutating func next(_ feedback: Feedback) -> Action {
+        advanceClock()
         observeProgress(feedback)
         settleMeasurementIfNeeded()
         // 到上限 / 有歧义：再滚也拼不出东西，直接停
@@ -152,9 +160,9 @@ struct AutoScrollPlan: Equatable, Sendable {
         guard feedback.consecutiveFailures < policy.failureStopThreshold else {
             return .stop(.tooManyFailures(feedback.consecutiveFailures))
         }
-        // 画布高度连续好几拍没长：页面到底了，别再空转发滚轮事件
-        if noProgressBeats >= policy.noProgressStopBeats {
-            return .stop(.noProgress(noProgressBeats))
+        // 画布高度连续这么久没长：页面到底了，别再空转发滚轮事件
+        if noProgressElapsed >= policy.noProgressStopAfter {
+            return .stop(.noProgress(Int(noProgressElapsed)))
         }
         // 有失败：这一轮作废、步长减半、停久一点等配准追上（不直接停）
         if feedback.consecutiveFailures > 0 {
@@ -168,17 +176,17 @@ struct AutoScrollPlan: Equatable, Sendable {
                     stepsInBurst += 1
                     totalSteps += 1
                     linesSinceMeasurement += lines
-                    return .scroll(lines: lines, after: policy.stepInterval)
+                    return scheduled(.scroll(lines: lines, after: policy.stepInterval))
                 }
                 awaitingSettle = true
-                return .wait(after: policy.holdAfterFailure)
+                return scheduled(.wait(after: policy.holdAfterFailure))
             }
             respondedFailureCount = feedback.consecutiveFailures
             stepsInBurst = 0
             backedOff = true
             lines = policy.clampLines(lines / 2)
             awaitingSettle = true
-            return .wait(after: policy.holdAfterFailure)
+            return scheduled(.wait(after: policy.holdAfterFailure))
         }
         respondedFailureCount = 0
         probedFailureCount = 0
@@ -189,7 +197,7 @@ struct AutoScrollPlan: Equatable, Sendable {
             lines = min(cap, lines + policy.recoveryStep)
             if lines >= cap { backedOff = false }
             awaitingSettle = true
-            return .wait(after: policy.pauseAfterBurst)
+            return scheduled(.wait(after: policy.pauseAfterBurst))
         }
         // 没在退避：按闭环目标步长（选区帧高 × 目标比例 / 实测 lines→像素）走
         if !backedOff, let calibrated = calibratedLines(for: feedback) {
@@ -198,27 +206,47 @@ struct AutoScrollPlan: Equatable, Sendable {
         stepsInBurst += 1
         totalSteps += 1
         linesSinceMeasurement += lines
-        return .scroll(lines: lines, after: policy.stepInterval)
+        return scheduled(.scroll(lines: lines, after: policy.stepInterval))
+    }
+
+    /// 记下这一拍排给下一次调用的间隔：下一次 `next` 进来先把这段时间加到无进度计时上
+    /// （只有「滚 / 等」有下一次；停止就没有下一拍了）
+    private mutating func scheduled(_ action: Action) -> Action {
+        switch action {
+        case .scroll(_, let after), .wait(let after):
+            pendingElapsed = after
+        case .stop:
+            pendingElapsed = 0
+        }
+        return action
+    }
+
+    /// 时间前进：把上一拍排出去的间隔记进无进度计时（还没见过画布高度时不计——无从判断进度）
+    private mutating func advanceClock() {
+        if lastCanvasHeightPx != nil {
+            noProgressElapsed += pendingElapsed
+        }
+        pendingElapsed = 0
     }
 
     /// 每一拍记一下画布高度：
-    /// - 长高了 → 无进度计数清零，并用「高度增量 / 已发滚轮行数」校正 lines→像素 换算（1/2 平滑，抗抖动）
-    /// - 没长 → 无进度计数累加（第一拍只记基准；`canvasHeightPx == 0` 拿不到画布尺寸时整拍不参与判断）
+    /// - 长高了 → 无进度计时清零，并用「高度增量 / 已发滚轮行数」校正 lines→像素 换算（1/2 平滑，抗抖动）
+    /// - 没长 → 什么都不做（时间靠 `advanceClock` 自己走）
+    /// - 第一拍只记基准；`canvasHeightPx == 0` 拿不到画布尺寸时整拍不参与判断
     private mutating func observeProgress(_ feedback: Feedback) {
         tickDelta = 0
         guard feedback.canvasHeightPx > 0 else { return }
         if let previous = lastCanvasHeightPx {
             let height = feedback.canvasHeightPx
             if height > previous {
-                noProgressBeats = 0
-            } else {
-                noProgressBeats += 1
+                noProgressElapsed = 0
             }
             tickDelta = max(0, height - previous)
             unsettledDelta += tickDelta
             lastCanvasHeightPx = max(previous, height)
         } else {
             lastCanvasHeightPx = feedback.canvasHeightPx
+            noProgressElapsed = 0
             tickDelta = 0
         }
     }
