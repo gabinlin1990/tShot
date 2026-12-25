@@ -9,6 +9,7 @@
 - 多源下载：`make-release.sh` 在配置 `GITEE_REPO` 时把 Gitee 同版本 zip 写进 `appcast.json` 的 `zipMirrors`；客户端并发下载 `zipURL` + `zipMirrors`，第一个 SHA-256 校验通过者胜出
 - 防中间人：`appcast.json` 增 `signature`（Ed25519，`signingPayload` 长度前缀编码覆盖 version / minOS / zipURL / zipMirrors / sha256 / notes / history）；App 内置固定公钥，验签失败或缺签名拒绝该源（带签名的 feed 才可信，避免只靠 HTTPS + appcast 自带 sha256 被整包替换）；`scripts/appcast-sign.swift` 提供 keygen / sign（CryptoKit，零第三方依赖），私钥默认 `~/.config/tshot/appcast-signing-key`（已生成并备份提示写进 `docs/RELEASE.md`），`make-release.sh` 找不到私钥直接失败
 - 调试覆盖 `-TSHOTAppcastURL` 保持单源、不查 Gitee、不要求签名；同步 `docs/RELEASE.md` / `docs/DEVELOPMENT.md` / `.opencode/skills/release/SKILL.md`
+- 发版脚本：Gitee 镜像 git 命令改用独立 `GITEE_SSH_COMMAND`（默认 `ssh`，避免仓库本地给 GitHub 钉的 `core.sshCommand` 导致 Gitee Permission denied）；修复报错文案里 `$GITEE_PUSH_URL` 紧邻中文全角括号被当成变量名一部分的 unbound variable
 - 测试：`UpdateTests` 补 Gitee Release 解析、zipMirrors 过滤去重、多源合并/冲突拒绝、Ed25519 签名验签与篡改（notes / zipMirrors / sha256 / history）拒绝（更新器共 144 项断言）
 
 ## [1.0.48] - 2026-12-25

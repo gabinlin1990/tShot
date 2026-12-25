@@ -58,7 +58,7 @@ chmod 600 ~/.config/tshot/gitee-token
 export GITEE_TOKEN='<你的 Gitee 私人令牌>'
 ```
 
-同时本机需要能通过 SSH 推 `git@gitee.com:<GITEE_REPO>.git`（`git ls-remote` 可通）。
+同时本机需要能通过 SSH 推 `git@gitee.com:<GITEE_REPO>.git`（`git ls-remote` 可通）。脚本给 Gitee 镜像单独用 `GITEE_SSH_COMMAND`（默认 `ssh`），不会被仓库本地为 GitHub 配置的 `core.sshCommand` 影响；需要指定 key 时设 `GITEE_SSH_COMMAND='ssh -i ~/.ssh/xxx'`。
 
 说明：Gitee 是**代码 + Release 资产镜像**，同时也是 App 内的第二个更新源：`appcast.json` 的 `zipURL` 仍指 GitHub 主源，`zipMirrors` 指向 Gitee 同版本 zip；Gitee latest Release API 公开仓库免令牌可读。Gitee 发布失败时脚本会报错退出，GitHub Release 不受影响，可照提示手动补传。
 
