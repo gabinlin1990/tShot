@@ -1,5 +1,7 @@
 # tShot
 
+[简体中文](README.md) | [English](README.en.md)
+
 轻量原生的 macOS 截图 / 录屏工具。Swift + AppKit + ScreenCaptureKit，零第三方依赖、完全离线、不收集任何数据。
 
 ## 安装与首次打开
