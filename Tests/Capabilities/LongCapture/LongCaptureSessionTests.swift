@@ -91,20 +91,131 @@ func runLongCaptureSessionTests() -> Int {
     tb.expectBufferEqual(up.canvas, lcCrop(content, x: 0, y: 144, width: W, height: 216),
                          "反向 ignored 画布不变")
 
-    // 水平方向仍不支持
+    // 水平方向：向右 / 向左自动识别（转置复用纵向管线，输出转回原方向）
     let wide = lcContent(width: 420, height: 96)
     func wideFrame(x: Int) -> PixelBuffer { lcCrop(wide, x: x, y: 0, width: 120, height: 96) }
 
     var right = LongCaptureSession()
-    right.add(wideFrame(x: 0))
-    let rightResult = right.add(wideFrame(x: 48))
-    if case .appended = rightResult {
-        tb.expect(false, "水平位移不应拼入，实际 \(rightResult)")
-    } else {
-        tb.expect(true, "水平位移不拼入")
+    tb.expectEqual(right.add(wideFrame(x: 0)), .started, "向右：首帧 started")
+    tb.expectEqual(right.add(wideFrame(x: 48)), .appended(direction: .right, newLines: 48),
+                   "向右滚 48 → 拼入（方向 .right）")
+    tb.expectEqual(right.direction, .right, "方向锁定为向右")
+    tb.expectBufferEqual(right.outputPixelBuffer(),
+                         lcCrop(wide, x: 0, y: 0, width: 168, height: 96),
+                         "向右画布原方向 == 内容 0..168 列 × 96 行")
+    tb.expectEqual(right.outputPixelWidth, 168, "向右输出宽 168")
+    tb.expectEqual(right.outputPixelHeight, 96, "向右输出高 96")
+    tb.expectEqual(right.add(wideFrame(x: 96)), .appended(direction: .right, newLines: 48),
+                   "继续向右 48")
+    tb.expectBufferEqual(right.outputPixelBuffer(),
+                         lcCrop(wide, x: 0, y: 0, width: 216, height: 96),
+                         "继续向右画布 == 内容 0..216 列")
+    // 反向滚回已拼过的内容 → ignored
+    tb.expectEqual(right.add(wideFrame(x: 0)), .ignored, "向右后反向滚回 x=0 → ignored")
+    tb.expectEqual(right.consecutiveFailures, 0, "向右反向不算失败")
+
+    var left = LongCaptureSession()
+    tb.expectEqual(left.add(wideFrame(x: 240)), .started, "向左：首帧 started")
+    tb.expectEqual(left.add(wideFrame(x: 192)), .appended(direction: .left, newLines: 48),
+                   "向左滚 48 → 拼入（方向 .left）")
+    tb.expectEqual(left.direction, .left, "方向锁定为向左")
+    tb.expectBufferEqual(left.outputPixelBuffer(),
+                         lcCrop(wide, x: 192, y: 0, width: 168, height: 96),
+                         "向左画布原方向 == 内容 192..360 列")
+
+    // 水平 + 原画面固定左右侧栏：转置后是顶部/底部条带，左侧栏只留最左一份、右侧栏不拼进长图
+    let HBAR_H = 96, HFRAME_W = 160, HL = 20, HR = 16, HMID = HFRAME_W - HL - HR
+    let leftBar = lcContent(width: HL, height: HBAR_H, seed: 11)
+    let rightBar = lcContent(width: HR, height: HBAR_H, seed: 12)
+    func hStickyFrame(x: Int) -> PixelBuffer {
+        let rowBytes = HFRAME_W * 4
+        var data = [UInt8](repeating: 0, count: HFRAME_W * HBAR_H * 4)
+        for y in 0..<HBAR_H {
+            let dst = y * rowBytes
+            data.replaceSubrange(dst..<(dst + HL * 4),
+                                 with: leftBar.pixels[(y * HL * 4)..<((y + 1) * HL * 4)])
+            let midSrc = (y * wide.width + x) * 4
+            data.replaceSubrange((dst + HL * 4)..<(dst + HL * 4 + HMID * 4),
+                                 with: wide.pixels[midSrc..<(midSrc + HMID * 4)])
+            let rightDst = dst + HL * 4 + HMID * 4
+            data.replaceSubrange(rightDst..<(rightDst + HR * 4),
+                                 with: rightBar.pixels[(y * HR * 4)..<((y + 1) * HR * 4)])
+        }
+        return PixelBuffer(width: HFRAME_W, height: HBAR_H, pixels: data)
     }
-    tb.expect(right.direction == nil, "方向不锁定为水平")
-    tb.expect(right.canvas == wideFrame(x: 0), "水平失败画布保持首帧不变")
+    func expectedHSticky(startX: Int = 0, contentCols: Int) -> PixelBuffer {
+        let outW = HL + contentCols
+        var data = [UInt8](repeating: 0, count: outW * HBAR_H * 4)
+        let outRowBytes = outW * 4
+        for y in 0..<HBAR_H {
+            let dst = y * outRowBytes
+            data.replaceSubrange(dst..<(dst + HL * 4),
+                                 with: leftBar.pixels[(y * HL * 4)..<((y + 1) * HL * 4)])
+            let src = (y * wide.width + startX) * 4
+            data.replaceSubrange((dst + HL * 4)..<(dst + HL * 4 + contentCols * 4),
+                                 with: wide.pixels[src..<(src + contentCols * 4)])
+        }
+        return PixelBuffer(width: outW, height: HBAR_H, pixels: data)
+    }
+    var hSticky = LongCaptureSession()
+    tb.expectEqual(hSticky.add(hStickyFrame(x: 0)), .started, "水平侧栏：首帧 started")
+    tb.expectEqual(hSticky.add(hStickyFrame(x: 24)), .appended(direction: .right, newLines: 24),
+                   "水平侧栏：向右滚 24 拼入")
+    tb.expectEqual(hSticky.outputPixelWidth, HL + HMID + 24, "水平侧栏：输出宽 = 左侧栏 + 内容")
+    tb.expectBufferEqual(hSticky.outputPixelBuffer(), expectedHSticky(contentCols: HMID + 24),
+                         "水平侧栏：左侧栏只留最左一份，中间内容续拼、右侧栏不拼进长图")
+
+    // 水平侧栏 + 向左滚：新内容插在左侧栏之后，左侧栏仍只一份
+    var hStickyLeft = LongCaptureSession()
+    tb.expectEqual(hStickyLeft.add(hStickyFrame(x: 120)), .started, "水平侧栏向左：首帧 started")
+    tb.expectEqual(hStickyLeft.add(hStickyFrame(x: 96)), .appended(direction: .left, newLines: 24),
+                   "水平侧栏向左：向左滚 24 拼入")
+    tb.expectBufferEqual(hStickyLeft.outputPixelBuffer(),
+                         expectedHSticky(startX: 96, contentCols: HMID + 24),
+                         "水平侧栏向左：左侧栏一份 + 内容 96..244 列")
+
+    // 水平滚动 + 原画面顶部/底部固定栏：裁掉后只拼中间内容（条带不重复出现）
+    let HTOP = 20, HBOTTOM = 12
+    let hHeader = lcContent(width: 120, height: HTOP, seed: 31)
+    let hFooter = lcContent(width: 120, height: HBOTTOM, seed: 32)
+    func hTopBottomFrame(x: Int) -> PixelBuffer {
+        let rowBytes = 120 * 4
+        var data = [UInt8](repeating: 0, count: 120 * 96 * 4)
+        for row in 0..<HTOP {
+            let src = row * rowBytes
+            data.replaceSubrange(src..<(src + rowBytes), with: hHeader.pixels[src..<(src + rowBytes)])
+        }
+        for row in HTOP..<(96 - HBOTTOM) {
+            let src = (row * wide.width + x) * 4
+            let dst = row * rowBytes
+            data.replaceSubrange(dst..<(dst + rowBytes), with: wide.pixels[src..<(src + rowBytes)])
+        }
+        for row in 0..<HBOTTOM {
+            let src = row * rowBytes
+            let dst = (96 - HBOTTOM + row) * rowBytes
+            data.replaceSubrange(dst..<(dst + rowBytes), with: hFooter.pixels[src..<(src + rowBytes)])
+        }
+        return PixelBuffer(width: 120, height: 96, pixels: data)
+    }
+    // 期望：wide 内容 rows 20..<84、cols 0..<168（高 64、宽 168）
+    func expectedHTopBottom() -> PixelBuffer {
+        let outW = 168, outH = 96 - HTOP - HBOTTOM
+        var data = [UInt8](repeating: 0, count: outW * outH * 4)
+        for y in 0..<outH {
+            let src = ((HTOP + y) * wide.width) * 4
+            let dst = (y * outW) * 4
+            data.replaceSubrange(dst..<(dst + outW * 4), with: wide.pixels[src..<(src + outW * 4)])
+        }
+        return PixelBuffer(width: outW, height: outH, pixels: data)
+    }
+    var hTopBottom = LongCaptureSession()
+    tb.expectEqual(hTopBottom.add(hTopBottomFrame(x: 0)), .started, "水平顶/底栏：首帧 started")
+    tb.expectEqual(hTopBottom.add(hTopBottomFrame(x: 48)), .appended(direction: .right, newLines: 48),
+                   "水平顶/底栏：向右滚 48 拼入")
+    tb.expectEqual(hTopBottom.fixedBandLines, HTOP, "水平顶/底栏：检测出顶部固定栏 20 行")
+    tb.expectEqual(hTopBottom.trailingFixedBandLines, HBOTTOM, "水平顶/底栏：检测出底部固定栏 12 行")
+    tb.expectBufferEqual(hTopBottom.outputPixelBuffer(), expectedHTopBottom(),
+                         "水平顶/底栏：长图只拼中间内容（宽 168 × 高 64）")
 
     // ============================================================
     // MARK: - 拼不上：失败计数 & 计数清零

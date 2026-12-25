@@ -92,6 +92,39 @@ func runCanvasBufferTests() -> Int {
     tb.expect(withFooter.equals(PixelBuffer(width: W, height: H + 3, pixels: footerExpected)),
               "带 trailingBand 的追加 = 画布 + 帧 rows 5..<8（不含底栏 2 行）")
 
+    // 转置覆盖写入 / 原方向输出：T[row=源x][col=源y]；转置两次还原
+    let tSource = CanvasBuffer(width: W, maxRows: 16)
+    let tFrame = cbContent(width: W, height: 8, seed: 51)
+    tb.expect(tSource.append(tFrame), "转置用例源帧 append")
+    let tDest = CanvasBuffer(width: 8, maxRows: 16)
+    tb.expect(tDest.replaceTransposed(with: tSource.view, topBand: 0, bottomBand: 0),
+              "replaceTransposed 成功")
+    tb.expectEqual(tDest.width, 8, "转置后宽 = 源高")
+    tb.expectEqual(tDest.height, W, "转置后高 = 源宽")
+    var expectedTransposed = [UInt8](repeating: 0, count: tFrame.pixels.count)
+    for y in 0..<8 {
+        for x in 0..<W {
+            let src = (y * W + x) * 4
+            let dst = (x * 8 + y) * 4
+            for c in 0..<4 { expectedTransposed[dst + c] = tFrame.pixels[src + c] }
+        }
+    }
+    tb.expect(tDest.equals(PixelBuffer(width: 8, height: W, pixels: expectedTransposed)),
+              "replaceTransposed 像素布局 = 转置矩阵")
+    let transposedBack = ImageTranspose.transposed(tDest.view)
+    tb.expect(transposedBack == tFrame, "ImageTranspose 转置两次还原源帧")
+    if let tCG = tDest.makeTransposedCGImage(), let tBack = PixelBuffer(cgImage: tCG) {
+        tb.expect(tBack == tFrame, "makeTransposedCGImage 导出回原方向")
+    } else {
+        tb.expect(false, "makeTransposedCGImage 失败")
+    }
+    if let tPreview = tDest.makePreviewCGImage(pixelWidth: 4, viewportAspect: 1),
+       let tPreviewBack = ImageTranspose.transposedCGImage(from: tPreview) {
+        tb.expect(tPreviewBack.width > 0 && tPreviewBack.height > 0, "预览转置换向成功")
+    } else {
+        tb.expect(false, "预览转置换向失败")
+    }
+
     // 向上滚：prepareUpward 把首帧挪到末尾留头部空间；appendUp 把新内容插在吸顶栏之后（吸顶栏只保留第一份）
     let upFrame = cbContent(width: W, height: 10, seed: 31)
     let upSource = CanvasBuffer(width: W, maxRows: 12)

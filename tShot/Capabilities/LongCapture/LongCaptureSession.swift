@@ -1,11 +1,15 @@
+import CoreGraphics
 import Foundation
 
 /// 长截图会话状态机（纯 Swift，可单测）：
 /// 把一帧一帧的选区画面变成「累进拼接 + 失败计数」。
 /// 不负责抓帧、滚动和界面——那些在 LongCaptureController 里。
 ///
-/// **支持向下 / 向上滚动**：向下 = 内容上移、新内容从底部进来；向上 = 内容下移、新内容从顶部进来
-/// （新内容插在吸顶栏下方，吸顶栏仍只在长图最顶部保留一份）。向左 / 向右（横向）暂不支持。
+/// **支持向下 / 向上 / 向左 / 向右滚动**：垂直方向直接处理；水平方向把每帧（裁掉原画面顶/底固定栏后）
+/// 转置成「内部纵向帧」复用同一套纵向配准 / 拼接管线，内部 `.down` 对应向右滚、内部 `.up` 对应向左滚；
+/// 原画面左/右固定栏在转置后就是顶部/底部条带（吸顶栏留在最左一份、右/左侧栏按条带规则跳过/裁掉），最终导出
+/// 再转置回原方向。向下 = 内容上移、新内容从底部进；向上 = 内容下移、新内容从顶部进
+/// （新内容插在吸顶栏下方，吸顶栏仍只在长图最顶部保留一份）。
 ///
 /// 两条刻意不做的取舍（宁可不拼，也不能重影 / 吞内容）：
 /// 1. **不做「链式补偿」**：某一帧没拼上时，虽然它后面的帧可能和它对得上，但那一帧相对画布的位置是未知的，
@@ -36,7 +40,7 @@ struct LongCaptureSession {
     private(set) var canvas: CanvasBuffer?
     /// Context 大数组复用（不每帧分配/释放 ~6MB）
     private var registrationScratch = RegistrationScratch()
-    /// 第一次识别出内容位移后锁定（`.down` 或 `.up`；横向不支持）
+    /// 第一次识别出内容位移后锁定（`.down` / `.up` / `.right` / `.left` 四向）
     private(set) var direction: ScrollDirection?
     /// 连续拼不上的次数（成功后清零）
     private(set) var consecutiveFailures = 0
@@ -50,10 +54,14 @@ struct LongCaptureSession {
     private(set) var hasAlignmentRisk = false
 
     let config: StitchConfig
-    /// 候选滚动方向（默认向下 / 向上；水平方向不支持，会被忽略）
+    /// 候选滚动方向（默认向下 / 向上 / 向右 / 向左 都试，按帧间带符号提示优先对应方向）
     let candidateDirections: [ScrollDirection]
-    /// 向上锁定时的顶部 / 底部固定条带高度：画布顶部吸顶栏结构按锁定高度维护
+    /// 向上锁定（垂直）时的顶部 / 底部固定条带高度：画布顶部吸顶栏结构按锁定高度维护
     private var upwardLockedBands: (leading: Int, trailing: Int)?
+    /// 水平锁定后的内部顶部 / 底部条带 = 原画面左 / 右侧栏（转置后成为行条带）
+    private var horizontalLockedBands: (leading: Int, trailing: Int)?
+    /// 水平锁定后的帧转置缓冲（复用，避免每帧分配）
+    private var horizontalFrameBuffer: CanvasBuffer?
 
     /// 最近几帧的逐行指纹（检测固定元素条带用：只在「同一位置好几帧都一样、而下面内容在变」时才算固定元素）。
     /// 只存几十 KB 的哈希，不保留整帧像素 —— 常驻内存只有画布 + 控制器手里的 mmap 帧缓冲
@@ -71,7 +79,7 @@ struct LongCaptureSession {
     private static let bandForgetAfter = 3
 
     init(config: StitchConfig = .default,
-         candidateDirections: [ScrollDirection] = [.down, .up]) {
+         candidateDirections: [ScrollDirection] = [.down, .up, .right, .left]) {
         self.config = config
         self.candidateDirections = candidateDirections
     }
@@ -103,11 +111,15 @@ struct LongCaptureSession {
             return .started
         }
 
-        // 方向已锁定：按锁定的方向继续拼；向上时固定条带按锁定高度维护画布顶部结构
+        // 方向已锁定：按锁定的方向继续拼；向上 / 水平按锁定结构维护画布
         let detected = bands()
         if let direction {
+            if direction.isHorizontal {
+                return addHorizontalLocked(frame: frame, rawBands: detected, direction: direction)
+            }
             let bands = direction == .up ? (upwardLockedBands ?? detected) : detected
-            return append(frame: frame, direction: direction, hintNewLines: hintNewLines, bands: bands)
+            return appendWorking(frame: frame, internalDirection: direction, hintNewLines: hintNewLines,
+                                 bands: bands, outputDirection: direction)
         }
 
         // 还没开始拼接前，画布就是首帧整幅（包含底部固定条带）；检测到底部条带后先把误收的底栏裁掉，
@@ -116,8 +128,10 @@ struct LongCaptureSession {
         if detected.trailing > 0, buffer.height == frame.height, buffer.startRow == 0 {
             _ = buffer.dropTrailingRows(detected.trailing)
         }
-        // 方向未定：在候选方向里试（只支持向下 / 向上；带符号提示优先试对应方向）
-        var candidates = candidateDirections.filter { $0 == .down || $0 == .up }
+        // 方向未定：在候选方向里试（垂直先试，水平后试；带符号提示优先试对应方向）
+        var candidates = candidateDirections.filter {
+            $0 == .down || $0 == .up || $0 == .right || $0 == .left
+        }
         if candidates.isEmpty {
             consecutiveFailures += 1
             registrationScratch.noteCanvasUnchanged()
@@ -134,6 +148,13 @@ struct LongCaptureSession {
         var lastFailure: StitchFailure = .lowConfidence(bestCost: .infinity)
         var sawAmbiguous = false
         for candidate in candidates {
+            if candidate.isHorizontal {
+                if let result = tryHorizontalLock(frame: frame, rawCanvas: buffer,
+                                                  rawBands: detected, candidate: candidate) {
+                    return result
+                }
+                continue
+            }
             switch ScrollStitch.align(frame: frame, canvas: buffer.view, direction: candidate,
                                       config: stitched, scratch: registrationScratch,
                                       hintNewLines: hintNewLines) {
@@ -143,8 +164,9 @@ struct LongCaptureSession {
                     upwardLockedBands = detected
                 }
                 direction = candidate
-                return append(frame: frame, direction: candidate, hintNewLines: hintNewLines,
-                              bands: detected)
+                return appendWorking(frame: frame, internalDirection: candidate,
+                                     hintNewLines: hintNewLines, bands: detected,
+                                     outputDirection: candidate)
             case .success:
                 registrationScratch.noteCanvasUnchanged()
                 return .ignored
@@ -163,12 +185,99 @@ struct LongCaptureSession {
         return .failed(lastFailure)
     }
 
-    /// 配准 + 拼接：向下尾部追加、向上吸顶栏之后前插（mmap/内存，零整幅拷贝、零整帧拷贝）。
-    /// `bands`：本帧已算过的顶部 / 底部固定条带高度（一帧只检测一次，避免重复累计 miss）
-    private mutating func append(frame: CanvasView, direction: ScrollDirection,
-                                 hintNewLines: Int? = nil,
-                                 bands: (leading: Int, trailing: Int)) -> FrameResult {
-        guard direction == .down || direction == .up else { return .ignored }
+    /// 水平首次锁定（在转置坐标系里试向右 = 内部 `.down` / 向左 = 内部 `.up`）：
+    /// 首帧原始画布转置为内部画布（裁掉原画面顶/底固定栏），当前帧同样转置；原画面左/右侧栏在转置后是行条带，
+    /// 用两帧转置指纹检测出来交给纵向配准跳过。成功则替换画布并锁定方向；失败不动原画布、清空 scratch 缓存。
+    private mutating func tryHorizontalLock(frame: CanvasView, rawCanvas: CanvasBuffer,
+                                            rawBands: (leading: Int, trailing: Int),
+                                            candidate: ScrollDirection) -> FrameResult? {
+        let contentHeight = frame.height - rawBands.leading - rawBands.trailing
+        let rawView = rawCanvas.view
+        // 首帧画布已在候选前裁掉底部固定栏（若检测到）；这里只再裁原画面顶部固定栏
+        let rawContentRows = rawView.height - rawBands.leading
+        guard contentHeight > 0, frame.width > 0, rawContentRows == contentHeight else { return nil }
+        let maxRows = max(frame.width, config.maxLength)
+        let initial = CanvasBuffer(width: contentHeight, maxRows: maxRows)
+        guard initial.replaceTransposed(with: rawView, topBand: rawBands.leading, bottomBand: 0) else {
+            return nil
+        }
+        let current = CanvasBuffer(width: contentHeight, maxRows: maxRows)
+        guard current.replaceTransposed(with: frame, topBand: rawBands.leading,
+                                        bottomBand: rawBands.trailing) else { return nil }
+        // 原画面左 / 右侧栏 → 转置后 T 帧顶部 / 底部条带（两帧指纹检测）
+        let maxLines = max(1, frame.width / 2)
+        let signatures = [FrameLineSignature(view: initial.view),
+                          FrameLineSignature(view: current.view)].compactMap { $0 }
+        let sideBands: (leading: Int, trailing: Int) = (
+            leading: FixedBandDetector.leadingBand(signatures: signatures, maxLines: maxLines),
+            trailing: FixedBandDetector.trailingBand(signatures: signatures, maxLines: maxLines)
+        )
+        let internalDirection: ScrollDirection = candidate == .right ? .down : .up
+        let stitched = config.withFixedBands(leading: sideBands.leading, trailing: sideBands.trailing)
+        // 初始内部画布若被检测到内部尾侧条带（原画面右侧栏），先裁掉再配准（与纵向首帧裁底栏一致）
+        if sideBands.trailing > 0 {
+            guard initial.dropTrailingRows(sideBands.trailing) else { return nil }
+        }
+        registrationScratch.invalidate()
+        switch ScrollStitch.align(frame: current.view, canvas: initial.view,
+                                  direction: internalDirection, config: stitched,
+                                  scratch: registrationScratch, hintNewLines: nil) {
+        case .success(let alignment) where alignment.newLines > 0:
+            // 内部向上（向左滚）前先预留头部空间
+            if internalDirection == .up {
+                guard initial.prepareUpward() else { return nil }
+            }
+            canvas = initial
+            direction = candidate
+            horizontalLockedBands = sideBands
+            horizontalFrameBuffer = current
+            return appendWorking(frame: current.view, internalDirection: internalDirection,
+                                 hintNewLines: nil, bands: sideBands, outputDirection: candidate)
+        case .success:
+            registrationScratch.noteCanvasUnchanged()
+            return .ignored
+        case .failure:
+            registrationScratch.invalidate()
+            return nil
+        }
+    }
+
+    /// 水平已锁定后的每帧：裁原画面顶/底固定栏 → 转置 → 内部纵向配准/追加 → 结果方向映射回 right/left
+    private mutating func addHorizontalLocked(frame: CanvasView, rawBands: (leading: Int, trailing: Int),
+                                              direction: ScrollDirection) -> FrameResult {
+        let contentHeight = frame.height - rawBands.leading - rawBands.trailing
+        guard contentHeight > 0, frame.width > 0, let buffer = canvas,
+              contentHeight == buffer.width,
+              let locked = horizontalLockedBands else {
+            consecutiveFailures += 1
+            registrationScratch.noteCanvasUnchanged()
+            return .failed(.sizeMismatch)
+        }
+        let maxRows = max(frame.width, buffer.maxRows)
+        if horizontalFrameBuffer == nil || horizontalFrameBuffer?.width != contentHeight
+            || (horizontalFrameBuffer?.maxRows ?? 0) < frame.width {
+            horizontalFrameBuffer = CanvasBuffer(width: contentHeight, maxRows: maxRows)
+        }
+        guard let scratch = horizontalFrameBuffer,
+              scratch.replaceTransposed(with: frame, topBand: rawBands.leading,
+                                        bottomBand: rawBands.trailing) else {
+            consecutiveFailures += 1
+            registrationScratch.noteCanvasUnchanged()
+            return .failed(.sizeMismatch)
+        }
+        let internalDirection: ScrollDirection = direction == .right ? .down : .up
+        return appendWorking(frame: scratch.view, internalDirection: internalDirection,
+                             hintNewLines: nil, bands: locked, outputDirection: direction)
+    }
+
+    /// 配准 + 拼接：内部纵向管线（向下尾部追加、向上吸顶栏之后前插；mmap/内存，零整幅拷贝、零整帧拷贝）。
+    /// `bands`：本帧已算过的内部顶部 / 底部固定条带高度；`outputDirection` 是返回给调用方的原始方向
+    private mutating func appendWorking(frame: CanvasView, internalDirection: ScrollDirection,
+                                        hintNewLines: Int? = nil,
+                                        bands: (leading: Int, trailing: Int),
+                                        outputDirection: ScrollDirection) -> FrameResult {
+        guard internalDirection == .down || internalDirection == .up else { return .ignored }
+        let direction = internalDirection
         let stitched = config.withFixedBands(leading: bands.leading, trailing: bands.trailing)
         guard let buffer = canvas else { return .ignored }
         let alignment: StitchAlignment
@@ -224,7 +333,50 @@ struct LongCaptureSession {
         }
         consecutiveFailures = 0
         hasAlignmentRisk = false
-        return .appended(direction: direction, newLines: alignment.newLines)
+        return .appended(direction: outputDirection, newLines: alignment.newLines)
+    }
+
+    // MARK: - 输出（原方向视图 / 预览）
+
+    private var isHorizontalOutput: Bool { direction?.isHorizontal ?? false }
+
+    /// 输出长图宽（像素，原方向）
+    var outputPixelWidth: Int {
+        guard let canvas else { return 0 }
+        return isHorizontalOutput ? canvas.height : canvas.width
+    }
+
+    /// 输出长图高（像素，原方向）
+    var outputPixelHeight: Int {
+        guard let canvas else { return 0 }
+        return isHorizontalOutput ? canvas.width : canvas.height
+    }
+
+    /// 原方向像素（单测 / 导出用）：水平滚时把内部转置画布转置回来
+    func outputPixelBuffer() -> PixelBuffer? {
+        guard let canvas else { return nil }
+        return isHorizontalOutput ? ImageTranspose.transposed(canvas.view) : canvas.toPixelBuffer()
+    }
+
+    /// 导出原方向 CGImage：垂直直接零拷贝；水平做一次转置拷贝
+    func makeOutputCGImage() -> CGImage? {
+        guard let canvas else { return nil }
+        return isHorizontalOutput ? canvas.makeTransposedCGImage() : canvas.makeCGImage()
+    }
+
+    /// 预览缩略图（原方向）：向下滚看底部、向上滚看顶部；水平滚按内部方向取最新一段再转置回原方向
+    func makePreviewCGImage(pixelWidth: Int = 480, viewportAspect: CGFloat = 1) -> CGImage? {
+        guard let canvas else { return nil }
+        if isHorizontalOutput {
+            let anchor: CanvasPreviewAnchor = direction == .left ? .top : .bottom
+            guard let internalPreview = canvas.makePreviewCGImage(pixelWidth: pixelWidth,
+                                                                   viewportAspect: viewportAspect,
+                                                                   anchor: anchor) else { return nil }
+            return ImageTranspose.transposedCGImage(from: internalPreview)
+        }
+        let anchor: CanvasPreviewAnchor = direction == .up ? .top : .bottom
+        return canvas.makePreviewCGImage(pixelWidth: pixelWidth, viewportAspect: viewportAspect,
+                                         anchor: anchor)
     }
 
     /// 帧内容区是否已完整存在于画布中段（反向滚动 / 滚回已截过的内容）：

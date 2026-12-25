@@ -53,6 +53,14 @@ final class RegistrationScratch {
         }
     }
 
+    /// 坐标系 / 画布被替换（如水平候选换来转置画布）时丢弃缓存，别跨画布复用 baseField
+    func invalidate() {
+        pendingAppend = -1
+        pendingPrepend = -1
+        cachedCanvasLines = -1
+        cachedDirection = nil
+    }
+
     private func resetPending() {
         pendingAppend = -1
         pendingPrepend = -1
@@ -628,6 +636,15 @@ enum BlockRegistration {
                         let fb = f.baseAddress!
                         let ib = ip.baseAddress!
                         let sb = sp.baseAddress!
+                        // 复用数组可能换了行/列形状：先清第 0 行 / 第 0 列（积分图公式依赖它们为 0）
+                        for x in 0...cols {
+                            ib[x] = 0
+                            sb[x] = 0
+                        }
+                        for y in 0...rows {
+                            ib[y * stride] = 0
+                            sb[y * stride] = 0
+                        }
                         for y in 0..<rows {
                             var rowSum = 0.0
                             var rowSumSq = 0.0
@@ -664,6 +681,15 @@ enum BlockRegistration {
                         let fb = f.baseAddress!
                         let hb = hp.baseAddress!
                         let vb = vp.baseAddress!
+                        // 复用数组换了行列形状时清第 0 行 / 第 0 列（积分图公式依赖）
+                        for x in 0...cols {
+                            hb[x] = 0
+                            vb[x] = 0
+                        }
+                        for y in 0...rows {
+                            hb[y * stride] = 0
+                            vb[y * stride] = 0
+                        }
                         for y in 0..<rows {
                             var hRow = 0.0
                             var vRow = 0.0

@@ -334,6 +334,59 @@ final class CanvasBuffer {
         return true
     }
 
+    /// 用转置后的像素覆盖写入（水平滚帧 → 内部纵向管线）：源视图裁掉顶部 `topBand` / 底部 `bottomBand` 行后转置，
+    /// 目标宽 = 源内容高、目标高 = 源宽；映射 `dst[row = 源列 x][col = 源内容行 y - topBand] = source[y][x]`。
+    /// 要求 `width == source.height - topBand - bottomBand` 且 `source.width <= maxRows`。
+    @discardableResult
+    func replaceTransposed(with source: CanvasView, topBand: Int, bottomBand: Int) -> Bool {
+        guard width > 0, rowBytes > 0, source.width > 0, source.height > 0,
+              topBand >= 0, bottomBand >= 0, topBand + bottomBand < source.height,
+              source.height - topBand - bottomBand == width,
+              source.width <= maxRows else { return false }
+        startRow = 0
+        guard ensureWritable(rows: source.width), let storage = writableBase else { return false }
+        let sourceRowBytes = source.width * 4
+        let sourceRows = source.height - topBand - bottomBand
+        for y in 0..<sourceRows {
+            let sourceRow = source.base + (topBand + y) * sourceRowBytes
+            for x in 0..<source.width {
+                let src = sourceRow + x * 4
+                let dst = storage + x * rowBytes + y * 4
+                dst[0] = src[0]
+                dst[1] = src[1]
+                dst[2] = src[2]
+                dst[3] = src[3]
+            }
+        }
+        height = source.width
+        flushActive()
+        return true
+    }
+
+    /// 把内部转置画布输出回原方向（水平滚导出用；整幅新拷贝，只在完成 / 存图时调一次）
+    func makeTransposedCGImage() -> CGImage? {
+        guard width > 0, height > 0, let base = activeBase else { return nil }
+        let outW = height
+        let outH = width
+        var pixels = [UInt8](repeating: 0, count: outW * outH * 4)
+        pixels.withUnsafeMutableBytes { dstRaw in
+            guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for row in 0..<height {
+                let sourceRow = base + row * rowBytes
+                // 内部 row = 原图 x 列；写到原图第 y 行第 x 列
+                for col in 0..<width {
+                    let src = sourceRow + col * 4
+                    let dstIndex = (col * outW + row) * 4
+                    dst[dstIndex] = src[0]
+                    dst[dstIndex + 1] = src[1]
+                    dst[dstIndex + 2] = src[2]
+                    dst[dstIndex + 3] = src[3]
+                }
+            }
+        }
+        return PixelBuffer(width: outW, height: outH, pixels: pixels).makeCGImage()
+    }
+
     /// 覆盖写入一张 CGImage（长截图抓帧用：把新帧画进复用的 mmap 帧缓冲，不再每帧 malloc 10MB）。
     /// 尺寸必须与缓冲一致（宽 == width、高 <= maxRows）；写完重置 height = 图像高（写从映射首行开始）。
     @discardableResult
@@ -462,6 +515,44 @@ final class CanvasBuffer {
             }
         }
         return PixelBuffer(width: outW, height: outH, pixels: out).makeCGImage()
+    }
+}
+
+/// 纯像素转置工具（水平滚横向管线复用纵向配准 / 预览导出换向用；不依赖第三方库）
+enum ImageTranspose {
+    /// 转置一个行优先 RGBA 视图：`dst.width = src.height`、`dst.height = src.width`
+    static func transposed(_ source: CanvasView) -> PixelBuffer {
+        let outW = source.height
+        let outH = source.width
+        var pixels = [UInt8](repeating: 0, count: max(0, outW * outH * 4))
+        guard outW > 0, outH > 0 else { return PixelBuffer(width: max(0, outW), height: max(0, outH), pixels: pixels) }
+        let sourceRowBytes = source.width * 4
+        pixels.withUnsafeMutableBytes { dstRaw in
+            guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for row in 0..<source.height {
+                let sourceRow = source.base + row * sourceRowBytes
+                for col in 0..<source.width {
+                    let src = sourceRow + col * 4
+                    let dstIndex = (col * outW + row) * 4
+                    dst[dstIndex] = src[0]
+                    dst[dstIndex + 1] = src[1]
+                    dst[dstIndex + 2] = src[2]
+                    dst[dstIndex + 3] = src[3]
+                }
+            }
+        }
+        return PixelBuffer(width: outW, height: outH, pixels: pixels)
+    }
+
+    /// CGImage 转置（小预览图换向用）：解码 → 转置 → 编码
+    static func transposedCGImage(from image: CGImage) -> CGImage? {
+        guard let buffer = PixelBuffer(cgImage: image) else { return nil }
+        let pixels = buffer.pixels
+        return pixels.withUnsafeBufferPointer { buf -> CGImage? in
+            let base = buf.baseAddress ?? CanvasView.emptyPointer
+            let view = CanvasView(base: base, width: buffer.width, height: buffer.height)
+            return transposed(view).makeCGImage()
+        }
     }
 }
 

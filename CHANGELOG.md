@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增：长截图支持向左 / 向右横向滚动（转置复用纵向管线 + 水平固定栏处理）
+- `LongCaptureSession` 默认候选四向；水平方向在会话内把每帧裁掉原画面顶/底固定栏后转置成内部纵向帧（向右 = 内部 `.down`、向左 = 内部 `.up`），直接复用既有配准 / 追加 / 向上前插 / 反向忽略逻辑，锁定后保存内部条带高度与转置帧复用缓冲
+- `CanvasBuffer.replaceTransposed` 把源帧裁边转置写入内部画布；原画面左/右侧栏在两帧转置指纹里表现为顶部/底部条带（左侧栏留最左一份、右侧栏从首帧裁掉且后续不追加）；`LongCaptureModels.ScrollDirection` 新增 `isHorizontal`
+- 输出与预览换向：`LongCaptureSession.outputPixelWidth/Height`、`outputPixelBuffer()`、`makeOutputCGImage()`、`makePreviewCGImage()`（水平预览转置回原方向）；控制器快照尺寸 / 预览 / 完成·保存·贴图全部走会话输出；`ImageTranspose` 提供纯像素转置与 CGImage 换向
+- 修复 `RegistrationScratch` 跨坐标系复用：新增 `cachedDirection` / `invalidate()`，并在 `fillIntegrals` / `fillTextureIntegrals` 每次清第 0 行/列，避免行列形状互换后积分图残留导致 ZNCC 误判 ambiguous
+- UI / 文档：选区边框提示与预览空态改为四向提示；FEATURES / USAGE / ARCHITECTURE / README（中英）/ TESTING / CHANGELOG 同步；自动滚动仍只向下
+- 测试：`LongCaptureSessionTests` 补向右 / 向左 / 水平反向忽略 / 水平左右侧栏 / 水平顶底固定栏；`CanvasBufferTests` 补 `replaceTransposed` / `makeTransposedCGImage` / `ImageTranspose` 往返与预览换向
+
 ### 新增：长截图支持向上滚动（吸顶栏留在最顶、新内容插在其下方）
 - `LongCaptureSession` 允许候选 `.down` / `.up`（默认两者都试，带符号 hint 优先对应方向）；方向锁定后继续同向拼；向上时固定条带按锁定时高度维护画布顶部结构
 - `CanvasBuffer` 支持活动首行偏移 `startRow`：`prepareUpward()` 把首帧挪到映射末尾预留头部空间（只搬一次），`appendUp(frame:newLines:topBand:trailingBand:crossShift:)` 把旧吸顶栏暂存后往前搬、新内容取帧顶部（吸顶栏下方）插到吸顶栏之后且不再移动正文，`view` / 导出 / 预览 / 相等比较全部按活动偏移读取；预览新增 `CanvasPreviewAnchor`（向上滚看顶部、向下滚看底部）

@@ -346,11 +346,9 @@ final class LongCaptureController: @unchecked Sendable {
         case .started, .appended:
             canvasVersion += 1
             // 预览按面板视口像素尺寸输出（只取最新那一段，约 1MB），别把整幅画布再拷一份当预览；
-            // 也不能按「最长边」压成小图，否则细长画布拉满视口会糊掉——向下滚看底部，向上滚看顶部
-            previewCache = session.canvas?.makePreviewCGImage(
-                pixelWidth: previewPixelWidth,
-                viewportAspect: previewViewportAspect,
-                anchor: session.direction == .up ? .top : .bottom)
+            // 也不能按「最长边」压成小图，否则细长画布拉满视口会糊掉——向下看底 / 向上看顶 / 水平换向回原方向
+            previewCache = session.makePreviewCGImage(pixelWidth: previewPixelWidth,
+                                                      viewportAspect: previewViewportAspect)
         default:
             break
         }
@@ -398,8 +396,8 @@ final class LongCaptureController: @unchecked Sendable {
         autoScrollFeedbackLock.unlock()
 
         return CanvasSnapshot(preview: previewCache,
-                              pixelWidth: session.canvas?.width ?? 0,
-                              pixelHeight: session.canvas?.height ?? 0,
+                              pixelWidth: session.outputPixelWidth,
+                              pixelHeight: session.outputPixelHeight,
                               direction: session.direction,
                               isAtLimit: session.isAtLimit,
                               consecutiveFailures: session.consecutiveFailures,
@@ -608,7 +606,7 @@ final class LongCaptureController: @unchecked Sendable {
     /// 当前画布图片（导出用）：在工作队列上同步拿（CGImage 零拷贝借画布内存，provider 会 retain 画布对象，
     /// 所以 `finish()` 清掉会话后图像仍可安全编码读取）
     private func currentCanvasImage() -> CGImage? {
-        workQueue.sync { session.canvas?.makeCGImage() }
+        workQueue.sync { session.makeOutputCGImage() }
     }
 
 
@@ -797,8 +795,8 @@ private final class LongCaptureBorderView: NSView {
         border.stroke()
 
         // 提示文字：选区上方，放不下放下面；带深色小底板，什么背景上都看得清
-        let text = L10n.t("滚动页面自动拼接（支持向下 / 向上）· 左侧实时预览",
-                          "Scroll to auto-stitch (down / up) · live preview on the left")
+        let text = L10n.t("滚动页面自动拼接（支持上下 / 左右）· 左侧实时预览",
+                          "Scroll to auto-stitch (any direction) · live preview on the left")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white

@@ -8,6 +8,9 @@ enum ScrollDirection: Equatable, Sendable {
     case up     // 向上滚：内容下移，新内容从顶部进来
     case right  // 向右滚：内容左移，新内容从右侧进来
     case left   // 向左滚：内容右移，新内容从左侧进来
+
+    /// 是否沿水平轴滚动
+    var isHorizontal: Bool { self == .left || self == .right }
 }
 
 /// 拼接参数
