@@ -34,6 +34,12 @@
 - 各语言 `InfoPlist.strings`（显示名 / 麦克风用途）同步补齐
 - 测试：`L10nTooltipTests` 补语言解析 / 占位符 / 9 份译文表完整性与占位符校验（53 → 110 项，并接入 `scripts/test.sh` CLI 运行列表）
 
+### 无障碍：补一轮键盘焦点、Increase Contrast / Reduce Transparency 与录屏 / 历史 / OCR 浮窗 VoiceOver 检查
+- **Increase Contrast / Reduce Transparency**：`PanelStyle` 新增可注入的 `DisplayOptions` / `Palette`（纯函数，有单测）；开启后浮窗统一改为更深的实色底、加粗加亮边框、去掉半透明顶部高光，按钮 / 次要文字 / 禁用态 / 滑轨 / 键盘焦点环对比度提高；`Reduce Transparency` 时面板与按钮填充不透明。系统设置切换时监听 `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` 即时重画所有浮窗（历史卡片、选择工具栏、色盘、长截图预览、缩略通知、录制控制条 / 预览 / 输出提示、OCR 进度与结果、取色放大镜等）。
+- **键盘焦点**：录制控制条非激活但可成为 key，点一下 / 进入后 `Tab` / 方向键循环切按钮、空格 / 回车触发、`Esc` 取消，自绘焦点环在 Increase Contrast 下自动加粗；录屏预览裁剪条 `Tab` 在起点 / 终点间切换、`←/→` 微调（Shift 每次 1 秒）、`↑/↓` 选把手、空格暂停 / 继续、`Esc` 丢弃；OCR 结果浮窗显式 `Tab` 顺序（文本区 ↔ 关闭 / 复制 / 精确识别 / 打开链接 / 翻译控件），文本区不再把 Tab 吃成制表符；历史窗口网格补 `Home` / `End` / `PageUp` / `PageDown` 与网格 / 底部按钮间 Tab 循环；录屏预览补完整 key view loop。
+- **VoiceOver**：录屏状态栏红色停止项播报暂停状态与当前计时值；录屏输出轻提示可读可操作；录屏预览裁剪条暴露起点 / 终点两个可增减滑块（与拖动共用 `RecordingTrim.nudging`），画面区域带标签与帮助；OCR 进度 HUD 暴露为状态文本，结果浮窗标题 / 文本区 / 提示行带标签与变化通知；历史网格条目播报时间与像素尺寸、操作帮助，空态可读；长截图预览面板补帮助说明。中英标签全部补齐（英文无中文残留兜底单测）。
+- 测试：新增 `AccessibilityAuditTests` 164 项（调色板 / 面板路径内缩、历史网格导航、录制控制条键盘焦点顺序、裁剪微调与几何、录屏 / 历史 / OCR 浮窗中英文案）；`scripts/test.sh` 全部通过。
+
 ## [1.0.50] - 2026-12-25
 
 ### 调整：多窗口「独立截图」改为完整窗口网格平铺（互不重叠）

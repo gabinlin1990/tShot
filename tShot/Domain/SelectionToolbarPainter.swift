@@ -34,8 +34,9 @@ enum SelectionToolbarPainter {
                             tools: [AnnotationTool],
                             colors: [NSColor],
                             state: SelectionToolbarRenderState) {
-        // 底板：统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
-        PanelStyle.fillPanel(in: layout.frame)
+        // 底板：统一面板外观（按 Increase Contrast / Reduce Transparency 自动调底色 / 边框）
+        let palette = PanelStyle.currentPalette
+        PanelStyle.fillPanel(in: layout.frame, palette: palette)
 
         // 工具按钮（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 高亮笔 / 文本 / 序号 / 马赛克）——鼠标悬停时底色变亮一档
         for (index, rect) in layout.toolRects.enumerated() where tools.indices.contains(index) {
@@ -44,12 +45,12 @@ enum SelectionToolbarPainter {
             if isActive {
                 let toolBackground = NSBezierPath(roundedRect: rect, xRadius: PanelStyle.buttonCornerRadius,
                                                   yRadius: PanelStyle.buttonCornerRadius)
-                NSColor.white.setFill()
+                palette.textPrimary.setFill()
                 toolBackground.fill()
             } else {
-                drawIconButtonBackground(rect, isHovered: isHovered, isEnabled: true)
+                drawIconButtonBackground(rect, isHovered: isHovered, isEnabled: true, palette: palette)
             }
-            drawToolIcon(tools[index], in: rect, color: isActive ? .black : .white)
+            drawToolIcon(tools[index], in: rect, color: isActive ? .black : palette.textPrimary)
         }
 
         // 右侧最左两个：↶ 撤销 / ↷ 重做（不可用时变暗）
@@ -58,29 +59,29 @@ enum SelectionToolbarPainter {
             (layout.redoRect, "arrow.uturn.forward", state.canRedo, .redo)
         ]
         for (rect, symbolName, enabled, item) in historyButtons {
-            drawIconButtonBackground(rect, isHovered: state.hoveredItem == item, isEnabled: enabled)
-            drawSymbol(symbolName, in: rect, color: enabled ? .white : NSColor(calibratedWhite: 1, alpha: 0.28))
+            drawIconButtonBackground(rect, isHovered: state.hoveredItem == item, isEnabled: enabled, palette: palette)
+            drawSymbol(symbolName, in: rect, color: enabled ? palette.textPrimary : palette.textDisabled)
         }
 
         // 右侧：贴图按钮（图标 pin，把选区钉在屏幕上）
-        drawIconButtonBackground(layout.pinRect, isHovered: state.hoveredItem == .pin)
-        drawSymbol("pin", in: layout.pinRect, color: .white)
+        drawIconButtonBackground(layout.pinRect, isHovered: state.hoveredItem == .pin, palette: palette)
+        drawSymbol("pin", in: layout.pinRect, color: palette.textPrimary)
 
         // 右侧：OCR 文字识别按钮（图标 text.viewfinder）
-        drawIconButtonBackground(layout.ocrRect, isHovered: state.hoveredItem == .ocr)
-        drawSymbol("text.viewfinder", in: layout.ocrRect, color: .white)
+        drawIconButtonBackground(layout.ocrRect, isHovered: state.hoveredItem == .ocr, palette: palette)
+        drawSymbol("text.viewfinder", in: layout.ocrRect, color: palette.textPrimary)
 
         // 右侧：长截图按钮（图标 scroll）
-        drawIconButtonBackground(layout.longCaptureRect, isHovered: state.hoveredItem == .longCapture)
-        drawSymbol("scroll", in: layout.longCaptureRect, color: .white)
+        drawIconButtonBackground(layout.longCaptureRect, isHovered: state.hoveredItem == .longCapture, palette: palette)
+        drawSymbol("scroll", in: layout.longCaptureRect, color: palette.textPrimary)
 
         // 右侧：下载图标（保存，紧挨 ✓ 左边）/ ✓ 确认（最右，点完等同回车）
-        drawIconButtonBackground(layout.saveRect, isHovered: state.hoveredItem == .save)
-        drawDownloadIcon(in: layout.saveRect, color: .white)
+        drawIconButtonBackground(layout.saveRect, isHovered: state.hoveredItem == .save, palette: palette)
+        drawDownloadIcon(in: layout.saveRect, color: palette.textPrimary)
 
         let confirmBackground = NSBezierPath(roundedRect: layout.confirmRect, xRadius: PanelStyle.buttonCornerRadius,
                                             yRadius: PanelStyle.buttonCornerRadius)
-        (state.hoveredItem == .confirm ? NSColor(calibratedWhite: 1, alpha: 0.82) : NSColor.white).setFill()
+        (state.hoveredItem == .confirm ? palette.primaryHoverFillColor : palette.primaryFillColor).setFill()
         confirmBackground.fill()
         let check = NSBezierPath()
         check.move(to: CGPoint(x: layout.confirmRect.minX + 9, y: layout.confirmRect.midY + 1))
@@ -101,8 +102,8 @@ enum SelectionToolbarPainter {
             dot.fill()
             if colors[index].isEqual(style.color) {
                 let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-                ring.lineWidth = 1.5
-                NSColor.white.setStroke()
+                ring.lineWidth = palette.options.increaseContrast ? 2.5 : 1.5
+                palette.textPrimary.setStroke()
                 ring.stroke()
             }
         }
@@ -114,7 +115,7 @@ enum SelectionToolbarPainter {
             dot.fill()
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
             ring.lineWidth = state.isPickerOpen ? 2.5 : 1.2
-            (state.isPickerOpen ? NSColor.white : NSColor(calibratedWhite: 1, alpha: 0.7)).setStroke()
+            (state.isPickerOpen ? palette.textPrimary : palette.textSecondary).setStroke()
             ring.stroke()
             // 中间一个小「＋」，区别于纯色点
             drawCenteredText("+", in: rect, color: NSColor(calibratedWhite: 0, alpha: 0.65))
@@ -122,13 +123,13 @@ enum SelectionToolbarPainter {
 
         // 字体按钮（文本工具）：显示当前字体家族，点了弹系统字体菜单
         if let rect = layout.fontButtonRect {
-            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .font, cornerRadius: 5)
+            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .font, cornerRadius: 5, palette: palette)
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
             paragraph.lineBreakMode = .byTruncatingTail
             let title = NSAttributedString(string: TextBoxRenderer.localizedFamilyName(state.textFontFamily), attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-                .foregroundColor: NSColor.white,
+                .foregroundColor: palette.textPrimary,
                 .paragraphStyle: paragraph
             ])
             title.draw(with: rect.insetBy(dx: 4, dy: max(0, (rect.height - title.size().height) / 2)),
@@ -137,14 +138,14 @@ enum SelectionToolbarPainter {
 
         // 类型按钮（打码工具）：显示当前样式（马赛克 / 高斯模糊 / 纯色色块），点了弹类型菜单
         if let rect = layout.typeButtonRect {
-            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .mosaicType, cornerRadius: 5)
-            drawCenteredText(state.redactionStyle.displayName, in: rect, color: .white, size: 11)
+            drawIconButtonBackground(rect, isHovered: state.hoveredItem == .mosaicType, cornerRadius: 5, palette: palette)
+            drawCenteredText(state.redactionStyle.displayName, in: rect, color: palette.textPrimary, size: 11)
         }
 
         // 大小滑块（线宽 1–20 / 字号 8–72 / 打码大小 4–40，可拖；纯色色块不显示）
         if let track = layout.sliderTrackRect {
             let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
-            NSColor(calibratedWhite: 1, alpha: 0.25).setFill()
+            palette.trackFillColor.setFill()
             trackPath.fill()
 
             let range = ToolStyleStore.sliderRange(for: state.styleKind)
@@ -159,38 +160,45 @@ enum SelectionToolbarPainter {
             }
 
             let knob = NSBezierPath(ovalIn: CGRect(x: knobX - 7, y: track.midY - 7, width: 14, height: 14))
-            NSColor.white.setFill()
+            palette.textPrimary.setFill()
             knob.fill()
             NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
-            knob.lineWidth = 1
+            knob.lineWidth = palette.options.increaseContrast ? 1.5 : 1
             knob.stroke()
 
             if let rect = layout.sliderValueRect {
                 drawCenteredText(formatLineWidth(style.lineWidth), in: rect,
-                                 color: NSColor(calibratedWhite: 1, alpha: 0.9), size: 11)
+                                 color: palette.textSecondary, size: 11)
             }
         }
     }
 
     /// 图标按钮底色：常态 0.15 / 悬停 0.32 / 不可用 0.06（只影响视觉，不改点击命中）
     private static func drawIconButtonBackground(_ rect: CGRect, isHovered: Bool, isEnabled: Bool = true,
-                                                cornerRadius: CGFloat = PanelStyle.buttonCornerRadius) {
+                                                cornerRadius: CGFloat = PanelStyle.buttonCornerRadius,
+                                                palette: PanelStyle.Palette = PanelStyle.currentPalette) {
         let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
         if !isEnabled {
-            NSColor(calibratedWhite: 1, alpha: 0.06).setFill()
+            palette.disabledFillColor.setFill()
         } else if isHovered {
-            PanelStyle.buttonHoverFillColor.setFill()
+            palette.buttonHoverFillColor.setFill()
         } else {
-            PanelStyle.buttonFillColor.setFill()
+            palette.buttonFillColor.setFill()
         }
         path.fill()
+        if palette.options.increaseContrast {
+            palette.borderColor.withAlphaComponent(0.45).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        }
     }
 
     // MARK: - 色盘面板
 
     static func drawPicker(_ layout: SelectionPickerLayout, hue: CGFloat, saturation: CGFloat, value: CGFloat) {
         // 底板：与工具栏 / 通知统一的面板外观
-        PanelStyle.fillPanel(in: layout.frame)
+        let palette = PanelStyle.currentPalette
+        PanelStyle.fillPanel(in: layout.frame, palette: palette)
 
         // 色相-饱和度圆盘
         if let image = wheelImage {
