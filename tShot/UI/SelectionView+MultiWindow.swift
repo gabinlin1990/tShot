@@ -51,7 +51,8 @@ extension SelectionView {
     /// 按住 Shift：进入多窗口点选模式（只有「还没选区」或「已经是多窗口选区」才进；
     /// 普通选框按住 Shift 仍是正方形约束）。
     func beginMultiWindowPicking() {
-        guard !isPassiveCrossScreen, !isRecordingPicker, !autoOCROnRelease else { return }
+        guard allowsMultiWindowPicking, !isPassiveCrossScreen, !isRecordingPicker, !autoOCROnRelease,
+              !crossScreenSelectionBlocked else { return }
         guard textEditor == nil, numericEditor == nil, !session.isPickerOpen, !isShortcutHelpVisible else { return }
         guard multiWindowSelection != nil || selection.isNull else { return }
         if case .none = drag.mode {} else { return }
@@ -77,7 +78,7 @@ extension SelectionView {
         if let multi = multiWindowSelection, !multi.isEmpty, let canvas = multiWindowCanvasViewRect {
             selection = canvas
             allowsCrossScreenSelection = false
-            onSelectionSettled?(true)          // 释放其它屏遮罩（与单击选窗定稿同一套）
+            onSelectionSettled?(true, false)          // 释放其它屏遮罩（与单击选窗定稿同一套）
             onMultiWindowFinalized?(multi)
         } else {
             multiWindowSelection = nil

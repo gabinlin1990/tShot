@@ -44,6 +44,10 @@ final class CaptureFlowController {
         let task: Task<CGImage, Error>
     }
     private var multiWindowCompositeCache: MultiWindowCompositeCache?
+    /// 跨屏截图会话：设置开启或松手按住 ⌘ 后保留其它屏，可去另一块屏再选一个区域（最多两块屏、每屏一个选区）
+    private var crossScreenSessionActive = false
+    /// 跨屏截图两块屏的选择顺序（先定稿的在前；按选择顺序拼接 / 分别输出时用）
+    private var crossScreenOrderViews: [SelectionView] = []
     /// 延时截图进行中（倒计时窗 + 取消用）
     private var countdownTask: Task<Void, Never>?
     private var countdownHUD: CaptureCountdownHUD?
@@ -280,6 +284,14 @@ final class CaptureFlowController {
             NSSound.beep()
             return
         }
+        // 跨屏截图（两块屏各一个选区）：按记录的两块分别重截再按当前偏好拼 / 分开
+        if let secondaryID = record.secondaryDisplayID,
+           let secondary = record.secondaryRect?.standardized,
+           SelectionGeometry.isValid(secondary) {
+            startRepeatLastCrossScreenSelection(record: record, primary: wanted,
+                                                secondary: secondary, secondaryDisplayID: secondaryID)
+            return
+        }
         // 与选区有 ≥1pt 交集的屏都要抓（跨屏选区）；顺序沿用 NSScreen.screens
         let targetScreens = NSScreen.screens.filter { screen in
             let portion = wanted.intersection(screen.frame)
@@ -338,6 +350,94 @@ final class CaptureFlowController {
         }
     }
 
+    /// 重复上次选区（跨屏截图）：按记录的两块选区分别重截，按当前「跨屏截图」偏好拼成一张 / 分别当两次。
+    private func startRepeatLastCrossScreenSelection(record: LastCaptureSelection, primary: CGRect,
+                                                     secondary: CGRect, secondaryDisplayID: UInt32) {
+        let screens = NSScreen.screens
+        guard let primaryScreen = screens.first(where: { $0.displayID == record.displayID }),
+              let secondaryScreen = screens.first(where: { $0.displayID == secondaryDisplayID }) else {
+            NSSound.beep()
+            return
+        }
+        isPreparing = true
+        Task { @MainActor in
+            defer { self.isPreparing = false }
+            do {
+                let showsCursor = self.showsCursorInCapture
+                let primaryImage = try await ScreenCapturer.captureFullScreen(
+                    primaryScreen,
+                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+                    showsCursor: showsCursor,
+                    includesOwnWindows: true
+                )
+                let secondaryImage = try await ScreenCapturer.captureFullScreen(
+                    secondaryScreen,
+                    includingOwnWindowNumbers: Set(PinManager.shared.windowNumbers),
+                    showsCursor: showsCursor,
+                    includesOwnWindows: true
+                )
+                guard let crop1 = self.cropRepeatSelection(image: primaryImage, screen: primaryScreen,
+                                                           selection: primary),
+                      let crop2 = self.cropRepeatSelection(image: secondaryImage, screen: secondaryScreen,
+                                                           selection: secondary) else {
+                    throw CaptureError.cropFailed
+                }
+                let preferences = OutputPreferencesStore.load()
+                let savedRecord = LastCaptureSelection(displayID: record.displayID, rect: primary,
+                                                       secondaryDisplayID: secondaryDisplayID,
+                                                       secondaryRect: secondary)
+                var results: [ComposedImage] = []
+                if preferences.crossScreenOutputMode == .separate {
+                    results = [
+                        ComposedImage(image: crop1, pointSize: primary.size, globalRect: primary),
+                        ComposedImage(image: crop2, pointSize: secondary.size, globalRect: secondary)
+                    ]
+                } else {
+                    let pieces = [
+                        CrossScreenCombine.Piece(imageIndex: 0, pointSize: primary.size,
+                                                 pixelSize: CGSize(width: crop1.width, height: crop1.height),
+                                                 screenFrame: primaryScreen.frame, selectionOrder: 0),
+                        CrossScreenCombine.Piece(imageIndex: 1, pointSize: secondary.size,
+                                                 pixelSize: CGSize(width: crop2.width, height: crop2.height),
+                                                 screenFrame: secondaryScreen.frame, selectionOrder: 1)
+                    ]
+                    guard let plan = CrossScreenCombine.plan(pieces: pieces,
+                                                             order: preferences.crossScreenOrderMode),
+                          let combined = CrossScreenCombine.compose(plan: plan, images: [crop1, crop2]) else {
+                        throw CaptureError.cropFailed
+                    }
+                    let canvasPoints = CGSize(width: plan.canvasSize.width / plan.scale,
+                                              height: plan.canvasSize.height / plan.scale)
+                    let union = primary.union(secondary)
+                    results = [ComposedImage(image: combined, pointSize: canvasPoints,
+                                             globalRect: CGRect(origin: union.origin, size: canvasPoints))]
+                }
+                captureLogger.info("重复上次选区（跨屏）: \(results.count) 张，\(preferences.crossScreenOutputMode.rawValue)")
+                if preferences.confirmAction == .save {
+                    self.promptSaveCrossScreen(results, record: savedRecord)
+                } else {
+                    self.saveLastSelection(savedRecord)
+                    for result in results {
+                        self.performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                                  screenRect: result.globalRect)
+                    }
+                }
+            } catch {
+                self.showError(error)
+            }
+        }
+    }
+
+    /// 按像素矩形从整屏截图里裁出选区（重复上次选区用）
+    private func cropRepeatSelection(image: CGImage, screen: NSScreen, selection: CGRect) -> CGImage? {
+        guard let pixelRect = CaptureGeometry.pixelRect(
+            for: selection,
+            screenFrame: screen.frame,
+            imageSize: CGSize(width: image.width, height: image.height)
+        ) else { return nil }
+        return image.cropping(to: pixelRect)
+    }
+
     /// 用冻结快照铺遮罩：窗口不透明，画的就是刚才截到的原始分辨率画面，底下没有真实窗口可点
     private func presentMask(frozen: [(screen: NSScreen, snapshot: ScreenSnapshot)]) {
         // 把 App 真正顶到前台，遮罩窗口才能成为 key window 接到 ESC / 回车。
@@ -349,6 +449,8 @@ final class CaptureFlowController {
 
         let autoOCR = autoOCRNextCapture
         autoOCRNextCapture = false
+        crossScreenSessionActive = false
+        crossScreenOrderViews.removeAll()
         var targets: [MaskTarget] = []
         for (index, item) in frozen.enumerated() {
             let window = MaskWindow(screen: item.screen, snapshot: item.snapshot)
@@ -372,14 +474,10 @@ final class CaptureFlowController {
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.broadcastCrossScreenSelection(ownerIndex: index, localRect: localRect)
             }
-            // 选区定下来（拖框松手）→ 释放副屏遮罩，之后选区只能在本屏内调整
-            view.onSelectionSettled = { [weak self, weak view] isValid in
+            // 选区定下来（拖框松手）→ 默认释放副屏遮罩；跨屏截图会话（设置开 / 松手按住 ⌘）则保留其它屏
+            view.onSelectionSettled = { [weak self, weak view] isValid, keepOtherScreens in
                 guard let self, let view else { return }
-                if isValid {
-                    self.releasePassiveMasks(ownerView: view)
-                } else {
-                    self.clearCrossScreenHighlights()
-                }
+                self.handleSelectionSettled(view: view, isValid: isValid, keepOtherScreens: keepOtherScreens)
             }
             // 多窗口截图（iShot 式）：Shift 点选窗口 / 桌面；选择集合变了 → 仲裁起始屏 + 作废旧预抓
             view.onMultiWindowSelectionChanged = { [weak self, weak view] selection in
@@ -463,8 +561,43 @@ final class CaptureFlowController {
         maskTargets.firstIndex { $0.view === view }
     }
 
-    /// 选区定下来了（起始屏拖框松手且有效）：关掉其它屏的遮罩窗口、丢掉它们的快照，只留起始屏一项。
-    /// 起始屏视图那边同时把 `allowsCrossScreenSelection` 关掉 —— 之后选区只能在本屏内移动 / 拉伸。
+    /// 选区定下来了（起始屏拖框松手且有效）：
+    /// - 跨屏截图会话（设置开启 / 松手时按住 ⌘，且不是录屏选区 / 全局 OCR）：保留其它屏遮罩与快照，
+    ///   清掉跨屏高亮让其它屏可以独立拖一个新的选区；记录选择顺序；两块屏都选好后其它屏不再响应新框选；
+    /// - 多窗口选区定稿 / 默认情况：关掉其它屏的遮罩窗口、丢掉它们的快照，只留起始屏一项。
+    private func handleSelectionSettled(view: SelectionView, isValid: Bool, keepOtherScreens: Bool) {
+        guard maskIndex(of: view) != nil else { return }
+        if view.multiWindowSelection != nil {
+            // 多窗口选区不参与跨屏多选区（沿用原逻辑：释放副屏）
+            releasePassiveMasks(ownerView: view)
+            return
+        }
+        guard isValid else {
+            clearCrossScreenHighlights()
+            noteCrossScreenOrder(view: view, isValid: false)
+            updateCrossScreenInteractionLimits()
+            return
+        }
+        let canKeep = (keepOtherScreens || crossScreenSessionActive)
+            && maskTargets.count > 1
+            && !view.isRecordingPicker
+            && !view.autoOCROnRelease
+        if canKeep {
+            crossScreenSessionActive = true
+            // 其它屏接下来要能独立拖选区：清掉跨屏高亮（isPassiveCrossScreen / 被动高亮框都收掉）；
+            // 会话期间禁用 Shift 多窗口点选，避免两种选区模式互相打断
+            clearCrossScreenHighlights()
+            for target in maskTargets {
+                target.view.allowsMultiWindowPicking = false
+            }
+            noteCrossScreenOrder(view: view, isValid: true)
+            updateCrossScreenInteractionLimits()
+        } else {
+            releasePassiveMasks(ownerView: view)
+        }
+    }
+
+    /// 选区定下来了：释放其它屏遮罩（或退出跨屏会话）
     private func releasePassiveMasks(ownerView: SelectionView) {
         guard let ownerIndex = maskTargets.firstIndex(where: { $0.view === ownerView }) else { return }
         let owner = maskTargets[ownerIndex]
@@ -474,6 +607,29 @@ final class CaptureFlowController {
             target.window.close()
         }
         maskTargets = [owner]
+        owner.view.allowsMultiWindowPicking = true
+        crossScreenSessionActive = false
+        crossScreenOrderViews.removeAll()
+    }
+
+    /// 跨屏选择顺序：有效定稿 → 记到最后（重新框选会排到后面）；清空选区 → 移出
+    private func noteCrossScreenOrder(view: SelectionView, isValid: Bool) {
+        crossScreenOrderViews.removeAll { $0 === view }
+        if isValid, crossScreenOrderViews.count < 2 {
+            crossScreenOrderViews.append(view)
+        }
+    }
+
+    /// 跨屏会话已选满两块屏时：其它还没有选区的屏暂时不响应新框选（避免第三块屏也起选区）
+    private func updateCrossScreenInteractionLimits() {
+        let selectedViews = maskTargets.map(\.view).filter {
+            $0.multiWindowSelection == nil && SelectionGeometry.isValid($0.selection)
+        }
+        let full = crossScreenSessionActive && selectedViews.count >= 2
+        for target in maskTargets {
+            let isSelected = selectedViews.contains { $0 === target.view }
+            target.view.crossScreenSelectionBlocked = full && !isSelected
+        }
     }
 
     /// 拖框松手但选区无效（只是点了一下）：只收掉其它屏上的跨屏高亮，遮罩都留着
@@ -504,10 +660,148 @@ final class CaptureFlowController {
         }
     }
 
+    // MARK: - 跨屏截图（两块屏各一个选区 → 拼成一张 / 分别当两次）
+
+    private struct CrossScreenPiece {
+        let index: Int
+        let screenDisplayID: UInt32?
+        let screenFrame: CGRect
+        let viewRect: CGRect
+        let globalRect: CGRect
+        let transform: OutputTransform
+        /// 已把该屏标注烧进去的裁剪图（像素）
+        let image: CGImage
+    }
+
+    private struct CrossScreenResult {
+        let images: [ComposedImage]
+        /// 两块屏选区的「上次选区」记录（重复上次选区用）
+        let lastSelection: LastCaptureSelection?
+    }
+
+    /// 两块屏都有有效选区时，产出最终要执行的图：
+    /// - 拼成一张图（默认）→ 1 张（按屏幕位置或选择顺序拼，始终用当前视图的整图变换）；
+    /// - 分别当两次截图 → 每块屏各 1 张（按选择顺序，各自用自己视图的整图变换）。
+    /// 不足两块屏 / 都不在跨屏会话 → nil（走原单屏链路，行为不变）。
+    private func crossScreenResults(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                                    transform: OutputTransform) throws -> CrossScreenResult? {
+        guard maskTargets.indices.contains(ownerIndex) else { return nil }
+        var pieces: [CrossScreenPiece] = []
+        for (index, target) in maskTargets.enumerated() {
+            let view = target.view
+            // 多窗口选区单独走（不参与跨屏两屏拼接）
+            if view.multiWindowSelection != nil { continue }
+            let viewRectForView: CGRect
+            let annotationsForView: [Annotation]
+            let transformForView: OutputTransform
+            if index == ownerIndex {
+                viewRectForView = viewRect
+                annotationsForView = annotations
+                transformForView = transform
+            } else {
+                viewRectForView = view.selection
+                annotationsForView = view.annotations
+                transformForView = view.outputTransform
+            }
+            guard SelectionGeometry.isValid(viewRectForView) else { continue }
+            guard let globalRect = globalRect(ownerIndex: index, viewRect: viewRectForView) else {
+                throw CaptureError.cropFailed
+            }
+            guard let pixelRect = CaptureGeometry.pixelRect(for: globalRect,
+                                                             screenFrame: target.screen.frame,
+                                                             imageSize: target.snapshot.pixelSize),
+                  let cropped = target.snapshot.croppedImage(pixelRect: pixelRect) else {
+                throw CaptureError.cropFailed
+            }
+            let rendered = AnnotationRenderer.render(on: cropped, selection: viewRectForView,
+                                                     annotations: annotationsForView)
+            pieces.append(CrossScreenPiece(index: index, screenDisplayID: target.screen.displayID,
+                                           screenFrame: target.screen.frame,
+                                           viewRect: viewRectForView, globalRect: globalRect,
+                                           transform: transformForView, image: rendered))
+        }
+        guard pieces.count >= 2 else { return nil }
+
+        // 选择顺序（先定稿的在前）；不在记录里的排最后，同序按屏幕下标兜底
+        func orderIndex(for viewIndex: Int) -> Int {
+            guard maskTargets.indices.contains(viewIndex) else { return Int.max }
+            let view = maskTargets[viewIndex].view
+            return crossScreenOrderViews.firstIndex { $0 === view } ?? Int.max
+        }
+        var ordered = pieces.map { (piece: $0, order: orderIndex(for: $0.index)) }
+        ordered.sort { lhs, rhs in
+            if lhs.order != rhs.order { return lhs.order < rhs.order }
+            return lhs.piece.index < rhs.piece.index
+        }
+        // 只支持两块屏（正常 UI 已禁止第三块屏再选；这里兜底只取最早定稿的两块）
+        if ordered.count > 2 { ordered = Array(ordered.prefix(2)) }
+
+        let lastSelection: LastCaptureSelection? = {
+            guard ordered.count >= 2,
+                  let firstID = ordered[0].piece.screenDisplayID,
+                  let secondID = ordered[1].piece.screenDisplayID else { return nil }
+            return LastCaptureSelection(displayID: firstID, rect: ordered[0].piece.globalRect,
+                                        secondaryDisplayID: secondID,
+                                        secondaryRect: ordered[1].piece.globalRect)
+        }()
+
+        let preferences = OutputPreferencesStore.load()
+        if preferences.crossScreenOutputMode == .separate {
+            let images = ordered.map { item in
+                finishedComposition(image: item.piece.image, selection: item.piece.globalRect,
+                                    transform: item.piece.transform)
+            }
+            return CrossScreenResult(images: images, lastSelection: lastSelection)
+        }
+
+        let images = ordered.map(\.piece.image)
+        let combinePieces = ordered.enumerated().map { slot, item in
+            CrossScreenCombine.Piece(
+                imageIndex: slot,
+                pointSize: item.piece.viewRect.size,
+                pixelSize: CGSize(width: item.piece.image.width, height: item.piece.image.height),
+                screenFrame: item.piece.screenFrame,
+                selectionOrder: item.order
+            )
+        }
+        guard let plan = CrossScreenCombine.plan(pieces: combinePieces,
+                                                 order: preferences.crossScreenOrderMode),
+              let combined = CrossScreenCombine.compose(plan: plan, images: images) else {
+            throw CaptureError.cropFailed
+        }
+        let canvasPoints = CGSize(width: plan.canvasSize.width / plan.scale,
+                                  height: plan.canvasSize.height / plan.scale)
+        var union = CGRect.null
+        for item in ordered { union = union.union(item.piece.globalRect) }
+        let outputRect = CGRect(origin: union.isNull ? .zero : union.origin, size: canvasPoints)
+        return CrossScreenResult(
+            images: [finishedComposition(image: combined, selection: outputRect, transform: transform)],
+            lastSelection: lastSelection
+        )
+    }
+
+    /// 跨屏截图保存：逐张走保存面板（「分别当两次截图」时两张各弹一次；第一张取消后续不再弹）
+    private func promptSaveCrossScreen(_ images: [ComposedImage], record: LastCaptureSelection? = nil) {
+        var savedAny = false
+        for result in images {
+            guard promptSave(result.image, pointSize: result.pointSize) else { break }
+            savedAny = true
+        }
+        // 保存成功后才记「上次选区」（与单屏保存面板取消不记录一致）
+        if savedAny, let record { saveLastSelection(record) }
+    }
+
+    private func saveLastSelection(_ record: LastCaptureSelection) {
+        LastCaptureSelectionStore.save(displayID: record.displayID, rect: record.rect,
+                                       secondaryDisplayID: record.secondaryDisplayID,
+                                       secondaryRect: record.secondaryRect)
+    }
+
     /// 回车 / 工具栏 ✓：按设置的「确认动作」走。
     /// - 保存动作先不关遮罩（保存面板取消后还能回来继续编辑）
     /// - 复制 / 贴图动作：合成完立刻关遮罩再执行
     /// - 多窗口选区：先逐窗抓取拼画布（异步），再走同一套出口；不记「上次选区」（重复上次选区是整屏裁剪）
+    /// - 跨屏截图（两块屏各一个选区）：拼成一张 / 分别当两次，走同一套确认动作
     private func performConfirm(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                                 transform: OutputTransform) {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
@@ -531,6 +825,27 @@ final class CaptureFlowController {
                     self.showError(error)
                 }
             }
+            return
+        }
+        do {
+            if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
+                                                  annotations: annotations, transform: transform) {
+                let preferences = OutputPreferencesStore.load()
+                if preferences.confirmAction == .save {
+                    promptSaveCrossScreen(cross.images, record: cross.lastSelection)
+                } else {
+                    closeMaskWindows()
+                    if let record = cross.lastSelection { saveLastSelection(record) }
+                    for result in cross.images {
+                        captureLogger.info("确认截图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
+                        performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                             screenRect: result.globalRect)
+                    }
+                }
+                return
+            }
+        } catch {
+            showError(error)
             return
         }
         do {
@@ -580,6 +895,22 @@ final class CaptureFlowController {
             return
         }
         do {
+            if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
+                                                  annotations: annotations, transform: transform) {
+                closeMaskWindows()
+                if let record = cross.lastSelection { saveLastSelection(record) }
+                for result in cross.images {
+                    captureLogger.info("复制截图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
+                    performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                         screenRect: result.globalRect, forcedAction: .copy)
+                }
+                return
+            }
+        } catch {
+            showError(error)
+            return
+        }
+        do {
             let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
                                              annotations: annotations, transform: transform)
             captureLogger.info("复制截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
@@ -612,6 +943,24 @@ final class CaptureFlowController {
             return
         }
         do {
+            if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
+                                                  annotations: annotations, transform: transform) {
+                closeMaskWindows()
+                if let record = cross.lastSelection { saveLastSelection(record) }
+                for result in cross.images {
+                    PinManager.shared.pin(image: result.image, pointSize: result.pointSize,
+                                          near: result.globalRect)
+                    captureLogger.info("已贴图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
+                    addToShelf(image: result.image, pointSize: result.pointSize)
+                    notify(image: result.image, action: .pin)
+                }
+                return
+            }
+        } catch {
+            showError(error)
+            return
+        }
+        do {
             let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
                                              annotations: annotations, transform: transform)
             PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
@@ -638,6 +987,16 @@ final class CaptureFlowController {
                     self.showError(error)
                 }
             }
+            return
+        }
+        do {
+            if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
+                                                  annotations: annotations, transform: transform) {
+                promptSaveCrossScreen(cross.images, record: cross.lastSelection)
+                return
+            }
+        } catch {
+            showError(error)
             return
         }
         guard let globalRect = globalRect(ownerIndex: ownerIndex, viewRect: viewRect) else { return }
@@ -999,9 +1358,13 @@ final class CaptureFlowController {
         uninstallShiftMonitor()
         multiWindowOwnerView = nil
         multiWindowCompositeCache = nil
+        crossScreenSessionActive = false
+        crossScreenOrderViews.removeAll()
         for target in maskTargets {
             // 断开视图上的全部回调，帮整屏快照 / 冻结图尽快释放
             let view = target.view
+            view.crossScreenSelectionBlocked = false
+            view.allowsMultiWindowPicking = true
             view.onConfirm = nil
             view.onSave = nil
             view.onLongCapture = nil
@@ -1143,9 +1506,11 @@ final class CaptureFlowController {
         }
     }
 
-    /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑
+    /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑。
+    /// - Returns: 成功写出文件 → true；取消 / 写失败 → false（跨屏「分别当两次截图」逐张弹面板时用）
+    @discardableResult
     private func promptSave(_ image: CGImage, pointSize: CGSize,
-                            recordSelection: (screen: NSScreen, rect: CGRect)? = nil) {
+                            recordSelection: (screen: NSScreen, rect: CGRect)? = nil) -> Bool {
         isSaving = true
         defer { isSaving = false }
 
@@ -1184,13 +1549,18 @@ final class CaptureFlowController {
                 captureLogger.info("已保存到: \(url.path, privacy: .public)（\(finalImage.width)×\(finalImage.height)）")
                 addToShelf(image: finalImage, pointSize: finalPointSize)
                 notify(image: finalImage, action: .save, savedURL: url)
+                return true
             } catch {
                 closeMaskWindows()
                 showError(error)
+                return false
             }
         } else {
-            // 取消：把遮罩原样恢复，继续编辑
-            restoreMaskWindows()
+            // 取消：把遮罩原样恢复，继续编辑（跨屏分别保存时遮罩可能已随上一张关闭，别空转）
+            if !maskTargets.isEmpty {
+                restoreMaskWindows()
+            }
+            return false
         }
     }
 

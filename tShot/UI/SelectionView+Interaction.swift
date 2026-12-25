@@ -16,6 +16,8 @@ extension SelectionView {
 
     /// 按下处理（左键；以及按住 ⌃ 拖动时由右键事件转进来的那一路，起点用按下那一刻的位置）
     func handleMouseDown(atPoint point: CGPoint, clickCount: Int) {
+        // 跨屏截图已选满两块屏：其它屏暂时不响应新框选（避免第三块屏也起选区）
+        if crossScreenSelectionBlocked { return }
         cursorPoint = point                       // 十字线 / 放大镜跟着光标
         if !windowCandidatesLoaded { refreshWindowCandidates() }
         clearHoverTooltip()                       // 按下后收起悬停说明
@@ -382,21 +384,24 @@ extension SelectionView {
             }
         }
 
-        // 选区定下来了（拖框松手）：裁到本屏内，之后选区只能在本屏里移动 / 拉伸，不再跨屏；
-        // 同时通知控制器释放副屏遮罩
+        // 选区定下来了（拖框松手）：裁到本屏内，之后选区只能在本屏里移动 / 拉伸；
+        // 是否保留其它屏遮罩（跨屏截图：设置开启，或松手时按住 ⌘）交给控制器决定。
         if case .creating = finishedMode {
             if SelectionGeometry.isValid(selection) {
                 let clamped = selection.intersection(bounds)
                 if SelectionGeometry.isValid(clamped) {
                     selection = clamped
                     allowsCrossScreenSelection = false
-                    onSelectionSettled?(true)
+                    let keepOtherScreens = !isRecordingPicker && !autoOCROnRelease
+                        && (OutputPreferencesStore.load().crossScreenCaptureEnabled
+                            || event.modifierFlags.contains(.command))
+                    onSelectionSettled?(true, keepOtherScreens)
                 } else {
                     selection = .null
-                    onSelectionSettled?(false)
+                    onSelectionSettled?(false, false)
                 }
             } else {
-                onSelectionSettled?(false)
+                onSelectionSettled?(false, false)
             }
         }
 

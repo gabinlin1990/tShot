@@ -56,6 +56,7 @@
     { "path": "Tests/Domain/AutoScrollPlanTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/CrossScreenStitchTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/MultiWindowCaptureTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/CrossScreenCombineTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/DocumentModelTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/GeometryTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Support/tShotHarnessTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

@@ -117,6 +117,8 @@ class SelectionView: NSView {
     var multiWindowSelection: MultiWindowSelection?
     /// 正在按住 Shift 做多窗口点选（点窗口 / 点桌面空白切换选中）
     var isMultiWindowPicking = false
+    /// 跨屏截图会话进行中时禁用 Shift 多窗口点选（避免两种选区模式互相打断）；控制器设置
+    var allowsMultiWindowPicking = true
     /// 控制器仲裁：当前屏是否允许接多窗口点选（别的屏已经开始多窗口选区时本屏置 false，直到 Shift 松开）
     var acceptsMultiWindowPicking = true
     /// 多窗口选中集合变化（每次点选切换；nil = 清空）
@@ -153,9 +155,11 @@ class SelectionView: NSView {
     /// 选区变化后回调（视图坐标；选区被清空 / 太小时回调 nil）。
     /// CaptureFlowController 用它把跨屏选区广播给其它屏的遮罩。
     var onSelectionChanged: ((CGRect?) -> Void)?
-    /// 选区定下来了（拖框松手）：参数 = 选区是否有效。
-    /// CaptureFlowController 据此释放副屏遮罩（之后选区只能在本屏内调整，不再跨屏）。
-    var onSelectionSettled: ((Bool) -> Void)?
+    /// 选区定下来了（拖框松手）：参数 = (选区是否有效, 是否请求保留其它屏遮罩用于跨屏截图再选一块)。
+    /// 控制器据此释放副屏遮罩，或进入跨屏截图会话（设置开启 / 松手时按住 ⌘）。
+    var onSelectionSettled: ((Bool, Bool) -> Void)?
+    /// 跨屏截图已选满两块屏时：其它还没有选区的屏暂时不响应新框选（控制器设置）
+    var crossScreenSelectionBlocked = false
 
     /// 正在为别的屏做「跨屏选区」的被动高亮显示（自己不接交互、不画标注/工具栏）
     var isPassiveCrossScreen: Bool { crossScreenHighlight != nil }

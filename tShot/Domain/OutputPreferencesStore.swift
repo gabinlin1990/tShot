@@ -29,6 +29,32 @@ enum ConfirmAction: String, CaseIterable, Codable {
     }
 }
 
+/// 跨屏截图：两块屏各有一个选区时，输出拼成一张图还是分别当两次截图。
+enum CrossScreenOutputMode: String, CaseIterable, Codable {
+    case combined
+    case separate
+
+    var title: String {
+        switch self {
+        case .combined: return L10n.t("拼成一张图", "Combine into one image")
+        case .separate: return L10n.t("分别当两次截图", "Treat as two captures")
+        }
+    }
+}
+
+/// 跨屏截图拼成一张图时两块选区的先后顺序。
+enum CrossScreenOrderMode: String, CaseIterable, Codable {
+    case screenPosition
+    case selectionOrder
+
+    var title: String {
+        switch self {
+        case .screenPosition: return L10n.t("按屏幕位置", "By screen position")
+        case .selectionOrder: return L10n.t("按选择顺序", "By selection order")
+        }
+    }
+}
+
 /// 输出偏好：截图默认保存行为 / 自动保存开关 / 默认保存目录（nil = 默认目录）/ 图片格式与质量。
 struct OutputPreferences: Equatable {
     var confirmAction: ConfirmAction = .copy
@@ -46,6 +72,12 @@ struct OutputPreferences: Equatable {
     var showsCursorInCapture: Bool = false
     /// 文件名模板（nil / 空串 = 默认 `tShot {datetime}`，见 `FileNameTemplate`）
     var fileNameTemplate: String?
+    /// 跨屏截图：默认关（关时松手仍裁回起始屏并释放其它屏；松手时按住 ⌘ 临时保留其它屏）
+    var crossScreenCaptureEnabled: Bool = false
+    /// 跨屏截图：两个屏各有一个选区时，拼成一张图（默认）还是分别当两次截图
+    var crossScreenOutputMode: CrossScreenOutputMode = .combined
+    /// 跨屏截图拼成一张图时的顺序（默认按屏幕位置）
+    var crossScreenOrderMode: CrossScreenOrderMode = .screenPosition
 
     static let `default` = OutputPreferences()
 }
@@ -73,6 +105,12 @@ enum OutputPreferencesStore {
         var showsCursorInCapture: Bool?
         /// 文件名模板（老快照没有 / 空白 → 默认模板）
         var fileNameTemplate: String?
+        /// 跨屏截图（老快照没有 → 默认关）
+        var crossScreenCaptureEnabled: Bool?
+        /// 跨屏截图输出方式（老快照没有 / 未知 → 拼成一张图）
+        var crossScreenOutputMode: String?
+        /// 跨屏截图拼接顺序（老快照没有 / 未知 → 按屏幕位置）
+        var crossScreenOrderMode: String?
     }
 
     // MARK: - 读 / 写
@@ -108,7 +146,10 @@ enum OutputPreferencesStore {
             imageFormat: preferences.imageFormat.rawValue,
             imageQuality: preferences.imageQuality.rawValue,
             showsCursorInCapture: preferences.showsCursorInCapture,
-            fileNameTemplate: FileNameTemplate.normalized(preferences.fileNameTemplate)
+            fileNameTemplate: FileNameTemplate.normalized(preferences.fileNameTemplate),
+            crossScreenCaptureEnabled: preferences.crossScreenCaptureEnabled,
+            crossScreenOutputMode: preferences.crossScreenOutputMode.rawValue,
+            crossScreenOrderMode: preferences.crossScreenOrderMode.rawValue
         )
     }
 
@@ -135,6 +176,12 @@ enum OutputPreferencesStore {
         // 老快照没有这两个字段 → 不拍鼠标（旧行为）/ 默认模板
         preferences.showsCursorInCapture = snapshot.showsCursorInCapture ?? false
         preferences.fileNameTemplate = FileNameTemplate.normalized(snapshot.fileNameTemplate)
+        // 跨屏截图（老快照没有 → 默认关 / 拼成一张 / 按屏幕位置；未知枚举回退默认）
+        preferences.crossScreenCaptureEnabled = snapshot.crossScreenCaptureEnabled ?? false
+        preferences.crossScreenOutputMode = snapshot.crossScreenOutputMode
+            .flatMap(CrossScreenOutputMode.init(rawValue:)) ?? .combined
+        preferences.crossScreenOrderMode = snapshot.crossScreenOrderMode
+            .flatMap(CrossScreenOrderMode.init(rawValue:)) ?? .screenPosition
         return preferences
     }
 

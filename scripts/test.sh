@@ -32,6 +32,7 @@ swiftc -O \
   tShot/Domain/SelectionToolbarLayout.swift \
   tShot/Domain/CaptureGeometry.swift \
   tShot/Domain/CrossScreenCompose.swift \
+  tShot/Domain/CrossScreenCombine.swift \
   tShot/Domain/MultiWindowCapture.swift \
   tShot/Domain/MultiWindowCompose.swift \
   tShot/Domain/PinOpacity.swift \
@@ -183,6 +184,7 @@ swiftc -O \
   Tests/Domain/StatusBarIconTests.swift \
   Tests/Domain/CrossScreenComposeTests.swift \
   Tests/Domain/CrossScreenStitchTests.swift \
+  Tests/Domain/CrossScreenCombineTests.swift \
   Tests/Domain/MultiWindowCaptureTests.swift \
   Tests/Domain/PinOpacityTests.swift \
   Tests/Domain/UpdateTests.swift \

@@ -463,6 +463,28 @@ extension SettingsWindowController {
                     "Off by default (same as before). When on, selection, cross-screen, full screen, window, delayed and repeat-last captures include the system cursor; long scrolling captures still leave it out (the cursor would count as content change). The recording cursor toggle is separate."
                 ))
             },
+            makeSection(L10n.t("跨屏截图", "Cross-Screen Capture"), width: width) { b in
+                let crossScreenPreferences = OutputPreferencesStore.load()
+                self.addCheckboxRow(to: b, checkbox: self.crossScreenEnabledCheckbox,
+                                    title: L10n.t("启用跨屏截图（松手后保留其它屏，可再到另一块屏拖一个选区）",
+                                                  "Enable cross-screen capture (keep other screens on release; drag a second region on another display)"),
+                                    isOn: crossScreenPreferences.crossScreenCaptureEnabled,
+                                    action: #selector(self.crossScreenEnabledToggled))
+                self.addPopupRow(to: b, label: L10n.t("拼接方式", "Result"),
+                                 popup: self.crossScreenOutputModePopup, popupWidth: 200,
+                                 titles: CrossScreenOutputMode.allCases.map(\.title),
+                                 selectedIndex: CrossScreenOutputMode.allCases.firstIndex(of: crossScreenPreferences.crossScreenOutputMode),
+                                 action: #selector(self.crossScreenOutputModeChanged))
+                self.addPopupRow(to: b, label: L10n.t("拼接顺序", "Order"),
+                                 popup: self.crossScreenOrderPopup, popupWidth: 200,
+                                 titles: CrossScreenOrderMode.allCases.map(\.title),
+                                 selectedIndex: CrossScreenOrderMode.allCases.firstIndex(of: crossScreenPreferences.crossScreenOrderMode),
+                                 action: #selector(self.crossScreenOrderChanged))
+                self.addHint(to: b, L10n.t(
+                    "默认关闭：跨屏拖框松手仍裁回起始屏并释放其它屏；关闭时松手时按住 ⌘ 可临时保留。开启后松手自动保留，可到另一块屏再拖一个选区（最多两块屏、每屏一个选区）；回车 / 复制 / 贴图 / 保存对两块屏生效。「拼成一张图」按屏幕位置（左→右 / 上→下）或选择顺序拼接；「分别当两次截图」相当于触发两次截图。",
+                    "Off by default: releasing still trims to the starting screen and frees the others; hold ⌘ while releasing to keep them once. When on, releasing keeps the other screens so you can drag a second region there (up to two screens, one selection each); Return, copy, pin and save then apply to both. \"Combine into one image\" stitches by screen position (left-to-right / top-to-bottom) or selection order; \"Treat as two captures\" acts like triggering two screenshots."
+                ))
+            },
             makeSection(L10n.t("文件名模板", "File Name Template"), width: width) { b in
                 let templateLabel = self.makeLabel(L10n.t("模板", "Template"))
                 let labelWidth: CGFloat = 110

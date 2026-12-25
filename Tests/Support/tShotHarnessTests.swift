@@ -191,6 +191,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runMultiWindowCaptureTests(), 0, "多窗口截图断言有失败")
     }
 
+    func testCrossScreenCombine() {
+        XCTAssertEqual(runCrossScreenCombineTests(), 0, "跨屏拼接断言有失败")
+    }
+
     func testPinOpacity() {
         XCTAssertEqual(runPinOpacityTests(), 0, "贴图透明度断言有失败")
     }

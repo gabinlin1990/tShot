@@ -1,0 +1,140 @@
+import CoreGraphics
+
+/// 跨屏截图（两块屏各一个选区）的拼接几何与合成（纯逻辑，可单测）。
+///
+/// 规则（与设置 → 截图 → 跨屏截图 对齐）：
+/// - 最多支持 2 块屏、每块屏一个选区；
+/// - 两块屏水平排列 → 左右拼（顶对齐）；垂直排列 → 上下拼（左对齐）；没有覆盖到的角落保持透明；
+/// - 顺序按设置：按屏幕位置（默认：左 → 右 / 上 → 下）或按选择顺序；
+/// - 像素比不同的屏（1x + 2x）按最大像素比归一：低倍屏的选区放大到同一像素比，不缩小高倍屏。
+enum CrossScreenCombine {
+    /// 一块屏的选区输入
+    struct Piece: Equatable {
+        /// `images` 数组里的下标
+        let imageIndex: Int
+        /// 选区点尺寸
+        let pointSize: CGSize
+        /// 选区抓图像素尺寸
+        let pixelSize: CGSize
+        /// 所在屏 frame（全局 Cocoa 点，用于判断横 / 竖排列与屏幕位置顺序）
+        let screenFrame: CGRect
+        /// 选择顺序（越小越早；按选择顺序拼接时用）
+        let selectionOrder: Int
+    }
+
+    struct Placed: Equatable {
+        let imageIndex: Int
+        /// 画布上的像素矩形（左上原点）
+        let placement: CGRect
+        let targetPixelSize: CGSize
+    }
+
+    struct Plan: Equatable {
+        let canvasSize: CGSize
+        /// 画布像素 ÷ 点（取参与屏里最大的像素比）
+        let scale: CGFloat
+        /// 绘制顺序（左 → 右 / 上 → 下）
+        let placed: [Placed]
+    }
+
+    /// 算出拼接方案；没有有效块 / 尺寸无效 → nil。传入多于 2 块时只取前 2 块（正常 UI 已限制）。
+    static func plan(pieces: [Piece], order: CrossScreenOrderMode) -> Plan? {
+        guard !pieces.isEmpty else { return nil }
+        let usable = Array(pieces.prefix(2))
+
+        // 归一像素比：取各块里最大的「像素 ÷ 点」
+        var scale: CGFloat = 0
+        for piece in usable {
+            guard piece.pointSize.width > 0, piece.pointSize.height > 0,
+                  piece.pixelSize.width > 0, piece.pixelSize.height > 0 else { continue }
+            let sx = piece.pixelSize.width / piece.pointSize.width
+            let sy = piece.pixelSize.height / piece.pointSize.height
+            scale = max(scale, max(sx, sy))
+        }
+        guard scale > 0 else { return nil }
+
+        // 横 / 竖：两块屏中心水平距离 >= 垂直距离 → 左右拼；否则上下拼（单块默认左右）
+        let horizontal: Bool
+        if usable.count >= 2 {
+            let first = usable[0].screenFrame
+            let second = usable[1].screenFrame
+            horizontal = abs(first.midX - second.midX) >= abs(first.midY - second.midY)
+        } else {
+            horizontal = true
+        }
+
+        // 先按屏幕位置定出「基准顺序」，按屏幕位置时直接用它；按选择顺序时按 selectionOrder 重排（相等回退基准顺序）
+        var baseOrdered = Array(usable.enumerated())
+        if horizontal {
+            baseOrdered.sort { $0.element.screenFrame.midX < $1.element.screenFrame.midX }
+        } else {
+            // Cocoa y 向上：maxY 越大越靠上
+            baseOrdered.sort { $0.element.screenFrame.maxY > $1.element.screenFrame.maxY }
+        }
+        var ordered: [Piece]
+        switch order {
+        case .screenPosition:
+            ordered = baseOrdered.map(\.element)
+        case .selectionOrder:
+            let baseRank: [Int: Int] = Dictionary(uniqueKeysWithValues:
+                baseOrdered.enumerated().map { ($0.element.element.imageIndex, $0.offset) })
+            ordered = usable.sorted { lhs, rhs in
+                if lhs.selectionOrder != rhs.selectionOrder { return lhs.selectionOrder < rhs.selectionOrder }
+                return (baseRank[lhs.imageIndex] ?? 0) < (baseRank[rhs.imageIndex] ?? 0)
+            }
+        }
+
+        // 统一像素比后的目标像素尺寸
+        var sizes: [CGSize] = []
+        for piece in ordered {
+            let width = max(1, Int((piece.pointSize.width * scale).rounded()))
+            let height = max(1, Int((piece.pointSize.height * scale).rounded()))
+            sizes.append(CGSize(width: width, height: height))
+        }
+
+        var placed: [Placed] = []
+        var offset: CGFloat = 0
+        var crossExtent: CGFloat = 0
+        for (index, piece) in ordered.enumerated() {
+            let size = sizes[index]
+            let placement = horizontal
+                ? CGRect(x: offset, y: 0, width: size.width, height: size.height)   // 顶对齐
+                : CGRect(x: 0, y: offset, width: size.width, height: size.height)   // 左对齐
+            placed.append(Placed(imageIndex: piece.imageIndex, placement: placement, targetPixelSize: size))
+            offset += horizontal ? size.width : size.height
+            crossExtent = max(crossExtent, horizontal ? size.height : size.width)
+        }
+        let canvasSize = horizontal
+            ? CGSize(width: offset, height: crossExtent)
+            : CGSize(width: crossExtent, height: offset)
+        return Plan(canvasSize: canvasSize, scale: scale, placed: placed)
+    }
+
+    /// 按方案把各块图（通常是已渲染标注的选区图）画进一张透明画布；低倍屏的块会被放大到统一像素比。
+    static func compose(plan: Plan, images: [CGImage]) -> CGImage? {
+        let width = Int(plan.canvasSize.width.rounded())
+        let height = Int(plan.canvasSize.height.rounded())
+        guard width > 0, height > 0 else { return nil }
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        for item in plan.placed {
+            guard images.indices.contains(item.imageIndex) else { continue }
+            // placement 是左上原点像素；CGContext 是左下原点 → 翻 y
+            let rect = CGRect(x: item.placement.minX,
+                              y: CGFloat(height) - item.placement.maxY,
+                              width: item.placement.width,
+                              height: item.placement.height)
+            ctx.draw(images[item.imageIndex], in: rect)
+        }
+        return ctx.makeImage()
+    }
+}

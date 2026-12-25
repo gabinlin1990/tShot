@@ -62,6 +62,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     var autoSaveResetButton: NSButton?
     let imageFormatPopup = NSPopUpButton()
     let imageQualityPopup = NSPopUpButton()
+    // 跨屏截图分区
+    let crossScreenEnabledCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let crossScreenOutputModePopup = NSPopUpButton()
+    let crossScreenOrderPopup = NSPopUpButton()
     /// 取色格式（HEX / RGB / HSL）：选区按 C 复制、放大镜与全局取色都用它
     let colorFormatPopup = NSPopUpButton()
     var imageFormatHelpButton: HelpButton?
@@ -410,6 +414,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc func showsCursorToggled() {
         var preferences = OutputPreferencesStore.load()
         preferences.showsCursorInCapture = (showsCursorCheckbox.state == .on)
+        OutputPreferencesStore.save(preferences)
+    }
+
+    /// 「跨屏截图」开关（默认关）
+    @objc func crossScreenEnabledToggled() {
+        var preferences = OutputPreferencesStore.load()
+        preferences.crossScreenCaptureEnabled = (crossScreenEnabledCheckbox.state == .on)
+        OutputPreferencesStore.save(preferences)
+    }
+
+    /// 跨屏输出方式：拼成一张图 / 分别当两次截图
+    @objc func crossScreenOutputModeChanged() {
+        let index = crossScreenOutputModePopup.indexOfSelectedItem
+        guard CrossScreenOutputMode.allCases.indices.contains(index) else { return }
+        var preferences = OutputPreferencesStore.load()
+        preferences.crossScreenOutputMode = CrossScreenOutputMode.allCases[index]
+        OutputPreferencesStore.save(preferences)
+    }
+
+    /// 跨屏拼接顺序：按屏幕位置 / 按选择顺序
+    @objc func crossScreenOrderChanged() {
+        let index = crossScreenOrderPopup.indexOfSelectedItem
+        guard CrossScreenOrderMode.allCases.indices.contains(index) else { return }
+        var preferences = OutputPreferencesStore.load()
+        preferences.crossScreenOrderMode = CrossScreenOrderMode.allCases[index]
         OutputPreferencesStore.save(preferences)
     }
 

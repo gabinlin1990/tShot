@@ -26,6 +26,8 @@ struct SizeBadgeCacheKey: Equatable {
     let recordingPicker: Bool
     let hidesMeasuringChrome: Bool
     let toolbarFrame: CGRect?
+    /// 拖框越出本屏时的跨屏提示（随设置 / 是否越屏变化）
+    let crossScreenHint: String?
 }
 
 struct TransformBadgeCacheKey: Equatable {
@@ -335,7 +337,8 @@ extension SelectionView {
             scale: window?.backingScaleFactor ?? 2,
             recordingPicker: isRecordingPicker,
             hidesMeasuringChrome: hidesMeasuringChrome,
-            toolbarFrame: toolbarLayout()?.frame
+            toolbarFrame: toolbarLayout()?.frame,
+            crossScreenHint: sizeBadgeCrossScreenHint()
         )
         if let cachedKey = sizeBadgeCacheKey, cachedKey == key {
             return sizeBadgeCacheValue.map { ($0.attributed, $0.frame) }
@@ -346,20 +349,36 @@ extension SelectionView {
         return payload.map { ($0.attributed, $0.frame) }
     }
 
+    /// 拖框越过本屏边缘时的跨屏提示（仅普通截图选区；录屏 / 全局 OCR 不显示）：
+    /// 设置开 → 松手自动保留；设置关 → 松手时按住 ⌘ 临时保留。
+    func sizeBadgeCrossScreenHint() -> String? {
+        guard !isRecordingPicker, !autoOCROnRelease, SelectionGeometry.isValid(selection) else { return nil }
+        let slop: CGFloat = 0.5
+        let crosses = selection.minX < bounds.minX - slop || selection.maxX > bounds.maxX + slop
+            || selection.minY < bounds.minY - slop || selection.maxY > bounds.maxY + slop
+        guard crosses else { return nil }
+        if OutputPreferencesStore.load().crossScreenCaptureEnabled {
+            return L10n.t(" · 松手保留跨屏（可到另一块屏再选一个区域）",
+                          " · Keeps other screens on release (drag another region on another display)")
+        }
+        return L10n.t(" · 按住 ⌘ 松手保留跨屏",
+                      " · Hold ⌘ while releasing to keep other screens")
+    }
+
     private func computeSizeBadgePayload() -> BadgePayload? {
         guard SelectionGeometry.isValid(selection) else { return nil }
         // 选区定下来后收起尺寸角标（拖框 / 移动 / 拉伸时才显示）
         guard !hidesMeasuringChrome else { return nil }
         let scale = window?.backingScaleFactor ?? 2
         let sizeText = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
-        let text: String
+        var text: String
         if isRecordingPicker {
             let confirm = SelectionShortcuts.displayString(for: .confirm)
             let cancel = SelectionShortcuts.displayString(for: .cancel)
-            text = L10n.t("\(sizeText)  ·  \(confirm) 开始录制 · \(cancel) 取消",
-                          "\(sizeText)  ·  \(confirm) to record · \(cancel) to cancel")
+            text = L10n.t("\(sizeText) · \(confirm) 开始录制 · \(cancel) 取消",
+                          "\(sizeText) · \(confirm) to record · \(cancel) to cancel")
         } else {
-            text = sizeText
+            text = sizeText + (sizeBadgeCrossScreenHint() ?? "")
         }
         let attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
