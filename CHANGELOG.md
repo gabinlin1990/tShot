@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 变更：沙盒默认保存目录改为真实 `~/Downloads`
+- `tShot.entitlements` 新增 `com.apple.security.files.downloads.read-write`；沙盒下默认自动保存目录从容器内 `Documents` 改为真实 `~/Downloads`（取不到时回退容器 `Documents`），非沙盒仍为桌面；设置页不再显示容器长路径
+- 同步更新 `OutputPreferencesTests` 沙盒默认目录断言与 `docs/SANDBOX.md` / `docs/FEATURES.md` / `docs/DEVELOPMENT.md`
+
 ### 修复：设置页顶部长副标题贴线难看
 - 去掉设置页页头的副标题说明行（快捷键页「八个全局快捷键：…」等 6 页长副标题），页头只保留大标题 + 分隔线，高度 44 → 34pt，不再出现文字贴着分隔线像下划线的观感
 

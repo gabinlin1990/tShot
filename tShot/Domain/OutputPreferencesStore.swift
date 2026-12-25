@@ -145,12 +145,17 @@ enum OutputPreferencesStore {
         environment["APP_SANDBOX_CONTAINER_ID"] != nil
     }
 
-    /// 默认自动保存目录：沙盒里用容器内 `Documents`（沙盒不能直接写桌面）；沙盒外用桌面（保持旧行为）
+    /// 默认自动保存目录：沙盒里用真实 `~/Downloads`（靠 downloads.read-write entitlement）；
+    /// 取不到时回退容器内 `Documents`；沙盒外用桌面（保持旧行为）
     static func defaultAutoSaveDirectory(fileManager: FileManager = .default,
                                          environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        if isSandboxed(environment: environment),
-           let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
-            return documents
+        if isSandboxed(environment: environment) {
+            if let downloads = fileManager.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                return downloads
+            }
+            if let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
+                return documents
+            }
         }
         return fileManager.urls(for: .desktopDirectory, in: .userDomainMask).first
             ?? fileManager.homeDirectoryForCurrentUser

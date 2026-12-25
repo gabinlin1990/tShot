@@ -45,7 +45,7 @@
 - [x] 添加 `PrivacyInfo.xcprivacy`（无追踪 / 不收集数据；UserDefaults `CA92.1`、文件时间戳 `C617.1`/`3B52.1`）
 - [x] `LSApplicationCategoryType`（`public.app-category.productivity`）、`NSHumanReadableCopyright`
 - [x] `InfoPlist.strings` 中英本地化（`zh-Hans.lproj` / `en.lproj`：显示名、麦克风用途）
-- [x] 开启 App Sandbox + entitlements（`tShot.entitlements`：app-sandbox / files.user-selected.read-write / files.bookmarks.app-scope / device.audio-input）；自动保存目录改 security-scoped bookmark、沙盒默认目录改容器 Documents、bookmark 过期自刷新（见 [SANDBOX.md](SANDBOX.md) 手动验证清单）
+- [x] 开启 App Sandbox + entitlements（`tShot.entitlements`：app-sandbox / files.user-selected.read-write / files.bookmarks.app-scope / files.downloads.read-write / device.audio-input）；自动保存目录改 security-scoped bookmark、沙盒默认目录改真实 Downloads、bookmark 过期自刷新（见 [SANDBOX.md](SANDBOX.md) 手动验证清单）
 - [x] 通用二进制：Release 默认 `ARCHS = arm64 x86_64`（`ONLY_ACTIVE_ARCH = NO`），已实测编出 x86_64+arm64 双架构（App 体积约 3.8 MB）；代码无任何架构相关 API/指令
 - [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（测试 target 为 `io.github.gabinlin1990.tshotTests`）；改 ID 会切一次配置域/授权
 - [ ] `DEVELOPMENT_TEAM`、Hardened Runtime
