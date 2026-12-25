@@ -30,6 +30,7 @@ func runStatusBarVisibilityTests() -> Int {
     tb.expect(notifications == 2, "true → false 再发一次通知")
 
     tb.expect(StatusBarVisibility.defaultsKey == "tShot.statusBar.showIcon", "UserDefaults 键名固定")
+    tb.expect(!StatusBarVisibility.checkboxTitle().isEmpty, "菜单栏图标开关文案非空（设置与首次引导共用）")
 
     if tb.failures == 0 {
         print("✅ StatusBarVisibility \(tb.checks) 项断言全部通过")

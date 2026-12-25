@@ -357,8 +357,7 @@ extension SettingsWindowController {
             },
             makeSection(L10n.t("状态栏", "Menu Bar"), width: width) { b in
                 self.addCheckboxRow(to: b, checkbox: self.statusBarCheckbox,
-                                    title: L10n.t("在状态栏显示 tShot 图标",
-                                                  "Show tShot icon in the menu bar"),
+                                    title: StatusBarVisibility.checkboxTitle(),
                                     isOn: StatusBarVisibility.showsIcon,
                                     action: #selector(self.statusBarVisibilityChanged))
                 self.addHint(to: b, L10n.t(

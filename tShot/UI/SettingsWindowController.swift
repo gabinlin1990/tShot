@@ -627,6 +627,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         StatusBarVisibility.showsIcon = (statusBarCheckbox.state == .on)
     }
 
+    /// 首次引导里也能切状态栏图标：回到设置窗口时复选框跟着同步
+    func windowDidBecomeKey(_ notification: Notification) {
+        statusBarCheckbox.state = StatusBarVisibility.showsIcon ? .on : .off
+    }
+
     /// 「1.0.5 (6)」：当前版本号（设置 → 通用 → 更新里显示）
     var appVersionText: String {
         let info = Bundle.main.infoDictionary

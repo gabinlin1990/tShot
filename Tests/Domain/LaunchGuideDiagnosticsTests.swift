@@ -67,6 +67,25 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     tb.expect(!grantedText.isEmpty && !deniedText.isEmpty, "权限状态文案都非空")
     tb.expect(grantedText != deniedText, "已授权 / 未授权文案不同")
 
+    // 引导窗要明确：菜单栏图标可显示 / 设置在哪 / 权限怎么给
+    let menuBarHint = FirstLaunchGuide.menuBarIconHint()
+    tb.expect(!menuBarHint.isEmpty, "菜单栏图标说明非空")
+    tb.expect(menuBarHint.contains(L10n.t("通用", "General")), "菜单栏图标说明写明 设置 → 通用")
+    tb.expect(menuBarHint.contains(L10n.t("状态栏", "Menu Bar")), "菜单栏图标说明写明 状态栏 分区")
+    let settingsHint = FirstLaunchGuide.settingsHint()
+    tb.expect(!settingsHint.isEmpty, "设置入口说明非空")
+    tb.expect(settingsHint.contains("⌘,") && settingsHint.contains("tShot.app"),
+              "设置入口说明写明 ⌘, 与再次打开 tShot.app")
+    let howTo = FirstLaunchGuide.screenRecordingHowTo()
+    tb.expect(!howTo.isEmpty, "屏幕录制授权步骤非空")
+    tb.expect(howTo.contains(L10n.t("隐私与安全性", "Privacy & Security")) && howTo.contains("tShot"),
+              "屏幕录制步骤写明 系统设置 → 隐私与安全性 → 屏幕录制 并勾选 tShot")
+    let otherPermissions = FirstLaunchGuide.otherPermissionsHint()
+    tb.expect(!otherPermissions.isEmpty, "其他权限说明非空")
+    tb.expect(otherPermissions.contains(L10n.t("辅助功能", "Accessibility")), "其他权限说明写明辅助功能")
+    tb.expect(otherPermissions.contains(L10n.t("麦克风", "Microphone")), "其他权限说明写明麦克风")
+    tb.expect(!StatusBarVisibility.checkboxTitle().isEmpty, "菜单栏图标开关文案非空")
+
     // ============================================================
     // MARK: - 3) 开机自启：支持判定（非 .app 环境安全降级）
     // ============================================================
