@@ -9,10 +9,12 @@
 ```
 tShot/
 ├── App/                # 应用入口与 App 级基础设施
-│   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture）
+│   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture / +Automation）
+│   ├── AutomationIntents.swift（快捷指令 AppIntents + AppShortcutsProvider 薄壳）
 │   ├── HotKeyCenter.swift、ScreenPermission.swift
 │   └── LaunchAtLoginService.swift、FirstLaunchGuideWindowController.swift
-├── Domain/             # 纯逻辑层（71 个文件，全部有/可写单测）
+├── Domain/             # 纯逻辑层（76 个文件，全部有/可写单测）
+│   ├── 系统自动化：AutomationCommand（动作表 + tshot:// 解析 + AutomationBusyState / AutomationPolicy 互斥策略）
 │   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionDragState（手势期临时状态）、SelectionTooltipState（悬停气泡状态机）、ColorPickerState（色盘 HSV 取值）、TextEditingState（文本编辑值状态）、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
 │   ├── 跨屏合成：CrossScreenCompose、CrossScreenCombine（两块屏各一个选区的拼接：按屏幕位置 / 选择顺序、1x+2x 归一、空白透明）
 │   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级、出图方式与选择条布局）、MultiWindowCompose（独立截图：完整窗口网格平铺方案 + 拼图 / 壁纸底板 / 空白透明；按实际遮罩出图 maskedImage）
@@ -30,6 +32,7 @@ tShot/
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
 │   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗 + 翻译行 / 原文译文切换）
+│   ├── AutomationToastController（自动化入口错误轻提示，顶部居中、非阻塞）
 │   └── ThumbnailNotificationController
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
 │   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知；`start(ocr:)` 全局 OCR 选区自动识别）
@@ -43,6 +46,7 @@ tShot/
 │   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
 │   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏
 ├── Assets.xcassets / Base.lproj
+Config/Info.plist       # 静态 Info.plist：CFBundleURLTypes 注册 tshot://（其余键与旧生成值对齐）
 Tests/                  # 所有测试代码（单个根目录，按模块分好）
 ├── Domain/             # 纯逻辑层断言（大部分 *Tests.swift 在这）
 ├── Capabilities/       # 能力层断言：OCR/ · Translation/ · Recording/ · LongCapture/
@@ -52,6 +56,20 @@ docs/                   # 文档（本目录）
 ```
 
 > 拆分说明：`SettingsWindowController` 拆出 `HotKeyRecorderView` / `SelectionShortcutRecorderView` / `SettingsSectionView`；`AppDelegate` 按职责拆成 `+Menu` / `+Pins` / `+Settings` / `+Capture`；`SelectionView+Interaction` 拆出 `+AnnotationEditing` / `+Keyboard` / `+ShortcutHelp`；`RecordingFlowController` 拆出 `+Preview` / `+Alerts`；`RecordingAudioMixer` 拆出 `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` 三个文件。
+
+## 系统级自动化入口
+
+```
+快捷指令 AppIntents / tshot:// URL
+  → AutomationURLParser 解析成 AutomationCommand（8 个动作，`Domain/AutomationCommand.swift`）
+  → AppDelegate+Automation 统一路由：AutomationPolicy 按各 flow 的 isBusy 判互斥（忙碌拒绝）
+  → 复用现有入口方法（startCapture / startFullScreenCapture / startWindowCapture / startOCR /
+    startColorPicker / pinLatestScreenshot / openHistoryWindow / repeatLastCapture）
+```
+
+- URL Scheme 注册在静态 `Config/Info.plist` 的 `CFBundleURLTypes`（scheme `tshot`），`application(_:open:)` 接收；未完成启动前先缓存，`applicationDidFinishLaunching` 末尾补发。
+- 快捷指令（`App/AutomationIntents.swift`）：每个动作一个 `AppIntent`，只把命令交给同一路由；标题 / 描述 / 短语走系统本地化资源（en / zh-Hans `Localizable.strings`），不另起业务文案。
+- 只触发不返回结果；录制控制不在自动化动作表内。
 
 ## 能力层一览
 

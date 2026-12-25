@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 新增：系统级自动化入口（快捷指令 App Intents + `tshot://` URL Scheme）
+- URL Scheme：`Config/Info.plist` 注册 `tshot`（`CFBundleURLTypes`）；`tshot://<动作>` 支持 `capture` / `capture-fullscreen` / `capture-window` / `ocr` / `color-picker` / `pin-latest` / `history` / `repeat-last`。只接受单个动作，不带参数（带 query / fragment / 额外路径 / 未知动作会明确拒绝）；未启动时先缓存，`applicationDidFinishLaunching` 后补发
+- 快捷指令：新增 8 个 App Intents（每个动作一个 `AppIntent`，`openAppWhenRun = true`）+ `AutomationShortcutsProvider` 中英短语；动作标题 / 描述由系统本地化资源（`en.lproj` / `zh-Hans.lproj` 的 `Localizable.strings`）提供
+- 统一路由：`Domain/AutomationCommand`（动作表 + URL 解析 + `AutomationPolicy` 互斥策略）+ `App/AppDelegate+Automation`（复用现有 `startCapture` / `startOCR` / `startColorPicker` / `pinLatestScreenshot` / `openHistoryWindow` 等入口，不复制流程）；流程占用（截图 / 录制 / 取色）时除贴图与历史窗口外拒绝，URL 触发用顶部非阻塞轻提示（`UI/AutomationToastController`），快捷指令直接返回错误文案
+- 范围：fire-and-forget 触发，不等待截图 / OCR 完成、不回传结果；不包含录屏控制（避免任意本地进程通过 URL 静默开录）
+- 测试：新增 `AutomationCommandTests` 84 项（动作表 / URL 解析 / 互斥矩阵 / 中英错误文案）；`scripts/test.sh` 60 组 5199 项全过；同步 `docs/FEATURES.md` / `USAGE.md` / `ARCHITECTURE.md` / `TESTING.md`
+
 ## [1.0.50] - 2026-12-25
 
 ### 调整：多窗口「独立截图」改为完整窗口网格平铺（互不重叠）
