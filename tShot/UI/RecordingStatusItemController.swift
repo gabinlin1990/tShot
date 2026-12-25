@@ -46,7 +46,10 @@ final class RecordingStatusItemController {
             button.target = self
             button.action = #selector(didClick)
             _ = button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = L10n.t("点击停止录制，右键可暂停 / 继续", "Click to stop, right-click to pause / resume")
+            button.toolTip = AccessibilityLabels.recordingStatusHelp()
+            button.setAccessibilityIdentifier("status.recording")
+            button.setAccessibilityHelp(AccessibilityLabels.recordingStatusHelp())
+            button.setAccessibilityLabel(AccessibilityLabels.recordingStatusLabel(paused: false))
         }
         updateTitle()
 
@@ -83,6 +86,13 @@ final class RecordingStatusItemController {
         updateTitle()
     }
 
+    /// 状态项按钮的无障碍标签 / 值（暂停状态与当前计时同步给 VoiceOver）
+    private func updateAccessibility(elapsed: String) {
+        guard let button = statusItem?.button else { return }
+        button.setAccessibilityLabel(AccessibilityLabels.recordingStatusLabel(paused: isPaused))
+        button.setAccessibilityValue(AccessibilityLabels.recordingStatusValue(elapsed: elapsed, paused: isPaused))
+    }
+
     /// 录制结束（停止 / 出错 / 取消）：收起状态项
     func stop() {
         stopTimer()
@@ -108,6 +118,7 @@ final class RecordingStatusItemController {
         statusItem?.button?.title = isPaused
             ? " " + L10n.t("已暂停", "Paused") + " " + elapsed
             : " " + elapsed
+        updateAccessibility(elapsed: elapsed)
     }
 
     private func stopTimer() {

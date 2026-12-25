@@ -21,4 +21,9 @@ enum StatusBarVisibility {
             }
         }
     }
+
+    /// 开关文案：设置 → 通用 → 状态栏 与首次引导共用（唯一出处）
+    static func checkboxTitle() -> String {
+        L10n.t("在状态栏显示 tShot 图标", "Show tShot icon in the menu bar")
+    }
 }

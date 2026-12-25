@@ -1,7 +1,7 @@
 import Cocoa
 
 // 选区遮罩的无障碍支持（VoiceOver / 键盘辅助技术）：
-// 把自绘工具栏（5 个工具 / 右侧按钮 / 属性区颜色圆点·字体·马赛克类型·大小滑块）与
+// 把自绘工具栏（5 个工具 / 右侧按钮 / 属性区颜色圆点·字体·打码类型·大小滑块）与
 // 选区、已落标注暴露成 accessibility children。
 // 元素清单由纯逻辑 `AccessibilityItems` **每次现算**（不缓存），这里只把每一项包成
 // `NSAccessibilityElement`，按下时走和鼠标点击完全相同的处理。
@@ -52,7 +52,8 @@ extension SelectionView {
                 activeTool: session.activeTool,
                 selectedColorIndex: annotationColors.firstIndex { $0.isEqual(style.color) },
                 isPickerOpen: session.isPickerOpen,
-                confirmAction: OutputPreferencesStore.load().confirmAction
+                confirmAction: OutputPreferencesStore.load().confirmAction,
+                redactionStyle: currentRedactionStyle()
             )
         }
 
@@ -91,7 +92,7 @@ extension SelectionView {
             adjustLineWidth(bySteps: invocation == .increment ? 1 : -1)
         case .pickerAdjust(let channel):
             adjustPickerChannel(channel, bySteps: invocation == .increment ? 1 : -1)
-        case .preview, .recording, .pin:
+        case .preview, .recording, .recordingTrim, .pin:
             break   // 不属于选区视图的元素
         }
     }

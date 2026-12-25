@@ -114,7 +114,7 @@ extension RecordingFlowController {
             recordingFlowLogger.info("录屏已复制到剪贴板：\(result.url.lastPathComponent, privacy: .public)")
             RecordingOutputToastPresenter.shared.show(
                 title: L10n.t("录屏已复制到剪贴板", "Recording copied to clipboard"),
-                detail: L10n.t("\(preferences.videoFormat.displayName) · 可直接粘贴", "\(preferences.videoFormat.displayName) · ready to paste"),
+                detail: L10n.t("%@ · 可直接粘贴", "%@ · ready to paste", String(describing: (preferences.videoFormat.displayName))),
                 fileURL: nil
             )
         } catch {
@@ -201,6 +201,7 @@ private final class RecordingOutputToastController: NSWindowController {
         super.init(window: RecordingOutputToastPanel(contentRect: frame))
         toastView.title = title
         toastView.detail = detail
+        toastView.opensFile = fileURL != nil
         toastView.onClick = { [weak self] in self?.handleClick() }
         window?.contentView = toastView
     }
@@ -260,25 +261,60 @@ private final class RecordingOutputToastPanel: NSPanel {
 }
 
 private final class RecordingOutputToastView: NSView {
-    var title = "" { didSet { needsDisplay = true } }
-    var detail = "" { didSet { needsDisplay = true } }
+    var title = "" {
+        didSet {
+            needsDisplay = true
+            refreshAccessibility()
+        }
+    }
+    var detail = "" {
+        didSet {
+            needsDisplay = true
+            refreshAccessibility()
+        }
+    }
+    var opensFile = false {
+        didSet { refreshAccessibility() }
+    }
     var onClick: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityIdentifier("recording.outputToast")
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    private func refreshAccessibility() {
+        setAccessibilityLabel(AccessibilityLabels.recordingOutputToast(title: title, detail: detail))
+        setAccessibilityHelp(AccessibilityLabels.recordingOutputToastHelp(opensFile: opensFile))
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        PanelStyle.fillPanel(in: bounds)
+        let palette = PanelStyle.currentPalette
+        PanelStyle.fillPanel(in: bounds, palette: palette)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
         let titleAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.96),
+            .foregroundColor: palette.textPrimary,
             .paragraphStyle: paragraph
         ]
         let detailAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.62),
+            .foregroundColor: palette.textSecondary,
             .paragraphStyle: paragraph
         ]
         let textWidth = max(bounds.width - 24, 0)

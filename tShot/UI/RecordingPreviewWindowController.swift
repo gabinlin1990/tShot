@@ -312,10 +312,18 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             summaryLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             summaryLabel.textColor = .secondaryLabelColor
             summaryLabel.alignment = .center
+            summaryLabel.setAccessibilityHelp(L10n.t("时长 · 尺寸 · 文件大小", "Duration · size · file size"))
 
             rangeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             rangeLabel.textColor = .secondaryLabelColor
             rangeLabel.lineBreakMode = .byTruncatingTail
+
+            videoView.setAccessibilityElement(true)
+            videoView.setAccessibilityRole(.image)
+            videoView.setAccessibilityLabel(AccessibilityLabels.recordingPreviewImage())
+            videoView.setAccessibilityHelp(AccessibilityLabels.recordingPreviewImageHelp())
+            imageView.setAccessibilityLabel(AccessibilityLabels.recordingPreviewImage())
+            imageView.setAccessibilityHelp(AccessibilityLabels.recordingPreviewImageHelp())
 
             resetButton.title = L10n.t("恢复全程", "Full length")
             resetButton.bezelStyle = .rounded
@@ -328,6 +336,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             spinner.controlSize = .small
             spinner.isDisplayedWhenStopped = false
             spinner.isHidden = true
+            spinner.setAccessibilityLabel(AccessibilityLabels.recordingPreviewBusy())
 
             saveButton.title = L10n.t("保存…", "Save…")
             saveButton.bezelStyle = .rounded
@@ -352,6 +361,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             trimBar.onSeek = { [weak self] time in
                 self?.onSeekTime?(time)
             }
+            trimBar.onTogglePlayback = { [weak self] in self?.onTogglePlayback?() }
+            trimBar.onDiscard = { [weak self] in self?.onDiscard?() }
+            wireKeyViewLoop()
         }
 
         required init?(coder: NSCoder) {
@@ -375,6 +387,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             resetButton.isEnabled = trimmable && !isBusy && trimmed
             saveButton.title = trimmed ? L10n.t("保存裁剪…", "Save Trim…") : L10n.t("保存…", "Save…")
             refreshRangeLabel()
+            wireKeyViewLoop()
+            postAccessibilityLayoutChanged()
         }
 
         /// 导出中：按钮全部禁用 + 转圈 + 「正在裁剪…」
@@ -393,18 +407,29 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 spinner.isHidden = true
             }
             refreshRangeLabel()
+            postAccessibilityLayoutChanged()
         }
 
         private func refreshRangeLabel() {
             if isBusy {
                 rangeLabel.stringValue = L10n.t("正在裁剪…", "Trimming…")
-                return
-            }
-            guard RecordingTrim.isTrimmable(duration: duration) else {
+            } else if !RecordingTrim.isTrimmable(duration: duration) {
                 rangeLabel.stringValue = L10n.t("片段太短，无法裁剪", "Too short to trim")
-                return
+            } else {
+                rangeLabel.stringValue = "\(trim.rangeText()) · \(trim.durationText)"
             }
-            rangeLabel.stringValue = "\(trim.rangeText()) · \(trim.durationText)"
+            if window?.isVisible == true {
+                NSAccessibility.post(element: rangeLabel, notification: .valueChanged)
+            }
+        }
+
+        /// 显式键盘焦点顺序：预览画面 → 裁剪条 → 恢复全程（显示时）→ 保存 → 丢弃 → 回到画面
+        private func wireKeyViewLoop() {
+            nextKeyView = trimBar
+            trimBar.nextKeyView = resetButton.isHidden ? saveButton : resetButton
+            resetButton.nextKeyView = saveButton
+            saveButton.nextKeyView = discardButton
+            discardButton.nextKeyView = self
         }
 
         func attach(_ player: AVPlayer?) {
@@ -471,6 +496,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             addSubview(resetButton)
             addSubview(saveButton)
             addSubview(discardButton)
+            wireKeyViewLoop()
         }
 
         /// Esc = 丢弃（窗口成为 key 后 Esc 会走 cancelOperation）
@@ -485,6 +511,14 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             }
             if event.keyCode == 49 {   // Space：暂停 / 继续预览
                 onTogglePlayback?()
+                return
+            }
+            if event.keyCode == 48 {   // Tab / Shift+Tab：预览 → 裁剪条 → 恢复全程 → 保存 → 丢弃
+                if event.modifierFlags.contains(.shift) {
+                    window?.selectPreviousKeyView(self)
+                } else {
+                    window?.selectNextKeyView(self)
+                }
                 return
             }
             super.keyDown(with: event)
@@ -511,22 +545,26 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         var onChange: ((RecordingTrim) -> Void)?
         var onCommit: ((RecordingTrim) -> Void)?
         var onSeek: ((TimeInterval) -> Void)?
+        var onTogglePlayback: (() -> Void)?
+        var onDiscard: (() -> Void)?
 
         var isEnabled = true {
             didSet {
                 if !isEnabled {
                     draggingHandle = nil
                     hoveredHandle = nil
+                    if window?.firstResponder === self { window?.makeFirstResponder(nil) }
                 }
                 needsDisplay = true
+                postAccessibilityLayoutChanged()
             }
         }
 
-        private static let handleWidth: CGFloat = 11
-        private static let trackHeight: CGFloat = 5
+        private static let handleWidth = RecordingTrimLayout.handleWidth
+        private static let trackHeight = RecordingTrimLayout.trackHeight
         /// 下面 18pt 是轨道和把手，上面 18pt 留给拖动/悬停时的时间气泡
-        private static let trackAreaHeight: CGFloat = 18
-        private static let bubbleHeight: CGFloat = 15
+        private static let trackAreaHeight = RecordingTrimLayout.trackAreaHeight
+        private static let bubbleHeight = RecordingTrimLayout.bubbleHeight
 
         private var trim = RecordingTrim(start: 0, end: 0)
         private var duration: TimeInterval = 0
@@ -538,7 +576,44 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             }
         }
         private var hoveredHandle: RecordingTrimHandle?
+        /// 键盘焦点落在哪个把手上（Tab 在起点 / 终点之间切换，方向键调整它）
+        private var focusedHandle: RecordingTrimHandle = .start {
+            didSet { if focusedHandle != oldValue { needsDisplay = true } }
+        }
         private var hoverTrackingArea: NSTrackingArea?
+
+        // MARK: - 无障碍（VoiceOver）
+
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
+        override func accessibilityLabel() -> String? { AccessibilityLabels.recordingTrimGroup() }
+
+        override func accessibilityHelp() -> String? { AccessibilityLabels.recordingTrimHelp() }
+
+        override func accessibilityChildren() -> [Any]? {
+            let items = AccessibilityItems.recordingTrimItems(trim: trim, duration: duration,
+                                                              bounds: bounds, isEnabled: isEnabled)
+            return AccessibilityElementFactory.make(items, in: self) { [weak self] action, invocation in
+                guard case .recordingTrim(let handle) = action else { return }
+                let step = invocation == .decrement ? -RecordingTrim.nudgeStep : RecordingTrim.nudgeStep
+                _ = self?.adjustTrim(handle, by: step)
+            }
+        }
+
+        /// 键盘 / VoiceOver 共用的微调（写入和拖动同一份 `RecordingTrim.nudging`）
+        func adjustTrim(_ handle: RecordingTrimHandle, by delta: TimeInterval) -> Bool {
+            guard isEnabled else { return false }
+            let updated = trim.nudging(handle, by: delta, totalDuration: duration)
+            guard updated != trim else { return false }
+            trim = updated
+            needsDisplay = true
+            onChange?(trim)
+            onCommit?(trim)
+            postAccessibilityLayoutChanged()
+            return true
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -574,12 +649,12 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             self.trim = trim
             self.duration = max(0, duration)
             needsDisplay = true
+            postAccessibilityLayoutChanged()
         }
 
         private func x(for time: TimeInterval) -> CGFloat {
-            let usable = max(0, bounds.width - Self.handleWidth)
-            let fraction = trim.fraction(of: time, totalDuration: duration)
-            return Self.handleWidth / 2 + usable * CGFloat(fraction)
+            RecordingTrimLayout.handleCenterX(fraction: trim.fraction(of: time, totalDuration: duration),
+                                              width: bounds.width)
         }
 
         private func fraction(atX x: CGFloat) -> Double {
@@ -590,11 +665,18 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
         override func draw(_ dirtyRect: NSRect) {
             guard let context = NSGraphicsContext.current?.cgContext else { return }
+            let palette = PanelStyle.currentPalette
+            let highContrast = palette.options.increaseContrast
             let midY = Self.trackAreaHeight / 2
             let trackRect = CGRect(x: Self.handleWidth / 2, y: midY - Self.trackHeight / 2,
-                                   width: max(0, bounds.width - Self.handleWidth), height: Self.trackHeight)
-            // 全片底的细条（未选中的部分）
-            context.setFillColor(NSColor.quaternaryLabelColor.cgColor)
+                                   width: max(0, bounds.width - Self.handleWidth),
+                                   height: highContrast ? Self.trackHeight + 1 : Self.trackHeight)
+            // 全片底的细条（未选中的部分）；Increase Contrast 时用更实的灰
+            if highContrast {
+                NSColor.labelColor.withAlphaComponent(0.38).setFill()
+            } else {
+                NSColor.quaternaryLabelColor.setFill()
+            }
             context.addPath(CGPath(roundedRect: trackRect, cornerWidth: Self.trackHeight / 2,
                                    cornerHeight: Self.trackHeight / 2, transform: nil))
             context.fillPath()
@@ -605,7 +687,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             let selectedRect = CGRect(x: startX, y: trackRect.minY, width: max(0, endX - startX),
                                       height: trackRect.height)
             let accent = isEnabled ? NSColor.controlAccentColor : NSColor.disabledControlTextColor
-            context.setFillColor(accent.withAlphaComponent(0.9).cgColor)
+            context.setFillColor(accent.withAlphaComponent(highContrast ? 1.0 : 0.9).cgColor)
             context.addPath(CGPath(roundedRect: selectedRect, cornerWidth: Self.trackHeight / 2,
                                    cornerHeight: Self.trackHeight / 2, transform: nil))
             context.fillPath()
@@ -613,22 +695,22 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             // 播放头：细竖线（白线配深描边，在浅色/高亮区间上都看得清）
             if let playheadTime, duration > 0 {
                 let fraction = trim.fraction(of: playheadTime, totalDuration: duration)
-                let usable = max(0, bounds.width - Self.handleWidth)
-                let px = Self.handleWidth / 2 + usable * CGFloat(fraction)
+                let px = RecordingTrimLayout.handleCenterX(fraction: fraction, width: bounds.width)
                 let line = NSBezierPath()
                 line.move(to: CGPoint(x: px, y: 1))
                 line.line(to: CGPoint(x: px, y: Self.trackAreaHeight - 1))
                 line.lineWidth = 3
                 NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
                 line.stroke()
-                line.lineWidth = 1.5
+                line.lineWidth = highContrast ? 2.5 : 1.5
                 NSColor.white.setStroke()
                 line.stroke()
             }
 
-            // 两个把手（悬停 / 拖动中提亮 + 白描边）
+            // 两个把手（悬停 / 拖动 / 键盘焦点提亮 + 白描边）
+            let isFirstResponder = window?.firstResponder === self && isEnabled
             for (handle, handleX) in [(RecordingTrimHandle.start, startX), (.end, endX)] {
-                let active = isEnabled && (draggingHandle == handle || hoveredHandle == handle)
+                let active = isEnabled && (draggingHandle == handle || hoveredHandle == handle || focusedHandle == handle)
                 let handleRect = CGRect(x: handleX - Self.handleWidth / 2, y: 0,
                                         width: Self.handleWidth, height: Self.trackAreaHeight)
                 let fill = active ? (accent.blended(withFraction: 0.22, of: .white) ?? accent) : accent
@@ -637,13 +719,16 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 context.fillPath()
                 if active {
                     context.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
-                    context.setLineWidth(1)
+                    context.setLineWidth(highContrast ? 1.5 : 1)
                     context.stroke(handleRect.insetBy(dx: 0.5, dy: 0.5))
                 }
                 // 把手中间的竖线（提示可拖）
                 let grip = CGRect(x: handleRect.midX - 0.5, y: midY - 5, width: 1, height: 10)
                 context.setFillColor(NSColor.white.withAlphaComponent(0.85).cgColor)
                 context.fill(grip)
+                if isFirstResponder, handle == focusedHandle {
+                    drawAccessibilityFocusRing(in: handleRect, cornerRadius: 4, palette: palette)
+                }
             }
 
             // 时间气泡：拖动或悬停把手时显示该端时间（起点/终点）
@@ -663,8 +748,12 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 let bubblePath = NSBezierPath(roundedRect: bubbleRect, xRadius: 4, yRadius: 4)
                 NSColor.controlBackgroundColor.setFill()
                 bubblePath.fill()
-                NSColor.separatorColor.setStroke()
-                bubblePath.lineWidth = 1
+                if highContrast {
+                    NSColor.labelColor.withAlphaComponent(0.6).setStroke()
+                } else {
+                    NSColor.separatorColor.setStroke()
+                }
+                bubblePath.lineWidth = highContrast ? 1.5 : 1
                 bubblePath.stroke()
                 (text as NSString).draw(at: CGPoint(x: bubbleRect.midX - textSize.width / 2,
                                                     y: bubbleRect.midY - textSize.height / 2),
@@ -677,6 +766,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             let pointX = convert(event.locationInWindow, from: nil).x
             // 点在把手上（含 4pt 缓冲）→ 拖动；点在轨道空白 → 预览播放头跳到该时刻
             if let handle = nearestHandle(toX: pointX) {
+                window?.makeFirstResponder(self)
+                focusedHandle = handle
                 draggingHandle = handle
                 hoveredHandle = handle
                 needsDisplay = true
@@ -707,7 +798,56 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             onChange?(trim)
         }
 
+        // MARK: - 键盘（焦点在裁剪条上时）
+
         override var acceptsFirstResponder: Bool { isEnabled }
+
+        override func becomeFirstResponder() -> Bool {
+            needsDisplay = true
+            return isEnabled
+        }
+
+        override func resignFirstResponder() -> Bool {
+            needsDisplay = true
+            return true
+        }
+
+        override func cancelOperation(_ sender: Any?) {
+            onDiscard?()
+        }
+
+        override func keyDown(with event: NSEvent) {
+            switch event.keyCode {
+            case 48:   // Tab：起点 → 终点 → 离开到下一个控件；Shift+Tab 反向
+                if event.modifierFlags.contains(.shift) {
+                    if focusedHandle == .end {
+                        focusedHandle = .start
+                    } else {
+                        window?.selectPreviousKeyView(self)
+                    }
+                } else if focusedHandle == .start {
+                    focusedHandle = .end
+                } else {
+                    window?.selectNextKeyView(self)
+                }
+            case 123:  // ← 微调当前把手
+                let step = event.modifierFlags.contains(.shift) ? RecordingTrim.coarseNudgeStep : RecordingTrim.nudgeStep
+                _ = adjustTrim(focusedHandle, by: -step)
+            case 124:  // →
+                let step = event.modifierFlags.contains(.shift) ? RecordingTrim.coarseNudgeStep : RecordingTrim.nudgeStep
+                _ = adjustTrim(focusedHandle, by: step)
+            case 126:  // ↑ 切到起点把手
+                focusedHandle = .start
+            case 125:  // ↓ 切到终点把手
+                focusedHandle = .end
+            case 49:   // 空格：暂停 / 继续预览
+                onTogglePlayback?()
+            case 53:   // Esc 丢弃
+                onDiscard?()
+            default:
+                super.keyDown(with: event)
+            }
+        }
 
         override func resetCursorRects() {
             super.resetCursorRects()

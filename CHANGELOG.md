@@ -11,9 +11,52 @@
 ### 开发：开源协作基础设施与联网口径修正
 - 联网 / 隐私口径统一：README、SECURITY、AGENTS、DEVELOPMENT 不再写「完全离线 / 无任何网络请求」，改为区分「不上传任何用户数据」（核心功能全部本机、无遥测/账号/SDK）、「App 主动联网只读公开信息」（检查更新读取 GitHub/Gitee `appcast.json`、仅在用户确认下载更新时下载 zip 并校验 SHA-256 + Ed25519 签名）与「系统按需下载资源」（OCR 翻译语言包由 macOS 系统弹窗下载，不是 tShot 上传服务）；README 新增「联网与隐私」表
 - 新增 `.github/workflows/ci.yml`：push（任意分支）/ PR / 手动触发，macOS runner 跑 `swift --version` + `bash scripts/test.sh`，20 分钟超时、同 ref 自动取消旧任务
-- README 门面：CI / License / Release / macOS 14+ badge、界面示意图（`docs/images/overview.svg`，约 10 KB 内联 SVG，非实机截图、纯虚构内容）、应用图标、英文简介 `README.en.md`、GitHub + Gitee 下载入口；图片总量约 23 KB
+- README 门面：CI / License / Release / macOS 14+ badge、界面示意图（`docs/images/overview.svg`，约 10 KB 内联 SVG，非实机截图、纯虚构内容）、应用图标、GitHub + Gitee 下载入口（中英文 README 同步补 badge / 示意图 / 图标 / Gitee 链接与「联网与隐私」）；两张图片共约 23 KB
 - 新增 GitHub issue 表单（Bug 报告 / 功能建议 / 安全私下报告链接）与 PR 模板；CONTRIBUTING 行为准则保留
 - 文档同步：`docs/DEVELOPMENT.md` 上架待办里的「不联网」表述改为「联网说明」
+
+### 新增：系统级自动化入口（快捷指令 App Intents + `tshot://` URL Scheme）
+- URL Scheme：`Config/Info.plist` 注册 `tshot`（`CFBundleURLTypes`）；`tshot://<动作>` 支持 `capture` / `capture-fullscreen` / `capture-window` / `ocr` / `color-picker` / `pin-latest` / `history` / `repeat-last`。只接受单个动作，不带参数（带 query / fragment / 额外路径 / 未知动作会明确拒绝）；未启动时先缓存，`applicationDidFinishLaunching` 后补发
+- 快捷指令：新增 8 个 App Intents（每个动作一个 `AppIntent`，`openAppWhenRun = true`）+ `AutomationShortcutsProvider` 中英短语；动作标题 / 描述由系统本地化资源（`en.lproj` / `zh-Hans.lproj` 的 `Localizable.strings`）提供
+- 统一路由：`Domain/AutomationCommand`（动作表 + URL 解析 + `AutomationPolicy` 互斥策略）+ `App/AppDelegate+Automation`（复用现有 `startCapture` / `startOCR` / `startColorPicker` / `pinLatestScreenshot` / `openHistoryWindow` 等入口，不复制流程）；流程占用（截图 / 录制 / 取色）时除贴图与历史窗口外拒绝，URL 触发用顶部非阻塞轻提示（`UI/AutomationToastController`），快捷指令直接返回错误文案
+- 范围：fire-and-forget 触发，不等待截图 / OCR 完成、不回传结果；不包含录屏控制（避免任意本地进程通过 URL 静默开录）
+- 测试：新增 `AutomationCommandTests` 84 项（动作表 / URL 解析 / 互斥矩阵 / 中英错误文案）；`scripts/test.sh` 62 组 5541 项全过；同步 `docs/FEATURES.md` / `USAGE.md` / `ARCHITECTURE.md` / `TESTING.md`
+
+### 新增：隐私打码补高斯模糊与纯色色块
+- 打码工具（原马赛克）的「打码类型」菜单现可选 **马赛克 / 高斯模糊 / 纯色色块**：高斯模糊走 CoreImage（半径 4–40 点滑块，源图 clamp 扩展避免边缘透明），纯色色块用当前颜色实心填充（此时属性区显示颜色圆点 + 色盘、隐藏大小滑块）；三种打码统一预览与导出渲染，坐标手柄 / 拖动 / 复制 / 撤销 / 无障碍描述同步
+- 打码样式存入 `ToolStyleStore` 版本化快照（老快照缺失或未知值回退马赛克），选中已有打码标注时显示/编辑它自己的类型
+- 测试：`AnnotationPainterTests` 补纯色色块像素与高斯模糊平滑 / 边缘断言（预览与导出一致覆盖三种打码）；`ToolbarLayoutTests` / `AccessibilityItemsTests` / `DocumentModelTests` / `StylePersistenceTests` / `L10nTooltipTests` 同步补断言
+
+### 文档：README 支持中英文切换
+- 新增 `README.en.md` 英文版（与中文版内容同步：安装与首次打开、快捷键与用法、功能、自行编译、文档索引、许可证）；`README.md` 顶部加 `简体中文 | English` 切换链接，英文版顶部可切回中文
+- 注：`docs/` 下详细文档目前仍为中文
+
+### 调整：首次引导明确「菜单栏图标可显示 / 设置在哪 / 权限怎么给」
+- 引导窗新增「设置与权限」卡片：屏幕录制权限状态下方直接写出授权方法（系统设置 → 隐私与安全性 → 屏幕录制 → 勾选 tShot，列表没有就点 ＋ 添加，授权后重新打开 tShot）；新增 **菜单栏图标** 分区（自带「在状态栏显示 tShot 图标」复选框，与 设置 → 通用 → 状态栏 共用同一文案 `StatusBarVisibility.checkboxTitle()`，两处双向同步）；新增 **设置入口**（菜单栏图标 →「设置…」⌘,，图标隐藏时双击 tShot.app；底部新增「打开设置…」按钮直达设置 → 通用）与 **其他权限**（辅助功能 = 长截图自动滚动、麦克风 = 录屏旁白按需）
+- 引导窗高度按中英文文案实测行高动态计算（480 宽；快捷键行高收紧到 28，不再写死 572 高），中英文都不截断
+- 测试：`LaunchGuideDiagnosticsTests` 补引导文案断言（菜单栏图标说明含 设置 → 通用 / 状态栏、设置入口含 ⌘, 与 tShot.app、屏幕录制步骤含 隐私与安全性 / tShot、其他权限含辅助功能 / 麦克风）；`StatusBarVisibilityTests` 补开关文案断言
+
+### 文档：同步测试计数与上架待办，发版自动校验计数
+- `docs/TESTING.md` 更新为当前 60 组 / 5254 项断言；`docs/SANDBOX.md` 上架前待办按现状重写（Bundle ID / 通用二进制已完成，剩余 Hardened Runtime / App Store 证书与物料 / TestFlight，并注明当前经 GitHub / Gitee Releases 分发）
+- `scripts/test.sh` 新增 `--check-docs`：跑完断言后解析输出，校验 `docs/TESTING.md` 的「当前共 N 个测试组、M 项断言」与实际一致，不一致报错退出；`scripts/release.conf` 的 `TEST_CMD` 改为 `bash scripts/test.sh --check-docs`，发版时自动拦截过时计数（同步 `docs/RELEASE.md` 与 release skill）
+
+### 新增：OCR 支持主流识别语言并可配置
+- 新增 `OCRLanguage` 语言目录（20 种）：简体中文 / 繁體中文 / English / 日本語 / 한국어 / Français / Deutsch / Español / Português / Italiano / Русский / العربية / ไทย / Tiếng Việt / Bahasa Indonesia / Türkçe / Nederlands / Polski / Українська / हिन्दी；默认识别语言改为全部主流语言
+- 识别前按当前系统 Vision `supportedRecognitionLanguages()` 过滤（`effectiveLanguages(requested:supported:)`）：不支持的自动剔除，所选全不支持时回退英文（再不行取首个支持语言），避免旧 macOS 传入不支持语言
+- 设置「OCR」页新增「识别语言」分区：两列复选框网格，至少保留一种（取消最后一种会回弹并响一声）；`OCROptionsStore` 版本化快照新增可选 `languages` 字段（旧快照缺字段回退默认全部主流语言），保存精度保留语言、保存语言保留精度
+- 测试：`OCRTests` 补语言目录 / 归一 / 系统过滤 / 持久化与旧快照回退（106 → 123 项）
+
+### 新增：界面语言扩展到 11 种
+- `AppLanguage` 新增 繁體中文 / 日本語 / 한국어 / Français / Deutsch / Español / Português / Italiano / Русский（设置里共「跟随系统 + 11 种语言」）；跟随系统按首选语种匹配，中文区分简繁
+- `L10n` 译文机制扩展：带变量文案改为占位符 `%@`（支持 `%1$@` 位置参数调整语序与 `L10n.format` 替换）；新增 `L10nCatalog` 与 9 份译文表（key 为中文 + English 组合，缺译文回退英文）；颜色名等原先写死中英的文案改走 `L10n`；诊断信息界面语言显示原生语言名
+- 各语言 `InfoPlist.strings`（显示名 / 麦克风用途）同步补齐
+- 测试：`L10nTooltipTests` 补语言解析 / 占位符 / 9 份译文表完整性与占位符校验（53 → 110 项，并接入 `scripts/test.sh` CLI 运行列表）
+
+### 无障碍：补一轮键盘焦点、Increase Contrast / Reduce Transparency 与录屏 / 历史 / OCR 浮窗 VoiceOver 检查
+- **Increase Contrast / Reduce Transparency**：`PanelStyle` 新增可注入的 `DisplayOptions` / `Palette`（纯函数，有单测）；开启后浮窗统一改为更深的实色底、加粗加亮边框、去掉半透明顶部高光，按钮 / 次要文字 / 禁用态 / 滑轨 / 键盘焦点环对比度提高；`Reduce Transparency` 时面板与按钮填充不透明。系统设置切换时监听 `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` 即时重画所有浮窗（历史卡片、选择工具栏、色盘、长截图预览、缩略通知、录制控制条 / 预览 / 输出提示、OCR 进度与结果、取色放大镜等）。
+- **键盘焦点**：录制控制条非激活但可成为 key，点一下 / 进入后 `Tab` / 方向键循环切按钮、空格 / 回车触发、`Esc` 取消，自绘焦点环在 Increase Contrast 下自动加粗；录屏预览裁剪条 `Tab` 在起点 / 终点间切换、`←/→` 微调（Shift 每次 1 秒）、`↑/↓` 选把手、空格暂停 / 继续、`Esc` 丢弃；OCR 结果浮窗显式 `Tab` 顺序（文本区 ↔ 关闭 / 复制 / 精确识别 / 打开链接 / 翻译控件），文本区不再把 Tab 吃成制表符；历史窗口网格补 `Home` / `End` / `PageUp` / `PageDown` 与网格 / 底部按钮间 Tab 循环；录屏预览补完整 key view loop。
+- **VoiceOver**：录屏状态栏红色停止项播报暂停状态与当前计时值；录屏输出轻提示可读可操作；录屏预览裁剪条暴露起点 / 终点两个可增减滑块（与拖动共用 `RecordingTrim.nudging`），画面区域带标签与帮助；OCR 进度 HUD 暴露为状态文本，结果浮窗标题 / 文本区 / 提示行带标签与变化通知；历史网格条目播报时间与像素尺寸、操作帮助，空态可读；长截图预览面板补帮助说明。中英标签全部补齐（英文无中文残留兜底单测）。
+- 测试：新增 `AccessibilityAuditTests` 164 项（调色板 / 面板路径内缩、历史网格导航、录制控制条键盘焦点顺序、裁剪微调与几何、录屏 / 历史 / OCR 浮窗中英文案）；`scripts/test.sh` 全部通过。
 
 ## [1.0.50] - 2026-12-25
 

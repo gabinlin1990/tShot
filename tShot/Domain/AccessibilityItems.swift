@@ -72,6 +72,8 @@ struct AccessibilityItem: Equatable {
         case preview(PreviewButton)
         /// 录制控制条按钮 / 开关
         case recording(RecordButton)
+        /// 录屏预览裁剪条把手：微调起点 / 终点
+        case recordingTrim(RecordingTrimHandle)
         /// 贴图窗口操作（自定义 action）
         case pin(PinAction)
     }
@@ -133,8 +135,7 @@ enum AccessibilityLabels {
         let ocr = SelectionShortcuts.displayString(for: .ocr)
         let copyColor = SelectionShortcuts.displayString(for: .copyColor)
         let help = SelectionShortcuts.displayString(for: .help)
-        return L10n.t("拖拽建立选区，方向键微调，\(confirm) 确认，\(cancel) 取消，\(ocr) 识别文字，\(copyColor) 复制光标处颜色，\(help) 查看快捷键",
-                      "Drag to select, arrow keys nudge, \(confirm) confirms, \(cancel) cancels, \(ocr) recognizes text, \(copyColor) copies the color under the cursor, \(help) shows shortcuts")
+        return L10n.t("拖拽建立选区，方向键微调，%@ 确认，%@ 取消，%@ 识别文字，%@ 复制光标处颜色，%@ 查看快捷键", "Drag to select, arrow keys nudge, %@ confirms, %@ cancels, %@ recognizes text, %@ copies the color under the cursor, %@ shows shortcuts", String(describing: (confirm)), String(describing: (cancel)), String(describing: (ocr)), String(describing: (copyColor)), String(describing: (help)))
     }
 
     // MARK: 操作反馈（VoiceOver announcement）
@@ -142,12 +143,12 @@ enum AccessibilityLabels {
     /// 键盘切换工具后的播报
     static func toolSelected(_ tool: AnnotationTool) -> String {
         let name = SelectionShortcuts.title(for: .tool(tool))
-        return L10n.t("已切换到\(name)工具", "\(name) tool selected")
+        return L10n.t("已切换到%@工具", "%@ tool selected", String(describing: (name)))
     }
 
     /// 取色成功后的播报
     static func colorCopied(_ hex: String) -> String {
-        L10n.t("已复制颜色 \(hex)", "Copied color \(hex)")
+        L10n.t("已复制颜色 %@", "Copied color %@", String(describing: (hex)))
     }
 
     static func ocrStarted() -> String {
@@ -159,7 +160,29 @@ enum AccessibilityLabels {
     }
 
     static func ocrFailed(_ message: String) -> String {
-        L10n.t("文字识别失败：\(message)", "Text recognition failed: \(message)")
+        L10n.t("文字识别失败：%@", "Text recognition failed: %@", String(describing: (message)))
+    }
+
+    /// OCR 识别中进度浮窗（Vision 识别期间显示的小 HUD）
+    static func ocrProgress() -> String {
+        L10n.t("正在识别文字…", "Recognizing text…")
+    }
+
+    /// OCR 结果浮窗标题（按精度档 / 二维码区分）
+    static func ocrResultTitle(isFast: Bool, isBarcode: Bool) -> String {
+        if isFast { return L10n.t("识别结果（快速档）", "Recognized Text (Fast)") }
+        if isBarcode { return L10n.t("识别结果（二维码 / 条码）", "Recognized Barcode") }
+        return L10n.t("识别结果", "Recognized Text")
+    }
+
+    /// OCR 结果文本区的无障碍标签 / 帮助
+    static func ocrResultText() -> String {
+        L10n.t("识别结果文本", "Recognized text")
+    }
+
+    static func ocrResultTextHelp() -> String {
+        L10n.t("只读文本，可选中或复制；Tab 切到按钮，Esc 关闭",
+               "Read-only text, selectable and copyable; Tab moves to the buttons, Esc closes")
     }
 
     /// 快捷键不可用时的轻提示文案（同时用于遮罩 toast 与 VoiceOver 播报）
@@ -181,42 +204,51 @@ enum AccessibilityLabels {
 
     static func shortcutHelpOpened() -> String {
         let cancel = SelectionShortcuts.displayString(for: .cancel)
-        return L10n.t("快捷键速查已打开，按 \(cancel) 关闭",
-                      "Keyboard shortcuts opened, press \(cancel) to close")
+        return L10n.t("快捷键速查已打开，按 %@ 关闭", "Keyboard shortcuts opened, press %@ to close", String(describing: (cancel)))
     }
 
     /// 选区尺寸（像素）
     static func selectionSize(pixelWidth: Int, pixelHeight: Int) -> String {
-        L10n.t("选区 \(pixelWidth) × \(pixelHeight) 像素", "Selection \(pixelWidth) × \(pixelHeight) pixels")
+        L10n.t("选区 %@ × %@ 像素", "Selection %@ × %@ pixels", String(describing: (pixelWidth)), String(describing: (pixelHeight)))
     }
 
-    /// 单个标注的只读描述（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 / 马赛克）
+    /// 单个标注的只读描述（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 / 打码）
     static func annotation(_ annotation: Annotation, ordinal: Int, scale: CGFloat) -> String {
         switch annotation.shape {
         case .rectangle(let rect):
             let size = pixelSize(rect, scale: scale)
-            return L10n.t("方框 \(ordinal)，\(size.width) × \(size.height) 像素",
-                          "Rectangle \(ordinal), \(size.width) × \(size.height) pixels")
+            return L10n.t("方框 %@，%@ × %@ 像素", "Rectangle %@, %@ × %@ pixels", String(describing: (ordinal)), String(describing: (size.width)), String(describing: (size.height)))
         case .ellipse(let rect):
             let size = pixelSize(rect, scale: scale)
-            return L10n.t("椭圆 \(ordinal)，\(size.width) × \(size.height) 像素",
-                          "Ellipse \(ordinal), \(size.width) × \(size.height) pixels")
-        case .mosaic(let rect):
+            return L10n.t("椭圆 %@，%@ × %@ 像素", "Ellipse %@, %@ × %@ pixels", String(describing: (ordinal)), String(describing: (size.width)), String(describing: (size.height)))
+        case .redaction(let rect, let style):
             let size = pixelSize(rect, scale: scale)
-            return L10n.t("马赛克 \(ordinal)，\(size.width) × \(size.height) 像素",
-                          "Mosaic \(ordinal), \(size.width) × \(size.height) pixels")
+            let ordinalText = String(describing: ordinal)
+            let widthText = String(describing: size.width)
+            let heightText = String(describing: size.height)
+            switch style {
+            case .mosaic:
+                return L10n.t("马赛克 %@，%@ × %@ 像素", "Mosaic %@, %@ × %@ pixels",
+                              ordinalText, widthText, heightText)
+            case .gaussianBlur:
+                return L10n.t("高斯模糊 %@，%@ × %@ 像素", "Gaussian blur %@, %@ × %@ pixels",
+                              ordinalText, widthText, heightText)
+            case .solidFill:
+                return L10n.t("纯色色块 %@，%@ × %@ 像素", "Solid fill %@, %@ × %@ pixels",
+                              ordinalText, widthText, heightText)
+            }
         case .arrow:
-            return L10n.t("箭头 \(ordinal)", "Arrow \(ordinal)")
+            return L10n.t("箭头 %@", "Arrow %@", String(describing: (ordinal)))
         case .line:
-            return L10n.t("直线 \(ordinal)", "Line \(ordinal)")
+            return L10n.t("直线 %@", "Line %@", String(describing: (ordinal)))
         case .brush(let points):
-            return L10n.t("画笔 \(ordinal)，\(points.count) 个点", "Brush \(ordinal), \(points.count) points")
+            return L10n.t("画笔 %@，%@ 个点", "Brush %@, %@ points", String(describing: (ordinal)), String(describing: (points.count)))
         case .text(_, let text, _):
-            return L10n.t("文本 \(ordinal)：\(text)", "Text \(ordinal): \(text)")
+            return L10n.t("文本 %@：%@", "Text %@: %@", String(describing: (ordinal)), String(describing: (text)))
         case .highlighter(let points):
-            return L10n.t("高亮笔 \(ordinal)，\(points.count) 个点", "Highlighter \(ordinal), \(points.count) points")
+            return L10n.t("高亮笔 %@，%@ 个点", "Highlighter %@, %@ points", String(describing: (ordinal)), String(describing: (points.count)))
         case .step(_, let number):
-            return L10n.t("序号 \(ordinal)：\(number)", "Step \(ordinal): \(number)")
+            return L10n.t("序号 %@：%@", "Step %@: %@", String(describing: (ordinal)), String(describing: (number)))
         }
     }
 
@@ -286,15 +318,39 @@ enum AccessibilityLabels {
             return L10n.t("对齐有风险，自动滚动已停止",
                           "Alignment risk — auto scroll stopped")
         case .tooManyFailures(let count):
-            return L10n.t("连续 \(count) 帧没拼上，自动滚动已停止",
-                          "\(count) frames failed — auto scroll stopped")
+            return L10n.t("连续 %@ 帧没拼上，自动滚动已停止", "%@ frames failed — auto scroll stopped", String(describing: (count)))
         }
+    }
+
+    // MARK: 历史截图窗口
+
+    static func historyGrid() -> String {
+        L10n.t("历史截图网格", "Screenshot history grid")
+    }
+
+    static func historyGridHelp() -> String {
+        L10n.t("方向键切换选择，Home / End 跳到首尾，回车或双击复制到剪贴板，空格预览，Delete 删除",
+               "Arrow keys change selection, Home / End jump to first or last, Return or double-click copies to clipboard, Space previews, Delete removes")
+    }
+
+    static func historyEntry(time: String, pixelWidth: Int, pixelHeight: Int) -> String {
+        L10n.t("%@，%@×%@ 像素", "%@, %@×%@ pixels",
+               String(describing: time), String(describing: pixelWidth), String(describing: pixelHeight))
+    }
+
+    static func historyEntryHelp() -> String {
+        L10n.t("按回车复制到剪贴板，空格预览，Delete 删除", "Return copies to clipboard, Space previews, Delete removes")
     }
 
     // MARK: 录制控制条
 
     static func recordingGroup() -> String {
         L10n.t("录制控制条", "Recording controls")
+    }
+
+    static func recordingGroupHelp() -> String {
+        L10n.t("Tab 或方向键切换控件，空格或回车触发，Esc 取消",
+               "Tab or arrow keys move between controls, Space or Return activates, Esc cancels")
     }
 
     /// 录制控制条上的按钮 / 开关标签（含当前值：帧率、清晰度、倒计时、各开关的开/关）
@@ -304,14 +360,14 @@ enum AccessibilityLabels {
         case .stop: return L10n.t("停止", "Stop")
         case .cancel: return L10n.t("取消", "Cancel")
         case .frameRate:
-            return L10n.t("帧率：\(options.normalizedFrameRate) fps", "Frame rate: \(options.normalizedFrameRate) fps")
+            return L10n.t("帧率：%@ fps", "Frame rate: %@ fps", String(describing: (options.normalizedFrameRate)))
         case .quality:
-            return L10n.t("清晰度：\(options.quality.displayName)", "Quality: \(options.quality.displayName)")
+            return L10n.t("清晰度：%@", "Quality: %@", String(describing: (options.quality.displayName)))
         case .countdown:
             let seconds = options.countdownSeconds
             return seconds == 0
                 ? L10n.t("倒计时：不定时", "Countdown: off")
-                : L10n.t("倒计时：\(seconds) 秒", "Countdown: \(seconds)s")
+                : L10n.t("倒计时：%@ 秒", "Countdown: %@s", String(describing: (seconds)))
         case .sound:
             return options.capturesSystemAudio ? L10n.t("声音：开", "Sound: on") : L10n.t("声音：关", "Sound: off")
         case .microphone:
@@ -328,10 +384,75 @@ enum AccessibilityLabels {
             : L10n.t("已录制时长", "Elapsed recording time")
     }
 
+    // MARK: 录制状态项 / 录后预览
+
+    /// 菜单栏红色停止项：标签区分录制 / 已暂停，值报当前计时
+    static func recordingStatusLabel(paused: Bool) -> String {
+        paused
+            ? L10n.t("录制已暂停", "Recording paused")
+            : L10n.t("停止录制", "Stop Recording")
+    }
+
+    static func recordingStatusValue(elapsed: String, paused: Bool) -> String {
+        paused
+            ? L10n.t("已暂停，已录制 %@", "Paused, elapsed %@", String(describing: elapsed))
+            : L10n.t("已录制 %@", "Elapsed %@", String(describing: elapsed))
+    }
+
+    static func recordingStatusHelp() -> String {
+        L10n.t("点一下停止录制；右键可暂停或继续录制",
+               "Click to stop recording; right-click to pause or resume")
+    }
+
+    static func recordingPreviewTitle() -> String {
+        L10n.t("录屏预览", "Recording Preview")
+    }
+
+    static func recordingPreviewImage() -> String {
+        L10n.t("录屏预览画面", "Recording preview")
+    }
+
+    static func recordingPreviewImageHelp() -> String {
+        L10n.t("按空格暂停或继续预览，Esc 丢弃", "Press Space to pause or resume preview, Esc discards")
+    }
+
+    static func recordingTrimGroup() -> String {
+        L10n.t("裁剪区间", "Trim range")
+    }
+
+    static func recordingTrimStart() -> String {
+        L10n.t("裁剪起点", "Trim start")
+    }
+
+    static func recordingTrimEnd() -> String {
+        L10n.t("裁剪终点", "Trim end")
+    }
+
+    static func recordingTrimHelp() -> String {
+        L10n.t("左右方向键调整把手，Tab 切换起点 / 终点，Shift 每次 1 秒",
+               "Left and right arrows adjust the handle, Tab switches start and end, Shift moves 1 second")
+    }
+
+    static func recordingPreviewBusy() -> String {
+        L10n.t("正在裁剪录屏", "Trimming recording")
+    }
+
+    static func recordingOutputToast(title: String, detail: String) -> String {
+        detail.isEmpty
+            ? title
+            : L10n.t("%@，%@", "%@, %@", String(describing: title), String(describing: detail))
+    }
+
+    static func recordingOutputToastHelp(opensFile: Bool) -> String {
+        opensFile
+            ? L10n.t("点一下在访达中显示录屏文件", "Click to reveal the recording in Finder")
+            : L10n.t("点一下关闭提示", "Click to dismiss")
+    }
+
     // MARK: 贴图窗口
 
     static func pin(pixelWidth: Int, pixelHeight: Int) -> String {
-        L10n.t("贴图：\(pixelWidth)×\(pixelHeight) 像素", "Pinned image: \(pixelWidth)×\(pixelHeight) pixels")
+        L10n.t("贴图：%@×%@ 像素", "Pinned image: %@×%@ pixels", String(describing: (pixelWidth)), String(describing: (pixelHeight)))
     }
 
     static func pinHelp() -> String {
@@ -363,9 +484,9 @@ enum AccessibilityLabels {
     /// 色盘通道的标签（带当前值）
     static func pickerChannel(_ channel: PickerChannel, value: CGFloat) -> String {
         switch channel {
-        case .hue: return L10n.t("色相：\(hueDegrees(value))°", "Hue: \(hueDegrees(value))°")
-        case .saturation: return L10n.t("饱和度：\(percent(value))%", "Saturation: \(percent(value))%")
-        case .brightness: return L10n.t("明度：\(percent(value))%", "Brightness: \(percent(value))%")
+        case .hue: return L10n.t("色相：%@°", "Hue: %@°", String(describing: (hueDegrees(value))))
+        case .saturation: return L10n.t("饱和度：%@%", "Saturation: %@%", String(describing: (percent(value))))
+        case .brightness: return L10n.t("明度：%@%", "Brightness: %@%", String(describing: (percent(value))))
         }
     }
 
@@ -390,7 +511,7 @@ enum AccessibilityLabels {
 enum AccessibilityItems {
     // MARK: - 工具栏（选区视图里的自绘工具栏）
 
-    /// 工具栏按钮 / 颜色圆点 / 颜色盘 / 字体 / 马赛克类型 / 大小滑块。
+    /// 工具栏按钮 / 颜色圆点 / 颜色盘 / 字体 / 打码类型 / 大小滑块。
     /// 清单随 `layout` 变化：属性区没展开时 `layout.colorRects` 为空、`layout.sliderTrackRect` 为 nil，
     /// 于是不会冒出颜色 / 滑块元素；撤销 / 重做不可用时 `isEnabled = false`。
     static func toolbarItems(layout: SelectionToolbarLayout,
@@ -402,7 +523,8 @@ enum AccessibilityItems {
                              activeTool: AnnotationTool?,
                              selectedColorIndex: Int?,
                              isPickerOpen: Bool,
-                             confirmAction: ConfirmAction = .copy) -> [AccessibilityItem] {
+                             confirmAction: ConfirmAction = .copy,
+                             redactionStyle: RedactionStyle = .mosaic) -> [AccessibilityItem] {
         var items: [AccessibilityItem] = []
 
         // 第一行：5 个工具
@@ -476,6 +598,7 @@ enum AccessibilityItems {
                 id: "toolbar.mosaicType",
                 role: .button,
                 label: SelectionToolbarTooltip.label(for: .mosaicType),
+                value: redactionStyle.displayName,
                 frame: rect,
                 action: .toolbar(.mosaicType)
             ))
@@ -486,7 +609,9 @@ enum AccessibilityItems {
             items.append(AccessibilityItem(
                 id: "toolbar.slider",
                 role: .slider,
-                label: SelectionToolbarTooltip.sliderTip(kind: styleKind, value: lineWidth),
+                label: SelectionToolbarTooltip.sliderTip(kind: styleKind,
+                                                         redactionStyle: redactionStyle,
+                                                         value: lineWidth),
                 value: SelectionToolbarPainter.formatLineWidth(lineWidth),
                 frame: frame,
                 action: .sliderAdjust
@@ -668,6 +793,37 @@ enum AccessibilityItems {
         }
     }
 
+    // MARK: - 录屏预览裁剪条
+
+    /// 录屏预览窗口里的裁剪条：起点 / 终点两个滑块（VoiceOver 可增减一档，键盘左右方向键走同一份 `RecordingTrim.nudging`）
+    static func recordingTrimItems(trim: RecordingTrim,
+                                   duration: TimeInterval,
+                                   bounds: CGRect,
+                                   isEnabled: Bool = true) -> [AccessibilityItem] {
+        let startFrame = RecordingTrimLayout.handleRect(handle: .start, trim: trim,
+                                                        duration: duration, in: bounds)
+        let endFrame = RecordingTrimLayout.handleRect(handle: .end, trim: trim,
+                                                      duration: duration, in: bounds)
+        return [
+            AccessibilityItem(id: "recording.trim.start",
+                              role: .slider,
+                              label: AccessibilityLabels.recordingTrimStart(),
+                              help: AccessibilityLabels.recordingTrimHelp(),
+                              value: RecordingTrim.formatTime(trim.start),
+                              frame: startFrame,
+                              isEnabled: isEnabled,
+                              action: .recordingTrim(.start)),
+            AccessibilityItem(id: "recording.trim.end",
+                              role: .slider,
+                              label: AccessibilityLabels.recordingTrimEnd(),
+                              help: AccessibilityLabels.recordingTrimHelp(),
+                              value: RecordingTrim.formatTime(trim.end),
+                              frame: endFrame,
+                              isEnabled: isEnabled,
+                              action: .recordingTrim(.end))
+        ]
+    }
+
     // MARK: - 遮罩里的标注（只读描述）
 
     /// 每个已落标注一条只读描述（方框 / 椭圆 / 箭头 / 直线 / 画笔 / 文本 / 马赛克）
@@ -685,7 +841,7 @@ enum AccessibilityItems {
     /// 标注的包围盒（视图坐标）：方框 / 椭圆 / 马赛克 / 文本是自身矩形，箭头 / 直线 / 画笔按点集算
     static func annotationFrame(_ annotation: Annotation) -> CGRect {
         switch annotation.shape {
-        case .rectangle(let rect), .ellipse(let rect), .mosaic(let rect), .text(let rect, _, _):
+        case .rectangle(let rect), .ellipse(let rect), .redaction(let rect, _), .text(let rect, _, _):
             return rect
         case .step(let center, _):
             return AnnotationGeometry.stepRect(center: center, lineWidth: annotation.lineWidth)
@@ -780,5 +936,56 @@ enum AccessibilityItems {
             width: max(Int((size.width * scale).rounded()), 0),
             height: max(Int((size.height * scale).rounded()), 0)
         )
+    }
+}
+
+/// 历史截图 3 列网格的键盘导航（纯逻辑，可单测）。
+/// 方向键左右 ±1、上下 ±1 行；Home / End 首尾；PageUp / PageDown 翻 3 行；结果始终夹在 0..<count。
+enum HistoryGridNavigation {
+    enum Move: Equatable {
+        case left
+        case right
+        case up
+        case down
+        case pageUp
+        case pageDown
+        case first
+        case last
+    }
+
+    static let columns = 3
+
+    static func destination(from index: Int, count: Int, move: Move,
+                            columns: Int = HistoryGridNavigation.columns) -> Int? {
+        guard count > 0 else { return nil }
+        let current = min(max(index, 0), count - 1)
+        let cols = max(columns, 1)
+        let next: Int
+        switch move {
+        case .left:
+            next = current - 1
+        case .right:
+            next = current + 1
+        case .up:
+            let candidate = current - cols
+            next = candidate >= 0 ? candidate : current % cols
+        case .down:
+            let candidate = current + cols
+            if candidate < count {
+                next = candidate
+            } else {
+                let sameColumn = (count - 1) - ((count - 1 - (current % cols)) % cols)
+                next = sameColumn >= current ? sameColumn : count - 1
+            }
+        case .pageUp:
+            next = current - cols * 3
+        case .pageDown:
+            next = current + cols * 3
+        case .first:
+            next = 0
+        case .last:
+            next = count - 1
+        }
+        return min(max(next, 0), count - 1)
     }
 }

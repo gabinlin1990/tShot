@@ -10,9 +10,9 @@ enum RecordingOutput {
         var errorDescription: String? {
             switch self {
             case .readFailed(let message):
-                return L10n.t("读取录屏文件失败：\(message)", "Failed to read recording file: \(message)")
+                return L10n.t("读取录屏文件失败：%@", "Failed to read recording file: %@", String(describing: (message)))
             case .writeFailed(let message):
-                return L10n.t("保存录屏文件失败：\(message)", "Failed to save recording file: \(message)")
+                return L10n.t("保存录屏文件失败：%@", "Failed to save recording file: %@", String(describing: (message)))
             }
         }
     }

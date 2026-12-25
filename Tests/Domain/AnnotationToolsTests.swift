@@ -87,11 +87,14 @@ func runAnnotationToolsTests() -> Int {
     tb.expect(brushA == brushB, "画笔标注 Equatable 相等")
     tb.expect(brushA != brushC, "点不同不相等")
 
-    let mosaicA = Annotation(shape: .mosaic(rect: CGRect(x: 0, y: 0, width: 20, height: 20)), color: .white, lineWidth: 12)
-    let mosaicB = Annotation(shape: .mosaic(rect: CGRect(x: 0, y: 0, width: 20, height: 20)), color: .white, lineWidth: 12)
-    let mosaicC = Annotation(shape: .mosaic(rect: CGRect(x: 0, y: 0, width: 20, height: 20)), color: .white, lineWidth: 8)
+    let mosaicRect = CGRect(x: 0, y: 0, width: 20, height: 20)
+    let mosaicA = Annotation(shape: .redaction(rect: mosaicRect, style: .mosaic), color: .white, lineWidth: 12)
+    let mosaicB = Annotation(shape: .redaction(rect: mosaicRect, style: .mosaic), color: .white, lineWidth: 12)
+    let mosaicC = Annotation(shape: .redaction(rect: mosaicRect, style: .mosaic), color: .white, lineWidth: 8)
+    let blurD = Annotation(shape: .redaction(rect: mosaicRect, style: .gaussianBlur), color: .white, lineWidth: 12)
     tb.expect(mosaicA == mosaicB, "马赛克标注 Equatable 相等")
     tb.expect(mosaicA != mosaicC, "格子大小不同不相等")
+    tb.expect(mosaicA != blurD, "打码样式不同不相等")
 
     if tb.failures == 0 {
         print("✅ AnnotationTools \(tb.checks) 项断言全部通过")

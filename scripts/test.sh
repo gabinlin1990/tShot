@@ -1,11 +1,22 @@
 #!/bin/bash
 # 单测：把纯逻辑源码 + 测试文件编成一个命令行程序跑断言。
-# 不需要启动 App，也不需要屏幕录制权限。用法: bash scripts/test.sh
+# 不需要启动 App，也不需要屏幕录制权限。用法:
+#   bash scripts/test.sh                 # 跑全部断言
+#   bash scripts/test.sh --check-docs    # 另校验 docs/TESTING.md 的测试组 / 断言数与实际一致（发版时用）
 # 同一批断言也能在 Xcode 里跑（⌘U）或命令行跑：
 #   DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 #   xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
 # （Xcode 侧由 tShotTests target 里的 tShotHarnessTests 包一层 XCTest，断言代码共用 Tests/ 下的断言文件）
 set -euo pipefail
+
+CHECK_DOCS=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check-docs) CHECK_DOCS=1; shift ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    *) echo "未知参数：$1" >&2; exit 2 ;;
+  esac
+done
 
 cd "$(dirname "$0")/.."
 
@@ -43,6 +54,16 @@ swiftc -O \
   tShot/Domain/AnnotationDocument.swift \
   tShot/Domain/ToolStyleStore.swift \
   tShot/Domain/L10n.swift \
+  tShot/Domain/L10nCatalog.swift \
+  tShot/Domain/L10nCatalogZhHant.swift \
+  tShot/Domain/L10nCatalogJa.swift \
+  tShot/Domain/L10nCatalogKo.swift \
+  tShot/Domain/L10nCatalogFr.swift \
+  tShot/Domain/L10nCatalogDe.swift \
+  tShot/Domain/L10nCatalogEs.swift \
+  tShot/Domain/L10nCatalogPtBR.swift \
+  tShot/Domain/L10nCatalogIt.swift \
+  tShot/Domain/L10nCatalogRu.swift \
   tShot/Domain/SelectionToolbarTooltip.swift \
   tShot/Domain/AccessibilityItems.swift \
   tShot/Domain/RecordingControlLayout.swift \
@@ -76,6 +97,7 @@ swiftc -O \
   tShot/Domain/StatusBarIcon.swift \
   tShot/Domain/TextBoxRenderer.swift \
   tShot/Capabilities/OCR/OCRModels.swift \
+  tShot/Capabilities/OCR/OCRLanguage.swift \
   tShot/Capabilities/OCR/OCRGeometry.swift \
   tShot/Capabilities/OCR/OCRRecognizing.swift \
   tShot/Capabilities/OCR/VisionOCRRecognizer.swift \
@@ -131,6 +153,7 @@ swiftc -O \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
   tShot/Domain/DiagnosticsReport.swift \
   Tests/Support/TestBed.swift \
+  tShot/Domain/AutomationCommand.swift \
   tShot/Domain/ColorValueFormat.swift \
   tShot/Domain/ColorCopyFormatStore.swift \
   tShot/Domain/RecentColorStore.swift \
@@ -169,6 +192,7 @@ swiftc -O \
   Tests/Domain/ScreenSnapshotTests.swift \
   Tests/Domain/L10nTooltipTests.swift \
   Tests/Domain/AccessibilityItemsTests.swift \
+  Tests/Domain/AccessibilityAuditTests.swift \
   Tests/Capabilities/Recording/RecordingTests.swift \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \
   Tests/Capabilities/Recording/RecordingTimelineTests.swift \
@@ -195,8 +219,36 @@ swiftc -O \
   Tests/Domain/SettingsFormLayoutTests.swift \
   Tests/Capabilities/Translation/TranslationTests.swift \
   Tests/Domain/ColorToolsTests.swift \
+  Tests/Domain/AutomationCommandTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 
 echo "==> 运行测试"
-"$OUT_DIR/tests"
+if [ "$CHECK_DOCS" = "0" ]; then
+  "$OUT_DIR/tests"
+else
+  TEST_LOG="$(mktemp "${TMPDIR:-/tmp}/tshot-tests.XXXXXX")"
+  trap 'rm -f "$TEST_LOG"' EXIT
+  "$OUT_DIR/tests" | tee "$TEST_LOG"
+  echo "==> 校验文档测试计数（docs/TESTING.md）"
+  python3 - "$TEST_LOG" docs/TESTING.md <<'PY'
+import re
+import sys
+
+log_path, doc_path = sys.argv[1], sys.argv[2]
+log = open(log_path, encoding="utf-8").read()
+counts = [int(m.group(1)) for m in re.finditer(r"(\d+) 项断言全部通过", log)]
+groups, total = len(counts), sum(counts)
+doc = open(doc_path, encoding="utf-8").read()
+match = re.search(r"当前共 (\d+) 个测试组、(\d+) 项断言", doc)
+if not match:
+    sys.exit("错误：docs/TESTING.md 里找不到「当前共 N 个测试组、M 项断言」")
+doc_groups, doc_total = int(match.group(1)), int(match.group(2))
+if (doc_groups, doc_total) != (groups, total):
+    sys.exit(
+        f"错误：docs/TESTING.md 的测试计数已过时：文档写 {doc_groups} 组 / {doc_total} 项，"
+        f"实际是 {groups} 组 / {total} 项。请同步那一段（顺便补上新增测试组的说明）。"
+    )
+print(f"✅ 文档测试计数一致：{groups} 组 / {total} 项")
+PY
+fi

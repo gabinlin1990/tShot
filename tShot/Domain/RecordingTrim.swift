@@ -1,7 +1,8 @@
+import CoreGraphics
 import Foundation
 
 /// 裁剪条上的两个把手（拖哪个端点在改区间）
-enum RecordingTrimHandle {
+enum RecordingTrimHandle: Equatable, Sendable {
     case start
     case end
 }
@@ -95,6 +96,27 @@ struct RecordingTrim: Equatable, Sendable {
         return min(max(time / totalDuration, 0), 1)
     }
 
+    /// 键盘 / VoiceOver 每次微调把手的步长（秒）：普通 0.1 秒（与显示精度一致），按住 Shift 1 秒
+    static let nudgeStep: TimeInterval = 0.1
+    static let coarseNudgeStep: TimeInterval = 1.0
+
+    /// 用键盘 / VoiceOver 把某个把手挪动 `delta` 秒（夹在 [0, total] 且保持最短时长）
+    func nudging(_ handle: RecordingTrimHandle, by delta: TimeInterval, totalDuration: TimeInterval) -> RecordingTrim {
+        let total = max(0, totalDuration)
+        guard Self.isTrimmable(duration: total) else { return .full(duration: total) }
+        guard delta != 0 else { return clamped(to: total) }
+        switch handle {
+        case .start:
+            let upper = min(max(end - Self.minimumDuration, 0), total)
+            let newStart = min(max(start + delta, 0), upper)
+            return RecordingTrim(start: newStart, end: end).clamped(to: total)
+        case .end:
+            let lower = min(max(start + Self.minimumDuration, 0), total)
+            let newEnd = min(max(end + delta, lower), total)
+            return RecordingTrim(start: start, end: newEnd).clamped(to: total)
+        }
+    }
+
     /// 按裁剪区间换算新时长对应的帧数（按原帧数等比，至少 1 帧、不超过原帧数）
     func estimatedFrameCount(totalFrames: Int, totalDuration: TimeInterval) -> Int {
         guard totalFrames > 0, totalDuration > 0 else { return max(0, totalFrames) }
@@ -120,6 +142,34 @@ struct RecordingTrim: Equatable, Sendable {
     /// 保留时长文案：`保留 3.5 秒` / `3.5s kept`
     var durationText: String {
         let seconds = String(format: "%.1f", duration)
-        return L10n.t("保留 \(seconds) 秒", "\(seconds)s kept")
+        return L10n.t("保留 %@ 秒", "%@s kept", String(describing: (seconds)))
+    }
+}
+
+/// 裁剪条几何（绘制 / 鼠标命中 / 键盘焦点 / 无障碍元素共用这一份，不会对不上）
+enum RecordingTrimLayout {
+    static let handleWidth: CGFloat = 11
+    static let trackHeight: CGFloat = 5
+    /// 下面 18pt 是轨道和把手，上面 18pt 留给拖动/悬停时的时间气泡
+    static let trackAreaHeight: CGFloat = 18
+    static let bubbleHeight: CGFloat = 15
+
+    /// 某个 0...1 位置在轨道上的 x（视图坐标）
+    static func handleCenterX(fraction: Double, width: CGFloat) -> CGFloat {
+        let usable = max(0, width - handleWidth)
+        let clamped = min(max(fraction, 0), 1)
+        return handleWidth / 2 + usable * CGFloat(clamped)
+    }
+
+    /// 把手命中 / 无障碍元素矩形
+    static func handleRect(handle: RecordingTrimHandle, trim: RecordingTrim,
+                           duration: TimeInterval, in bounds: CGRect) -> CGRect {
+        let time = handle == .start ? trim.start : trim.end
+        let fraction = trim.fraction(of: time, totalDuration: duration)
+        let centerX = handleCenterX(fraction: fraction, width: bounds.width)
+        return CGRect(x: bounds.minX + centerX - handleWidth / 2,
+                      y: bounds.minY,
+                      width: handleWidth,
+                      height: trackAreaHeight)
     }
 }

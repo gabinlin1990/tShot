@@ -12,11 +12,29 @@ func runL10nTooltipTests() -> Int {
     // MARK: 1) 语言解析：system 跟首选语言；显式中文/英文覆盖系统
 
     tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["zh-Hans-CN"]), "zh-Hans", "跟随系统：简体中文 → zh-Hans")
-    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["zh-Hant-TW"]), "zh-Hans", "跟随系统：繁体中文也算中文 → zh-Hans")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["zh-Hant-TW"]), "zh-Hant", "跟随系统：繁体中文 → zh-Hant")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["zh-HK"]), "zh-Hant", "跟随系统：香港中文 → zh-Hant")
     tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["en-US"]), "en", "跟随系统：英文 → en")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["ja-JP"]), "ja", "跟随系统：日文 → ja")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["ko-KR"]), "ko", "跟随系统：韩文 → ko")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["fr-FR"]), "fr", "跟随系统：法文 → fr")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["de-DE"]), "de", "跟随系统：德文 → de")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["es-ES"]), "es", "跟随系统：西文 → es")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["pt-BR"]), "pt-BR", "跟随系统：葡文 → pt-BR")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["it-IT"]), "it", "跟随系统：意文 → it")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["ru-RU"]), "ru", "跟随系统：俄文 → ru")
+    tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: ["ar-SA"]), "en", "跟随系统：其它语种 → 回退 en")
     tb.expectEqual(L10n.resolve(language: .system, preferredLanguages: []), "en", "没有首选语言 → 回退 en")
     tb.expectEqual(L10n.resolve(language: .simplifiedChinese, preferredLanguages: ["en-US"]), "zh-Hans", "显式简体中文（系统英文也中文）")
     tb.expectEqual(L10n.resolve(language: .english, preferredLanguages: ["zh-Hans-CN"]), "en", "显式 English（系统中文也英文）")
+    tb.expectEqual(L10n.resolve(language: .traditionalChinese, preferredLanguages: ["en-US"]), "zh-Hant", "显式繁體中文")
+    tb.expectEqual(L10n.resolve(language: .japanese, preferredLanguages: ["en-US"]), "ja", "显式日本語")
+    tb.expectEqual(L10n.resolve(language: .german, preferredLanguages: ["en-US"]), "de", "显式 Deutsch")
+    tb.expectEqual(L10n.resolve(language: .russian, preferredLanguages: ["en-US"]), "ru", "显式 Русский")
+    tb.expectEqual(L10n.languageName(for: "ja"), "日本語", "语言原生名称")
+    tb.expectEqual(AppLanguage.allCases.count, 12, "界面语言 12 项（跟随系统 + 11 种语言）")
+    tb.expect(Set(AppLanguage.allCases.map(\.rawValue)).count == AppLanguage.allCases.count, "界面语言 rawValue 不重复")
+    tb.expect(AppLanguage.allCases.allSatisfy { !$0.displayName.isEmpty }, "每个界面语言有选项名")
 
     // MARK: 2) 取文案
 
@@ -24,6 +42,10 @@ func runL10nTooltipTests() -> Int {
     tb.expectEqual(L10n.t(language: .simplifiedChinese, preferredLanguages: [], "中文", "English"), "中文", "中文取中文文案")
     tb.expectEqual(L10n.t(language: .system, preferredLanguages: ["zh-Hans-CN"], "中文", "English"), "中文", "跟随中文系统 → 中文")
     tb.expectEqual(L10n.t(language: .system, preferredLanguages: ["en-US"], "中文", "English"), "English", "跟随英文系统 → 英文")
+    tb.expectEqual(L10n.format("A %@ B %@", arguments: ["1", "2"]), "A 1 B 2", "顺序占位符替换")
+    tb.expectEqual(L10n.format("%2$@ × %1$@", arguments: ["W", "H"]), "H × W", "位置占位符可换序")
+    tb.expectEqual(L10n.format("100% %@", arguments: ["ok"]), "100% ok", "字面 % 保留，仅替换 %@")
+    tb.expectEqual(L10n.format("%@ %@", arguments: ["only"]), "only %@", "参数不足时多余占位符原样保留")
 
     // MARK: 3) 工具栏悬停说明（临时切换语言，结束恢复）
 
@@ -62,6 +84,8 @@ func runL10nTooltipTests() -> Int {
     tb.expectContains(SelectionToolbarTooltip.tip(for: .longCapture), "Scrolling capture", "英文：长截图说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "Font size: 24 (drag)", "英文：文本滑块说明带字号")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "Mosaic block size: 12 (drag)", "英文：马赛克滑块说明带格子大小")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, redactionStyle: .gaussianBlur, value: 12),
+                   "Blur radius: 12 (drag)", "英文：高斯模糊滑块说明带模糊半径")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "Line width: 4 (drag)", "英文：线宽滑块说明")
 
     L10n.language = .simplifiedChinese
@@ -79,6 +103,10 @@ func runL10nTooltipTests() -> Int {
                  "中文：确认说明跟随确认动作（保存）")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .rectangle, value: 4), "线宽：4（拖动调整）", "中文：线宽滑块说明")
     tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .text, value: 24), "字号：24（拖动调整）", "中文：字号滑块说明")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, value: 12), "马赛克格子大小：12（拖动调整）", "中文：马赛克滑块说明")
+    tb.expectEqual(SelectionToolbarTooltip.sliderTip(kind: .mosaic, redactionStyle: .gaussianBlur, value: 12),
+                   "模糊半径：12（拖动调整）", "中文：高斯模糊滑块说明")
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .mosaicType), "打码类型", "中文：打码类型按钮标签")
 
     // MARK: 3.5) 错误文案 / 长截图状态也随语言
 
@@ -109,9 +137,44 @@ func runL10nTooltipTests() -> Int {
 
     tb.expectEqual(AppLanguage.simplifiedChinese.displayName, "简体中文", "中文选项名固定")
     tb.expectEqual(AppLanguage.english.displayName, "English", "英文选项名固定")
+    tb.expectEqual(AppLanguage.japanese.displayName, "日本語", "日本語选项名固定")
+    tb.expectEqual(AppLanguage.traditionalChinese.displayName, "繁體中文", "繁體中文选项名固定")
     tb.expectEqual(AppLanguage.system.displayName, "跟随系统", "中文界面下：跟随系统")
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
+
+    // MARK: 5) 新增界面语言译文表（每个语言 536 条，占位符数量与英文一致）
+
+    for lang in L10nCatalog.languages {
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 536, "\(lang) 译文条目数完整")
+        let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
+        tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
+        var allHavePlaceholders = true
+        for key in L10nCatalog.keys(for: lang) {
+            guard let value = L10nCatalog.translation(for: key, language: lang), !value.isEmpty else {
+                allHavePlaceholders = false
+                break
+            }
+            let enPart = key.components(separatedBy: "\u{1F}").last ?? ""
+            let enAt = enPart.filter { $0 == "@" }.count
+            let valAt = value.filter { $0 == "@" }.count
+            if enAt != valAt {
+                allHavePlaceholders = false
+                break
+            }
+        }
+        tb.expect(allHavePlaceholders, "\(lang) 译文全部非空且占位符数量与英文一致")
+    }
+    tb.expectEqual(L10nCatalog.translation(for: "截图\u{1F}Capture", language: "ja"), "キャプチャ", "日文：截图 → キャプチャ")
+    tb.expectEqual(L10nCatalog.translation(for: "已保存 %@\u{1F}Saved %@", language: "ru")?.contains("%@"), true, "俄文保留占位符")
+    L10n.language = .japanese
+    tb.expectEqual(L10n.effectiveLanguage, "ja", "切到日本語后生效语言 = ja")
+    let savedJa = L10n.t("已保存 %@", "Saved %@", "foo")
+    tb.expect(savedJa.contains("foo") && !savedJa.contains("%@"), "日文带占位符文案会替换参数")
+    L10n.language = .russian
+    tb.expectEqual(L10n.effectiveLanguage, "ru", "切到Русский后生效语言 = ru")
+    tb.expect(L10n.t("截图", "Capture") != "Capture", "俄文界面取译文而不是英文")
+    L10n.language = .simplifiedChinese
 
     if tb.failures == 0 {
         print("✅ L10n & Tooltip \(tb.checks) 项断言全部通过")

@@ -14,6 +14,7 @@ private let testRunners: [() -> Int] = [
     runColorPickerStateTests, runTextEditingStateTests, runSelectionSnapTests,
     runSelectionNumericEditTests, runColorMagnifierTests, runSelectionCursorTests,
     runSelectionOverlayLayoutTests, runScreenSnapshotTests, runAccessibilityItemsTests,
+    runL10nTooltipTests,
     runRecordingTests, runRecordingAudioTests, runRecordingTimelineTests,
     runShelfStoreTests, runCrossScreenComposeTests, runCrossScreenStitchTests,
     runCrossScreenCombineTests, runMultiWindowCaptureTests,
@@ -23,6 +24,8 @@ private let testRunners: [() -> Int] = [
     runRecordingTrimTests, runRecordingTrimExportTests, runAutoScrollPlanTests,
     runOutputTransformTests, runFileNameTemplateTests, runColorToolsTests,
     runVersionedSnapshotStoreTests, runSettingsFormLayoutTests, runTranslationTests,
+    runAutomationCommandTests,
+    runAccessibilityAuditTests,
 ]
 let failedCount = testRunners.reduce(0) { $0 + $1() }
 exit(failedCount == 0 ? 0 : 1)

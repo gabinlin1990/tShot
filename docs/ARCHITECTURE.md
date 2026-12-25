@@ -9,10 +9,12 @@
 ```
 tShot/
 ├── App/                # 应用入口与 App 级基础设施
-│   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture）
+│   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture / +Automation）
+│   ├── AutomationIntents.swift（快捷指令 AppIntents + AppShortcutsProvider 薄壳）
 │   ├── HotKeyCenter.swift、ScreenPermission.swift
 │   └── LaunchAtLoginService.swift、FirstLaunchGuideWindowController.swift
-├── Domain/             # 纯逻辑层（71 个文件，全部有/可写单测）
+├── Domain/             # 纯逻辑层（86 个文件，全部有/可写单测）
+│   ├── 系统自动化：AutomationCommand（动作表 + tshot:// 解析 + AutomationBusyState / AutomationPolicy 互斥策略）
 │   ├── 选区几何/交互/吸附/光标/放大镜/覆盖层布局：SelectionGeometry、SelectionInteraction、SelectionDragState（手势期临时状态）、SelectionTooltipState（悬停气泡状态机）、ColorPickerState（色盘 HSV 取值）、TextEditingState（文本编辑值状态）、SelectionSnap、SelectionCursor、ColorMagnifier、SelectionOverlayLayout、SelectionToolbarLayout、SelectionToolbarPainter(纯绘制参数)
 │   ├── 跨屏合成：CrossScreenCompose、CrossScreenCombine（两块屏各一个选区的拼接：按屏幕位置 / 选择顺序、1x+2x 归一、空白透明）
 │   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级、出图方式与选择条布局）、MultiWindowCompose（独立截图：完整窗口网格平铺方案 + 拼图 / 壁纸底板 / 空白透明；按实际遮罩出图 maskedImage）
@@ -21,15 +23,16 @@ tShot/
 │   ├── 设置页排版：SettingsFormLayout（行高由界面按字体实测传入；分区高度 / 页面高度 / 行与分区槽位自上而下计算，文案换行自动撑高、不重叠）
 │   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（原始分辨率冻结快照：整屏原图 1:1 存 mmap 临时映射、遮罩底图原生像素显示）、ScreenshotOutput、ShelfStore（暂存读写 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
-│   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 中英标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定）
+│   ├── 长截图/录屏纯逻辑入口：LongCapturePreviewLayout、RecordingOptionsStore、L10n / L10nCatalog（中英源码 + `%@` 占位符 + 9 份译文表，11 种界面语言）、HotKeyConfig、HotKeyConflict、SelectionShortcuts（键位唯一事实源 + 录制校验 + 版本化 JSON 持久化 + 各语言标题/说明/速查行）、ToolStyleStore、HistoryStack、StatusBar*、DiagnosticsReport、FirstLaunchGuide、LaunchAtLoginStore、NSScreen+Display、PanelStyle（含 Reduce Motion 时长判定 + Increase Contrast / Reduce Transparency 统一调色板 `DisplayOptions` / `Palette`）
 ├── UI/                 # AppKit 视图与窗口控制器
 │   ├── SelectionView（+Layers 分层渲染 / +Annotations / +Interaction / +AnnotationEditing / +Keyboard / +Overlay / +Styling / +ShortcutHelp / +NumericEdit）、MaskWindow、SelectionCursor+AppKit
-│   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement + VoiceOver announcement 统一出口）
+│   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement + VoiceOver announcement / 焦点环统一出口）；录屏控制条 / 预览裁剪条 / 状态项 / 输出提示、OCR 进度与结果、历史网格 / 空态、长截图预览面板均带键盘焦点循环与 VoiceOver 标签；`PanelStyle.refreshAppearance()` 在系统辅助功能显示选项变化时重画所有浮窗
 │   ├── FloatingPanel（无边框浮窗唯一配置入口：borderless+nonactivating、isFloatingPanel 先于 level、collectionBehavior 三件套）—— 控制条 / 倒计时 HUD / 通知 / 识别进度 / 预览 / 贴图共用
 │   ├── SettingsWindowController（+Pages 表单自动排版：makeSection 收集行，addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls 按内容实测行高，y / 分区高度交给 SettingsFormLayout）、SettingsSectionView、HelpButton（`?` 说明按钮：悬停 tooltip / 点击气泡 / 读屏同文案）、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController
 │   ├── PinWindowController、PinManager、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController
 │   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗 + 翻译行 / 原文译文切换）
+│   ├── AutomationToastController（自动化入口错误轻提示，顶部居中、非阻塞）
 │   └── ThumbnailNotificationController
 ├── Flows/              # 流程编排（把能力层 + 界面串起来）
 │   ├── CaptureFlowController.swift（截图：冻结屏 → 遮罩 → 取消/保存/贴图/长截图/跨屏合成/自存/通知；`start(ocr:)` 全局 OCR 选区自动识别）
@@ -43,6 +46,7 @@ tShot/
 │   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
 │   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏
 ├── Assets.xcassets / Base.lproj
+Config/Info.plist       # 静态 Info.plist：CFBundleURLTypes 注册 tshot://（其余键与旧生成值对齐）
 Tests/                  # 所有测试代码（单个根目录，按模块分好）
 ├── Domain/             # 纯逻辑层断言（大部分 *Tests.swift 在这）
 ├── Capabilities/       # 能力层断言：OCR/ · Translation/ · Recording/ · LongCapture/
@@ -53,9 +57,23 @@ docs/                   # 文档（本目录）
 
 > 拆分说明：`SettingsWindowController` 拆出 `HotKeyRecorderView` / `SelectionShortcutRecorderView` / `SettingsSectionView`；`AppDelegate` 按职责拆成 `+Menu` / `+Pins` / `+Settings` / `+Capture`；`SelectionView+Interaction` 拆出 `+AnnotationEditing` / `+Keyboard` / `+ShortcutHelp`；`RecordingFlowController` 拆出 `+Preview` / `+Alerts`；`RecordingAudioMixer` 拆出 `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` 三个文件。
 
+## 系统级自动化入口
+
+```
+快捷指令 AppIntents / tshot:// URL
+  → AutomationURLParser 解析成 AutomationCommand（8 个动作，`Domain/AutomationCommand.swift`）
+  → AppDelegate+Automation 统一路由：AutomationPolicy 按各 flow 的 isBusy 判互斥（忙碌拒绝）
+  → 复用现有入口方法（startCapture / startFullScreenCapture / startWindowCapture / startOCR /
+    startColorPicker / pinLatestScreenshot / openHistoryWindow / repeatLastCapture）
+```
+
+- URL Scheme 注册在静态 `Config/Info.plist` 的 `CFBundleURLTypes`（scheme `tshot`），`application(_:open:)` 接收；未完成启动前先缓存，`applicationDidFinishLaunching` 末尾补发。
+- 快捷指令（`App/AutomationIntents.swift`）：每个动作一个 `AppIntent`，只把命令交给同一路由；标题 / 描述 / 短语走系统本地化资源（en / zh-Hans `Localizable.strings`），不另起业务文案。
+- 只触发不返回结果；录制控制不在自动化动作表内。
+
 ## 能力层一览
 
-- **OCR**（`Capabilities/OCR/`）：`OCRModels`（含 `OCRDependency` 依赖库 / 最低版本）/ `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService`（调用前依赖校验）/ `OCRCrop` / `OCROptionsStore`
+- **OCR**（`Capabilities/OCR/`）：`OCRModels`（含 `OCRDependency` 依赖库 / 最低版本）/ `OCRLanguage`（20 种主流识别语言目录 + 按系统 Vision 支持过滤）/ `OCRGeometry` / `OCRRecognizing` / `VisionOCRRecognizer` / `OCRService`（调用前依赖校验）/ `OCRCrop` / `OCROptionsStore`（精度 + 识别语言快照）
 - **Translation**（`Capabilities/Translation/`）：`TranslationModels`（语种 / 方向 / 可用状态 / `TranslationDirectionPolicy` 方向策略 / `TranslationBatchPlanner` 按行批量回填 / `TranslationFailure`）/ `TranslationLanguageDetector`（NaturalLanguage 本机识别文本语种）/ `TextTranslating`（窄协议）/ `TranslationService`（按系统版本造翻译器，macOS 14 返回 nil）/ `SystemTextTranslator`（macOS 15+：`LanguageAvailability` 判方向可用状态，借透明 SwiftUI `.translationTask` 宿主取得 `TranslationSession` 批量翻译；界面侧不直接 import Translation / SwiftUI）
 - **Capture**（`Capabilities/Capture/`）：`ScreenCapturer`（逐屏冻结截图 / 按像素矩形裁剪 / 自家窗口排除白名单 / 多窗口 `captureWindows` 一次列内容逐窗抓完整窗口）、`DesktopWallpaper`（多窗口「桌面壁纸当底板」：按屏读桌面壁纸 aspect-fill 到画布像素尺寸）
 - **OCR 界面与编排**（不在能力层）：`OCRProgressHUD`、`OCRResultPanelController`（`UI/`，含翻译行 / 原文译文切换）、`OCRSelectionService`（`Flows/`，给结果浮窗注入 `TranslationService.makeTranslator()`）

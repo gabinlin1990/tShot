@@ -247,4 +247,13 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runTranslationTests(), 0, "翻译方向 / 批量回填 / 语种识别断言有失败")
     }
 
+    func testAutomationCommand() {
+        XCTAssertEqual(runAutomationCommandTests(), 0, "系统自动化入口解析 / 互斥断言有失败")
+    }
+
+    func testAccessibilityAudit() {
+        XCTAssertEqual(runAccessibilityAuditTests(), 0, "无障碍补充检查（对比度 / 透明度 / 焦点 / 浮窗）断言有失败")
+    }
+    }
+
 }

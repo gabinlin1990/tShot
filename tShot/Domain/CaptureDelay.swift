@@ -24,7 +24,7 @@ enum CaptureDelay: Int, CaseIterable, Sendable {
     var menuTitle: String {
         switch self {
         case .off: return L10n.t("关闭（立即截图）", "Off (immediate)")
-        default: return L10n.t("\(rawValue) 秒", "\(rawValue)s")
+        default: return L10n.t("%@ 秒", "%@s", String(describing: (rawValue)))
         }
     }
 

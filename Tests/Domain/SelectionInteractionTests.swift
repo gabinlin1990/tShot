@@ -15,7 +15,8 @@ func runSelectionInteractionTests() -> Int {
     let brushAnn = Annotation(shape: .brush(points: [CGPoint(x: 110, y: 110), CGPoint(x: 160, y: 110)]), color: red, lineWidth: 4)
     let textAnn = Annotation(shape: .text(rect: CGRect(x: 200, y: 200, width: 60, height: 24), text: "hi", fontFamily: ""),
                              color: red, lineWidth: 20)
-    let mosaicAnn = Annotation(shape: .mosaic(rect: CGRect(x: 110, y: 210, width: 40, height: 30)), color: .white, lineWidth: 10)
+    let mosaicAnn = Annotation(shape: .redaction(rect: CGRect(x: 110, y: 210, width: 40, height: 30), style: .mosaic),
+                               color: .white, lineWidth: 10)
 
     // MARK: 1) 无标注、无工具：选区内部移动 / 手柄拉伸 / 外部重新框选
 

@@ -92,6 +92,28 @@ func runToolbarLayoutTests() -> Int {
     tb.expect(m.sliderTrackRect != nil, "马赛克有格子大小滑块")
     tb.expectClose(m.frame.width, 432, "马赛克属性区宽 432（toolsRowWidth 更大）")
 
+    // 高斯模糊：同属打码工具，保留类型按钮与滑块，不显示颜色圆点
+    let blurLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                  styleKind: .mosaic, toolCount: 5, colorCount: 5,
+                                                  redactionStyle: .gaussianBlur)
+    guard let blur = blurLayout else { tb.expect(false, "高斯模糊应能布局"); return tb.failures }
+    tb.expect(blur.colorRects.isEmpty && blur.customColorRect == nil, "高斯模糊不显示颜色区")
+    tb.expect(blur.typeButtonRect != nil && blur.sliderTrackRect != nil, "高斯模糊显示类型按钮与滑块")
+
+    // 纯色色块：显示颜色区（默认色点 + 色盘），不显示大小滑块，类型按钮仍在
+    let solidLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                   styleKind: .mosaic, toolCount: 5, colorCount: 5,
+                                                   redactionStyle: .solidFill)
+    guard let solid = solidLayout else { tb.expect(false, "纯色色块应能布局"); return tb.failures }
+    tb.expectEqual(solid.colorRects.count, 5, "纯色色块显示 5 个颜色圆点")
+    tb.expect(solid.customColorRect != nil, "纯色色块有色盘按钮")
+    tb.expect(solid.typeButtonRect != nil, "纯色色块显示类型按钮")
+    tb.expect(solid.sliderTrackRect == nil && solid.sliderValueRect == nil && solid.sliderHitRect() == nil,
+              "纯色色块不显示大小滑块与命中区")
+    tb.expect(!solid.colorRects.isEmpty && solid.typeButtonRect!.minX > solid.customColorRect!.maxX,
+              "纯色色块：类型按钮在颜色区右侧")
+    tb.expectClose(solid.frame.width, 432, "纯色色块属性区宽 432（toolsRowWidth 更大）")
+
     let rectLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
                                                   styleKind: .rectangle, toolCount: 5, colorCount: 5)
     guard let r = rectLayout else { tb.expect(false, "方框工具应能布局"); return tb.failures }

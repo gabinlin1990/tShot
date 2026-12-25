@@ -15,6 +15,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     private var thumbnailLoadToken = 0
     /// 暂存变化通知（新截图入库 / 删除 / 清空）→ 窗口打开时实时刷新网格
     private var shelfObserver: NSObjectProtocol?
+    /// Increase Contrast / Reduce Transparency 等辅助功能显示选项变化 → 刷新卡片描边与配色
+    private var displayOptionsObserver: NSObjectProtocol?
 
     private let collectionView = HistoryCollectionView()
     private let scrollView = NSScrollView()
@@ -46,12 +48,18 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
         super.init(window: window)
         window.delegate = self
+        window.initialFirstResponder = collectionView
         buildContent()
         localize()
         shelfObserver = NotificationCenter.default.addObserver(
             forName: ShelfStore.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.shelfDidChange()
+        }
+        displayOptionsObserver = NotificationCenter.default.addObserver(
+            forName: PanelStyle.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refreshForDisplayOptionsChange()
         }
     }
 
@@ -62,6 +70,9 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     deinit {
         if let shelfObserver {
             NotificationCenter.default.removeObserver(shelfObserver)
+        }
+        if let displayOptionsObserver {
+            NotificationCenter.default.removeObserver(displayOptionsObserver)
         }
     }
 
@@ -86,9 +97,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         collectionView.delegate = self
         // 可把缩略图拖到 Finder / 其它 App（拖出的是暂存里的原 PNG 文件）
         collectionView.setDraggingSourceOperationMask(.copy, forLocal: false)
+        collectionView.setAccessibilityLabel(AccessibilityLabels.historyGrid())
+        collectionView.setAccessibilityHelp(AccessibilityLabels.historyGridHelp())
         collectionView.onMenuForEvent = { [weak self] event in self?.contextMenu(for: event) }
         collectionView.onDoubleClick = { [weak self] indexPath in self?.doubleClicked(indexPath) }
-        collectionView.onMoveSelection = { [weak self] delta in self?.moveSelection(by: delta) }
+        collectionView.onMove = { [weak self] move in self?.moveSelection(move) }
         collectionView.onDeleteSelection = { [weak self] in self?.deleteSelected() }
         collectionView.onQuickLook = { [weak self] in self?.toggleQuickLook() }
 
@@ -114,6 +127,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         emptyIcon.symbolConfiguration = .init(pointSize: 42, weight: .regular)
         emptyIcon.contentTintColor = .tertiaryLabelColor
         emptyIcon.imageScaling = .scaleProportionallyUpOrDown
+        emptyIcon.setAccessibilityElement(false)
         emptyContainer.addSubview(emptyIcon)
         emptyTitle.alignment = .center
         emptyTitle.font = NSFont.systemFont(ofSize: 14, weight: .medium)
@@ -158,6 +172,12 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         closeButton.keyEquivalent = "\u{1b}"
         content.addSubview(closeButton)
 
+        // 显式键盘焦点顺序：网格 → 复制 → 贴图 → 关闭 → 回到网格（Tab / Shift+Tab）
+        collectionView.nextKeyView = copyButton
+        copyButton.nextKeyView = pinButton
+        pinButton.nextKeyView = closeButton
+        closeButton.nextKeyView = collectionView
+
         layoutChrome(in: content.bounds)
     }
 
@@ -187,10 +207,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         pinButton.title = L10n.t("贴到屏幕", "Pin to Screen")
         closeButton.title = L10n.t("关闭", "Close")
         emptyTitle.stringValue = L10n.t("暂无历史截图", "No screenshot history yet")
-        emptyHint.stringValue = L10n.t(
-            "截图成功后会自动存入这里（最多 \(ShelfStore.loadMaxCount()) 张，可在 设置 → 截图 里调整）。",
-            "Successful captures are stored here automatically (up to \(ShelfStore.loadMaxCount()); adjust in Settings → Capture)."
-        )
+        emptyHint.stringValue = L10n.t("截图成功后会自动存入这里（最多 %@ 张，可在 设置 → 截图 里调整）。", "Successful captures are stored here automatically (up to %@; adjust in Settings → Capture).", String(describing: (ShelfStore.loadMaxCount())))
     }
 
     // MARK: - 数据
@@ -257,8 +274,14 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         emptyContainer.isHidden = !isEmpty
         summaryLabel.stringValue = isEmpty
             ? ""
-            : L10n.t("共 \(entries.count) 张 · 双击复制 · 空格预览 · Delete 删除",
-                     "\(entries.count) stored · double-click copies · Space previews · Delete removes")
+            : L10n.t("共 %@ 张 · 双击复制 · 空格预览 · Delete 删除", "%@ stored · double-click copies · Space previews · Delete removes", String(describing: (entries.count)))
+        if isEmpty {
+            summaryLabel.setAccessibilityElement(false)
+        } else {
+            summaryLabel.setAccessibilityElement(true)
+            summaryLabel.setAccessibilityLabel(L10n.t("共 %@ 张历史截图", "%@ screenshots stored", String(describing: (entries.count))))
+        }
+        updateEmptyStateAccessibility()
         if let content = window?.contentView {
             layoutChrome(in: content.bounds)
         }
@@ -282,11 +305,28 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         window?.makeFirstResponder(collectionView)
     }
 
+    /// 打开时空网格也要让 VoiceOver 读到「暂无历史截图」而不是一个空列表
+    private func updateEmptyStateAccessibility() {
+        emptyContainer.setAccessibilityElement(true)
+        emptyContainer.setAccessibilityRole(.group)
+        emptyContainer.setAccessibilityLabel(L10n.t("暂无历史截图", "No screenshot history yet"))
+        emptyContainer.setAccessibilityHelp(emptyHint.stringValue)
+    }
+
     /// 设置里切换语言时刷新窗口文案
     func refreshForLanguage() {
         localize()
         updateEmptyState()
         updateActionButtons()
+    }
+
+    /// Increase Contrast / Reduce Transparency 变化：重画网格卡片与空态
+    private func refreshForDisplayOptionsChange() {
+        for indexPath in collectionView.indexPathsForVisibleItems() {
+            (collectionView.item(at: indexPath) as? HistoryThumbnailItem)?.refreshAppearance()
+        }
+        window?.contentView?.needsDisplay = true
+        collectionView.needsDisplay = true
     }
 
     // MARK: - 操作
@@ -355,11 +395,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         return menu
     }
 
-    /// 方向键切换选中（左右 ±1，上下按网格 3 列 ±3），选中项滚进可见区
-    private func moveSelection(by delta: Int) {
+    /// 方向键 / PageUp / PageDown / Home / End 切换选中，选中项滚进可见区
+    private func moveSelection(_ move: HistoryGridNavigation.Move) {
         guard !entries.isEmpty else { return }
         let current = selectedID.flatMap { id in entries.firstIndex(where: { $0.id == id }) } ?? 0
-        let next = min(max(current + delta, 0), entries.count - 1)
+        guard let next = HistoryGridNavigation.destination(from: current, count: entries.count, move: move) else { return }
         let indexPath = IndexPath(item: next, section: 0)
         collectionView.selectItems(at: [indexPath], scrollPosition: [.nearestHorizontalEdge, .nearestVerticalEdge])
         selectedID = entries[next].id
@@ -506,11 +546,11 @@ extension HistoryWindowController: QLPreviewPanelDataSource, QLPreviewPanelDeleg
     }
 }
 
-/// 历史网格：接管右键菜单（按点击位置选中）与双击（复制并关闭）
+/// 历史网格：接管右键菜单（按点击位置选中）、双击、键盘导航与焦点切换
 private final class HistoryCollectionView: NSCollectionView {
     var onMenuForEvent: ((NSEvent) -> NSMenu?)?
     var onDoubleClick: ((IndexPath) -> Void)?
-    var onMoveSelection: ((Int) -> Void)?
+    var onMove: ((HistoryGridNavigation.Move) -> Void)?
     var onDeleteSelection: (() -> Void)?
     var onQuickLook: (() -> Void)?
 
@@ -518,10 +558,21 @@ private final class HistoryCollectionView: NSCollectionView {
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 123: onMoveSelection?(-1); return   // ←
-        case 124: onMoveSelection?(1); return    // →
-        case 125: onMoveSelection?(3); return    // ↓（3 列网格）
-        case 126: onMoveSelection?(-3); return   // ↑
+        case 48:                                 // Tab / Shift+Tab：在网格与底部按钮之间切换焦点
+            if event.modifierFlags.contains(.shift) {
+                window?.selectPreviousKeyView(self)
+            } else {
+                window?.selectNextKeyView(self)
+            }
+            return
+        case 123: onMove?(.left); return         // ←
+        case 124: onMove?(.right); return        // →
+        case 125: onMove?(.down); return         // ↓（3 列网格）
+        case 126: onMove?(.up); return           // ↑
+        case 116: onMove?(.pageUp); return       // Page Up
+        case 121: onMove?(.pageDown); return     // Page Down
+        case 115: onMove?(.first); return        // Home
+        case 119: onMove?(.last); return         // End
         case 51, 117:                            // Delete / Backspace / 前向删除
             onDeleteSelection?()
             return
@@ -582,6 +633,7 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
         placeholderView.symbolConfiguration = .init(pointSize: 28, weight: .regular)
         placeholderView.contentTintColor = .tertiaryLabelColor
         placeholderView.imageScaling = .scaleProportionallyUpOrDown
+        placeholderView.setAccessibilityElement(false)
         placeholderView.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(placeholderView)
 
@@ -589,8 +641,14 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
         captionLabel.textColor = .secondaryLabelColor
         captionLabel.alignment = .center
         captionLabel.lineBreakMode = .byTruncatingMiddle
+        captionLabel.setAccessibilityElement(false)
         captionLabel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(captionLabel)
+
+        thumbView.setAccessibilityElement(false)
+        root.setAccessibilityElement(true)
+        root.setAccessibilityRole(.group)
+        root.setAccessibilityHelp(AccessibilityLabels.historyEntryHelp())
 
         NSLayoutConstraint.activate([
             thumbView.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
@@ -619,23 +677,40 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
         placeholderView.isHidden = thumbnail != nil
         let time = Self.timeFormatter.string(from: entry.createdAt)
         captionLabel.stringValue = "\(time) · \(entry.pixelWidth)×\(entry.pixelHeight)"
+        view.setAccessibilityLabel(AccessibilityLabels.historyEntry(time: time,
+                                                                     pixelWidth: entry.pixelWidth,
+                                                                     pixelHeight: entry.pixelHeight))
+        view.setAccessibilityHelp(AccessibilityLabels.historyEntryHelp())
+        view.setAccessibilityIdentifier("history.item.\(entry.id)")
     }
 
     private var isHovered = false
 
+    /// 辅助功能显示选项变化时由窗口控制器调用
+    func refreshAppearance() {
+        updateAppearance()
+    }
+
     private func updateAppearance() {
+        let increaseContrast = PanelStyle.currentPalette.options.increaseContrast
+        let reduceTransparency = PanelStyle.currentPalette.options.reduceTransparency
         view.layer?.cornerRadius = 8
         if isSelected {
-            view.layer?.borderWidth = 2
+            view.layer?.borderWidth = increaseContrast ? 3 : 2
             view.layer?.borderColor = NSColor.controlAccentColor.cgColor
-            view.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.10).cgColor
+            view.layer?.backgroundColor = NSColor.controlAccentColor
+                .withAlphaComponent(increaseContrast ? 0.22 : (reduceTransparency ? 0.14 : 0.10)).cgColor
         } else if isHovered {
-            view.layer?.borderWidth = 1
-            view.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.45).cgColor
-            view.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+            view.layer?.borderWidth = increaseContrast ? 2 : 1
+            view.layer?.borderColor = NSColor.controlAccentColor
+                .withAlphaComponent(increaseContrast ? 0.80 : 0.45).cgColor
+            view.layer?.backgroundColor = NSColor.labelColor
+                .withAlphaComponent(increaseContrast ? 0.10 : 0.035).cgColor
         } else {
-            view.layer?.borderWidth = 1
-            view.layer?.borderColor = NSColor.separatorColor.cgColor
+            view.layer?.borderWidth = increaseContrast ? 2 : 1
+            view.layer?.borderColor = increaseContrast
+                ? NSColor.labelColor.withAlphaComponent(0.55).cgColor
+                : NSColor.separatorColor.cgColor
             view.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
         }
     }

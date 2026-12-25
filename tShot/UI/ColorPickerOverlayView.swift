@@ -248,7 +248,7 @@ final class ColorPickerOverlayView: NSView {
     func infoText(pixelX: Int, pixelY: Int, colorText: String) -> NSAttributedString {
         NSAttributedString(string: "\(pixelX), \(pixelY)   \(colorText)", attributes: [
             .font: ColorPickerOverlayView.magnifierInfoFont,
-            .foregroundColor: NSColor(white: 1, alpha: 0.92)
+            .foregroundColor: PanelStyle.currentPalette.textPrimary
         ])
     }
 
@@ -295,12 +295,13 @@ private final class ColorPickerMagnifierView: NSView {
         let lens = ColorMagnifier.lensRect(in: panel)
         let info = ColorMagnifier.infoRect(in: panel)
 
-        // 面板：深色底 + 细边
-        let panelPath = NSBezierPath(roundedRect: panel.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
-        NSColor(white: 0.06, alpha: 0.92).setFill()
+        // 面板：统一面板配色（Increase Contrast / Reduce Transparency 自动适配）
+        let palette = PanelStyle.currentPalette
+        let panelPath = PanelStyle.panelPath(in: panel, cornerRadius: 7, borderWidth: palette.borderWidth)
+        palette.fillColor.setFill()
         panelPath.fill()
-        NSColor(white: 1, alpha: 0.22).setStroke()
-        panelPath.lineWidth = 1
+        palette.borderColor.setStroke()
+        panelPath.lineWidth = palette.borderWidth
         panelPath.stroke()
 
         // 镜片：最近邻放大 + 网格 + 光标处像素白框（与选区放大镜同一套画法）
@@ -386,16 +387,17 @@ private final class ColorPickerRecentPanelView: NSView {
         let origin = row.panel.origin
         func local(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: -origin.x, dy: -origin.y) }
 
-        let panelPath = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
-        NSColor(white: 0.06, alpha: 0.78).setFill()
+        let palette = PanelStyle.currentPalette
+        let panelPath = PanelStyle.panelPath(in: bounds, cornerRadius: 7, borderWidth: palette.borderWidth)
+        palette.fillColor.setFill()
         panelPath.fill()
-        NSColor(white: 1, alpha: 0.16).setStroke()
-        panelPath.lineWidth = 1
+        palette.borderColor.setStroke()
+        panelPath.lineWidth = palette.borderWidth
         panelPath.stroke()
 
         let title = NSAttributedString(string: L10n.t("最近取色", "Recent colors"), attributes: [
             .font: NSFont.systemFont(ofSize: 10, weight: .medium),
-            .foregroundColor: NSColor(white: 1, alpha: 0.68)
+            .foregroundColor: palette.textSecondary
         ])
         let titleRect = local(row.title)
         title.draw(at: CGPoint(x: titleRect.minX, y: titleRect.midY - title.size().height / 2))
@@ -422,7 +424,7 @@ private final class ColorPickerHintView: NSView {
     func setText(_ string: String) {
         text = NSAttributedString(string: string, attributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor(white: 1, alpha: 0.9)
+            .foregroundColor: PanelStyle.currentPalette.textPrimary
         ])
         textSize = text.size()
         needsDisplay = true
@@ -432,11 +434,12 @@ private final class ColorPickerHintView: NSView {
     var contentSize: CGSize { textSize }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        NSColor(white: 0.06, alpha: 0.74).setFill()
+        let palette = PanelStyle.currentPalette
+        let path = PanelStyle.panelPath(in: bounds, cornerRadius: 8, borderWidth: palette.borderWidth)
+        palette.fillColor.setFill()
         path.fill()
-        NSColor(white: 1, alpha: 0.16).setStroke()
-        path.lineWidth = 1
+        palette.borderColor.setStroke()
+        path.lineWidth = palette.borderWidth
         path.stroke()
         text.draw(at: CGPoint(x: (bounds.width - text.size().width) / 2,
                               y: (bounds.height - text.size().height) / 2))

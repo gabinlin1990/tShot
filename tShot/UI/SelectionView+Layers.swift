@@ -505,7 +505,7 @@ extension SelectionView {
     func annotationOverlayBounds(_ annotation: Annotation, includeHandles: Bool = false) -> CGRect? {
         var rect = CGRect.null
         switch annotation.shape {
-        case .rectangle(let r), .ellipse(let r), .mosaic(let r):
+        case .rectangle(let r), .ellipse(let r), .redaction(let r, _):
             rect = r
         case .text(let r, _, _):
             rect = r
@@ -623,6 +623,7 @@ extension SelectionView {
                     canRedo: history.canRedo,
                     style: currentStyle(),
                     styleKind: styleKind(),
+                    redactionStyle: currentRedactionStyle(),
                     isPickerOpen: session.isPickerOpen,
                     textFontFamily: styleStore.textFontFamily,
                     hoveredItem: hoveredToolbarItem

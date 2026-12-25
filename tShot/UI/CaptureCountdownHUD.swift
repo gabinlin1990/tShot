@@ -25,7 +25,7 @@ final class CaptureCountdownHUD {
     }
 
     func update(seconds: Int) {
-        contentView.text = L10n.t("\(seconds) 秒后截图", "Capturing in \(seconds)s")
+        contentView.text = L10n.t("%@ 秒后截图", "Capturing in %@s", String(describing: (seconds)))
         contentView.needsDisplay = true
     }
 
@@ -51,12 +51,13 @@ final class CaptureCountdownHUD {
         }
 
         override func draw(_ dirtyRect: NSRect) {
-            PanelStyle.fillPanel(in: bounds)
+            let palette = PanelStyle.currentPalette
+            PanelStyle.fillPanel(in: bounds, palette: palette)
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
             let main: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 20, weight: .semibold),
-                .foregroundColor: NSColor.white,
+                .foregroundColor: palette.textPrimary,
                 .paragraphStyle: paragraph
             ]
             let mainRect = CGRect(x: 8, y: bounds.midY - 8, width: bounds.width - 16, height: 28)
@@ -64,7 +65,7 @@ final class CaptureCountdownHUD {
             let hint = L10n.t("点击或再按截图热键取消", "Click or press the capture hotkey to cancel")
             let sub: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 11, weight: .regular),
-                .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.6),
+                .foregroundColor: palette.textSecondary,
                 .paragraphStyle: paragraph
             ]
             let subRect = CGRect(x: 8, y: 14, width: bounds.width - 16, height: 18)

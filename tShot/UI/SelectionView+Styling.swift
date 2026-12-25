@@ -6,6 +6,7 @@ struct ToolbarLayoutCacheKey: Equatable {
     let bounds: CGRect
     let showsAttributes: Bool
     let styleKind: AnnotationTool
+    let redactionStyle: RedactionStyle
     let hiddenByDrag: Bool
 }
 
@@ -27,9 +28,11 @@ extension SelectionView {
 
     func toolbarLayout() -> SelectionToolbarLayout? {
         let kind = styleKind()
+        let redaction = currentRedactionStyle()
         let key = ToolbarLayoutCacheKey(selection: selection, bounds: bounds,
                                         showsAttributes: session.showsAttributes,
                                         styleKind: kind,
+                                        redactionStyle: redaction,
                                         hiddenByDrag: toolbarHiddenByDrag)
         if let cachedKey = toolbarLayoutCacheKey, cachedKey == key {
             return toolbarLayoutCacheValue
@@ -41,7 +44,8 @@ extension SelectionView {
             showsAttributes: session.showsAttributes,
             styleKind: kind,
             toolCount: annotationTools.count,
-            colorCount: annotationColors.count
+            colorCount: annotationColors.count,
+            redactionStyle: redaction
         )
         toolbarLayoutCacheKey = key
         toolbarLayoutCacheValue = layout
@@ -97,6 +101,15 @@ extension SelectionView {
         styleStore.style(for: tool)
     }
 
+    /// 当前选中的打码样式：选中打码标注时以它的样式为准，否则用打码工具记住的样式
+    func currentRedactionStyle() -> RedactionStyle {
+        if let index = selectedAnnotationIndex,
+           case .redaction(_, let style) = annotations[index].shape {
+            return style
+        }
+        return styleStore.redactionStyle
+    }
+
     /// 工具栏属性区当前展示的样式
     func currentStyle() -> ToolStyle {
         styleStore.style(for: styleKind())
@@ -112,7 +125,7 @@ extension SelectionView {
         needsDisplay = true
     }
 
-    /// 改线宽 / 字号 / 格子大小：同上（夹在该工具自己的滑块范围内）
+    /// 改线宽 / 字号 / 打码大小（格子或模糊半径）：同上（夹在该工具自己的滑块范围内）
     func applyLineWidth(_ width: CGFloat) {
         let kind = styleKind()
         let clamped = styleStore.setLineWidth(width, for: kind)

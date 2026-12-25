@@ -3,11 +3,13 @@ import Cocoa
 struct ToastCacheKey: Equatable {
     let text: String?
     let bounds: CGRect
+    let appearance: String
 }
 
 struct TooltipPayloadCacheKey: Equatable {
     let content: SelectionTooltipState.Content?
     let bounds: CGRect
+    let appearance: String
 }
 
 // 快捷键反馈（AppKit 侧）：不可用轻提示 toast、速查浮层、VoiceOver 播报入口。
@@ -68,7 +70,7 @@ extension SelectionView {
 
     /// 工具栏悬停气泡的排版结果（绘制与叠加层包围盒共用）
     func hoverTooltipPayload() -> (text: NSAttributedString, frame: CGRect)? {
-        let key = TooltipPayloadCacheKey(content: tooltip.shown, bounds: bounds)
+        let key = TooltipPayloadCacheKey(content: tooltip.shown, bounds: bounds, appearance: PanelStyle.appearanceKey)
         if let cachedKey = tooltipPayloadCacheKey, cachedKey == key {
             return tooltipPayloadCacheValue.map { ($0.attributed, $0.frame) }
         }
@@ -82,6 +84,7 @@ extension SelectionView {
         guard let content = tooltip.shown, !content.text.isEmpty else { return nil }
         let text = content.text
         let anchor = content.anchor
+        let palette = PanelStyle.currentPalette
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineSpacing = 2
@@ -89,13 +92,13 @@ extension SelectionView {
         let composed = NSMutableAttributedString()
         composed.append(NSAttributedString(string: String(lines[0]), attributes: [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
-            .foregroundColor: NSColor.white,
+            .foregroundColor: palette.textPrimary,
             .paragraphStyle: paragraph
         ]))
         if lines.count > 1 {
             composed.append(NSAttributedString(string: "\n" + String(lines[1]), attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: .regular),
-                .foregroundColor: NSColor(white: 1, alpha: 0.82),
+                .foregroundColor: palette.textSecondary,
                 .paragraphStyle: paragraph
             ]))
         }
@@ -111,12 +114,13 @@ extension SelectionView {
     /// 工具栏按钮 / 滑块悬停说明：标题（当前快捷键）+ 本地化工具说明，画在遮罩最上层
     func drawHoverTooltip() {
         guard let payload = hoverTooltipPayload() else { return }
+        let palette = PanelStyle.currentPalette
         let frame = payload.frame
         let path = NSBezierPath(roundedRect: frame, xRadius: 7, yRadius: 7)
-        NSColor(white: 0.08, alpha: 0.96).setFill()
+        palette.fillColor.setFill()
         path.fill()
-        NSColor(white: 1, alpha: 0.22).setStroke()
-        path.lineWidth = 1
+        palette.borderColor.setStroke()
+        path.lineWidth = palette.borderWidth
         path.stroke()
         let textRect = CGRect(
             x: frame.minX + SelectionToolbarHoverLayout.paddingH,
@@ -129,7 +133,7 @@ extension SelectionView {
 
     /// 不可用轻提示的文案与位置（绘制与叠加层包围盒共用）
     func shortcutToastPayload() -> (attributed: NSAttributedString, frame: CGRect)? {
-        let key = ToastCacheKey(text: shortcutToastText, bounds: bounds)
+        let key = ToastCacheKey(text: shortcutToastText, bounds: bounds, appearance: PanelStyle.appearanceKey)
         if let cachedKey = toastCacheKey, cachedKey == key {
             return toastCacheValue.map { ($0.attributed, $0.frame) }
         }
@@ -143,7 +147,7 @@ extension SelectionView {
         guard let text = shortcutToastText, !text.isEmpty else { return nil }
         let attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.white
+            .foregroundColor: PanelStyle.currentPalette.textPrimary
         ])
         let textSize = attributed.size()
         let frame = SelectionOverlayLayout.toastFrame(textSize: textSize, bounds: bounds)
@@ -152,13 +156,14 @@ extension SelectionView {
 
     func drawShortcutToast() {
         guard let payload = shortcutToastPayload() else { return }
+        let palette = PanelStyle.currentPalette
         let frame = payload.frame
         let textSize = payload.attributed.size()
         let path = NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8)
-        NSColor(white: 0.08, alpha: 0.92).setFill()
+        palette.fillColor.setFill()
         path.fill()
-        NSColor(white: 1, alpha: 0.22).setStroke()
-        path.lineWidth = 1
+        palette.borderColor.setStroke()
+        path.lineWidth = palette.borderWidth
         path.stroke()
         payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
                                             y: frame.midY - textSize.height / 2))
@@ -166,31 +171,33 @@ extension SelectionView {
 
     func drawShortcutHelp() {
         let layout = ShortcutHelpLayoutBuilder.layout(in: bounds)
+        let palette = PanelStyle.currentPalette
 
-        // 面板：深色底 + 细边（不透明度更高，压住底下截图）
-        let panelPath = PanelStyle.panelPath(in: layout.panel, cornerRadius: 12)
-        NSColor(white: 0.09, alpha: 0.97).setFill()
+        // 面板：统一面板配色（Increase Contrast / Reduce Transparency 自动适配）
+        let panelPath = PanelStyle.panelPath(in: layout.panel, cornerRadius: 12,
+                                             borderWidth: palette.borderWidth)
+        palette.fillColor.setFill()
         panelPath.fill()
-        PanelStyle.borderColor.setStroke()
-        panelPath.lineWidth = PanelStyle.borderWidth
+        palette.borderColor.setStroke()
+        panelPath.lineWidth = palette.borderWidth
         panelPath.stroke()
 
         drawCentered(SelectionShortcuts.title(for: .help), in: layout.titleRect,
-                     font: .systemFont(ofSize: 14, weight: .semibold), color: NSColor.white)
+                     font: .systemFont(ofSize: 14, weight: .semibold), color: palette.textPrimary)
         drawLeftAligned(L10n.t("工具", "Tools"), in: layout.leftHeaderRect,
                         font: .systemFont(ofSize: 11, weight: .medium),
-                        color: NSColor(white: 1, alpha: 0.5))
+                        color: palette.textMuted)
         drawLeftAligned(L10n.t("操作", "Actions"), in: layout.rightHeaderRect,
                         font: .systemFont(ofSize: 11, weight: .medium),
-                        color: NSColor(white: 1, alpha: 0.5))
+                        color: palette.textMuted)
 
         for row in layout.rows {
             drawLeftAligned(SelectionShortcuts.title(for: row.command), in: row.titleRect,
                             font: .systemFont(ofSize: 12, weight: .regular),
-                            color: NSColor(white: 1, alpha: 0.92))
+                            color: palette.textPrimary)
             let key = NSAttributedString(string: SelectionShortcuts.displayString(for: row.command), attributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: NSColor(white: 1, alpha: 0.72)
+                .foregroundColor: palette.textSecondary
             ])
             let keySize = key.size()
             key.draw(at: CGPoint(x: row.keyRect.maxX - keySize.width,
@@ -199,11 +206,10 @@ extension SelectionView {
 
         let cancel = SelectionShortcuts.displayString(for: .cancel)
         let help = SelectionShortcuts.displayString(for: .help)
-        let footer = L10n.t("按 \(cancel) 或 \(help) 关闭 · 点击任意处关闭",
-                            "\(cancel) or \(help) to close · Click anywhere to close")
+        let footer = L10n.t("按 %@ 或 %@ 关闭 · 点击任意处关闭", "%@ or %@ to close · Click anywhere to close", String(describing: (cancel)), String(describing: (help)))
         drawCentered(footer, in: layout.footerRect,
                      font: .systemFont(ofSize: 11, weight: .regular),
-                     color: NSColor(white: 1, alpha: 0.55))
+                     color: palette.textMuted)
     }
 
     private func drawCentered(_ text: String, in rect: CGRect, font: NSFont, color: NSColor) {

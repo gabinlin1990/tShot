@@ -39,8 +39,7 @@ final class SelectionShortcutRecorderView: NSView {
     /// 外部刷新（重置 / 语言切换后）
     func refreshAccessibility() {
         let key = SelectionShortcuts.displayString(for: command)
-        setAccessibilityLabel(L10n.t("\(SelectionShortcuts.title(for: command))，快捷键 \(key)",
-                                     "\(SelectionShortcuts.title(for: command)), shortcut \(key)"))
+        setAccessibilityLabel(L10n.t("%@，快捷键 %@", "%@, shortcut %@", String(describing: (SelectionShortcuts.title(for: command))), String(describing: (key))))
         setAccessibilityValue(key)
         needsDisplay = true
     }
@@ -166,12 +165,10 @@ final class SelectionShortcutRecorderView: NSView {
             endRecording()
             refreshAccessibility()
             AccessibilityAnnouncement.post(
-                L10n.t("\(SelectionShortcuts.title(for: command)) 已设为 \(candidate.displayString)",
-                       "\(SelectionShortcuts.title(for: command)) set to \(candidate.displayString)"))
+                L10n.t("%@ 已设为 %@", "%@ set to %@", String(describing: (SelectionShortcuts.title(for: command))), String(describing: (candidate.displayString))))
             delegate?.selectionShortcutRecorderDidCommit(self)
         case .conflict(let other):
-            rejectionText = L10n.t("与「\(SelectionShortcuts.title(for: other))」冲突",
-                                   "Conflicts with \(SelectionShortcuts.title(for: other))")
+            rejectionText = L10n.t("与「%@」冲突", "Conflicts with %@", String(describing: (SelectionShortcuts.title(for: other))))
             NSSound.beep()
             needsDisplay = true
         case .unsupportedKey:

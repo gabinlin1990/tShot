@@ -4,7 +4,7 @@ import CoreGraphics
 enum SelectionToolbarItem: Equatable {
     case tool(AnnotationTool)       // 方框/椭圆/箭头/直线/画笔/高亮笔/文本/序号/马赛克 开关
     case font                       // 文本字体（弹系统字体菜单）
-    case mosaicType                 // 模糊类型（弹菜单，目前只有马赛克）
+    case mosaicType                 // 打码类型（弹菜单：马赛克 / 高斯模糊 / 纯色色块）
     case color(Int)                 // 预设颜色圆点
     case customColor                // 打开/关闭色盘
     case undo                       // 撤销
@@ -56,7 +56,7 @@ struct SelectionToolbarLayout {
     let customColorRect: CGRect?
     let fontButtonRect: CGRect?     // 文本工具：字体按钮
     let typeButtonRect: CGRect?     // 马赛克工具：类型按钮
-    let sliderTrackRect: CGRect?    // 粗细/字号/格子大小 滑块轨道
+    let sliderTrackRect: CGRect?    // 粗细/字号/打码大小 滑块轨道
     let sliderValueRect: CGRect?    // 滑块右侧数值文字
     let pinRect: CGRect             // 第一行右侧：贴图（钉在屏幕上）
     let ocrRect: CGRect             // 第一行右侧：文字识别（OCR）
@@ -72,12 +72,15 @@ struct SelectionToolbarLayout {
                      showsAttributes: Bool,
                      styleKind: AnnotationTool,
                      toolCount: Int,
-                     colorCount: Int) -> SelectionToolbarLayout? {
+                     colorCount: Int,
+                     redactionStyle: RedactionStyle = .mosaic) -> SelectionToolbarLayout? {
         guard SelectionGeometry.isValid(selection) else { return nil }
 
-        let showsColors = styleKind != .mosaic
+        // 马赛克工具里只有「纯色色块」需要选颜色；纯色色块用不到大小滑块（其余两种用颜色圆点挡位换大小滑块）
+        let showsColors = styleKind != .mosaic || redactionStyle == .solidFill
         let showsFont = styleKind == .text
         let showsType = styleKind == .mosaic
+        let showsSlider = !(styleKind == .mosaic && redactionStyle == .solidFill)
         let edge = SelectionToolbarMetrics.edge
 
         let rightWidth = SelectionToolbarMetrics.historyButtonWidth * 2
@@ -99,9 +102,12 @@ struct SelectionToolbarLayout {
                 - SelectionToolbarMetrics.colorDotSpacing + 6 + SelectionToolbarMetrics.colorDotSize
             : 0
         let fontBlockWidth = showsFont ? 6 + SelectionToolbarMetrics.fontButtonWidth : 0
-        let typeBlockWidth = showsType ? SelectionToolbarMetrics.mosaicTypeButtonWidth : 0
-        let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth
-            + 10 + SelectionToolbarMetrics.sliderTrackWidth + 6 + SelectionToolbarMetrics.sliderValueWidth
+        let typeGap: CGFloat = (showsType && showsColors) ? 6 : 0
+        let typeBlockWidth = showsType ? typeGap + SelectionToolbarMetrics.mosaicTypeButtonWidth : 0
+        let sliderBlockWidth = showsSlider
+            ? 10 + SelectionToolbarMetrics.sliderTrackWidth + 6 + SelectionToolbarMetrics.sliderValueWidth
+            : 0
+        let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth + sliderBlockWidth
 
         // 工具按钮宽度：屏幕放不下整行（工具从 7 个增加到 9 个后更容易发生）时按可用宽度收窄，
         // 不低于 minToolWidth，保证工具栏不溢出屏幕
@@ -203,17 +209,20 @@ struct SelectionToolbarLayout {
                 cx += SelectionToolbarMetrics.fontButtonWidth
             }
             if showsType {
+                cx += typeGap
                 typeButtonRect = CGRect(x: cx, y: bottomMidY - 11,
                                         width: SelectionToolbarMetrics.mosaicTypeButtonWidth, height: 22)
                 cx += SelectionToolbarMetrics.mosaicTypeButtonWidth
             }
-            cx += 10
-            sliderTrackRect = CGRect(x: cx, y: bottomMidY - SelectionToolbarMetrics.sliderTrackHeight / 2,
-                                     width: SelectionToolbarMetrics.sliderTrackWidth,
-                                     height: SelectionToolbarMetrics.sliderTrackHeight)
-            cx += SelectionToolbarMetrics.sliderTrackWidth + 6
-            sliderValueRect = CGRect(x: cx, y: bottomMidY - 10,
-                                     width: SelectionToolbarMetrics.sliderValueWidth, height: 20)
+            if showsSlider {
+                cx += 10
+                sliderTrackRect = CGRect(x: cx, y: bottomMidY - SelectionToolbarMetrics.sliderTrackHeight / 2,
+                                         width: SelectionToolbarMetrics.sliderTrackWidth,
+                                         height: SelectionToolbarMetrics.sliderTrackHeight)
+                cx += SelectionToolbarMetrics.sliderTrackWidth + 6
+                sliderValueRect = CGRect(x: cx, y: bottomMidY - 10,
+                                         width: SelectionToolbarMetrics.sliderValueWidth, height: 20)
+            }
         }
 
         return SelectionToolbarLayout(

@@ -23,9 +23,11 @@ final class OCRProgressHUD {
         let frame = OCRGeometry.progressHUDFrame(selectionScreen: anchor, screen: screenFrame, size: Self.size)
 
         let panel = OCRProgressPanel(contentRect: frame)
-        panel.contentView = OCRProgressView(frame: CGRect(origin: .zero, size: frame.size))
+        let content = OCRProgressView(frame: CGRect(origin: .zero, size: frame.size))
+        panel.contentView = content
         panel.orderFrontRegardless()
         self.panel = panel
+        content.postAccessibilityLayoutChanged()
     }
 
     /// 收起提示（识别结束、结果浮窗要出来时都先收）
@@ -56,6 +58,7 @@ private final class OCRProgressView: NSView {
         spinner.isIndeterminate = true
         spinner.isDisplayedWhenStopped = false
         spinner.frame = CGRect(x: 12, y: (frameRect.height - 16) / 2, width: 16, height: 16)
+        spinner.setAccessibilityElement(false)
         addSubview(spinner)
         spinner.startAnimation(nil)
     }
@@ -66,14 +69,24 @@ private final class OCRProgressView: NSView {
 
     override var isOpaque: Bool { false }
 
-    override func draw(_ dirtyRect: NSRect) {
-        // 底板：统一面板外观（圆角 10 / 底 white 0.11 @ 0.94 / 边 white 0.18）
-        PanelStyle.fillPanel(in: bounds)
+    // MARK: - 无障碍（VoiceOver）
 
-        let text = L10n.t("正在识别文字…", "Recognizing text…")
+    /// 进度浮窗本身是一句状态文本（不抢键盘焦点），VoiceOver 能直接读到「正在识别文字…」
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+
+    override func accessibilityLabel() -> String? { AccessibilityLabels.ocrProgress() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let palette = PanelStyle.currentPalette
+        // 底板：统一面板外观（按 Increase Contrast / Reduce Transparency 自动调底色 / 边框）
+        PanelStyle.fillPanel(in: bounds, palette: palette)
+
+        let text = AccessibilityLabels.ocrProgress()
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.white
+            .foregroundColor: palette.textPrimary
         ]
         let size = (text as NSString).size(withAttributes: attributes)
         (text as NSString).draw(

@@ -322,7 +322,9 @@ class SelectionView: NSView {
                 }
             } else if let hit = layout.sliderHitRect(), hit.contains(point) {
                 candidate = SelectionTooltipState.Content(
-                    text: SelectionToolbarTooltip.sliderTip(kind: styleKind(), value: currentStyle().lineWidth),
+                    text: SelectionToolbarTooltip.sliderTip(kind: styleKind(),
+                                                            redactionStyle: currentRedactionStyle(),
+                                                            value: currentStyle().lineWidth),
                     anchor: layout.sliderTrackRect ?? hit
                 )
             }
@@ -418,7 +420,7 @@ class SelectionView: NSView {
     /// 选中标注的编辑手柄：方框/椭圆/马赛克四角小方块 / 箭头两端的圆点 / 直线两端端点
     func drawAnnotationHandles(for annotation: Annotation) {
         switch annotation.shape {
-        case .rectangle(let rect), .ellipse(let rect), .mosaic(let rect):
+        case .rectangle(let rect), .ellipse(let rect), .redaction(let rect, _):
             let side: CGFloat = 7
             NSColor.white.setFill()
             NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()

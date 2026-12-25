@@ -4,33 +4,37 @@
 
 # tShot
 
-<sub>[简体中文](README.md) · English</sub>
+<sub>[简体中文](README.md) | **English**</sub>
 
 [![CI](https://github.com/gabinlin1990/tShot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gabinlin1990/tShot/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/gabinlin1990/tShot?label=release)](https://github.com/gabinlin1990/tShot/releases)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-lightgrey.svg)
 
-A lightweight, native macOS screenshot and screen-recording tool built with Swift, AppKit and ScreenCaptureKit. Zero third-party dependencies. All core features run locally: **no screenshots, recordings or text are uploaded, no telemetry, no account**.
+A lightweight, native macOS screenshot & screen recording tool. Swift + AppKit + ScreenCaptureKit, zero third-party dependencies. All core features run locally: **no screenshots, recordings, or text are uploaded, no telemetry, no account**.
 
-The only network requests made by the app are for **update checks and update downloads** (public GitHub / Gitee releases). OCR translation uses macOS's on-device translation framework; if a language pack is missing, macOS itself downloads it from the system. See [Network & privacy](#network--privacy) below.
+The only network requests made by the app are for **update checks and update downloads** (public GitHub / Gitee releases). OCR translation uses macOS's on-device translation framework; if a language pack is missing, macOS itself downloads it. See [Network & privacy](#network--privacy) below.
 
 ![tShot interface illustration (not a real screenshot)](docs/images/overview.svg)
 
-## Install
+## Install & first launch
 
-Requires macOS 14 or later.
+Requires macOS 14 or later. Download the latest `tShot-<version>.zip` from [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) or [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) (both publish the same assets, and the in-app updater falls back between them), or build it yourself below.
 
-Download the latest release from [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) or [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) (both publish the same assets, and the in-app updater falls back between them).
+First launch steps:
 
-On first use, grant **System Settings → Privacy & Security → Screen Recording → tShot**, then restart the app. Additional permissions are requested on demand: **Microphone** for narration in recordings, and **Accessibility** only if you enable the experimental auto-scroll for long capture.
+1. Unzip the archive and drag `tShot.app` into your Applications folder.
+2. Double-click `tShot.app` in Applications. If macOS says the developer can't be verified or the app won't open, **right-click → Open** on `tShot.app` and confirm "Open"; or go to **System Settings → Privacy & Security** and click "Open Anyway".
+3. No Dock icon appears after launch; instead the first-launch guide opens (lists the 8 shortcuts and explains that the menu bar icon can be shown / where Settings is / how to grant permissions: check "Show tShot icon in the menu bar" directly, or click "Open Settings…" / "Open System Settings"; reopen it later from the menu's "Show Guide"). The menu bar icon is hidden by default and can also be enabled in **Settings (⌘,) → General → Menu Bar**.
+4. Press **⌥⌘A** to start your first capture, and click "Open System Settings" when prompted; in **System Settings → Privacy & Security → Screen Recording**, enable **tShot** (if it isn't listed, click `+` and add it from Applications), then **quit and reopen tShot**.
+5. Other permissions are requested as needed: **Microphone** for voice-over recording; **Accessibility** for long-capture auto-scroll.
 
 ## Network & privacy
 
 ### Nothing is uploaded
 
-- **On-device**: capture, annotation, OCR (text / QR / barcodes), color picker, pin, history shelf, long capture and recording all run locally.
-- **No account, telemetry, ads, crash reporting or third-party SDKs**; screenshots, recordings, OCR text and usage data are never sent to a server.
+- **On-device**: capture, annotation, OCR (text / QR / barcodes), color picker, pin, history shelf, long capture, and recording all run locally.
+- **No account, telemetry, ads, crash reporting, or third-party SDKs**; screenshots, recordings, OCR text, and usage data are never sent to a server.
 - **Local storage only**: preferences in `UserDefaults`, captures in `Application Support/tShot/shelf`.
 
 ### Network features used by the app (read-only, no upload)
@@ -42,52 +46,72 @@ On first use, grant **System Settings → Privacy & Security → Screen Recordin
 
 If the network is unavailable, these fail silently / fall back and everything else keeps working. Update metadata is signed and verified against a pinned public key to prevent man-in-the-middle tampering.
 
-### Resource download by macOS (not an upload by tShot)
+### Resource downloads by macOS (not uploads by tShot)
 
 - **OCR translation** (macOS 15+): uses macOS's on-device translation model. If the language pack is not installed yet, macOS prompts and downloads the language resource itself (one-time network access managed by the system). tShot exposes no upload endpoint and does not send text to a tShot service.
 
-## Features
-
-- **Capture**: frozen-screen overlay at native resolution, window click-to-select, multi-window capture (hold Shift to pick windows / desktop background), snapping and 8-way resize, cross-screen selection, numeric selection input, full-screen / window shortcuts, delayed capture, repeat last selection, rotate / flip, optional mouse pointer, filename templates
-- **Annotate**: rectangle, ellipse, line, arrow, brush, highlighter, text, numbered steps, mosaic; editable and selectable annotations, undo / redo, custom HSV palette
-- **Long capture** (scroll down), **Pin** (always-on-top floating image: resize, opacity, click-through), **History** (thumbnail shelf with Quick Look)
-- **OCR**: local Vision text recognition plus QR / barcode; result panel with copy / open link; on-device translation on macOS 15+
-- **Color picker**: global hotkey and in-overlay picker; HEX / RGB / HSL formats and recent colors
-- **Recording**: region recording to MP4 (H.264 + AAC) or GIF, system audio + microphone mixed into one track, frame rate / resolution / countdown / cursor controls, pause / resume, post-recording preview and trim
-- **Output**: confirm action (copy / save to folder / Save As… / pin), PNG / JPEG / HEIC / TIFF + quality, default save folder, Chinese / English UI
-
-## Default shortcuts
+## How to use
 
 | Shortcut | Action |
 |---|---|
-| **⌥⌘A** | Capture selection |
-| **⌥⌘F** | Full-screen capture |
-| **⌥⌘W** | Window capture |
-| **⌥⌘R** | Region recording |
+| **⌥⌘A** | Capture (selection overlay) |
+| **⌥⌘F** | Full-screen capture (no overlay) |
+| **⌥⌘W** | Window capture (frontmost window under the cursor) |
+| **⌥⌘R** | Record a selection |
 | **⌥⌘C** | Global color picker |
-| **⌥⌘O** | OCR selection |
-| **⌥⌘P** | Pin latest capture |
-| **⌥⌘H** | Capture history |
+| **⌥⌘O** | OCR (select a region to recognize) |
+| **⌥⌘P** | Pin the latest screenshot on screen |
+| **⌥⌘H** | Screenshot history |
 
-Inside the overlay: `1`–`9` tools, `↩` confirm, `U` Save As, `C` copy color, `O` OCR, `S` long capture, `T` pin, `R / H / V` rotate / flip, `⌘Z / ⇧⌘Z` undo / redo, `?` shortcut sheet, `ESC` cancel. All hotkeys are configurable in Settings.
+Screenshot flow: press ⌥⌘A → drag a selection (or click a highlighted window) → annotate on the toolbar → press Return to confirm (copies to clipboard by default; change it in Settings to save directly to a folder / choose a save location… / pin to screen).
+
+To capture multiple windows at once: press ⌥⌘A to open the overlay, then **hold Shift** and click the windows you want (blue outline; click an empty area of the desktop to use the wallpaper as a backing layer); **release Shift** to finish, then annotate / press Return to confirm — only the selected windows are kept at their original positions and layering, and occluded windows are captured in full too.
+
+Dual displays: **Settings → Capture → "Cross-screen capture"** (off by default). When off, hold **⌘** while releasing a drag to keep the other display; when on, it is kept automatically. Then drag a selection on the other display and press Return to confirm — by default the two selections are stitched into one image by screen position, or you can choose "separate captures".
+
+- Annotation tools: `1` rectangle, `2` ellipse, `3` line, `4` arrow, `5` pen, `6` mosaic / privacy redaction, `7` text, `8` number, `9` highlighter
+- Selection shortcuts: `↩` confirm, `U` save as file, `C` copy color, `O` OCR, `S` long capture, `T` pin, `R` / `H` / `V` rotate / flip horizontally / flip vertically, `⌘C` force copy, `⌘Z` / `⇧⌘Z` undo / redo, `?` shortcut cheat sheet, `ESC` cancel
+- Forgot a key? Press `?` on the overlay; all 8 global hotkeys and selection tool shortcuts are configurable in Settings
+- Long capture only supports **scrolling down**: enter long-capture mode and scroll down inside the selection yourself; the left panel previews and stitches live
+- Recording flow: press ⌥⌘R → select a region → choose frame rate (10–60 fps) / resolution (Native / 1080p / 720p) / countdown / cursor / system audio / microphone on the control bar → press Return or click "Start Recording"; while recording you can pause or stop from the menu bar, and trim the kept range before saving. GIF has no audio
+
+Full operation reference: [docs/USAGE.md](docs/USAGE.md) (Chinese).
+
+## Features
+
+- **Capture**: native-resolution frozen-screen overlay, window highlight / click to select, **multi-window capture (hold Shift to pick windows / desktop backing)**, snapping and 8-way resize, cross-screen selection, numeric selection editing, direct full-screen / window capture, delayed capture (3 / 5 / 10 s), repeat last selection, rotate / flip image, include-cursor toggle, filename template
+- **Annotation**: rectangle, ellipse, line, arrow, pen, highlighter, text, number, privacy redaction (mosaic / Gaussian blur / solid fill); custom HSV color picker and presets, line width / font size / font family, move / resize / rotate arrow after selection / double-click to re-edit, delete / duplicate, undo & redo
+- **Long capture** (scroll down only), **Pin** (keep on screen: resize, opacity, click-through; ⌥⌘P pins the latest), **History** (thumbnail grid, Space for Quick Look preview)
+- **OCR**: local Vision, offline text recognition plus QR / barcode detection, switchable Accurate / Fast modes; result panel supports system offline translation (macOS 15+, selectable language pair, toggle original / translation)
+- **Color picker**: global picker (⌥⌘C) and overlay picker (`C`); HEX / RGB / HSL formats; click a recent color swatch to copy
+- **Recording**: selection recording, outputs MP4 (H.264 + AAC) or GIF (no audio); can record system audio and microphone together (mixed into one track); frame rate / resolution / countdown / cursor toggles, pause / resume, post-recording preview and range trimming
+- **Output & interface**: configurable confirm action (copy to clipboard / save directly to folder / choose save location… / pin to screen); image formats PNG / JPEG / HEIC / TIFF + quality; 11 UI languages, launch at login, hideable menu bar icon, respects Reduce Motion, VoiceOver announcements
+
+More details and known limitations: [docs/FEATURES.md](docs/FEATURES.md) (Chinese).
 
 ## Build from source
 
 ```bash
 git clone git@github.com:gabinlin1990/tShot.git
 cd tShot
-open tShot.xcodeproj    # build & run in Xcode
+open tShot.xcodeproj    # ⌘R in Xcode
 bash scripts/test.sh    # or run typecheck + unit tests from the CLI
 ```
 
 ## Documentation
 
-- [docs/USAGE.md](docs/USAGE.md) — full usage table and permissions
-- [docs/FEATURES.md](docs/FEATURES.md) — feature details and known limitations
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layers and capture pipeline
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — conventions and extension guides
-- [docs/RELEASE.md](docs/RELEASE.md) — packaging, update feeds and signing
-- [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
+| Document | Contents |
+|---|---|
+| [docs/USAGE.md](docs/USAGE.md) | Full operation table, first-time permissions |
+| [docs/FEATURES.md](docs/FEATURES.md) | Feature details and known limitations |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture and capture flow |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Coding conventions, extension guide, development & release |
+| [docs/TESTING.md](docs/TESTING.md) | Testing approach |
+| [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox notes |
+| [docs/RELEASE.md](docs/RELEASE.md) | Packaging, release, auto-update |
+| [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | Changes / contributing / security |
+
+> Project documentation under `docs/` is currently in Chinese only.
 
 ## License
 
