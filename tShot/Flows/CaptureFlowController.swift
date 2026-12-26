@@ -21,6 +21,13 @@ final class CaptureFlowController {
         let view: SelectionView
     }
 
+    /// 保存面板结果：成功 / 用户取消 / 写入失败（取消与失败的下游处理不同）
+    private enum SaveOutcome {
+        case saved
+        case cancelled
+        case failed
+    }
+
     /// 合成结果
     private struct ComposedImage {
         let image: CGImage
@@ -70,6 +77,8 @@ final class CaptureFlowController {
     private var countdownHUD: CaptureCountdownHUD?
     private var isCountingDown = false
     private var isSaving = false
+    /// 多窗口异步收尾（逐窗抓取 / 拼画布）在飞：防止连按回车 / ⌘C / 贴图 / 保存 / OCR 重复输出
+    private var isFinalizing = false
     /// 下一次铺好的遮罩是否走「全局 OCR 选区模式」（框选松手自动识别）
     private var autoOCRNextCapture = false
     /// 正在进行的「长截图」模式（nil = 不在长截图里）
@@ -82,9 +91,9 @@ final class CaptureFlowController {
         OutputPreferencesStore.load().showsCursorInCapture
     }
 
-    /// 是否有截图相关流程在进行（遮罩在屏 / 准备 / 保存 / 长截图进行中）——录屏入口据此互斥
+    /// 是否有截图相关流程在进行（遮罩在屏 / 准备 / 保存 / 多窗口收尾在飞 / 长截图进行中）——录屏入口据此互斥
     var isBusy: Bool {
-        maskTargets.contains { $0.window.isVisible } || isPreparing || isSaving || longCapture != nil
+        maskTargets.contains { $0.window.isVisible } || isPreparing || isSaving || isFinalizing || longCapture != nil
     }
     /// 打开遮罩之前的前台 App：进入长截图、遮罩退场后要把焦点还给它
     private var previousApp: NSRunningApplication?
@@ -93,7 +102,7 @@ final class CaptureFlowController {
     /// - Parameter ocr: true = 全局 OCR 选区模式：框选松手后自动识别，不再等回车 / t
     func start(ocr: Bool = false) {
         maskTargets.removeAll { !$0.window.isVisible }
-        guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        guard maskTargets.isEmpty, !isPreparing, !isSaving, !isFinalizing, longCapture == nil else { return }
         autoOCRNextCapture = ocr
         previousApp = NSWorkspace.shared.frontmostApplication
 
@@ -180,7 +189,7 @@ final class CaptureFlowController {
     /// 已有选区流程 / 录制占着时忽略；没授权时走与选区截图相同的权限提示。
     func startFullScreenCapture() {
         maskTargets.removeAll { !$0.window.isVisible }
-        guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        guard maskTargets.isEmpty, !isPreparing, !isSaving, !isFinalizing, longCapture == nil else { return }
         autoOCRNextCapture = false
         guard ensureScreenRecordingPermission(.fullScreenCapture) else { return }
         naming = CaptureNamingContext.current(frontmostApp: NSWorkspace.shared.frontmostApplication)
@@ -217,7 +226,7 @@ final class CaptureFlowController {
     /// 找不到窗口 / 抓取失败只给声音轻提示（不弹窗、不崩）。
     func startWindowCapture() {
         maskTargets.removeAll { !$0.window.isVisible }
-        guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        guard maskTargets.isEmpty, !isPreparing, !isSaving, !isFinalizing, longCapture == nil else { return }
         autoOCRNextCapture = false
         guard ensureScreenRecordingPermission(.windowCapture) else { return }
         naming = CaptureNamingContext.current(frontmostApp: NSWorkspace.shared.frontmostApplication)
@@ -266,7 +275,7 @@ final class CaptureFlowController {
     /// （单屏时输出与旧版逐像素一致）。
     func startRepeatLastSelection() {
         maskTargets.removeAll { !$0.window.isVisible }
-        guard maskTargets.isEmpty, !isPreparing, !isSaving, longCapture == nil else { return }
+        guard maskTargets.isEmpty, !isPreparing, !isSaving, !isFinalizing, longCapture == nil else { return }
         autoOCRNextCapture = false
         previousApp = NSWorkspace.shared.frontmostApplication
         guard let record = LastCaptureSelectionStore.load() else {
@@ -855,13 +864,20 @@ final class CaptureFlowController {
         )
     }
 
-    /// 跨屏截图保存：逐张走保存面板（「分别当两次截图」时两张各弹一次；第一张取消后续不再弹）
+    /// 跨屏截图保存：逐张走保存面板（「分别当两次截图」时两张各弹一次；
+    /// 用户取消后续不再弹；写失败只跳过当前这张，不跳过后续张）
     private func promptSaveCrossScreen(_ images: [ComposedImage], record: LastCaptureSelection? = nil) {
         var savedAny = false
-        for result in images {
-            guard promptSave(result.image, pointSize: result.pointSize,
-                             document: result.document, sourceImage: result.sourceImage) else { break }
-            savedAny = true
+        saveLoop: for result in images {
+            switch promptSave(result.image, pointSize: result.pointSize,
+                              document: result.document, sourceImage: result.sourceImage) {
+            case .saved:
+                savedAny = true
+            case .cancelled:
+                break saveLoop
+            case .failed:
+                continue
+            }
         }
         // 保存成功后才记「上次选区」（与单屏保存面板取消不记录一致）
         if savedAny, let record { saveLastSelection(record) }
@@ -881,7 +897,11 @@ final class CaptureFlowController {
     private func performConfirm(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                                 transform: OutputTransform) {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
+            // 异步收尾期间遮罩还在屏上：互斥挡住连按回车 / 工具栏确认，结束 / 失败都要复位
+            guard !isFinalizing else { return }
+            isFinalizing = true
             Task { @MainActor in
+                defer { self.isFinalizing = false }
                 do {
                     let preferences = OutputPreferencesStore.load()
                     let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
@@ -960,7 +980,10 @@ final class CaptureFlowController {
     private func performCopy(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                              transform: OutputTransform) {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
+            guard !isFinalizing else { return }
+            isFinalizing = true
             Task { @MainActor in
+                defer { self.isFinalizing = false }
                 do {
                     let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
                                                                              viewRect: viewRect,
@@ -1010,7 +1033,10 @@ final class CaptureFlowController {
     private func performPin(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                             transform: OutputTransform) {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
+            guard !isFinalizing else { return }
+            isFinalizing = true
             Task { @MainActor in
+                defer { self.isFinalizing = false }
                 do {
                     let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
                                                                              viewRect: viewRect,
@@ -1067,7 +1093,10 @@ final class CaptureFlowController {
     private func performSave(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                              transform: OutputTransform) {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
+            guard !isFinalizing else { return }
+            isFinalizing = true
             Task { @MainActor in
+                defer { self.isFinalizing = false }
                 do {
                     let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
                                                                              viewRect: viewRect,
@@ -1105,7 +1134,7 @@ final class CaptureFlowController {
 
     // MARK: - 多窗口截图（iShot 式）：Shift 点选 / 预抓 / 合成
 
-    /// 本地监听 Shift 按下 / 松开（遮罩铺开后装，关遮罩时拆）：
+    /// 本地监听 Shift 按下 / 松开（遮罩铺开后装，关遮罩时拆；保存面板取消恢复遮罩时重装）：
     /// 按下 → 各屏遮罩进入多窗口点选模式；松开 → 定稿并预抓窗口图。
     private func installShiftMonitor() {
         uninstallShiftMonitor()
@@ -1113,16 +1142,9 @@ final class CaptureFlowController {
             self?.handleShiftFlagsChanged(event)
             return event
         }
-        // 遮罩铺开时 Shift 已经按着（热键前按住）：直接进多窗口点选，并记下状态等松开时定稿
-        lastShiftDown = NSEvent.modifierFlags.contains(.shift)
-        if lastShiftDown {
-            for target in maskTargets {
-                target.view.acceptsMultiWindowPicking = true
-            }
-            for target in maskTargets {
-                target.view.beginMultiWindowPicking()
-            }
-        }
+        // 以系统当前修饰键为准同步状态：遮罩铺开时 Shift 可能已按着，
+        // 保存面板取消恢复时遮罩下屏期间 Shift 也可能已经按下或松开
+        applyShiftState(down: NSEvent.modifierFlags.contains(.shift))
     }
 
     private func uninstallShiftMonitor() {
@@ -1133,20 +1155,11 @@ final class CaptureFlowController {
         lastShiftDown = false
     }
 
-    private func handleShiftFlagsChanged(_ event: NSEvent) {
-        let down = event.modifierFlags.contains(.shift)
-        // 保存面板 / 提示窗期间遮罩暂时下屏：不响应 Shift，避免在系统面板里切换大小写时误触
-        guard !isSaving, maskTargets.contains(where: { $0.window.isVisible }) else {
-            lastShiftDown = down
-            return
-        }
-        guard down != lastShiftDown else { return }
+    /// 按 Shift 是否按下同步多窗口点选状态（不读 lastShiftDown，恢复遮罩时强制对齐各屏视图）
+    private func applyShiftState(down: Bool) {
         lastShiftDown = down
         if down {
-            multiWindowOwnerView = nil
-            for target in maskTargets {
-                target.view.acceptsMultiWindowPicking = true
-            }
+            // 注意：不重置 acceptsMultiWindowPicking（其它屏可能正被起始屏仲裁抑制）
             for target in maskTargets {
                 target.view.beginMultiWindowPicking()
             }
@@ -1159,6 +1172,17 @@ final class CaptureFlowController {
             }
             multiWindowOwnerView = nil
         }
+    }
+
+    private func handleShiftFlagsChanged(_ event: NSEvent) {
+        let down = event.modifierFlags.contains(.shift)
+        // 保存面板 / 提示窗期间遮罩暂时下屏：不响应 Shift，避免在系统面板里切换大小写时误触
+        guard !isSaving, maskTargets.contains(where: { $0.window.isVisible }) else {
+            lastShiftDown = down
+            return
+        }
+        guard down != lastShiftDown else { return }
+        applyShiftState(down: down)
     }
 
     /// 多窗口选择集合变化：只允许一块屏当起始屏（其它屏在 Shift 松开前吞掉点击），并作废旧预抓结果
@@ -1394,7 +1418,10 @@ final class CaptureFlowController {
 
     /// 多窗口选区按 O / OCR 按钮：识别合成后的画布（异步合成 → 关遮罩 → 交给 OCR）
     private func performMultiWindowOCR(ownerIndex: Int) {
+        guard !isFinalizing else { return }
+        isFinalizing = true
         Task { @MainActor in
+            defer { self.isFinalizing = false }
             do {
                 let base = try await self.composeMultiWindowBase(ownerIndex: ownerIndex)
                 guard self.maskTargets.indices.contains(ownerIndex) else { return }
@@ -1810,20 +1837,20 @@ final class CaptureFlowController {
         return saved.id
     }
 
-    /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消则恢复遮罩继续编辑。
-    /// - Returns: 成功写出文件 → true；取消 / 写失败 → false（跨屏「分别当两次截图」逐张弹面板时用）
+    /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消 / 写失败都恢复遮罩继续编辑（只有成功才关遮罩）。
+    /// - Returns: 成功写出 / 取消 / 写失败（跨屏「分别当两次截图」逐张弹面板时据此决定是否继续）
     @discardableResult
     private func promptSave(_ image: CGImage, pointSize: CGSize,
                             recordSelection: (screen: NSScreen, rect: CGRect)? = nil,
                             document: CaptureDocumentDraft? = nil,
-                            sourceImage: CGImage? = nil) -> Bool {
+                            sourceImage: CGImage? = nil) -> SaveOutcome {
         isSaving = true
         defer { isSaving = false }
 
         let finalImage = image
         let finalPointSize = pointSize
 
-        // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消后再恢复
+        // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消 / 写失败后再恢复
         // 隐藏期间注销全局 Esc 兜底，避免吞掉保存面板自己的 Esc 取消
         MaskEscapeMonitor.shared.stop()
         for target in maskTargets {
@@ -1857,22 +1884,26 @@ final class CaptureFlowController {
                                          document: document, sourceImage: sourceImage)
                 notify(image: finalImage, action: .save, savedURL: url,
                        editEntryID: document == nil ? nil : entryID)
-                return true
+                return .saved
             } catch {
-                closeMaskWindows()
+                // 写入失败不丢图：恢复遮罩继续编辑 / 可重试，弹错误提示（只有成功才 closeMaskWindows）
+                if !maskTargets.isEmpty {
+                    restoreMaskWindows()
+                }
                 showError(error)
-                return false
+                return .failed
             }
         } else {
             // 取消：把遮罩原样恢复，继续编辑（跨屏分别保存时遮罩可能已随上一张关闭，别空转）
             if !maskTargets.isEmpty {
                 restoreMaskWindows()
             }
-            return false
+            return .cancelled
         }
     }
 
-    /// 保存面板取消后把遮罩重新显示，并把键盘焦点还给遮罩
+    /// 保存面板取消 / 写失败后把遮罩重新显示，把键盘焦点还给遮罩，
+    /// 并重装 Shift 监听、按当前 NSEvent.modifierFlags 同步多窗口点选状态
     private func restoreMaskWindows() {
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
@@ -1888,6 +1919,9 @@ final class CaptureFlowController {
         MaskEscapeMonitor.shared.start { [weak self] in
             self?.closeMaskWindows()
         }
+        // 遮罩下屏期间 Shift 监听状态可能已经错位（lastShiftDown 与实际按键 / 视图点选态不同步），
+        // 统一在恢复路径里重装并按当前修饰键对齐
+        installShiftMonitor()
     }
 
     // MARK: - 提示
