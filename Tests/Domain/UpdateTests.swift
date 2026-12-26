@@ -184,6 +184,98 @@ func runUpdateTests() -> Int {
     tb.expect(UpdateError.downloadTooLarge.errorDescription?.isEmpty == false, "超过体积上限错误有描述")
 
     // ============================================================
+    // MARK: - 3.1) 更新输入上限 / 验签策略（纯逻辑）
+    // ============================================================
+
+    // 元数据响应体上限：Content-Length 与累计字节判断
+    let metaCap = UpdateDownloadPolicy.maxMetadataResponseBytes
+    tb.expect(metaCap >= 1 * 1024 * 1024 && metaCap <= 5 * 1024 * 1024,
+              "元数据响应上限在 1–5MB 合理区间（实际 \(metaCap) 字节）")
+    tb.expect(UpdateDownloadPolicy.isMetadataResponseSizeAllowed(expectedContentLength: Int64(metaCap)),
+              "Content-Length 正好等于上限 → 允许")
+    tb.expect(!UpdateDownloadPolicy.isMetadataResponseSizeAllowed(expectedContentLength: Int64(metaCap) + 1),
+              "Content-Length 超过上限 → 拒绝")
+    tb.expect(UpdateDownloadPolicy.isMetadataResponseSizeAllowed(expectedContentLength: -1),
+              "Content-Length 未知（-1）→ 先放行，靠累计限制兜底")
+    tb.expect(UpdateDownloadPolicy.wouldExceedMetadataLimit(currentBytes: metaCap, addingBytes: 1),
+              "累计字节超过上限 → 拒绝")
+    tb.expect(!UpdateDownloadPolicy.wouldExceedMetadataLimit(currentBytes: metaCap - 1, addingBytes: 1),
+              "累计字节正好等于上限 → 允许")
+    tb.expect(UpdateDownloadPolicy.wouldExceedMetadataLimit(currentBytes: 0, addingBytes: metaCap + 1),
+              "单次响应就超过上限 → 拒绝")
+    tb.expect(UpdateDownloadPolicy.wouldExceedMetadataLimit(currentBytes: 0, addingBytes: -1),
+              "负字节数按异常拒绝（保守）")
+    tb.expect(UpdateError.responseTooLarge.errorDescription?.isEmpty == false,
+              "元数据响应过大错误有描述")
+
+    // 验签策略：当前 App 有 Team → requirement；无 Team → Release 拒绝 / DEBUG 才允许 ad-hoc
+    tb.expectEqual(UpdateCodeSignaturePolicy.teamPolicy(currentTeamIdentifier: "47P7D42GZW",
+                                                        allowAdHocCurrentApp: false),
+                   .requireTeam("47P7D42GZW"), "有 Team → 要求同 Team requirement")
+    tb.expectEqual(UpdateCodeSignaturePolicy.teamPolicy(currentTeamIdentifier: nil,
+                                                        allowAdHocCurrentApp: false),
+                   .rejectMissingTeam, "Release 下当前 App 无 Team → 拒绝（fail-closed）")
+    tb.expectEqual(UpdateCodeSignaturePolicy.teamPolicy(currentTeamIdentifier: "  ",
+                                                        allowAdHocCurrentApp: false),
+                   .rejectMissingTeam, "空白 Team ID 视同无 Team → Release 拒绝")
+    tb.expectEqual(UpdateCodeSignaturePolicy.teamPolicy(currentTeamIdentifier: nil,
+                                                        allowAdHocCurrentApp: true),
+                   .allowAdHoc, "DEBUG 下当前 App 无 Team → 允许 ad-hoc（仍需签名有效）")
+    let expectedReq = "identifier \"io.github.gabinlin1990.tshot\" and anchor apple generic and certificate leaf[subject.OU] = \"47P7D42GZW\""
+    tb.expectEqual(UpdateCodeSignaturePolicy.requirement(bundleIdentifier: "io.github.gabinlin1990.tshot",
+                                                         teamIdentifier: "47P7D42GZW"),
+                   expectedReq, "requirement 字符串包含 identifier + apple generic + OU=Team")
+    tb.expect(UpdateCodeSignaturePolicy.requirement(bundleIdentifier: "", teamIdentifier: "47P7D42GZW") == nil,
+              "空 bundle id → 不构造 requirement")
+    tb.expect(UpdateCodeSignaturePolicy.requirement(bundleIdentifier: "io.test.tshot", teamIdentifier: "") == nil,
+              "空 Team → 不构造 requirement")
+    tb.expect(UpdateCodeSignaturePolicy.requirement(bundleIdentifier: "io.test.tshot\" or anchor apple generic",
+                                                    teamIdentifier: "47P7D42GZW") == nil,
+              "bundle id 含引号 / 空格（注入）→ 拒绝")
+    tb.expect(UpdateCodeSignaturePolicy.requirement(bundleIdentifier: "io.test.tshot",
+                                                    teamIdentifier: "47P7\"") == nil,
+              "Team ID 含非法字符 → 拒绝")
+
+    // 压缩包输入上限：清单字节 / 条目数 / 解压后总大小与文件数
+    tb.expect(UpdateArchivePolicy.isListingSizeAllowed(UpdateArchivePolicy.maxListingBytes),
+              "清单字节正好等于上限 → 允许")
+    tb.expect(!UpdateArchivePolicy.isListingSizeAllowed(UpdateArchivePolicy.maxListingBytes + 1),
+              "清单字节超过上限 → 拒绝")
+    tb.expect(!UpdateArchivePolicy.isListingSizeAllowed(0), "空清单 → 拒绝")
+    tb.expect(UpdateArchivePolicy.isEntryCountAllowed(UpdateArchivePolicy.maxEntryCount),
+              "条目数正好等于上限 → 允许")
+    tb.expect(!UpdateArchivePolicy.isEntryCountAllowed(UpdateArchivePolicy.maxEntryCount + 1),
+              "条目数超过上限 → 拒绝")
+    tb.expect(!UpdateArchivePolicy.isEntryCountAllowed(0), "0 条目 → 拒绝")
+    tb.expect(UpdateArchivePolicy.isExtractedContentAllowed(totalBytes: UpdateArchivePolicy.maxExtractedBytes,
+                                                            fileCount: UpdateArchivePolicy.maxExtractedFileCount),
+              "解压后大小/文件数正好等于上限 → 允许")
+    tb.expect(!UpdateArchivePolicy.isExtractedContentAllowed(totalBytes: UpdateArchivePolicy.maxExtractedBytes + 1,
+                                                             fileCount: 1),
+              "解压后总大小超过上限 → 拒绝")
+    tb.expect(!UpdateArchivePolicy.isExtractedContentAllowed(totalBytes: 1,
+                                                             fileCount: UpdateArchivePolicy.maxExtractedFileCount + 1),
+              "解压后文件数超过上限 → 拒绝")
+    tb.expect(!UpdateArchivePolicy.isExtractedContentAllowed(totalBytes: -1, fileCount: 0),
+              "负数总大小按异常拒绝")
+    tb.expect(UpdateArchivePolicy.maxExtractedBytes >= 15 * 1024 * 1024,
+              "解压上限留足当前发布包（约 13 MB）空间")
+
+    // 目录统计（解压后大小 / 文件数限制用）：真实临时目录统计
+    let statsFM = FileManager.default
+    let statsRoot = statsFM.temporaryDirectory.appendingPathComponent("tShot-stats-test-\(UUID().uuidString)", isDirectory: true)
+    let statsNested = statsRoot.appendingPathComponent("nested", isDirectory: true)
+    try? statsFM.createDirectory(at: statsNested, withIntermediateDirectories: true)
+    try? Data(repeating: 1, count: 1000).write(to: statsRoot.appendingPathComponent("a.bin"))
+    try? Data(repeating: 2, count: 2345).write(to: statsNested.appendingPathComponent("b.bin"))
+    let stats = UpdateInstall.directoryContentStats(at: statsRoot, fileManager: statsFM)
+    tb.expectEqual(stats?.totalBytes, 3345, "目录统计：累加嵌套文件大小")
+    tb.expectEqual(stats?.fileCount, 2, "目录统计：统计嵌套文件数")
+    tb.expect(UpdateInstall.directoryContentStats(at: statsRoot.appendingPathComponent("missing"), fileManager: statsFM) == nil,
+              "目录不存在 / 无法枚举 → nil（fail-closed）")
+    try? statsFM.removeItem(at: statsRoot)
+
+    // ============================================================
     // MARK: - 3.5) 跨版本更新说明（history / notesSince）+ 说明排版
     // ============================================================
 
@@ -272,6 +364,26 @@ func runUpdateTests() -> Int {
               "Gitee appcast 非 http(s) → nil")
     tb.expect(GiteeReleaseLookup.appcastURL(fromLatestReleaseJSON: Data("not json".utf8)) == nil,
               "Gitee 非 JSON → nil")
+    // Gitee 资产地址白名单：只接受 https + gitee.com
+    tb.expect(UpdateSourceCatalog.giteeLatestReleaseAPIURL.scheme == "https", "Gitee API 走 https")
+    tb.expect(GiteeReleaseLookup.isAllowedAppcastURL(URL(string: "https://gitee.com/x/appcast.json")!),
+              "Gitee 资产地址 https + gitee.com → 允许")
+    tb.expect(!GiteeReleaseLookup.isAllowedAppcastURL(URL(string: "http://gitee.com/x/appcast.json")!),
+              "Gitee 资产地址 http → 拒绝")
+    tb.expect(!GiteeReleaseLookup.isAllowedAppcastURL(URL(string: "https://evil.example/appcast.json")!),
+              "Gitee 资产地址非白名单主机 → 拒绝")
+    tb.expect(!GiteeReleaseLookup.isAllowedAppcastURL(URL(string: "https://gitee.com.evil.example/appcast.json")!),
+              "Gitee 资产地址伪造前缀后缀 → 拒绝")
+    tb.expect(!GiteeReleaseLookup.isAllowedAppcastURL(URL(string: "https://evilgitee.com/appcast.json")!),
+              "Gitee 资产地址后缀伪装 → 拒绝")
+    tb.expect(!GiteeReleaseLookup.isAllowedAppcastURL(URL(string: "https://user@gitee.com/x/appcast.json")!),
+              "Gitee 资产地址带 userinfo → 拒绝")
+    let giteeHTTPJSON = Data(#"{"assets":[{"name":"appcast.json","browser_download_url":"http://gitee.com/x/appcast.json"}]}"#.utf8)
+    tb.expect(GiteeReleaseLookup.appcastURL(fromLatestReleaseJSON: giteeHTTPJSON) == nil,
+              "Gitee 最新 Release JSON 里的 http 资产地址 → 拒绝")
+    let giteeEvilHostJSON = Data(#"{"assets":[{"name":"appcast.json","browser_download_url":"https://evil.example/appcast.json"}]}"#.utf8)
+    tb.expect(GiteeReleaseLookup.appcastURL(fromLatestReleaseJSON: giteeEvilHostJSON) == nil,
+              "Gitee 最新 Release JSON 里的非白名单主机 → 拒绝")
 
     // 更新源清单：生产环境 GitHub + Gitee 双源
     tb.expectEqual(UpdateSourceCatalog.productionSources.count, 2, "生产更新源 = GitHub + Gitee 双源")
@@ -511,6 +623,174 @@ func runUpdateTests() -> Int {
     tb.expect(!UpdateInstall.rollback(backupURL: rbBackup.appendingPathComponent("missing"), to: rbOld), "备份缺失 → 回滚返回 false")
     tb.expectEqual(upMarker(in: rbOld), "old-manual", "回滚失败不动现有 App")
     try? fm.removeItem(at: rollbackRoot)
+
+    // 安装注入 verify：暂存后（旧 App 未动）验一次；旧 App 移走后、替换前再验一次
+    let verifyRoot = fm.temporaryDirectory.appendingPathComponent("tShot-verify-order-\(UUID().uuidString)", isDirectory: true)
+    let vApps = verifyRoot.appendingPathComponent("apps", isDirectory: true)
+    let vBackup = verifyRoot.appendingPathComponent("backup", isDirectory: true)
+    try? fm.createDirectory(at: vApps, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: vBackup, withIntermediateDirectories: true)
+    let vOld = vApps.appendingPathComponent("tShot.app", isDirectory: true)
+    upMakeTestBundle(at: vOld, bundleID: "io.test.tshot", marker: "old-v")
+    let vNew = verifyRoot.appendingPathComponent("new/tShot.app", isDirectory: true)
+    upMakeTestBundle(at: vNew, bundleID: "io.test.tshot", marker: "new-v")
+    var verifyLog: [(path: String, oldExists: Bool, oldMarker: String)] = []
+    do {
+        let result = try UpdateInstall.install(newApp: vNew, replacing: vOld, backupDirectory: vBackup,
+                                               verify: { url in
+            let oldExists = fm.fileExists(atPath: vOld.path)
+            verifyLog.append((url.standardizedFileURL.path, oldExists, oldExists ? upMarker(in: vOld) : ""))
+        })
+        tb.expectEqual(verifyLog.count, 2, "install 注入 verify：暂存后 / 旧 App 移走后各验一次（共 2 次）")
+        tb.expect(verifyLog.count == 2 && verifyLog[0].path == verifyLog[1].path,
+                  "两次验的是同一个目标同目录 staging 路径")
+        tb.expect(verifyLog.first?.path.contains(UpdateInstall.stagingPrefix) == true,
+                  "验的是 staging 副本，不是容器 tmp 里的原始解压路径")
+        tb.expect(verifyLog.first?.path != vNew.standardizedFileURL.path, "verify 不直接验 tmp 里的原路径")
+        tb.expect(verifyLog.first?.oldExists == true && verifyLog.first?.oldMarker == "old-v",
+                  "第一次验签时旧 App 尚未被移走")
+        tb.expect(verifyLog.count > 1 && verifyLog[1].oldExists == false,
+                  "第二次验签时旧 App 已移走（替换前最后一道）")
+        tb.expectEqual(upMarker(in: vOld), "new-v", "验证通过后新 App 就位")
+        tb.expectEqual(upMarker(in: result.backupURL.appendingPathComponent("tShot.app")), "old-v", "旧 App 进备份")
+    } catch {
+        tb.expect(false, "注入 verify 正常安装不应抛错：\(error)")
+    }
+    try? fm.removeItem(at: verifyRoot)
+
+    // 第一次验签失败：旧 App 不动、不产生备份、不残留 staging
+    do {
+        let f1Root = fm.temporaryDirectory.appendingPathComponent("tShot-verify-fail1-\(UUID().uuidString)", isDirectory: true)
+        let f1Apps = f1Root.appendingPathComponent("apps", isDirectory: true)
+        let f1Backup = f1Root.appendingPathComponent("backup", isDirectory: true)
+        try? fm.createDirectory(at: f1Apps, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: f1Backup, withIntermediateDirectories: true)
+        let f1Old = f1Apps.appendingPathComponent("tShot.app", isDirectory: true)
+        upMakeTestBundle(at: f1Old, bundleID: "io.test.tshot", marker: "old-f1")
+        let f1New = f1Root.appendingPathComponent("new/tShot.app", isDirectory: true)
+        upMakeTestBundle(at: f1New, bundleID: "io.test.tshot", marker: "new-f1")
+        struct UpVerifyFail: Error {}
+        var f1Calls = 0
+        do {
+            _ = try UpdateInstall.install(newApp: f1New, replacing: f1Old, backupDirectory: f1Backup,
+                                          verify: { _ in f1Calls += 1; throw UpVerifyFail() })
+            tb.expect(false, "第一次验签失败应抛错")
+        } catch {
+            tb.expect(error is UpVerifyFail, "第一次验签失败原样抛错")
+            tb.expectEqual(f1Calls, 1, "第一次验签失败立即中止（不继续动旧 App）")
+            tb.expectEqual(upMarker(in: f1Old), "old-f1", "第一次验签失败旧 App 原样保留")
+            tb.expectEqual((try? fm.contentsOfDirectory(atPath: f1Apps.path)) ?? [], ["tShot.app"],
+                           "第一次验签失败清理 staging")
+            tb.expectEqual((try? fm.contentsOfDirectory(atPath: f1Backup.path)) ?? [], [],
+                           "第一次验签失败不创建备份")
+        }
+        try? fm.removeItem(at: f1Root)
+    }
+
+    // 第二次验签失败：回滚前验证备份，然后把旧 App 放回原位
+    do {
+        let f2Root = fm.temporaryDirectory.appendingPathComponent("tShot-verify-fail2-\(UUID().uuidString)", isDirectory: true)
+        let f2Apps = f2Root.appendingPathComponent("apps", isDirectory: true)
+        let f2Backup = f2Root.appendingPathComponent("backup", isDirectory: true)
+        try? fm.createDirectory(at: f2Apps, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: f2Backup, withIntermediateDirectories: true)
+        let f2Old = f2Apps.appendingPathComponent("tShot.app", isDirectory: true)
+        upMakeTestBundle(at: f2Old, bundleID: "io.test.tshot", marker: "old-f2")
+        let f2New = f2Root.appendingPathComponent("new/tShot.app", isDirectory: true)
+        upMakeTestBundle(at: f2New, bundleID: "io.test.tshot", marker: "new-f2")
+        struct UpVerifyFail2: Error {}
+        var f2URLs: [URL] = []
+        do {
+            _ = try UpdateInstall.install(newApp: f2New, replacing: f2Old, backupDirectory: f2Backup,
+                                          verify: { url in
+                f2URLs.append(url)
+                if f2URLs.count == 2 { throw UpVerifyFail2() }
+            })
+            tb.expect(false, "第二次验签失败应抛错")
+        } catch {
+            tb.expect(error is UpVerifyFail2, "第二次验签失败原样抛错（不是 rollbackFailed）")
+            tb.expectEqual(f2URLs.count, 3, "第二次验签失败后回滚前会再验一次备份（共 3 次）")
+            tb.expect(f2URLs.count == 3 && f2URLs[0].standardizedFileURL.path == f2URLs[1].standardizedFileURL.path,
+                      "前两次验的是同一个 staging 副本")
+            tb.expect(f2URLs.count == 3 && f2URLs[2].path.contains(UpdateInstall.backupPrefix),
+                      "第三次验的是备份里的旧 App")
+            tb.expectEqual(upMarker(in: f2Old), "old-f2", "回滚后旧 App 回到原位")
+            tb.expectEqual((try? fm.contentsOfDirectory(atPath: f2Backup.path)) ?? [], [],
+                           "回滚成功后清掉备份目录")
+            tb.expectEqual((try? fm.contentsOfDirectory(atPath: f2Apps.path)) ?? [], ["tShot.app"],
+                           "回滚成功后不残留 staging")
+        }
+        try? fm.removeItem(at: f2Root)
+    }
+
+    // 第二次验签失败且备份验签也失败：不能放回可疑备份，保留备份并报 rollbackFailed
+    do {
+        let f3Root = fm.temporaryDirectory.appendingPathComponent("tShot-verify-fail3-\(UUID().uuidString)", isDirectory: true)
+        let f3Apps = f3Root.appendingPathComponent("apps", isDirectory: true)
+        let f3Backup = f3Root.appendingPathComponent("backup", isDirectory: true)
+        try? fm.createDirectory(at: f3Apps, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: f3Backup, withIntermediateDirectories: true)
+        let f3Old = f3Apps.appendingPathComponent("tShot.app", isDirectory: true)
+        upMakeTestBundle(at: f3Old, bundleID: "io.test.tshot", marker: "old-f3")
+        let f3New = f3Root.appendingPathComponent("new/tShot.app", isDirectory: true)
+        upMakeTestBundle(at: f3New, bundleID: "io.test.tshot", marker: "new-f3")
+        struct UpVerifyFail3: Error {}
+        var f3Calls = 0
+        do {
+            _ = try UpdateInstall.install(newApp: f3New, replacing: f3Old, backupDirectory: f3Backup,
+                                          verify: { _ in
+                f3Calls += 1
+                if f3Calls >= 2 { throw UpVerifyFail3() }
+            })
+            tb.expect(false, "备份验签失败应抛 rollbackFailed")
+        } catch let UpdateInstallError.rollbackFailed(backupURL) {
+            tb.expectEqual(f3Calls, 3, "第二次验签 + 回滚前备份验签都跑过（共 3 次）")
+            let backupApp = backupURL.appendingPathComponent("tShot.app")
+            tb.expectEqual(upMarker(in: backupApp), "old-f3", "备份验签失败时备份原样保留")
+            tb.expect(UpdateInstall.isBackupPendingConfirmation(backupURL), "回滚失败备份保持待确认")
+            tb.expect(!fm.fileExists(atPath: f3Old.path), "备份验签失败不把可疑备份放回原位")
+            tb.expectEqual((try? fm.contentsOfDirectory(atPath: f3Apps.path)) ?? [], [],
+                           "回滚失败清理 staging")
+        } catch {
+            tb.expect(false, "抛了别的错：\(error)")
+        }
+        try? fm.removeItem(at: f3Root)
+    }
+
+    // rollback 注入 verify：先验备份；验签失败不动当前 App 且保留备份
+    do {
+        let rbvRoot = fm.temporaryDirectory.appendingPathComponent("tShot-rollback-verify-\(UUID().uuidString)", isDirectory: true)
+        let rbvApps = rbvRoot.appendingPathComponent("apps", isDirectory: true)
+        let rbvBackupDir = rbvRoot.appendingPathComponent("backup", isDirectory: true)
+        try? fm.createDirectory(at: rbvApps, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: rbvBackupDir, withIntermediateDirectories: true)
+        let rbvTarget = rbvApps.appendingPathComponent("tShot.app", isDirectory: true)
+        upMakeTestBundle(at: rbvTarget, bundleID: "io.test.tshot", marker: "new-rbv")
+        let rbvBackup = rbvBackupDir.appendingPathComponent(UpdateInstall.backupPrefix + "verify", isDirectory: true)
+        upMakeTestBundle(at: rbvBackup.appendingPathComponent("tShot.app", isDirectory: true),
+                         bundleID: "io.test.tshot", marker: "old-rbv")
+        struct UpRollbackVerifyFail: Error {}
+        var rbvURLs: [URL] = []
+        var reject = true
+        let failed = UpdateInstall.rollback(backupURL: rbvBackup, to: rbvTarget, verify: { url in
+            rbvURLs.append(url)
+            if reject { throw UpRollbackVerifyFail() }
+        })
+        tb.expect(!failed, "rollback 验签失败 → 返回 false")
+        tb.expectEqual(rbvURLs.count, 1, "rollback 先验备份再动当前 App")
+        tb.expect(rbvURLs.first?.path.contains(UpdateInstall.backupPrefix) == true, "rollback 验的是备份里的旧 App")
+        tb.expectEqual(upMarker(in: rbvTarget), "new-rbv", "备份验签失败时当前 App 不被替换")
+        tb.expect(fm.fileExists(atPath: rbvBackup.path), "备份验签失败时备份保留")
+        reject = false
+        let ok = UpdateInstall.rollback(backupURL: rbvBackup, to: rbvTarget, verify: { url in
+            rbvURLs.append(url)
+        })
+        tb.expect(ok, "rollback 验签通过 → 回滚成功")
+        tb.expectEqual(rbvURLs.count, 2, "第二次回滚再验一次备份")
+        tb.expectEqual(upMarker(in: rbvTarget), "old-rbv", "回滚后旧 App 回到原位")
+        tb.expect(!fm.fileExists(atPath: rbvBackup.path), "回滚成功后清掉备份")
+        try? fm.removeItem(at: rbvRoot)
+    }
 
     // bundle id 不一致 → 不装，旧 App 原样保留
     let wrongApp = installRoot.appendingPathComponent("wrong/tShot.app", isDirectory: true)

@@ -28,6 +28,18 @@ enum UpdateSourceCatalog {
 
 /// 解析 Gitee OpenAPI v5「最新 Release」JSON：从 assets 里找 `appcast.json` 的公开下载地址。
 enum GiteeReleaseLookup {
+    /// Gitee 资产地址主机白名单：只接受官方域名，防被篡改的 API 响应把更新检查引到任意主机
+    static let allowedHosts: Set<String> = ["gitee.com"]
+
+    /// 只接受 https + 白名单主机（且不允许带 userinfo 混淆真正主机）
+    static func isAllowedAppcastURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https",
+              let host = url.host?.lowercased(), !host.isEmpty,
+              allowedHosts.contains(host),
+              url.user == nil, url.password == nil else { return false }
+        return true
+    }
+
     static func appcastURL(fromLatestReleaseJSON data: Data) -> URL? {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let assets = root["assets"] as? [[String: Any]] else {
@@ -40,9 +52,7 @@ enum GiteeReleaseLookup {
             guard name == "appcast.json" else { continue }
             let raw = (asset["browser_download_url"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard let url = URL(string: raw),
-                  let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-                  let host = url.host, !host.isEmpty else { continue }
+            guard let url = URL(string: raw), isAllowedAppcastURL(url) else { continue }
             return url
         }
         return nil

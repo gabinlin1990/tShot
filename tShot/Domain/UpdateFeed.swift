@@ -179,6 +179,8 @@ enum UpdateSignature {
 enum UpdateDownloadPolicy {
     /// 单个更新包最大 300 MiB（远大于当前安装包体积）
     static let maxDownloadBytes: Int64 = 300 * 1024 * 1024
+    /// 更新元数据（appcast / Gitee Release API）响应体上限 4 MiB（实际 appcast ~10 KB）
+    static let maxMetadataResponseBytes = 4 * 1024 * 1024
 
     static func isAllowedDownloadURL(_ url: URL, allowInsecureHTTP: Bool) -> Bool {
         guard let scheme = url.scheme?.lowercased(),
@@ -194,6 +196,22 @@ enum UpdateDownloadPolicy {
         if totalBytesExpected > maxBytes { return true }
         return totalBytesWritten > maxBytes
     }
+
+    /// 元数据响应的 Content-Length 是否可接受（未知 / <= 0 先放行，靠接收时累计上限兜底）
+    static func isMetadataResponseSizeAllowed(expectedContentLength: Int64,
+                                              maxBytes: Int = maxMetadataResponseBytes) -> Bool {
+        guard maxBytes > 0 else { return true }
+        guard expectedContentLength > 0 else { return true }
+        return expectedContentLength <= Int64(maxBytes)
+    }
+
+    /// 再收 `addingBytes` 后是否会超过元数据响应上限（用 Int64 防溢出）
+    static func wouldExceedMetadataLimit(currentBytes: Int, addingBytes: Int,
+                                         maxBytes: Int = maxMetadataResponseBytes) -> Bool {
+        guard maxBytes > 0 else { return false }
+        guard currentBytes >= 0, addingBytes >= 0 else { return true }
+        return Int64(currentBytes) + Int64(addingBytes) > Int64(maxBytes)
+    }
 }
 
 /// 更新器错误（面向用户的中文/英文描述）
@@ -205,6 +223,7 @@ enum UpdateError: LocalizedError, Equatable {
     case sourceConflict
     case insecureURL
     case downloadTooLarge
+    case responseTooLarge
 
     var errorDescription: String? {
         switch self {
@@ -222,6 +241,8 @@ enum UpdateError: LocalizedError, Equatable {
             return L10n.t("更新包下载地址不是 HTTPS，已拒绝。", "The update download URL is not HTTPS; the update was rejected.")
         case .downloadTooLarge:
             return L10n.t("更新包超过允许的最大体积，已取消下载。", "The update package exceeds the maximum allowed size; the download was cancelled.")
+        case .responseTooLarge:
+            return L10n.t("更新信息超过允许的最大体积，已取消。", "The update metadata exceeds the maximum allowed size; the update was cancelled.")
         }
     }
 }

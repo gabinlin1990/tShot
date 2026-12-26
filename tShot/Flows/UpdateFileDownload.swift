@@ -177,3 +177,151 @@ final class UpdateFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked
         }
     }
 }
+
+/// 有响应体大小上限的数据请求（appcast.json / Gitee Release API）：
+/// 边收边累计，Content-Length 或实际字节超过 `maxBytes` 立即取消并抛 `UpdateError.responseTooLarge`。
+final class UpdateBoundedDataFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let maxBytes: Int
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+    private var buffer = Data()
+    private var cancelled = false
+    private var finished = false
+
+    private struct HTTPStatusError: LocalizedError {
+        let code: Int
+        var errorDescription: String? { "HTTP \(code)" }
+    }
+
+    private init(maxBytes: Int) {
+        self.maxBytes = maxBytes
+    }
+
+    static func fetch(url: URL, timeout: TimeInterval = 5, resourceTimeout: TimeInterval = 12,
+                      maxBytes: Int = UpdateDownloadPolicy.maxMetadataResponseBytes) async throws -> Data {
+        let operation = UpdateBoundedDataFetcher(maxBytes: maxBytes)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                operation.start(url: url, timeout: timeout, resourceTimeout: resourceTimeout,
+                                continuation: continuation)
+            }
+        } onCancel: {
+            operation.cancel()
+        }
+    }
+
+    private func start(url: URL, timeout: TimeInterval, resourceTimeout: TimeInterval,
+                       continuation: CheckedContinuation<Data, Error>) {
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        self.continuation = continuation
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = resourceTimeout
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.name = "tShot.update.fetch"
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        request.setValue("tShot-Updater", forHTTPHeaderField: "User-Agent")
+        let task = session.dataTask(with: request)
+        self.session = session
+        self.task = task
+        lock.unlock()
+        task.resume()
+    }
+
+    private func cancel() {
+        lock.lock()
+        cancelled = true
+        let task = self.task
+        let session = self.session
+        let continuation = self.continuation
+        self.task = nil
+        self.session = nil
+        self.continuation = nil
+        self.finished = true
+        lock.unlock()
+        task?.cancel()
+        session?.invalidateAndCancel()
+        continuation?.resume(throwing: CancellationError())
+    }
+
+    /// - Returns: false = 已经结束过（取消 / 其它回调先完成）
+    @discardableResult
+    private func finish(_ result: Result<Data, Error>) -> Bool {
+        lock.lock()
+        guard !finished, let continuation = continuation else {
+            lock.unlock()
+            return false
+        }
+        finished = true
+        self.continuation = nil
+        let session = self.session
+        self.session = nil
+        self.task = nil
+        lock.unlock()
+        session?.finishTasksAndInvalidate()
+        continuation.resume(with: result)
+        return true
+    }
+
+    // MARK: - URLSessionDataDelegate
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        if let http = response as? HTTPURLResponse {
+            if !(200...299).contains(http.statusCode) {
+                finish(.failure(HTTPStatusError(code: http.statusCode)))
+                completionHandler(.cancel)
+                return
+            }
+            if !UpdateDownloadPolicy.isMetadataResponseSizeAllowed(expectedContentLength: http.expectedContentLength,
+                                                                  maxBytes: maxBytes) {
+                finish(.failure(UpdateError.responseTooLarge))
+                completionHandler(.cancel)
+                return
+            }
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        var overflow = false
+        lock.lock()
+        if !finished && !cancelled {
+            if UpdateDownloadPolicy.wouldExceedMetadataLimit(currentBytes: buffer.count,
+                                                             addingBytes: data.count,
+                                                             maxBytes: maxBytes) {
+                overflow = true
+            } else {
+                buffer.append(data)
+            }
+        }
+        lock.unlock()
+        if overflow {
+            dataTask.cancel()
+            finish(.failure(UpdateError.responseTooLarge))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let urlError = error as? URLError, urlError.code == .cancelled {
+            finish(.failure(CancellationError()))
+        } else if let error {
+            finish(.failure(error))
+        } else {
+            lock.lock()
+            let data = buffer
+            lock.unlock()
+            finish(.success(data))
+        }
+    }
+}
