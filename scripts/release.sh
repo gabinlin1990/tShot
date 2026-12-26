@@ -28,13 +28,23 @@ ASSUME_YES=0
 die() { echo "错误：$*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
+# 临时文件清理：任何退出路径都不残留令牌临时文件 / 发版说明临时文件
+GITEE_TOKEN_TMP=""
+NOTES_TMP=""
+cleanup_temp_files() {
+  if [ -n "${GITEE_TOKEN_TMP:-}" ]; then rm -f "$GITEE_TOKEN_TMP"; fi
+  if [ -n "${NOTES_TMP:-}" ]; then rm -f "$NOTES_TMP"; fi
+}
+trap cleanup_temp_files EXIT
+
 # Gitee 镜像的 git 命令：显式走默认 ssh，避开仓库本地 core.sshCommand（通常给 GitHub 钉了另一把 key）
 # 需要指定 key 时设 GITEE_SSH_COMMAND，例如 'ssh -i ~/.ssh/id_ed25519_gitee'
 gitee_git() {
   GIT_SSH_COMMAND="${GITEE_SSH_COMMAND:-ssh}" git "$@"
 }
 
-# 读取 Gitee 访问令牌：优先环境变量 GITEE_TOKEN，其次 ~/.config/tshot/gitee-token（或 GITEE_TOKEN_FILE）
+# 读取 Gitee 访问令牌：优先环境变量 GITEE_TOKEN，其次 ~/.config/tshot/gitee-token（或 GITEE_TOKEN_FILE）。
+# 令牌文件权限过宽（group/other 有任何权限位）时警告并提示 chmod 600（不自动改用户文件权限）。
 gitee_token() {
   if [ -n "${GITEE_TOKEN:-}" ]; then
     printf '%s' "$GITEE_TOKEN"
@@ -42,7 +52,29 @@ gitee_token() {
   fi
   local token_file="${GITEE_TOKEN_FILE:-$HOME/.config/tshot/gitee-token}"
   if [ -f "$token_file" ]; then
+    local perms=""
+    perms="$(stat -f '%Lp' "$token_file" 2>/dev/null || stat -c '%a' "$token_file" 2>/dev/null || true)"
+    if [ -n "$perms" ] && [ $((8#$perms & 077)) -ne 0 ]; then
+      echo "警告：Gitee 令牌文件权限过宽（${perms}）：${token_file}，建议 chmod 600 \"${token_file}\"" >&2
+    fi
     tr -d '\r\n' < "$token_file"
+  fi
+}
+
+# 把 Gitee 令牌写入 0600 临时文件，curl 用 `@文件` / `<文件` 从文件读取令牌，
+# 令牌本身绝不出现在 curl 命令行 argv（ps 可见）；临时文件由 GITEE_TOKEN_TMP 跟踪，EXIT trap 兜底清理。
+gitee_prepare_token_file() {
+  local token="$1"
+  GITEE_TOKEN_TMP="$(umask 077; mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-token.XXXXXX")" \
+    || die "无法创建临时 Gitee 令牌文件"
+  chmod 600 "$GITEE_TOKEN_TMP" 2>/dev/null || { gitee_clear_token_file; die "无法收紧临时 Gitee 令牌文件权限"; }
+  printf '%s' "$token" > "$GITEE_TOKEN_TMP" || { gitee_clear_token_file; die "无法写入临时 Gitee 令牌文件"; }
+}
+
+gitee_clear_token_file() {
+  if [ -n "${GITEE_TOKEN_TMP:-}" ]; then
+    rm -f "$GITEE_TOKEN_TMP"
+    GITEE_TOKEN_TMP=""
   fi
 }
 
@@ -132,9 +164,11 @@ if [ "$SKIP_PUBLISH" = "0" ] && [ "$DRY_RUN" = "0" ]; then
     fi
     [ -z "$gitee_tag" ] || die "Gitee 已存在 tag $TAG（${GITEE_PUSH_URL}）"
     gitee_check="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-check.XXXXXX")"
+    gitee_prepare_token_file "$GITEE_TOKEN_VALUE"
     gitee_http="$(curl -sS -m 20 -G -o "$gitee_check" -w '%{http_code}' \
-      --data-urlencode "access_token=$GITEE_TOKEN_VALUE" \
-      "${GITEE_API_BASE}/repos/${GITEE_REPO}/releases/tags/${TAG}")" || { rm -f "$gitee_check"; die "无法访问 Gitee API（${GITEE_API_BASE}）"; }
+      --data-urlencode "access_token@${GITEE_TOKEN_TMP}" \
+      "${GITEE_API_BASE}/repos/${GITEE_REPO}/releases/tags/${TAG}")" || { rm -f "$gitee_check"; gitee_clear_token_file; die "无法访问 Gitee API（${GITEE_API_BASE}）"; }
+    gitee_clear_token_file
     case "$gitee_http" in
       200)
         if [ "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("exists" if d else "")' "$gitee_check")" = "exists" ]; then
@@ -158,7 +192,6 @@ fi
 
 # ---------- 发版说明校验（产品层面，仅允许 功能 / 修复 / 优化） ----------
 NOTES_TMP="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-release-notes.XXXXXX")"
-trap 'rm -f "$NOTES_TMP"' EXIT
 
 python3 - "$RELEASE_NOTES_FILE" "$NOTES_TMP" >&2 <<'PY'
 import re
@@ -343,44 +376,48 @@ git add -- "$VERSION_FILE" ${CHANGELOG_FILE:+"$CHANGELOG_FILE"} "$RELEASE_NOTES_
 git commit -m "release: v${NEXT_VERSION}（${TITLE}）"
 git tag "$TAG"
 
-# 创建 Gitee Release 并上传资产（access_token 走 API 表单 / 文件上传，不落盘、不打印）
+# 创建 Gitee Release 并上传资产（access_token 放 0600 临时文件由 curl 从文件读取，不进 argv、不打印）
 publish_gitee_release() {
   local token="$1" tag="$2" version="$3" branch="$4" notes_file="$5"; shift 5
   local api="${GITEE_API_BASE}/repos/${GITEE_REPO}/releases"
-  local resp http release_id asset resp2 http2 url
+  local resp http release_id asset resp2 http2 url token_file
+
+  gitee_prepare_token_file "$token"
+  token_file="$GITEE_TOKEN_TMP"
 
   resp="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-release.XXXXXX")"
   if ! http="$(curl -sS -m 60 -o "$resp" -w '%{http_code}' -X POST "$api" \
-    --data-urlencode "access_token=$token" \
+    --data-urlencode "access_token@$token_file" \
     --data-urlencode "tag_name=$tag" \
     --data-urlencode "target_commitish=$branch" \
     --data-urlencode "name=v$version" \
     --data-urlencode "body@$notes_file" \
     --data-urlencode "prerelease=false")"; then
-    cat "$resp" >&2; rm -f "$resp"; die "Gitee Release 创建请求失败"
+    cat "$resp" >&2; rm -f "$resp"; gitee_clear_token_file; die "Gitee Release 创建请求失败"
   fi
   if [ "$http" != "200" ] && [ "$http" != "201" ]; then
-    cat "$resp" >&2; rm -f "$resp"; die "Gitee Release 创建失败（HTTP $http）"
+    cat "$resp" >&2; rm -f "$resp"; gitee_clear_token_file; die "Gitee Release 创建失败（HTTP $http）"
   fi
   release_id="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("id", "") if isinstance(d, dict) else "")' "$resp")"
   rm -f "$resp"
-  [ -n "$release_id" ] || die "Gitee Release 响应缺少 id"
+  [ -n "$release_id" ] || { gitee_clear_token_file; die "Gitee Release 响应缺少 id"; }
   echo "  Gitee Release id=${release_id}（${GITEE_REPO}）"
 
   for asset in "$@"; do
     resp2="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-asset.XXXXXX")"
     if ! http2="$(curl -sS -m 600 -o "$resp2" -w '%{http_code}' -X POST "${api}/${release_id}/attach_files" \
-      -F "access_token=$token" \
+      -F "access_token=<$token_file" \
       -F "file=@${asset}")"; then
-      cat "$resp2" >&2; rm -f "$resp2"; die "Gitee 资产上传失败：$asset"
+      cat "$resp2" >&2; rm -f "$resp2"; gitee_clear_token_file; die "Gitee 资产上传失败：$asset"
     fi
     if [ "$http2" != "200" ] && [ "$http2" != "201" ]; then
-      cat "$resp2" >&2; rm -f "$resp2"; die "Gitee 资产上传失败：$asset（HTTP $http2）"
+      cat "$resp2" >&2; rm -f "$resp2"; gitee_clear_token_file; die "Gitee 资产上传失败：$asset（HTTP $http2）"
     fi
     url="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("browser_download_url", "") if isinstance(d, dict) else "")' "$resp2")"
     echo "  ✓ $(basename "$asset")${url:+ -> $url}"
     rm -f "$resp2"
   done
+  gitee_clear_token_file
 }
 
 if [ "$SKIP_PUBLISH" = "0" ]; then
