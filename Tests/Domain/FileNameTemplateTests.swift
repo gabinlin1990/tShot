@@ -164,6 +164,27 @@ func runFileNameTemplateTests() -> Int {
                                             context: FileNameContext(sequence: 4)),
                   "grab 2026-12-21 4.png", "按偏好渲染默认名（含 {seq}）")
 
+    // MARK: 8.5) 命名上下文持久化：往返 / 缺字段与坏值回退默认
+
+    if let encoded = try? JSONEncoder().encode(context),
+       let roundTripped = try? JSONDecoder().decode(FileNameContext.self, from: encoded) {
+        tb.expectEqual(roundTripped, context, "FileNameContext JSON 往返一致")
+    } else {
+        tb.expect(false, "FileNameContext 编解码应成功")
+    }
+    if let partial = try? JSONDecoder().decode(FileNameContext.self, from: Data(#"{"sequence":0}"#.utf8)) {
+        tb.expectEqual(partial.appName, "", "缺 appName → 空串")
+        tb.expectEqual(partial.windowTitle, "", "缺 windowTitle → 空串")
+        tb.expectEqual(partial.sequence, 1, "sequence=0 → 钳到 1")
+    } else {
+        tb.expect(false, "FileNameContext 缺字段应能宽松解码")
+    }
+    if let malformed = try? JSONDecoder().decode(FileNameContext.self, from: Data(#"{"appName":42,"windowTitle":true}"#.utf8)) {
+        tb.expectEqual(malformed, .empty, "坏类型字段 → 全部回退默认")
+    } else {
+        tb.expect(false, "FileNameContext 坏字段应回退默认而不是抛错")
+    }
+
     // MARK: 9) 命名上下文：从窗口列表里挑前台 App 最前面那个普通窗口的标题
 
     let windowList: [[String: Any]] = [

@@ -137,17 +137,20 @@ func runOutputPreferencesTests() -> Int {
     // MARK: - 4) 不重名文件名（重名自动 -2 / -3，永不覆盖）
     // ============================================================
 
-    tb.expectEqual(ScreenshotOutput.uniqueFileName("tShot 2026-12-21 09.58.24.png") { _ in false },
+    tb.expectEqual(ScreenshotOutput.uniqueFileName("tShot 2026-12-21 09.58.24.png") { _ in false } ?? "<nil>",
                   "tShot 2026-12-21 09.58.24.png", "不重名 → 名字不变")
-    tb.expectEqual(ScreenshotOutput.uniqueFileName("a.png") { $0 == "a.png" }, "a-2.png", "重名 → -2 后缀")
-    tb.expectEqual(ScreenshotOutput.uniqueFileName("a.png") { $0 == "a.png" || $0 == "a-2.png" },
+    tb.expectEqual(ScreenshotOutput.uniqueFileName("a.png") { $0 == "a.png" } ?? "<nil>",
+                  "a-2.png", "重名 → -2 后缀")
+    tb.expectEqual(ScreenshotOutput.uniqueFileName("a.png") { $0 == "a.png" || $0 == "a-2.png" } ?? "<nil>",
                   "a-3.png", "连重名 → -3 后缀")
-    tb.expectEqual(ScreenshotOutput.uniqueFileName("a.png") { $0 != "a-5.png" }, "a-5.png",
-                  "跳过中间已占用的名字")
-    tb.expectEqual(ScreenshotOutput.uniqueFileName("noext") { $0 == "noext" }, "noext-2",
-                  "没有扩展名也能加后缀")
-    tb.expectEqual(ScreenshotOutput.uniqueFileName("a.b.png") { $0 == "a.b.png" }, "a.b-2.png",
-                  "多个点：只认最后一段扩展名")
+    tb.expectEqual(ScreenshotOutput.uniqueFileName("a.png") { $0 != "a-5.png" } ?? "<nil>",
+                  "a-5.png", "跳过中间已占用的名字")
+    tb.expectEqual(ScreenshotOutput.uniqueFileName("noext") { $0 == "noext" } ?? "<nil>",
+                  "noext-2", "没有扩展名也能加后缀")
+    tb.expectEqual(ScreenshotOutput.uniqueFileName("a.b.png") { $0 == "a.b.png" } ?? "<nil>",
+                  "a.b-2.png", "多个点：只认最后一段扩展名")
+    tb.expect(ScreenshotOutput.uniqueFileName("a.png") { _ in true } == nil,
+              "9999 个候选都被占用 → nil（明确失败，不返回已存在名字覆盖）")
 
     // ============================================================
     // MARK: - 5) 自动保存落盘（真写文件）

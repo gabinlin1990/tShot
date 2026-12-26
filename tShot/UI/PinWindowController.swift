@@ -80,11 +80,14 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - 动作
 
     private func copyImage() {
-        do {
-            try ScreenshotOutput.copyToPasteboard(image)
-            pinLogger.info("贴图已复制到剪贴板: \(self.image.width)×\(self.image.height)")
-        } catch {
-            showError(title: L10n.t("复制失败", "Copy failed"), error: error)
+        let image = self.image
+        Task { @MainActor [weak self] in
+            do {
+                _ = try await ScreenshotOutput.copyToPasteboardAsync(image)
+                pinLogger.info("贴图已复制到剪贴板: \(image.width)×\(image.height)")
+            } catch {
+                self?.showError(title: L10n.t("复制失败", "Copy failed"), error: error)
+            }
         }
     }
 

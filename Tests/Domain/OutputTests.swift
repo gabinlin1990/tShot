@@ -4,6 +4,42 @@ private let tb = TestBed("OutputTests.swift")
 
 // 三期：ScreenshotOutput（PNG 编码 / 默认文件名 / 写文件 / 剪贴板）单测
 
+/// 异步断言结果盒（跨线程读写加锁）
+private final class OutputAsyncBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<T, Error>?
+
+    func set(_ value: Result<T, Error>) {
+        lock.lock()
+        result = value
+        lock.unlock()
+    }
+
+    func get() -> Result<T, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return result
+    }
+}
+
+/// 在同步测试里跑 async 操作：泵主 RunLoop（让 MainActor 上的剪贴板写入能执行），超时返回 nil
+private func outputRunAsync<T>(timeout: TimeInterval = 5,
+                               _ operation: @escaping () async throws -> T) -> Result<T, Error>? {
+    let box = OutputAsyncBox<T>()
+    Task {
+        do {
+            box.set(.success(try await operation()))
+        } catch {
+            box.set(.failure(error))
+        }
+    }
+    let deadline = Date().addingTimeInterval(timeout)
+    while box.get() == nil, Date() < deadline {
+        _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.005))
+    }
+    return box.get()
+}
+
 private func makeTestImage() -> CGImage {
     let ctx = CGContext(
         data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
@@ -88,6 +124,24 @@ func runScreenshotOutputTests() -> Int {
         tb.expect(pasteboard.data(forType: .tiff) != nil, "剪贴板同时写入 TIFF（给只认 TIFF 的 App）")
     } catch {
         tb.expect(false, "copyToPasteboard 不应抛错：\(error)")
+    }
+
+    // MARK: 5) 异步剪贴板：后台编码，主线程写剪贴板，返回 PNG 供暂存复用
+
+    let asyncPasteboard = NSPasteboard.withUniqueName()
+    defer { asyncPasteboard.releaseGlobally() }
+    let asyncResult = outputRunAsync {
+        try await ScreenshotOutput.copyToPasteboardAsync(image, pasteboard: asyncPasteboard)
+    }
+    switch asyncResult {
+    case .success(let asyncPNG):
+        tb.expectEqual(asyncPNG, png, "copyToPasteboardAsync 返回的 PNG = pngData")
+        tb.expectEqual(asyncPasteboard.data(forType: .png), png, "异步写剪贴板 PNG = pngData")
+        tb.expect(asyncPasteboard.data(forType: .tiff) != nil, "异步写剪贴板同时写 TIFF")
+    case .failure(let error):
+        tb.expect(false, "copyToPasteboardAsync 不应抛错：\(error)")
+    case nil:
+        tb.expect(false, "copyToPasteboardAsync 超时未完成")
     }
 
     if tb.failures == 0 {

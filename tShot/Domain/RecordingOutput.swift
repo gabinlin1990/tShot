@@ -53,8 +53,11 @@ enum RecordingOutput {
             throw OutputError.writeFailed(error.localizedDescription)
         }
         let defaultName = RecordingGeometry.defaultOutputFileName(date: date, timeZone: timeZone, format: format)
-        let fileName = ScreenshotOutput.uniqueFileName(defaultName) { candidate in
+        guard let fileName = ScreenshotOutput.uniqueFileName(defaultName, exists: { candidate in
             fileManager.fileExists(atPath: directory.appendingPathComponent(candidate).path)
+        }) else {
+            throw OutputError.writeFailed(L10n.t("同名文件过多，无法生成不重名的文件名。",
+                                                  "Too many files with the same name; could not generate a unique file name."))
         }
         let destination = directory.appendingPathComponent(fileName)
         // 万一去重后目标仍被抢建（并发写同名文件），交给 install 走原子替换，不预先删目标
