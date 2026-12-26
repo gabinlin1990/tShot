@@ -1,5 +1,6 @@
 import Cocoa
 import CoreGraphics
+import Darwin
 import Foundation
 
 private let tb = TestBed("ShelfStoreTests.swift")
@@ -12,10 +13,17 @@ private final class ShelfChangeCounter {
     var count = 0
 }
 
-/// 列出暂存目录里的坏索引备份文件（`index.corrupt-*.json`）
+/// 列出目录里的坏索引备份文件（`index.corrupt-*.json`）
 private func shelfCorruptBackups(in dir: URL) -> [String] {
     ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
         .filter { $0.hasPrefix("index.corrupt-") && $0.hasSuffix(".json") }
+        .sorted()
+}
+
+/// 列出两阶段更新 / 回滚测试关注的隐藏临时 / 备份文件（`.tshot-shelf-*`）
+private func shelfStageLeftovers(in dir: URL) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+        .filter { $0.hasPrefix(".tshot-shelf-") }
         .sorted()
 }
 
@@ -194,6 +202,15 @@ func runShelfStoreTests() -> Int {
     tb.expect(!ShelfStore.isSafeFileName(""), "空串不合法")
     tb.expect(!ShelfStore.isSafeFileName("."), ". 不合法")
     tb.expect(!ShelfStore.isSafeFileName(".."), ".. 不合法")
+    tb.expect(!ShelfStore.isSafeFileName("index.json"), "index.json 不是合法成品名")
+    tb.expect(!ShelfStore.isSafeFileName("x.doc.json"), "文档名不是合法成品名")
+    tb.expect(!ShelfStore.isSafeFileName("x.source.png"), "独立源图名不是合法成品名")
+    tb.expect(!ShelfStore.isSafeFileName("x.jpg"), "非 PNG 成品名不合法")
+    tb.expect(!ShelfStore.isSafeFileName("x.png.tmp"), "临时扩展名不合法")
+    tb.expect(!ShelfStore.isSafeFileName(".hidden.png"), "隐藏临时 PNG 不合法")
+    tb.expect(ShelfStore.isSafeIdentifier("keep-a"), "id 只需纯文件名（无扩展名也可）")
+    tb.expect(!ShelfStore.isSafeIdentifier("../escape"), "id 含路径不合法")
+    tb.expect(!ShelfStore.isSafeIdentifier("a/b"), "id 含斜杠不合法")
 
     let hardDir = root.appendingPathComponent("hardening", isDirectory: true)
     try? fm.createDirectory(at: hardDir, withIntermediateDirectories: true)
@@ -234,6 +251,38 @@ func runShelfStoreTests() -> Int {
               "越界 id 的文档路径不越出暂存目录")
     tb.expect(!hardStore.sourceImageURL(id: "../escape").path.contains(".."),
               "越界 id 的源图路径不越出暂存目录")
+
+    // 跨用途 / 保留名 fileName（指向索引 / 别条文档 / 别条源图 / 隐藏临时文件）整条丢弃
+    writeHardIndex("""
+    [
+      \(shelfEntryJSON(id: "index-hijack", fileName: "index.json")),
+      \(shelfEntryJSON(id: "doc-collision", fileName: "other.doc.json")),
+      \(shelfEntryJSON(id: "source-collision", fileName: "other.source.png")),
+      \(shelfEntryJSON(id: "hidden-name", fileName: ".tmp.png")),
+      \(shelfEntryJSON(id: "valid-png", fileName: "valid-png.png"))
+    ]
+    """)
+    tb.expectEqual(hardStore.entries().map(\.id), ["valid-png"],
+                   "跨用途 / 保留名 fileName 整条丢弃，只留合法 PNG 成品名")
+
+    // 重复 fileName（大小写不敏感）只保留先出现的，避免两条互相删掉对方的成品文件
+    writeHardIndex("""
+    [
+      \(shelfEntryJSON(id: "first-owner", fileName: "same.png")),
+      \(shelfEntryJSON(id: "second-owner", fileName: "SAME.png"))
+    ]
+    """)
+    tb.expectEqual(hardStore.entries().map(\.id), ["first-owner"],
+                   "重复 fileName 去重，只留先出现的条目")
+
+    // revision 上界：Int.max 解码钳到 maxRevision，nextRevision 饱和不溢出
+    writeHardIndex("[\(shelfEntryJSON(id: "revmax", fileName: "revmax.png", revision: Int.max))]")
+    tb.expectEqual(hardStore.entries().first?.revision ?? -1, ShelfStore.maxRevision,
+                   "revision Int.max → 钳到 maxRevision")
+    tb.expectEqual(ShelfStore.nextRevision(ShelfStore.maxRevision), ShelfStore.maxRevision,
+                   "nextRevision 在上界饱和不再增长")
+    tb.expectEqual(ShelfStore.nextRevision(Int.max), ShelfStore.maxRevision,
+                   "nextRevision 对超大 revision 也安全")
 
     // 数值非法：负尺寸 / 非有限值按 0 处理（条目不丢），别让负尺寸流进布局与渲染
     writeHardIndex("""
@@ -514,6 +563,68 @@ func runShelfStoreTests() -> Int {
         tb.expect(false, "更新后读回转存文档")
     }
 
+    tb.expectEqual(shelfStageLeftovers(in: docStore.directory).count, 0,
+                   "updateDocument 成功后不留 .tshot-shelf-* 临时 / 备份文件")
+
+    // 两阶段更新失败回滚：索引提交失败时成品 / 文档 / 索引全部恢复为更新前内容（源图转存也回滚）
+    let rollbackDir = root.appendingPathComponent("rollback", isDirectory: true)
+    let rollbackStore = ShelfStore(directory: rollbackDir)
+    let rbImage = shMakeImage(width: 30, height: 18, seed: 90)
+    let rbEntry = rollbackStore.add(image: rbImage, pointSize: CGSize(width: 30, height: 18),
+                                    createdAt: t0, maxCount: 5)!
+    let rbPristineDraft = CaptureDocumentDraft(canvasSize: CGSize(width: 30, height: 18),
+                                               selection: CGRect(x: 0, y: 0, width: 30, height: 18),
+                                               annotations: [], transform: .identity)
+    tb.expect(rollbackStore.attachDocument(rbPristineDraft, sourceImageData: nil, to: rbEntry.id),
+              "回滚测试：挂载引用成品的文档")
+    let rbFinalURL = rollbackDir.appendingPathComponent(rbEntry.fileName)
+    let rbDocURL = rollbackStore.documentURL(id: rbEntry.id)
+    let rbIndexURL = rollbackDir.appendingPathComponent("index.json")
+    let rbFinalBefore = try? Data(contentsOf: rbFinalURL)
+    let rbDocBefore = try? Data(contentsOf: rbDocURL)
+    let rbIndexBefore = try? Data(contentsOf: rbIndexURL)
+    let rbEditedDraft = CaptureDocumentDraft(canvasSize: CGSize(width: 30, height: 18),
+                                             selection: CGRect(x: 0, y: 0, width: 30, height: 18),
+                                             annotations: [rectAnnotation], transform: .identity)
+    let lockResult = rbIndexURL.path.withCString { chflags($0, UInt32(UF_IMMUTABLE)) }
+    tb.expectEqual(lockResult, 0, "回滚测试：锁住 index.json 让索引提交失败")
+    let rbUpdated = rollbackStore.updateDocument(rbEditedDraft,
+                                                 image: shMakeImage(width: 30, height: 18, seed: 91),
+                                                 pointSize: CGSize(width: 30, height: 18),
+                                                 for: rbEntry.id)
+    _ = rbIndexURL.path.withCString { chflags($0, 0) }
+    tb.expect(rbUpdated == nil, "索引提交失败 → updateDocument 返回 nil")
+    tb.expectEqual(try? Data(contentsOf: rbFinalURL), rbFinalBefore, "回滚后成品 PNG 与更新前逐字节一致")
+    tb.expectEqual(try? Data(contentsOf: rbDocURL), rbDocBefore, "回滚后文档与更新前逐字节一致")
+    tb.expectEqual(try? Data(contentsOf: rbIndexURL), rbIndexBefore, "回滚后索引与更新前逐字节一致")
+    tb.expect(!fm.fileExists(atPath: rollbackStore.sourceImageURL(id: rbEntry.id).path),
+              "回滚后不残留新转存的 source.png")
+    tb.expectEqual(shelfStageLeftovers(in: rollbackDir).count, 0,
+                   "回滚后不留 .tshot-shelf-* 临时 / 备份文件")
+
+    // revision 上界：超大 revision 读入钳制后 updateDocument 不再 trap（+1 饱和）
+    let revDir = root.appendingPathComponent("revmax", isDirectory: true)
+    try? fm.createDirectory(at: revDir, withIntermediateDirectories: true)
+    try? Data("[\(shelfEntryJSON(id: "rev-entry", fileName: "rev-entry.png", revision: Int.max))]".utf8)
+        .write(to: revDir.appendingPathComponent("index.json"))
+    try? ScreenshotOutput.pngData(shMakeImage(width: 20, height: 12, seed: 71))?
+        .write(to: revDir.appendingPathComponent("rev-entry.png"))
+    let revStore = ShelfStore(directory: revDir)
+    let revLoaded = revStore.entries().first
+    tb.expectEqual(revLoaded?.revision ?? -1, ShelfStore.maxRevision, "超大 revision 读入钳到 maxRevision")
+    if let revLoaded {
+        _ = revStore.attachDocument(draftA, sourceImageData: sourceData,
+                                    sourcePixelSize: CGSize(width: 120, height: 70), to: revLoaded.id)
+        let revUpdated = revStore.updateDocument(draftB,
+                                                 image: shMakeImage(width: 20, height: 12, seed: 72),
+                                                 pointSize: CGSize(width: 10, height: 6),
+                                                 for: revLoaded.id)
+        tb.expect(revUpdated != nil, "maxRevision 条目仍可正常更新（不溢出 trap）")
+        tb.expectEqual(revUpdated?.revision ?? -1, ShelfStore.maxRevision, "更新后 revision 饱和在 maxRevision")
+    } else {
+        tb.expect(false, "应能读入超大 revision 条目")
+    }
+
     // 删除 / 超上限淘汰：doc + source 一起清理
     docStore.remove(id: docEntry.id)
     tb.expect(!fm.fileExists(atPath: docStore.documentURL(id: docEntry.id).path), "删除条目同时删 doc.json")
@@ -716,6 +827,75 @@ func runShelfStoreTests() -> Int {
                    "最新源图即使单张超预算也保留")
     tb.expect(budgetStore.hasDocument(id: budgetNewestEntry.id), "最新条目未被清成只读")
 
+    // 成品 PNG 字节预算：超预算从最旧条目淘汰（保留最新，连文档 / 源图一起删）；源图预算不动成品
+    let finalBudgetDir = root.appendingPathComponent("finalbudget", isDirectory: true)
+    let finalBudgetStore = ShelfStore(directory: finalBudgetDir)
+    let fbT = Date(timeIntervalSince1970: 1_700_300_000)
+    let fb1 = finalBudgetStore.add(image: shMakeImage(width: 30, height: 20, seed: 80),
+                                   pointSize: CGSize(width: 15, height: 10), createdAt: fbT, maxCount: 10)!
+    _ = finalBudgetStore.attachDocument(draftA, sourceImageData: sourceData,
+                                        sourcePixelSize: CGSize(width: 120, height: 70), to: fb1.id)
+    let fb2 = finalBudgetStore.add(image: shMakeImage(width: 30, height: 20, seed: 81),
+                                   pointSize: CGSize(width: 15, height: 10),
+                                   createdAt: fbT.addingTimeInterval(1), maxCount: 10)!
+    let fb3 = finalBudgetStore.add(image: shMakeImage(width: 30, height: 20, seed: 82),
+                                   pointSize: CGSize(width: 15, height: 10),
+                                   createdAt: fbT.addingTimeInterval(2), maxCount: 10)!
+    let fbTotal = finalBudgetStore.finalStorageBytes()
+    let fbEach = finalBudgetStore.entries().reduce(Int64(0)) { sum, item in
+        let attrs = try? fm.attributesOfItem(atPath: finalBudgetDir.appendingPathComponent(item.fileName).path)
+        return sum + ((attrs?[.size] as? NSNumber)?.int64Value ?? 0)
+    }
+    tb.expect(fbTotal > 0, "成品占用 > 0")
+    tb.expectEqual(fbTotal, fbEach, "finalStorageBytes = 各成品 PNG 文件大小之和")
+    tb.expectEqual(finalBudgetStore.pruneFinalsIfNeeded(maxBytes: 1), 2,
+                   "成品预算极小时从最旧开始淘汰到只剩最新一条")
+    tb.expectEqual(finalBudgetStore.entries().map(\.id), [fb3.id], "最新条目保留，不删最新")
+    tb.expect(fm.fileExists(atPath: finalBudgetDir.appendingPathComponent(fb3.fileName).path),
+              "最新成品 PNG 仍在")
+    tb.expect(!fm.fileExists(atPath: finalBudgetDir.appendingPathComponent(fb1.fileName).path),
+              "最旧成品 PNG 被淘汰")
+    tb.expect(!fm.fileExists(atPath: finalBudgetStore.documentURL(id: fb1.id).path),
+              "被淘汰条目的 doc.json 一并删除")
+    tb.expect(!fm.fileExists(atPath: finalBudgetStore.sourceImageURL(id: fb1.id).path),
+              "被淘汰条目的 source.png 一并删除")
+    _ = fb2
+
+    // add 时自动执行成品预算：新条目保留，旧条目按预算淘汰
+    let autoBudgetDir = root.appendingPathComponent("autobudget", isDirectory: true)
+    let autoBudgetStore = ShelfStore(directory: autoBudgetDir)
+    let ab1 = autoBudgetStore.add(image: shMakeImage(width: 30, height: 20, seed: 83),
+                                  pointSize: CGSize(width: 15, height: 10), createdAt: fbT, maxCount: 10)!
+    _ = autoBudgetStore.attachDocument(draftA, sourceImageData: sourceData,
+                                       sourcePixelSize: CGSize(width: 120, height: 70), to: ab1.id)
+    let ab1Bytes = autoBudgetStore.finalStorageBytes()
+    let ab2 = autoBudgetStore.add(image: shMakeImage(width: 30, height: 20, seed: 84),
+                                  pointSize: CGSize(width: 15, height: 10),
+                                  createdAt: fbT.addingTimeInterval(1), maxCount: 10,
+                                  finalBudgetBytes: ab1Bytes)!
+    tb.expectEqual(autoBudgetStore.entries().map(\.id), [ab2.id],
+                   "add 超成品预算自动淘汰旧条目，保留最新")
+    tb.expect(!fm.fileExists(atPath: autoBudgetDir.appendingPathComponent(ab1.fileName).path),
+              "自动淘汰删除旧成品文件")
+    tb.expect(!fm.fileExists(atPath: autoBudgetStore.documentURL(id: ab1.id).path),
+              "自动淘汰同步删除旧文档")
+    tb.expect(!fm.fileExists(atPath: autoBudgetStore.sourceImageURL(id: ab1.id).path),
+              "自动淘汰同步删除旧源图")
+    tb.expect(autoBudgetStore.finalStorageBytes() > 0, "自动淘汰后最新成品仍在")
+
+    // pruneFinals 保护指定条目 / 最新条目：预算再小也不删保护项
+    let protectBudgetDir = root.appendingPathComponent("protectbudget", isDirectory: true)
+    let protectBudgetStore = ShelfStore(directory: protectBudgetDir)
+    let pb1 = protectBudgetStore.add(image: shMakeImage(width: 20, height: 12, seed: 85),
+                                     pointSize: CGSize(width: 10, height: 6), createdAt: fbT, maxCount: 10)!
+    let pb2 = protectBudgetStore.add(image: shMakeImage(width: 20, height: 12, seed: 86),
+                                     pointSize: CGSize(width: 10, height: 6),
+                                     createdAt: fbT.addingTimeInterval(1), maxCount: 10)!
+    let protectedEvicted = protectBudgetStore.pruneFinalsIfNeeded(protecting: pb1.id, maxBytes: 0)
+    tb.expectEqual(protectedEvicted, 0, "预算 0 时受保护的最旧条目与最新条目都保留")
+    tb.expectEqual(protectBudgetStore.entries().map(\.id), [pb2.id, pb1.id],
+                   "保护项不因成品预算被删")
+
     // 大图条目：hasDocument 仍真，但 canEditDocument 为假（历史窗口编辑置灰；编辑器入口另外弹提示）
     let hugeEntry = ShelfStore(directory: root.appendingPathComponent("huge", isDirectory: true))
         .add(image: shMakeImage(width: 20, height: 12, seed: 60), pointSize: CGSize(width: 10, height: 6),
@@ -735,6 +915,71 @@ func runShelfStoreTests() -> Int {
     }
     tb.expect(hugeStore.hasDocument(id: hugeEntry.id), "超大文档仍存在（hasDocument 只看文档与源图）")
     tb.expect(!hugeStore.canEditDocument(id: hugeEntry.id), "超大文档 canEditDocument = false（只读）")
+
+    // clear() 前坏索引也要先备份，并清掉残留的安全暂存文件
+    let clearDir = root.appendingPathComponent("clear-cleanup", isDirectory: true)
+    try? fm.createDirectory(at: clearDir, withIntermediateDirectories: true)
+    let clearGarbage = Data("broken-index".utf8)
+    try? clearGarbage.write(to: clearDir.appendingPathComponent("index.json"))
+    try? Data([1, 2, 3]).write(to: clearDir.appendingPathComponent("orphan.png"))
+    let clearStore = ShelfStore(directory: clearDir)
+    clearStore.clear()
+    tb.expectEqual(shelfCorruptBackups(in: clearDir).count, 1, "clear 前坏索引被备份")
+    let clearBackup = shelfCorruptBackups(in: clearDir).first
+        .flatMap { try? Data(contentsOf: clearDir.appendingPathComponent($0)) }
+    tb.expect(clearBackup == clearGarbage, "clear 备份内容与坏索引一致")
+    tb.expect(!fm.fileExists(atPath: clearDir.appendingPathComponent("index.json").path),
+              "clear 后索引已删")
+    tb.expect(!fm.fileExists(atPath: clearDir.appendingPathComponent("orphan.png").path),
+              "clear 同时清掉暂存目录里残留的安全 PNG")
+
+    // 孤儿文件回收：索引干净时把无引用的旧 PNG / doc / source 移到 orphans/，最近 / 隐藏 / 有引用的不动
+    let orphanDirRoot = root.appendingPathComponent("orphans", isDirectory: true)
+    let orphanStore = ShelfStore(directory: orphanDirRoot)
+    let orphanEntry = orphanStore.add(image: shMakeImage(width: 20, height: 12, seed: 60),
+                                      pointSize: CGSize(width: 10, height: 6),
+                                      createdAt: t0, maxCount: 5)!
+    _ = orphanStore.attachDocument(draftA, sourceImageData: sourceData,
+                                   sourcePixelSize: CGSize(width: 120, height: 70), to: orphanEntry.id)
+    let orphanT = Date(timeIntervalSince1970: 1_700_400_000)
+    let oldDate = orphanT.addingTimeInterval(-7200)
+    let recentDate = orphanT.addingTimeInterval(-60)
+    for name in ["orphan.png", "orphan.doc.json", "orphan.source.png"] {
+        let url = orphanDirRoot.appendingPathComponent(name)
+        try? Data([9, 8, 7]).write(to: url)
+        try? fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: url.path)
+    }
+    let hiddenOrphan = orphanDirRoot.appendingPathComponent(".tshot-shelf-hidden.png")
+    try? Data([1]).write(to: hiddenOrphan)
+    try? fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: hiddenOrphan.path)
+    let recentOrphan = orphanDirRoot.appendingPathComponent("recent.png")
+    try? Data([2]).write(to: recentOrphan)
+    try? fm.setAttributes([.modificationDate: recentDate], ofItemAtPath: recentOrphan.path)
+    tb.expectEqual(orphanStore.reclaimOrphans(olderThan: 3600, now: orphanT), 3,
+                   "孤儿回收移走 3 个旧孤儿文件")
+    let movedOrphanNames = ((try? fm.contentsOfDirectory(
+        atPath: orphanDirRoot.appendingPathComponent("orphans").path)) ?? []).sorted()
+    tb.expectEqual(movedOrphanNames, ["orphan.doc.json", "orphan.png", "orphan.source.png"],
+                   "孤儿文件移入 orphans/ 子目录保留")
+    tb.expect(fm.fileExists(atPath: hiddenOrphan.path), "隐藏临时文件不被当孤儿移走")
+    tb.expect(fm.fileExists(atPath: recentOrphan.path), "最近写入的文件未被移走")
+    tb.expect(fm.fileExists(atPath: orphanDirRoot.appendingPathComponent(orphanEntry.fileName).path),
+              "有索引引用的成品保留")
+    tb.expect(fm.fileExists(atPath: orphanStore.documentURL(id: orphanEntry.id).path),
+              "有索引引用的文档保留")
+    tb.expect(fm.fileExists(atPath: orphanStore.sourceImageURL(id: orphanEntry.id).path),
+              "有索引引用的源图保留")
+    // 索引损坏时跳过回收（不能把暂时读不到引用的旧图全搬走）
+    let corruptOrphanDir = root.appendingPathComponent("orphans-corrupt", isDirectory: true)
+    try? fm.createDirectory(at: corruptOrphanDir, withIntermediateDirectories: true)
+    try? Data("not json".utf8).write(to: corruptOrphanDir.appendingPathComponent("index.json"))
+    let corruptOrphanFile = corruptOrphanDir.appendingPathComponent("old.png")
+    try? Data([1]).write(to: corruptOrphanFile)
+    try? fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: corruptOrphanFile.path)
+    let corruptOrphanStore = ShelfStore(directory: corruptOrphanDir)
+    tb.expectEqual(corruptOrphanStore.reclaimOrphans(olderThan: 0, now: orphanT), 0,
+                   "索引损坏时跳过孤儿回收")
+    tb.expect(fm.fileExists(atPath: corruptOrphanFile.path), "坏索引时旧文件原地保留")
 
     // ============================================================
     // MARK: - 结果

@@ -314,12 +314,15 @@ func runCanvasBufferTests() -> Int {
               overflowTransposed.pixels.isEmpty,
               "ImageTranspose 尺寸乘法溢出时返回空图而不崩溃")
 
-    // MARK: - 兜底内存后端（TSHOT_CANVAS_RAM=1 语义）等价
+    // MARK: - 兜底内存后端（纯函数按环境变量解析 / init 可注入；Release 生产开关不读环境变量）
 
-    setenv("TSHOT_CANVAS_RAM", "1", 1)
-    tb.expect(CanvasBuffer.forceMemoryBackend, "环境变量开关生效")
-    let ram = CanvasBuffer(width: W, maxRows: 40)
-    unsetenv("TSHOT_CANVAS_RAM")
+    tb.expect(CanvasBuffer.forceMemoryBackend(environment: ["TSHOT_CANVAS_RAM": "1"]),
+              "纯函数识别 TSHOT_CANVAS_RAM=1")
+    tb.expect(!CanvasBuffer.forceMemoryBackend(environment: [:]),
+              "纯函数缺环境变量 → false")
+    tb.expect(!CanvasBuffer.forceMemoryBackend(environment: ["TSHOT_CANVAS_RAM": "true"]),
+              "纯函数只认 1")
+    let ram = CanvasBuffer(width: W, maxRows: 40, forceMemory: true)
     tb.expect(!ram.isMapped, "兜底应走内存后端")
     tb.expect(ram.append(frame), "内存后端 append")
     tb.expect(ram.appendDown(frame: nextRows, newLines: 3, crossShift: 0), "内存后端 appendDown")
@@ -332,9 +335,7 @@ func runCanvasBufferTests() -> Int {
     }
 
     // 内存后端 + 向上插入：prepareUpward 预分配 maxRows 并挪到末尾，appendUp 结果与 mmap 一致
-    setenv("TSHOT_CANVAS_RAM", "1", 1)
-    let ramUp = CanvasBuffer(width: W, maxRows: 40)
-    unsetenv("TSHOT_CANVAS_RAM")
+    let ramUp = CanvasBuffer(width: W, maxRows: 40, forceMemory: true)
     tb.expect(!ramUp.isMapped, "内存后端向上画布")
     tb.expect(ramUp.append(frame), "内存后端向上首帧")
     tb.expect(ramUp.prepareUpward(), "内存后端 prepareUpward")
@@ -350,9 +351,7 @@ func runCanvasBufferTests() -> Int {
     }
 
     // 内存后端导出后再扩容（realloc）：旧存储被快照保留，已导出 CGImage 内容不变
-    setenv("TSHOT_CANVAS_RAM", "1", 1)
-    let cowRam = CanvasBuffer(width: W, maxRows: 300)
-    unsetenv("TSHOT_CANVAS_RAM")
+    let cowRam = CanvasBuffer(width: W, maxRows: 300, forceMemory: true)
     tb.expect(cowRam.append(frame), "COW 内存后端首帧")
     if let ramSnapshot = cowRam.makeCGImage() {
         var ramAppendOK = true
@@ -372,10 +371,8 @@ func runCanvasBufferTests() -> Int {
 
     // 超出初始容量（触发内存后端 realloc）仍正确
     let big = CanvasBuffer(width: W, maxRows: 20)
-    // 上面这个还是 mmap（环境变量已撤）；构造内存后端大增长用一句话包一下
-    setenv("TSHOT_CANVAS_RAM", "1", 1)
-    let grow = CanvasBuffer(width: W, maxRows: 300)
-    unsetenv("TSHOT_CANVAS_RAM")
+    // 上面这个还是 mmap（未注入强制内存）；构造内存后端大增长
+    let grow = CanvasBuffer(width: W, maxRows: 300, forceMemory: true)
     var expectBig = [UInt8]()
     var ok = true
     for i in 0..<20 {

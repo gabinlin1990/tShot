@@ -535,6 +535,26 @@ func runOutputFormatTests() -> Int {
         tb.expectEqual(try fm.contentsOfDirectory(atPath: replaceDir.path).sorted(), ["existing.mp4"],
                        "install 原子替换不在目标目录留临时文件")
 
+        // .tshot-replace-* 暂存文件权限 0600：在 replaceItem 回调里检查真实 staging 文件
+        let stagingPermDir = recordingRoot.appendingPathComponent("staging-perm", isDirectory: true)
+        try fm.createDirectory(at: stagingPermDir, withIntermediateDirectories: true)
+        let stagingPermTarget = stagingPermDir.appendingPathComponent("target.mp4")
+        try Data([0xCC]).write(to: stagingPermTarget)
+        let stagingPermSource = recordingRoot.appendingPathComponent("staging-perm-source.tmp")
+        try payload.write(to: stagingPermSource)
+        var observedStagingPerm: Int?
+        let inspectStaging: (URL, URL) throws -> URL? = { destination, staged in
+            let attrs = try fm.attributesOfItem(atPath: staged.path)
+            observedStagingPerm = (attrs[.posixPermissions] as? NSNumber)?.intValue
+            return try fm.replaceItemAt(destination, withItemAt: staged)
+        }
+        try RecordingOutput.install(stagingPermSource, at: stagingPermTarget,
+                                    replaceItem: inspectStaging)
+        tb.expectEqual(observedStagingPerm ?? -1, 0o600,
+                       ".tshot-replace-* 暂存文件创建为 0600")
+        tb.expectEqual(try Data(contentsOf: stagingPermTarget), payload,
+                       "检查权限后替换仍写入源内容")
+
         let fresh = replaceDir.appendingPathComponent("fresh.mp4")
         let freshSource = recordingRoot.appendingPathComponent("fresh-source.tmp")
         try payload.write(to: freshSource)
@@ -649,6 +669,38 @@ func runOutputFormatTests() -> Int {
         for name in stagingFiles {
             try? fm.removeItem(at: replaceDir.appendingPathComponent(name))
         }
+
+        // 启动清理：只删旧的 tShot-recording-* / tShot-trim-* 普通文件，保留最近 / 非本前缀 / 目录
+        let cleanDir = recordingRoot.appendingPathComponent("cleanup", isDirectory: true)
+        try fm.createDirectory(at: cleanDir, withIntermediateDirectories: true)
+        let cleanupNow = Date(timeIntervalSince1970: 1_700_500_000)
+        let cleanupOld = cleanupNow.addingTimeInterval(-7200)
+        let cleanupRecent = cleanupNow.addingTimeInterval(-60)
+        func cleanFixture(_ name: String, old: Bool, directory: Bool = false) -> URL {
+            let url = cleanDir.appendingPathComponent(name)
+            if directory {
+                try? fm.createDirectory(at: url, withIntermediateDirectories: true)
+            } else {
+                try? Data([1]).write(to: url)
+            }
+            try? fm.setAttributes([.modificationDate: old ? cleanupOld : cleanupRecent],
+                                  ofItemAtPath: url.path)
+            return url
+        }
+        let oldRecording = cleanFixture("tShot-recording-old.mp4", old: true)
+        let oldTrim = cleanFixture("tShot-trim-old.mp4", old: true)
+        let recentRecording = cleanFixture("tShot-recording-new.mp4", old: false)
+        let unrelatedTemp = cleanFixture("other.mp4", old: true)
+        let directoryTemp = cleanFixture("tShot-recording-dir", old: true, directory: true)
+        let removedCleanup = RecordingOutput.cleanupStaleTemporaryFiles(in: cleanDir,
+                                                                        olderThan: 3600,
+                                                                        now: cleanupNow)
+        tb.expectEqual(removedCleanup, 2, "启动清理删除 2 个过期录屏 / 裁剪临时文件")
+        tb.expect(!fm.fileExists(atPath: oldRecording.path), "过期 tShot-recording-* 被清理")
+        tb.expect(!fm.fileExists(atPath: oldTrim.path), "过期 tShot-trim-* 被清理")
+        tb.expect(fm.fileExists(atPath: recentRecording.path), "最近 tShot-recording-* 保留")
+        tb.expect(fm.fileExists(atPath: unrelatedTemp.path), "非录屏前缀文件不动")
+        tb.expect(fm.fileExists(atPath: directoryTemp.path), "同名目录不删（只清普通文件）")
 
         let badDir = URL(fileURLWithPath: "/dev/null/nope")
         let source3 = recordingRoot.appendingPathComponent("source3.tmp")

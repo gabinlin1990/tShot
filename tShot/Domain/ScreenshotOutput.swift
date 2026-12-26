@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -123,6 +124,14 @@ enum ScreenshotOutput {
         }
         let tempURL = directory
             .appendingPathComponent(".tshot-write-\(UUID().uuidString).tmp")
+        // 独占 + 0600 预建临时文件（不跟随符号链接）；ImageIO finalize 可能重建文件改回默认权限，写后再收口一次
+        guard createPrivateTemporaryFile(at: tempURL) else {
+            throw OutputError.writeFailed(L10n.t("无法创建临时文件。", "Could not create a temporary file."))
+        }
+        var committed = false
+        defer {
+            if !committed { try? fm.removeItem(at: tempURL) }
+        }
         guard let destination = CGImageDestinationCreateWithURL(
             tempURL as CFURL, format.contentType.identifier as CFString, 1, nil
         ) else {
@@ -134,19 +143,30 @@ enum ScreenshotOutput {
         }
         CGImageDestinationAddImage(destination, image, properties.isEmpty ? nil : properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
-            try? fm.removeItem(at: tempURL)
             throw OutputError.encodeFailed
         }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
         do {
             if fm.fileExists(atPath: url.path) {
                 _ = try fm.replaceItemAt(url, withItemAt: tempURL)
             } else {
                 try fm.moveItem(at: tempURL, to: url)
             }
+            committed = true
         } catch {
-            try? fm.removeItem(at: tempURL)
             throw OutputError.writeFailed(error.localizedDescription)
         }
+    }
+
+    /// 以 0600 独占创建临时文件（O_EXCL 防抢建、O_NOFOLLOW 拒符号链接）；已存在 / 失败 → false
+    private static func createPrivateTemporaryFile(at url: URL) -> Bool {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
+                      mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else { return false }
+        let ok = fchmod(fd, mode_t(S_IRUSR | S_IWUSR)) == 0
+        close(fd)
+        if !ok { try? FileManager.default.removeItem(at: url) }
+        return ok
     }
 
     /// 编码并原子写入 PNG；编码/写入失败抛 OutputError

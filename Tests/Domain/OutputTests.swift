@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 
 private let tb = TestBed("OutputTests.swift")
 
@@ -113,6 +114,38 @@ func runScreenshotOutputTests() -> Int {
     } catch {
         tb.expect(false, "应抛 OutputError，实际 \(type(of: error))")
     }
+
+    // 临时文件 0600 + 写后 / 失败后都不留 .tshot-write-* 残留
+    let outRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-write-test-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: outRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: outRoot) }
+    let isolatedOut = outRoot.appendingPathComponent("fresh.png")
+    do {
+        try ScreenshotOutput.writePNG(image, to: isolatedOut)
+        let attrs = try FileManager.default.attributesOfItem(atPath: isolatedOut.path)
+        tb.expectEqual((attrs[.posixPermissions] as? NSNumber)?.intValue ?? -1, 0o600,
+                       "原子写入成品权限 0600（临时文件 0600 生效）")
+        let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: outRoot.path)) ?? [])
+            .filter { $0.hasPrefix(".tshot-write-") }
+        tb.expectEqual(leftovers.count, 0, "写入成功后不留 .tshot-write-* 临时文件")
+    } catch {
+        tb.expect(false, "隔离目录写 PNG 不应抛错：\(error)")
+    }
+    let blockedTarget = outRoot.appendingPathComponent("blocked.png")
+    try? Data([0x01]).write(to: blockedTarget)
+    _ = blockedTarget.path.withCString { chflags($0, UInt32(UF_IMMUTABLE)) }
+    var blockedThrew = false
+    do {
+        try ScreenshotOutput.writePNG(image, to: blockedTarget)
+    } catch {
+        blockedThrew = true
+    }
+    _ = blockedTarget.path.withCString { chflags($0, 0) }
+    tb.expect(blockedThrew, "目标不可替换时写入失败抛错")
+    let blockedLeftovers = ((try? FileManager.default.contentsOfDirectory(atPath: outRoot.path)) ?? [])
+        .filter { $0.hasPrefix(".tshot-write-") }
+    tb.expectEqual(blockedLeftovers.count, 0, "写入失败后清理 .tshot-write-* 临时文件")
 
     // MARK: 4) 剪贴板：PNG + TIFF 两份
 

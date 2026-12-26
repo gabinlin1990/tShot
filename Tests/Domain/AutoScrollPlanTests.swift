@@ -463,6 +463,26 @@ func runAutoScrollPlanTests() -> Int {
                   "环境变量 true/大小写不敏感")
         tb.expect(!AutoScrollFeature.isEnabled(defaults: defaults, environment: ["TSHOT_AUTO_SCROLL": "off"]),
                   "环境变量 off = 关")
+        // 纯函数调试钩子（显式 environment；不依赖 -D DEBUG 编译条件）
+        tb.expectEqual(AutoScrollFeature.debugAutostartDelay(
+            environment: ["TSHOT_AUTO_SCROLL_AUTOSTART": "1"]), 1,
+            "debugAutostartDelay 解析环境变量")
+        tb.expect(AutoScrollFeature.debugAutostartDelay(
+            environment: ["TSHOT_AUTO_SCROLL_AUTOSTART": "-1"]) == nil,
+            "debugAutostartDelay 负值忽略")
+        tb.expect(AutoScrollFeature.debugAutostartDelay(environment: [:]) == nil,
+                  "debugAutostartDelay 缺省 nil")
+        tb.expectEqual(AutoScrollFeature.debugAutostopSeconds(
+            environment: ["TSHOT_AUTO_SCROLL_SECONDS": "20"]), 20,
+            "debugAutostopSeconds 解析正数")
+        tb.expect(AutoScrollFeature.debugAutostopSeconds(
+            environment: ["TSHOT_AUTO_SCROLL_SECONDS": "0"]) == nil,
+            "debugAutostopSeconds 非正数忽略")
+#if !DEBUG
+        AutoScrollFeature.setEnabled(false, defaults: defaults)
+        tb.expect(AutoScrollFeature.isEnabled(defaults: defaults),
+                  "非 DEBUG 生产入口恒默认开启（忽略环境变量 / UserDefaults 调试键）")
+#endif
         defaults.removePersistentDomain(forName: suiteName)
     } else {
         tb.expect(false, "创建独立 UserDefaults suite 失败")

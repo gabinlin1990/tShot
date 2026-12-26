@@ -308,6 +308,61 @@ func runDocumentModelTests() -> Int {
                                         from: Data(#"{"shape":{"kind":"arrow"},"color":{"r":1,"g":0,"b":0,"a":1},"lineWidth":2}"#.utf8))) == nil,
               "标注形态缺必要关联值 → 解码失败（不崩）")
 
+    // Annotation 形态 / 尺寸 / 标量校验：负值、越界、非有限、坏序号一律拒绝解码；构造处收口标量
+    let badLineWidthAnnotation = #"{"shape":{"kind":"rectangle","rect":[[0,0],[10,10]]},"color":{"r":1,"g":0,"b":0,"a":1},"lineWidth":%@"}"#
+    for badWidth in ["-4", "0", "9999"] {
+        let json = String(format: badLineWidthAnnotation, badWidth)
+        tb.expect((try? JSONDecoder().decode(Annotation.self, from: Data(json.utf8))) == nil,
+                  "非法 lineWidth \(badWidth) → 解码失败")
+    }
+    let negativeRectJSON = #"{"shape":{"kind":"rectangle","rect":[[0,0],[-10,10]]},"color":{"r":1,"g":0,"b":0,"a":1},"lineWidth":4}"#
+    tb.expect((try? JSONDecoder().decode(Annotation.self, from: Data(negativeRectJSON.utf8))) == nil,
+              "rect 负宽 → 解码失败")
+    let negativeTextRectJSON = #"{"shape":{"kind":"text","rect":[[0,0],[10,-2]],"text":"x","fontFamily":"Menlo"},"color":{"r":1,"g":0,"b":0,"a":1},"lineWidth":24}"#
+    tb.expect((try? JSONDecoder().decode(Annotation.self, from: Data(negativeTextRectJSON.utf8))) == nil,
+              "文本 rect 负高 → 解码失败")
+    let negativeRedactionJSON = #"{"shape":{"kind":"redaction","rect":[[0,0],[10,10]],"style":"mosaic"},"color":{"r":1,"g":1,"b":1,"a":1},"lineWidth":-12}"#
+    tb.expect((try? JSONDecoder().decode(Annotation.self, from: Data(negativeRedactionJSON.utf8))) == nil,
+              "打码负 lineWidth → 解码失败")
+    let badStepNumberJSON = #"{"shape":{"kind":"step","center":[5,5],"number":0},"color":{"r":1,"g":0,"b":0,"a":1},"lineWidth":32}"#
+    tb.expect((try? JSONDecoder().decode(Annotation.self, from: Data(badStepNumberJSON.utf8))) == nil,
+              "序号 0 → 解码失败")
+    let badStepCenterJSON = #"{"shape":{"kind":"step","center":[5],"number":1},"color":{"r":1,"g":0,"b":0,"a":1},"lineWidth":32}"#
+    tb.expect((try? JSONDecoder().decode(Annotation.self, from: Data(badStepCenterJSON.utf8))) == nil,
+              "序号中心点缺分量 → 解码失败")
+    let clampedOpacityJSON = #"{"shape":{"kind":"rectangle","rect":[[0,0],[10,10]]},"color":{"r":1,"g":0,"b":0,"a":1},"lineWidth":4,"opacity":-5}"#
+    let clampedOpacityAnnotation = try? JSONDecoder().decode(Annotation.self, from: Data(clampedOpacityJSON.utf8))
+    tb.expectEqual(clampedOpacityAnnotation?.opacity, 0.2, "负 opacity 解码夹到下限 0.2")
+
+    let nanWidthAnnotation = Annotation(shape: .rectangle(rect), color: red, lineWidth: .nan)
+    tb.expectEqual(nanWidthAnnotation.lineWidth, Annotation.minLineWidth, "构造 lineWidth NaN → 回退下限 1")
+    tb.expectEqual(Annotation(shape: .rectangle(rect), color: red, lineWidth: -3).lineWidth,
+                   Annotation.minLineWidth, "构造负 lineWidth → 钳到下限 1")
+    tb.expectEqual(Annotation(shape: .rectangle(rect), color: red, lineWidth: 9999).lineWidth,
+                   Annotation.maxLineWidth, "构造超大 lineWidth → 钳到上限 512")
+    tb.expectEqual(Annotation(shape: .rectangle(rect), color: red, lineWidth: 4, opacity: .nan).opacity,
+                   1, "构造 opacity NaN → 回退 1")
+    tb.expectEqual(Annotation(shape: .rectangle(rect), color: red, lineWidth: 4, opacity: -2).opacity,
+                   0.2, "构造负 opacity → 钳到下限 0.2")
+    tb.expect(nanWidthAnnotation.isValid, "构造后标量已收口，isValid = true")
+    let nanPointAnnotation = Annotation(
+        shape: .brush(points: [CGPoint(x: CGFloat.nan, y: 0)]), color: red, lineWidth: 6
+    )
+    tb.expect(!nanPointAnnotation.isValid, "画笔点 NaN → isValid = false")
+    tb.expect((try? JSONEncoder().encode(nanPointAnnotation)) == nil, "含 NaN 点的标注编码失败（不写入坏数据）")
+    let badStepAnnotation = Annotation(shape: .step(center: .zero, number: 0), color: red, lineWidth: 32)
+    tb.expect(!badStepAnnotation.isValid, "序号 0 → isValid = false")
+    tb.expect((try? JSONEncoder().encode(badStepAnnotation)) == nil, "坏序号标注编码失败")
+    let negativeRectAnnotation = Annotation(
+        shape: .rectangle(CGRect(x: 0, y: 0, width: -10, height: 10)), color: red, lineWidth: 4
+    )
+    tb.expect(!negativeRectAnnotation.isValid, "负宽 rect → isValid = false")
+    tb.expect((try? JSONEncoder().encode(negativeRectAnnotation)) == nil, "负宽 rect 标注编码失败")
+    let emptyTextAnnotation = Annotation(
+        shape: .text(rect: rect, text: "", fontFamily: ""), color: red, lineWidth: 24
+    )
+    tb.expect(emptyTextAnnotation.isValid, "空文本 / 空字体标注仍合法（历史空文本占位兼容）")
+
     // OutputTransform Codable：8 个状态往返 + 越界归一化 + 缺字段默认 identity
     var transformList: [OutputTransform] = []
     for turns in 0..<4 {
