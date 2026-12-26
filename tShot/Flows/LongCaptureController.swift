@@ -34,10 +34,13 @@ private let longCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?
 /// - 主线程：只收「画布快照」刷预览，不参与任何像素运算。
 /// - 注意：`@unchecked Sendable` 是「有纪律的跨线程访问」的声明 —— 抓帧开关走 `stateLock`，
 ///   抓帧节奏走 `pacerLock`，帧队列走 `frameQueueLock`，PTS 环由 `StreamFramePipeline` 内部加锁
-///   （回调线程入环、`workQueue` 消费），抓帧源走 `streamLock`，
-///   会话状态 / 诊断计数只在 `workQueue` 上读写，其余（窗口 / 预览图片 / 快照）只在主线程碰。
+///   （回调线程入环、`workQueue` 消费），流式抓帧源走 `streamLock`，轮询抓帧源走 `capturerLock`，
+///   流帧像素尺寸走 `streamPixelSizeLock`，会话状态 / 诊断计数只在 `workQueue` 上读写，
+///   其余（窗口 / 预览图片 / 快照 / 自动滚动面板状态）只在主线程碰。
 final class LongCaptureController: @unchecked Sendable {
     private let screen: NSScreen
+    /// 屏幕 frame（主线程 init 时缓存：workQueue 兜底裁剪整屏流帧时不再跨线程读 NSScreen）
+    private let screenFrame: CGRect
     /// 选区（全局屏幕坐标，点）
     private let selectionScreenRect: CGRect
     /// 进入长截图前前台的那个 App（退出遮罩后把焦点还给它，滚轮才会滚它）
@@ -52,7 +55,9 @@ final class LongCaptureController: @unchecked Sendable {
     /// 不依赖有同步延迟的 CGWindowList；采集时作为显式排除列表传给抓帧源。
     private var overlayWindowNumbers: Set<CGWindowID> = []
     private var monitorTask: Task<Void, Never>?
-    /// 抓帧源（缓存 SCContentFilter；每帧只抓选区）
+    /// 轮询抓帧源（缓存 SCContentFilter；每帧只抓选区）：主线程在 start()/finish() 写入 / 清空，
+    /// 抓帧 Task（captureTick）读取 → `capturerLock` 保护
+    private let capturerLock = NSLock()
     private var capturer: ScreenRegionCapturer?
     /// 上一帧的帧缓冲（mmap 临时文件；相同就不再喂给会话，省重复配准）——只在 workQueue 上读写。
     /// 只保留「上一帧 + 一块可复用 scratch」两块 mmap 缓冲，不再每帧 malloc 10MB 的 Swift 数组
@@ -95,7 +100,7 @@ final class LongCaptureController: @unchecked Sendable {
     private var streamCapturer: ScreenRegionStreamCapturer?
     /// 已经明确停过流（`finish()` / 回退）：之后不再起流、也不再回退
     private var streamStopRequested = false
-    /// 已经回退到轮询抓帧了（流起不来 / 中途被系统停掉）：之后不再走流
+    /// 已经回退到轮询抓帧了（流起不来 / 中途被系统停掉）：之后不再走流（只在主线程读写）
     private var didFallBackToPolling = false
     /// 流式抓帧的消费侧管线：PTS 环、指纹缓存、「上次已处理帧」状态、选帧 / 补拼决策、
     /// 流式诊断计数都在里面（`StreamFramePipeline`：纯逻辑可单测）。本会话的诊断计数也放在它身上
@@ -207,6 +212,7 @@ final class LongCaptureController: @unchecked Sendable {
          naming: FileNameContext = .empty,
          config: StitchConfig = .default) {
         self.screen = screen
+        self.screenFrame = screen.frame
         self.selectionScreenRect = selectionScreenRect
         self.previousApp = previousApp
         self.naming = naming
@@ -258,12 +264,12 @@ final class LongCaptureController: @unchecked Sendable {
         startScrollWheelMonitoring()
         // 贴图窗口照常入画（按窗口号白名单），浮窗（遮罩 + 预览面板）显式排除；两条抓帧路径共用这套名单
         let includingWindows = Set(PinManager.shared.windowNumbers)
-        capturer = ScreenRegionCapturer(
+        setCapturer(ScreenRegionCapturer(
             screen: screen,
             selection: selectionScreenRect,
             includingOwnWindowNumbers: includingWindows,
             excludingOwnWindowNumbers: overlayWindowNumbers
-        )
+        ))
         restorePreviousApp()
         if streamEnabled {
             startStreamMonitoring(includingOwnWindowNumbers: includingWindows)
@@ -276,6 +282,7 @@ final class LongCaptureController: @unchecked Sendable {
     /// 调试用（遥测调参）：`TSHOT_AUTO_SCROLL_AUTOSTART=1` 长截图起来后自动开滚，
     /// `TSHOT_AUTO_SCROLL_SECONDS=20` 跑够秒数自己停。不设环境变量时什么都不做。
     private func scheduleDebugAutoScrollIfRequested() {
+#if DEBUG
         guard let delay = AutoScrollFeature.debugAutostartDelay() else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, !self.isFinished, self.autoScrollEnabled, !self.autoScrollActive else { return }
@@ -287,6 +294,7 @@ final class LongCaptureController: @unchecked Sendable {
                 self.stopAutoScroll(reason: .userRequested)
             }
         }
+#endif
     }
 
     // MARK: - 悬浮层（选区边框 + 左侧预览面板）
@@ -393,7 +401,7 @@ final class LongCaptureController: @unchecked Sendable {
     /// 配准（转像素 / 去重 / 拼接）在 `workQueue` 上并行进行，不再串在采样间隔里；
     /// 队列满了（配准没追上）就在这儿等空位，既不丢帧也不无限堆内存。
     private func captureTick() async -> TimeInterval {
-        guard !isPaused, !isFinished, let capturer else { return CapturePacer.normal }
+        guard !isPaused, !isFinished, let capturer = currentCapturer() else { return CapturePacer.normal }
         // 有界队列满 = 配准还没追上：等空位（背压），期间照样响应暂停 / 结束 / 取消
         while !isPaused, !isFinished, !frameQueueHasSpace {
             if Task.isCancelled { return 0 }
@@ -466,7 +474,7 @@ final class LongCaptureController: @unchecked Sendable {
     private func fallbackToPolling(reason: String) {
         guard !isFinished, !didFallBackToPolling, !isStreamingStopped else { return }
         didFallBackToPolling = true
-        stopStreamSource()
+        let stoppedSource = stopStreamSource()
         monitorTask?.cancel()
         monitorTask = nil
         longCaptureLogger.info("长截图流式抓帧不可用，回退轮询抓帧：\(reason, privacy: .private)")
@@ -476,7 +484,17 @@ final class LongCaptureController: @unchecked Sendable {
             self.discardStreamFrames()
             self.stats.fallbacks += 1
         }
-        startMonitoring()
+        if let stoppedSource {
+            // stop() 已同步置 stopped（迟到回调在锁内丢弃）；等系统侧停流真正完成再起轮询，
+            // 避免旧 SCStream 与新的轮询抓帧短暂并行；等待期间会话结束就不再起轮询
+            Task { @MainActor [weak self] in
+                await stoppedSource.waitForStop()
+                guard let self, !self.isFinished, self.didFallBackToPolling else { return }
+                self.startMonitoring()
+            }
+        } else {
+            startMonitoring()
+        }
     }
 
     /// SCStream 回调（在流自己的串行队列上）：只把 `(PTS, 像素缓冲)` 记进有界 PTS 环 —— 不拷像素、不配准；
@@ -527,9 +545,17 @@ final class LongCaptureController: @unchecked Sendable {
         if let expected = currentStreamPixelSize(), Int(expected.width) != width || Int(expected.height) != height {
             targetWidth = Int(expected.width)
             targetHeight = Int(expected.height)
-            let screen = self.screen
             let selection = self.selectionScreenRect
-            crop = { image in try? ScreenCapturer.crop(image, screen: screen, globalRect: selection) }
+            let frame = self.screenFrame
+            // 纯几何裁剪（与 ScreenCapturer.crop 同口径）：workQueue 上不碰 NSScreen
+            crop = { image in
+                guard let pixelRect = CaptureGeometry.pixelRect(
+                    for: selection,
+                    screenFrame: frame,
+                    imageSize: CGSize(width: image.width, height: image.height)
+                ) else { return nil }
+                return image.cropping(to: pixelRect)
+            }
         }
         let buffer = takeFrameBuffer(width: targetWidth, height: targetHeight)
         guard StreamFrameImage.draw(frame.payload, into: buffer, crop: crop) else { return nil }
@@ -560,6 +586,20 @@ final class LongCaptureController: @unchecked Sendable {
         return streamPixelSize
     }
 
+    /// 写入 / 清空轮询抓帧源（主线程调；读取走 `currentCapturer()`）
+    private func setCapturer(_ source: ScreenRegionCapturer?) {
+        capturerLock.lock()
+        capturer = source
+        capturerLock.unlock()
+    }
+
+    /// 抓帧 Task 取当前轮询抓帧源（锁内取强引用；之后本次抓帧用局部引用）
+    private func currentCapturer() -> ScreenRegionCapturer? {
+        capturerLock.lock()
+        defer { capturerLock.unlock() }
+        return capturer
+    }
+
     private func setStreamCapturer(_ source: ScreenRegionStreamCapturer) {
         streamLock.lock()
         let finished = isFinished
@@ -572,14 +612,16 @@ final class LongCaptureController: @unchecked Sendable {
         streamLock.unlock()
     }
 
-    /// 停流并放掉抓帧源（结束 / 回退时调；幂等）。`stop()` 之后不会再有帧回调。
-    private func stopStreamSource() {
+    /// 停流并放掉抓帧源（结束 / 回退时调；幂等）。`stop()` 之后不会再有帧回调；返回被停掉的源供需要等待的一方使用
+    @discardableResult
+    private func stopStreamSource() -> ScreenRegionStreamCapturer? {
         streamLock.lock()
         let source = streamCapturer
         streamCapturer = nil
         streamStopRequested = true
         streamLock.unlock()
         source?.stop()
+        return source
     }
 
     /// 是否已经明确停过流（`finish()` / 回退之后不再起流、也不再回退）
@@ -1172,7 +1214,7 @@ final class LongCaptureController: @unchecked Sendable {
                 guard !self.isFinished else { return }
                 longCaptureLogger.info("长图已复制到剪贴板: \(image.width)×\(image.height)")
                 self.finish()
-                self.addToShelf(image: image, pngData: png)
+                await self.addToShelf(image: image, pngData: png)
             } catch {
                 self.isExporting = false
                 guard !self.isFinished else { return }
@@ -1243,11 +1285,12 @@ final class LongCaptureController: @unchecked Sendable {
 
             if panel.runModal() == .OK, let url = panel.url {
                 do {
-                    try ScreenshotOutput.write(image, to: url,
-                                               format: preferences.imageFormat,
-                                               quality: preferences.imageQuality)
+                    // 整图编码 / 写盘挪后台：保存面板关掉后主线程仍能响应，失败再回主线程恢复预览 / 弹错
+                    try await CaptureOutputWork.writeImage(image, to: url,
+                                                           format: preferences.imageFormat,
+                                                           quality: preferences.imageQuality)
                     longCaptureLogger.info("长图已保存到: \(url.path, privacy: .private)（\(image.width)×\(image.height)）")
-                    self.addToShelf(image: image)
+                    await self.addToShelf(image: image)
                     self.finish()
                 } catch {
                     self.resumeAfterSavePanel()
@@ -1263,22 +1306,35 @@ final class LongCaptureController: @unchecked Sendable {
     /// 长图完成 / 保存成功 → 存入截图暂存（点尺寸按屏幕缩放比换算）；
     /// 同时挂一份无标注可编辑文档（长图本身即源图，不额外占盘），历史里可补标注 / 重新裁剪
     /// - Parameter pngData: 已经编码好的 PNG（复制到剪贴板时顺手复用，长图重编码很贵）
-    private func addToShelf(image: CGImage, pngData: Data? = nil) {
+    @MainActor
+    private func addToShelf(image: CGImage, pngData: Data? = nil) async {
         let scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 2
         let pointSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-        let store = ShelfStore()
-        let saved: ShelfEntry?
-        if let pngData {
-            saved = store.add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
-                              pointSize: pointSize, naming: naming)
-        } else {
-            saved = store.add(image: image, pointSize: pointSize, naming: naming)
+        let naming = self.naming
+        let pixelWidth = image.width
+        let pixelHeight = image.height
+        // 暂存 PNG 编码（无 pngData 时）+ 写盘 + 索引更新走后台串行队列，不阻塞主线程
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            CaptureOutputWork.shelfQueue.async {
+                let store = ShelfStore()
+                let saved: ShelfEntry?
+                if let pngData {
+                    saved = store.add(pngData: pngData, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                                      pointSize: pointSize, naming: naming)
+                } else {
+                    saved = store.add(image: image, pointSize: pointSize, naming: naming)
+                }
+                guard let saved else {
+                    continuation.resume()
+                    return
+                }
+                let draft = CaptureDocumentDraft(canvasSize: pointSize,
+                                                 selection: CGRect(origin: .zero, size: pointSize),
+                                                 annotations: [], transform: .identity)
+                _ = store.attachDocument(draft, sourceImageData: nil, sourcePixelSize: nil, to: saved.id)
+                continuation.resume()
+            }
         }
-        guard let saved else { return }
-        let draft = CaptureDocumentDraft(canvasSize: pointSize,
-                                         selection: CGRect(origin: .zero, size: pointSize),
-                                         annotations: [], transform: .identity)
-        _ = store.attachDocument(draft, sourceImageData: nil, sourcePixelSize: nil, to: saved.id)
     }
 
     private func resumeAfterSavePanel() {
@@ -1333,7 +1389,7 @@ final class LongCaptureController: @unchecked Sendable {
         // 主动清掉大缓冲（画布 / 上一帧 / 预览）：长截图结束内存立刻回落，不等 ARC / 分配器慢慢回收。
         // 清理异步投到 workQueue，主线程不等（finish 只在主线程调，主线程先置状态 / 撤窗 / 停流）；
         // 闭包强持有 self，避免 onFinish 清掉外部引用后清理被跳过。
-        capturer = nil
+        setCapturer(nil)
         snapshot = CanvasSnapshot()
         workQueue.async { [self] in
             self.resetFrameState(clearingPreview: true)

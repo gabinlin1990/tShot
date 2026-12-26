@@ -4,6 +4,48 @@ import os
 
 private let captureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Capture")
 
+/// 截图输出重活的统一后台入口：整图编码 / 写盘 / 暂存编码都不占主线程。
+/// `shelfQueue` 串行化两条截图流程（普通截图 / 长截图）对 `ShelfStore` 索引的读改写。
+enum CaptureOutputWork {
+    /// 暂存库写盘串行队列（CaptureFlowController 与 LongCaptureController 共用）
+    static let shelfQueue = DispatchQueue(label: "tShot.capture.shelf.write", qos: .utility)
+
+    /// 后台编码并原子写入文件（`ScreenshotOutput.write` 内部 ImageIO 编码 + 临时文件替换）
+    static func writeImage(_ image: CGImage, to url: URL,
+                           format: ImageFormat, quality: ImageQuality) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try ScreenshotOutput.write(image, to: url, format: format, quality: quality)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// 后台自动保存到默认目录（重名自动 -2/-3；security-scoped 访问与编码 / 写盘一起在后台）
+    static func autoSave(_ image: CGImage, in directory: URL,
+                         format: ImageFormat, quality: ImageQuality,
+                         template: String?, context: FileNameContext) async throws -> URL {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+            DispatchQueue.global(qos: .utility).async {
+                let didAccess = directory.startAccessingSecurityScopedResource()
+                defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
+                do {
+                    let url = try ScreenshotOutput.autoSave(image, in: directory,
+                                                            format: format, quality: quality,
+                                                            template: template, context: context)
+                    continuation.resume(returning: url)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+}
+
 /// 一次截图的完整流程编排：
 /// 入口守卫 → 权限检查 → 逐屏冻结截图 → 铺不透明遮罩（SelectionView）→
 /// 确认（写剪贴板）/ 保存（NSSavePanel → PNG）/ 取消 / 保存取消后恢复遮罩。
@@ -214,8 +256,8 @@ final class CaptureFlowController {
                 let fullRect = CGRect(origin: .zero, size: screen.frame.size)
                 let draft = CaptureDocumentDraft(canvasSize: screen.frame.size, selection: fullRect,
                                                  annotations: [], transform: .identity)
-                self.performConfirmAction(image: image, pointSize: screen.frame.size, screenRect: screen.frame,
-                                          document: draft, sourceImage: nil)
+                await self.performConfirmAction(image: image, pointSize: screen.frame.size, screenRect: screen.frame,
+                                                document: draft, sourceImage: nil)
             } catch {
                 self.showError(error)
             }
@@ -252,8 +294,8 @@ final class CaptureFlowController {
                 let draft = CaptureDocumentDraft(canvasSize: canvasSize,
                                                  selection: CGRect(origin: .zero, size: canvasSize),
                                                  annotations: [], transform: .identity)
-                self.performConfirmAction(image: image, pointSize: canvasSize, screenRect: target.frame,
-                                          document: draft, sourceImage: nil)
+                await self.performConfirmAction(image: image, pointSize: canvasSize, screenRect: target.frame,
+                                                document: draft, sourceImage: nil)
             } catch {
                 captureLogger.error("窗口截图失败: \(error.localizedDescription, privacy: .private)")
                 NSSound.beep()
@@ -362,9 +404,9 @@ final class CaptureFlowController {
                     )
                     sourceImage = images[piece.screenIndex]
                 }
-                self.performConfirmAction(image: image, pointSize: plan.selection.size,
-                                          screenRect: plan.selection,
-                                          document: draft, sourceImage: sourceImage)
+                await self.performConfirmAction(image: image, pointSize: plan.selection.size,
+                                                screenRect: plan.selection,
+                                                document: draft, sourceImage: sourceImage)
             } catch {
                 self.showError(error)
             }
@@ -454,13 +496,13 @@ final class CaptureFlowController {
                 }
                 captureLogger.info("重复上次选区（跨屏）: \(results.count) 张，\(preferences.crossScreenOutputMode.rawValue)")
                 if preferences.confirmAction == .save {
-                    self.promptSaveCrossScreen(results, record: savedRecord)
+                    await self.promptSaveCrossScreen(results, record: savedRecord)
                 } else {
                     self.saveLastSelection(savedRecord)
                     for result in results {
-                        self.performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                                  screenRect: result.globalRect,
-                                                  document: result.document, sourceImage: result.sourceImage)
+                        await self.performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                                        screenRect: result.globalRect,
+                                                        document: result.document, sourceImage: result.sourceImage)
                     }
                 }
             } catch {
@@ -866,11 +908,12 @@ final class CaptureFlowController {
 
     /// 跨屏截图保存：逐张走保存面板（「分别当两次截图」时两张各弹一次；
     /// 用户取消后续不再弹；写失败只跳过当前这张，不跳过后续张）
-    private func promptSaveCrossScreen(_ images: [ComposedImage], record: LastCaptureSelection? = nil) {
+    @MainActor
+    private func promptSaveCrossScreen(_ images: [ComposedImage], record: LastCaptureSelection? = nil) async {
         var savedAny = false
         saveLoop: for result in images {
-            switch promptSave(result.image, pointSize: result.pointSize,
-                              document: result.document, sourceImage: result.sourceImage) {
+            switch await promptSave(result.image, pointSize: result.pointSize,
+                                    document: result.document, sourceImage: result.sourceImage) {
             case .saved:
                 savedAny = true
             case .cancelled:
@@ -894,34 +937,42 @@ final class CaptureFlowController {
     /// - 复制 / 贴图动作：合成完立刻关遮罩再执行
     /// - 多窗口选区：先逐窗抓取拼画布（异步），再走同一套出口；不记「上次选区」（重复上次选区是整屏裁剪）
     /// - 跨屏截图（两块屏各一个选区）：拼成一张 / 分别当两次，走同一套确认动作
+    /// 入口同步占住 `isFinalizing`，异步编码 / 写盘 / 保存面板期间连按都会被挡住，完成后复位。
     private func performConfirm(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                                 transform: OutputTransform) {
+        guard !isFinalizing else { return }
+        isFinalizing = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isFinalizing = false }
+            await self.confirmNow(ownerIndex: ownerIndex, viewRect: viewRect,
+                                  annotations: annotations, transform: transform)
+        }
+    }
+
+    @MainActor
+    private func confirmNow(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                            transform: OutputTransform) async {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
-            // 异步收尾期间遮罩还在屏上：互斥挡住连按回车 / 工具栏确认，结束 / 失败都要复位
-            guard !isFinalizing else { return }
-            isFinalizing = true
-            Task { @MainActor in
-                defer { self.isFinalizing = false }
-                do {
-                    let preferences = OutputPreferencesStore.load()
-                    let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
-                                                                             viewRect: viewRect,
-                                                                             annotations: annotations,
-                                                                             transform: transform)
-                    if preferences.confirmAction == .save {
-                        captureLogger.info("确认截图（多窗口 / 保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                        self.promptSave(result.image, pointSize: result.pointSize,
-                                        document: result.document, sourceImage: result.sourceImage)
-                    } else {
-                        self.closeMaskWindows()
-                        captureLogger.info("确认截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                        self.performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                                  screenRect: result.globalRect,
-                                                  document: result.document, sourceImage: result.sourceImage)
-                    }
-                } catch {
-                    self.showError(error)
+            do {
+                let preferences = OutputPreferencesStore.load()
+                let result = try await composeMultiWindowFinalImage(ownerIndex: ownerIndex,
+                                                                     viewRect: viewRect,
+                                                                     annotations: annotations,
+                                                                     transform: transform)
+                if preferences.confirmAction == .save {
+                    captureLogger.info("确认截图（多窗口 / 保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                    _ = await promptSave(result.image, pointSize: result.pointSize,
+                                         document: result.document, sourceImage: result.sourceImage)
+                } else {
+                    closeMaskWindows()
+                    captureLogger.info("确认截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                    await performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                               screenRect: result.globalRect,
+                                               document: result.document, sourceImage: result.sourceImage)
                 }
+            } catch {
+                showError(error)
             }
             return
         }
@@ -930,15 +981,15 @@ final class CaptureFlowController {
                                                   annotations: annotations, transform: transform) {
                 let preferences = OutputPreferencesStore.load()
                 if preferences.confirmAction == .save {
-                    promptSaveCrossScreen(cross.images, record: cross.lastSelection)
+                    await promptSaveCrossScreen(cross.images, record: cross.lastSelection)
                 } else {
                     closeMaskWindows()
                     if let record = cross.lastSelection { saveLastSelection(record) }
                     for result in cross.images {
                         captureLogger.info("确认截图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
-                        performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                             screenRect: result.globalRect,
-                                             document: result.document, sourceImage: result.sourceImage)
+                        await performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                                   screenRect: result.globalRect,
+                                                   document: result.document, sourceImage: result.sourceImage)
                     }
                 }
                 return
@@ -961,15 +1012,15 @@ final class CaptureFlowController {
                 let record = maskTargets.indices.contains(ownerIndex)
                     ? (screen: maskTargets[ownerIndex].screen, rect: result.globalRect)
                     : nil
-                promptSave(result.image, pointSize: result.pointSize, recordSelection: record,
-                           document: result.document, sourceImage: result.sourceImage)
+                _ = await promptSave(result.image, pointSize: result.pointSize, recordSelection: record,
+                                     document: result.document, sourceImage: result.sourceImage)
             } else {
                 let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
                                                  annotations: annotations, transform: transform)
                 captureLogger.info("确认截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                     screenRect: result.globalRect,
-                                     document: result.document, sourceImage: result.sourceImage)
+                await performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                           screenRect: result.globalRect,
+                                           document: result.document, sourceImage: result.sourceImage)
             }
         } catch {
             showError(error)
@@ -979,24 +1030,32 @@ final class CaptureFlowController {
     /// ⌘C 强制复制：合成后关遮罩，固定走「复制到剪贴板」（其余自动保存 / 暂存 / 通知照旧）
     private func performCopy(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                              transform: OutputTransform) {
+        guard !isFinalizing else { return }
+        isFinalizing = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isFinalizing = false }
+            await self.copyNow(ownerIndex: ownerIndex, viewRect: viewRect,
+                               annotations: annotations, transform: transform)
+        }
+    }
+
+    @MainActor
+    private func copyNow(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                         transform: OutputTransform) async {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
-            guard !isFinalizing else { return }
-            isFinalizing = true
-            Task { @MainActor in
-                defer { self.isFinalizing = false }
-                do {
-                    let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
-                                                                             viewRect: viewRect,
-                                                                             annotations: annotations,
-                                                                             transform: transform)
-                    self.closeMaskWindows()
-                    captureLogger.info("复制截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                    self.performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                              screenRect: result.globalRect, forcedAction: .copy,
-                                              document: result.document, sourceImage: result.sourceImage)
-                } catch {
-                    self.showError(error)
-                }
+            do {
+                let result = try await composeMultiWindowFinalImage(ownerIndex: ownerIndex,
+                                                                     viewRect: viewRect,
+                                                                     annotations: annotations,
+                                                                     transform: transform)
+                closeMaskWindows()
+                captureLogger.info("复制截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                await performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                           screenRect: result.globalRect, forcedAction: .copy,
+                                           document: result.document, sourceImage: result.sourceImage)
+            } catch {
+                showError(error)
             }
             return
         }
@@ -1007,9 +1066,9 @@ final class CaptureFlowController {
                 if let record = cross.lastSelection { saveLastSelection(record) }
                 for result in cross.images {
                     captureLogger.info("复制截图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
-                    performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                         screenRect: result.globalRect, forcedAction: .copy,
-                                         document: result.document, sourceImage: result.sourceImage)
+                    await performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                               screenRect: result.globalRect, forcedAction: .copy,
+                                               document: result.document, sourceImage: result.sourceImage)
                 }
                 return
             }
@@ -1021,9 +1080,9 @@ final class CaptureFlowController {
             let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
                                              annotations: annotations, transform: transform)
             captureLogger.info("复制截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-            performConfirmAction(image: result.image, pointSize: result.pointSize,
-                                 screenRect: result.globalRect, forcedAction: .copy,
-                                 document: result.document, sourceImage: result.sourceImage)
+            await performConfirmAction(image: result.image, pointSize: result.pointSize,
+                                       screenRect: result.globalRect, forcedAction: .copy,
+                                       document: result.document, sourceImage: result.sourceImage)
         } catch {
             showError(error)
         }
@@ -1032,26 +1091,34 @@ final class CaptureFlowController {
     /// 工具栏贴图：合成完立刻关遮罩，把图钉在屏幕上（多窗口走异步合成）
     private func performPin(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                             transform: OutputTransform) {
+        guard !isFinalizing else { return }
+        isFinalizing = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isFinalizing = false }
+            await self.pinNow(ownerIndex: ownerIndex, viewRect: viewRect,
+                              annotations: annotations, transform: transform)
+        }
+    }
+
+    @MainActor
+    private func pinNow(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                        transform: OutputTransform) async {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
-            guard !isFinalizing else { return }
-            isFinalizing = true
-            Task { @MainActor in
-                defer { self.isFinalizing = false }
-                do {
-                    let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
-                                                                             viewRect: viewRect,
-                                                                             annotations: annotations,
-                                                                             transform: transform)
-                    self.closeMaskWindows()
-                    PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
-                    captureLogger.info("已贴图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-                    let entryID = self.addToShelf(image: result.image, pointSize: result.pointSize,
-                                                  document: result.document, sourceImage: result.sourceImage)
-                    self.notify(image: result.image, action: .pin,
-                                editEntryID: result.document == nil ? nil : entryID)
-                } catch {
-                    self.showError(error)
-                }
+            do {
+                let result = try await composeMultiWindowFinalImage(ownerIndex: ownerIndex,
+                                                                     viewRect: viewRect,
+                                                                     annotations: annotations,
+                                                                     transform: transform)
+                closeMaskWindows()
+                PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
+                captureLogger.info("已贴图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
+                let entryID = await addToShelf(image: result.image, pointSize: result.pointSize,
+                                               document: result.document, sourceImage: result.sourceImage)
+                notify(image: result.image, action: .pin,
+                       editEntryID: result.document == nil ? nil : entryID)
+            } catch {
+                showError(error)
             }
             return
         }
@@ -1064,8 +1131,8 @@ final class CaptureFlowController {
                     PinManager.shared.pin(image: result.image, pointSize: result.pointSize,
                                           near: result.globalRect)
                     captureLogger.info("已贴图（跨屏）: \(result.image.width)×\(result.image.height)（共 \(cross.images.count) 张）")
-                    let entryID = addToShelf(image: result.image, pointSize: result.pointSize,
-                                             document: result.document, sourceImage: result.sourceImage)
+                    let entryID = await addToShelf(image: result.image, pointSize: result.pointSize,
+                                                   document: result.document, sourceImage: result.sourceImage)
                     notify(image: result.image, action: .pin,
                            editEntryID: result.document == nil ? nil : entryID)
                 }
@@ -1080,8 +1147,8 @@ final class CaptureFlowController {
                                              annotations: annotations, transform: transform)
             PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
             captureLogger.info("已贴图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
-            let entryID = addToShelf(image: result.image, pointSize: result.pointSize,
-                                     document: result.document, sourceImage: result.sourceImage)
+            let entryID = await addToShelf(image: result.image, pointSize: result.pointSize,
+                                           document: result.document, sourceImage: result.sourceImage)
             notify(image: result.image, action: .pin,
                    editEntryID: result.document == nil ? nil : entryID)
         } catch {
@@ -1092,28 +1159,36 @@ final class CaptureFlowController {
     /// 工具栏保存：只合成、不关遮罩（保存面板取消后回来继续编辑；多窗口走异步合成）
     private func performSave(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
                              transform: OutputTransform) {
+        guard !isFinalizing else { return }
+        isFinalizing = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isFinalizing = false }
+            await self.saveNow(ownerIndex: ownerIndex, viewRect: viewRect,
+                               annotations: annotations, transform: transform)
+        }
+    }
+
+    @MainActor
+    private func saveNow(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
+                         transform: OutputTransform) async {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
-            guard !isFinalizing else { return }
-            isFinalizing = true
-            Task { @MainActor in
-                defer { self.isFinalizing = false }
-                do {
-                    let result = try await self.composeMultiWindowFinalImage(ownerIndex: ownerIndex,
-                                                                             viewRect: viewRect,
-                                                                             annotations: annotations,
-                                                                             transform: transform)
-                    self.promptSave(result.image, pointSize: result.pointSize,
-                                    document: result.document, sourceImage: result.sourceImage)
-                } catch {
-                    self.showError(error)
-                }
+            do {
+                let result = try await composeMultiWindowFinalImage(ownerIndex: ownerIndex,
+                                                                     viewRect: viewRect,
+                                                                     annotations: annotations,
+                                                                     transform: transform)
+                _ = await promptSave(result.image, pointSize: result.pointSize,
+                                     document: result.document, sourceImage: result.sourceImage)
+            } catch {
+                showError(error)
             }
             return
         }
         do {
             if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
                                                   annotations: annotations, transform: transform) {
-                promptSaveCrossScreen(cross.images, record: cross.lastSelection)
+                await promptSaveCrossScreen(cross.images, record: cross.lastSelection)
                 return
             }
         } catch {
@@ -1125,8 +1200,8 @@ final class CaptureFlowController {
             let result = try composeFinalImage(targets: maskTargets, ownerIndex: ownerIndex,
                                                globalRect: globalRect, viewRect: viewRect,
                                                annotations: annotations, transform: transform)
-            promptSave(result.image, pointSize: result.pointSize,
-                       document: result.document, sourceImage: result.sourceImage)
+            _ = await promptSave(result.image, pointSize: result.pointSize,
+                                 document: result.document, sourceImage: result.sourceImage)
         } catch {
             showError(error)
         }
@@ -1453,68 +1528,65 @@ final class CaptureFlowController {
     /// - 直接保存到目录：按图片格式 / 质量存到默认保存目录 + 存暂存
     /// - 保存：走 NSSavePanel 手动选位置（这种手动保存不再额外自动保存）
     /// 「自动保存」开着且这次不是手动保存动作 → 再往默认目录存一份（按图片格式 / 质量）。
+    @MainActor
     private func performConfirmAction(image: CGImage, pointSize: CGSize, screenRect: CGRect,
                                       forcedAction: ConfirmAction? = nil,
                                       document: CaptureDocumentDraft? = nil,
-                                      sourceImage: CGImage? = nil) {
+                                      sourceImage: CGImage? = nil) async {
         let preferences = OutputPreferencesStore.load()
         let action = forcedAction ?? preferences.confirmAction
         let output = (image: image, pointSize: pointSize)
 
         switch action {
         case .copy:
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let pngForShelf: Data?
-                do {
-                    pngForShelf = try await ScreenshotOutput.copyToPasteboardAsync(output.image)
-                    captureLogger.info("已复制到剪贴板: \(output.image.width)×\(output.image.height)")
-                } catch {
-                    self.showError(error)
-                    return
-                }
-                let entryID = self.addToShelf(image: output.image, pointSize: output.pointSize, pngData: pngForShelf,
-                                              document: document, sourceImage: sourceImage)
-                let autoSaved = self.autoSave(image: output.image, preferences: preferences)
-                self.notify(image: output.image, action: .copy, autoSavedURL: autoSaved,
-                            editEntryID: document == nil ? nil : entryID)
+            let pngForShelf: Data
+            do {
+                pngForShelf = try await ScreenshotOutput.copyToPasteboardAsync(output.image)
+                captureLogger.info("已复制到剪贴板: \(output.image.width)×\(output.image.height)")
+            } catch {
+                showError(error)
+                return
             }
+            let entryID = await addToShelf(image: output.image, pointSize: output.pointSize, pngData: pngForShelf,
+                                           document: document, sourceImage: sourceImage)
+            let autoSaved = await autoSave(image: output.image, preferences: preferences)
+            notify(image: output.image, action: .copy, autoSavedURL: autoSaved,
+                   editEntryID: document == nil ? nil : entryID)
 
         case .pin:
             PinManager.shared.pin(image: image, pointSize: pointSize, near: screenRect)
             captureLogger.info("已贴图: \(image.width)×\(image.height)")
-            let entryID = addToShelf(image: image, pointSize: pointSize,
-                                     document: document, sourceImage: sourceImage)
-            let autoSaved = autoSave(image: image, preferences: preferences)
+            let entryID = await addToShelf(image: image, pointSize: pointSize,
+                                           document: document, sourceImage: sourceImage)
+            let autoSaved = await autoSave(image: image, preferences: preferences)
             notify(image: image, action: .pin, autoSavedURL: autoSaved,
                    editEntryID: document == nil ? nil : entryID)
 
         case .saveToDirectory:
-            saveToDirectory(image: output.image, pointSize: output.pointSize, preferences: preferences,
-                            document: document, sourceImage: sourceImage)
+            await saveToDirectory(image: output.image, pointSize: output.pointSize, preferences: preferences,
+                                  document: document, sourceImage: sourceImage)
 
         case .save:
-            promptSave(image, pointSize: pointSize, document: document, sourceImage: sourceImage)
+            _ = await promptSave(image, pointSize: pointSize, document: document, sourceImage: sourceImage)
         }
     }
 
     /// 直接保存到默认保存目录（按图片格式 / 质量；重名自动 -2/-3 后缀）
+    @MainActor
     private func saveToDirectory(image: CGImage, pointSize: CGSize, preferences: OutputPreferences,
                                  document: CaptureDocumentDraft? = nil,
-                                 sourceImage: CGImage? = nil) {
+                                 sourceImage: CGImage? = nil) async {
         let current = prepareDirectoryPreferences(preferences)
         let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
-        let didAccess = directory.startAccessingSecurityScopedResource()
-        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
         do {
-            let url = try ScreenshotOutput.autoSave(image, in: directory,
-                                                    format: current.imageFormat,
-                                                    quality: current.imageQuality,
-                                                    template: current.fileNameTemplate,
-                                                    context: naming)
+            let url = try await CaptureOutputWork.autoSave(image, in: directory,
+                                                           format: current.imageFormat,
+                                                           quality: current.imageQuality,
+                                                           template: current.fileNameTemplate,
+                                                           context: naming)
             captureLogger.info("已保存到默认目录: \(url.path, privacy: .private)（\(image.width)×\(image.height)）")
-            let entryID = addToShelf(image: image, pointSize: pointSize,
-                                     document: document, sourceImage: sourceImage)
+            let entryID = await addToShelf(image: image, pointSize: pointSize,
+                                           document: document, sourceImage: sourceImage)
             notify(image: image, action: .saveToDirectory, savedURL: url,
                    editEntryID: document == nil ? nil : entryID)
         } catch {
@@ -1523,19 +1595,18 @@ final class CaptureFlowController {
     }
 
     /// 自动保存：按设置把图额外存一份到默认保存目录（重名自动 -2/-3 后缀），返回存到的文件。
-    /// 没开开关就返回 nil；失败只记日志（不影响已经复制/贴好的图）。
-    private func autoSave(image: CGImage, preferences: OutputPreferences) -> URL? {
+    /// 没开开关就返回 nil；失败只记日志（不影响已经复制/贴好的图）。编码 / 写盘在后台。
+    @MainActor
+    private func autoSave(image: CGImage, preferences: OutputPreferences) async -> URL? {
         guard preferences.autoSaveEnabled else { return nil }
         let current = prepareDirectoryPreferences(preferences)
         let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
-        let didAccess = directory.startAccessingSecurityScopedResource()
-        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
         do {
-            let url = try ScreenshotOutput.autoSave(image, in: directory,
-                                                    format: current.imageFormat,
-                                                    quality: current.imageQuality,
-                                                    template: current.fileNameTemplate,
-                                                    context: naming)
+            let url = try await CaptureOutputWork.autoSave(image, in: directory,
+                                                           format: current.imageFormat,
+                                                           quality: current.imageQuality,
+                                                           template: current.fileNameTemplate,
+                                                           context: naming)
             captureLogger.info("已自动保存到: \(url.path, privacy: .private)")
             return url
         } catch {
@@ -1608,6 +1679,7 @@ final class CaptureFlowController {
     /// 单位点）→ 跳过选区遮罩直接进长截图，方便脚本重复跑同一块选区。
     /// 不设环境变量时完全不生效。
     func debugBeginLongCaptureFromEnvironmentIfRequested() {
+#if DEBUG
         guard let raw = ProcessInfo.processInfo.environment["TSHOT_LONGCAPTURE_DEBUG_RECT"],
               !raw.isEmpty else { return }
         let parts = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
@@ -1621,6 +1693,7 @@ final class CaptureFlowController {
             $0.frame.contains(CGPoint(x: cocoaRect.midX, y: cocoaRect.midY))
         }) else { return }
         beginLongCapture(screen: screen, screenRect: cocoaRect.intersection(screen.frame))
+#endif
     }
 
     /// 从遮罩切到长截图模式：遮罩退场 → 还焦点给原 App → 选区滚动监测 + 左侧预览 + 实时拼接
@@ -1802,22 +1875,32 @@ final class CaptureFlowController {
     /// - Parameter pngData: 已经编码好的 PNG（复制到剪贴板时顺手传进来复用，避免整幅再编码一次）
     /// - Parameter document: 可编辑文档草稿；有它才写 `{id}.doc.json`（+ 源图），历史可回编辑
     /// - Parameter sourceImage: 未标注源图（nil = 源图引用成品，要求草稿是全画布无标注无变换）
+    @MainActor
     private func addToShelf(image: CGImage, pointSize: CGSize, pngData: Data? = nil,
                             document: CaptureDocumentDraft? = nil,
-                            sourceImage: CGImage? = nil) -> String? {
-        let store = ShelfStore()
-        let saved: ShelfEntry?
-        if let pngData {
-            saved = store.add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
-                              pointSize: pointSize, naming: naming)
-        } else {
-            saved = store.add(image: image, pointSize: pointSize, naming: naming)
+                            sourceImage: CGImage? = nil) async -> String? {
+        let naming = self.naming
+        let pixelWidth = image.width
+        let pixelHeight = image.height
+        // PNG 编码（无 pngData 时）+ 写盘 + 索引更新都在后台串行队列：不占主线程，也不和另一条截图抢写 index.json
+        let saved: ShelfEntry? = await withCheckedContinuation { (continuation: CheckedContinuation<ShelfEntry?, Never>) in
+            CaptureOutputWork.shelfQueue.async {
+                let store = ShelfStore()
+                let entry: ShelfEntry?
+                if let pngData {
+                    entry = store.add(pngData: pngData, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                                      pointSize: pointSize, naming: naming)
+                } else {
+                    entry = store.add(image: image, pointSize: pointSize, naming: naming)
+                }
+                continuation.resume(returning: entry)
+            }
         }
         guard let saved else { return nil }
         captureLogger.info("已存入截图暂存（最多 \(ShelfStore.loadMaxCount()) 张）")
         guard let document else { return saved.id }
         if let sourceImage {
-            // 整屏源图 PNG 编码较重：后台编码后再挂文档（不阻塞确认 / 剪贴板）
+            // 整屏源图 PNG 编码较重：后台编码后再挂文档（不阻塞确认 / 剪贴板）；文档写盘走同一串行队列
             let pixelSize = CGSize(width: sourceImage.width, height: sourceImage.height)
             let entryID = saved.id
             DispatchQueue.global(qos: .utility).async {
@@ -1825,7 +1908,8 @@ final class CaptureFlowController {
                     captureLogger.info("可编辑源图编码失败，本次截图不可回编辑")
                     return
                 }
-                DispatchQueue.main.async {
+                CaptureOutputWork.shelfQueue.async {
+                    let store = ShelfStore()
                     if !store.attachDocument(document, sourceImageData: data,
                                              sourcePixelSize: pixelSize, to: entryID) {
                         captureLogger.info("可编辑文档保存失败（条目可能已删除）")
@@ -1833,7 +1917,14 @@ final class CaptureFlowController {
                 }
             }
         } else {
-            if !store.attachDocument(document, sourceImageData: nil, sourcePixelSize: nil, to: saved.id) {
+            let attached: Bool = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                CaptureOutputWork.shelfQueue.async {
+                    let store = ShelfStore()
+                    let ok = store.attachDocument(document, sourceImageData: nil, sourcePixelSize: nil, to: saved.id)
+                    continuation.resume(returning: ok)
+                }
+            }
+            if !attached {
                 captureLogger.info("可编辑文档保存失败（全画布无标注文档未附着）")
             }
         }
@@ -1842,11 +1933,14 @@ final class CaptureFlowController {
 
     /// 弹系统保存面板（NSSavePanel）选位置和文件名；取消 / 写失败都恢复遮罩继续编辑（只有成功才关遮罩）。
     /// - Returns: 成功写出 / 取消 / 写失败（跨屏「分别当两次截图」逐张弹面板时据此决定是否继续）
+    @MainActor
     @discardableResult
     private func promptSave(_ image: CGImage, pointSize: CGSize,
                             recordSelection: (screen: NSScreen, rect: CGRect)? = nil,
                             document: CaptureDocumentDraft? = nil,
-                            sourceImage: CGImage? = nil) -> SaveOutcome {
+                            sourceImage: CGImage? = nil) async -> SaveOutcome {
+        // 重入守卫：保存面板 / 后台写盘期间不重复弹面板（外层 perform* 另有 isFinalizing）
+        guard !isSaving else { return .cancelled }
         isSaving = true
         defer { isSaving = false }
 
@@ -1875,16 +1969,16 @@ final class CaptureFlowController {
 
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try ScreenshotOutput.write(finalImage, to: url,
-                                           format: preferences.imageFormat,
-                                           quality: preferences.imageQuality)
+                try await CaptureOutputWork.writeImage(finalImage, to: url,
+                                                       format: preferences.imageFormat,
+                                                       quality: preferences.imageQuality)
                 closeMaskWindows()
                 if let recordSelection {
                     recordLastSelection(screen: recordSelection.screen, rect: recordSelection.rect)
                 }
                 captureLogger.info("已保存到: \(url.path, privacy: .private)（\(finalImage.width)×\(finalImage.height)）")
-                let entryID = addToShelf(image: finalImage, pointSize: finalPointSize,
-                                         document: document, sourceImage: sourceImage)
+                let entryID = await addToShelf(image: finalImage, pointSize: finalPointSize,
+                                               document: document, sourceImage: sourceImage)
                 notify(image: finalImage, action: .save, savedURL: url,
                        editEntryID: document == nil ? nil : entryID)
                 return .saved
