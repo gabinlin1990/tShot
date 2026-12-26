@@ -193,21 +193,46 @@ enum OCRHelper {
         try recognizeAllDirectly(inputPath: inputPath, options: options, detectBarcodes: true).lines
     }
 
+    /// 读取原始 RGBA 字节的尺寸 / 步长上界（防恶意请求用超大尺寸触发乘法溢出 / 超大内存分配）
+    static let maxRawDimension = 32_768
+    static let maxRawByteCount = 512 * 1024 * 1024
+
+    /// 校验原始 RGBA 请求布局：合法返回总字节数，非法 / 溢出返回 nil
+    static func validatedRawLayout(width: Int, height: Int, rowBytes: Int) -> (rowBytes: Int, byteCount: Int)? {
+        guard width > 0, height > 0,
+              width <= maxRawDimension, height <= maxRawDimension else { return nil }
+        let (minRowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
+        guard !rowOverflow, rowBytes >= minRowBytes, rowBytes <= maxRawByteCount else { return nil }
+        let (byteCount, byteOverflow) = rowBytes.multipliedReportingOverflow(by: height)
+        guard !byteOverflow, byteCount > 0, byteCount <= maxRawByteCount else { return nil }
+        return (rowBytes, byteCount)
+    }
+
     /// 按请求读取输入图：优先原始 RGBA（主进程省掉 PNG 编解码），兼容旧 PNG 路径
     static func loadInputImage(from request: Request) throws -> CGImage {
-        if request.inputFormat == "rgba",
-           let width = request.rawWidth, width > 0,
-           let height = request.rawHeight, height > 0,
-           let rowBytes = request.rawBytesPerRow, rowBytes >= width * 4,
-           let bitmapInfo = request.rawBitmapInfo,
-           let data = try? Data(contentsOf: URL(fileURLWithPath: request.inputPath)),
-           data.count >= rowBytes * height,
-           let space = CGColorSpace(name: CGColorSpace.sRGB),
-           let provider = CGDataProvider(data: data as CFData),
-           let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                               bytesPerRow: rowBytes, space: space,
-                               bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
-                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) {
+        if request.inputFormat == "rgba" {
+            guard let width = request.rawWidth,
+                  let height = request.rawHeight,
+                  let rowBytes = request.rawBytesPerRow,
+                  let layout = validatedRawLayout(width: width, height: height, rowBytes: rowBytes),
+                  let bitmapInfo = request.rawBitmapInfo else {
+                throw OCRError.invalidImage
+            }
+            let inputURL = URL(fileURLWithPath: request.inputPath)
+            // 先看文件大小，避免为非法 / 超大请求把整份文件读进内存
+            guard let fileSize = (try? inputURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+                  fileSize >= layout.byteCount, fileSize <= maxRawByteCount,
+                  let data = try? Data(contentsOf: inputURL),
+                  data.count >= layout.byteCount,
+                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let provider = CGDataProvider(data: data as CFData),
+                  let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                      bytesPerRow: layout.rowBytes, space: space,
+                                      bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+                                      provider: provider, decode: nil, shouldInterpolate: false,
+                                      intent: .defaultIntent) else {
+                throw OCRError.invalidImage
+            }
             return image
         }
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: request.inputPath) as CFURL, nil),

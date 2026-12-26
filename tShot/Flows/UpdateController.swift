@@ -165,7 +165,7 @@ final class UpdateController {
                 }
                 await promptUpdate(feed, current: current)
             } catch {
-                updateLogger.info("检查更新失败: \(error.localizedDescription, privacy: .public)")
+                updateLogger.info("检查更新失败: \(error.localizedDescription, privacy: .private)")
                 if force { showCheckFailed(error) }
             }
         }
@@ -220,10 +220,10 @@ final class UpdateController {
             updateLogger.info("更新源成功：\(source.releasesPageURL.absoluteString, privacy: .public) → v\(feed.version, privacy: .public)")
             return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: feed, failureError: nil)
         } catch let error as UpdateError {
-            updateLogger.info("更新源失败：\(source.releasesPageURL.absoluteString, privacy: .public)（\(String(describing: error), privacy: .public)）")
+            updateLogger.info("更新源失败：\(source.releasesPageURL.absoluteString, privacy: .public)（\(String(describing: error), privacy: .private)）")
             return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: error)
         } catch {
-            updateLogger.info("更新源失败：\(source.releasesPageURL.absoluteString, privacy: .public)（\(error.localizedDescription, privacy: .public)）")
+            updateLogger.info("更新源失败：\(source.releasesPageURL.absoluteString, privacy: .public)（\(error.localizedDescription, privacy: .private)）")
             return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: nil)
         }
     }
@@ -374,7 +374,7 @@ final class UpdateController {
             reporter?.candidateFailed(url: url)
             return .tooLarge
         } catch {
-            updateLogger.info("候选下载失败：\(UpdateProgressText.sourceName(for: url), privacy: .public)（\(url.absoluteString, privacy: .public)）（\(error.localizedDescription, privacy: .public)）")
+            updateLogger.info("候选下载失败：\(UpdateProgressText.sourceName(for: url), privacy: .public)（\(url.absoluteString, privacy: .public)）（\(error.localizedDescription, privacy: .private)）")
             // 失败的候选从聚合里剔除：进度条和「当前下载源」自动切到还在下的其它源
             reporter?.candidateFailed(url: url)
             return .failed
@@ -416,7 +416,7 @@ final class UpdateController {
             // 解压出来的 .app 必须真在解压目录里（先解析符号链接）：zip 里塞一个指向别处的软链，
             // 后面「验签 / 清隔离 / 装进 Applications」就会作用在解压目录之外的路径上
             guard UpdateInstall.isInside(appURL, directory: directory) else {
-                updateLogger.error("更新包解出的 App 解析符号链接后跑出了解压目录，已拒绝：\(appURL.path, privacy: .public)")
+                updateLogger.error("更新包解出的 App 解析符号链接后跑出了解压目录，已拒绝：\(appURL.path, privacy: .private)")
                 throw UpdateError.bundleMismatch
             }
             guard let bundle = Bundle(url: appURL), bundle.bundleIdentifier == expectedBundleID else {
@@ -645,7 +645,7 @@ final class UpdateController {
                 updateLogger.info("已取消更新")
                 self.finishDownload(cancelled: true)
             } catch {
-                updateLogger.info("下载更新失败: \(error.localizedDescription, privacy: .public)")
+                updateLogger.info("下载更新失败: \(error.localizedDescription, privacy: .private)")
                 self.finishDownload(cancelled: false, error: error)
             }
         }
@@ -747,7 +747,7 @@ final class UpdateController {
         do {
             let result = try UpdateInstall.install(newApp: newApp, replacing: target,
                                                    backupDirectory: FileManager.default.temporaryDirectory)
-            updateLogger.info("更新已安装: \(result.appURL.path, privacy: .public)（旧版备份 \(result.backupURL.lastPathComponent, privacy: .public)）")
+            updateLogger.info("更新已安装: \(result.appURL.path, privacy: .private)（旧版备份 \(result.backupURL.lastPathComponent, privacy: .public)）")
             // 装完再清一次 quarantine：App 被替换/修改后系统可能重新打隔离属性（「App 管理」保护），
             // 带着它重启会被 Gatekeeper 拦下（还要用户输密码放行，甚至被 App Translocation 走只读路径）
             let quarantineLeft = UpdateInstall.stripQuarantine(from: result.appURL)
@@ -763,7 +763,7 @@ final class UpdateController {
                      quarantineRemaining: quarantineLeft, access: access)
         } catch {
             access.stop()
-            updateLogger.error("自动安装更新失败: \(error.localizedDescription, privacy: .public)")
+            updateLogger.error("自动安装更新失败: \(error.localizedDescription, privacy: .private)")
             fallbackToManualInstall(newApp: newApp,
                                     reason: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
         }
@@ -782,7 +782,7 @@ final class UpdateController {
                     return InstallFolderAccess(url: resolved.url, didStart: true)
                 }
             } else {
-                updateLogger.error("已存授权目录不对：书签是 \(resolved.url.path, privacy: .public)，应为 \(parent.path, privacy: .public)")
+                updateLogger.error("已存授权目录不对：书签是 \(resolved.url.path, privacy: .private)，应为 \(parent.path, privacy: .private)")
             }
         }
 
@@ -800,7 +800,7 @@ final class UpdateController {
 
         // 必须就是当前 App 所在目录（选别处换不到原位）
         guard UpdateInstall.isSameDirectory(url, parent) else {
-            updateLogger.error("授权目录不对：选的是 \(url.standardizedFileURL.resolvingSymlinksInPath().path, privacy: .public)，应为 \(parent.standardizedFileURL.resolvingSymlinksInPath().path, privacy: .public)")
+            updateLogger.error("授权目录不对：选的是 \(url.standardizedFileURL.resolvingSymlinksInPath().path, privacy: .private)，应为 \(parent.standardizedFileURL.resolvingSymlinksInPath().path, privacy: .private)")
             return nil
         }
         if let data = try? url.bookmarkData(options: [.withSecurityScope],
@@ -837,7 +837,7 @@ final class UpdateController {
         NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, error in
             DispatchQueue.main.async {
                 if let error {
-                    updateLogger.error("重启新版本失败: \(error.localizedDescription, privacy: .public)")
+                    updateLogger.error("重启新版本失败: \(error.localizedDescription, privacy: .private)")
                     Self.handleRelaunchFailure(appURL: appURL, backupURL: backupURL)
                     access.stop()
                     return
@@ -863,13 +863,13 @@ final class UpdateController {
         process.arguments = ["-c", "sleep 2; exec /usr/bin/open \"$1\"", "sh", appURL.path]
         do {
             try process.run()
-            updateLogger.info("当前实例在 AppTranslocation：延迟打开新版本，旧实例先退出腾挂载点（旧版备份保留在 \(backupURL.path, privacy: .public)，新版确认启动前不会被清理）")
+            updateLogger.info("当前实例在 AppTranslocation：延迟打开新版本，旧实例先退出腾挂载点（旧版备份保留在 \(backupURL.path, privacy: .private)，新版确认启动前不会被清理）")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 access.stop()
                 exit(0)
             }
         } catch {
-            updateLogger.error("延迟打开新版本失败: \(error.localizedDescription, privacy: .public)")
+            updateLogger.error("延迟打开新版本失败: \(error.localizedDescription, privacy: .private)")
             Self.handleRelaunchFailure(appURL: appURL, backupURL: backupURL)
             access.stop()
         }
@@ -915,7 +915,7 @@ final class UpdateController {
             updateLogger.info("新版本未能启动，已自动回滚到旧版本")
             Self.showRelaunchRolledBackAlert()
         } else {
-            updateLogger.error("新版本未能启动，回滚旧版本失败；旧版本备份保留在 \(backupURL.path, privacy: .public)")
+            updateLogger.error("新版本未能启动，回滚旧版本失败；旧版本备份保留在 \(backupURL.path, privacy: .private)")
             Self.showRelaunchFailedAlert(backupURL: backupURL)
         }
     }

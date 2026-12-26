@@ -258,6 +258,31 @@ func runStitchTests() -> Int {
     // 空尺寸保护
     tb.expect(PixelBuffer(width: 0, height: 0, pixels: []).makeCGImage() == nil, "0 尺寸不产出 CGImage")
 
+    // 整数溢出 / 非法尺寸边界：安全返回 nil / 0，不触发算术 trap
+    tb.expectEqual(PixelBuffer.rowByteCount(width: 3), 12, "行字节数 = width*4")
+    tb.expect(PixelBuffer.rowByteCount(width: -1) == nil, "负宽行字节数 → nil")
+    tb.expect(PixelBuffer.rowByteCount(width: Int.max) == nil, "width*4 溢出 → nil")
+    tb.expectEqual(PixelBuffer.pixelByteCount(width: 2, height: 3), 24, "像素字节数 = width*height*4")
+    tb.expect(PixelBuffer.pixelByteCount(width: Int.max, height: 2) == nil, "width*height 溢出 → nil")
+    tb.expect(PixelBuffer.pixelByteCount(width: 1, height: Int.max) == nil, "width*height*4 溢出 → nil")
+    tb.expect(PixelBuffer.pixelByteCount(width: -1, height: 1) == nil, "负尺寸 → nil")
+    tb.expect(PixelBuffer(width: Int.max, height: 2, rgba: (0, 0, 0, 255)) == nil, "超大 rgba 构造 → nil")
+    tb.expect(PixelBuffer(width: Int.max, height: 1, rgba: (0, 0, 0, 255)) == nil, "width*4 溢出的 rgba 构造 → nil")
+    if let filled = PixelBuffer(width: 2, height: 1, rgba: (1, 2, 3, 4)) {
+        tb.expectEqual(Array(filled.pixels), [1, 2, 3, 4, 1, 2, 3, 4], "rgba 构造按像素铺满")
+    } else {
+        tb.expect(false, "合法尺寸 rgba 构造应成功")
+    }
+    let zeroSize = PixelBuffer(width: 0, height: 0, pixels: [])
+    tb.expectEqual(zeroSize.byteOffset(x: 0, y: 0), 0, "空缓冲 byteOffset = 0")
+    tb.expectEqual(zeroSize.byteOffset(x: Int.max, y: Int.max), 0, "越界 / 溢出 byteOffset 安全返回 0")
+    let twoByTwo = PixelBuffer(width: 2, height: 2, pixels: [UInt8](repeating: 0, count: 16))
+    tb.expectEqual(twoByTwo.byteOffset(x: 1, y: 1), 12, "合法坐标 byteOffset 正确")
+    tb.expectEqual(twoByTwo.byteOffset(x: 2, y: 0), 0, "x 越界 → 0")
+    tb.expectEqual(twoByTwo.byteOffset(x: -1, y: 0), 0, "负 x → 0")
+    tb.expectEqual(twoByTwo.byteOffset(x: 0, y: 2), 0, "y 越界 → 0")
+    tb.expect(twoByTwo.makeCGImage() != nil, "正常尺寸 makeCGImage 成功")
+
     // ============================================================
     // MARK: - 结果
     // ============================================================

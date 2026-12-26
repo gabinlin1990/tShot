@@ -159,7 +159,7 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     input.pinCount = 2
     input.confirmAction = .pin
     input.autoSaveEnabled = true
-    input.autoSaveDirectory = "/Users/x/Desktop"
+    input.autoSaveDirectory = "/Users/x/Desktop/private-project"
     input.imageFormat = "JPEG"
     input.imageQuality = "Low"
     input.recordingSaveBehavior = "Folder"
@@ -187,10 +187,12 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     tb.expect(text.contains("HSL"), "含取色格式")
     tb.expect(text.contains(ConfirmAction.pin.shortTitle), "含确认动作")
     tb.expect(text.contains(L10n.t("开", "on")), "含自动保存开关状态")
-    tb.expect(text.contains("/Users/x/Desktop"), "含自动保存目录")
+    tb.expect(text.contains("~/…"), "家目录路径脱敏为 ~/…")
+    tb.expect(!text.contains("/Users/x"), "诊断信息不泄露用户名 / 家目录绝对路径")
+    tb.expect(!text.contains("Desktop") && !text.contains("private-project"), "诊断信息不泄露具体目录名")
+    tb.expect(!text.contains("/Users/x/Movies/tShot"), "录屏保存目录同样脱敏")
     tb.expect(text.contains("JPEG"), "含图片格式")
     tb.expect(text.contains("Low"), "含图片质量")
-    tb.expect(text.contains("/Users/x/Movies/tShot"), "含录屏保存目录")
     tb.expect(text.contains("MP4"), "含视频格式")
     tb.expect(text.contains(input.ocrAccuracy), "含 OCR 精度")
     tb.expect(text.contains("3 / 12"), "含暂存当前 / 上限")
@@ -209,6 +211,24 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     tb.expect(offText.contains(L10n.t("关", "off")), "自动保存关时显示关")
     tb.expect(offText.contains("-"), "目录为空时用 - 占位")
     tb.expect(offText.contains(DiagnosticsReport.launchAtLoginText(.unsupported)), "非 .app 环境标不可用")
+
+    // 路径脱敏纯逻辑：空 / 家目录 / 其它绝对路径 / 相对路径
+    tb.expectEqual(DiagnosticsReport.redactedPath(""), "-", "空路径 → -")
+    tb.expectEqual(DiagnosticsReport.redactedPath("   "), "-", "空白路径 → -")
+    tb.expectEqual(DiagnosticsReport.redactedPath("~/Pictures/tShot"), "~/…", "~ 开头路径脱敏")
+    tb.expectEqual(DiagnosticsReport.redactedPath("/Users/alice/Desktop"), "~/…", "/Users 路径脱敏")
+    tb.expectEqual(DiagnosticsReport.redactedPath("/home/bob/work"), "~/…", "/home 路径脱敏")
+    tb.expectEqual(DiagnosticsReport.redactedPath("/tmp/rec"), "…", "其它绝对路径脱敏为 …")
+    tb.expectEqual(DiagnosticsReport.redactedPath("/Volumes/Private Disk/out"), "…", "外置卷路径脱敏为 …")
+    tb.expectEqual(DiagnosticsReport.redactedPath("relative/path"), "…", "相对路径脱敏为 …")
+    // 非家目录路径在整段诊断信息里也不泄露细节
+    var otherDirInput = input
+    otherDirInput.autoSaveDirectory = "/tmp/secret-folder"
+    otherDirInput.recordingDirectory = "/Volumes/MyDisk/private"
+    let otherDirText = DiagnosticsReport.text(otherDirInput)
+    tb.expect(!otherDirText.contains("secret-folder") && !otherDirText.contains("MyDisk"),
+              "非家目录路径也不泄露目录名")
+    tb.expect(otherDirText.contains("(…)"), "非家目录路径显示 …")
 
     // 四种开机自启状态都有文字，且互不相同
     let states: [LaunchAtLoginStore.State] = [.unsupported, .disabled, .enabled, .requiresApproval]

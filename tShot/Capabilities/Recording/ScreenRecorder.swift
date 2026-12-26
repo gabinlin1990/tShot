@@ -139,7 +139,7 @@ final class ScreenRecorder {
                     let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     // 异步方法里用 scoped 的 withLock（NSLock.lock/unlock 在 async 上下文不可用）
                     stateLock.withLock { microphoneFailure = message }
-                    recordingRecorderLogger.error("麦克风采集启动失败，本次录制不带麦克风：\(message, privacy: .public)")
+                    recordingRecorderLogger.error("麦克风采集启动失败，本次录制不带麦克风：\(message, privacy: .private)")
                     candidate.stop()
                 }
             } else {
@@ -164,7 +164,7 @@ final class ScreenRecorder {
                 } catch {
                     let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     stateLock.withLock { cameraFailure = message }
-                    recordingRecorderLogger.error("摄像头采集启动失败，本次录制不带画中画：\(message, privacy: .public)")
+                    recordingRecorderLogger.error("摄像头采集启动失败，本次录制不带画中画：\(message, privacy: .private)")
                     candidate.stop()
                 }
             } else {

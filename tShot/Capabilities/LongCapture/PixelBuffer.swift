@@ -10,17 +10,36 @@ struct PixelBuffer: Equatable, Sendable {
     /// 长度 = width * height * 4，顺序 R,G,B,A（A 预乘）
     var pixels: [UInt8]
 
+    /// 每行字节数（width * 4）；负数 / 溢出返回 nil（避免算术溢出 trap）
+    static func rowByteCount(width: Int) -> Int? {
+        guard width >= 0 else { return nil }
+        let (bytes, overflow) = width.multipliedReportingOverflow(by: 4)
+        return overflow ? nil : bytes
+    }
+
+    /// 整幅像素字节数（width * height * 4）；负数 / 溢出返回 nil
+    static func pixelByteCount(width: Int, height: Int) -> Int? {
+        guard width >= 0, height >= 0,
+              let rowBytes = rowByteCount(width: width) else { return nil }
+        let (bytes, overflow) = rowBytes.multipliedReportingOverflow(by: height)
+        return overflow ? nil : bytes
+    }
+
     init(width: Int, height: Int, pixels: [UInt8]) {
         precondition(width >= 0 && height >= 0, "尺寸不能为负")
-        precondition(pixels.count == width * height * 4, "像素数组长度应为 width*height*4")
+        guard let expected = Self.pixelByteCount(width: width, height: height) else {
+            preconditionFailure("尺寸过大：width*height*4 溢出")
+        }
+        precondition(pixels.count == expected, "像素数组长度应为 width*height*4")
         self.width = width
         self.height = height
         self.pixels = pixels
     }
 
-    /// 用同一个颜色铺满
-    init(width: Int, height: Int, rgba: (r: UInt8, g: UInt8, b: UInt8, a: UInt8) = (255, 255, 255, 255)) {
-        var data = [UInt8](repeating: 0, count: width * height * 4)
+    /// 用同一个颜色铺满；尺寸乘积溢出 / 非法返回 nil
+    init?(width: Int, height: Int, rgba: (r: UInt8, g: UInt8, b: UInt8, a: UInt8) = (255, 255, 255, 255)) {
+        guard let count = Self.pixelByteCount(width: width, height: height) else { return nil }
+        var data = [UInt8](repeating: 0, count: count)
         var index = 0
         while index < data.count {
             data[index] = rgba.r
@@ -32,9 +51,17 @@ struct PixelBuffer: Equatable, Sendable {
         self.init(width: width, height: height, pixels: data)
     }
 
-    /// 某个像素在 pixels 数组里的字节下标（x 向右、y 向下，左上角为 0,0）
+    /// 某个像素在 pixels 数组里的字节下标（x 向右、y 向下，左上角为 0,0）。
+    /// 越界 / 负坐标 / 溢出返回 0（安全兜底，不触发 trap）。
     func byteOffset(x: Int, y: Int) -> Int {
-        (y * width + x) * 4
+        guard x >= 0, y >= 0, x < width, y < height,
+              let rowBytes = Self.rowByteCount(width: width) else { return 0 }
+        let (rowOffset, rowOverflow) = y.multipliedReportingOverflow(by: rowBytes)
+        guard !rowOverflow else { return 0 }
+        let (xOffset, xOverflow) = x.multipliedReportingOverflow(by: 4)
+        guard !xOverflow else { return 0 }
+        let (offset, addOverflow) = rowOffset.addingReportingOverflow(xOffset)
+        return addOverflow ? 0 : offset
     }
 
     /// 借用像素数组的只读视图（不拷贝）
@@ -50,10 +77,11 @@ extension PixelBuffer {
     init?(cgImage: CGImage) {
         let w = cgImage.width
         let h = cgImage.height
-        guard w > 0, h > 0 else { return nil }
+        guard w > 0, h > 0,
+              let count = Self.pixelByteCount(width: w, height: h), count > 0,
+              let rowBytes = Self.rowByteCount(width: w) else { return nil }
 
         // 不先补零再覆盖：直接拿未初始化的缓冲让 CGContext 画满（每帧省一次 8MB 的清零写）
-        let count = w * h * 4
         var drawn = false
         let data = [UInt8](unsafeUninitializedCapacity: count) { raw, initialized in
             guard let base = raw.baseAddress,
@@ -62,7 +90,7 @@ extension PixelBuffer {
                       width: w,
                       height: h,
                       bitsPerComponent: 8,
-                      bytesPerRow: w * 4,
+                      bytesPerRow: rowBytes,
                       space: CGColorSpaceCreateDeviceRGB(),
                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                   ) else { return }
@@ -81,7 +109,10 @@ extension PixelBuffer {
     /// 生命周期：`PixelStorage` 强持有不可变数组副本，调用方之后改自己的 `PixelBuffer.pixels`
     /// 会触发 Array 写时复制，不会改动已导出图像引用的内存。
     func makeCGImage() -> CGImage? {
-        guard width > 0, height > 0, pixels.count == width * height * 4 else { return nil }
+        guard width > 0, height > 0,
+              let expected = Self.pixelByteCount(width: width, height: height),
+              let rowBytes = Self.rowByteCount(width: width),
+              pixels.count == expected else { return nil }
         let storage = PixelStorage(pixels)
         let info = Unmanaged.passRetained(storage).toOpaque()
         // 在数组的 withUnsafeBufferPointer 作用域内把基址交给 provider；
@@ -106,7 +137,7 @@ extension PixelBuffer {
             height: height,
             bitsPerComponent: 8,
             bitsPerPixel: 32,
-            bytesPerRow: width * 4,
+            bytesPerRow: rowBytes,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider,

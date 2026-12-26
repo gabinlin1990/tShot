@@ -48,7 +48,7 @@ extension AppDelegate {
     func rebuildPinMenu() {
         pinsMenu.removeAllItems()
         let pins = PinManager.shared.summaries
-        pinsItem?.isHidden = pins.isEmpty
+        pinsItem.isHidden = pins.isEmpty
         guard !pins.isEmpty else { return }
 
         let closeAll = NSMenuItem(title: L10n.t("全部关闭", "Close All"),

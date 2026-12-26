@@ -39,7 +39,7 @@ enum StreamFrameImage {
 
     private static func signatures(_ pixelBuffer: CVPixelBuffer, horizontal: Bool) -> [UInt64]? {
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else { return nil }
-        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        guard CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
         let pointer = base.assumingMemoryBound(to: UInt8.self)
@@ -55,7 +55,7 @@ enum StreamFrameImage {
     /// 在像素区加锁的作用域内造一张 CGImage（零拷贝借用像素区；出作用域后这张图不可再用）
     private static func locked(_ pixelBuffer: CVPixelBuffer, _ body: (CGImage) -> Bool) -> Bool {
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else { return false }
-        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        guard CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
         guard let image = makeImage(pixelBuffer) else { return false }
         return body(image)
@@ -66,10 +66,12 @@ enum StreamFrameImage {
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
-        guard width > 0, height > 0, bytesPerRow >= width * 4 else { return nil }
+        guard width > 0, height > 0, width <= Int.max / 4, bytesPerRow >= width * 4 else { return nil }
+        let (byteCount, overflow) = bytesPerRow.multipliedReportingOverflow(by: height)
+        guard !overflow, byteCount > 0 else { return nil }
         guard let provider = CGDataProvider(dataInfo: nil,
                                             data: UnsafeRawPointer(base),
-                                            size: bytesPerRow * height,
+                                            size: byteCount,
                                             releaseData: { _, _, _ in }) else { return nil }
         // 32BGRA 在内存里是 B,G,R,A：小端 32 位读作 A,R,G,B → premultipliedFirst + byteOrder32Little
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue).union(.byteOrder32Little)

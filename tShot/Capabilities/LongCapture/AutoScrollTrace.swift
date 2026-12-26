@@ -66,9 +66,9 @@ final class AutoScrollTrace {
         if handle == nil {
             guard let filePath else { return }
             // 默认路径：O_EXCL 独占创建 + 0600（不跟随已存在符号链接，也不覆盖其他进程文件）；
-            // 自定义路径：按用户显式选择截断重建，同样收口为 0600。
+            // 自定义路径：按用户显式选择截断重建，同样收口为 0600，并拒绝符号链接（O_NOFOLLOW）
             let flags = isCustomPath
-                ? (O_WRONLY | O_CREAT | O_TRUNC)
+                ? (O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW)
                 : (O_WRONLY | O_CREAT | O_EXCL)
             let fd = open(filePath, flags, mode_t(S_IRUSR | S_IWUSR))
             guard fd >= 0 else { return }

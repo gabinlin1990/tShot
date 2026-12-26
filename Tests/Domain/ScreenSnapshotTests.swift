@@ -158,6 +158,16 @@ func runScreenSnapshotTests() -> Int {
         tb.expect(false, "1×1 图也能生成快照")
     }
 
+    // MARK: 5) 尺寸字节数溢出保护
+
+    tb.expectEqual(ScreenSnapshot.rowByteCount(width: 3), 12, "快照行字节数 = width*4")
+    tb.expect(ScreenSnapshot.rowByteCount(width: -1) == nil, "负宽行字节数 → nil")
+    tb.expect(ScreenSnapshot.rowByteCount(width: Int.max) == nil, "width*4 溢出 → nil")
+    tb.expectEqual(ScreenSnapshot.pixelByteCount(width: 4, height: 5), 80, "快照字节数 = width*4*height")
+    tb.expect(ScreenSnapshot.pixelByteCount(width: Int.max, height: 2) == nil, "width*4*height 溢出 → nil")
+    tb.expect(ScreenSnapshot.pixelByteCount(width: 1, height: Int.max) == nil, "rowBytes*height 溢出 → nil")
+    tb.expect(ScreenSnapshot.pixelByteCount(width: -1, height: 1) == nil, "负尺寸 → nil")
+
     if tb.failures == 0 {
         print("✅ ScreenSnapshot \(tb.checks) 项断言全部通过")
     } else {
