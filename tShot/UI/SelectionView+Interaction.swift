@@ -299,12 +299,10 @@ extension SelectionView {
             selection = snappedMovedRect(to: point, grabOffset: drag.moveGrabOffset, snapping: snapping)
             updateSnapGuides(for: selection, snapping: snapping)
         case .resizing(let handle):
-            // 拉伸选区：只吸附被拖的边（跨屏时允许越过本屏边缘）；Shift 锁宽高比
-            selection = allowsCrossScreenSelection
-                ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping,
-                                                proportional: square)
-                : snappedResizedRect(handle, to: point, snapping: snapping,
-                                     proportional: square)
+            // 拉伸选区：只吸附被拖的边；与建框松手保持同一语义（文档：松手后选区裁回起始屏，
+            // 之后只能在本屏内移动 / 拉伸），拉伸过程同样夹在本屏 bounds 内，不越过本屏边缘
+            selection = snappedResizedRect(handle, to: point, snapping: snapping,
+                                           proportional: square)
             updateSnapGuides(for: selection, snapping: snapping)
         case .drawingAnnotation:
             updateDraft(to: point)
@@ -375,11 +373,9 @@ extension SelectionView {
         case .moving:
             selection = snappedMovedRect(to: point, grabOffset: drag.moveGrabOffset, snapping: snapping)
         case .resizing(let handle):
-            selection = allowsCrossScreenSelection
-                ? snappedResizedRectCrossScreen(handle, to: freePoint, snapping: snapping,
-                                                proportional: square)
-                : snappedResizedRect(handle, to: point, snapping: snapping,
-                                     proportional: square)
+            // 与建框松手一致：拉伸结果夹在本屏 bounds 内（之后选区只能在本屏内移动 / 拉伸）
+            selection = snappedResizedRect(handle, to: point, snapping: snapping,
+                                           proportional: square)
         case .drawingAnnotation:
             updateDraft(to: point)
             finishDraft()
@@ -451,22 +447,19 @@ extension SelectionView {
         // 选区定下来了（拖框松手）：裁到本屏内，之后选区只能在本屏里移动 / 拉伸；
         // 是否保留其它屏遮罩（跨屏截图：设置开启，或松手时按住 ⌘）交给控制器决定。
         if case .creating = finishedMode {
-            if SelectionGeometry.isValid(selection) {
-                let clamped = selection.intersection(bounds)
-                if SelectionGeometry.isValid(clamped) {
-                    selection = clamped
-                    allowsCrossScreenSelection = false
-                    let keepOtherScreens = !isRecordingPicker && !autoOCROnRelease
-                        && (OutputPreferencesStore.load().crossScreenCaptureEnabled
-                            || event.modifierFlags.contains(.command))
-                    onSelectionSettled?(true, keepOtherScreens)
-                } else {
-                    selection = .null
-                    onSelectionSettled?(false, false)
-                }
+            if clampSelectionToBoundsOnRelease() {
+                allowsCrossScreenSelection = false
+                let keepOtherScreens = !isRecordingPicker && !autoOCROnRelease
+                    && (OutputPreferencesStore.load().crossScreenCaptureEnabled
+                        || event.modifierFlags.contains(.command))
+                onSelectionSettled?(true, keepOtherScreens)
             } else {
                 onSelectionSettled?(false, false)
             }
+        }
+        // 拉伸松手与建框松手一致：即使之前允许跨屏，松手后也裁回本屏并关闭跨屏延伸
+        if case .resizing = finishedMode, clampSelectionToBoundsOnRelease() {
+            allowsCrossScreenSelection = false
         }
 
         // 全局 OCR 选区模式：框选松手且选区有效 → 交给控制器收遮罩并自动识别（一次性）
@@ -544,5 +537,18 @@ extension SelectionView {
         drag.controlDragAnchor = nil
         drag.controlDragStarted = true
         handleMouseDown(atPoint: anchorPoint, clickCount: 1)
+    }
+
+    /// 建框 / 拉伸松手时把选区裁回本屏 bounds（跨屏拖框只在拖动期间高亮其它屏；
+    /// 文档语义：松手后默认裁回起始屏，之后选区只能在本屏内移动 / 拉伸）。返回是否仍为有效选区。
+    private func clampSelectionToBoundsOnRelease() -> Bool {
+        guard SelectionGeometry.isValid(selection) else { return false }
+        let clamped = selection.intersection(bounds)
+        guard SelectionGeometry.isValid(clamped) else {
+            selection = .null
+            return false
+        }
+        selection = clamped
+        return true
     }
 }
