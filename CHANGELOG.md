@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.62] - 2026-12-26
+
 ### 修复（静态审计 P0）：录屏失败不再删唯一成品 / 更新验签加固 / 暂存索引抗损坏 / ScreenRecorder 数据竞争
 - **录屏保存失败不删唯一成品**：`RecordingFlowController+Preview` 的 `saveDirectly` / `copyToClipboard` / `promptSave` 失败时不再 `removeItem(result.url)`（磁盘满 / bookmark 失效 / 外置卷拔出时那可能是唯一一份录像）；新增 `RecordingOutput.install`：目标不存在直接 move、已存在先 move 到同目录临时名再 `replaceItemAt` 原子替换（不再「先删目标再 move」，任何失败路径都不删源）
 - **更新链路**：`TSHOTAppcastURL` / `TSHOTReleasesPageURL` 调试覆盖键只在 Debug 构建读取（Release 里连读都不读；Debug 下也只接受回环地址 `127.0.0.1` / `localhost` / `::1`）——它们曾让 `defaults write` 一下就能拉未验签 appcast；解压前 `unzip -Z1` 校验 zip 条目（拒绝 `/` 开头与 `..` 段）；解压后 `realpath` 校验 `.app` 没借符号链接逃出解压目录；安装前 `SecStaticCodeCheckValidity` 验签 + 与当前 App 的 Team ID 比对（当前 App 无 Team ID 时退化为「签名有效即可」），通过后才 `stripQuarantine`（`removexattr` 带 `XATTR_NOFOLLOW`）；`CancelableProcess` 增加标准输出收集（后台读管道到 EOF，`run()` 返回时输出完整）
