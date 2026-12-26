@@ -630,10 +630,6 @@ final class CaptureFlowController {
                 target.window.orderFrontRegardless()
             }
         }
-        // 系统权限弹窗 / 切 App 后 tShot 失去激活时，Esc 也能退出整屏遮罩（回到 active 即恢复普通键盘分发）
-        MaskEscapeMonitor.shared.start { [weak self] in
-            self?.closeMaskWindows()
-        }
         installShiftMonitor()
     }
 
@@ -1715,7 +1711,6 @@ final class CaptureFlowController {
     }
 
     private func closeMaskWindows() {
-        MaskEscapeMonitor.shared.stop()
         uninstallShiftMonitor()
         multiWindowOwnerView = nil
         multiWindowCompositeCache = nil
@@ -1948,8 +1943,6 @@ final class CaptureFlowController {
         let finalPointSize = pointSize
 
         // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消 / 写失败后再恢复
-        // 隐藏期间注销全局 Esc 兜底，避免吞掉保存面板自己的 Esc 取消
-        MaskEscapeMonitor.shared.stop()
         for target in maskTargets {
             target.window.orderOut(nil)
         }
@@ -2012,9 +2005,6 @@ final class CaptureFlowController {
             } else {
                 target.window.orderFrontRegardless()
             }
-        }
-        MaskEscapeMonitor.shared.start { [weak self] in
-            self?.closeMaskWindows()
         }
         // 遮罩下屏期间 Shift 监听状态可能已经错位（lastShiftDown 与实际按键 / 视图点选态不同步），
         // 统一在恢复路径里重装并按当前修饰键对齐
