@@ -33,6 +33,8 @@ enum RecordingOutput {
             let staging = destination.deletingLastPathComponent()
                 .appendingPathComponent(".tshot-replace-\(UUID().uuidString).tmp")
             try fileManager.moveItem(at: source, to: staging)
+            // 暂存替换文件显式收口为 0600（只允许属主读写）
+            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)
             do {
                 if let replaceItem {
                     _ = try replaceItem(destination, staging)
@@ -60,6 +62,29 @@ enum RecordingOutput {
             if let outputError = error as? OutputError { throw outputError }
             throw OutputError.writeFailed(error.localizedDescription)
         }
+    }
+
+    /// 启动清理：删掉临时目录里遗留的录屏 / 裁剪临时文件（`tShot-recording-*` / `tShot-trim-*`）。
+    /// 只删普通文件且修改时间早于 `olderThan`（默认 24 小时）的，避免误删其它实例正在写入 / 刚生成的成品；
+    /// 非本前缀、目录、无权限项都跳过。
+    /// - Returns: 实际删除的文件数
+    @discardableResult
+    static func cleanupStaleTemporaryFiles(in directory: URL = FileManager.default.temporaryDirectory,
+                                           olderThan maxAge: TimeInterval = 24 * 60 * 60,
+                                           now: Date = Date(),
+                                           fileManager: FileManager = .default) -> Int {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return 0 }
+        var removed = 0
+        let threshold = max(maxAge, 0)
+        for name in names where name.hasPrefix("tShot-recording-") || name.hasPrefix("tShot-trim-") {
+            let url = directory.appendingPathComponent(name)
+            guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+                  (attributes[.type] as? FileAttributeType) == .typeRegular,
+                  let modified = attributes[.modificationDate] as? Date,
+                  now.timeIntervalSince(modified) >= threshold else { continue }
+            if (try? fileManager.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
     }
 
     /// 把临时录屏文件移到目标目录下的默认文件名（重名自动 -2/-3 后缀），返回落盘 URL。

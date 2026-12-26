@@ -98,6 +98,13 @@ struct Annotation: Equatable {
     static let opacityRange: ClosedRange<CGFloat> = 0.2...1
     /// 属性区菜单可选的不透明度档位（从高到低）
     static let opacityPresets: [CGFloat] = [1, 0.75, 0.5, 0.25]
+    /// 线宽 / 字号 / 打码格子等数值的合法上界（实际工具滑块范围更窄；这里拦住损坏 JSON 里的荒谬值）
+    static let minLineWidth: CGFloat = 1
+    static let maxLineWidth: CGFloat = 512
+    /// 序号上界（防损坏 JSON 里的超大序号让 nextStepNumber +1 溢出）
+    static let maxStepNumber = 999_999
+    /// 单条画笔 / 高亮笔最多点数（防异常文档里的超大数组）
+    static let maxPointCount = 200_000
 
     /// 夹到合法范围（非有限值回退 1）
     static func clampedOpacity(_ value: CGFloat) -> CGFloat {
@@ -105,21 +112,75 @@ struct Annotation: Equatable {
         return min(max(value, opacityRange.lowerBound), opacityRange.upperBound)
     }
 
+    /// 夹到合法线宽范围（非有限值回退下限 1）
+    static func snappedLineWidth(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return minLineWidth }
+        return min(max(value, minLineWidth), maxLineWidth)
+    }
+
     /// 不透明度 → 显示用整数百分比（0.75 → 75）
     static func opacityPercent(_ value: CGFloat) -> Int {
         Int((clampedOpacity(value) * 100).rounded())
     }
 
-    /// 常规创建（id 自动生成）；解码文档时传回原 id
+    /// 常规创建（id 自动生成）；解码文档时传回原 id。
+    /// 标量字段在构造处收口：lineWidth 夹到合法范围、opacity 夹到 0.2–1（非有限值回退默认）。
     init(id: ID = ID(), shape: Shape, color: NSColor, lineWidth: CGFloat,
          opacity: CGFloat = 1, textDecoration: TextDecoration = .none, lineStyle: LineStyle = .plain) {
         self.id = id
         self.shape = shape
         self.color = color
-        self.lineWidth = lineWidth
-        self.opacity = opacity
+        self.lineWidth = Self.snappedLineWidth(lineWidth)
+        self.opacity = Self.clampedOpacity(opacity)
         self.textDecoration = textDecoration
         self.lineStyle = lineStyle
+    }
+
+    /// 几何 / 标量是否可信（有限、非负尺寸、合理范围）：解码与编码前都校验，防止坏 JSON / NaN 流进渲染
+    var isValid: Bool {
+        guard lineWidth.isFinite, lineWidth >= Self.minLineWidth, lineWidth <= Self.maxLineWidth,
+              opacity.isFinite,
+              opacity >= Self.opacityRange.lowerBound, opacity <= Self.opacityRange.upperBound else {
+            return false
+        }
+        if let rgb = color.usingColorSpace(.sRGB) {
+            let components = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent]
+            guard components.allSatisfy({ $0.isFinite }) else { return false }
+        }
+        return Self.isValid(shape: shape)
+    }
+
+    private static func isFinitePoint(_ point: CGPoint) -> Bool {
+        point.x.isFinite && point.y.isFinite
+    }
+
+    private static func isValidRect(_ rect: CGRect) -> Bool {
+        rect.origin.x.isFinite && rect.origin.y.isFinite
+            && rect.size.width.isFinite && rect.size.height.isFinite
+            && rect.size.width >= 0 && rect.size.height >= 0
+    }
+
+    private static func isValid(shape: Shape) -> Bool {
+        switch shape {
+        case .rectangle(let rect):
+            return isValidRect(rect)
+        case .ellipse(let rect):
+            return isValidRect(rect)
+        case .arrow(let from, let to):
+            return isFinitePoint(from) && isFinitePoint(to)
+        case .line(let from, let to):
+            return isFinitePoint(from) && isFinitePoint(to)
+        case .brush(let points):
+            return points.count <= Self.maxPointCount && points.allSatisfy(isFinitePoint)
+        case .highlighter(let points):
+            return points.count <= Self.maxPointCount && points.allSatisfy(isFinitePoint)
+        case .text(let rect, _, _):
+            return isValidRect(rect)
+        case .step(let center, let number):
+            return isFinitePoint(center) && number >= 1 && number <= Self.maxStepNumber
+        case .redaction(let rect, _):
+            return isValidRect(rect)
+        }
     }
 
     /// 值相等：比较内容（形状 / 颜色 / 线宽 / 不透明度 / 文本装饰 / 线型），**不比较 id**。
@@ -160,9 +221,9 @@ extension Annotation: Codable {
         let shape = try shapeDTO.decodedShape()
         let color = try container.decode(ColorDTO.self, forKey: .color).nsColor
         let lineWidth = try container.decode(CGFloat.self, forKey: .lineWidth)
-        guard lineWidth.isFinite else {
+        guard lineWidth.isFinite, lineWidth >= Self.minLineWidth, lineWidth <= Self.maxLineWidth else {
             throw DecodingError.dataCorruptedError(forKey: .lineWidth, in: container,
-                                                   debugDescription: "lineWidth must be finite")
+                                                   debugDescription: "lineWidth must be finite and in 1...512")
         }
         let rawOpacity = try container.decodeIfPresent(CGFloat.self, forKey: .opacity) ?? 1
         guard rawOpacity.isFinite else {
@@ -172,11 +233,21 @@ extension Annotation: Codable {
         let opacity = Self.clampedOpacity(rawOpacity)
         let textDecoration = try container.decodeIfPresent(TextDecoration.self, forKey: .textDecoration) ?? .none
         let lineStyle = try container.decodeIfPresent(LineStyle.self, forKey: .lineStyle) ?? .plain
+        guard Self.isValid(shape: shape) else {
+            throw DecodingError.dataCorruptedError(forKey: .shape, in: container,
+                                                   debugDescription: "invalid annotation geometry")
+        }
         self.init(id: id, shape: shape, color: color, lineWidth: lineWidth,
                   opacity: opacity, textDecoration: textDecoration, lineStyle: lineStyle)
     }
 
     func encode(to encoder: Encoder) throws {
+        guard isValid else {
+            throw EncodingError.invalidValue(
+                self, EncodingError.Context(codingPath: encoder.codingPath,
+                                            debugDescription: "annotation geometry / scalar invalid")
+            )
+        }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
         try container.encode(ShapeDTO(shape), forKey: .shape)
@@ -255,47 +326,61 @@ private struct ShapeDTO: Codable {
             }
             return value
         }
+        func requirePoint(_ value: CGPoint?, _ name: String) throws -> CGPoint {
+            let point = try require(value, name)
+            guard point.x.isFinite, point.y.isFinite else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite \(name)"))
+            }
+            return point
+        }
+        func requirePoints(_ value: [CGPoint]?, _ name: String) throws -> [CGPoint] {
+            let points = try require(value, name)
+            guard points.count <= Annotation.maxPointCount,
+                  points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid \(name)"))
+            }
+            return points
+        }
+        func requireRect(_ value: CGRect?, _ name: String) throws -> CGRect {
+            let rect = try require(value, name)
+            guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+                  rect.size.width.isFinite, rect.size.height.isFinite,
+                  rect.size.width >= 0, rect.size.height >= 0 else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid \(name)"))
+            }
+            return rect
+        }
         switch kind {
         case .rectangle:
-            let r = try require(rect, "rect")
-            guard r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else {
-                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite rect"))
-            }
-            return .rectangle(r)
+            return .rectangle(try requireRect(rect, "rect"))
         case .ellipse:
-            let r = try require(rect, "rect")
-            guard r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else {
-                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite rect"))
-            }
-            return .ellipse(rect: r)
+            return .ellipse(rect: try requireRect(rect, "rect"))
         case .arrow:
-            return .arrow(from: try require(from, "from"), to: try require(to, "to"))
+            return .arrow(from: try requirePoint(from, "from"), to: try requirePoint(to, "to"))
         case .line:
-            return .line(from: try require(from, "from"), to: try require(to, "to"))
+            return .line(from: try requirePoint(from, "from"), to: try requirePoint(to, "to"))
         case .brush:
-            return .brush(points: try require(points, "points"))
+            return .brush(points: try requirePoints(points, "points"))
         case .highlighter:
-            return .highlighter(points: try require(points, "points"))
+            return .highlighter(points: try requirePoints(points, "points"))
         case .text:
-            return .text(rect: try require(rect, "rect"),
+            return .text(rect: try requireRect(rect, "rect"),
                          text: try require(text, "text"),
                          fontFamily: try require(fontFamily, "fontFamily"))
         case .step:
-            return .step(center: try require(center, "center"), number: try require(number, "number"))
-        case .redaction:
-            let r = try require(rect, "rect")
-            guard r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else {
-                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite rect"))
+            let center = try requirePoint(self.center, "center")
+            let number = try require(self.number, "number")
+            guard number >= 1, number <= Annotation.maxStepNumber else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid step number"))
             }
+            return .step(center: center, number: number)
+        case .redaction:
+            let rect = try requireRect(rect, "rect")
             let redactionStyle = RedactionStyle(rawValue: try require(style, "style")) ?? .mosaic
-            return .redaction(rect: r, style: redactionStyle)
+            return .redaction(rect: rect, style: redactionStyle)
         case .mosaic:
             // 兼容旧文档（马赛克独立形态）→ 隐私打码 .mosaic
-            let r = try require(rect, "rect")
-            guard r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else {
-                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-finite rect"))
-            }
-            return .redaction(rect: r, style: .mosaic)
+            return .redaction(rect: try requireRect(rect, "rect"), style: .mosaic)
         }
     }
 }

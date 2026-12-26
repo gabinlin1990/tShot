@@ -110,16 +110,26 @@ final class CanvasBuffer {
     /// 是否是 mmap 后端（诊断/单测用）
     var isMapped: Bool { storage?.isMapped ?? false }
 
-    /// 兜底/诊断：`TSHOT_CANVAS_RAM=1` 强制走内存后端
-    static var forceMemoryBackend: Bool {
-        ProcessInfo.processInfo.environment["TSHOT_CANVAS_RAM"] == "1"
+    /// 兜底/诊断：`TSHOT_CANVAS_RAM=1` 强制走内存后端。
+    /// 纯函数（显式传 environment，测试用；Release 同样保留供单测）。
+    static func forceMemoryBackend(environment: [String: String]) -> Bool {
+        environment["TSHOT_CANVAS_RAM"] == "1"
     }
 
-    init(width: Int, maxRows: Int) {
+    /// 生产读取入口：Release 不读进程环境变量（调试开关被编译剔除），恒走默认 mmap 后端
+    static var forceMemoryBackend: Bool {
+#if DEBUG
+        forceMemoryBackend(environment: ProcessInfo.processInfo.environment)
+#else
+        false
+#endif
+    }
+
+    init(width: Int, maxRows: Int, forceMemory: Bool = CanvasBuffer.forceMemoryBackend) {
         self.width = max(0, width)
         self.rowBytes = self.width * 4
         self.maxRows = max(0, maxRows)
-        if !Self.forceMemoryBackend, let map = Self.makeMapping(rowBytes: rowBytes, maxRows: self.maxRows) {
+        if !forceMemory, let map = Self.makeMapping(rowBytes: rowBytes, maxRows: self.maxRows) {
             self.storage = CanvasStorage(pointer: map.pointer, byteCapacity: map.size,
                                          rowCapacity: self.maxRows, isMapped: true)
         } else {

@@ -15,9 +15,10 @@ enum LongCaptureStreamFeature {
     /// 没有显式配置时的默认值：走流式抓帧
     static let defaultEnabled = true
 
-    /// 是否启用流式抓帧。优先级：环境变量 > UserDefaults > 默认 true
+    /// 是否启用流式抓帧。优先级：环境变量 > UserDefaults > 默认 true。
+    /// 纯函数（显式传 environment，测试用；Release 同样保留供单测）
     static func isEnabled(defaults: UserDefaults = .standard,
-                          environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+                          environment: [String: String]) -> Bool {
         if let raw = environment[environmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !raw.isEmpty {
             return parseBool(raw)
@@ -25,6 +26,15 @@ enum LongCaptureStreamFeature {
         // 默认是 true，不能直接 defaults.bool(forKey:)（键缺失时它也返回 false）
         if let stored = defaults.object(forKey: defaultsKey) as? Bool { return stored }
         return defaultEnabled
+    }
+
+    /// 生产入口：Release 不读取进程环境变量 / UserDefaults 调试键（调试开关被编译剔除，恒为默认 true）
+    static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+#if DEBUG
+        isEnabled(defaults: defaults, environment: ProcessInfo.processInfo.environment)
+#else
+        defaultEnabled
+#endif
     }
 
     static func setEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {

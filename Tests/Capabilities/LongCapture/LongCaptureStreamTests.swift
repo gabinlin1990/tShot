@@ -192,6 +192,10 @@ func runLongCaptureStreamTests() -> Int {
         LongCaptureStreamFeature.setEnabled(false, defaults: defaults)
         tb.expect(!LongCaptureStreamFeature.isEnabled(defaults: defaults, environment: [:]),
                   "defaults 设为 false → 回退轮询抓帧")
+#if !DEBUG
+        tb.expect(LongCaptureStreamFeature.isEnabled(defaults: defaults),
+                  "非 DEBUG 生产入口恒默认开启（忽略 UserDefaults 调试键）")
+#endif
         // 环境变量优先于 defaults
         tb.expect(LongCaptureStreamFeature.isEnabled(defaults: defaults, environment: ["TSHOT_LONG_CAPTURE_STREAM": "1"]),
                   "环境变量 1 覆盖 defaults 的 false")

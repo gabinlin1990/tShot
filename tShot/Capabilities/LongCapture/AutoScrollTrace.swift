@@ -14,10 +14,14 @@ import Foundation
 /// 「发了多少行 ↔ 画布实际长高多少像素 ↔ 反馈同步晚了几拍」。
 ///
 /// 不设环境变量时完全不建文件、不做任何 IO。
+/// Release 构建：进程环境读取在 `#if DEBUG` 内被编译剔除，`shared` 恒为关闭（不建文件、不做 IO），
+/// 调试开关不再受 `launchctl setenv` 等外部环境控制；纯解析函数保留给测试。
 final class AutoScrollTrace {
     static let shared = AutoScrollTrace()
     static let environmentKey = "TSHOT_AUTOSCROLL_TRACE"
     static let pathEnvironmentKey = "TSHOT_AUTOSCROLL_TRACE_PATH"
+    /// 单个 trace 文件写入上限（8 MB）：超过后停止追加并关闭文件，避免自定义 / 默认路径无限增长
+    static let maxTraceBytes = 8 * 1024 * 1024
 
     private let enabled: Bool
     private let filePath: String?
@@ -27,18 +31,38 @@ final class AutoScrollTrace {
     private var handle: FileHandle?
     private var seq = 0
     private var didLogPath = false
+    private var bytesWritten = 0
+    private var didReachSizeLimit = false
+
+    /// 纯函数：按显式传入的环境变量解析是否开启（测试用；不读进程环境）
+    static func traceEnabled(environment: [String: String]) -> Bool {
+        AutoScrollFeature.parseBool(environment[environmentKey] ?? "")
+    }
+
+    /// 纯函数：按显式传入的环境变量解析落盘路径（测试用；不读进程环境）
+    static func traceFilePath(environment: [String: String],
+                              pid: Int32 = getpid(),
+                              temporaryDirectory: String = NSTemporaryDirectory()) -> (path: String, isCustom: Bool) {
+        if let custom = environment[pathEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return (custom, true)
+        }
+        return (temporaryDirectory + "autoscroll-trace-\(pid).jsonl", false)
+    }
 
     private init() {
+#if DEBUG
         let env = ProcessInfo.processInfo.environment
-        enabled = AutoScrollFeature.parseBool(env[Self.environmentKey] ?? "")
-        if let custom = env[Self.pathEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !custom.isEmpty {
-            filePath = custom
-            isCustomPath = true
-        } else {
-            filePath = NSTemporaryDirectory() + "autoscroll-trace-\(getpid()).jsonl"
-            isCustomPath = false
-        }
+        enabled = Self.traceEnabled(environment: env)
+        let resolved = Self.traceFilePath(environment: env)
+        filePath = resolved.path
+        isCustomPath = resolved.isCustom
+#else
+        // Release：不读取 ProcessInfo.environment（调试入口被编译剔除），遥测恒关闭
+        enabled = false
+        filePath = nil
+        isCustomPath = false
+#endif
     }
 
     /// 当前是否开着遥测（调用方可以先判断，省掉组字典的开销）
@@ -63,22 +87,45 @@ final class AutoScrollTrace {
 
     /// 只在 trace 队列上调用：首次写入时建文件（每次启动一条新日志）
     private func append(_ data: Data) {
+        guard !didReachSizeLimit else { return }
         if handle == nil {
             guard let filePath else { return }
             // 默认路径：O_EXCL 独占创建 + 0600（不跟随已存在符号链接，也不覆盖其他进程文件）；
-            // 自定义路径：按用户显式选择截断重建，同样收口为 0600，并拒绝符号链接（O_NOFOLLOW）
+            // 自定义路径：按用户显式选择截断重建，同样收口为 0600，并拒绝符号链接（O_NOFOLLOW），
+            // 加 O_NONBLOCK 避免指向 FIFO 时卡住，打开后用 fstat 只接受普通文件。
             let flags = isCustomPath
-                ? (O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW)
+                ? (O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_NONBLOCK)
                 : (O_WRONLY | O_CREAT | O_EXCL)
             let fd = open(filePath, flags, mode_t(S_IRUSR | S_IWUSR))
             guard fd >= 0 else { return }
             _ = fchmod(fd, mode_t(S_IRUSR | S_IWUSR))
+            var info = stat()
+            guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+                close(fd)
+                return
+            }
+            bytesWritten = Int(info.st_size)
             handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         }
         if !didLogPath {
             didLogPath = true
             NSLog("tShot AutoScrollTrace → %@", filePath ?? "")
         }
-        try? handle?.write(contentsOf: data)
+        guard let handle else { return }
+        guard data.count <= Self.maxTraceBytes - bytesWritten else {
+            didReachSizeLimit = true
+            try? handle.close()
+            self.handle = nil
+            return
+        }
+        do {
+            try handle.write(contentsOf: data)
+            bytesWritten += data.count
+        } catch {
+            // 写入失败（磁盘满 / 卷拔出等）：停止继续写，避免每帧重复报错
+            didReachSizeLimit = true
+            try? handle.close()
+            self.handle = nil
+        }
     }
 }
