@@ -51,14 +51,15 @@ final class PinManager {
     @discardableResult
     func pin(image: CGImage, pointSize: CGSize, near screenRect: CGRect? = nil) -> PinWindowController? {
         guard image.width > 0, image.height > 0 else { return nil }
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        // 目标屏先定出来：倍率跟着它走（以前用 NSScreen.main 会在鼠标所在屏 / 副屏 1x/2x 混用时算错点尺寸）
+        let screenForPin = screen(containing: screenRect) ?? NSScreen.main ?? NSScreen.screens.first
+        let scale = screenForPin?.backingScaleFactor ?? 2
         var size = pointSize
         if size.width <= 0 || size.height <= 0 {
             size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         }
 
         // 比屏幕还大就等比缩到可见区域的 80%（作为 100% 基准，点「实际大小」也回到这个能放下的尺寸）
-        let screenForPin = screen(containing: screenRect) ?? NSScreen.main ?? NSScreen.screens.first
         if let visible = screenForPin?.visibleFrame, visible.width > 0, visible.height > 0 {
             let fit = min(1, visible.width * 0.8 / max(size.width, 1), visible.height * 0.8 / max(size.height, 1))
             if fit < 1 {
@@ -124,6 +125,17 @@ final class PinManager {
     func clearClickThrough() {
         for controller in controllers where controller.isClickThrough {
             controller.setClickThrough(false)
+        }
+    }
+
+    /// 屏幕配置变化（插拔显示器 / 改分辨率 / 改缩放）：把所有贴图重新夹回现有屏幕的可见范围内，
+    /// 避免贴图留在已不存在的屏幕坐标上再也看不到 / 拖不回来
+    func screenParametersDidChange() {
+        guard !controllers.isEmpty else { return }
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return }
+        for controller in controllers {
+            controller.clampToVisibleScreens(screens)
         }
     }
 

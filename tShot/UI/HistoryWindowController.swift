@@ -2,6 +2,19 @@ import Cocoa
 import ImageIO
 import Quartz
 
+/// 历史窗口里删除暂存失败（`ShelfStore.remove` 返回 false：索引写失败或文件删不掉，细节已写日志）
+private enum ShelfDeleteError: LocalizedError {
+    case failed
+
+    var errorDescription: String? {
+        switch self {
+        case .failed:
+            return L10n.t("暂存索引或相关文件无法删除，请稍后重试。",
+                          "The shelf index or its files couldn't be removed. Try again later.")
+        }
+    }
+}
+
 /// 历史截图窗口：网格展示截图暂存（`ShelfStore`）里的截图，选中后复制到剪贴板或贴到屏幕。
 /// 每次打开都重新读暂存并自动选中最新一张；关闭后控制器保留，再次打开复用。
 final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
@@ -436,10 +449,14 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    /// 右键菜单：删除选中的暂存（`ShelfStore.remove` 会发变更通知刷新列表）
+    /// 右键菜单：删除选中的暂存（`ShelfStore.remove` 会发变更通知刷新列表）；
+    /// 索引写失败 / 文件删不掉时不再静默丢弃返回值，弹错误提示
     @objc private func deleteSelected() {
         guard let entry = selectedEntry else { NSSound.beep(); return }
-        _ = store.remove(id: entry.id)
+        guard store.remove(id: entry.id) else {
+            showError(ShelfDeleteError.failed)
+            return
+        }
     }
 
     /// 右键点到某张缩略图：先选中它再弹菜单（菜单动作作用于选中项）
