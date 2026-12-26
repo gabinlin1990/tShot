@@ -5,7 +5,7 @@ import os
 private let automationLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Automation")
 
 /// 关联对象键：扩展里保存「带原始来源的待发队列」。
-/// AppDelegate 主类只声明了旧的 `pendingAutomationCommands`，扩展不能新增存储属性，故用关联对象承载。
+/// 扩展不能新增存储属性，故用关联对象承载。
 private var pendingAutomationQueueKey: UInt8 = 0
 
 /// 系统级自动化入口（URL Scheme `tshot://` / 快捷指令 App Intents）的统一路由。

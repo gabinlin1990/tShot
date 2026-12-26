@@ -36,7 +36,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let colorPickerFlow = ColorPickerFlowController()
     /// 系统级自动化入口：启动完成前先缓存（冷启动 `tshot://...` / 快捷指令），didFinish 后补发
     var automationReady = false
-    var pendingAutomationCommands: [AutomationCommand] = []
     var captureItem: NSMenuItem!
     /// 全屏截图 / 窗口截图直达入口（不进选区遮罩）
     var fullScreenItem: NSMenuItem!
