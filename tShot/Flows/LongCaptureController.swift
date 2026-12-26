@@ -1154,7 +1154,9 @@ final class LongCaptureController: @unchecked Sendable {
 
     // MARK: - 出口（和普通截图同一套口径：剪贴板 / NSSavePanel / 取消）
 
-    /// 「完成」：长图写剪贴板（PNG + TIFF），同普通截图的 ✓ / 回车
+    /// 「完成」：长图写剪贴板（PNG + TIFF），同普通截图的 ✓ / 回车。
+    /// 顺序：先完成异步编码并写入剪贴板，成功后才结束会话并存暂存；
+    /// 编码失败时不 finish（保留浮窗 / 画布），清掉导出标记并弹错，用户可重试，不丢未保存长图。
     private func complete() {
         guard !isFinished, !isExporting else { return }
         isExporting = true
@@ -1164,18 +1166,23 @@ final class LongCaptureController: @unchecked Sendable {
                 self.isExporting = false
                 return
             }
-            self.finish()
             do {
                 let png = try await ScreenshotOutput.copyToPasteboardAsync(image)
+                // 编码期间用户可能已取消：剪贴板已写入，但不再存暂存 / 触发结束回调
+                guard !self.isFinished else { return }
                 longCaptureLogger.info("长图已复制到剪贴板: \(image.width)×\(image.height)")
+                self.finish()
                 self.addToShelf(image: image, pngData: png)
             } catch {
+                self.isExporting = false
+                guard !self.isFinished else { return }
                 self.showError(error)
             }
         }
     }
 
-    /// 「贴图」：把当前长图贴到屏幕上（原地贴出，按屏幕缩放比换算点尺寸），然后结束长截图模式
+    /// 「贴图」：把当前长图贴到屏幕上（原地贴出，按屏幕缩放比换算点尺寸），然后结束长截图模式。
+    /// 顺序：先贴图、成功后再 finish；贴图失败时保留会话并提示，不丢未保存长图。
     private func pinToScreen() {
         guard !isFinished, !isExporting else { return }
         isExporting = true
@@ -1185,10 +1192,14 @@ final class LongCaptureController: @unchecked Sendable {
                 self.isExporting = false
                 return
             }
-            self.finish()
             let scale = self.screen.backingScaleFactor > 0 ? self.screen.backingScaleFactor : 2
             let pointSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-            PinManager.shared.pin(image: image, pointSize: pointSize)
+            guard PinManager.shared.pin(image: image, pointSize: pointSize) != nil else {
+                self.isExporting = false
+                self.showError(LongCaptureExportError.pinFailed)
+                return
+            }
+            self.finish()
             longCaptureLogger.info("长图已贴图: \(image.width)×\(image.height)")
         }
     }
@@ -1347,6 +1358,19 @@ final class LongCaptureController: @unchecked Sendable {
         alert.messageText = L10n.t("长截图失败", "Long screenshot failed")
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         alert.runModal()
+    }
+
+    /// 长截图出口错误（贴图）
+    private enum LongCaptureExportError: LocalizedError {
+        case pinFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .pinFailed:
+                return L10n.t("无法把长图贴到屏幕上，请重试或改用保存。",
+                              "Could not pin the long screenshot — try again or use Save.")
+            }
+        }
     }
 }
 
