@@ -71,6 +71,7 @@ docs/                   # 文档（本目录）
 - URL Scheme 注册在静态 `Config/Info.plist` 的 `CFBundleURLTypes`（scheme `tshot`），`application(_:open:)` 接收；未完成启动前先缓存，`applicationDidFinishLaunching` 末尾补发。
 - 快捷指令（`App/AutomationIntents.swift`）：每个动作一个 `AppIntent`，只把命令交给同一路由；标题 / 描述 / 短语走系统本地化资源（en / zh-Hans `Localizable.strings`），不另起业务文案。
 - 只触发不返回结果；录制控制不在自动化动作表内。
+- 互斥：8 个动作都要求流程空闲（`AutomationCommand.requiresIdleFlows == true`，贴图 / 历史窗口在截图 / 录屏 / 取色占用时也拒绝）；冷启动未就绪前的命令进 `PendingAutomationQueue`（上限 8，超限丢最旧并保留原始来源 `.url` / `.shortcut` 与顺序），快捷指令未就绪时返回 `.appNotReady`（命令仍入队等待补发）。
 
 ## 能力层一览
 

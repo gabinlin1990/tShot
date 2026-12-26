@@ -11,6 +11,14 @@
 - **`ScreenRecorder` 数据竞争**：`stateLock` 保护 `writer` / `isRecording` / `isPaused` / `mixer` / `compositor` / 麦克风 / 摄像头等共享状态（`isRecording` / `isPaused` 等对外改为锁内读的只读属性）；回调路径在锁内一次性取本地强引用再入 `frameQueue`；`stop()` / `cancel()` 走「锁内置位并取走引用 → 停流/停外设 → `frameQueue.sync` 排空 → finish/cancel」
 - 测试：`ShelfStoreTests` 146 → 180、`OutputFormatTests` 236 → 249；全量 68 组 / 7664 项；`docs/TESTING.md` 同步
 
+### 修复（静态审计 P1/P2）：截图重入与保存 / 录屏守卫与动图上限 / 更新回滚与下载策略 / 画布内存安全 / 自动化互斥
+- **W1 截图流程**：多窗口异步收尾（逐窗抓取 / 拼画布）加 `isFinalizing` 重入守卫（连按回车 / ⌘C / 贴图 / 保存 / OCR 只输出一次，结束 / 失败复位并纳入 `isBusy`）；保存面板写入失败改为恢复遮罩继续编辑（`SaveOutcome` 区分成功 / 取消 / 失败，跨屏逐张保存时取消即停、写失败只跳过当前张），不再关遮罩丢图；保存面板取消 / 写失败恢复遮罩时重装 Shift 监听并按当前修饰键对齐多窗口点选状态；跨屏拖动拉伸与建框松手统一夹回本屏（不再出现拖动期可越界、松手突然裁回的夹取不一致）
+- **W2 录屏与系统监听**：`startRecording` 补 `recordingFlow.isBusy` 守卫，`RecordingFlowController.start` / 直达入口统一用 `isBusy`（含收尾中 / 权限等待 / 录后预览 / 红框），新预览替换旧预览前先收掉旧预览并删旧临时录像；HEICS 动图增加内存暂存上限（默认 3000 帧 / 256 MiB，可注入），超限停止收帧、清空暂存、`finish` 抛 `writerFailed` 且不留半成品；按键显示录制前预检输入监控授权（`CGPreflightListenEventAccess`，未授权只提示一次并继续只记 tShot 内按键），安全输入模式下不记录按键；`MaskEscapeMonitor` 不再在失活时注册全局裸 Esc 热键（避免吞掉系统权限弹窗 / 其它 App 的 Esc），只保留本地键盘事件与兼容接口
+- **W3 更新安装链**：安装 / 重启新版本失败自动回滚旧版本；回滚失败必须保留备份并在错误 / 弹窗 / 日志里给出备份路径（`rollbackFailed`）；旧版备份带「待确认」标记与目标版本，新版确认启动前不被 60 秒清理，新版本启动后按版本自动确认（适配 App Translocation 延迟重启）；`cleanupStaleBackups` 顺带清目标目录（如 `/Applications`）崩溃残留的 `.tShot-update-staging-*`；延迟重启的 `/bin/sh` 改用位置参数传路径（不拼进命令串）；进入安装阶段后忽略取消（安装前取消清理解压目录并配对停止 security-scoped 访问）；下载生产路径只允许 https（Debug 覆盖才允许回环 http）并加 300 MiB 体积上限（Content-Length / 累计字节 / 落盘兜底，超限中止并删临时文件）；重启确认改为 bundle id + 可执行路径匹配；授权目录比对统一用 `isSameDirectory`（符号链接等价）
+- **W4 画布 / 内存安全**：`CanvasBuffer` 底层存储抽为 `CanvasStorage`（ARC 持有），`makeCGImage` 导出快照后写时复制（`ensureUniqueStorage`），后续 append / `prepareUpward` memmove / 内存后端 realloc 不改写已导出 `CGImage`；`appendUp` 校验 `topBand <= height` 与 `startRow + topBand + newLines <= maxRows`，`ensureWritable` 防行数 / 字节乘法溢出并先写时复制再扩容，`replaceTransposed` 先确保可写再重置 `startRow`；`PixelBuffer.makeCGImage` 把指针获取收进数组借用闭包；`BlockRegistration` 热循环指针收进 `withUnsafeBufferPointer` 嵌套闭包不再逃逸；`ScreenRegionStreamCapturer.armWatchdog` 锁内复查 `stopped` 并在锁内激活定时器（修复停不掉的看门狗）；OCR 临时工作目录 0700 / 私有文件 0600（`O_EXCL` 不覆盖）；`AutoScrollTrace` 默认文件名带 pid 且 `O_EXCL` + 0600（自定义路径仍截断并收口 0600）
+- **W5 自动化与工具样式**：`AutomationCommand.requiresIdleFlows` 所有动作都要求流程空闲（贴图 / 历史窗口在截图 / 录屏 / 取色忙时同样拒绝，避免共享屏幕期间弹窗泄露画面）；待发队列改为 `PendingAutomationQueue` 上限 8 条（超限丢最旧并记日志），保留命令原始来源（`.url` / `.shortcut`）与顺序并随补发传递；AppIntent 未就绪时返回 `.appNotReady` 不再假成功（命令仍入队等待补发）；`ToolStyleStore` 自定义解码逐条容错，单条工具记录类型 / 数值损坏只跳过该工具、未知 `lastTool` 回退默认工具矩形，其余样式 / 字体照常载入
+- 测试：`RecordingTests` 153 → 160、`UpdateTests` 319、`CanvasBufferTests` 96、`OCRTests` 123 → 127、`AutomationCommandTests` 84 → 96、`StylePersistenceTests` 546 → 557（`docs/TESTING.md` 同步条目并补录更新器 / 画布存储两组）；全量 68 组 / 7753 项
+
 ## [1.0.61] - 2026-12-26
 
 ### 修复：长截图自动滚动在真实流程里没反应（进长截图后前台还是 tShot、合成滚轮到不了底层 App）
