@@ -6,6 +6,10 @@
 # 更新说明 / appcast history 的唯一出处：docs/RELEASE_NOTES.md（面向用户，功能 / 修复 / 优化）
 # 签名: 默认用 Apple Development 证书（个人团队，Team 47P7D42GZW）签名 —— TCC 授权按「identifier + 证书」
 #       记录，换版本重建后仍然有效（不再每次更新都要重新授权屏幕录制）。
+#       正式发布包关闭基础 entitlements 注入（CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO），去掉开发签名自动加的
+#       get-task-allow；Hardened Runtime 由工程 Release 配置 ENABLE_HARDENED_RUNTIME=YES 打开（无 JIT/第三方
+#       dylib/脚本注入，无需额外 runtime exception）。打包前会断言产物无 get-task-allow 且带 runtime flag，
+#       不满足直接非 0 退出，防止回归。
 #       可用 TSHOT_SIGN_IDENTITY / TSHOT_DEVELOPMENT_TEAM 覆盖；设 TSHOT_ADHOC=1 退回 ad-hoc 签名。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -52,12 +56,32 @@ DEVELOPER_DIR="$XCODE_DEV" xcodebuild \
   -destination 'generic/platform=macOS' \
   -derivedDataPath build/dd \
   CODE_SIGN_IDENTITY="$SIGN_IDENTITY" CODE_SIGN_STYLE="$STYLE" DEVELOPMENT_TEAM="$SIGN_TEAM" $EXTRA_SIGN \
+  CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   -allowProvisioningUpdates \
   build > build/build-release.log 2>&1 || { tail -30 build/build-release.log; exit 1; }
 
 APP="build/dd/Build/Products/Release/tShot.app"
 [ -d "$APP" ] || { echo "找不到构建产物 $APP" >&2; exit 1; }
+
+# 发版断言：正式包不能带 get-task-allow（开发调试用，不允许附加调试器/任务端口），且必须启用 Hardened Runtime。
+# 失败时非 0 退出 → release.sh 会回滚版本号与文档；断言放在打 zip 之前，避免产出不合格产物。
+echo "==> 校验发布签名（无 get-task-allow + Hardened Runtime）"
+SIGN_ENTITLEMENTS="$(codesign -d --entitlements - "$APP" 2>/dev/null)" || {
+  echo "发布校验失败：无法读取产物 entitlements（$APP）" >&2
+  exit 1
+}
+if grep -q "com.apple.security.get-task-allow" <<<"$SIGN_ENTITLEMENTS"; then
+  echo "发布校验失败：产物 entitlements 仍含 com.apple.security.get-task-allow（检查 CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO 与签名配置）" >&2
+  exit 1
+fi
+SIGN_FLAGS="$(codesign -dvvv "$APP" 2>&1 || true)"
+if ! grep -Eq 'flags=0x[0-9a-fA-F]+\([^)]*runtime' <<<"$SIGN_FLAGS"; then
+  echo "发布校验失败：产物未启用 Hardened Runtime（codesign flags 缺少 runtime；检查工程 Release 的 ENABLE_HARDENED_RUNTIME=YES）" >&2
+  printf '%s\n' "$SIGN_FLAGS" >&2
+  exit 1
+fi
+echo "==> 签名校验通过（无 get-task-allow，Hardened Runtime 已启用）"
 
 echo "==> 打包 zip"
 mkdir -p build/release

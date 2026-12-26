@@ -322,6 +322,7 @@ rollback_docs() {
 if [ "$SKIP_BUILD" = "0" ]; then
   [ -n "${BUILD_CMD:-}" ] || die "配置缺少 BUILD_CMD"
   step "打包 Release"
+  # make-release.sh 内含发布签名断言（无 get-task-allow + Hardened Runtime），失败非 0 退出
   if ! eval "$BUILD_CMD"; then
     rollback_docs
     die "打包失败，已还原版本号与文档改动"
