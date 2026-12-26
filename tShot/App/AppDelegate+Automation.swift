@@ -60,6 +60,14 @@ extension AppDelegate {
         }
         switch AutomationURLParser.command(from: url) {
         case .success(let command):
+            // 忙碌时沿现有互斥路径直接拒绝（beep + 轻提示），不弹无意义的确认框
+            if automationReady, let rejection = AutomationPolicy.rejection(for: command, busy: automationBusyState) {
+                automationLogger.info("自动化命令被拒绝：\(command.rawValue, privacy: .public)（流程占用）")
+                reportAutomationError(rejection)
+                return
+            }
+            // URL 可能由任意本机进程 / 网页触发：确认通过后才派发或入队；拒绝不入队、不执行
+            guard authorizeURLAutomation(command) else { return }
             if automationReady {
                 dispatchAutomation(command, source: .url)
             } else {
@@ -67,6 +75,72 @@ extension AppDelegate {
             }
         case .failure(let error):
             reportAutomationError(error)
+        }
+    }
+
+    /// URL 来源动作执行前的确认：快捷指令不经过这里。
+    /// - 已持久化「总是允许」→ 直接放行
+    /// - 否则在主线程弹确认框（App 到前台，默认 / Esc / 关窗 = 拒绝）
+    /// - 只有「总是允许」才持久化；「允许一次」不写；拒绝返回 false（不入队 pending、不 beep 误报）
+    private func authorizeURLAutomation(_ command: AutomationCommand) -> Bool {
+        let allowAlways = AutomationURLPolicy.allowAlwaysEnabled
+        switch AutomationURLPolicy.decision(for: command, source: .url, allowAlways: allowAlways) {
+        case .allowed:
+            return true
+        case .denied:
+            return false
+        case .needConfirm:
+            let choice = presentURLAutomationConfirmation(for: command)
+            let decision = AutomationURLPolicy.decision(for: command, source: .url,
+                                                         allowAlways: allowAlways, choice: choice)
+            guard decision == .allowed else {
+                automationLogger.info("URL 自动化命令被用户拒绝：\(command.rawValue, privacy: .public)")
+                AutomationToastPresenter.shared.show(
+                    message: L10n.t("已拒绝通过 tshot:// 触发「%@」",
+                                    "Denied tshot:// request for “%@”",
+                                    command.localizedName)
+                )
+                return false
+            }
+            if AutomationURLPolicy.persistsAlwaysAllow(choice) {
+                AutomationURLPolicy.allowAlwaysEnabled = true
+            }
+            return true
+        }
+    }
+
+    /// 主线程弹出 URL 来源动作确认框（调用方已保证主线程）；返回用户选择。
+    private func presentURLAutomationConfirmation(for command: AutomationCommand) -> AutomationURLPolicy.PromptChoice {
+        let title = command.localizedName
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.t("允许通过 tshot:// 触发「%@」？",
+                                   "Allow tshot:// to trigger “%@”?", title)
+        alert.informativeText = L10n.t(
+            "某个应用或链接想通过 tshot:// 触发 tShot 的「%@」（会截屏 / 读取屏幕内容并可能写入剪贴板）。",
+            "An app or link wants to trigger tShot’s “%@” via tshot:// (it may capture or read the screen content and may write to the clipboard).",
+            title)
+        // 第一个按钮即默认按钮（Return）= 拒绝；Esc / 关闭也按拒绝处理
+        alert.addButton(withTitle: L10n.t("拒绝", "Deny"))
+        alert.addButton(withTitle: L10n.t("允许一次", "Allow Once"))
+        alert.addButton(withTitle: L10n.t("总是允许", "Always Allow"))
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        // NSAlert 第一个按钮只绑定 Return；本地监听把 Esc 也映射到拒绝（停止模态返回 .cancel → 拒绝）
+        let escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53 else { return event }
+            NSApp.stopModal(withCode: .cancel)
+            return nil
+        }
+        defer {
+            if let escMonitor { NSEvent.removeMonitor(escMonitor) }
+        }
+        switch alert.runModal() {
+        case .alertSecondButtonReturn:
+            return .allowOnce
+        case .alertThirdButtonReturn:
+            return .alwaysAllow
+        default:
+            return .deny
         }
     }
 
