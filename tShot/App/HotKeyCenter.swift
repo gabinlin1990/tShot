@@ -26,20 +26,43 @@ final class HotKeyCenter {
         self.hotKeyID = EventHotKeyID(signature: OSType(0x74536874), id: id)   // 'tSht'
     }
 
-    /// 按当前 config 注册全局热键（会先反注册旧的）；事件处理器只装一次
-    func register() {
+    /// 按当前 config 注册全局热键（会先反注册旧的）；事件处理器只装一次。
+    /// 返回注册结果：失败（被别的 App 占用 / 处理器装不上 / 配置不合规）不再静默，由调用方决定提示。
+    @discardableResult
+    func register() -> HotKeyRegistrationResult {
+        register(config)
+    }
+
+    /// 换一组配置并重新注册（录制新快捷键 / 恢复默认都走这里）：
+    /// 注册成功才采纳新配置；失败时按 `HotKeyApply` 的决策回滚到旧配置并重新注册旧快捷键
+    /// （未落盘由调用方依据返回值处理），返回失败结果供 UI 提示。
+    @discardableResult
+    func update(_ newConfig: HotKeyConfig) -> HotKeyRegistrationResult {
+        let outcome = HotKeyApply.apply(candidate: newConfig, current: config) { candidate in
+            self.register(candidate)
+        }
+        config = outcome.config
+        return outcome.result
+    }
+
+    /// 按给定配置注册（不读 self.config，回滚时可临时注册旧配置）
+    private func register(_ candidate: HotKeyConfig) -> HotKeyRegistrationResult {
+        guard candidate.isValid else {
+            hotKeyLogger.error("全局热键配置无效：\(candidate.displayString, privacy: .public)")
+            return .invalidConfig
+        }
         if !handlerInstalled {
-            installHandler()
+            let installStatus = installHandler()
+            if installStatus != noErr {
+                unregisterHotKey()
+                return .failed(installStatus)
+            }
         }
         unregisterHotKey()
 
-        guard config.isValid else {
-            hotKeyLogger.error("全局热键配置无效：\(self.config.displayString, privacy: .public)")
-            return
-        }
         let status = RegisterEventHotKey(
-            config.keyCode,
-            config.modifiers,
+            candidate.keyCode,
+            candidate.modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
@@ -47,14 +70,10 @@ final class HotKeyCenter {
         )
         if status != noErr {
             hotKeyRef = nil
-            hotKeyLogger.error("全局热键注册失败（可能被别的 App 占用）：\(self.config.displayString, privacy: .public) status=\(status)")
+            hotKeyLogger.error("全局热键注册失败（可能被别的 App 占用）：\(candidate.displayString, privacy: .public) status=\(status)")
+            return .failed(status)
         }
-    }
-
-    /// 换一组配置并重新注册
-    func update(_ newConfig: HotKeyConfig) {
-        config = newConfig
-        register()
+        return .registered
     }
 
     /// 临时停用（录制新快捷键时，避免按到旧热键触发截图）
@@ -69,7 +88,8 @@ final class HotKeyCenter {
         }
     }
 
-    private func installHandler() {
+    /// 装事件处理器并返回结果状态（失败时由 register 上报，不能静默）
+    private func installHandler() -> OSStatus {
         var spec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
@@ -105,6 +125,7 @@ final class HotKeyCenter {
         if status != noErr {
             hotKeyLogger.error("全局热键事件处理器安装失败：\(status)")
         }
+        return status
     }
 
     deinit {

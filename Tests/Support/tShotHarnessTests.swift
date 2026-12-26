@@ -283,4 +283,12 @@ final class tShotHarnessTests: XCTestCase {
     func testPermissionResume() {
         XCTAssertEqual(runPermissionResumeTests(), 0, "授权后自动继续（偏好 / 等待状态机）断言有失败")
     }
+
+    func testHotKeyRecordingArbiter() {
+        XCTAssertEqual(runHotKeyRecordingArbiterTests(), 0, "热键录制互斥仲裁断言有失败")
+    }
+
+    func testHotKeyApply() {
+        XCTAssertEqual(runHotKeyApplyTests(), 0, "热键注册失败回滚断言有失败")
+    }
 }
