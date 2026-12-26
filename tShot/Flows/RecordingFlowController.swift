@@ -51,16 +51,19 @@ final class RecordingFlowController {
     /// 当前是否暂停
     var isRecordingPaused: Bool { recorder?.isPaused ?? false }
 
-    /// 是否正在选区 / 录制 / 收尾 / 等麦克风权限 / 看录后预览（供截图入口互斥）
+    /// 是否正在选区 / 录制 / 收尾 / 等麦克风或摄像头权限 / 看录后预览（供截图入口互斥）
     var isBusy: Bool {
-        maskWindows.contains { $0.isVisible } || isPreparing || isResolvingMicrophone || isResolvingCamera
+        maskWindows.contains { $0.isVisible } || isPreparing || isFinishing
+            || isResolvingMicrophone || isResolvingCamera
             || recorder != nil || panel != nil || framePanel != nil || previewController != nil
     }
 
     /// 开始一次选区录屏（录制快捷键 / 菜单都走这里）；已有流程在进行时忽略
     func start() {
         maskWindows.removeAll { !$0.isVisible }
-        guard maskWindows.isEmpty, !isPreparing, recorder == nil, panel == nil, !isFinishing else { return }
+        // 统一用 isBusy 守卫：previewController / framePanel / isResolvingCamera / isFinishing 都算占用中，
+        // 避免录后预览还开着时再起一次录屏把旧 controller 与临时文件覆盖丢掉。
+        guard !isBusy else { return }
 
         // 没授权：统一权限引导（首次系统弹窗 / 之后打开系统设置）；点了「打开系统设置」时
         // 记下这次录制入口，授权完回到 tShot 自动继续（见 `ensureScreenRecordingPermission`）
@@ -122,11 +125,10 @@ final class RecordingFlowController {
         beginDirectRecording(region: region)
     }
 
-    /// 直达入口互斥判定：与选区录屏同样避开选区 / 准备 / 录制 / 取消收尾 / 麦克风权限等待 / 录后预览
+    /// 直达入口互斥判定：与选区录屏同样走统一 isBusy（选区 / 准备 / 录制 / 收尾 / 等权限 / 录后预览 / 红框）
     private func canStartDirectEntry() -> Bool {
         maskWindows.removeAll { !$0.isVisible }
-        return maskWindows.isEmpty && !isPreparing && recorder == nil && panel == nil
-            && framePanel == nil && previewController == nil && !isFinishing && !isResolvingMicrophone
+        return !isBusy
     }
 
     /// 直达入口确定录制区域后：跳过选区遮罩，直接进麦克风权限决策 → 倒计时（若设置）→ 开录
@@ -259,6 +261,14 @@ final class RecordingFlowController {
         let options = RecordingOptionsStore.load()
         recordingURL = url
         activeOutputPreferences = outputPreferences
+        // 开了「按键显示」但还没拿到输入监控权限：开始录制前提示一次（整个 App 进程只提示一次），
+        // 本次仍会继续录制（只记录 tShot 自己的窗口内按键）。
+        if options.displaysKeystrokes, !RecordingKeystrokeMonitor.isInputMonitoringAuthorized {
+            // 控制条是 screenSaver+1 层级，会盖住普通弹窗：先收起，开录 / 倒计时会按需重建
+            panel?.close()
+            panel = nil
+            RecordingKeystrokeMonitor.presentAuthorizationNoticeOnce()
+        }
 
         resolveMicrophoneOption(from: options) { [weak self] resolved in
             guard let self else { return }

@@ -96,7 +96,7 @@ extension AppDelegate {
     }
 
     func startRecording() {
-        guard !captureFlow.isBusy, !colorPickerFlow.isBusy else { return }
+        guard !captureFlow.isBusy, !colorPickerFlow.isBusy, !recordingFlow.isBusy else { return }
         recordingFlow.start()
     }
 

@@ -23,6 +23,8 @@ extension RecordingFlowController {
     /// 录后预览：先让你看一眼（临时文件 + 时长 / 尺寸 / 文件大小），可拖裁剪条去头去尾，
     /// 再决定「保存…」还是「丢弃」
     private func presentPreviewWindow(_ result: RecordingResult, preferences: RecordingOutputPreferences) {
+        // 防御性兜底：正常路径由 isBusy 挡住重入，万一仍残留旧预览，先收掉旧预览并删除旧临时文件，避免泄漏。
+        discardExistingPreviewIfNeeded()
         let attributes = try? FileManager.default.attributesOfItem(atPath: result.url.path)
         let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
 
@@ -42,6 +44,19 @@ extension RecordingFlowController {
         }
         previewController = controller
         controller.showWindow(nil)
+    }
+
+    /// 收掉还开着的旧预览并删掉它的临时录像（新预览顶替旧预览前调用）
+    private func discardExistingPreviewIfNeeded() {
+        guard let stale = previewController else { return }
+        previewController = nil
+        // preview 的丢弃回调里记着旧 result.url：先摘掉回调再调用，避免动到稍后要建的新预览
+        stale.onSave = nil
+        let discard = stale.onDiscard
+        stale.onDiscard = nil
+        stale.dismiss()
+        discard?()
+        recordingFlowLogger.info("替换旧录屏预览：已关闭旧预览并清理其临时文件")
     }
 
     /// 预览窗点「保存…」：
