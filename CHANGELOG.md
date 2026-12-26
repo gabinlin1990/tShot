@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.63] - 2026-12-26
+
 ### 安全/健壮性（R2 评估剩余 P2/P3）
 - **调试开关 Release 编译剔除**：`TSHOT_LONGCAPTURE_DEBUG_RECT`、`TSHOT_AUTOSCROLL_TRACE`（含 `_PATH`）、`TSHOT_AUTO_SCROLL`（含 `_AUTOSTART` / `_SECONDS`）、`TSHOT_CANVAS_RAM`、`TSHOT_LONG_CAPTURE_STREAM` 及对应调试 defaults 读取只在 Debug 生效，Release 编译剔除、恒走默认（自动滚动 / 流式抓帧恒开、画布恒 mmap、遥测恒关不做 IO、调试选区直进与自动起停不生效）；`AutoScrollTrace` 单文件 8 MB 上限，自定义路径 `O_NOFOLLOW` + `O_NONBLOCK` + `fstat` 只接普通文件
 - **截图 / 长截图输出并发**：保存面板写盘、自动保存、暂存 PNG 编码与索引写盘全部移到后台（`CaptureOutputWork`：整图编码 / 写盘走 global，暂存索引走串行 `shelfQueue`），主线程不再整图编码；确认 / 复制 / 贴图 / 保存入口统一 `isFinalizing` 重入守卫 + 保存面板 `isSaving` 守卫（异步收尾期间连按只生效一次，失败恢复遮罩仍可重试）；截图 / 暂存临时文件 0600 独占创建（`O_EXCL | O_NOFOLLOW`）、失败 / 成功后清理无残留，录屏替换暂存文件收口 0600；启动清理超过 24 小时的 `tShot-recording-*` / `tShot-trim-*` 遗留
