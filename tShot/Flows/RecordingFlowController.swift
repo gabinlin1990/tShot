@@ -205,9 +205,6 @@ final class RecordingFlowController {
             }
             maskWindows.append(window)
         }
-        MaskEscapeMonitor.shared.start { [weak self] in
-            self?.cancelAll()
-        }
     }
 
     /// 视图坐标 → 全局屏幕坐标（Cocoa，左下原点）
@@ -666,7 +663,6 @@ final class RecordingFlowController {
     }
 
     private func closeMaskWindows() {
-        MaskEscapeMonitor.shared.stop()
         for window in maskWindows {
             window.close()
             // 立刻断开窗口对 SelectionView（快照）的引用，不等 AppKit 释放窗口（与截图流程一致）
