@@ -10,12 +10,16 @@ private let screenCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier
 /// ScreenStreaming 的 ScreenCaptureKit 实现：SCStream 抓屏幕画面，只取 .screen 帧。
 /// 自己 App 的窗口（遮罩/控制条/设置窗）一律排除，避免录进去；
 /// 帧回调在私有串行队列上发生。
-final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, SCStreamDelegate {
+final class ScreenCaptureKitStream: NSObject, ScreenStreaming, ScreenStreamReporting, SCStreamOutput, SCStreamDelegate {
     /// 保护 stream / 回调 / 接受标记 / 代数：主线程 stop() 与 sampleQueue 回调并发读写，一律过锁、不裸写闭包属性。
     private let stateLock = NSLock()
     private var stream: SCStream?
     private var onFrame: ((CMSampleBuffer) -> Void)?
     private var onAudio: ((CMSampleBuffer) -> Void)?
+    /// 系统意外停流 / 停流失败的上报回调（ScreenStreamReporting）
+    private var failureHandler: ((String) -> Void)?
+    /// 最近一次系统停流 / 停流失败的原因（仅供启动收尾时用真实原因代替「已取消」）
+    private var failureMessage: String?
     /// 是否接受样本回调（stop 置 false；回调进锁读到 false 直接丢）
     private var acceptingSamples = false
     /// start / stop 代数：stop 递增，进行中的 start 在每个 await 后发现代数变了就清理自己的流并放弃
@@ -26,6 +30,12 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
     override init() {
         super.init()
         sampleQueue.setSpecific(key: sampleQueueKey, value: true)
+    }
+
+    /// ScreenStreamReporting：系统停流 / 停流失败时上报可读原因（任意线程回调）
+    var onStreamFailure: ((String) -> Void)? {
+        get { stateLock.withLock { failureHandler } }
+        set { stateLock.withLock { failureHandler = newValue } }
     }
 
     func start(region: RecordingRegion,
@@ -40,6 +50,7 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
             self.onFrame = onFrame
             self.onAudio = onAudio
             acceptingSamples = true
+            failureMessage = nil
             return generation
         }
 
@@ -121,11 +132,15 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
             }
             try await stream.startCapture()
 
-            // 启动等待期间可能被 stop() 打断：确认自己仍是当前流，否则停掉刚起的系统流并放弃
-            let activeAfterStart = stateLock.withLock {
-                generation == token && acceptingSamples && self.stream === stream
+            // 启动等待期间可能被 stop() 打断 / 系统把流停掉：确认自己仍是当前流，否则停掉刚起的系统流并放弃
+            let afterStart = stateLock.withLock { () -> (active: Bool, failure: String?) in
+                let active = generation == token && acceptingSamples && self.stream === stream
+                return (active, active ? nil : failureMessage)
             }
-            guard activeAfterStart else {
+            guard afterStart.active else {
+                if let failure = afterStart.failure {
+                    throw RecordingError.streamFailed(failure)
+                }
                 throw RecordingError.streamFailed(L10n.t("录屏启动已取消", "Screen capture start was cancelled"))
             }
         } catch {
@@ -140,8 +155,17 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
                 }
             }
             if let createdStream {
-                // 已尝试启动 / 被 stop 打断的系统流兜底停掉（尚未启动时会抛错，忽略）
-                try? await createdStream.stopCapture()
+                // 已尝试启动 / 被 stop 打断的系统流兜底停掉：区分「还没启动 / 已经停了」与真失败，不再空吞
+                do {
+                    try await createdStream.stopCapture()
+                } catch {
+                    let message = ScreenStreamErrorClassification.message(for: error)
+                    if ScreenStreamErrorClassification.isAlreadyStopped(error) {
+                        screenCaptureLogger.info("启动回滚：流尚未启动 / 已停止，忽略停流错误（\(message, privacy: .private)）")
+                    } else {
+                        screenCaptureLogger.error("启动回滚：停止抓屏流失败（\(message, privacy: .private)）")
+                    }
+                }
             }
             if let error = error as? RecordingError { throw error }
             throw RecordingError.streamFailed(L10n.t("启动录屏失败：%@", "Failed to start screen capture: %@", String(describing: (error.localizedDescription))))
@@ -169,8 +193,23 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
         do {
             try await activeStream.stopCapture()
         } catch {
-            // 已经停了 / 系统收回了流：忽略
+            let message = ScreenStreamErrorClassification.message(for: error)
+            if ScreenStreamErrorClassification.isAlreadyStopped(error) {
+                // 系统已经收掉 / 本来就没起：不算失败
+                screenCaptureLogger.info("停流：流已经停止 / 尚未启动，忽略（\(message, privacy: .private)）")
+            } else {
+                // 真停流失败：记日志并把原因上报给上层（录制可能已截断）
+                screenCaptureLogger.error("停流失败：\(message, privacy: .private)")
+                stateLock.withLock { if failureMessage == nil { failureMessage = message } }
+                reportFailure(message)
+            }
         }
+    }
+
+    /// 把系统停流 / 停流失败原因交给上层（锁外调用回调，不持锁跑外部代码）
+    private func reportFailure(_ message: String) {
+        let handler = stateLock.withLock { failureHandler }
+        handler?(message)
     }
 
     // MARK: - SCStreamOutput
@@ -199,7 +238,20 @@ final class ScreenCaptureKitStream: NSObject, ScreenStreaming, SCStreamOutput, S
     // MARK: - SCStreamDelegate
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        // 系统中断（权限被收回、屏幕配置变化等）：当前实现不在这里重连，
-        // 上层调用 stop() 时能正常收尾已有帧；后续需要重连提示再扩展。
+        let message = ScreenStreamErrorClassification.message(for: error)
+        // 只认当前仍在采集的流：自身 stop() 之后迟到的系统回调不算失败（避免正常停止后误报）
+        let (accepted, handler): (Bool, ((String) -> Void)?) = stateLock.withLock {
+            guard self.stream === stream, acceptingSamples else { return (false, nil) }
+            generation &+= 1
+            acceptingSamples = false
+            self.stream = nil
+            onFrame = nil
+            onAudio = nil
+            if failureMessage == nil { failureMessage = message }
+            return (true, failureHandler)
+        }
+        guard accepted else { return }
+        screenCaptureLogger.error("抓屏流被系统停止：\(message, privacy: .private)")
+        handler?(message)
     }
 }

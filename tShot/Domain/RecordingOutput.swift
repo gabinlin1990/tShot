@@ -1,5 +1,8 @@
 import Cocoa
 import UniformTypeIdentifiers
+import os
+
+private let recordingOutputLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "RecordingOutput")
 
 /// 录屏出口：直接保存到目录 / 写剪贴板（视频数据按格式 UTType 写入，可单测）。
 enum RecordingOutput {
@@ -33,8 +36,13 @@ enum RecordingOutput {
             let staging = destination.deletingLastPathComponent()
                 .appendingPathComponent(".tshot-replace-\(UUID().uuidString).tmp")
             try fileManager.moveItem(at: source, to: staging)
-            // 暂存替换文件显式收口为 0600（只允许属主读写）
-            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)
+            // 暂存替换文件显式收口为 0600（只允许属主读写）；失败不再静默：记录原因后继续替换（替换不改文件内容，
+            // 若权限收口失败目标文件仍会替换成功，但权限继承源文件 / umask，日志里留下线索便于排查）
+            do {
+                try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)
+            } catch {
+                recordingOutputLogger.error("暂存录屏文件收紧权限 0600 失败（继续替换）：\(error.localizedDescription, privacy: .private)")
+            }
             do {
                 if let replaceItem {
                     _ = try replaceItem(destination, staging)

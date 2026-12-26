@@ -86,6 +86,41 @@ private final class PauseMockWriter: VideoFrameWriting {
     }
 }
 
+/// 写入器 append 卡在闸门上：模拟写盘队列被慢帧占住（测 pause()/resume() 不阻塞调用线程）
+private final class BlockingPauseWriter: VideoFrameWriting {
+    var isReadyForMoreMediaData = true
+    private(set) var frameCount = 0
+    private(set) var audioFrameCount = 0
+    private(set) var videoPTS: [Double] = []
+    var finished = false
+    var cancelled = false
+    let appendEntered = DispatchSemaphore(value: 0)
+    private let gate = DispatchSemaphore(value: 0)
+
+    func releaseAppend() { gate.signal() }
+
+    func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws {}
+
+    func append(_ sampleBuffer: CMSampleBuffer) {
+        frameCount += 1
+        videoPTS.append(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds)
+        appendEntered.signal()
+        _ = gate.wait(timeout: .now() + 5)
+    }
+
+    func appendAudio(_ sampleBuffer: CMSampleBuffer) { audioFrameCount += 1 }
+
+    func finish() async throws -> RecordingResult {
+        finished = true
+        return RecordingResult(url: URL(fileURLWithPath: "/tmp/pause-blocking.mp4"), duration: 1,
+                               frameCount: frameCount,
+                               pixelSize: RecordingPixelSize(width: 600, height: 300),
+                               audioFrameCount: audioFrameCount)
+    }
+
+    func cancel() { cancelled = true }
+}
+
 private func rtlRun<T>(_ operation: @escaping () async throws -> T) -> Result<T, Error> {
     let semaphore = DispatchSemaphore(value: 0)
     var result: Result<T, Error> = .failure(RecordingError.notRecording)
@@ -276,6 +311,40 @@ func runRecordingTimelineTests() -> Int {
     tb.expect(!idleRecorder.isPaused, "没在录制时 pause 无效")
     idleRecorder.resume()
     tb.expect(!idleRecorder.isPaused, "没在录制时 resume 无效")
+
+    // pause()/resume() 不阻塞调用线程：写盘队列被慢帧占住时也说回就回（不在主线程 frameQueue.sync）
+    do {
+        let blockStream = PauseMockStream()
+        let blockWriter = BlockingPauseWriter()
+        let blockRecorder = ScreenRecorder(stream: blockStream, makeWriter: { _ in blockWriter })
+        _ = rtlRun { try await blockRecorder.start(region: region, outputURL: outputURL) }
+        blockStream.emit(pts: 0)
+        tb.expect(blockWriter.appendEntered.wait(timeout: .now() + 5) == .success, "写盘队列被慢帧占住")
+
+        let pauseReturned = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            blockRecorder.pause()
+            pauseReturned.signal()
+        }
+        tb.expect(pauseReturned.wait(timeout: .now() + 1) == .success, "写盘队列卡住时 pause() 仍立刻返回")
+        tb.expect(blockRecorder.isPaused, "pause() 返回时已标记暂停")
+        blockWriter.releaseAppend()
+        blockStream.emit(pts: 1.0)
+        tb.expectEqual(blockWriter.frameCount, 1, "暂停后到达的帧被丢弃（只写暂停前那 1 帧）")
+        blockRecorder.resume()
+        blockStream.emit(pts: 2.0)
+        let blockStop = rtlRun { try await blockRecorder.stop() }
+        if case .success(let result) = blockStop {
+            tb.expectEqual(result.frameCount, 2, "暂停丢 1 帧：写入暂停前 + 恢复后共 2 帧")
+        } else if case .failure(let error) = blockStop {
+            tb.expect(false, "阻塞写盘后 stop 不应失败：\(error)")
+        }
+        tb.expectEqual(blockWriter.videoPTS.count, 2, "写入器收到 2 帧")
+        if blockWriter.videoPTS.count == 2 {
+            tb.expectClose(blockWriter.videoPTS[1], frameInterval,
+                           "恢复帧时间戳扣掉暂停跨度（≈ 一帧间隔）", tolerance: 0.001)
+        }
+    }
 
     // 全程不暂停：所有帧都写进去，时间戳原样
     let plainStream = PauseMockStream()
