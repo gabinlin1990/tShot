@@ -216,6 +216,23 @@ func runRecordingOverlayTests() -> Int {
             tb.expect(false, "有标注时应产出合成帧")
         }
 
+        // 像素缓冲池复用：连续合成两帧时，后一帧不得覆盖仍在使用的上一帧缓冲
+        if let first = compositor.composite(blueBuffer, now: Date()),
+           let firstOut = CMSampleBufferGetImageBuffer(first) {
+            compositorState.addAnnotation(Annotation(shape: .rectangle(CGRect(x: 10, y: 10, width: 20, height: 20)),
+                                                     color: NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1), lineWidth: 6))
+            if let second = compositor.composite(blueBuffer, now: Date()),
+               let secondOut = CMSampleBufferGetImageBuffer(second) {
+                let firstTop = pixelRGB(firstOut, x: 20, y: 32)
+                tb.expect(firstTop.r > 150 && firstTop.g < 120, "池复用：连续合成后上一帧缓冲内容不被覆盖")
+                tb.expect(secondOut !== firstOut, "池复用：两帧同时存活时从池里取到不同缓冲")
+            } else {
+                tb.expect(false, "池复用：第二帧应能合成")
+            }
+        } else {
+            tb.expect(false, "池复用：第一帧应能合成")
+        }
+
         // 摄像头画中画：绿色小图叠到右下角
         compositorState.clearAnnotations()
         if let green = makeCGImage(width: 40, height: 30, r: 0, g: 255, b: 0) {

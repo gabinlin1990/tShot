@@ -86,13 +86,22 @@ enum RecordingTrimmer {
             videoCursor = videoCursor + videoRange.duration
             insertedAny = true
 
-            // 音轨也插在这一段的时间轴起点（和视频对齐；音频比视频短时后面留空，不挪下一段的起点）
+            // 音轨也插在这一段的时间轴起点（和视频对齐；音频比视频短时后面留空，不挪下一段的起点）。
+            // 插入失败是真实错误（不能静默导出一段没声音的视频）：显式抛错让调用方删半成品并提示
             if let audioSource, let audioTrack {
                 let audioLength = min(length, max(0, audioDuration - start))
                 if audioLength > 0 {
                     let audioRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
                                                  duration: CMTime(seconds: audioLength, preferredTimescale: 600))
-                    try? audioTrack.insertTimeRange(audioRange, of: audioSource, at: segmentCursor)
+                    do {
+                        try audioTrack.insertTimeRange(audioRange, of: audioSource, at: segmentCursor)
+                    } catch {
+                        throw RecordingError.trimFailed(L10n.t(
+                            "拼接音轨失败：%@",
+                            "Failed to splice the audio track: %@",
+                            String(describing: error.localizedDescription)
+                        ))
+                    }
                 }
             }
         }
@@ -182,8 +191,10 @@ enum RecordingTrimmer {
             container.dictionaryKey: [container.loopKey: loopCount] as [String: Any]
         ] as CFDictionary)
         for frame in framePlan {
-            autoreleasepool {
-                guard let image = CGImageSourceCreateImageAtIndex(imageSource, frame.index, nil) else { return }
+            // destination 已按 framePlan.count 预声明帧数（HEICS 要求精确帧数）：解码失败必须显式抛错，
+            // 不能默默少写一帧导致 finalize 失败或帧数对不上
+            let added: Bool = autoreleasepool {
+                guard let image = CGImageSourceCreateImageAtIndex(imageSource, frame.index, nil) else { return false }
                 let delay = Double(frame.delayTicks) * container.delayUnit
                 let properties: [String: Any] = [
                     container.dictionaryKey: [
@@ -192,6 +203,14 @@ enum RecordingTrimmer {
                     ] as [String: Any]
                 ]
                 CGImageDestinationAddImage(imageDestination, image, properties as CFDictionary)
+                return true
+            }
+            guard added else {
+                throw RecordingError.trimFailed(L10n.t(
+                    "读取动图第 %@ 帧失败",
+                    "Failed to read frame %@ of the animation",
+                    String(describing: frame.index)
+                ))
             }
         }
         guard CGImageDestinationFinalize(imageDestination) else {

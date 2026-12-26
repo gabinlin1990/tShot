@@ -116,9 +116,9 @@ final class RecordingAudioMixer {
         var right = [Float](repeating: 0, count: frames)
         for index in 0..<frames {
             left[index] = RecordingAudioPCM.clampSample(
-                system.left[systemOffset + index] + microphone.left[microphoneOffset + index])
+                system.leftSample(systemOffset + index) + microphone.leftSample(microphoneOffset + index))
             right[index] = RecordingAudioPCM.clampSample(
-                system.right[systemOffset + index] + microphone.right[microphoneOffset + index])
+                system.rightSample(systemOffset + index) + microphone.rightSample(microphoneOffset + index))
         }
         system.dropPrefix(Int(end - system.startSample))
         microphone.dropPrefix(Int(end - microphone.startSample))
@@ -132,16 +132,14 @@ final class RecordingAudioMixer {
             let frames = system.count - soloFallbackFrames
             guard frames > 0 else { return nil }
             let start = system.startSample
-            let chunk = RecordingAudioChunk(left: Array(system.left.prefix(frames)),
-                                            right: Array(system.right.prefix(frames)))
+            let chunk = system.prefixChunk(frames)
             system.dropPrefix(frames)
             return RecordingAudioPCM.makeSampleBuffer(chunk, pts: samplePTS(start))
         case .microphone:
             let frames = microphone.count - soloFallbackFrames
             guard frames > 0 else { return nil }
             let start = microphone.startSample
-            let chunk = RecordingAudioChunk(left: Array(microphone.left.prefix(frames)),
-                                            right: Array(microphone.right.prefix(frames)))
+            let chunk = microphone.prefixChunk(frames)
             microphone.dropPrefix(frames)
             return RecordingAudioPCM.makeSampleBuffer(chunk, pts: samplePTS(start))
         }
@@ -153,26 +151,45 @@ final class RecordingAudioMixer {
 
     // MARK: - 单路按采样位置的环形缓冲（前缀可丢）
 
+    /// 单路待混音缓冲：按绝对采样位置把 chunk 接在尾部；丢前缀只移动读游标（O(1)），
+    /// 游标攒够阈值 / 过半时才搬移一次数组，避免每帧 `removeFirst` 的 O(n) 拷贝。
     private struct PendingSource {
         private(set) var startSample: Int64 = 0
-        private(set) var left: [Float] = []
-        private(set) var right: [Float] = []
+        /// 线性存储：有效数据是 `left[head...]` / `right[head...]`
+        private var left: [Float] = []
+        private var right: [Float] = []
+        /// 读游标（已丢弃的前缀帧数）
+        private var head = 0
+        /// 读游标达到这么多帧且占数组一半以上时才压缩一次（摊还 O(1)）
+        private static let compactThreshold = 4096
 
-        var count: Int { left.count }
-        var isEmpty: Bool { left.isEmpty }
-        var endSample: Int64 { startSample + Int64(left.count) }
+        var count: Int { left.count - head }
+        var isEmpty: Bool { count == 0 }
+        var endSample: Int64 { startSample + Int64(count) }
 
         mutating func reset() {
             startSample = 0
             left = []
             right = []
+            head = 0
+        }
+
+        /// 逻辑第 offset 帧（0 = 最旧的未丢弃帧）的左声道样本
+        func leftSample(_ offset: Int) -> Float { left[head + offset] }
+        func rightSample(_ offset: Int) -> Float { right[head + offset] }
+
+        /// 取最旧的 frames 帧（调用方保证 0 ≤ frames ≤ count）
+        func prefixChunk(_ frames: Int) -> RecordingAudioChunk {
+            let range = head..<(head + frames)
+            return RecordingAudioChunk(left: Array(left[range]), right: Array(right[range]))
         }
 
         /// 追加一段 48k PCM：按绝对采样位置接在尾部；间隔小就补零、重叠就裁掉重复部分
         mutating func append(_ chunk: RecordingAudioChunk, at sample: Int64, maxGap: Int) {
             let frames = chunk.frameCount
             guard frames > 0 else { return }
-            guard !left.isEmpty else {
+            guard !isEmpty else {
+                reset()
                 startSample = sample
                 left = Array(chunk.left.prefix(frames))
                 right = Array(chunk.right.prefix(frames))
@@ -209,16 +226,30 @@ final class RecordingAudioMixer {
                 startSample += Int64(count)
                 left.removeAll(keepingCapacity: true)
                 right.removeAll(keepingCapacity: true)
+                head = 0
                 return
             }
-            left.removeFirst(frames)
-            right.removeFirst(frames)
+            head += frames
             startSample += Int64(frames)
+            compactIfNeeded()
         }
 
         mutating func trimBacklog(maxFrames: Int) {
             guard count > maxFrames else { return }
             dropPrefix(count - maxFrames)
+        }
+
+        /// 读游标靠后到阈值 / 过半时才搬移一次（摊还 O(1)）；读游标正好吃完整段时直接清空
+        private mutating func compactIfNeeded() {
+            guard head >= Self.compactThreshold, head * 2 >= left.count else { return }
+            if head == left.count {
+                left.removeAll(keepingCapacity: true)
+                right.removeAll(keepingCapacity: true)
+            } else {
+                left.removeFirst(head)
+                right.removeFirst(head)
+            }
+            head = 0
         }
     }
 }

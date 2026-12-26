@@ -699,6 +699,40 @@ func runRecordingAudioTests() -> Int {
         tb.expect(false, "构造缓存上限测试缓冲失败")
     }
 
+    // 读游标缓冲压缩：丢前缀只移游标，攒够阈值才搬移一次；压缩后剩余样本 / PTS 仍精确对齐
+    if let compactSystem = aCanonicalBuffer(left: [Float](repeating: 0.25, count: 6000),
+                                            right: [Float](repeating: 0.5, count: 6000),
+                                            pts: aPTS(sample: 1000)),
+       let compactMic = aCanonicalBuffer(left: [Float](repeating: 0.5, count: 5000),
+                                         right: [Float](repeating: 0.5, count: 5000),
+                                         pts: aPTS(sample: 1000)),
+       let compactMicTail = aCanonicalBuffer(left: [Float](repeating: 0.1, count: 1000),
+                                             right: [Float](repeating: 0.25, count: 1000),
+                                             pts: aPTS(sample: 6000)) {
+        let mixer = RecordingAudioMixer(mode: .mixed, maxBacklogFrames: 20000, maxGapFrames: 100000, soloFallbackFrames: 100000)
+        tb.expect(mixer.process(compactSystem, source: .system) == nil, "压缩测试：单路未过兜底门槛不出样")
+        if let overlap = mixer.process(compactMic, source: .microphone),
+           let decoded = RecordingAudioPCM.chunk(from: overlap) {
+            tb.expectEqual(decoded.chunk.frameCount, 5000, "压缩测试：重叠段 5000 帧")
+            tb.expectClose(Double(decoded.chunk.left.first ?? -1), 0.75, "压缩测试：重叠段样本 = 两路相加")
+            tb.expectEqual(RecordingAudioPCM.absoluteSampleIndex(for: decoded.pts), 1000, "压缩测试：重叠段 PTS")
+        } else {
+            tb.expect(false, "压缩测试：重叠段应输出")
+        }
+        // 系统声音剩 1000 帧（读游标 5000 ≥ 阈值且 ≥ 一半 → 已压缩），与迟到 1000 帧麦克风混音仍精确
+        if let tail = mixer.process(compactMicTail, source: .microphone),
+           let decoded = RecordingAudioPCM.chunk(from: tail) {
+            tb.expectEqual(decoded.chunk.frameCount, 1000, "压缩后剩余 1000 帧与迟到一路混音")
+            tb.expectClose(Double(decoded.chunk.left.first ?? -1), 0.35, "压缩后样本值仍是剩余尾段（0.25 + 0.1）")
+            tb.expectClose(Double(decoded.chunk.right.first ?? -1), 0.75, "压缩后右声道仍是剩余尾段（0.5 + 0.25）")
+            tb.expectEqual(RecordingAudioPCM.absoluteSampleIndex(for: decoded.pts), 6000, "压缩后 PTS = 剩余段起点 6000")
+        } else {
+            tb.expect(false, "压缩后剩余段应输出")
+        }
+    } else {
+        tb.expect(false, "构造读游标压缩测试缓冲失败")
+    }
+
     // reset 清空缓冲
     if let leftoverSystem = aCanonicalBuffer(left: [0.1, 0.2], right: [0, 0], pts: aPTS(sample: 70000)),
        let leftoverMic = aCanonicalBuffer(left: [0.3, 0.4], right: [0, 0], pts: aPTS(sample: 70000)) {

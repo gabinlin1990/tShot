@@ -61,8 +61,12 @@ final class ScreenRecorder {
     private var microphoneFailure: String?
     /// 最近一次 start 里摄像头没能启用的原因；失败时录制继续但不带画中画
     private var cameraFailure: String?
+    /// 抓屏流被系统意外停掉 / 停流失败的原因（录制可能已截断）：stop() 据此抛错，不静默丢录像
+    private var streamFailure: String?
     /// 输入音量峰值回调（0...1，音量表用；在 frameQueue 上回调）
     private var audioLevelCallback: ((Float) -> Void)?
+    /// 录制中抓屏流异常结束（系统收流 / 停流失败）回调：可能在任意线程调用，上层据此立刻收尾不再计时
+    private var streamFailureCallback: ((RecordingError) -> Void)?
 
     /// 录制中叠加层状态（实时标注 / 键盘按键 / 摄像头帧），UI 与合成器共用
     let overlay: RecordingOverlayState
@@ -95,6 +99,34 @@ final class ScreenRecorder {
         return cameraFailure
     }
 
+    /// 抓屏流被系统意外停掉 / 停流失败的原因（nil = 没发生）
+    var streamFailureDescription: String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return streamFailure
+    }
+
+    /// 录制中抓屏流异常结束回调（任意线程；设置后由 ScreenRecorder 转发流上报的错误）
+    var onStreamFailure: ((RecordingError) -> Void)? {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return streamFailureCallback
+        }
+        set {
+            stateLock.lock()
+            streamFailureCallback = newValue
+            stateLock.unlock()
+        }
+    }
+
+    /// 这个错误是否只是「正常取消」（启动被停止打断 / 本来就不在录制）：上层不该为它弹错误框
+    static func isCancellation(_ error: Error) -> Bool {
+        if error is StartCancelledError { return true }
+        if let recordingError = error as? RecordingError, recordingError == .notRecording { return true }
+        return false
+    }
+
     /// 输入音量峰值回调（0...1，音量表用；在 frameQueue 上回调）。
     /// 主线程设置、frameQueue 读取，所以读写都过锁（回调本身在锁外执行）。
     var onAudioLevel: ((Float) -> Void)? {
@@ -124,10 +156,15 @@ final class ScreenRecorder {
         self.makeCamera = makeCamera
         self.overlay = overlay
         frameQueue.setSpecific(key: frameQueueKey, value: true)
+        // 支持上报的流（ScreenCaptureKitStream）：系统收流 / 停流失败时把错误交回这里
+        (stream as? ScreenStreamReporting)?.onStreamFailure = { [weak self] message in
+            self?.handleStreamFailure(message)
+        }
     }
 
     deinit {
         // 兜底：未走 stop/cancel 就释放（例如流程丢了引用）时也要停流、停外设、取消写入器，不留幽灵录制
+        (stream as? ScreenStreamReporting)?.onStreamFailure = nil
         stateLock.lock()
         let activeWriter = writer
         let activeMicrophone = microphone
@@ -155,7 +192,10 @@ final class ScreenRecorder {
             activeWriter.cancel()
         }
         if shouldStopStream {
-            // ScreenStreaming.stop() 是 async，deinit 里只能起任务兜底停流（stop 幂等）
+            // ScreenStreaming.stop() 是 async，deinit 是同步的：这里只能起非结构化任务兜底停流（stop 幂等）。
+            // 正常流程不走这里：stop() / cancel() 都会显式 await stream.stop()（见调用方），deinit 只兜「引用丢了」。
+            // 记一条日志便于排查「停流晚于对象释放」的情况。
+            recordingRecorderLogger.info("ScreenRecorder 未经 stop/cancel 直接释放：异步兜底停止抓屏流")
             let activeStream = stream
             Task { await activeStream.stop() }
         }
@@ -184,6 +224,7 @@ final class ScreenRecorder {
                 startAborted = false
                 microphoneFailure = nil
                 cameraFailure = nil
+                streamFailure = nil
                 return startAttempt
             }
         } catch let error as RecordingError {
@@ -321,9 +362,9 @@ final class ScreenRecorder {
             }
             try ensureStartActive(attempt: attempt)
 
-            // 发布前最后一次锁内确认（与 stop/cancel 的置位同一把锁，二选一）：被取消就丢进 catch 回滚
+            // 发布前最后一次锁内确认（与 stop/cancel 的置位同一把锁，二选一）：被取消 / 流已失败就丢进 catch 回滚
             let canPublish = stateLock.withLock { () -> Bool in
-                let allowed = lifecycle == .starting && startAttempt == attempt && !startAborted
+                let allowed = lifecycle == .starting && startAttempt == attempt && !startAborted && streamFailure == nil
                 if allowed {
                     self.writer = writer
                     self.microphone = activeMicrophone
@@ -350,33 +391,51 @@ final class ScreenRecorder {
             if let startedWriter, writerStarted {
                 startedWriter.cancel()
             }
+            // 启动期间流被系统停掉：把真实原因抛给上层（而不是「启动已取消」被当正常取消吞掉）
+            let failure = stateLock.withLock { streamFailure }
             completeStartRollback(attempt: attempt)
+            if let failure, error is StartCancelledError {
+                throw RecordingError.streamFailed(failure)
+            }
             throw error
         }
     }
 
+    /// 流上报异常（系统收流 / 停流失败）：记下原因，录制中立刻通知上层收尾
+    private func handleStreamFailure(_ message: String) {
+        let callback: ((RecordingError) -> Void)? = stateLock.withLock {
+            // 已空闲 / 停止完成后收到的回落忽略；录制 / 启动 / 收尾中都记下原因（收尾后 stop() 据此抛错）
+            guard lifecycle != .idle else { return nil }
+            if streamFailure == nil { streamFailure = message }
+            return lifecycle == .recording ? streamFailureCallback : nil
+        }
+        recordingRecorderLogger.error("抓屏流异常结束：\(message, privacy: .private)")
+        callback?(.streamFailed(message))
+    }
+
     /// 暂停录制：暂停期间进来的帧 / 音频全部丢弃；恢复时把暂停时长从成片时间轴上扣掉。
     /// 没在录 / 已经在暂停 → 什么都不做。
+    /// 注意：不在主线程上 `frameQueue.sync` 等写盘队列（可能卡界面）；只在锁内切暂停标记，
+    /// 时间轴暂停点异步排到 frameQueue（之前已排队的帧按新标记丢掉，不写进文件）。
     func pause() {
-        guard isRecording else { return }
-        // 暂停要在 frameQueue 上落（锁序 frameQueue → stateLock）：之前已经入队的帧照常写完，
-        // 之后到的帧才丢。所以「取暂停状态 / 写暂停状态 / 时间轴」都在这一个临界区里。
-        frameQueue.sync {
-            stateLock.lock()
-            defer { stateLock.unlock() }
-            guard !paused else { return }
+        let accepted: Bool = stateLock.withLock {
+            guard lifecycle == .recording, !paused else { return false }
             paused = true
-            timeline.pause()
+            return true
+        }
+        guard accepted else { return }
+        // 时间轴只在 frameQueue 上读写：暂停点异步排进帧队列（之前已入队的帧排在前面照常写入并先更新最后一帧 PTS，
+        // 之后到达的帧在入队前就按 paused 标记丢掉）——主线程不等写盘队列
+        frameQueue.async { [weak self] in
+            self?.timeline.pause()
         }
     }
 
-    /// 继续录制：之后进来的帧照常写；第一帧的 PTS 会被用来量出暂停了多久
+    /// 继续录制：之后进来的帧照常写；第一帧的 PTS 会被用来量出暂停了多久（恢复点由 retimed 在帧队列上量）
     func resume() {
-        guard isRecording else { return }
-        frameQueue.sync {
-            stateLock.lock()
+        stateLock.withLock {
+            guard lifecycle == .recording, paused else { return }
             paused = false
-            stateLock.unlock()
         }
     }
 
@@ -410,6 +469,10 @@ final class ScreenRecorder {
         case .abortStart(let attempt):
             // 取消在飞的 start 并等它回滚完（期间不发布 recording=true）
             await waitForStartRollback(attempt: attempt)
+            // 启动期间流被系统停掉：抛真实原因而不是「没在录制」（取消），避免上层当正常取消吞掉
+            if let failure = stateLock.withLock({ streamFailure }) {
+                throw RecordingError.streamFailed(failure)
+            }
             throw RecordingError.notRecording
         case .notRecording:
             throw RecordingError.notRecording
@@ -428,7 +491,12 @@ final class ScreenRecorder {
         resetPaused()
         overlay.clearCameraFrame()
         defer { finishStopping() }
-        return try await activeWriter.finish()
+        let result = try await activeWriter.finish()
+        // 录制期间抓屏流被系统停掉 / 停流失败：文件已截断，把真实原因抛给上层（不静默返回截断成片）
+        if let failure = stateLock.withLock({ streamFailure }) {
+            throw RecordingError.streamFailed(failure)
+        }
+        return result
     }
 
     /// 放弃录制：停流 + 停麦克风 + 取消写入 + 删除半成品文件；没在录时调用也没事。
@@ -548,15 +616,14 @@ final class ScreenRecorder {
         // 要么发生在置位后（直接丢弃）；不会出现排空先结束、随后才 append 与 finish 并发。
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard lifecycle == .recording, let activeWriter = writer else { return }
+        // 暂停标记在锁内、在入队前判：暂停后到达的帧直接丢掉（不写进文件，也不占时间轴、不排队）
+        guard lifecycle == .recording, let activeWriter = writer, !paused else { return }
         let activeCompositor = compositor
         frameQueue.async { [weak self] in
             guard let self else {
                 activeWriter.append(sampleBuffer)
                 return
             }
-            // 暂停期间抓到的帧直接丢掉（不写进文件，也不占时间轴）
-            guard !self.isPaused else { return }
             if let ready = self.retimed(sampleBuffer) {
                 // 实时标注 / 按键显示 / 摄像头画中画：合成进画面（没叠加内容时原样返回）
                 let output = activeCompositor?.composite(ready) ?? ready
@@ -568,7 +635,7 @@ final class ScreenRecorder {
     private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard lifecycle == .recording, let activeWriter = writer, let activeMixer = mixer else { return }
+        guard lifecycle == .recording, let activeWriter = writer, let activeMixer = mixer, !paused else { return }
         frameQueue.async { [weak self] in
             guard let self else {
                 // self 已释放：没在混音也没法重打时间戳，直接按原样写（只在停止竞态时发生）
@@ -577,8 +644,6 @@ final class ScreenRecorder {
                 }
                 return
             }
-            // 暂停期间抓到的音频直接丢掉（不写进文件，也不占时间轴）
-            guard !self.isPaused else { return }
             // 系统声音：单路直通 / 双路混音 / 只有麦克风时忽略系统声
             if let output = activeMixer.process(sampleBuffer, source: .system),
                let ready = self.retimed(output) {
@@ -591,7 +656,7 @@ final class ScreenRecorder {
     private func handleMicrophone(_ sampleBuffer: CMSampleBuffer) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard lifecycle == .recording, let activeWriter = writer, let activeMixer = mixer else { return }
+        guard lifecycle == .recording, let activeWriter = writer, let activeMixer = mixer, !paused else { return }
         frameQueue.async { [weak self] in
             guard let self else {
                 if let output = activeMixer.process(sampleBuffer, source: .microphone) {
@@ -599,8 +664,6 @@ final class ScreenRecorder {
                 }
                 return
             }
-            // 暂停期间抓到的麦克风音频直接丢掉
-            guard !self.isPaused else { return }
             // 麦克风：单路统一格式 / 双路混音
             if let output = activeMixer.process(sampleBuffer, source: .microphone),
                let ready = self.retimed(output) {
