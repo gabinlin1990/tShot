@@ -85,7 +85,12 @@ final class UpdateController {
     /// 本次下载尝试过的下载源显示名（失败提示里告诉用户查过哪些源）
     private var attemptedDownloadSources: [String] = []
 
+    /// 当前运行 App 的 Team ID：旧 App 还在原位时缓存一次。
+    /// 安装阶段旧 App 被移到备份后 `Bundle.main.bundleURL` 路径已经不存在，不能再现读（会得到 nil → Release fail-closed 误拒）。
+    private static let runningTeamIdentifier: String? = teamIdentifier(ofAppAt: Bundle.main.bundleURL)
+
     private init() {
+        _ = Self.runningTeamIdentifier
         // 调试覆盖只在 Debug 构建里生效（Release 里 DebugOverrides 恒返回 nil，连 UserDefaults 都不读）
         if let url = DebugOverrides.appcastURL {
             overrideAppcastURL = url
@@ -257,17 +262,8 @@ final class UpdateController {
     }
 
     private static func fetchData(_ url: URL) async throws -> Data {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 5
-        config.timeoutIntervalForResource = 12
-        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
-        request.setValue("tShot-Updater", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession(configuration: config).data(for: request)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
-        }
-        return data
+        try await UpdateBoundedDataFetcher.fetch(url: url, timeout: 5, resourceTimeout: 12,
+                                                 maxBytes: UpdateDownloadPolicy.maxMetadataResponseBytes)
     }
 
     private enum CandidateOutcome: Sendable {
@@ -409,6 +405,14 @@ final class UpdateController {
             guard status == 0 else { throw UpdateError.unzipFailed }
             try Task.checkCancellation()
 
+            // 解压后限制目录总大小 / 文件数，防 zip 炸弹写满容器磁盘
+            guard let stats = UpdateInstall.directoryContentStats(at: directory),
+                  UpdateArchivePolicy.isExtractedContentAllowed(totalBytes: stats.totalBytes,
+                                                                fileCount: stats.fileCount) else {
+                updateLogger.error("更新包解压后超过大小或文件数上限，已拒绝")
+                throw UpdateError.unzipFailed
+            }
+
             let entries = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
             guard let appURL = entries.first(where: { $0.pathExtension == "app" }) else {
                 throw UpdateError.bundleMismatch
@@ -422,9 +426,9 @@ final class UpdateController {
             guard let bundle = Bundle(url: appURL), bundle.bundleIdentifier == expectedBundleID else {
                 throw UpdateError.bundleMismatch
             }
-            // bundle id 一样不等于「是同一个开发者发的」：解压后先让系统验签（签名有效 + Team ID 与当前 App 一致），
+            // bundle id 一样不等于「是同一个开发者发的」：解压后先让系统验签（签名有效 + identifier + Team requirement），
             // 通过才清 quarantine —— 否则「清隔离 + 装进 Applications」等于绕开 Gatekeeper 装任意 App
-            try Self.verifyCodeSignature(ofAppAt: appURL)
+            try Self.verifyCodeSignature(ofAppAt: appURL, expectedBundleID: expectedBundleID)
             // 沙盒里 URLSession 下的 zip 带 com.apple.quarantine，解压后 .app 也带着 —— 不清掉的话
             // 替换安装（或拖进「应用程序」）后一启动就被 Gatekeeper 拦成「打不开」
             UpdateInstall.stripQuarantine(from: appURL)
@@ -436,24 +440,34 @@ final class UpdateController {
     }
 
     /// 解压前用 `/usr/bin/unzip -Z1` 列出 zip 条目（`Process` + 参数数组，不走 shell）：
-    /// 列清单失败（退出码非 0 / 解不出条目名）或发现绝对路径 / `..` 上跳条目 → 整包拒掉（`unzipFailed`）。
+    /// 列清单失败（退出码非 0 / 解不出条目名 / 输出或条目数超限）或发现绝对路径 / `..` 上跳条目 → 整包拒掉（`unzipFailed`）。
     private static func validateZipEntries(_ zipURL: URL) async throws {
         let process = CancelableProcess(executableURL: URL(fileURLWithPath: "/usr/bin/unzip"),
                                         arguments: ["-Z1", zipURL.path],
-                                        capturesStandardOutput: true)
+                                        capturesStandardOutput: true,
+                                        maxOutputBytes: UpdateArchivePolicy.maxListingBytes)
         let status = try await process.run()
+        guard !process.standardOutputTruncated else {
+            updateLogger.error("更新包条目清单超过大小上限，已拒绝")
+            throw UpdateError.unzipFailed
+        }
         guard status == 0 else {
             updateLogger.error("更新包条目清单读取失败：unzip -Z1 退出码 \(status, privacy: .public)")
             throw UpdateError.unzipFailed
         }
+        let outputData = process.standardOutputData
+        guard UpdateArchivePolicy.isListingSizeAllowed(outputData.count) else {
+            updateLogger.error("更新包条目清单超过大小上限，已拒绝")
+            throw UpdateError.unzipFailed
+        }
         // 条目名按 UTF-8 解（unzip -Z1 一行一条）；解不出来说明包本身不干净，一并拒掉
-        guard let listing = String(data: process.standardOutputData, encoding: .utf8) else {
+        guard let listing = String(data: outputData, encoding: .utf8) else {
             updateLogger.error("更新包条目清单不是 UTF-8 文本，已拒绝")
             throw UpdateError.unzipFailed
         }
         let entries = listing.split(separator: "\n").map(String.init)
-        guard !entries.isEmpty else {
-            updateLogger.error("更新包条目清单为空，已拒绝")
+        guard UpdateArchivePolicy.isEntryCountAllowed(entries.count) else {
+            updateLogger.error("更新包条目数超过上限，已拒绝")
             throw UpdateError.unzipFailed
         }
         if let bad = entries.first(where: { !UpdateInstall.isSafeArchiveEntry($0) }) {
@@ -462,40 +476,100 @@ final class UpdateController {
         }
     }
 
-    /// 校验解压出的新包是**同一个开发者**签的：整包签名有效，且签名里的 Team ID 与当前运行的 App 一致。
+    /// 校验解压出的新包是**同一个开发者**签的（fail-closed）：
+    /// - `SecCodeCopySigningInformation` 取到的 identifier 必须等于期望 bundle id
+    /// - 当前 App 有 Team ID → 必须满足 `identifier + anchor apple generic + certificate leaf[subject.OU] == Team`
+    /// - 当前 App 无 Team（本地 ad-hoc 调试）→ Release 直接拒绝；仅 DEBUG 允许 ad-hoc（仍要求签名有效 + identifier 一致）
+    /// - 校验 flags 始终带全架构 + 嵌套代码 + 严格校验
     ///
     /// appcast 的 Ed25519 签名只保证「这份 appcast 是我发的 + zip 的 SHA-256 对得上」，管不到 zip 里的 .app
     /// 是不是同一个 Team 签的、有没有被换过 —— 只有让系统（Security 框架）验签才知道，
     /// 这也是清 quarantine（放开 Gatekeeper）之前必须先过的一关。
-    ///
-    /// 当前 App 自己取不到 Team ID（本地 Debug 构建 / ad-hoc 签名，没有开发者证书）时，退化成
-    /// 「新包签名有效即可」：本地本来就没有证书可比，硬比 Team ID 只会把调试用的更新流程堵死。
     /// 失败一律抛 `UpdateError.bundleMismatch`（复用已有文案，不新增 L10n 词条）。
-    private static func verifyCodeSignature(ofAppAt appURL: URL) throws {
-        guard isSignatureValid(ofAppAt: appURL) else {
+    private static func verifyCodeSignature(ofAppAt appURL: URL,
+                                            expectedBundleID: String? = Bundle.main.bundleIdentifier) throws {
+        guard let expectedBundleID, !expectedBundleID.isEmpty else {
+            updateLogger.error("签名校验：没有期望的 bundle id，已拒绝")
             throw UpdateError.bundleMismatch
         }
-        guard let expectedTeam = teamIdentifier(ofAppAt: Bundle.main.bundleURL) else {
-            updateLogger.info("签名校验：当前 App 没有 Team ID（ad-hoc / 本地构建），只要求新包签名有效")
-            return
-        }
-        let newTeam = teamIdentifier(ofAppAt: appURL)
-        guard newTeam == expectedTeam else {
-            updateLogger.error("签名校验：Team ID 不一致（更新包 \(newTeam ?? "无", privacy: .public)，当前 App \(expectedTeam, privacy: .public)），已拒绝安装")
+        let currentTeam = Self.runningTeamIdentifier
+        switch UpdateCodeSignaturePolicy.teamPolicy(currentTeamIdentifier: currentTeam,
+                                                    allowAdHocCurrentApp: allowsAdHocCurrentApp) {
+        case .rejectMissingTeam:
+            updateLogger.error("签名校验：当前 App 没有 Team ID（ad-hoc / 本地构建），Release 下拒绝安装更新")
             throw UpdateError.bundleMismatch
+        case .requireTeam(let expectedTeam):
+            guard let requirementText = UpdateCodeSignaturePolicy.requirement(bundleIdentifier: expectedBundleID,
+                                                                             teamIdentifier: expectedTeam) else {
+                updateLogger.error("签名校验：bundle id / Team ID 非法，无法构造 requirement，已拒绝")
+                throw UpdateError.bundleMismatch
+            }
+            guard isSignatureValid(ofAppAt: appURL, expectedIdentifier: expectedBundleID,
+                                   requirementText: requirementText, expectedTeam: expectedTeam) else {
+                throw UpdateError.bundleMismatch
+            }
+        case .allowAdHoc:
+            // 仅 DEBUG：本地 ad-hoc 调试没有证书可比，仍要求签名有效 + identifier 一致
+            guard isSignatureValid(ofAppAt: appURL, expectedIdentifier: expectedBundleID,
+                                   requirementText: nil, expectedTeam: nil) else {
+                throw UpdateError.bundleMismatch
+            }
         }
     }
 
-    /// 静态代码签名校验：`SecStaticCodeCheckValidity` 全架构校验整包（代码 + 资源封印）。
-    /// 不签名 / 签名被改过 / 文件被换过 → false（未签名的包 `SecStaticCodeCreateWithPath` 就返回 errSecCSUnsigned）
-    private static func isSignatureValid(ofAppAt url: URL) -> Bool {
+    /// 仅 DEBUG 构建允许「当前 App 无 Team 时退回 ad-hoc 校验」；Release 一律 fail-closed
+    private static var allowsAdHocCurrentApp: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// 静态代码签名校验 flags：全架构 + 嵌套代码 + 严格校验（常量值已对照 SDK SecStaticCode.h）
+    private static let staticCodeValidationFlags = SecCSFlags(
+        rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+
+    /// 静态代码签名校验：identifier 必须匹配；有 requirement 时必须满足（anchor + Team）；
+    /// 校验含嵌套代码 / 资源封印 / 全架构。未签名 / 签名被改 / 文件被换 → false。
+    private static func isSignatureValid(ofAppAt url: URL, expectedIdentifier: String,
+                                         requirementText: String?, expectedTeam: String?) -> Bool {
         var code: SecStaticCode?
         let created = SecStaticCodeCreateWithPath(url as CFURL, [], &code)
         guard created == errSecSuccess, let code else {
             updateLogger.error("签名校验：无法读取静态代码 \(url.lastPathComponent, privacy: .public)（\(created, privacy: .public)）")
             return false
         }
-        let validity = SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil)
+        var info: CFDictionary?
+        let infoStatus = SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+        guard infoStatus == errSecSuccess,
+              let dict = info as? [String: Any],
+              let identifier = dict[kSecCodeInfoIdentifier as String] as? String else {
+            updateLogger.error("签名校验：无法读取签名信息 \(url.lastPathComponent, privacy: .public)（\(infoStatus, privacy: .public)）")
+            return false
+        }
+        guard identifier == expectedIdentifier else {
+            updateLogger.error("签名校验：identifier 不一致（更新包 \(identifier, privacy: .public)，期望 \(expectedIdentifier, privacy: .public)）")
+            return false
+        }
+        if let expectedTeam {
+            let team = dict[kSecCodeInfoTeamIdentifier as String] as? String
+            guard team == expectedTeam else {
+                updateLogger.error("签名校验：Team ID 不一致（更新包 \(team ?? "无", privacy: .public)，当前 App \(expectedTeam, privacy: .public)），已拒绝安装")
+                return false
+            }
+        }
+        var requirement: SecRequirement?
+        if let requirementText {
+            let reqStatus = SecRequirementCreateWithString(requirementText as CFString,
+                                                          SecCSFlags(rawValue: 0),
+                                                          &requirement)
+            guard reqStatus == errSecSuccess, let requirement else {
+                updateLogger.error("签名校验：requirement 构造失败（\(reqStatus, privacy: .public)）")
+                return false
+            }
+        }
+        let validity = SecStaticCodeCheckValidity(code, staticCodeValidationFlags, requirement)
         guard validity == errSecSuccess else {
             updateLogger.error("签名校验：签名无效 \(url.lastPathComponent, privacy: .public)（\(validity, privacy: .public)）")
             return false
@@ -627,12 +701,19 @@ final class UpdateController {
                 // 进入安装阶段后忽略取消请求（关窗回调 / 外部 task.cancel 都不能打断安装）
                 self.isInstalling = true
                 reporter.enterInstalling()
-                // 让「正在安装」先画出来；安装开始后不再允许取消
+                // 让「正在安装」先画出来；先把 sleep 做完再验签（验签必须留在 sleep 之后，否则中间存在可换包窗口）
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 do {
                     try Task.checkCancellation()
                 } catch {
                     // 安装前被取消：清掉解压出来的新 App 目录，别留在临时目录里
+                    try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
+                    throw error
+                }
+                // sleep 之后再做最后一次验签；失败清掉临时目录，不进入安装
+                do {
+                    try Self.verifyCodeSignature(ofAppAt: newApp)
+                } catch {
                     try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
                     throw error
                 }
@@ -745,8 +826,10 @@ final class UpdateController {
         UpdateInstall.cleanupStaleBackups(in: FileManager.default.temporaryDirectory,
                                           stagingParent: parent)
         do {
-            let result = try UpdateInstall.install(newApp: newApp, replacing: target,
-                                                   backupDirectory: FileManager.default.temporaryDirectory)
+            let result = try UpdateInstall.install(
+                newApp: newApp, replacing: target,
+                backupDirectory: FileManager.default.temporaryDirectory,
+                verify: { try Self.verifyCodeSignature(ofAppAt: $0) })
             updateLogger.info("更新已安装: \(result.appURL.path, privacy: .public)（旧版备份 \(result.backupURL.lastPathComponent, privacy: .public)）")
             // 装完再清一次 quarantine：App 被替换/修改后系统可能重新打隔离属性（「App 管理」保护），
             // 带着它重启会被 Gatekeeper 拦下（还要用户输密码放行，甚至被 App Translocation 走只读路径）
@@ -911,7 +994,8 @@ final class UpdateController {
     /// 新版本没能启动：优先用安装时的备份回滚旧版本；回滚也失败时保留备份并提示恢复路径
     @MainActor
     private static func handleRelaunchFailure(appURL: URL, backupURL: URL) {
-        if UpdateInstall.rollback(backupURL: backupURL, to: appURL) {
+        if UpdateInstall.rollback(backupURL: backupURL, to: appURL,
+                                  verify: { try Self.verifyCodeSignature(ofAppAt: $0) }) {
             updateLogger.info("新版本未能启动，已自动回滚到旧版本")
             Self.showRelaunchRolledBackAlert()
         } else {
@@ -1024,22 +1108,28 @@ final class CancelableProcess: @unchecked Sendable {
     private var terminated = false
     /// 收集标准输出时的管道（不收集 = nil）
     private let outputPipe: Pipe?
+    /// 收集标准输出时的字节上限（nil = 不限制；超限时只保留到上限并终止子进程）
+    private let maxOutputBytes: Int?
     private let outputLock = NSLock()
     private var outputData = Data()
+    private var outputTruncated = false
     /// 收输出的后台读线程已经起来了（`run()` 失败时不会起，也就不用等它的信号量）
     private var drainingOutput = false
     /// 输出读到 EOF 的信号（子进程退出后管道才 EOF）
     private let outputDrained = DispatchSemaphore(value: 0)
 
-    init(executableURL: URL, arguments: [String], capturesStandardOutput: Bool = false) {
+    init(executableURL: URL, arguments: [String], capturesStandardOutput: Bool = false,
+         maxOutputBytes: Int? = nil) {
         process.executableURL = executableURL
         process.arguments = arguments
         if capturesStandardOutput {
             let pipe = Pipe()
             process.standardOutput = pipe
             outputPipe = pipe
+            self.maxOutputBytes = maxOutputBytes
         } else {
             outputPipe = nil
+            self.maxOutputBytes = nil
         }
     }
 
@@ -1048,6 +1138,13 @@ final class CancelableProcess: @unchecked Sendable {
         outputLock.lock()
         defer { outputLock.unlock() }
         return outputData
+    }
+
+    /// 标准输出是否因超过 `maxOutputBytes` 被截断（调用方应把这次执行当作失败 / 拒绝）
+    var standardOutputTruncated: Bool {
+        outputLock.lock()
+        defer { outputLock.unlock() }
+        return outputTruncated
     }
 
     /// 等进程退出；返回退出码。被取消 → 抛 `CancellationError`
@@ -1081,7 +1178,8 @@ final class CancelableProcess: @unchecked Sendable {
     }
 
     /// 另起一个后台线程把管道读到 EOF（和 `VisionOCRRecognizer` 收 helper 输出的写法一致）：
-    /// 边跑边收，子进程写满管道缓冲也不会卡住；输出在 `resume` 之前收完，调用方拿到的清单是完整的
+    /// 边跑边收，子进程写满管道缓冲也不会卡住；输出在 `resume` 之前收完，调用方拿到的清单是完整的。
+    /// 设了 `maxOutputBytes` 时边读边限长：超限立即停止累加并终止子进程（防恶意 zip 清单撑爆内存）。
     private func startDrainingOutput() {
         guard let pipe = outputPipe else { return }
         outputLock.lock()
@@ -1092,14 +1190,45 @@ final class CancelableProcess: @unchecked Sendable {
         drainingOutput = true
         outputLock.unlock()
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            if let self {
+            let handle = pipe.fileHandleForReading
+            while true {
+                let chunk: Data
+                do {
+                    guard let part = try handle.read(upToCount: 64 * 1024), !part.isEmpty else { break }
+                    chunk = part
+                } catch {
+                    break
+                }
+                guard let self else { break }
+                var overflow = false
                 self.outputLock.lock()
-                self.outputData.append(data)
+                if let limit = self.maxOutputBytes, self.outputData.count + chunk.count > limit {
+                    let remaining = max(0, limit - self.outputData.count)
+                    if remaining > 0 {
+                        self.outputData.append(chunk.prefix(remaining))
+                    }
+                    self.outputTruncated = true
+                    overflow = true
+                } else {
+                    self.outputData.append(chunk)
+                }
                 self.outputLock.unlock()
+                if overflow {
+                    self.terminateForOutputOverflow()
+                    break
+                }
             }
             self?.outputDrained.signal()
         }
+    }
+
+    /// 输出超限：terminate 子进程（和取消走同一套安全终止，不碰 continuation）
+    private func terminateForOutputOverflow() {
+        lock.lock()
+        let shouldTerminate = !finished && !terminated && process.isRunning
+        if shouldTerminate { terminated = true }
+        lock.unlock()
+        if shouldTerminate { process.terminate() }
     }
 
     /// 等标准输出收干净：子进程退出后管道就 EOF 了；万一写端被别处还占着，最多等 1 秒，不无限卡住流程

@@ -24,7 +24,8 @@ enum UpdateInstall {
 
     @discardableResult
     static func install(newApp: URL, replacing targetApp: URL,
-                        backupDirectory: URL, fileManager fm: FileManager = .default) throws -> Result {
+                        backupDirectory: URL, fileManager fm: FileManager = .default,
+                        verify: (URL) throws -> Void = { _ in }) throws -> Result {
         let target = targetApp.standardizedFileURL
         let parent = target.deletingLastPathComponent()
 
@@ -37,44 +38,54 @@ enum UpdateInstall {
 
         // 2) 暂存：拷到目标同目录（同卷），最后一步 rename 是原子的
         let staging = parent.appendingPathComponent(stagingPrefix + UUID().uuidString, isDirectory: true)
+        let stagedApp = staging.appendingPathComponent(target.lastPathComponent)
         do {
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-            try fm.copyItem(at: newApp, to: staging.appendingPathComponent(target.lastPathComponent))
+            try fm.copyItem(at: newApp, to: stagedApp)
         } catch {
             try? fm.removeItem(at: staging)
             throw UpdateInstallError.stagingFailed
         }
 
-        // 3) 旧 App → 备份（同时写「待确认」标记 + 新版本号：新版成功启动 / 回滚成功前不删这份备份）
-        let pendingVersion = (Bundle(url: newApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+        // 3) 暂存副本落盘后、动旧 App 之前先验一次（防下载临时目录里的新 App 在拷贝前被整体调包）
+        do {
+            try verify(stagedApp)
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+
+        // 4) 旧 App → 备份（同时写「待确认」标记 + 新版本号：新版成功启动 / 回滚成功前不删这份备份）
+        let pendingVersion = (Bundle(url: stagedApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
         let backup = backupDirectory.appendingPathComponent(backupPrefix + UUID().uuidString, isDirectory: true)
+        let backupApp = backup.appendingPathComponent(target.lastPathComponent)
         do {
             try fm.createDirectory(at: backup, withIntermediateDirectories: true)
             try Data(pendingVersion.utf8).write(to: backup.appendingPathComponent(backupPendingMarker), options: .atomic)
-            try fm.moveItem(at: target, to: backup.appendingPathComponent(target.lastPathComponent))
+            try fm.moveItem(at: target, to: backupApp)
         } catch {
             try? fm.removeItem(at: staging)
             try? fm.removeItem(at: backup)
             throw UpdateInstallError.cannotReplace
         }
 
-        // 4) 新 App 就位；失败回滚
-        let stagedApp = staging.appendingPathComponent(target.lastPathComponent)
+        // 5) 旧 App 已移走：真正替换前再验一次 staging（缩小「验完到 rename 之间被调包」的窗口）
+        do {
+            try verify(stagedApp)
+        } catch {
+            if restoreBackupAfterFailedInstall(backupApp: backupApp, backup: backup, staging: staging,
+                                               target: target, verify: verify, fileManager: fm) {
+                throw error
+            }
+            throw UpdateInstallError.rollbackFailed(backupURL: backup)
+        }
+
+        // 6) 新 App 就位；失败回滚前先验证备份里的旧 App 确实是有效的同一开发者旧版
         do {
             try fm.moveItem(at: stagedApp, to: target)
         } catch {
-            // 只有确认旧 App 已经回到 target，才删备份；回滚失败必须保留备份并告诉用户路径
-            let backupApp = backup.appendingPathComponent(target.lastPathComponent)
-            var restored = false
-            do {
-                try fm.moveItem(at: backupApp, to: target)
-                restored = fm.fileExists(atPath: target.path)
-            } catch {
-                restored = false
-            }
-            try? fm.removeItem(at: staging)
-            if restored {
-                try? fm.removeItem(at: backup)
+            if restoreBackupAfterFailedInstall(backupApp: backupApp, backup: backup, staging: staging,
+                                               target: target, verify: verify, fileManager: fm) {
                 throw UpdateInstallError.cannotReplace
             }
             throw UpdateInstallError.rollbackFailed(backupURL: backup)
@@ -83,13 +94,41 @@ enum UpdateInstall {
         return Result(appURL: target, backupURL: backup)
     }
 
+    /// 安装失败后把备份里的旧 App 放回原位：放回前必须验证备份仍是有效旧版（同 Team / 验签通过）。
+    /// - Returns: true = 旧 App 已回到 target（staging 与备份已清）；false = 回滚失败，备份原样保留
+    private static func restoreBackupAfterFailedInstall(backupApp: URL, backup: URL, staging: URL,
+                                                        target: URL, verify: (URL) throws -> Void,
+                                                        fileManager fm: FileManager) -> Bool {
+        do {
+            try verify(backupApp)
+            try fm.moveItem(at: backupApp, to: target)
+            guard fm.fileExists(atPath: target.path) else {
+                try? fm.removeItem(at: staging)
+                return false
+            }
+        } catch {
+            try? fm.removeItem(at: staging)
+            return false
+        }
+        try? fm.removeItem(at: staging)
+        try? fm.removeItem(at: backup)
+        return true
+    }
+
     /// 新版启动失败时把备份里的旧 App 放回原位。
+    /// 回滚前先验证备份（verify）确实是同一开发者的有效旧版，避免被调包的备份进 /Applications。
     /// - Returns: true = 旧 App 已回到原位（备份清掉）；false = 回滚失败，备份原样保留，调用方要在提示/日志里给恢复路径
     @discardableResult
-    static func rollback(backupURL: URL, to targetApp: URL, fileManager fm: FileManager = .default) -> Bool {
+    static func rollback(backupURL: URL, to targetApp: URL, fileManager fm: FileManager = .default,
+                         verify: (URL) throws -> Void = { _ in }) -> Bool {
         let target = targetApp.standardizedFileURL
         let backupApp = backupURL.appendingPathComponent(target.lastPathComponent)
         guard fm.fileExists(atPath: backupApp.path) else { return false }
+        do {
+            try verify(backupApp)
+        } catch {
+            return false
+        }
 
         // 先把没起来的新 App 移到目标同目录的隐藏暂存位置；旧 App 成功归位后再删掉它
         let displaced = target.deletingLastPathComponent()
@@ -306,6 +345,99 @@ enum UpdateInstall {
         return running
             .filter { $0.pid != ourPID && $0.bundleIdentifier == bundleIdentifier }
             .map(\.pid)
+    }
+
+    /// 统计目录内文件总大小与文件数（只统计普通文件与符号链接，不跟随软链到目录外；任一属性读取失败 → nil 交调用方 fail-closed）。
+    static func directoryContentStats(at directory: URL,
+                                      fileManager fm: FileManager = .default) -> (totalBytes: Int64, fileCount: Int)? {
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        guard let enumerator = fm.enumerator(at: directory, includingPropertiesForKeys: keys) else { return nil }
+        var totalBytes: Int64 = 0
+        var fileCount = 0
+        for case let url as URL in enumerator {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            if values.isSymbolicLink == true {
+                fileCount += 1
+                continue
+            }
+            guard values.isRegularFile == true else { continue }
+            fileCount += 1
+            totalBytes += Int64(values.fileSize ?? 0)
+        }
+        return (totalBytes, fileCount)
+    }
+}
+
+/// 更新包 .app 代码签名校验策略（纯逻辑，可单测）：fail-closed。
+/// - 当前 App 有 Team ID：新包必须满足 `identifier + anchor apple generic + leaf[subject.OU] == Team`
+/// - 当前 App 无 Team ID（本地 ad-hoc 调试）：Release 直接拒绝；仅 DEBUG 允许 ad-hoc
+enum UpdateCodeSignaturePolicy {
+    enum TeamPolicy: Equatable {
+        /// 要求新包满足指定 Team 的 requirement（正常发布版）
+        case requireTeam(String)
+        /// 仅 DEBUG 本地调试：当前 App 没有 Team 时允许 ad-hoc 新包（仍要求签名有效 + identifier 一致）
+        case allowAdHoc
+        /// Release 下当前 App 没有 Team → 一律拒绝，不能退化成「签名有效即可」
+        case rejectMissingTeam
+    }
+
+    static func teamPolicy(currentTeamIdentifier: String?, allowAdHocCurrentApp: Bool) -> TeamPolicy {
+        if let team = currentTeamIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines), !team.isEmpty {
+            return .requireTeam(team)
+        }
+        return allowAdHocCurrentApp ? .allowAdHoc : .rejectMissingTeam
+    }
+
+    /// bundle id 只允许字母 / 数字 / `.` / `-`（防 requirement 字符串注入）
+    static func isValidBundleIdentifierToken(_ value: String) -> Bool {
+        guard !value.isEmpty, value.count <= 255 else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            let v = scalar.value
+            return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || v == 46 || v == 45
+        }
+    }
+
+    /// Team ID 只允许字母 / 数字
+    static func isValidTeamIdentifierToken(_ value: String) -> Bool {
+        guard !value.isEmpty, value.count <= 64 else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            let v = scalar.value
+            return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+        }
+    }
+
+    /// 生成 Security requirement 字符串；bundle id / Team ID 非法（含引号、空白等）→ nil（拒绝）
+    static func requirement(bundleIdentifier: String, teamIdentifier: String) -> String? {
+        guard isValidBundleIdentifierToken(bundleIdentifier),
+              isValidTeamIdentifierToken(teamIdentifier) else { return nil }
+        return "identifier \"\(bundleIdentifier)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
+    }
+}
+
+/// 更新包压缩/解压输入上限（纯逻辑，可单测）：防清单输出、条目数、解压体积 / 文件数炸弹。
+enum UpdateArchivePolicy {
+    /// `unzip -Z1` 条目清单最大字节数（当前 zip 清单约几 KB）
+    static let maxListingBytes = 1 * 1024 * 1024
+    /// zip 条目数上限（当前发布包约 77 条）
+    static let maxEntryCount = 2000
+    /// 解压后目录总大小上限（当前发布包解压约 13 MB）
+    static let maxExtractedBytes: Int64 = 200 * 1024 * 1024
+    /// 解压后文件数上限
+    static let maxExtractedFileCount = 2000
+
+    static func isListingSizeAllowed(_ byteCount: Int) -> Bool {
+        byteCount > 0 && byteCount <= maxListingBytes
+    }
+
+    static func isEntryCountAllowed(_ count: Int) -> Bool {
+        count > 0 && count <= maxEntryCount
+    }
+
+    static func isExtractedContentAllowed(totalBytes: Int64, fileCount: Int) -> Bool {
+        guard totalBytes >= 0, fileCount >= 0 else { return false }
+        return totalBytes <= maxExtractedBytes && fileCount <= maxExtractedFileCount
     }
 }
 
