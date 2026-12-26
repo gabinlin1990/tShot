@@ -784,6 +784,62 @@ func runRecordingTests() -> Int {
             tb.expect(false, "HEIC 动图无帧收尾应失败")
         }
         tb.expect(!FileManager.default.fileExists(atPath: emptyHeicsURL.path), "空 HEIC 动图不留半成品")
+
+        // HEIC 暂存上限：帧数 / 字节超限都停止收帧、清空暂存，finish 抛 writerFailed 且不落半成品
+        tb.expect(AnimatedImageVideoWriter.maxBufferedHEICSFrameCount > 0
+                    && AnimatedImageVideoWriter.maxBufferedHEICSByteCount > 0,
+                  "HEIC 暂存默认帧数 / 字节上限为正")
+
+        let frameLimitURL = heicsRoot.appendingPathComponent("frame-limit.heics")
+        let frameLimitWriter = AnimatedImageVideoWriter(maxBufferedHEICSFrames: 2,
+                                                        maxBufferedHEICSBytes: 16 * 1024 * 1024)
+        try frameLimitWriter.start(writingTo: frameLimitURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                                   frameRate: 10, includesAudio: false, format: .heics)
+        for index in 0..<5 {
+            if let buffer = rImageSampleBuffer(ptsSeconds: Double(index) / 10.0, gray: UInt8((index * 20) % 256)) {
+                frameLimitWriter.append(buffer)
+            } else {
+                tb.expect(false, "构造 HEIC 帧数上限测试帧失败（\(index)）")
+                break
+            }
+        }
+        tb.expect(!frameLimitWriter.isReadyForMoreMediaData, "HEIC 暂存超过帧数上限后不再接帧")
+        if case .failure(let error) = rRun({ try await frameLimitWriter.finish() }) {
+            if let recordingError = error as? RecordingError,
+               case .writerFailed(let message) = recordingError {
+                tb.expectEqual(message, L10n.t("写入帧失败", "Failed to write frame"), "HEIC 帧数超限报写入帧失败")
+            } else {
+                tb.expect(false, "HEIC 帧数超限应抛 writerFailed（实际 \(error)）")
+            }
+        } else {
+            tb.expect(false, "HEIC 帧数超限 finish 应失败")
+        }
+        tb.expect(!FileManager.default.fileExists(atPath: frameLimitURL.path), "HEIC 帧数超限不留半成品")
+
+        let byteLimitURL = heicsRoot.appendingPathComponent("byte-limit.heics")
+        let byteLimitWriter = AnimatedImageVideoWriter(maxBufferedHEICSFrames: 100, maxBufferedHEICSBytes: 1)
+        try byteLimitWriter.start(writingTo: byteLimitURL, pixelSize: RecordingPixelSize(width: 8, height: 8),
+                                  frameRate: 10, includesAudio: false, format: .heics)
+        for index in 0..<3 {
+            if let buffer = rImageSampleBuffer(ptsSeconds: Double(index) / 10.0, gray: UInt8((index * 30) % 256)) {
+                byteLimitWriter.append(buffer)
+            } else {
+                tb.expect(false, "构造 HEIC 字节上限测试帧失败（\(index)）")
+                break
+            }
+        }
+        tb.expect(!byteLimitWriter.isReadyForMoreMediaData, "HEIC 暂存超过字节上限后不再接帧")
+        if case .failure(let error) = rRun({ try await byteLimitWriter.finish() }) {
+            if let recordingError = error as? RecordingError,
+               case .writerFailed = recordingError {
+                tb.expect(true, "HEIC 字节超限 finish 抛 writerFailed")
+            } else {
+                tb.expect(false, "HEIC 字节超限应抛 writerFailed（实际 \(error)）")
+            }
+        } else {
+            tb.expect(false, "HEIC 字节超限 finish 应失败")
+        }
+        tb.expect(!FileManager.default.fileExists(atPath: byteLimitURL.path), "HEIC 字节超限不留半成品")
     } catch {
         tb.expect(false, "HEIC 动图写入器测试不应抛错：\(error)")
     }
