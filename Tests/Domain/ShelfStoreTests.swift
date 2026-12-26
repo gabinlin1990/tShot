@@ -982,6 +982,93 @@ func runShelfStoreTests() -> Int {
     tb.expect(fm.fileExists(atPath: corruptOrphanFile.path), "坏索引时旧文件原地保留")
 
     // ============================================================
+    // MARK: - 静默失败不再吞：回滚失败保留备份 / 删不掉文件返回 false
+    // ============================================================
+
+    // 1) rollbackReplacedFiles 成功：删新文件、把备份搬回原位、不报未还原路径
+    let rbOkDir = root.appendingPathComponent("rollback-helper-ok", isDirectory: true)
+    try? fm.createDirectory(at: rbOkDir, withIntermediateDirectories: true)
+    let okTarget = rbOkDir.appendingPathComponent("target.png")
+    let okBackup = rbOkDir.appendingPathComponent(".tshot-shelf-bak-x.tmp")
+    try? Data("old".utf8).write(to: okBackup)
+    try? Data("new".utf8).write(to: okTarget)
+    var okLogs: [String] = []
+    let okUnresolved = ShelfStore.rollbackReplacedFiles(
+        [ShelfStore.ReplacedFile(target: okTarget, backup: okBackup, hadOriginal: true)],
+        log: { okLogs.append($0) })
+    let okTargetData: Data? = try? Data(contentsOf: okTarget)
+    tb.expect(okUnresolved.isEmpty, "回滚成功：没有未还原路径")
+    tb.expect(okLogs.isEmpty, "回滚成功：不写失败日志")
+    tb.expectEqual(okTargetData, Data("old".utf8) as Data?, "回滚成功：目标恢复为旧文件内容")
+    tb.expect(!fm.fileExists(atPath: okBackup.path), "回滚成功：备份搬回后不留 `.tshot-shelf-bak-*`")
+
+    // 2) 回滚失败（新文件删不掉）：记录错误、返回保留的备份路径，且备份原样留盘（不再 try? 吞掉）
+    let rbFailTarget = rbOkDir.appendingPathComponent("locked-target.png")
+    let rbFailBackup = rbOkDir.appendingPathComponent(".tshot-shelf-bak-locked.tmp")
+    try? Data("new-locked".utf8).write(to: rbFailTarget)
+    try? Data("old-locked".utf8).write(to: rbFailBackup)
+    let lockTargetOK = rbFailTarget.path.withCString { chflags($0, UInt32(UF_IMMUTABLE)) } == 0
+    tb.expect(lockTargetOK, "回滚失败测试：锁住新文件")
+    var failLogs: [String] = []
+    let failUnresolved = ShelfStore.rollbackReplacedFiles(
+        [ShelfStore.ReplacedFile(target: rbFailTarget, backup: rbFailBackup, hadOriginal: true)],
+        log: { failLogs.append($0) })
+    _ = rbFailTarget.path.withCString { chflags($0, 0) }
+    let failBackupData: Data? = try? Data(contentsOf: rbFailBackup)
+    let failTargetData: Data? = try? Data(contentsOf: rbFailTarget)
+    tb.expectEqual(failUnresolved, [rbFailBackup.path], "回滚失败：返回保留的备份路径 `.tshot-shelf-bak-*`")
+    tb.expectEqual(failLogs.count, 1, "回滚失败：记录 1 条错误日志")
+    tb.expect(failLogs.first?.contains(rbFailBackup.path) == true, "回滚失败：日志带保留的备份路径")
+    tb.expectEqual(failBackupData, Data("old-locked".utf8) as Data?, "回滚失败：备份原样保留在盘上")
+    tb.expectEqual(failTargetData, Data("new-locked".utf8) as Data?, "回滚失败：删不掉的新文件未被误删")
+    try? fm.removeItem(at: rbFailTarget)
+    try? fm.removeItem(at: rbFailBackup)
+
+    // 3) 无旧文件时回滚：只需删掉新文件
+    let rbNewOnly = rbOkDir.appendingPathComponent("new-only.png")
+    try? Data("new".utf8).write(to: rbNewOnly)
+    let newOnlyUnresolved = ShelfStore.rollbackReplacedFiles(
+        [ShelfStore.ReplacedFile(target: rbNewOnly,
+                                 backup: rbOkDir.appendingPathComponent(".tshot-shelf-bak-none.tmp"),
+                                 hadOriginal: false)],
+        log: { _ in })
+    tb.expect(newOnlyUnresolved.isEmpty, "回滚（无旧文件）：删新文件成功")
+    tb.expect(!fm.fileExists(atPath: rbNewOnly.path), "回滚（无旧文件）：新文件已删除")
+
+    // 4) remove 删不掉成品文件 → 返回 false（不再丢弃失败）；索引条目照常移除
+    let stuckDir = root.appendingPathComponent("remove-stuck", isDirectory: true)
+    let stuckStore = ShelfStore(directory: stuckDir)
+    let stuckEntry = stuckStore.add(image: shMakeImage(width: 20, height: 12, seed: 55),
+                                    pointSize: CGSize(width: 10, height: 6), createdAt: t0, maxCount: 5)!
+    let stuckFile = stuckDir.appendingPathComponent(stuckEntry.fileName)
+    let lockStuck = stuckFile.path.withCString { chflags($0, UInt32(UF_IMMUTABLE)) } == 0
+    tb.expect(lockStuck, "remove 失败测试：锁住成品 PNG")
+    let stuckRemoved = stuckStore.remove(id: stuckEntry.id)
+    _ = stuckFile.path.withCString { chflags($0, 0) }
+    tb.expectEqual(stuckRemoved, false, "成品文件删不掉 → remove 返回 false")
+    tb.expectEqual(stuckStore.entries().count, 0, "remove 失败时索引条目照样移除（不留幽灵条目）")
+    try? fm.removeItem(at: stuckFile)
+
+    // 5) clear 删不掉文件 → 返回 false；正常清空 → true
+    let clearStuckDir = root.appendingPathComponent("clear-stuck", isDirectory: true)
+    let clearStuckStore = ShelfStore(directory: clearStuckDir)
+    let clearStuckEntry = clearStuckStore.add(image: shMakeImage(width: 20, height: 12, seed: 56),
+                                              pointSize: CGSize(width: 10, height: 6), createdAt: t0, maxCount: 5)!
+    let clearStuckFile = clearStuckDir.appendingPathComponent(clearStuckEntry.fileName)
+    let lockClearStuck = clearStuckFile.path.withCString { chflags($0, UInt32(UF_IMMUTABLE)) } == 0
+    tb.expect(lockClearStuck, "clear 失败测试：锁住成品 PNG")
+    let clearStuckResult = clearStuckStore.clear()
+    _ = clearStuckFile.path.withCString { chflags($0, 0) }
+    tb.expectEqual(clearStuckResult, false, "暂存文件删不掉 → clear 返回 false")
+    try? fm.removeItem(at: clearStuckFile)
+
+    let clearOkDir = root.appendingPathComponent("clear-ok", isDirectory: true)
+    let clearOkStore = ShelfStore(directory: clearOkDir)
+    _ = clearOkStore.add(image: shMakeImage(width: 20, height: 12, seed: 57),
+                         pointSize: CGSize(width: 10, height: 6), createdAt: t0, maxCount: 5)
+    tb.expectEqual(clearOkStore.clear(), true, "正常清空 → clear 返回 true")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

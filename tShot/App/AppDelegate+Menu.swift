@@ -242,16 +242,28 @@ extension AppDelegate {
     }
 
     @objc func shelfCopy(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String,
-              let image = ShelfStore().image(id: id) else { return }
-        Task { @MainActor in
-            _ = try? await ScreenshotOutput.copyToPasteboardAsync(image)
+        guard let id = sender.representedObject as? String else { return }
+        guard let image = ShelfStore().image(id: id) else {
+            showShelfError(title: L10n.t("复制失败", "Copy failed"),
+                           message: L10n.t("暂存文件已被清理或无法读取。", "The shelved file was removed or can't be read."))
+            return
+        }
+        Task { @MainActor [weak self] in
+            do {
+                _ = try await ScreenshotOutput.copyToPasteboardAsync(image)
+            } catch {
+                self?.showShelfError(title: L10n.t("复制失败", "Copy failed"), error: error)
+            }
         }
     }
 
     @objc func shelfSave(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String,
-              let image = ShelfStore().image(id: id) else { return }
+        guard let id = sender.representedObject as? String else { return }
+        guard let image = ShelfStore().image(id: id) else {
+            showShelfError(title: L10n.t("保存失败", "Save failed"),
+                           message: L10n.t("暂存文件已被清理或无法读取。", "The shelved file was removed or can't be read."))
+            return
+        }
         let panel = NSSavePanel()
         panel.title = L10n.t("保存截图", "Save Screenshot")
         panel.prompt = L10n.t("保存", "Save")
@@ -263,16 +275,46 @@ extension AppDelegate {
         panel.isExtensionHidden = false
         panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         if panel.runModal() == .OK, let url = panel.url {
-            try? ScreenshotOutput.writePNG(image, to: url)
+            do {
+                try ScreenshotOutput.writePNG(image, to: url)
+            } catch {
+                showShelfError(title: L10n.t("保存失败", "Save failed"), error: error)
+            }
         }
     }
 
     @objc func shelfDelete(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        ShelfStore().remove(id: id)
+        guard ShelfStore().remove(id: id) else {
+            showShelfError(title: L10n.t("删除失败", "Delete failed"),
+                           message: L10n.t("暂存索引或相关文件无法删除，请稍后重试。",
+                                           "The shelf index or its files couldn't be removed. Try again later."))
+            return
+        }
     }
 
     @objc func shelfClear() {
-        ShelfStore().clear()
+        guard ShelfStore().clear() else {
+            showShelfError(title: L10n.t("清空失败", "Clear failed"),
+                           message: L10n.t("暂存索引或相关文件无法删除，请稍后重试。",
+                                           "The shelf index or its files couldn't be removed. Try again later."))
+            return
+        }
+    }
+
+    /// 暂存操作失败提示（保存 / 复制 / 删除 / 清空）：不再用 `try?` 静默吞掉错误
+    func showShelfError(title: String, message: String? = nil, error: Error? = nil) {
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        if let message {
+            alert.informativeText = message
+        } else if let error {
+            alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+        alert.runModal()
     }
 }

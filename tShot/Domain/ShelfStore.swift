@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
+
+private let shelfStoreLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Shelf")
 
 /// 一张暂存截图的元数据（图片本体是暂存目录里的 PNG 文件）
 struct ShelfEntry: Codable, Equatable {
@@ -350,18 +353,21 @@ struct ShelfStore {
             try data.write(to: indexURL, options: .atomic)
             return true
         } catch {
+            shelfStoreLogger.error("暂存索引写入失败 \(indexURL.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
             return false
         }
     }
 
     /// 把当前（坏掉的）index.json 另存为 `index.corrupt-<毫秒时间戳>.json`；
     /// 同名已存在时追加序号，避免连坏两次时把上一份证据覆盖掉。
-    private func backupCorruptIndex() {
+    /// 备份失败不再静默：写日志并返回 false（调用方仍继续写新索引，备份只是尽力留证据）。
+    @discardableResult
+    private func backupCorruptIndex() -> Bool {
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         // 只备份普通文件（index.json 若被一个目录占住，复制它没有意义）
         guard fm.fileExists(atPath: indexURL.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
-            return
+            return false
         }
         let stamp = Int(Date().timeIntervalSince1970 * 1000)
         var name = "index.corrupt-\(stamp).json"
@@ -370,7 +376,14 @@ struct ShelfStore {
             name = "index.corrupt-\(stamp)-\(attempt).json"
             attempt += 1
         }
-        try? fm.copyItem(at: indexURL, to: directory.appendingPathComponent(name))
+        let backupURL = directory.appendingPathComponent(name)
+        do {
+            try fm.copyItem(at: indexURL, to: backupURL)
+            return true
+        } catch {
+            shelfStoreLogger.error("坏索引备份失败 \(backupURL.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+            return false
+        }
     }
 
     /// 存入一张截图：写 PNG → 插到最前 → 超出 `maxCount` 删最旧（连文件）。
@@ -680,42 +693,54 @@ struct ShelfStore {
             try docData.write(to: stagedDoc, options: .atomic)
             if needsSourceConversion {
                 try fm.copyItem(at: finalURL, to: stagedSource)
-                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stagedSource.path)
+                do {
+                    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stagedSource.path)
+                } catch {
+                    // 权限收紧失败不中止提交（文件仍写在私有暂存目录内），但不能静默吞掉
+                    shelfStoreLogger.error("暂存源图收紧为 0600 失败 \(stagedSource.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+                }
             }
             if loadIndex().needsBackup { backupCorruptIndex() }
             try indexData.write(to: stagedIndex, options: .atomic)
         } catch {
+            shelfStoreLogger.error("暂存更新准备阶段失败 \(entryID, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
             return nil
         }
 
         // 3) 提交：逐个替换（旧文件先移到备份临时名），任意一步失败按逆序回滚已替换文件，
-        // 保证返回 nil 时磁盘上的成品 / 源图 / 文档 / 索引仍是更新前那一份。
+        // 保证返回 nil 时磁盘上的成品 / 源图 / 文档 / 索引仍是更新前那一份；
+        // 回滚本身失败也不再静默（`rollbackReplacedFiles` 记日志并把 `.tshot-shelf-bak-*` 备份留在原处）。
         let backupToken = UUID().uuidString
         let finalBackup = directory.appendingPathComponent(".tshot-shelf-bak-final-\(backupToken).tmp")
         let docBackup = directory.appendingPathComponent(".tshot-shelf-bak-doc-\(backupToken).tmp")
         let indexBackup = directory.appendingPathComponent(".tshot-shelf-bak-index-\(backupToken).tmp")
         let sourceBackup = directory.appendingPathComponent(".tshot-shelf-bak-source-\(backupToken).tmp")
-        var committed: [(target: URL, backup: URL, hadOriginal: Bool)] = []
+        var committed: [ReplacedFile] = []
 
         func commitReplacing(_ staged: URL, _ target: URL, backup: URL) -> Bool {
             let hadOriginal = fm.fileExists(atPath: target.path)
             if hadOriginal {
-                do { try fm.moveItem(at: target, to: backup) } catch { return false }
+                do {
+                    try fm.moveItem(at: target, to: backup)
+                } catch {
+                    shelfStoreLogger.error("暂存提交失败：无法备份 \(target.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+                    return false
+                }
             }
             do {
                 try fm.moveItem(at: staged, to: target)
             } catch {
-                if hadOriginal { try? fm.moveItem(at: backup, to: target) }
+                if hadOriginal {
+                    do {
+                        try fm.moveItem(at: backup, to: target)
+                    } catch {
+                        shelfStoreLogger.error("暂存提交失败：无法还原备份 \(backup.path, privacy: .private) → \(target.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）；备份保留在原处")
+                    }
+                }
                 return false
             }
-            committed.append((target: target, backup: backup, hadOriginal: hadOriginal))
+            committed.append(ReplacedFile(target: target, backup: backup, hadOriginal: hadOriginal))
             return true
-        }
-        func rollbackCommitted() {
-            for item in committed.reversed() {
-                try? fm.removeItem(at: item.target)
-                if item.hadOriginal { try? fm.moveItem(at: item.backup, to: item.target) }
-            }
         }
 
         var commitOK = commitReplacing(stagedFinal, finalURL, backup: finalBackup)
@@ -729,17 +754,65 @@ struct ShelfStore {
             commitOK = commitReplacing(stagedIndex, indexURL, backup: indexBackup)
         }
         guard commitOK else {
-            rollbackCommitted()
+            // 回滚失败时未还原的备份（`.tshot-shelf-bak-*`）留在原处，不再删掉兜底证据
+            _ = Self.rollbackReplacedFiles(committed, fileManager: fm)
             return nil
         }
         didCommit = true
         for item in committed where item.hadOriginal {
-            try? fm.removeItem(at: item.backup)
+            do {
+                try fm.removeItem(at: item.backup)
+            } catch {
+                shelfStoreLogger.error("暂存提交后清理旧备份失败 \(item.backup.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+            }
         }
         _ = pruneFinalsIfNeeded(protecting: entryID, maxBytes: finalBudgetBytes)
         _ = pruneSourcesIfNeeded(protecting: entryID)
         postDidChange()
         return updated
+    }
+
+    /// 两阶段替换里已经提交的一项：新文件已落到 `target`，旧文件（若有）已挪到 `backup`
+    struct ReplacedFile {
+        let target: URL
+        let backup: URL
+        let hadOriginal: Bool
+    }
+
+    /// 逆序回滚已经提交的替换：删掉新文件，再把旧文件从备份搬回原位。
+    /// 回滚失败不再用 `try?` 静默吞掉：写日志并把没还原的备份路径（`.tshot-shelf-bak-*`）原样留在盘上返回；
+    /// 删新文件失败时不强搬备份（会连仅存的旧文件一起毁掉），只记录并保留备份。
+    /// - Parameters:
+    ///   - committed: 已提交的替换（按提交顺序；回滚按逆序进行）
+    ///   - fileManager: 文件系统（单测可注入）
+    ///   - log: 失败日志回调（默认写系统日志）
+    /// - Returns: 回滚失败 / 未还原的路径列表（未还原的备份或无法删除的新文件）；空 = 全部还原成功
+    @discardableResult
+    static func rollbackReplacedFiles(_ committed: [ReplacedFile],
+                                      fileManager fm: FileManager = .default,
+                                      log: (String) -> Void = { shelfStoreLogger.error("\($0, privacy: .private)") }) -> [String] {
+        var unresolved: [String] = []
+        for item in committed.reversed() {
+            if fm.fileExists(atPath: item.target.path) {
+                do {
+                    try fm.removeItem(at: item.target)
+                } catch {
+                    let kept = (item.hadOriginal && fm.fileExists(atPath: item.backup.path))
+                        ? item.backup.path : item.target.path
+                    log("暂存回滚失败：无法删除新文件 \(item.target.path)（\(error.localizedDescription)）；保留备份：\(kept)")
+                    unresolved.append(kept)
+                    continue
+                }
+            }
+            guard item.hadOriginal else { continue }
+            do {
+                try fm.moveItem(at: item.backup, to: item.target)
+            } catch {
+                log("暂存回滚失败：无法还原备份 \(item.backup.path) → \(item.target.path)（\(error.localizedDescription)）；备份保留在原处")
+                unresolved.append(item.backup.path)
+            }
+        }
+        return unresolved
     }
 
     /// 原子写 PNG（临时文件 + 替换）；失败不留半截目标
@@ -768,12 +841,24 @@ struct ShelfStore {
     }
 
     /// 删掉一条目对应的全部文件（成品 PNG + 文档 + 独立源图）；每个路径都过纯文件名校验，
-    /// 索引被改坏也删不到暂存目录之外
-    private func removeFiles(id: String, fileName: String) {
+    /// 索引被改坏也删不到暂存目录之外；失败写日志并返回 false（文件本来就不存在算成功）
+    @discardableResult
+    private func removeFiles(id: String, fileName: String) -> Bool {
         let fm = FileManager.default
-        if let url = containedFileURL(fileName) { try? fm.removeItem(at: url) }
-        try? fm.removeItem(at: documentURL(id: id))
-        try? fm.removeItem(at: sourceImageURL(id: id))
+        var allRemoved = true
+        func removeIfPresent(_ url: URL) {
+            do {
+                try fm.removeItem(at: url)
+            } catch {
+                if let cocoa = error as? CocoaError, cocoa.code == .fileNoSuchFile { return }
+                shelfStoreLogger.error("暂存删除文件失败 \(url.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+                allRemoved = false
+            }
+        }
+        if let url = containedFileURL(fileName) { removeIfPresent(url) }
+        removeIfPresent(documentURL(id: id))
+        removeIfPresent(sourceImageURL(id: id))
+        return allRemoved
     }
 
     // MARK: - 源图容量预算（只算独立源图 / 合成底图，不含成品 PNG）
@@ -989,7 +1074,8 @@ struct ShelfStore {
         return thumbnail(for: entry, maxPixel: maxPixel)
     }
 
-    /// 删掉一条暂存（索引 + 成品 / 文档 / 源图文件）；不存在 / 索引写失败返回 false
+    /// 删掉一条暂存（索引 + 成品 / 文档 / 源图文件）；
+    /// 不存在 / 索引写失败 / 文件删不掉都返回 false（失败写日志，调用方据此提示用户）
     @discardableResult
     func remove(id: String) -> Bool {
         var list = entries()
@@ -997,36 +1083,59 @@ struct ShelfStore {
         let entry = list.remove(at: index)
         // 先写索引再删文件：索引写失败时条目与文件都还在，不会留下「索引里有、文件已经没了」的幽灵条目
         guard saveEntries(list) else { return false }
-        removeFiles(id: entry.id, fileName: entry.fileName)
+        let filesRemoved = removeFiles(id: entry.id, fileName: entry.fileName)
         postDidChange()
-        return true
+        return filesRemoved
     }
 
     /// 清空全部暂存（索引 + 所有成品 / 文档 / 源图）。
     /// 先备份坏索引（若当前索引损坏 / 有条目解码失败）再删；索引删不掉就不动文件（否则索引还在却把图片删了，条目变成幽灵）。
-    func clear() {
+    /// - Returns: 是否全部删干净（索引删不掉 / 有暂存文件删不掉 → false，调用方应提示用户）
+    @discardableResult
+    func clear() -> Bool {
         let fm = FileManager.default
         let loaded = loadIndex()
         if loaded.needsBackup {
             backupCorruptIndex()
         }
+        var allRemoved = true
         if fm.fileExists(atPath: indexURL.path) {
-            try? fm.removeItem(at: indexURL)
+            do {
+                try fm.removeItem(at: indexURL)
+            } catch {
+                shelfStoreLogger.error("清空暂存：删除索引失败 \(indexURL.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）；暂存文件保留")
+                allRemoved = false
+            }
         }
-        guard !fm.fileExists(atPath: indexURL.path) else { return }
+        guard !fm.fileExists(atPath: indexURL.path) else { return false }
         for entry in loaded.entries {
-            removeFiles(id: entry.id, fileName: entry.fileName)
+            if !removeFiles(id: entry.id, fileName: entry.fileName) { allRemoved = false }
         }
         // 坏索引 / 孤儿残留：按已知安全文件名扫描顶层目录一并清掉（不碰 index.corrupt-* 备份与隐藏临时文件）
-        if let names = try? fm.contentsOfDirectory(atPath: directory.path) {
+        do {
+            let names = try fm.contentsOfDirectory(atPath: directory.path)
             for name in names {
                 guard Self.isSafeFileName(name) || Self.isSafeDocFileName(name) || Self.isSafeSourceFileName(name) else {
                     continue
                 }
-                try? fm.removeItem(at: directory.appendingPathComponent(name))
+                let url = directory.appendingPathComponent(name)
+                do {
+                    try fm.removeItem(at: url)
+                } catch {
+                    if let cocoa = error as? CocoaError, cocoa.code == .fileNoSuchFile { continue }
+                    shelfStoreLogger.error("清空暂存：删除残留文件失败 \(url.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+                    allRemoved = false
+                }
+            }
+        } catch {
+            // 暂存目录还没建过不算失败
+            if fm.fileExists(atPath: directory.path) {
+                shelfStoreLogger.error("清空暂存：无法读取暂存目录 \(directory.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+                allRemoved = false
             }
         }
         postDidChange()
+        return allRemoved
     }
 
 }
