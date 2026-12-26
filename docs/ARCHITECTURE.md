@@ -94,7 +94,7 @@ docs/                   # 文档（本目录）
   → 视图坐标 → 窗口坐标 → 全局屏幕坐标（convert → convertToScreen）
   → ScreenCapturer.crop：CaptureGeometry.pixelRect 把屏幕坐标换算成像素矩形，从冻结图裁出
   → AnnotationRenderer.render：把标注（方框 / 箭头，AnnotationGeometry 换算到裁剪图像素）画进裁剪图
-  → 写剪贴板（NSPasteboard：PNG + TIFF）
+  → 写剪贴板（`copyToPasteboardAsync`：后台并行编码 PNG + TIFF，回主线程写 NSPasteboard，返回 PNG 供暂存复用）
   → 存暂存（`ShelfStore`）：成品 `{id}.png` 派生；可编辑文档 `{id}.doc.json` + 未标注源图 `{id}.source.png`（无标注且无裁剪 / 变换时源图引用成品）
 ```
 
