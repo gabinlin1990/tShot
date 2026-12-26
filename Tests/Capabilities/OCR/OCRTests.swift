@@ -457,6 +457,37 @@ func runOCRTests() -> Int {
     }
 
     // ============================================================
+    // MARK: - OCR 临时目录 / 文件权限（0700 / 0600）
+    // ============================================================
+
+    if let workDir = try? VisionOCRRecognizer.makePrivateWorkDirectory() {
+        let dirPerms = (try? FileManager.default.attributesOfItem(atPath: workDir.path)[.posixPermissions]
+            as? Int) ?? 0
+        tb.expectEqual(dirPerms, 0o700, "OCR 工作目录权限应为 0700")
+        let fileURL = workDir.appendingPathComponent("input.rgba")
+        let payload = Data([1, 2, 3, 4, 5, 6, 7, 8])
+        do {
+            try VisionOCRRecognizer.writePrivateFile(payload, to: fileURL)
+            let filePerms = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.posixPermissions]
+                as? Int) ?? 0
+            tb.expectEqual(filePerms, 0o600, "OCR input.rgba 权限应为 0600")
+            tb.expect((try? Data(contentsOf: fileURL)) == payload, "私有文件内容写全")
+            var secondWriteThrew = false
+            do {
+                try VisionOCRRecognizer.writePrivateFile(payload, to: fileURL)
+            } catch {
+                secondWriteThrew = true
+            }
+            tb.expect(secondWriteThrew, "O_EXCL：已存在文件不被覆盖")
+        } catch {
+            tb.expect(false, "写私有文件失败：\(error)")
+        }
+        try? FileManager.default.removeItem(at: workDir)
+    } else {
+        tb.expect(false, "创建 0700 OCR 工作目录失败")
+    }
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 

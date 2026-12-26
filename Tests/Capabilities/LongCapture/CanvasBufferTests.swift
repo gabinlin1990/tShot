@@ -237,6 +237,83 @@ func runCanvasBufferTests() -> Int {
         tb.expect(false, "画布释放后 CGImage 读回失败")
     }
 
+    // MARK: - 导出快照不可变（写时复制：导出后画布继续 append / memmove / realloc 不改写已导出图）
+
+    let cowSource = CanvasBuffer(width: W, maxRows: 40)
+    tb.expect(cowSource.append(frame), "COW 用例首帧 append")
+    if let snapshot = cowSource.makeCGImage() {
+        tb.expect(cowSource.appendDown(frame: nextRows, newLines: 3, crossShift: 0), "导出后画布仍可继续 append")
+        if let snapBack = PixelBuffer(cgImage: snapshot) {
+            tb.expect(snapBack == frame, "导出后继续 append 不改写已导出 CGImage")
+        } else {
+            tb.expect(false, "COW 快照读回失败")
+        }
+        tb.expect(cowSource.equals(PixelBuffer(width: W, height: H + 3,
+                                               pixels: frame.pixels + nextRows.pixels)),
+                  "COW 后画布本身内容正确")
+    } else {
+        tb.expect(false, "COW 导出失败")
+    }
+
+    let cowUp = CanvasBuffer(width: W, maxRows: 40)
+    tb.expect(cowUp.append(frame), "COW 向上用例首帧")
+    if let upSnapshot = cowUp.makeCGImage() {
+        tb.expect(cowUp.prepareUpward(), "导出后 prepareUpward 触发写时复制并成功")
+        if let upBack = PixelBuffer(cgImage: upSnapshot) {
+            tb.expect(upBack == frame, "prepareUpward memmove 不改写已导出图像")
+        } else {
+            tb.expect(false, "COW 向上快照读回失败")
+        }
+    } else {
+        tb.expect(false, "COW 向上导出失败")
+    }
+
+    // 导出后再次导出（没有写入）共享同一份存储，互相不干扰
+    let cowTwice = CanvasBuffer(width: W, maxRows: 16)
+    tb.expect(cowTwice.append(frame), "COW 双导出首帧")
+    if let imgA = cowTwice.makeCGImage(), let imgB = cowTwice.makeCGImage(),
+       let backA = PixelBuffer(cgImage: imgA), let backB = PixelBuffer(cgImage: imgB) {
+        tb.expect(backA == frame && backB == frame, "连续两次导出均可读且一致")
+    } else {
+        tb.expect(false, "COW 连续导出失败")
+    }
+
+    // PixelBuffer 导出后改写源数组（触发 Array CoW）不应影响已导出图像
+    var mutableSource = cbContent(width: W, height: 4, seed: 77)
+    if let pbImage = mutableSource.makeCGImage() {
+        mutableSource.pixels[0] = mutableSource.pixels[0] &+ 1
+        if let pbBack = PixelBuffer(cgImage: pbImage) {
+            tb.expect(pbBack == cbContent(width: W, height: 4, seed: 77),
+                      "PixelBuffer 导出后改写源数组不影响已导出图像（CoW）")
+        } else {
+            tb.expect(false, "PixelBuffer CoW 快照读回失败")
+        }
+    } else {
+        tb.expect(false, "PixelBuffer CoW 导出失败")
+    }
+
+    // MARK: - appendUp 边界校验 / ImageTranspose 乘法溢出
+
+    let upGuard = CanvasBuffer(width: W, maxRows: 10)
+    let smallUpFrame = cbContent(width: W, height: 6, seed: 61)
+    tb.expect(upGuard.append(smallUpFrame), "appendUp 边界用例首帧")
+    tb.expect(upGuard.prepareUpward(), "appendUp 边界用例 prepareUpward")
+    let tallBandSource = CanvasBuffer(width: W, maxRows: 20)
+    tb.expect(tallBandSource.append(cbContent(width: W, height: 12, seed: 62)), "appendUp 边界用例源帧")
+    tb.expect(!upGuard.appendUp(frame: tallBandSource.view, newLines: 1, topBand: 10, trailingBand: 0),
+              "topBand 超过当前画布高度 / 超 maxRows → appendUp 拒绝")
+    tb.expectEqual(upGuard.height, 6, "appendUp 拒绝后高度不变")
+    tb.expect(upGuard.appendUp(frame: tallBandSource.view, newLines: 1, topBand: 0, trailingBand: 0,
+                               crossShift: 1), "合法的 appendUp 仍可执行")
+    tb.expectEqual(upGuard.height, 7, "合法 appendUp 后高度 +1")
+
+    let overflowView = CanvasView(base: CanvasView.emptyPointer,
+                                  width: Int.max / 2, height: Int.max / 2)
+    let overflowTransposed = ImageTranspose.transposed(overflowView)
+    tb.expect(overflowTransposed.width == 0 && overflowTransposed.height == 0 &&
+              overflowTransposed.pixels.isEmpty,
+              "ImageTranspose 尺寸乘法溢出时返回空图而不崩溃")
+
     // MARK: - 兜底内存后端（TSHOT_CANVAS_RAM=1 语义）等价
 
     setenv("TSHOT_CANVAS_RAM", "1", 1)
@@ -270,6 +347,27 @@ func runCanvasBufferTests() -> Int {
         tb.expect(ramUpBack == ramUp.toPixelBuffer(), "内存后端向上画布 CGImage 读回一致")
     } else {
         tb.expect(false, "内存后端向上画布 CGImage 失败")
+    }
+
+    // 内存后端导出后再扩容（realloc）：旧存储被快照保留，已导出 CGImage 内容不变
+    setenv("TSHOT_CANVAS_RAM", "1", 1)
+    let cowRam = CanvasBuffer(width: W, maxRows: 300)
+    unsetenv("TSHOT_CANVAS_RAM")
+    tb.expect(cowRam.append(frame), "COW 内存后端首帧")
+    if let ramSnapshot = cowRam.makeCGImage() {
+        var ramAppendOK = true
+        for i in 0..<20 {
+            let rows = cbContent(width: W, height: 13, seed: i + 200)
+            ramAppendOK = ramAppendOK && cowRam.appendDown(frame: rows, newLines: 13, crossShift: 0)
+        }
+        tb.expect(ramAppendOK, "COW 内存后端导出后扩容追加成功")
+        if let ramBack = PixelBuffer(cgImage: ramSnapshot) {
+            tb.expect(ramBack == frame, "内存后端 realloc 不改写已导出 CGImage")
+        } else {
+            tb.expect(false, "COW 内存后端快照读回失败")
+        }
+    } else {
+        tb.expect(false, "COW 内存后端导出失败")
     }
 
     // 超出初始容量（触发内存后端 realloc）仍正确
