@@ -87,7 +87,7 @@ bash scripts/make-release.sh --notes-file <当前版本说明.md>
 ```
 
 输出：
-- `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；Apple Development 签名保留 TCC 授权；设 `TSHOT_ADHOC=1` 退回 ad-hoc）
+- `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；Apple Development 签名保留 TCC 授权；已关闭基础 entitlements 注入去掉 `get-task-allow` 并启用 Hardened Runtime，打包脚本断言签名 flags 带 runtime 且无 `get-task-allow`；设 `TSHOT_ADHOC=1` 退回 ad-hoc）
 - `build/release/appcast.json`（`version` / `minOS` / `zipURL` / `zipMirrors` / `sha256` / `notes` / `history` / `signature`；`zipMirrors` 在配置了 `GITEE_REPO` 时写入 Gitee 同版本 zip 地址，`history` 从 `docs/RELEASE_NOTES.md` 已归档版本生成，`signature` 由私钥签名）
 
 ## 2) 手动发版（备用 / 网页上传）
@@ -135,6 +135,6 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 
 ## 4) 用户安装
 
-发布包使用 Apple Development 证书签名，同一签名身份下的更新会保留「屏幕录制」等 TCC 授权。
+发布包使用 Apple Development 证书签名（已启用 Hardened Runtime、无 `get-task-allow`；仍未公证），同一签名身份下的更新会保留「屏幕录制」等 TCC 授权。
 用户从 Releases 下载 zip 解压后，把 `tShot.app` 拖进「应用程序」；首次打开如果被 Gatekeeper 拦下，
 在 Finder 里「右键 → 打开」或在系统设置 → 隐私与安全性里点「仍要打开」确认一次即可。

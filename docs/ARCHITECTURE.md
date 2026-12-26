@@ -63,7 +63,7 @@ docs/                   # 文档（本目录）
 ```
 快捷指令 AppIntents / tshot:// URL
   → AutomationURLParser 解析成 AutomationCommand（8 个动作，`Domain/AutomationCommand.swift`）
-  → AppDelegate+Automation 统一路由：AutomationPolicy 按各 flow 的 isBusy 判互斥（忙碌拒绝）
+  → AppDelegate+Automation 统一路由：URL 来源先过 `AutomationURLPolicy` 确认（快捷指令跳过；默认需确认，允许一次 / 总是允许 / 拒绝，默认拒绝；仅总是允许持久化）；AutomationPolicy 按各 flow 的 isBusy 判互斥（忙碌拒绝）
   → 复用现有入口方法（startCapture / startFullScreenCapture / startWindowCapture / startOCR /
     startColorPicker / pinLatestScreenshot / openHistoryWindow / repeatLastCapture）
 ```
@@ -72,6 +72,7 @@ docs/                   # 文档（本目录）
 - 快捷指令（`App/AutomationIntents.swift`）：每个动作一个 `AppIntent`，只把命令交给同一路由；标题 / 描述 / 短语走系统本地化资源（en / zh-Hans `Localizable.strings`），不另起业务文案。
 - 只触发不返回结果；录制控制不在自动化动作表内。
 - 互斥：8 个动作都要求流程空闲（`AutomationCommand.requiresIdleFlows == true`，贴图 / 历史窗口在截图 / 录屏 / 取色占用时也拒绝）；冷启动未就绪前的命令进 `PendingAutomationQueue`（上限 8，超限丢最旧并保留原始来源 `.url` / `.shortcut` 与顺序），快捷指令未就绪时返回 `.appNotReady`（命令仍入队等待补发）。
+- 确认：`AutomationURLPolicy`（纯逻辑可单测）——`tshot://` URL 可被任意本机进程 / 网页触发，默认需要用户确认；主线程弹确认框默认「拒绝」（Return / Esc / 关窗都是拒绝），可选「允许一次」或「总是允许」；仅「总是允许」写 `UserDefaults`（`tShot.automation.urlAllowAlways`）后续直接放行，快捷指令来源不弹确认；忙碌时直接按互斥拒绝、不弹确认框。
 
 ## 能力层一览
 

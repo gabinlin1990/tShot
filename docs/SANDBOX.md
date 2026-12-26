@@ -60,7 +60,7 @@
   - ⚠️ 沙盒下全局鼠标监听可能被系统限制（要求「输入监控」授权或静默失败）；如果完全不出光圈，记录现象 → 考虑降级/关闭该功能
 - [ ] **长截图**：滚动监测 + 拼接 + 预览面板「贴图」出口正常
 - [ ] **暂存目录**：`~/Library/Containers/<bundle-id>/Data/Library/Application Support/tShot/shelf` 有 PNG + index.json
-- [ ] **诊断信息**：状态栏菜单「拷贝诊断信息」能拷贝；文本里屏幕录制权限显示正确
+- [ ] **诊断信息**：状态栏菜单「拷贝诊断信息」能拷贝；文本里屏幕录制权限显示正确，自动保存 / 录屏目录等路径已脱敏为 `~/…` 或 `…`（不出现用户名与目录名）
 - [ ] **从旧版（非沙盒）升级**：首次会提示引导/重置默认；旧 `~/Library/Application Support/tShot/shelf` 文件不影响新容器
 
 ## 上架前仍待办
@@ -69,7 +69,7 @@
 
 - [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（测试 target 为 `io.github.gabinlin1990.tshotTests`；改 ID 会再重置一次 UserDefaults 域，需要迁移策略）
 - [x] 通用二进制：Release 默认 `arm64 + x86_64`（已实测双架构，见 [DEVELOPMENT.md](DEVELOPMENT.md)）
-- [ ] Hardened Runtime（上架 / 公证需要；当前 Release 签名用 Apple Development，Team `47P7D42GZW`）
-- [ ] App Store 发布证书（Apple Distribution）与公证（notarization）
+- [x] Hardened Runtime（工程 Release 配置 `ENABLE_HARDENED_RUNTIME=YES`，发布包签名去掉 `get-task-allow`：`make-release.sh` 用 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` 并断言产物无 `get-task-allow` 且带 runtime flag；当前仍用 Apple Development 证书签名、未做公证）
+- [ ] 公证（notarization）与 App Store 发布证书（Apple Distribution）
 - [ ] App Store Connect 物料：截图 / 预览 / 描述 / 关键词 / 隐私政策链接 / Review Notes
 - [ ] TestFlight 内测

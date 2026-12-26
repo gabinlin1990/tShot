@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 安全（R2 评估 P0/P1 修复）
+- **更新安全（TOCTOU / 验签 fail-closed / 输入上限）**：安装改为先复制到目标目录 staging 副本，暂存后与旧 App 移走后各验签一次（去掉 250ms sleep 空窗），回滚前先验备份；验签 fail-closed（`identifier + anchor apple generic + leaf[subject.OU] == Team` requirement、Team 策略、嵌套代码与全架构严格校验，拒绝非法字符注入、Release 下无 Team 不回退 ad-hoc）；元数据响应体积上限按 Content-Length 与累计字节拦截（`responseTooLarge`）；Gitee API / appcast 仅允许 https 且 host 限定 `gitee.com` 白名单（拒绝 user-info）；`unzip` 清单大小 / 条目数 / 解压总字节与文件数上限，超限整包拒绝
+- **录屏并发与落盘安全**：`ScreenRecorder` stop 排空竞态修复（帧入队进锁、停止中到达的帧不再写入收尾文件、deinit 兜底停流取消）；`ScreenCaptureKitStream` 适配器加锁；start 状态机与回滚（启动中重复 start / stop / cancel 不发布 `recording=true`、不留幽灵录制，回滚停流 / 停麦克风 / 停摄像头 / 取消写入器）；保存面板取消 / 失败保留临时文件与预览窗（可重试或明确丢弃）；复制剪贴板校验 `clearContents` / `setData` 返回值，失败抛错不留半成品；`RecordingOutput.install` 失败路径提示真实保留路径
+- **长截图完成顺序**：`LongCaptureController.complete` / `pinToScreen` 先编码 / 贴图成功再 `finish()`（编码或贴图失败保留画布与会话可重试，不丢未保存长图）
+- **发布包签名**：`make-release.sh` 关闭基础 entitlements 注入（`CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO`）去掉 `get-task-allow`，工程 Release 开 `ENABLE_HARDENED_RUNTIME=YES`；打包前断言产物无 `get-task-allow` 且带 Hardened Runtime flag，不满足非 0 退出（仍 Apple Development 签名，未公证）
+- **`tshot://` URL 来源确认**：URL 触发动作默认弹确认（拒绝默认 / Esc、允许一次、总是允许；仅「总是允许」持久化，拒绝不入队不执行）；快捷指令来源不变；纯逻辑 `AutomationURLPolicy`
+- **隐私与健壮性**：`PrivacyInfo.xcprivacy` 补 `SystemBootTime` 访问声明；诊断信息路径脱敏（家目录 → `~/…`、其它路径 → `…`，不泄露用户名 / 目录名）；日志路径与错误详情改 `.private`；`PixelBuffer` / `ScreenSnapshot` 尺寸字节数乘法溢出检查；`CVPixelBufferLock` 返回值校验；`OCRHelper` 原始 RGBA 请求边界（尺寸 / 行步长 / 字节数上限与溢出拒绝）
+- 测试：`UpdateTests` 319 → 394、`RecordingTests` 160 → 203、`OutputFormatTests` 249 → 268、`AutomationCommandTests` 96 → 177、`OCRTests` 127 → 143、`ScreenSnapshotTests` 53 → 60、`LaunchGuideDiagnosticsTests` 103 → 115、`StitchTests` 51 → 54、`BlockRegistrationTests` 57 → 50；全量 68 组 / 8040 项；`docs/TESTING.md` 同步
+
 ## [1.0.62] - 2026-12-26
 
 ### 修复（静态审计 P0）：录屏失败不再删唯一成品 / 更新验签加固 / 暂存索引抗损坏 / ScreenRecorder 数据竞争
