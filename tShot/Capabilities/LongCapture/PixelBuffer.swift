@@ -37,7 +37,9 @@ struct PixelBuffer: Equatable, Sendable {
         (y * width + x) * 4
     }
 
-    /// 借用像素数组的只读视图（不拷贝；只在 pixels 不被改动的作用域里用）
+    /// 借用像素数组的只读视图（不拷贝）
+    /// 安全前提：仅在 `self` 存活且 `pixels` 不被改写（给数组赋新值 / 原地修改都会触发 CoW）
+    /// 的同步作用域内使用；不要长期保存返回的 `CanvasView`。
     var view: CanvasView { CanvasView(pixelBuffer: self) }
 }
 
@@ -76,19 +78,26 @@ extension PixelBuffer {
     /// 像素缓冲 → CGImage（最终产出长图时用）。**不复制像素**：
     /// CGDataProvider 直接用我们数组的内存指针，并在 releaseData 回调里放掉数组
     ///（旧写法 `Data(pixels) as CFData` 会把整幅画布再拷一份——1920×20000 就是 +150MB 临时峰值）。
+    /// 生命周期：`PixelStorage` 强持有不可变数组副本，调用方之后改自己的 `PixelBuffer.pixels`
+    /// 会触发 Array 写时复制，不会改动已导出图像引用的内存。
     func makeCGImage() -> CGImage? {
         guard width > 0, height > 0, pixels.count == width * height * 4 else { return nil }
-        guard let storage = PixelStorage(pixels) else { return nil }
+        let storage = PixelStorage(pixels)
         let info = Unmanaged.passRetained(storage).toOpaque()
-        guard let provider = CGDataProvider(
-            dataInfo: info,
-            data: storage.pointer,
-            size: pixels.count,
-            releaseData: { info, _, _ in
-                guard let info else { return }
-                Unmanaged<PixelStorage>.fromOpaque(info).release()
-            }
-        ) else {
+        // 在数组的 withUnsafeBufferPointer 作用域内把基址交给 provider；
+        // provider 会一直持有这段不可变存储，直到 releaseData 放掉 PixelStorage。
+        let provider = storage.withUnsafePointer { pointer in
+            CGDataProvider(
+                dataInfo: info,
+                data: UnsafeRawPointer(pointer),
+                size: pixels.count,
+                releaseData: { info, _, _ in
+                    guard let info else { return }
+                    Unmanaged<PixelStorage>.fromOpaque(info).release()
+                }
+            )
+        }
+        guard let provider else {
             Unmanaged<PixelStorage>.fromOpaque(info).release()
             return nil
         }
@@ -108,14 +117,21 @@ extension PixelBuffer {
     }
 }
 
-/// 给 CGDataProvider 保活的像素数组（数组不删、内存指针就一直有效；别人持副本想改会触发 CoW，不动我们这块）
+/// 给 CGDataProvider 保活的像素数组（数组不删、内存指针就一直有效；别人持副本想改会触发 CoW，不动我们这块）。
+/// 安全前提：`pixels` 是 `let` 不可变数组且由本对象强持有——Swift Array 的连续存储地址在数组释放前不变，
+/// 外部持有相同值想改写会另分配缓冲（CoW），不会影响这里。
 private final class PixelStorage {
     let pixels: [UInt8]
-    let pointer: UnsafePointer<UInt8>
 
-    init?(_ pixels: [UInt8]) {
-        guard let base = pixels.withUnsafeBufferPointer({ $0.baseAddress }) else { return nil }
+    init(_ pixels: [UInt8]) {
         self.pixels = pixels
-        self.pointer = base
+    }
+
+    /// 在闭包作用域内提供基址（指针只在闭包内使用；provider 由不可变数组保活）
+    func withUnsafePointer<R>(_ body: (UnsafePointer<UInt8>) -> R?) -> R? {
+        pixels.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return nil }
+            return body(base)
+        }
     }
 }

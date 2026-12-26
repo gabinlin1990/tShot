@@ -1,10 +1,12 @@
+import Darwin
 import Foundation
 
 /// 自动滚动闭环调参用的本地遥测（仅调试用）。
 ///
 /// 开启方式：环境变量 `TSHOT_AUTOSCROLL_TRACE=1`（值按 `AutoScrollFeature.parseBool` 口径解析）。
 /// 可选 `TSHOT_AUTOSCROLL_TRACE_PATH=/path/to.jsonl` 指定落盘文件；沙箱下只能写容器内路径，
-/// 所以默认写容器临时目录的 `autoscroll-trace.jsonl`（第一次写盘时把完整路径打到系统日志：
+/// 所以默认写容器临时目录的 `autoscroll-trace-<pid>.jsonl`（文件名带 pid + O_EXCL + 0600 创建，
+/// 避免固定路径被其他进程抢先 / 符号链接劫持；第一次写盘时把完整路径打到系统日志：
 /// `log stream --predicate 'eventMessage CONTAINS "AutoScrollTrace"'`）。
 ///
 /// 每条一行 JSON：`ev` 事件名 + `t`（墙钟 epoch 毫秒）+ `mono`（开机秒×1000，防墙钟跳变）+ `seq`。
@@ -19,6 +21,8 @@ final class AutoScrollTrace {
 
     private let enabled: Bool
     private let filePath: String?
+    /// 自定义路径由用户显式指定，每次启动截断重建；默认路径带 pid 且 O_EXCL 独占创建
+    private let isCustomPath: Bool
     private let queue = DispatchQueue(label: "tShot.autoscroll.trace", qos: .utility)
     private var handle: FileHandle?
     private var seq = 0
@@ -30,8 +34,10 @@ final class AutoScrollTrace {
         if let custom = env[Self.pathEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !custom.isEmpty {
             filePath = custom
+            isCustomPath = true
         } else {
-            filePath = NSTemporaryDirectory() + "autoscroll-trace.jsonl"
+            filePath = NSTemporaryDirectory() + "autoscroll-trace-\(getpid()).jsonl"
+            isCustomPath = false
         }
     }
 
@@ -55,15 +61,19 @@ final class AutoScrollTrace {
         }
     }
 
-    /// 只在 trace 队列上调用：首次写入时截断建文件（每次启动一条新日志）
+    /// 只在 trace 队列上调用：首次写入时建文件（每次启动一条新日志）
     private func append(_ data: Data) {
         if handle == nil {
             guard let filePath else { return }
-            let fm = FileManager.default
-            try? fm.removeItem(atPath: filePath)
-            fm.createFile(atPath: filePath, contents: nil)
-            handle = FileHandle(forWritingAtPath: filePath)
-            guard handle != nil else { return }
+            // 默认路径：O_EXCL 独占创建 + 0600（不跟随已存在符号链接，也不覆盖其他进程文件）；
+            // 自定义路径：按用户显式选择截断重建，同样收口为 0600。
+            let flags = isCustomPath
+                ? (O_WRONLY | O_CREAT | O_TRUNC)
+                : (O_WRONLY | O_CREAT | O_EXCL)
+            let fd = open(filePath, flags, mode_t(S_IRUSR | S_IWUSR))
+            guard fd >= 0 else { return }
+            _ = fchmod(fd, mode_t(S_IRUSR | S_IWUSR))
+            handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         }
         if !didLogPath {
             didLogPath = true

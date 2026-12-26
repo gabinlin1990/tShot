@@ -449,10 +449,9 @@ enum BlockRegistration {
             var votes: [Vote] = []
             var ambiguousBlocks = 0
 
-            // 热循环（每帧 32 块 × 几百个位置 × 512 像素 ZNCC）：先拿数组基址去掉逐元素边界检查
-            let fieldBase = frameField.withUnsafeBufferPointer { $0.baseAddress! }
-            let integralBase = frameIntegral.withUnsafeBufferPointer { $0.baseAddress! }
-            let integralSqBase = frameIntegralSq.withUnsafeBufferPointer { $0.baseAddress! }
+            // 热循环（每帧 32 块 × 几百个位置 × 512 像素 ZNCC）：先拿数组基址去掉逐元素边界检查。
+            // 指针只在 withUnsafeBufferPointer 闭包内有效：整个块匹配循环放进嵌套闭包，
+            // 不让 baseAddress 逃出作用域（旧写法提前取到闭包外是未定义行为）。
             let integralStride = gridCols + 1
             let blockPixelCount = Double(blockHeight * blockWidth)
             // 只有 ≥ 这个分数的峰才可能参与「第二峰」判断（bestScore 至少 znccThreshold）
@@ -460,102 +459,111 @@ enum BlockRegistration {
 
             let focusHint: Int? = (mode == .narrow ? focusNewLines : nil)
 
-            for block in blocks {
-                // 有提示时把这块的搜索窗口缩到「块顶 - 估计位移」附近；缩完为空就跳过这块
-                var blockSearchStart = searchStart
-                var blockSearchEnd = searchEnd
-                if let hint = focusHint {
-                    let center = direction == .down ? block.line - hint : block.line + hint
-                    blockSearchStart = max(searchStart, center - focusRadius)
-                    blockSearchEnd = min(searchEnd, center + focusRadius)
-                    if blockSearchStart > blockSearchEnd { continue }
-                }
-                var bestScore = -Double.infinity
-                var bestLine = 0
-                var bestCross = block.cross
-                var bestDxPx = 0
-                // 记录每个 (line, dx) 的得分，用于检测相距较远的第二峰
-                struct Peak {
-                    let line: Int
-                    let cross: Int
-                    let score: Double
-                }
-                var peaks: [Peak] = []
-                peaks.reserveCapacity(64)
+            frameField.withUnsafeBufferPointer { fieldBuffer in
+                frameIntegral.withUnsafeBufferPointer { integralBuffer in
+                    frameIntegralSq.withUnsafeBufferPointer { integralSqBuffer in
+                        guard let fieldBase = fieldBuffer.baseAddress,
+                              let integralBase = integralBuffer.baseAddress,
+                              let integralSqBase = integralSqBuffer.baseAddress else { return }
+                        for block in blocks {
+                            // 有提示时把这块的搜索窗口缩到「块顶 - 估计位移」附近；缩完为空就跳过这块
+                            var blockSearchStart = searchStart
+                            var blockSearchEnd = searchEnd
+                            if let hint = focusHint {
+                                let center = direction == .down ? block.line - hint : block.line + hint
+                                blockSearchStart = max(searchStart, center - focusRadius)
+                                blockSearchEnd = min(searchEnd, center + focusRadius)
+                                if blockSearchStart > blockSearchEnd { continue }
+                            }
+                            var bestScore = -Double.infinity
+                            var bestLine = 0
+                            var bestCross = block.cross
+                            var bestDxPx = 0
+                            // 记录每个 (line, dx) 的得分，用于检测相距较远的第二峰
+                            struct Peak {
+                                let line: Int
+                                let cross: Int
+                                let score: Double
+                            }
+                            var peaks: [Peak] = []
+                            peaks.reserveCapacity(64)
 
-                block.values.withUnsafeBufferPointer { blockValues in
-                    let bv = blockValues.baseAddress!
-                    for ny in blockSearchStart...blockSearchEnd {
-                        for dxCell in -maxCrossCells...maxCrossCells {
-                            let nx = block.cross + dxCell
-                            guard nx >= 0, nx + blockWidth <= gridCols else { continue }
-                            let a = ny * integralStride + nx
-                            let b = a + blockWidth
-                            let c = (ny + blockHeight) * integralStride + nx
-                            let d = c + blockWidth
-                            let sum = integralBase[d] - integralBase[b] - integralBase[c] + integralBase[a]
-                            let sumSq = integralSqBase[d] - integralSqBase[b] - integralSqBase[c] + integralSqBase[a]
-                            let windowMean = sum / blockPixelCount
-                            let windowVariance = sumSq / blockPixelCount - windowMean * windowMean
-                            guard windowVariance > 1e-4 else { continue }
-                            let windowVar = windowVariance * blockPixelCount
-                            let dxPx = abs(dxCell) * ds
-                            guard dxPx <= maxCrossPx else { continue }
-                            // ZNCC（内联 + 裸指针；公式与 BlockRegistration.zncc 完全一致）
-                            var dot = 0.0
-                            var k = 0
-                            for row in 0..<blockHeight {
-                                var fi = (ny + row) * gridCols + nx
-                                for _ in 0..<blockWidth {
-                                    dot += Double(bv[k]) * Double(fieldBase[fi])
-                                    k += 1
-                                    fi += 1
+                            block.values.withUnsafeBufferPointer { blockValues in
+                                let bv = blockValues.baseAddress!
+                                for ny in blockSearchStart...blockSearchEnd {
+                                    for dxCell in -maxCrossCells...maxCrossCells {
+                                        let nx = block.cross + dxCell
+                                        guard nx >= 0, nx + blockWidth <= gridCols else { continue }
+                                        let a = ny * integralStride + nx
+                                        let b = a + blockWidth
+                                        let c = (ny + blockHeight) * integralStride + nx
+                                        let d = c + blockWidth
+                                        let sum = integralBase[d] - integralBase[b] - integralBase[c] + integralBase[a]
+                                        let sumSq = integralSqBase[d] - integralSqBase[b] - integralSqBase[c] + integralSqBase[a]
+                                        let windowMean = sum / blockPixelCount
+                                        let windowVariance = sumSq / blockPixelCount - windowMean * windowMean
+                                        guard windowVariance > 1e-4 else { continue }
+                                        let windowVar = windowVariance * blockPixelCount
+                                        let dxPx = abs(dxCell) * ds
+                                        guard dxPx <= maxCrossPx else { continue }
+                                        // ZNCC（内联 + 裸指针；公式与 BlockRegistration.zncc 完全一致）
+                                        var dot = 0.0
+                                        var k = 0
+                                        for row in 0..<blockHeight {
+                                            var fi = (ny + row) * gridCols + nx
+                                            for _ in 0..<blockWidth {
+                                                dot += Double(bv[k]) * Double(fieldBase[fi])
+                                                k += 1
+                                                fi += 1
+                                            }
+                                        }
+                                        let numerator = dot - blockPixelCount * block.mean * windowMean
+                                        let denominator = (block.variance * windowVar).squareRoot()
+                                        guard denominator > 1e-9 else { continue }
+                                        let score = numerator / denominator
+                                        if score >= peakKeepThreshold {
+                                            peaks.append(Peak(line: ny, cross: nx, score: score))
+                                        }
+                                        if score > bestScore {
+                                            bestScore = score
+                                            bestLine = ny
+                                            bestCross = nx
+                                            bestDxPx = dxPx
+                                        }
+                                    }
                                 }
                             }
-                            let numerator = dot - blockPixelCount * block.mean * windowMean
-                            let denominator = (block.variance * windowVar).squareRoot()
-                            guard denominator > 1e-9 else { continue }
-                            let score = numerator / denominator
-                            if score >= peakKeepThreshold {
-                                peaks.append(Peak(line: ny, cross: nx, score: score))
+                            guard bestScore >= znccThreshold else { continue }
+                            guard bestDxPx <= maxCrossPx else { continue }
+
+                            // 双峰过滤：离最佳峰足够远的第二峰如果也很高 → 这个块不可信，丢弃
+                            var secondPeak = -Double.infinity
+                            for peak in peaks {
+                                if abs(peak.line - bestLine) > peakSeparation {
+                                    secondPeak = max(secondPeak, peak.score)
+                                }
                             }
-                            if score > bestScore {
-                                bestScore = score
-                                bestLine = ny
-                                bestCross = nx
-                                bestDxPx = dxPx
+                            if secondPeak >= bestScore - bimodalMargin {
+                                ambiguousBlocks += 1
+                                continue
                             }
+
+                            // 向下：seamY = nextTop + (frameLines - baseTop) → newLines = frameLines - seamY
+                            // 向上：新内容从顶部进，旧内容下移 → newLines = nextTop - baseTop
+                            let shiftPx: Int
+                            if direction == .down {
+                                let seam = BlockRegistration.seamY(nextBlockStart: bestLine, deltaBottom: block.deltaBottom)
+                                guard seam < frameLines else { continue }
+                                shiftPx = frameLines - seam
+                            } else {
+                                shiftPx = bestLine - block.line
+                            }
+                            guard shiftPx > 0 else { continue }
+                            let crossCells = bestCross - block.cross
+                            votes.append(Vote(shiftPx: shiftPx, crossCells: crossCells, score: bestScore))
                         }
                     }
                 }
-                guard bestScore >= znccThreshold else { continue }
-                guard bestDxPx <= maxCrossPx else { continue }
-
-                // 双峰过滤：离最佳峰足够远的第二峰如果也很高 → 这个块不可信，丢弃
-                var secondPeak = -Double.infinity
-                for peak in peaks {
-                    if abs(peak.line - bestLine) > peakSeparation {
-                        secondPeak = max(secondPeak, peak.score)
-                    }
-                }
-                if secondPeak >= bestScore - bimodalMargin {
-                    ambiguousBlocks += 1
-                    continue
-                }
-
-                // 向下：seamY = nextTop + (frameLines - baseTop) → newLines = frameLines - seamY
-                // 向上：新内容从顶部进，旧内容下移 → newLines = nextTop - baseTop
-                let shiftPx: Int
-                if direction == .down {
-                    let seam = BlockRegistration.seamY(nextBlockStart: bestLine, deltaBottom: block.deltaBottom)
-                    guard seam < frameLines else { continue }
-                    shiftPx = frameLines - seam
-                } else {
-                    shiftPx = bestLine - block.line
-                }
-                guard shiftPx > 0 else { continue }
-                let crossCells = bestCross - block.cross
-                votes.append(Vote(shiftPx: shiftPx, crossCells: crossCells, score: bestScore))
             }
 
             guard votes.count >= minVotes else {

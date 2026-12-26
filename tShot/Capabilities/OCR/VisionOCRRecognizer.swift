@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -20,10 +21,8 @@ struct VisionOCRRecognizer: OCRRecognizing {
         try Task.checkCancellation()
         guard image.width > 0, image.height > 0 else { throw OCRError.invalidImage }
 
-        // 一次性工作目录：请求/图片都放这里，结束（含抛错/取消）即删
-        let workDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tshot-ocr-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        // 一次性私有工作目录（0700）：请求/图片都放这里，结束（含抛错/取消）即删
+        let workDir = try Self.makePrivateWorkDirectory()
         defer { try? FileManager.default.removeItem(at: workDir) }
 
         // 优先写原始 RGBA 字节：helper 直接按字节建 CGImage 给 Vision，省掉主进程 PNG 编码 + 子进程 PNG 解码
@@ -44,11 +43,13 @@ struct VisionOCRRecognizer: OCRRecognizing {
             guard CGImageDestinationFinalize(destination) else {
                 throw OCRError.recognitionFailed(L10n.t("无法写入待识别的图像。", "Could not write the image for recognition."))
             }
+            // 整屏像素文件收口为仅当前用户可读写（0600）
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inputURL.path)
             request = OCRHelper.makeRequest(inputPath: inputURL.path, options: options)
         }
 
         let requestURL = workDir.appendingPathComponent("request.json")
-        try JSONEncoder().encode(request).write(to: requestURL)
+        try Self.writePrivateFile(JSONEncoder().encode(request), to: requestURL)
 
         let data = try await Self.runHelper(requestPath: requestURL.path)
         switch OCRHelper.decodePayload(data) {
@@ -77,10 +78,48 @@ struct VisionOCRRecognizer: OCRRecognizing {
         // bytesNoCopy 只借用上下文内存，context 仍活到函数结束，这里同步写完即可
         let data = Data(bytesNoCopy: base, count: bytesPerRow * height, deallocator: .none)
         do {
-            try data.write(to: rawURL, options: [])
+            // 0600 独占创建：整屏 RGBA 像素只允许当前用户读写
+            try Self.writePrivateFile(data, to: rawURL)
             return rawURL
         } catch {
             return nil
+        }
+    }
+
+    // MARK: - 私有临时文件（0700 目录 / 0600 文件）
+
+    /// 建一次性私有工作目录（权限 0700，仅当前用户可访问）
+    static func makePrivateWorkDirectory() throws -> URL {
+        let workDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tshot-ocr-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        // 显式 chmod 收口（防止继承 / umask 等因素放宽权限）
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: workDir.path)
+        return workDir
+    }
+
+    /// 以 0600 权限独占创建并写满整个文件（O_EXCL 防止符号链接 / 已有文件被劫持）
+    static func writePrivateFile(_ data: Data, to url: URL) throws {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+        guard fchmod(fd, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset < raw.count {
+                let written = write(fd, base.advanced(by: offset), raw.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                offset += written
+            }
         }
     }
 

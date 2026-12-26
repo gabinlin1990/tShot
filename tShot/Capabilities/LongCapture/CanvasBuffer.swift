@@ -5,6 +5,10 @@ import Foundation
 /// 画布像素的只读视图（借用像素区，不持有、不复制）：布局与 `PixelBuffer` 一致
 ///（RGBA8 行优先，第 0 行是图像顶部）。供 `ScrollStitch` / `BlockRegistration` 直接扫描，
 /// 这样算法既吃内存里的 `PixelBuffer`（单测），也吃 `CanvasBuffer`（长截图真实画布），零拷贝。
+///
+/// 安全前提：`base` 只是借用指针，不持有底层存储。只在底层 `PixelBuffer` / `CanvasBuffer`
+/// 存活且不被改写（`CanvasBuffer` 导出快照后会写时复制换存储，原型指针仅在原存储存活期内有效）
+/// 的作用域里临时使用；不要长期保存 `CanvasView` 跨帧 / 跨线程 / 跨改写使用。
 struct CanvasView {
     let base: UnsafePointer<UInt8>
     let width: Int
@@ -35,7 +39,9 @@ struct CanvasView {
         self.height = height
     }
 
-    /// 从内存里的 `PixelBuffer` 借指针（旧 API / 单测用；借用期间 `PixelBuffer` 只读、地址稳定）
+    /// 从内存里的 `PixelBuffer` 借指针（旧 API / 单测用；借用期间 `PixelBuffer` 只读、地址稳定）。
+    /// 注意：指针只在当前借用作用域有效，调用方必须保证 `pixelBuffer` 在使用期间不被改写 / 释放，
+    /// 且得到的 `CanvasView` 不长期持有（Swift `withUnsafeBufferPointer` 的指针不保证跨闭包有效）。
     init(pixelBuffer: PixelBuffer) {
         self.width = pixelBuffer.width
         self.height = pixelBuffer.height
@@ -44,6 +50,33 @@ struct CanvasView {
             self.base = base
         } else {
             self.base = CanvasView.emptyPointer
+        }
+    }
+}
+
+/// 画布底层像素存储（mmap 映射 / 堆内存）。由 `CanvasBuffer` 持有，导出快照时通过 ARC
+/// 交给 `CGDataProvider` 共享持有；`CanvasBuffer` 在共享后首次写入前会克隆新存储（写时复制），
+/// 因此已导出的 `CGImage` 指向的内存不会被后续 append / memmove / realloc 改写或释放。
+private final class CanvasStorage {
+    var pointer: UnsafeMutableRawPointer
+    var byteCapacity: Int
+    var rowCapacity: Int
+    let isMapped: Bool
+    /// 已被 `makeCGImage()` 借给 `CGDataProvider`（之后写入前必须克隆）
+    var isShared = false
+
+    init(pointer: UnsafeMutableRawPointer, byteCapacity: Int, rowCapacity: Int, isMapped: Bool) {
+        self.pointer = pointer
+        self.byteCapacity = byteCapacity
+        self.rowCapacity = rowCapacity
+        self.isMapped = isMapped
+    }
+
+    deinit {
+        if isMapped {
+            munmap(pointer, byteCapacity)
+        } else {
+            free(pointer)
         }
     }
 }
@@ -68,17 +101,14 @@ final class CanvasBuffer {
     /// 向上滚动准备后放到映射末尾留出头部的预备空间（`prepareUpward`），之后从前端插入
     private(set) var startRow: Int = 0
 
-    /// mmap 基址/长度（内存后端为 nil/0）
-    private let mappedPointer: UnsafeMutableRawPointer?
-    private let mappedBytes: Int
-    /// 内存后端指针与已分配行数
-    private var memory: UnsafeMutableRawPointer?
-    private var memoryCapacityRows: Int = 0
+    /// 底层像素存储（映射或内存；nil = 内存后端尚未分配）。导出快照时与 CGImage 共享，
+    /// 写入前写时复制，见 `CanvasStorage`。
+    private var storage: CanvasStorage?
     /// 向上插入时暂存旧吸顶栏行（每帧复用，避免反复分配）
     private var headerScratch: [UInt8] = []
 
     /// 是否是 mmap 后端（诊断/单测用）
-    var isMapped: Bool { mappedPointer != nil }
+    var isMapped: Bool { storage?.isMapped ?? false }
 
     /// 兜底/诊断：`TSHOT_CANVAS_RAM=1` 强制走内存后端
     static var forceMemoryBackend: Bool {
@@ -90,17 +120,11 @@ final class CanvasBuffer {
         self.rowBytes = self.width * 4
         self.maxRows = max(0, maxRows)
         if !Self.forceMemoryBackend, let map = Self.makeMapping(rowBytes: rowBytes, maxRows: self.maxRows) {
-            self.mappedPointer = map.pointer
-            self.mappedBytes = map.size
+            self.storage = CanvasStorage(pointer: map.pointer, byteCapacity: map.size,
+                                         rowCapacity: self.maxRows, isMapped: true)
         } else {
-            self.mappedPointer = nil
-            self.mappedBytes = 0
+            self.storage = nil
         }
-    }
-
-    deinit {
-        if let mappedPointer { munmap(mappedPointer, mappedBytes) }
-        if let memory { free(memory) }
     }
 
     // MARK: - 后端
@@ -125,8 +149,7 @@ final class CanvasBuffer {
     }
 
     private var writableBase: UnsafeMutablePointer<UInt8>? {
-        if let mappedPointer { return mappedPointer.assumingMemoryBound(to: UInt8.self) }
-        return memory?.assumingMemoryBound(to: UInt8.self)
+        storage?.pointer.assumingMemoryBound(to: UInt8.self)
     }
 
     /// 活动画布首行（含 startRow 偏移）
@@ -136,7 +159,9 @@ final class CanvasBuffer {
     }
 
     private func flushActive() {
-        guard let mappedPointer, mappedBytes > 0, height > 0 else { return }
+        guard let storage, storage.isMapped, storage.byteCapacity > 0, height > 0 else { return }
+        let mappedPointer = storage.pointer
+        let mappedBytes = storage.byteCapacity
         let byteOffset = startRow * rowBytes
         let page = Int(getpagesize())
         let alignedOffset = byteOffset - (byteOffset % page)
@@ -147,16 +172,62 @@ final class CanvasBuffer {
         msync(mappedPointer.advanced(by: alignedOffset), length, MS_ASYNC)
     }
 
+    /// 写时复制：当前存储若已被导出快照共享，克隆一份新存储后再写。
+    /// 克隆只复制当前活动内容（保留 `startRow` 布局），旧存储继续由 CGImage 的 provider 持有。
+    private func ensureUniqueStorage() -> Bool {
+        guard let current = storage, current.isShared else { return true }
+        guard startRow >= 0, height >= 0, startRow + height <= current.rowCapacity else { return false }
+        let newStorage: CanvasStorage
+        if current.isMapped {
+            guard let map = Self.makeMapping(rowBytes: rowBytes, maxRows: maxRows) else { return false }
+            newStorage = CanvasStorage(pointer: map.pointer, byteCapacity: map.size,
+                                       rowCapacity: maxRows, isMapped: true)
+        } else {
+            let neededRows = max(1, max(current.rowCapacity, startRow + height))
+            let (bytes, overflow) = neededRows.multipliedReportingOverflow(by: rowBytes)
+            guard !overflow, bytes > 0, let raw = malloc(bytes) else { return false }
+            newStorage = CanvasStorage(pointer: raw, byteCapacity: bytes,
+                                       rowCapacity: neededRows, isMapped: false)
+        }
+        let (byteCount, overflow) = (startRow + height).multipliedReportingOverflow(by: rowBytes)
+        guard !overflow, byteCount <= newStorage.byteCapacity else { return false }
+        if height > 0 {
+            let offset = startRow * rowBytes
+            memcpy(newStorage.pointer.advanced(by: offset), current.pointer.advanced(by: offset),
+                   height * rowBytes)
+        }
+        storage = newStorage
+        return true
+    }
+
     private func ensureWritable(rows: Int) -> Bool {
-        if mappedPointer != nil { return rows <= maxRows }
-        if rows <= memoryCapacityRows { return true }
-        var cap = max(256, memoryCapacityRows)
-        while cap < rows { cap = min(maxRows, cap * 2) }
-        if cap < rows { cap = rows }
-        guard cap > memoryCapacityRows else { return false }
-        guard let grown = realloc(memory, cap * rowBytes) else { return false }
-        memory = grown
-        memoryCapacityRows = cap
+        guard rows >= 0, rows <= maxRows else { return false }
+        if rows == 0 { return true }
+        guard ensureUniqueStorage() else { return false }
+        if let storage, storage.isMapped { return true }
+        if let storage, rows <= storage.rowCapacity { return true }
+        let currentCapacity = storage?.rowCapacity ?? 0
+        var cap = min(maxRows, max(256, currentCapacity))
+        while cap < rows {
+            let doubled = cap.multipliedReportingOverflow(by: 2)
+            if doubled.overflow { cap = maxRows; break }
+            let grown = min(maxRows, doubled.partialValue)
+            guard grown > cap else { return false }
+            cap = grown
+        }
+        guard cap >= rows else { return false }
+        let (bytes, overflow) = cap.multipliedReportingOverflow(by: rowBytes)
+        guard !overflow, bytes > 0 else { return false }
+        if let storage {
+            guard let grown = realloc(storage.pointer, bytes) else { return false }
+            storage.pointer = grown
+            storage.byteCapacity = bytes
+            storage.rowCapacity = cap
+        } else {
+            guard let raw = malloc(bytes) else { return false }
+            storage = CanvasStorage(pointer: raw, byteCapacity: bytes,
+                                    rowCapacity: cap, isMapped: false)
+        }
         return true
     }
 
@@ -235,8 +306,12 @@ final class CanvasBuffer {
                   crossShift: Int = 0) -> Bool {
         guard frame.width == width, newLines > 0, height + newLines <= maxRows,
               topBand >= 0, trailingBand >= 0, trailingBand < frame.height,
+              topBand <= height,
               topBand + newLines <= frame.height - trailingBand,
-              startRow >= newLines else { return false }
+              startRow >= newLines,
+              startRow + topBand + newLines <= maxRows else { return false }
+        // 写入前确保存储可写且未与导出快照共享（写时复制）
+        guard ensureWritable(rows: startRow + height) else { return false }
         guard let storage = writableBase else { return false }
         let oldStart = startRow
         let headerBytes = topBand * rowBytes
@@ -343,8 +418,9 @@ final class CanvasBuffer {
               topBand >= 0, bottomBand >= 0, topBand + bottomBand < source.height,
               source.height - topBand - bottomBand == width,
               source.width <= maxRows else { return false }
-        startRow = 0
+        // 先确保可写（写时复制克隆会用旧 startRow 拷内容），再重置 startRow
         guard ensureWritable(rows: source.width), let storage = writableBase else { return false }
+        startRow = 0
         let sourceRowBytes = source.width * 4
         let sourceRows = source.height - topBand - bottomBand
         for y in 0..<sourceRows {
@@ -363,28 +439,34 @@ final class CanvasBuffer {
         return true
     }
 
-    /// 把内部转置画布输出回原方向（水平滚导出用；整幅新拷贝，只在完成 / 存图时调一次）
+    /// 把内部转置画布输出回原方向（水平滚导出用；写到独立的 mmap 画布再零拷贝导出，
+    /// 不再额外申请一整幅堆数组，输出尺寸乘法溢出时直接返回 nil）
     func makeTransposedCGImage() -> CGImage? {
         guard width > 0, height > 0, let base = activeBase else { return nil }
         let outW = height
         let outH = width
-        var pixels = [UInt8](repeating: 0, count: outW * outH * 4)
-        pixels.withUnsafeMutableBytes { dstRaw in
-            guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            for row in 0..<height {
-                let sourceRow = base + row * rowBytes
-                // 内部 row = 原图 x 列；写到原图第 y 行第 x 列
-                for col in 0..<width {
-                    let src = sourceRow + col * 4
-                    let dstIndex = (col * outW + row) * 4
-                    dst[dstIndex] = src[0]
-                    dst[dstIndex + 1] = src[1]
-                    dst[dstIndex + 2] = src[2]
-                    dst[dstIndex + 3] = src[3]
-                }
+        let (outRowBytes, rowOverflow) = outW.multipliedReportingOverflow(by: 4)
+        let (outBytes, byteOverflow) = outRowBytes.multipliedReportingOverflow(by: outH)
+        guard !rowOverflow, !byteOverflow, outBytes > 0 else { return nil }
+        // 输出走同款 CanvasBuffer 后端（mmap 临时文件；环境变量强制内存后端时退化 malloc）
+        let output = CanvasBuffer(width: outW, maxRows: outH)
+        guard output.width == outW, output.rowBytes == outRowBytes,
+              output.ensureWritable(rows: outH), let dstBase = output.writableBase else { return nil }
+        for row in 0..<height {
+            let sourceRow = base + row * rowBytes
+            // 内部 row = 原图 x 列；写到原图第 y 行第 x 列
+            for col in 0..<width {
+                let src = sourceRow + col * 4
+                let dstIndex = (col * outW + row) * 4
+                dstBase[dstIndex] = src[0]
+                dstBase[dstIndex + 1] = src[1]
+                dstBase[dstIndex + 2] = src[2]
+                dstBase[dstIndex + 3] = src[3]
             }
         }
-        return PixelBuffer(width: outW, height: outH, pixels: pixels).makeCGImage()
+        output.height = outH
+        output.flushActive()
+        return output.makeCGImage()
     }
 
     /// 覆盖写入一张 CGImage（长截图抓帧用：把新帧画进复用的 mmap 帧缓冲，不再每帧 malloc 10MB）。
@@ -392,8 +474,9 @@ final class CanvasBuffer {
     @discardableResult
     func replace(with image: CGImage) -> Bool {
         guard width > 0, image.width == width, image.height > 0, image.height <= maxRows else { return false }
-        startRow = 0
+        // 先确保可写（写时复制克隆会用旧 startRow 拷内容），再重置 startRow
         guard ensureWritable(rows: image.height), let base = writableBase else { return false }
+        startRow = 0
         height = image.height
         guard let ctx = CGContext(
             data: base,
@@ -441,22 +524,29 @@ final class CanvasBuffer {
         }
     }
 
-    /// 像素缓冲 → CGImage（最终产出长图时用）。**零拷贝**：provider 直接借映射内存，
-    /// 并 retain 自己直到 CGImage 释放（所以 `finish()` 清掉会话后图像仍可安全编码读取）。
+    /// 像素缓冲 → CGImage（最终产出长图时用）。**导出快照不可变**：
+    /// - 与当前画布共享底层存储（不拷贝像素），但把存储标为共享；之后画布任何写入
+    ///   （append / appendUp / prepareUpward 的 memmove / 内存后端 realloc）前先写时复制克隆，
+    ///   所以返回的 CGImage 内容永远保持导出那一刻的像素，不会悬垂也不会被后续拼接改写；
+    /// - provider 通过 ARC 持有存储对象，画布 / 会话释放后图像仍可安全编码读取。
     func makeCGImage() -> CGImage? {
-        guard width > 0, height > 0, let base = activeBase else { return nil }
-        let count = height * rowBytes
-        let info = Unmanaged.passRetained(self).toOpaque()
+        guard width > 0, height > 0, let storage, let base = activeBase else { return nil }
+        let (count, overflow) = height.multipliedReportingOverflow(by: rowBytes)
+        guard !overflow, count > 0 else { return nil }
+        let (activeOffset, offsetOverflow) = startRow.multipliedReportingOverflow(by: rowBytes)
+        guard !offsetOverflow, activeOffset + count <= storage.byteCapacity else { return nil }
+        storage.isShared = true
+        let info = Unmanaged.passRetained(storage).toOpaque()
         guard let provider = CGDataProvider(
             dataInfo: info,
             data: UnsafeRawPointer(base),
             size: count,
             releaseData: { info, _, _ in
                 guard let info else { return }
-                Unmanaged<CanvasBuffer>.fromOpaque(info).release()
+                Unmanaged<CanvasStorage>.fromOpaque(info).release()
             }
         ) else {
-            Unmanaged<CanvasBuffer>.fromOpaque(info).release()
+            Unmanaged<CanvasStorage>.fromOpaque(info).release()
             return nil
         }
         return CGImage(
@@ -521,12 +611,22 @@ final class CanvasBuffer {
 /// 纯像素转置工具（水平滚横向管线复用纵向配准 / 预览导出换向用；不依赖第三方库）
 enum ImageTranspose {
     /// 转置一个行优先 RGBA 视图：`dst.width = src.height`、`dst.height = src.width`
+    /// 尺寸 / 字节数乘法溢出时返回 0×0 空图（避免分配巨量内存或乘法 trap）。
     static func transposed(_ source: CanvasView) -> PixelBuffer {
         let outW = source.height
         let outH = source.width
-        var pixels = [UInt8](repeating: 0, count: max(0, outW * outH * 4))
-        guard outW > 0, outH > 0 else { return PixelBuffer(width: max(0, outW), height: max(0, outH), pixels: pixels) }
-        let sourceRowBytes = source.width * 4
+        let clampedW = max(0, outW)
+        let clampedH = max(0, outH)
+        guard outW > 0, outH > 0 else {
+            return PixelBuffer(width: clampedW, height: clampedH, pixels: [])
+        }
+        let (pixelCount, pixelsOverflow) = outW.multipliedReportingOverflow(by: outH)
+        let (byteCount, bytesOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+        let (sourceRowBytes, rowBytesOverflow) = outH.multipliedReportingOverflow(by: 4)
+        guard !pixelsOverflow, !bytesOverflow, !rowBytesOverflow, byteCount > 0 else {
+            return PixelBuffer(width: 0, height: 0, pixels: [])
+        }
+        var pixels = [UInt8](repeating: 0, count: byteCount)
         pixels.withUnsafeMutableBytes { dstRaw in
             guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
             for row in 0..<source.height {

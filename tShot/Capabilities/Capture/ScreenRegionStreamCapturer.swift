@@ -237,15 +237,19 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
 
     /// 挂表（只在 sampleQueue 上调）：从起流时刻重新计时，每 `checkInterval` 查一次有没有静默超时
     private func armWatchdog() {
+        // 锁内复查 stopped：startCapture 的 sampleQueue.async 可能在 stop() 之后才执行，
+        // 若此时还装定时器会留下停不掉的空转看门狗
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { return }
         let timer = DispatchSource.makeTimerSource(queue: sampleQueue)
         timer.schedule(deadline: .now() + StreamWatchdog.checkInterval,
                        repeating: StreamWatchdog.checkInterval)
         timer.setEventHandler { [weak self] in self?.checkWatchdog() }
-        lock.lock()
         watchdog = StreamWatchdog(startedAt: ProcessInfo.processInfo.systemUptime)
         watchdogTimer?.cancel()
         watchdogTimer = timer
-        lock.unlock()
+        // 锁内激活：stop() 拿锁后一定能看到并取消这个定时器
         timer.activate()
     }
 
