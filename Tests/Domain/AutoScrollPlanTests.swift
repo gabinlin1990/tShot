@@ -468,6 +468,36 @@ func runAutoScrollPlanTests() -> Int {
         tb.expect(false, "创建独立 UserDefaults suite 失败")
     }
 
+    // 调试钩子纯函数保留给测试（生产读取点由 #if DEBUG 包住；解析口径仍可单测）
+    tb.expectEqual(AutoScrollFeature.debugAutostartDelay(
+        environment: ["TSHOT_AUTO_SCROLL_AUTOSTART": "1"]), TimeInterval(1),
+        "AUTOSTART=1 → 1 秒后自动开始")
+    tb.expectEqual(AutoScrollFeature.debugAutostartDelay(
+        environment: ["TSHOT_AUTO_SCROLL_AUTOSTART": " 2.5 "]), TimeInterval(2.5),
+        "AUTOSTART 支持空白与小数")
+    tb.expectEqual(AutoScrollFeature.debugAutostartDelay(
+        environment: ["TSHOT_AUTO_SCROLL_AUTOSTART": "0"]), TimeInterval(0),
+        "AUTOSTART=0 → 立即自动开始")
+    tb.expect(AutoScrollFeature.debugAutostartDelay(environment: [:]) == nil,
+              "未设 AUTOSTART → 不自动开始")
+    tb.expect(AutoScrollFeature.debugAutostartDelay(
+        environment: ["TSHOT_AUTO_SCROLL_AUTOSTART": "-1"]) == nil,
+        "AUTOSTART 负数 → 忽略")
+    tb.expect(AutoScrollFeature.debugAutostartDelay(
+        environment: ["TSHOT_AUTO_SCROLL_AUTOSTART": "abc"]) == nil,
+        "AUTOSTART 非法值 → 忽略")
+    tb.expectEqual(AutoScrollFeature.debugAutostopSeconds(
+        environment: ["TSHOT_AUTO_SCROLL_SECONDS": "20"]), TimeInterval(20),
+        "AUTOSTOP=20 → 跑 20 秒后自己停")
+    tb.expect(AutoScrollFeature.debugAutostopSeconds(
+        environment: ["TSHOT_AUTO_SCROLL_SECONDS": "0"]) == nil,
+        "AUTOSTOP=0 → 不停")
+    tb.expect(AutoScrollFeature.debugAutostopSeconds(
+        environment: ["TSHOT_AUTO_SCROLL_SECONDS": "-3"]) == nil,
+        "AUTOSTOP 负数 → 忽略")
+    tb.expect(AutoScrollFeature.debugAutostopSeconds(environment: [:]) == nil,
+              "未设 AUTOSTOP → 不自动停")
+
     let hiddenSize = LongCapturePreviewLayout.panelSize(showsAutoScroll: false)
     tb.expectEqual(hiddenSize.width, LongCapturePreviewLayout.panelSize.width, "隐藏自动滚动不改面板宽")
     tb.expectClose(hiddenSize.height, LongCapturePreviewLayout.panelSize.height - LongCapturePreviewLayout.autoScrollRowHeight,

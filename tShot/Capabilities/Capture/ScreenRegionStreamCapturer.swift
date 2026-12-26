@@ -124,6 +124,13 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
     private var watchdog = StreamWatchdog(startedAt: 0)
     /// 看门狗的定时器（stop / 通知停止时取消；`lock` 保护）
     private var watchdogTimer: DispatchSourceTimer?
+    /// 停流收尾任务（`SCStream.stopCapture()` 本身异步）：`stop()` 同步置 stopped 并返回它，
+    /// `waitForStop()` 等系统侧真正停完（回退轮询前用；`lock` 保护）
+    private var stopTask: Task<Void, Never>?
+    /// 停流收尾任务代号：等停流期间若又登记了停流后才返回的起流回滚，`waitForStop()` 继续等新任务
+    private var stopGeneration: UInt64 = 0
+    /// 首帧带边框时重建 filter 的异步任务（`stop()` 取消；`lock` 保护）
+    private var rebuildTask: Task<Void, Never>?
 
     init(screen: NSScreen,
          selection: CGRect,
@@ -137,29 +144,48 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
     }
 
     /// 起流：建 filter + 配置（与轮询抓帧同一套排除 / 尺寸口径）→ `startCapture`。
-    /// 抛错时调用方负责回退到轮询抓帧。
+    /// 抛错时调用方负责回退到轮询抓帧；起流途中已被 `stop()` / 取消时静默返回，不再回调上层。
     /// - Parameter onReady: 选区像素尺寸就绪回调，**在 `startCapture` 之前**调用（可能在任意线程）。
     ///   为什么必须提前：`startCapture` 一返回系统就可能立刻回调第一帧，上层若到那时才知道选区尺寸，
     ///   `sourceRect` 没生效（拿回整屏）时的兜底裁剪会落空，整屏帧就被当成首帧拼进画布。
     func start(onFrame: @escaping (Frame) -> Void,
                onStop: @escaping (String) -> Void,
                onReady: @escaping (CGSize) -> Void) async throws {
-        lock.withLock {
+        let accepted = lock.withLock { () -> Bool in
+            guard !stopped else { return false }
             self.onFrame = onFrame
             self.onStop = onStop
             self.onReady = onReady
+            return true
         }
-        let plan = try await ScreenRegionCapturer.preparePlan(
-            screen: screen,
-            selection: selection,
-            includingOwnWindowNumbers: includingOwnWindowNumbers,
-            excludingOwnWindowNumbers: excludingOwnWindowNumbers
-        )
-        try await startCapture(with: plan)
+        guard accepted else { return }
+        do {
+            let plan = try await ScreenRegionCapturer.preparePlan(
+                screen: screen,
+                selection: selection,
+                includingOwnWindowNumbers: includingOwnWindowNumbers,
+                excludingOwnWindowNumbers: excludingOwnWindowNumbers
+            )
+            // preparePlan 期间被 stop / 任务被取消：不再登记流（标记/取消都要清理，不回调上层）
+            guard !Task.isCancelled, !lock.withLock({ stopped }) else {
+                if Task.isCancelled { stop() }
+                return
+            }
+            try await startCapture(with: plan)
+        } catch {
+            if Task.isCancelled || lock.withLock({ stopped }) {
+                if Task.isCancelled { stop() }
+                return
+            }
+            throw error
+        }
     }
 
-    /// 停流（同步返回；`stopCapture` 在内部异步收尾）。调用后不会再有任何回调。
-    func stop() {
+    /// 停流：同步置 stopped / 清回调 / 取消看门狗与待重建任务，返回停流收尾任务。
+    /// `stopCapture()` 是异步的：需要确认系统流已释放的调用方 await 返回任务或调 `waitForStop()`；
+    /// 置 stopped 之后任何迟到回调都会在锁内被丢掉，不再交给上层。
+    @discardableResult
+    func stop() -> Task<Void, Never>? {
         lock.lock()
         stopped = true
         let active = stream
@@ -169,9 +195,45 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         onReady = nil
         watchdogTimer?.cancel()
         watchdogTimer = nil
+        rebuildTask?.cancel()
+        rebuildTask = nil
+        let task: Task<Void, Never>?
+        if let active {
+            task = enqueueStopCaptureLocked(active)
+        } else {
+            task = stopTask
+        }
         lock.unlock()
-        guard let active else { return }
-        Task { try? await active.stopCapture() }
+        return task
+    }
+
+    /// 等 `stop()` 之后系统侧停流收尾完成（含停流后才返回的起流回滚任务）；没有停流任务时立即返回
+    func waitForStop() async {
+        while true {
+            let snapshot = lock.withLock { (task: stopTask, generation: stopGeneration) }
+            guard let task = snapshot.task else { return }
+            await task.value
+            let unchanged = lock.withLock { stopGeneration == snapshot.generation }
+            if unchanged { return }
+        }
+    }
+
+    /// 锁内登记一条流的停流收尾任务（与已有收尾合并），保证 `waitForStop()` 等到全部登记任务
+    @discardableResult
+    private func enqueueStopCaptureLocked(_ active: SCStream) -> Task<Void, Never> {
+        let task = Task<Void, Never> { _ = try? await active.stopCapture() }
+        let combined: Task<Void, Never>
+        if let previous = stopTask {
+            combined = Task {
+                await previous.value
+                await task.value
+            }
+        } else {
+            combined = task
+        }
+        stopTask = combined
+        stopGeneration &+= 1
+        return combined
     }
 
     // MARK: - 起流 / 重建
@@ -184,22 +246,47 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         config.capturesAudio = false
         let stream = SCStream(filter: plan.filter, configuration: config, delegate: self)
         // 先把这条流登记成「当前流」（帧回调据此丢掉旧流的残留帧）：起流期间已经停了就直接返回
-        let registration = lock.withLock { () -> (alreadyStopped: Bool, onReady: ((CGSize) -> Void)?) in
-            if stopped { return (true, nil) }
+        let registration = lock.withLock { () -> (accepted: Bool, onReady: ((CGSize) -> Void)?) in
+            guard !stopped else { return (false, nil) }
             self.stream = stream
-            return (false, onReady)
+            return (true, onReady)
         }
-        if registration.alreadyStopped { return }
+        guard registration.accepted else { return }
+        // 起流途中任务被取消 / stop 发生在登记之后：一律静默清理，不调用 onReady、不继续起流
+        guard !Task.isCancelled else { stop(); return }
+        guard lock.withLock({ !stopped && self.stream === stream }) else { return }
         // 尺寸先交给上层，再 startCapture：流一起来系统就可能立刻回调帧（首帧边框自检重建 filter 时
         // 也走这里，所以放在 startCapture 里而不是 start 里，重建后换的尺寸同样能送上去）
         registration.onReady?(plan.pixelSize)
+        guard !Task.isCancelled else { stop(); return }
+        guard lock.withLock({ !stopped && self.stream === stream }) else { return }
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+            guard !Task.isCancelled else { stop(); return }
+            guard lock.withLock({ !stopped && self.stream === stream }) else { return }
             try await stream.startCapture()
+            // 关键复查：await 期间 stop()/重建可能已把这条流撤掉（stop 的 stopCapture 甚至可能早于
+            // 本次 start 执行）→ 回滚停掉刚起成功的流，不挂看门狗、不再回调上层
+            let isCurrent = lock.withLock { !stopped && self.stream === stream }
+            guard isCurrent, !Task.isCancelled else {
+                let rollback: Task<Void, Never> = lock.withLock {
+                    if self.stream === stream { self.stream = nil }
+                    // stopped / 任务取消都要登记进停流收尾任务，waitForStop() 才能等到回滚真正完成
+                    if stopped || Task.isCancelled {
+                        return enqueueStopCaptureLocked(stream)
+                    }
+                    return Task<Void, Never> { _ = try? await stream.stopCapture() }
+                }
+                await rollback.value
+                if Task.isCancelled { stop() }
+                return
+            }
             // 流起来了就把停摆看门狗挂上（只在 sampleQueue 上碰 watchdog 自身）
             sampleQueue.async { [weak self] in self?.armWatchdog() }
         } catch {
             lock.withLock { if self.stream === stream { self.stream = nil } }
+            if Task.isCancelled { stop(); return }
+            if lock.withLock({ stopped }) { return }
             throw CaptureError.captureFailed(error.localizedDescription)
         }
     }
@@ -208,18 +295,21 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
     /// 重建失败（权限 / 系统错误）走 `notifyStop`，由上层回退轮询抓帧。
     private func rebuildAfterBorderHit() {
         lock.lock()
-        let shouldRebuild = !stopped && !didRebuildForBorder
+        guard !stopped, !didRebuildForBorder else {
+            lock.unlock()
+            return
+        }
         didRebuildForBorder = true
         let previous = stream
         stream = nil
         // 旧流要停掉重建：先撤掉旧的看门狗（新流 startCapture 成功后会重新挂）
         watchdogTimer?.cancel()
         watchdogTimer = nil
-        lock.unlock()
-        guard shouldRebuild else { return }
-        Task { [weak self] in
-            guard let self else { return }
-            if let previous { try? await previous.stopCapture() }
+        let previousStop = previous.map { enqueueStopCaptureLocked($0) }
+        let task = Task { [weak self] in
+            // 旧流真正停完后再准备 / 起新流：避免旧流残留帧与新流初始化并发
+            if let previousStop { await previousStop.value }
+            guard let self, !Task.isCancelled else { return }
             do {
                 let plan = try await ScreenRegionCapturer.preparePlan(
                     screen: self.screen,
@@ -227,12 +317,16 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
                     includingOwnWindowNumbers: self.includingOwnWindowNumbers,
                     excludingOwnWindowNumbers: self.excludingOwnWindowNumbers
                 )
+                guard !Task.isCancelled, !self.lock.withLock({ self.stopped }) else { return }
                 try await self.startCapture(with: plan)
             } catch {
+                guard !Task.isCancelled, !self.lock.withLock({ self.stopped }) else { return }
                 // 只进日志（不弹界面），不占 L10n 译文表
                 self.notifyStop("首帧带自家边框，重建 filter 后起流失败：\(error.localizedDescription)")
             }
         }
+        rebuildTask = task
+        lock.unlock()
     }
 
     // MARK: - 流停摆看门狗
@@ -274,8 +368,10 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
         stream = nil
         watchdogTimer?.cancel()
         watchdogTimer = nil
+        rebuildTask?.cancel()
+        rebuildTask = nil
+        if let active { enqueueStopCaptureLocked(active) }
         lock.unlock()
-        if let active { Task { try? await active.stopCapture() } }
         handler?(reason)
     }
 
@@ -308,14 +404,17 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
             rebuildAfterBorderHit()
             return
         }
+        // 自检期间可能已 stop / 换流：再在锁内确认仍是当前流才交给上层
+        let stillCurrent = lock.withLock { !stopped && self.stream === stream }
+        guard stillCurrent else { return }
         handler(Frame(pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer), pixelBuffer: pixelBuffer))
     }
 
     // MARK: - SCStreamDelegate
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        // 只有「当前流」的错误才通知上层（重建 filter 时旧流被我们自己停掉的不算）
-        let isCurrent = lock.withLock { self.stream === stream }
+        // 只有「当前流」的错误才通知上层（重建 filter 时旧流被我们自己停掉的不算；已 stop 的不再回调）
+        let isCurrent = lock.withLock { !stopped && self.stream === stream }
         guard isCurrent else { return }
         // 系统中断（权限被收回 / 屏幕配置变化等）：通知上层回退轮询抓帧
         notifyStop("流被系统停掉：\(error.localizedDescription)")
