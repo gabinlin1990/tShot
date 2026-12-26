@@ -40,16 +40,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let historyRecorder: HotKeyRecorderView
     let ocrRecorder: HotKeyRecorderView
     let colorPickerRecorder: HotKeyRecorderView
-    let onCaptureConfigChange: (HotKeyConfig) -> Void
-    let onFullScreenConfigChange: (HotKeyConfig) -> Void
-    let onWindowConfigChange: (HotKeyConfig) -> Void
-    let onRecordingConfigChange: (HotKeyConfig) -> Void
-    let onFullScreenRecordingConfigChange: (HotKeyConfig) -> Void
-    let onWindowRecordingConfigChange: (HotKeyConfig) -> Void
-    let onPinConfigChange: (HotKeyConfig) -> Void
-    let onHistoryConfigChange: (HotKeyConfig) -> Void
-    let onOCRConfigChange: (HotKeyConfig) -> Void
-    let onColorPickerConfigChange: (HotKeyConfig) -> Void
+    /// 新快捷键生效回调：返回 nil = 已注册成功；返回文案 = 全局注册失败（已回滚原配置），录制框据此红字提示
+    let onCaptureConfigChange: (HotKeyConfig) -> String?
+    let onFullScreenConfigChange: (HotKeyConfig) -> String?
+    let onWindowConfigChange: (HotKeyConfig) -> String?
+    let onRecordingConfigChange: (HotKeyConfig) -> String?
+    let onFullScreenRecordingConfigChange: (HotKeyConfig) -> String?
+    let onWindowRecordingConfigChange: (HotKeyConfig) -> String?
+    let onPinConfigChange: (HotKeyConfig) -> String?
+    let onHistoryConfigChange: (HotKeyConfig) -> String?
+    let onOCRConfigChange: (HotKeyConfig) -> String?
+    let onColorPickerConfigChange: (HotKeyConfig) -> String?
+    /// 录制开始/结束通知（AppDelegate 据此 suspend / 恢复全部全局热键）
+    let onRecordingStateChange: (Bool) -> Void
     let onResetToolStyles: () -> Void
     var styleResetButton: NSButton?
     let ocrLevelPopup = NSPopUpButton()
@@ -121,16 +124,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
          currentOCRConfig: @escaping () -> HotKeyConfig,
          currentColorPickerConfig: @escaping () -> HotKeyConfig,
          onRecordingStateChange: @escaping (Bool) -> Void,
-         onCaptureConfigChange: @escaping (HotKeyConfig) -> Void,
-         onFullScreenConfigChange: @escaping (HotKeyConfig) -> Void,
-         onWindowConfigChange: @escaping (HotKeyConfig) -> Void,
-         onRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
-         onFullScreenRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
-         onWindowRecordingConfigChange: @escaping (HotKeyConfig) -> Void,
-         onPinConfigChange: @escaping (HotKeyConfig) -> Void,
-         onHistoryConfigChange: @escaping (HotKeyConfig) -> Void,
-         onOCRConfigChange: @escaping (HotKeyConfig) -> Void,
-         onColorPickerConfigChange: @escaping (HotKeyConfig) -> Void,
+         onCaptureConfigChange: @escaping (HotKeyConfig) -> String?,
+         onFullScreenConfigChange: @escaping (HotKeyConfig) -> String?,
+         onWindowConfigChange: @escaping (HotKeyConfig) -> String?,
+         onRecordingConfigChange: @escaping (HotKeyConfig) -> String?,
+         onFullScreenRecordingConfigChange: @escaping (HotKeyConfig) -> String?,
+         onWindowRecordingConfigChange: @escaping (HotKeyConfig) -> String?,
+         onPinConfigChange: @escaping (HotKeyConfig) -> String?,
+         onHistoryConfigChange: @escaping (HotKeyConfig) -> String?,
+         onOCRConfigChange: @escaping (HotKeyConfig) -> String?,
+         onColorPickerConfigChange: @escaping (HotKeyConfig) -> String?,
          onResetToolStyles: @escaping () -> Void) {
         self.captureRecorder = HotKeyRecorderView(config: currentCaptureConfig())
         self.fullScreenRecorder = HotKeyRecorderView(config: currentFullScreenConfig())
@@ -142,6 +145,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         self.historyRecorder = HotKeyRecorderView(config: currentHistoryConfig())
         self.ocrRecorder = HotKeyRecorderView(config: currentOCRConfig())
         self.colorPickerRecorder = HotKeyRecorderView(config: currentColorPickerConfig())
+        self.onRecordingStateChange = onRecordingStateChange
         self.onCaptureConfigChange = onCaptureConfigChange
         self.onFullScreenConfigChange = onFullScreenConfigChange
         self.onWindowConfigChange = onWindowConfigChange
@@ -170,7 +174,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         for recorder in [captureRecorder, fullScreenRecorder, windowRecorder,
                          recordingRecorder, fullScreenRecordingRecorder, windowRecordingRecorder,
                          pinRecorder, historyRecorder, ocrRecorder, colorPickerRecorder] {
-            recorder.onRecordingStateChange = onRecordingStateChange
+            recorder.onRecordingStateChange = { [weak self] recording in
+                guard let self else { return }
+                if recording {
+                    // 互斥：全局热键录制开始前，把同样用 local monitor 取键的选区快捷键录制框停掉
+                    //（反方向由 selectionShortcutRecorderWillBeginRecording 取消全部全局热键录制框）
+                    self.shortcutRecorders.forEach { $0.cancelRecording() }
+                }
+                self.onRecordingStateChange(recording)
+            }
         }
         captureRecorder.onRecorded = { [weak self] config in
             self?.onCaptureConfigChange(config)
@@ -751,74 +763,60 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         _ = ShelfStore().enforceSourceBudget()
     }
 
+    /// 恢复某个槽位到默认值：注册成功（回调返回 nil）才算生效；
+    /// 失败（默认键位被别的 App 占用等）则回滚显示为原值并在框上红字提示
+    private func resetHotKey(recorder: HotKeyRecorderView,
+                             to config: HotKeyConfig,
+                             apply: (HotKeyConfig) -> String?) {
+        recorder.cancelRecording()
+        let previous = recorder.config
+        recorder.config = config
+        if let failure = apply(config) {
+            recorder.config = previous
+            recorder.showFailure(failure)
+        }
+    }
+
     @objc func resetPinToDefault() {
-        pinRecorder.cancelRecording()
-        let config = HotKeyConfig.pinDefaultValue
-        pinRecorder.config = config
-        onPinConfigChange(config)
+        resetHotKey(recorder: pinRecorder, to: .pinDefaultValue, apply: onPinConfigChange)
     }
 
     @objc func resetCaptureToDefault() {
-        captureRecorder.cancelRecording()
-        let config = HotKeyConfig.defaultValue
-        captureRecorder.config = config
-        onCaptureConfigChange(config)
+        resetHotKey(recorder: captureRecorder, to: .defaultValue, apply: onCaptureConfigChange)
     }
 
     @objc func resetFullScreenToDefault() {
-        fullScreenRecorder.cancelRecording()
-        let config = HotKeyConfig.fullScreenDefaultValue
-        fullScreenRecorder.config = config
-        onFullScreenConfigChange(config)
+        resetHotKey(recorder: fullScreenRecorder, to: .fullScreenDefaultValue, apply: onFullScreenConfigChange)
     }
 
     @objc func resetWindowToDefault() {
-        windowRecorder.cancelRecording()
-        let config = HotKeyConfig.windowDefaultValue
-        windowRecorder.config = config
-        onWindowConfigChange(config)
+        resetHotKey(recorder: windowRecorder, to: .windowDefaultValue, apply: onWindowConfigChange)
     }
 
     @objc func resetRecordingToDefault() {
-        recordingRecorder.cancelRecording()
-        let config = HotKeyConfig.recordingDefaultValue
-        recordingRecorder.config = config
-        onRecordingConfigChange(config)
+        resetHotKey(recorder: recordingRecorder, to: .recordingDefaultValue, apply: onRecordingConfigChange)
     }
 
     @objc func resetFullScreenRecordingToDefault() {
-        fullScreenRecordingRecorder.cancelRecording()
-        let config = HotKeyConfig.fullScreenRecordingDefaultValue
-        fullScreenRecordingRecorder.config = config
-        onFullScreenRecordingConfigChange(config)
+        resetHotKey(recorder: fullScreenRecordingRecorder, to: .fullScreenRecordingDefaultValue,
+                    apply: onFullScreenRecordingConfigChange)
     }
 
     @objc func resetWindowRecordingToDefault() {
-        windowRecordingRecorder.cancelRecording()
-        let config = HotKeyConfig.windowRecordingDefaultValue
-        windowRecordingRecorder.config = config
-        onWindowRecordingConfigChange(config)
+        resetHotKey(recorder: windowRecordingRecorder, to: .windowRecordingDefaultValue,
+                    apply: onWindowRecordingConfigChange)
     }
 
     @objc func resetHistoryToDefault() {
-        historyRecorder.cancelRecording()
-        let config = HotKeyConfig.historyDefaultValue
-        historyRecorder.config = config
-        onHistoryConfigChange(config)
+        resetHotKey(recorder: historyRecorder, to: .historyDefaultValue, apply: onHistoryConfigChange)
     }
 
     @objc func resetOCRToDefault() {
-        ocrRecorder.cancelRecording()
-        let config = HotKeyConfig.ocrDefaultValue
-        ocrRecorder.config = config
-        onOCRConfigChange(config)
+        resetHotKey(recorder: ocrRecorder, to: .ocrDefaultValue, apply: onOCRConfigChange)
     }
 
     @objc func resetColorPickerToDefault() {
-        colorPickerRecorder.cancelRecording()
-        let config = HotKeyConfig.colorPickerDefaultValue
-        colorPickerRecorder.config = config
-        onColorPickerConfigChange(config)
+        resetHotKey(recorder: colorPickerRecorder, to: .colorPickerDefaultValue, apply: onColorPickerConfigChange)
     }
 
     /// 设置 → 截图 → 取色：切换色值格式（HEX / RGB / HSL），写入版本化快照
@@ -876,6 +874,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     func windowWillClose(_ notification: Notification) {
+        cancelHotKeyRecording()
+    }
+
+    /// 录制中窗口失焦（点了别的 App / 别的窗口等）：取消录制，否则全局热键一直停在 suspend，
+    /// 录制框还继续吞掉其它窗口的按键。取消会经录制框的 onRecordingStateChange(false) 恢复热键。
+    func windowDidResignKey(_ notification: Notification) {
         cancelHotKeyRecording()
     }
 }

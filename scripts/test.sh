@@ -93,6 +93,8 @@ swiftc -O \
   tShot/Domain/SelectionOverlayLayout.swift \
   tShot/Domain/HistoryStack.swift \
   tShot/Domain/HotKeyConfig.swift \
+  tShot/Domain/HotKeyRecording.swift \
+  tShot/Domain/HotKeyApply.swift \
   tShot/Domain/SelectionShortcuts.swift \
   tShot/Domain/StatusBarVisibility.swift \
   tShot/Domain/StatusBarIcon.swift \
@@ -226,6 +228,7 @@ swiftc -O \
   Tests/Domain/OutputFormatTests.swift \
   Tests/Domain/ThumbnailNotificationTests.swift \
   Tests/Domain/HotKeyConflictTests.swift \
+  Tests/Domain/HotKeyRecordingTests.swift \
   Tests/Domain/ConfigRobustnessTests.swift \
   Tests/Domain/LaunchGuideDiagnosticsTests.swift \
   Tests/Domain/StatusBarVisibilityTests.swift \
