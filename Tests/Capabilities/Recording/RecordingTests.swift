@@ -19,6 +19,9 @@ private final class MockStream: ScreenStreaming {
     var lastOptions: RecordingOptions?
     var onFrame: ((CMSampleBuffer) -> Void)?
     var onAudio: ((CMSampleBuffer) -> Void)?
+    /// 可选：stop 卡在闸门上（测「停止过程中到达的帧被丢弃」）
+    var stopDelay: AsyncGate?
+    var onStopStart: (() -> Void)?
 
     func start(region: RecordingRegion,
                options: RecordingOptions,
@@ -35,6 +38,8 @@ private final class MockStream: ScreenStreaming {
 
     func stop() async {
         stopCount += 1
+        onStopStart?()
+        if let stopDelay { await stopDelay.wait() }
         onFrame = nil
         onAudio = nil
     }
@@ -66,6 +71,7 @@ private final class MockWriter: VideoFrameWriting {
     var appendAudioCount = 0
     var finished = false
     var cancelled = false
+    var onCancel: (() -> Void)?
     var finishResult: RecordingResult?
 
     func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws {
@@ -100,7 +106,106 @@ private final class MockWriter: VideoFrameWriting {
 
     func cancel() {
         cancelled = true
+        onCancel?()
     }
+}
+
+/// 异步闸门：open 前 wait 挂起，open 后放行（不阻塞协作线程）
+private final class AsyncGate {
+    private let lock = NSLock()
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if opened {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                waiters.append(continuation)
+                lock.unlock()
+            }
+        }
+    }
+
+    func open() {
+        lock.lock()
+        opened = true
+        let pending = waiters
+        waiters.removeAll()
+        lock.unlock()
+        for waiter in pending { waiter.resume() }
+    }
+}
+
+/// 启动卡在 await stream.start 上的流：测启动期间 stop/cancel 的等待与回滚
+private final class GatedStartStream: ScreenStreaming {
+    private let lock = NSLock()
+    private let entered = DispatchSemaphore(value: 0)
+    private let gate = AsyncGate()
+    private var _startCount = 0
+    private var _stopCount = 0
+    private var frameHandler: ((CMSampleBuffer) -> Void)?
+    private var audioHandler: ((CMSampleBuffer) -> Void)?
+
+    var startCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _startCount
+    }
+
+    var stopCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _stopCount
+    }
+
+    func waitUntilStartEntered() -> Bool {
+        entered.wait(timeout: .now() + 5) == .success
+    }
+
+    func releaseStart() {
+        gate.open()
+    }
+
+    func emit(_ sampleBuffer: CMSampleBuffer) {
+        lock.lock()
+        let handler = frameHandler
+        lock.unlock()
+        handler?(sampleBuffer)
+    }
+
+    func start(region: RecordingRegion,
+               options: RecordingOptions,
+               excludingWindowNumbers: Set<CGWindowID>,
+               onFrame: @escaping (CMSampleBuffer) -> Void,
+               onAudio: @escaping (CMSampleBuffer) -> Void) async throws {
+        lock.withLock {
+            _startCount += 1
+            frameHandler = onFrame
+            audioHandler = onAudio
+        }
+        entered.signal()
+        await gate.wait()
+    }
+
+    func stop() async {
+        lock.withLock {
+            _stopCount += 1
+            frameHandler = nil
+            audioHandler = nil
+        }
+    }
+}
+
+private final class RecordingCameraMock: CameraCapturing {
+    var onFrame: ((CGImage) -> Void)?
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+
+    func start() throws { startCount += 1 }
+    func stop() { stopCount += 1 }
 }
 
 private final class RecordingMicMock: MicrophoneCapturing {
@@ -612,6 +717,196 @@ func runRecordingTests() -> Int {
         tb.expect(false, "finish 失败应该抛错")
     }
     tb.expect(!eRecorder.isRecording, "finish 失败后 isRecording 也为 false")
+
+    // MARK: 生命周期并发（启动中 stop/cancel / 重复 start / deinit 兜底 / 停止中到达的帧）
+
+    // 8) 启动中重复 start → alreadyRecording；启动中 stop 等待该次 start 回滚，不发布 recording=true
+    do {
+        let gatedStream = GatedStartStream()
+        let gatedWriter = MockWriter()
+        let gatedMic = RecordingMicMock()
+        let gatedCamera = RecordingCameraMock()
+        let gatedRecorder = ScreenRecorder(stream: gatedStream,
+                                           makeWriter: { _ in gatedWriter },
+                                           makeMicrophone: { _ in gatedMic },
+                                           makeCamera: { gatedCamera })
+        var gatedOptions = RecordingOptions.default
+        gatedOptions.capturesMicrophone = true
+        gatedOptions.showsCamera = true
+
+        let startSemaphore = DispatchSemaphore(value: 0)
+        var startError: Error?
+        var startSucceeded = false
+        Task {
+            do {
+                try await gatedRecorder.start(region: region, outputURL: outputURL, options: gatedOptions)
+                startSucceeded = true
+            } catch {
+                startError = error
+            }
+            startSemaphore.signal()
+        }
+        tb.expect(gatedStream.waitUntilStartEntered(), "启动中：start 卡在 await stream.start")
+        tb.expect(gatedMic.startCount == 1, "启动中：麦克风已启动")
+        tb.expect(gatedCamera.startCount == 1, "启动中：摄像头已启动")
+        tb.expect(gatedWriter.startedURL == outputURL, "启动中：写入器已启动")
+        tb.expect(!gatedRecorder.isRecording, "启动中：isRecording 仍为 false")
+
+        // 并发 start 不能双双通过 guard
+        let gatedDuplicate = rRun { try await gatedRecorder.start(region: region, outputURL: outputURL) }
+        if case .failure(let error) = gatedDuplicate {
+            tb.expectEqual(error as? RecordingError, .alreadyRecording, "启动中重复 start → alreadyRecording")
+        } else {
+            tb.expect(false, "启动中重复 start 应抛错")
+        }
+        tb.expectEqual(gatedStream.startCount, 1, "重复 start 不再启动流")
+
+        // 启动中点停止：stop 必须等 start 回滚，期间不结束
+        let stopSemaphore = DispatchSemaphore(value: 0)
+        var stopError: Error?
+        Task {
+            do {
+                _ = try await gatedRecorder.stop()
+            } catch {
+                stopError = error
+            }
+            stopSemaphore.signal()
+        }
+        tb.expect(stopSemaphore.wait(timeout: .now() + 0.05) == .timedOut, "启动中 stop 等该次 start 结束（未提前返回）")
+        gatedStream.releaseStart()
+        tb.expect(startSemaphore.wait(timeout: .now() + 5) == .success, "释放开始闸门后 start 结束")
+        tb.expect(stopSemaphore.wait(timeout: .now() + 5) == .success, "回滚后 stop 结束")
+        tb.expect(!startSucceeded, "被停止打断的 start 不得成功返回")
+        tb.expect(startError != nil, "被停止打断的 start 抛错")
+        if let stopError {
+            tb.expectEqual(stopError as? RecordingError, .notRecording, "启动中 stop → notRecording")
+        } else {
+            tb.expect(false, "启动中 stop 应以 notRecording 失败")
+        }
+        tb.expect(!gatedRecorder.isRecording, "启动被取消后不发布 recording=true（无幽灵录制）")
+        tb.expectEqual(gatedStream.stopCount, 1, "回滚停止已启动的抓屏流")
+        tb.expect(gatedMic.stopCount == 1, "回滚停止已启动的麦克风")
+        tb.expect(gatedCamera.stopCount == 1, "回滚停止已启动的摄像头")
+        tb.expect(gatedWriter.cancelled, "回滚取消已启动的写入器")
+        tb.expect(!gatedWriter.finished, "回滚不调用 finish")
+
+        // 回滚后状态回到 idle：可以重新开始并正常停止
+        gatedStream.releaseStart()
+        if case .failure(let error) = rRun({ try await gatedRecorder.start(region: region, outputURL: outputURL) }) {
+            tb.expect(false, "回滚后再次 start 不应失败：\(error)")
+        }
+        tb.expect(gatedRecorder.isRecording, "回滚后可再次 start 并进入录制")
+        if case .failure(let error) = rRun({ try await gatedRecorder.stop() }) {
+            tb.expect(false, "回滚后再次 stop 不应失败：\(error)")
+        }
+        tb.expect(!gatedRecorder.isRecording, "再次 stop 后结束录制")
+    }
+
+    // 9) 启动中 cancel：同样取消并等待 start 回滚，不发布 recording=true
+    do {
+        let cancelStream = GatedStartStream()
+        let cancelWriter = MockWriter()
+        let cancelMic = RecordingMicMock()
+        let cancelRecorder = ScreenRecorder(stream: cancelStream,
+                                            makeWriter: { _ in cancelWriter },
+                                            makeMicrophone: { _ in cancelMic })
+        var cancelOptions = RecordingOptions.default
+        cancelOptions.capturesMicrophone = true
+        let startSemaphore = DispatchSemaphore(value: 0)
+        var startSucceeded = false
+        Task {
+            do {
+                try await cancelRecorder.start(region: region, outputURL: outputURL, options: cancelOptions)
+                startSucceeded = true
+            } catch {
+                // 被取消抛错
+            }
+            startSemaphore.signal()
+        }
+        tb.expect(cancelStream.waitUntilStartEntered(), "启动中 cancel：start 卡在 await stream.start")
+        let cancelSemaphore = DispatchSemaphore(value: 0)
+        Task {
+            await cancelRecorder.cancel()
+            cancelSemaphore.signal()
+        }
+        tb.expect(cancelSemaphore.wait(timeout: .now() + 0.05) == .timedOut, "启动中 cancel 等该次 start 回滚")
+        cancelStream.releaseStart()
+        tb.expect(startSemaphore.wait(timeout: .now() + 5) == .success, "cancel 后 start 结束")
+        tb.expect(cancelSemaphore.wait(timeout: .now() + 5) == .success, "回滚后 cancel 结束")
+        tb.expect(!startSucceeded, "被 cancel 打断的 start 不得成功返回")
+        tb.expect(!cancelRecorder.isRecording, "启动中 cancel 后不发布 recording=true")
+        tb.expectEqual(cancelStream.stopCount, 1, "cancel 回滚停止抓屏流")
+        tb.expect(cancelMic.stopCount == 1, "cancel 回滚停止麦克风")
+        tb.expect(cancelWriter.cancelled, "cancel 回滚取消写入器")
+        tb.expect(!cancelWriter.finished, "cancel 回滚不调用 finish")
+    }
+
+    // 10) 启动回滚后到达的帧不再写入（无主对象也不写文件）
+    do {
+        let orphanStream = GatedStartStream()
+        let orphanWriter = MockWriter()
+        let orphanRecorder = ScreenRecorder(stream: orphanStream, makeWriter: { _ in orphanWriter })
+        let startSemaphore = DispatchSemaphore(value: 0)
+        Task {
+            _ = try? await orphanRecorder.start(region: region, outputURL: outputURL)
+            startSemaphore.signal()
+        }
+        tb.expect(orphanStream.waitUntilStartEntered(), "无主 start：卡在 await stream.start")
+        let cancelSemaphore = DispatchSemaphore(value: 0)
+        Task {
+            await orphanRecorder.cancel()
+            cancelSemaphore.signal()
+        }
+        orphanStream.releaseStart()
+        _ = startSemaphore.wait(timeout: .now() + 5)
+        _ = cancelSemaphore.wait(timeout: .now() + 5)
+        if let lateFrame = rMockSampleBuffer(ptsSeconds: 0) { orphanStream.emit(lateFrame) }
+        tb.expectEqual(orphanWriter.appendCount, 0, "被取消的启动对象之后到达的帧不写入")
+        tb.expect(!orphanRecorder.isRecording, "被取消的启动对象保持未录制")
+    }
+
+    // 11) 停止过程中到达的帧：生命周期已置 stopping，直接丢弃（不进收尾中的文件）
+    do {
+        let slowStream = MockStream()
+        let stopGate = AsyncGate()
+        slowStream.stopDelay = stopGate
+        let stopEntered = DispatchSemaphore(value: 0)
+        slowStream.onStopStart = { stopEntered.signal() }
+        let slowWriter = MockWriter()
+        let slowRecorder = ScreenRecorder(stream: slowStream, makeWriter: { _ in slowWriter })
+        _ = rRun { try await slowRecorder.start(region: region, outputURL: outputURL) }
+        let stopSemaphore = DispatchSemaphore(value: 0)
+        var stopResult: RecordingResult?
+        Task {
+            stopResult = try? await slowRecorder.stop()
+            stopSemaphore.signal()
+        }
+        tb.expect(stopEntered.wait(timeout: .now() + 5) == .success, "停止已进入 stream.stop（等待期间）")
+        if let lateFrame = rMockSampleBuffer(ptsSeconds: 0.2) { slowStream.emit(lateFrame) }
+        stopGate.open()
+        tb.expect(stopSemaphore.wait(timeout: .now() + 5) == .success, "停止完成")
+        tb.expect(stopResult != nil, "停止返回结果")
+        tb.expectEqual(slowWriter.appendCount, 0, "停止开始后到达的帧不写入收尾中的文件")
+        tb.expect(slowWriter.finished, "停止最终调用 finish")
+    }
+
+    // 12) deinit 兜底：未 stop/cancel 直接释放也停流 + 取消写入器
+    do {
+        let deinitStream = MockStream()
+        let deinitStopSemaphore = DispatchSemaphore(value: 0)
+        deinitStream.onStopStart = { deinitStopSemaphore.signal() }
+        let deinitWriter = MockWriter()
+        let deinitCancelSemaphore = DispatchSemaphore(value: 0)
+        deinitWriter.onCancel = { deinitCancelSemaphore.signal() }
+        do {
+            let deinitRecorder = ScreenRecorder(stream: deinitStream, makeWriter: { _ in deinitWriter })
+            _ = rRun { try await deinitRecorder.start(region: region, outputURL: outputURL) }
+            tb.expect(deinitRecorder.isRecording, "deinit 前在录制")
+        }
+        tb.expect(deinitStopSemaphore.wait(timeout: .now() + 3) == .success, "deinit 兜底停止抓屏流")
+        tb.expect(deinitCancelSemaphore.wait(timeout: .now() + 3) == .success, "deinit 兜底取消写入器")
+        tb.expect(!deinitWriter.finished, "deinit 兜底不调用 finish")
+    }
 
     // MARK: GIF 写入器（ImageIO 真实编码：抽帧 / 延迟量化 / 循环 / 无音频）
     let gifRoot = FileManager.default.temporaryDirectory

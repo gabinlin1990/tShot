@@ -18,6 +18,7 @@ final class ScreenRecorder {
     private let makeCamera: (() -> any CameraCapturing)?
     /// 帧写入串行队列：抓屏回调 / 麦克风回调 → 混音器 + 写入器 append 全部排队在这里
     private let frameQueue = DispatchQueue(label: "tShot.recording.writer")
+    private let frameQueueKey = DispatchSpecificKey<Bool>()
 
     /// 保护下面这些跨线程共享的可变状态（writer / 麦克风 / 摄像头 / 合成器 / 混音器 / isRecording / isPaused 等）。
     /// 这个类会被三方同时摸：App 主线程（start / stop / cancel / pause / resume、状态栏看 isRecording / isPaused）、
@@ -35,8 +36,26 @@ final class ScreenRecorder {
     /// 把叠加层烧进视频帧的合成器（没开任何叠加功能时为 nil，零开销）
     private var compositor: RecordingCompositor?
     private var mixer: RecordingAudioMixer?
-    /// isRecording / isPaused 的存储（对外只暴露只读属性，见下）
-    private var recording = false
+    /// 录制生命周期：idle → starting → recording → stopping → idle（stateLock 保护）
+    private enum Lifecycle: Equatable {
+        case idle
+        case starting
+        case recording
+        case stopping
+    }
+    private var lifecycle: Lifecycle = .idle
+    /// stop / cancel 在锁内做出的决定（避免锁内 await）
+    private enum StopDecision {
+        case abortStart(UInt64)
+        case session(any VideoFrameWriting, (any MicrophoneCapturing)?, (any CameraCapturing)?)
+        case notRecording
+    }
+    /// 正在进行的 start 被 stop/cancel 要求中止（stateLock 保护）
+    private var startAborted = false
+    /// start 递增编号（防止旧 wait 误伤后来的一次 start）
+    private var startAttempt: UInt64 = 0
+    /// starting 期间收到 stop/cancel 的等待者；start 回滚完成后统一唤醒（stateLock 保护）
+    private var startAbortWaiters: [CheckedContinuation<Void, Never>] = []
     private var paused = false
     /// 最近一次 start 里麦克风没能启用的原因（nil = 正常采了麦克风，或选项没开）；失败时录制继续但不带麦克风
     private var microphoneFailure: String?
@@ -52,7 +71,7 @@ final class ScreenRecorder {
     var isRecording: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return recording
+        return lifecycle == .recording
     }
 
     /// 是否处于暂停（暂停期间进来的帧 / 音频全部丢弃，不写进文件）
@@ -104,151 +123,236 @@ final class ScreenRecorder {
         self.makeMicrophone = makeMicrophone
         self.makeCamera = makeCamera
         self.overlay = overlay
+        frameQueue.setSpecific(key: frameQueueKey, value: true)
+    }
+
+    deinit {
+        // 兜底：未走 stop/cancel 就释放（例如流程丢了引用）时也要停流、停外设、取消写入器，不留幽灵录制
+        stateLock.lock()
+        let activeWriter = writer
+        let activeMicrophone = microphone
+        let activeCamera = camera
+        let shouldStopStream = lifecycle != .idle
+        let waiters = startAbortWaiters
+        writer = nil
+        microphone = nil
+        camera = nil
+        compositor = nil
+        mixer = nil
+        lifecycle = .idle
+        startAbortWaiters.removeAll()
+        stateLock.unlock()
+        for waiter in waiters { waiter.resume() }
+        activeMicrophone?.onSample = nil
+        activeMicrophone?.stop()
+        activeCamera?.onFrame = nil
+        activeCamera?.stop()
+        if let activeWriter {
+            // 先等帧队列里已入队的 append 跑完再取消（若本就在帧队列上则不 sync 自己）
+            if DispatchQueue.getSpecific(key: frameQueueKey) != true {
+                frameQueue.sync {}
+            }
+            activeWriter.cancel()
+        }
+        if shouldStopStream {
+            // ScreenStreaming.stop() 是 async，deinit 里只能起任务兜底停流（stop 幂等）
+            let activeStream = stream
+            Task { await activeStream.stop() }
+        }
     }
 
     /// 开始录制到 outputURL。
-    /// - 已经在录 → .alreadyRecording
+    /// - 已经在录 / 正在启动 / 正在收尾 → .alreadyRecording
     /// - region 不合法 → .invalidRegion
     /// - 麦克风启动失败（没设备 / 会话起不来）→ 不中止录制，降级为不带麦克风继续（原因记在 microphoneStartFailureDescription）
     /// - 写入器/抓屏启动失败 → 对应 RecordingError，状态回到未录制（不留半成品、已起的麦克风会停掉）
+    /// - 启动期间被 stop/cancel 取消 → 回滚已启动的外设与写入器，不发布 recording，抛取消错误
     /// - `format` 不支持音频（GIF）时：不启动麦克风、抓屏流强制关闭音频，`gifSampleRate` 作为写入器采样率（1...30）
     func start(region: RecordingRegion,
                outputURL: URL,
                options: RecordingOptions = .default,
                format: VideoFormat = .mp4,
                gifSampleRate: Int = RecordingGeometry.defaultGIFSampleRate) async throws {
-        guard !isRecording else { throw RecordingError.alreadyRecording }
-        guard RecordingGeometry.isValid(region: region) else { throw RecordingError.invalidRegion }
+        // 开头在锁内占位：并发 start / 启动中重复 start 都只会进一个
+        let attempt: UInt64
+        do {
+            attempt = try stateLock.withLock {
+                guard lifecycle == .idle else { throw RecordingError.alreadyRecording }
+                guard RecordingGeometry.isValid(region: region) else { throw RecordingError.invalidRegion }
+                lifecycle = .starting
+                startAttempt &+= 1
+                startAborted = false
+                microphoneFailure = nil
+                cameraFailure = nil
+                return startAttempt
+            }
+        } catch let error as RecordingError {
+            throw error
+        }
 
-        clearStartFailures()
         let supportsAudio = format.supportsAudio
         let systemAudioOn = supportsAudio && options.capturesSystemAudio
         let microphoneRequested = supportsAudio && options.capturesMicrophone
 
-        // 1. 先起麦克风（如果选项开了且格式支持音频）：失败就降级为不带麦克风，不让整次录制黄掉
         var activeMicrophone: (any MicrophoneCapturing)?
-        if microphoneRequested {
-            if let candidate = makeMicrophone?(options.microphoneDeviceID) {
-                candidate.onSample = { [weak self] sampleBuffer in
-                    self?.handleMicrophone(sampleBuffer)
-                }
-                do {
-                    try candidate.start()
-                    activeMicrophone = candidate
-                } catch {
-                    let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                    // 异步方法里用 scoped 的 withLock（NSLock.lock/unlock 在 async 上下文不可用）
-                    stateLock.withLock { microphoneFailure = message }
-                    recordingRecorderLogger.error("麦克风采集启动失败，本次录制不带麦克风：\(message, privacy: .public)")
-                    candidate.stop()
-                }
-            } else {
-                let message = L10n.t("没有接上麦克风采集", "Microphone capture is not available")
-                stateLock.withLock { microphoneFailure = message }
-                recordingRecorderLogger.error("麦克风采集未接线，本次录制不带麦克风")
-            }
-        }
-        let microphoneActive = activeMicrophone != nil
-
-        // 1.5 再起摄像头（画中画）：失败同样降级，不影响整次录制
         var activeCamera: (any CameraCapturing)?
-        if options.showsCamera {
-            if let candidate = makeCamera?() {
-                let overlay = self.overlay
-                candidate.onFrame = { image in
-                    overlay.setCameraFrame(image)
+        var startedWriter: (any VideoFrameWriting)?
+        var writerStarted = false
+        var streamStarted = false
+
+        do {
+            try ensureStartActive(attempt: attempt)
+
+            // 1. 先起麦克风（如果选项开了且格式支持音频）：失败就降级为不带麦克风，不让整次录制黄掉
+            if microphoneRequested {
+                if let candidate = makeMicrophone?(options.microphoneDeviceID) {
+                    candidate.onSample = { [weak self] sampleBuffer in
+                        self?.handleMicrophone(sampleBuffer)
+                    }
+                    do {
+                        try candidate.start()
+                        activeMicrophone = candidate
+                    } catch {
+                        candidate.onSample = nil
+                        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        stateLock.withLock { microphoneFailure = message }
+                        recordingRecorderLogger.error("麦克风采集启动失败，本次录制不带麦克风：\(message, privacy: .public)")
+                        candidate.stop()
+                    }
+                } else {
+                    let message = L10n.t("没有接上麦克风采集", "Microphone capture is not available")
+                    stateLock.withLock { microphoneFailure = message }
+                    recordingRecorderLogger.error("麦克风采集未接线，本次录制不带麦克风")
                 }
-                do {
-                    try candidate.start()
-                    activeCamera = candidate
-                } catch {
-                    let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+            let microphoneActive = activeMicrophone != nil
+            try ensureStartActive(attempt: attempt)
+
+            // 1.5 再起摄像头（画中画）：失败同样降级，不影响整次录制
+            if options.showsCamera {
+                if let candidate = makeCamera?() {
+                    let overlay = self.overlay
+                    candidate.onFrame = { image in
+                        overlay.setCameraFrame(image)
+                    }
+                    do {
+                        try candidate.start()
+                        activeCamera = candidate
+                    } catch {
+                        candidate.onFrame = nil
+                        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        stateLock.withLock { cameraFailure = message }
+                        recordingRecorderLogger.error("摄像头采集启动失败，本次录制不带画中画：\(message, privacy: .public)")
+                        candidate.stop()
+                    }
+                } else {
+                    let message = L10n.t("没有接上摄像头采集", "Camera capture is not available")
                     stateLock.withLock { cameraFailure = message }
-                    recordingRecorderLogger.error("摄像头采集启动失败，本次录制不带画中画：\(message, privacy: .public)")
-                    candidate.stop()
+                    recordingRecorderLogger.error("摄像头采集未接线，本次录制不带画中画")
                 }
-            } else {
-                let message = L10n.t("没有接上摄像头采集", "Camera capture is not available")
-                stateLock.withLock { cameraFailure = message }
-                recordingRecorderLogger.error("摄像头采集未接线，本次录制不带画中画")
             }
-        }
+            try ensureStartActive(attempt: attempt)
 
-        // 2. 写入器：系统声音 / 麦克风任一路开就加一条 AAC 音轨（两路同时开时先混成这一路）；
-        //    GIF 不支持音频，includesAudio 强制 false，帧率参数传 GIF 采样率
-        let includesAudio = supportsAudio && (systemAudioOn || microphoneActive)
-        let writer = makeWriter(format)
-        let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)
-        let writerFrameRate = format.supportsSamplingRate
-            ? RecordingGeometry.normalizedSampleRate(gifSampleRate, format: format)
-            : options.normalizedFrameRate
-        do {
-            try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: writerFrameRate,
-                             includesAudio: includesAudio, format: format)
-        } catch {
-            activeMicrophone?.stop()
-            activeCamera?.stop()
-            if let error = error as? RecordingError { throw error }
-            throw RecordingError.writerFailed(error.localizedDescription)
-        }
-
-        // 3. 抓屏流：不支持音频的格式强制关闭音频采集（GIF 不启动 system audio stream）
-        var streamOptions = options
-        if !supportsAudio {
-            streamOptions.capturesSystemAudio = false
-            streamOptions.capturesMicrophone = false
-        }
-        do {
-            try await stream.start(region: region, options: streamOptions,
-                                   excludingWindowNumbers: [],
-                                   onFrame: { [weak self] sampleBuffer in
-                                       self?.handleFrame(sampleBuffer)
-                                   },
-                                   onAudio: { [weak self] sampleBuffer in
-                                       self?.handleAudio(sampleBuffer)
-                                   })
-        } catch {
-            writer.cancel()
-            activeMicrophone?.stop()
-            activeCamera?.stop()
-            if let error = error as? RecordingError { throw error }
-            throw RecordingError.streamFailed(error.localizedDescription)
-        }
-
-        // 4. 准备这次录制的合成器 / 混音器，然后一次性发布全部共享状态：
-        //    字段和 isRecording 必须在同一次加锁里落到别人眼里，否则回调线程可能看到「在录但没写入器」的半套状态
-        //    叠加层合成器：开了实时标注 / 按键显示 / 摄像头画中画任一才建（否则每帧零开销）
-        let activeCompositor: RecordingCompositor? = (options.liveAnnotation || options.displaysKeystrokes || options.showsCamera)
-            ? RecordingCompositor(regionSize: region.selection.size, overlay: overlay)
-            : nil
-        let activeMixer: RecordingAudioMixer?
-        if includesAudio {
-            let mode: RecordingAudioMixer.Mode
-            if systemAudioOn && microphoneActive {
-                mode = .mixed
-            } else if microphoneActive {
-                mode = .microphoneOnly
-            } else {
-                mode = .systemOnly
+            // 2. 写入器：系统声音 / 麦克风任一路开就加一条 AAC 音轨（两路同时开时先混成这一路）；
+            //    GIF 不支持音频，includesAudio 强制 false，帧率参数传 GIF 采样率
+            let includesAudio = supportsAudio && (systemAudioOn || microphoneActive)
+            let writer = makeWriter(format)
+            startedWriter = writer
+            let pixelSize = RecordingGeometry.pixelSize(for: region, quality: options.quality)
+            let writerFrameRate = format.supportsSamplingRate
+                ? RecordingGeometry.normalizedSampleRate(gifSampleRate, format: format)
+                : options.normalizedFrameRate
+            do {
+                try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: writerFrameRate,
+                                 includesAudio: includesAudio, format: format)
+                writerStarted = true
+            } catch {
+                if let error = error as? RecordingError { throw error }
+                throw RecordingError.writerFailed(error.localizedDescription)
             }
-            activeMixer = RecordingAudioMixer(mode: mode)
-        } else {
-            activeMixer = nil
+            try ensureStartActive(attempt: attempt)
+
+            // 3. 抓屏流：不支持音频的格式强制关闭音频采集（GIF 不启动 system audio stream）
+            var streamOptions = options
+            if !supportsAudio {
+                streamOptions.capturesSystemAudio = false
+                streamOptions.capturesMicrophone = false
+            }
+            do {
+                try await stream.start(region: region, options: streamOptions,
+                                       excludingWindowNumbers: [],
+                                       onFrame: { [weak self] sampleBuffer in
+                                           self?.handleFrame(sampleBuffer)
+                                       },
+                                       onAudio: { [weak self] sampleBuffer in
+                                           self?.handleAudio(sampleBuffer)
+                                       })
+                streamStarted = true
+            } catch {
+                if let error = error as? RecordingError { throw error }
+                throw RecordingError.streamFailed(error.localizedDescription)
+            }
+            // await 回来后必须再看一眼：期间 stop/cancel 过就回滚，绝不发布 recording=true
+            try ensureStartActive(attempt: attempt)
+
+            // 4. 准备这次录制的合成器 / 混音器，然后一次性发布全部共享状态：
+            //    字段和 isRecording 必须在同一次加锁里落到别人眼里，否则回调线程可能看到「在录但没写入器」的半套状态
+            //    叠加层合成器：开了实时标注 / 按键显示 / 摄像头画中画任一才建（否则每帧零开销）
+            let activeCompositor: RecordingCompositor? = (options.liveAnnotation || options.displaysKeystrokes || options.showsCamera)
+                ? RecordingCompositor(regionSize: region.selection.size, overlay: overlay)
+                : nil
+            let activeMixer: RecordingAudioMixer?
+            if includesAudio {
+                let mode: RecordingAudioMixer.Mode
+                if systemAudioOn && microphoneActive {
+                    mode = .mixed
+                } else if microphoneActive {
+                    mode = .microphoneOnly
+                } else {
+                    mode = .systemOnly
+                }
+                activeMixer = RecordingAudioMixer(mode: mode)
+            } else {
+                activeMixer = nil
+            }
+            // 时间轴只在 frameQueue 上读写：把重置排进队列，保证不和已排队的回调抢
+            frameQueue.sync {
+                timeline = RecordingTimeline(frameInterval: RecordingGeometry.frameInterval(forFrameRate: options.normalizedFrameRate))
+            }
+            try ensureStartActive(attempt: attempt)
+
+            // 发布前最后一次锁内确认（与 stop/cancel 的置位同一把锁，二选一）：被取消就丢进 catch 回滚
+            let canPublish = stateLock.withLock { () -> Bool in
+                let allowed = lifecycle == .starting && startAttempt == attempt && !startAborted
+                if allowed {
+                    self.writer = writer
+                    self.microphone = activeMicrophone
+                    self.camera = activeCamera
+                    self.compositor = activeCompositor
+                    self.mixer = activeMixer
+                    paused = false
+                    lifecycle = .recording
+                }
+                return allowed
+            }
+            guard canPublish else { throw Self.cancelledStartError() }
+            recordingRecorderLogger.info("开始录制音轨：格式=\(format.rawValue, privacy: .public) 系统声音=\(systemAudioOn) 麦克风=\(microphoneActive) 音频轨=\(includesAudio) 帧率=\(writerFrameRate)")
+            return
+        } catch {
+            // 回滚本次 start 已经起来的所有资源：停流 / 停外设 / 取消已启动的写入器
+            if streamStarted {
+                await stream.stop()
+            }
+            activeMicrophone?.onSample = nil
+            activeMicrophone?.stop()
+            activeCamera?.onFrame = nil
+            activeCamera?.stop()
+            if let startedWriter, writerStarted {
+                startedWriter.cancel()
+            }
+            completeStartRollback(attempt: attempt)
+            throw error
         }
-        // 时间轴只在 frameQueue 上读写：把重置排进队列，保证不和已排队的回调抢
-        frameQueue.sync {
-            timeline = RecordingTimeline(frameInterval: RecordingGeometry.frameInterval(forFrameRate: options.normalizedFrameRate))
-        }
-        stateLock.withLock {
-            self.writer = writer
-            self.microphone = activeMicrophone
-            self.camera = activeCamera
-            self.compositor = activeCompositor
-            self.mixer = activeMixer
-            paused = false
-            recording = true
-        }
-        recordingRecorderLogger.info("开始录制音轨：格式=\(format.rawValue, privacy: .public) 系统声音=\(systemAudioOn) 麦克风=\(microphoneActive) 音频轨=\(includesAudio) 帧率=\(writerFrameRate)")
     }
 
     /// 暂停录制：暂停期间进来的帧 / 音频全部丢弃；恢复时把暂停时长从成片时间轴上扣掉。
@@ -277,40 +381,158 @@ final class ScreenRecorder {
     }
 
     /// 停止录制：先停出帧 → 等已排队的帧 / 音频处理完 → 收尾写文件，返回结果。
-    /// - 没在录 → .notRecording
+    /// - 没在录 → .notRecording（启动中收到 stop：取消并等该次 start 回滚，同样 .notRecording）
     /// - 一帧都没录到 → .emptyRecording（半成品文件会被删掉）
     func stop() async throws -> RecordingResult {
         // 顺序固定：锁内「校验 + 置不在录制 + 取走引用」→ 停流 / 停外设 → 排空 frameQueue → finish
-        guard let session = takeSessionForStopping() else { throw RecordingError.notRecording }
+        let decision: StopDecision = stateLock.withLock {
+            if lifecycle == .starting {
+                // 同一把锁内置位中止标志：start 之后（在任何 await 之后 / 发布前）必然看到它并回滚
+                let attempt = startAttempt
+                startAborted = true
+                return .abortStart(attempt)
+            }
+            guard lifecycle == .recording, let activeWriter = writer else { return .notRecording }
+            lifecycle = .stopping
+            self.writer = nil
+            let activeMicrophone = microphone
+            microphone = nil
+            let activeCamera = camera
+            camera = nil
+            mixer = nil
+            compositor = nil
+            return .session(activeWriter, activeMicrophone, activeCamera)
+        }
+        let activeWriter: any VideoFrameWriting
+        let activeMicrophone: (any MicrophoneCapturing)?
+        let activeCamera: (any CameraCapturing)?
+        switch decision {
+        case .abortStart(let attempt):
+            // 取消在飞的 start 并等它回滚完（期间不发布 recording=true）
+            await waitForStartRollback(attempt: attempt)
+            throw RecordingError.notRecording
+        case .notRecording:
+            throw RecordingError.notRecording
+        case .session(let writer, let microphone, let camera):
+            activeWriter = writer
+            activeMicrophone = microphone
+            activeCamera = camera
+        }
+
         await stream.stop()
-        session.microphone?.stop()
-        session.camera?.stop()
+        activeMicrophone?.onSample = nil
+        activeMicrophone?.stop()
+        activeCamera?.onFrame = nil
+        activeCamera?.stop()
         frameQueue.sync {}   // 等排队的视频帧 / 混音输出都 append 完（暂停期间排队的帧照样被丢掉）
         resetPaused()
         overlay.clearCameraFrame()
-        return try await session.writer.finish()
+        defer { finishStopping() }
+        return try await activeWriter.finish()
     }
 
     /// 放弃录制：停流 + 停麦克风 + 取消写入 + 删除半成品文件；没在录时调用也没事。
+    /// 启动中收到 cancel：取消并等该次 start 回滚（不发布 recording），再返回。
     func cancel() async {
-        guard let session = takeSessionForStopping() else { return }
+        let decision: StopDecision = stateLock.withLock {
+            if lifecycle == .starting {
+                let attempt = startAttempt
+                startAborted = true
+                return .abortStart(attempt)
+            }
+            guard lifecycle == .recording, let activeWriter = writer else { return .notRecording }
+            lifecycle = .stopping
+            self.writer = nil
+            let activeMicrophone = microphone
+            microphone = nil
+            let activeCamera = camera
+            camera = nil
+            mixer = nil
+            compositor = nil
+            return .session(activeWriter, activeMicrophone, activeCamera)
+        }
+        let activeWriter: any VideoFrameWriting
+        let activeMicrophone: (any MicrophoneCapturing)?
+        let activeCamera: (any CameraCapturing)?
+        switch decision {
+        case .abortStart(let attempt):
+            await waitForStartRollback(attempt: attempt)
+            return
+        case .notRecording:
+            return
+        case .session(let writer, let microphone, let camera):
+            activeWriter = writer
+            activeMicrophone = microphone
+            activeCamera = camera
+        }
+
         await stream.stop()
-        session.microphone?.stop()
-        session.camera?.stop()
+        activeMicrophone?.onSample = nil
+        activeMicrophone?.stop()
+        activeCamera?.onFrame = nil
+        activeCamera?.stop()
         frameQueue.sync {}   // 同上：等在吞吐的回调把已经抓到的帧 / 音频处理完
         resetPaused()
         overlay.clearCameraFrame()
-        session.writer.cancel()
+        activeWriter.cancel()
+        finishStopping()
     }
 
-    // MARK: - 状态（都在 stateLock 里）
+    // MARK: - 启动中止 / 生命周期辅助（都在 stateLock 里）
 
-    /// 每次 start 开头清掉上一次的降级原因（锁内写）
-    private func clearStartFailures() {
+    /// 启动中的每一步（同步阶段之后 / 每个 await 之后）都检查：被 stop/cancel 要求中止就回滚
+    private func ensureStartActive(attempt: UInt64) throws {
         stateLock.lock()
-        microphoneFailure = nil
-        cameraFailure = nil
+        let active = lifecycle == .starting && startAttempt == attempt && !startAborted
         stateLock.unlock()
+        guard active else { throw Self.cancelledStartError() }
+    }
+
+    /// 启动被 stop/cancel 取消时 start 抛出的错误（本地化文案，控制器照常清理并提示）
+    private struct StartCancelledError: LocalizedError {
+        var errorDescription: String? { L10n.t("录制已取消", "Recording canceled") }
+    }
+
+    private static func cancelledStartError() -> Error {
+        StartCancelledError()
+    }
+
+    /// 等待指定编号的 start 回滚完成（中止标志已由 stop/cancel 在锁内置位）；若该次 start 已结束则立即返回
+    private func waitForStartRollback(attempt: UInt64) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let shouldWait = stateLock.withLock { () -> Bool in
+                guard lifecycle == .starting, startAttempt == attempt else { return false }
+                startAbortWaiters.append(continuation)
+                return true
+            }
+            if !shouldWait { continuation.resume() }
+        }
+    }
+
+    /// start 回滚（失败 / 失败被取消）结束：状态回到 idle 并唤醒等待中的 stop/cancel
+    private func completeStartRollback(attempt: UInt64) {
+        stateLock.lock()
+        guard lifecycle == .starting, startAttempt == attempt else {
+            stateLock.unlock()
+            return
+        }
+        startAborted = false
+        lifecycle = .idle
+        let waiters = startAbortWaiters
+        startAbortWaiters.removeAll()
+        stateLock.unlock()
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// stop / cancel 收尾完成：stopping → idle（失败也复位，避免卡死无法再次 start）
+    private func finishStopping() {
+        stateLock.lock()
+        if lifecycle == .stopping { lifecycle = .idle }
+        startAborted = false
+        let waiters = startAbortWaiters
+        startAbortWaiters.removeAll()
+        stateLock.unlock()
+        for waiter in waiters { waiter.resume() }
     }
 
     /// 收尾后把暂停标记复位（队列已排空，下次 start 也要求从「未暂停」开始）
@@ -320,39 +542,14 @@ final class ScreenRecorder {
         stateLock.unlock()
     }
 
-    /// 锁内「校验还在录 + 置不在录制 + 取走 writer / 麦克风 / 摄像头 / 混音器 / 合成器的本地引用并清空字段」。
-    /// 返回 nil = 当时没在录（stop → .notRecording，cancel → 直接返回）。
-    ///
-    /// 为什么必须「先取引用再排空队列」：回调线程只在校验那一刻需要写入器（stop 之后新抓到的帧一律丢掉），
-    /// 但已经通过校验、还没轮到 frameQueue 执行的回调手里只有它自己取到的强引用——
-    /// 这些引用必须在锁内、在清字段之前取出来，否则 finish() / cancel() 会跑在最后几帧 append 之前。
-    /// 注意：这里拿完引用立刻放锁，`frameQueue.sync` 与 `await` 都在锁外（锁序 frameQueue → stateLock）。
-    private func takeSessionForStopping() -> (writer: any VideoFrameWriting,
-                                              microphone: (any MicrophoneCapturing)?,
-                                              camera: (any CameraCapturing)?)? {
+    private func handleFrame(_ sampleBuffer: CMSampleBuffer) {
+        // 锁内一次性取「还在录 + 写入器 / 合成器」的本地强引用，并在锁内完成入队（入队不阻塞）：
+        // stop() / cancel() 是先置不在录制再排空 frameQueue，所以入队要么发生在置位前（会被排空等到），
+        // 要么发生在置位后（直接丢弃）；不会出现排空先结束、随后才 append 与 finish 并发。
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard recording, let activeWriter = writer else { return nil }
-        recording = false
-        self.writer = nil
-        let activeMicrophone = microphone
-        microphone = nil
-        let activeCamera = camera
-        camera = nil
-        mixer = nil
-        compositor = nil
-        return (activeWriter, activeMicrophone, activeCamera)
-    }
-
-    private func handleFrame(_ sampleBuffer: CMSampleBuffer) {
-        // 锁内一次性取「还在录 + 写入器 / 合成器」的本地强引用，拿完立刻放锁再入队：
-        // stop() / cancel() 是先置不在录制、再在锁内取走字段引用，所以已经通过校验的回调手里有强引用，
-        // 帧仍然会写进文件（guard 只看「抓帧那一刻」是否在录）；带着锁入队会和 stop 里的 frameQueue.sync 互等。
-        stateLock.lock()
-        let activeWriter: (any VideoFrameWriting)? = recording ? writer : nil
-        let activeCompositor: RecordingCompositor? = recording ? compositor : nil
-        stateLock.unlock()
-        guard let activeWriter else { return }
+        guard lifecycle == .recording, let activeWriter = writer else { return }
+        let activeCompositor = compositor
         frameQueue.async { [weak self] in
             guard let self else {
                 activeWriter.append(sampleBuffer)
@@ -370,10 +567,8 @@ final class ScreenRecorder {
 
     private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
         stateLock.lock()
-        let activeWriter: (any VideoFrameWriting)? = recording ? writer : nil
-        let activeMixer: RecordingAudioMixer? = recording ? mixer : nil
-        stateLock.unlock()
-        guard let activeWriter, let activeMixer else { return }
+        defer { stateLock.unlock() }
+        guard lifecycle == .recording, let activeWriter = writer, let activeMixer = mixer else { return }
         frameQueue.async { [weak self] in
             guard let self else {
                 // self 已释放：没在混音也没法重打时间戳，直接按原样写（只在停止竞态时发生）
@@ -395,10 +590,8 @@ final class ScreenRecorder {
 
     private func handleMicrophone(_ sampleBuffer: CMSampleBuffer) {
         stateLock.lock()
-        let activeWriter: (any VideoFrameWriting)? = recording ? writer : nil
-        let activeMixer: RecordingAudioMixer? = recording ? mixer : nil
-        stateLock.unlock()
-        guard let activeWriter, let activeMixer else { return }
+        defer { stateLock.unlock() }
+        guard lifecycle == .recording, let activeWriter = writer, let activeMixer = mixer else { return }
         frameQueue.async { [weak self] in
             guard let self else {
                 if let output = activeMixer.process(sampleBuffer, source: .microphone) {
