@@ -268,6 +268,50 @@ extension ToolStyleStore {
         var lastTool: String
         /// 打码样式（老快照没有这个字段 → 回退 .mosaic；不认识的字符串同样回退）
         var redactionStyle: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case version, styles, textFontFamily, lastTool, redactionStyle
+        }
+
+        init(version: Int, styles: [String: StyleRecord], textFontFamily: String,
+             lastTool: String, redactionStyle: String?) {
+            self.version = version
+            self.styles = styles
+            self.textFontFamily = textFontFamily
+            self.lastTool = lastTool
+            self.redactionStyle = redactionStyle
+        }
+
+        /// 动态工具键（styles 的 key 是工具持久化键，不能预先枚举）
+        private struct ToolKey: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init?(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
+        }
+
+        /// 自定义解码：styles 里单条工具记录坏掉（字段类型不对等）只跳过那一条，
+        /// 不让整份快照解码失败而全部回退默认；顶层 lastTool / redactionStyle 异常也局部回退。
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            version = try container.decode(Int.self, forKey: .version)
+            textFontFamily = try container.decode(String.self, forKey: .textFontFamily)
+            // lastTool 缺失或类型不对时给空串，由 load 回退默认工具；未知字符串同样在 load 回退
+            lastTool = (try? container.decode(String.self, forKey: .lastTool)) ?? ""
+            if let rawStyle = try? container.decode(String.self, forKey: .redactionStyle) {
+                redactionStyle = rawStyle
+            } else {
+                redactionStyle = nil
+            }
+            let stylesContainer = try container.nestedContainer(keyedBy: ToolKey.self, forKey: .styles)
+            var decodedStyles: [String: StyleRecord] = [:]
+            for key in stylesContainer.allKeys {
+                if let record = try? stylesContainer.decode(StyleRecord.self, forKey: key) {
+                    decodedStyles[key.stringValue] = record
+                }
+            }
+            styles = decodedStyles
+        }
     }
 
     /// 从 UserDefaults 载入；数据缺失 / 损坏 / 版本不识别一律回退默认值（不崩）。
@@ -346,12 +390,13 @@ extension ToolStyleStore {
         var styles = ToolStyleStore.defaultStyles
         for (rawKey, record) in snapshot.styles {
             guard let tool = AnnotationTool(persistenceKey: rawKey) else { continue }
+            // 单条记录数值损坏：只跳过该工具（回退默认样式），其余工具照常载入
             if let rawOpacity = record.opacity, !rawOpacity.isFinite {
-                return nil    // 数值损坏：整份快照不信，回退默认
+                continue
             }
             guard record.r.isFinite, record.g.isFinite, record.b.isFinite,
                   record.a.isFinite, record.lineWidth.isFinite else {
-                return nil    // 数值损坏：整份快照不信，回退默认
+                continue
             }
             let range = sliderRange(for: tool)
             let lineWidth = min(max(CGFloat(record.lineWidth), range.lowerBound), range.upperBound)
@@ -374,7 +419,8 @@ extension ToolStyleStore {
                                      lineStyle: lineStyle)
         }
 
-        guard let lastTool = AnnotationTool(persistenceKey: snapshot.lastTool) else { return nil }
+        // 不认识的 lastTool 回退默认工具（矩形），其余样式 / 字体照常载入
+        let lastTool = AnnotationTool(persistenceKey: snapshot.lastTool) ?? .rectangle
         let family = snapshot.textFontFamily.isEmpty
             ? ToolStyleStore.defaultFontFamily
             : snapshot.textFontFamily

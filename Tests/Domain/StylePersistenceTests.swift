@@ -206,9 +206,10 @@ func runStylePersistenceTests() -> Int {
     spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey), "空 Data 回退默认")
     defaults.set(Data("{\"version\":1}".utf8), forKey: corruptKey)
     spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey), "缺字段 JSON 回退默认")
-    defaults.set(Data("{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":\"bad\"}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}".utf8),
-                 forKey: corruptKey)
-    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey), "字段类型不对回退默认")
+    let badFieldJSON = "{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":\"bad\"}},\"textFontFamily\":\"\(ToolStyleStore.defaultFontFamily)\",\"lastTool\":\"rectangle\"}"
+    defaults.set(Data(badFieldJSON.utf8), forKey: corruptKey)
+    spExpectStoreMatchesDefault(ToolStyleStore(persistingTo: defaults, key: corruptKey),
+                                "单条记录字段类型不对：只跳过该工具，其余保持默认")
     defaults.removeObject(forKey: corruptKey)
 
     // MARK: 4) 不识别版本 → 回退默认
@@ -286,6 +287,35 @@ func runStylePersistenceTests() -> Int {
     tb.expect(unknown.style(for: .ellipse).color.isEqual(def.style(for: .ellipse).color),
              "不认识的工具键不影响椭圆默认样式")
     defaults.removeObject(forKey: unknownKey)
+
+    // 快照里某个工具记录字段类型不对 → 只跳过该记录（回退该工具默认），其余工具照常载入
+    let badRecordKey = "tShot.toolStyleStore.badRecord"
+    let badRecordJSON = "{\"version\":1,\"styles\":{\"rectangle\":{\"r\":0.04,\"g\":0.52,\"b\":1,\"a\":1,\"lineWidth\":6},\"arrow\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":\"bad\"},\"text\":{\"r\":0,\"g\":0,\"b\":1,\"a\":1,\"lineWidth\":30,\"opacity\":\"bad\"}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}"
+    defaults.set(Data(badRecordJSON.utf8), forKey: badRecordKey)
+    let badRecord = ToolStyleStore(persistingTo: defaults, key: badRecordKey)
+    tb.expect(spColorsMatch(badRecord.style(for: .rectangle).color, blue), "单条坏记录跳过：正常方框颜色照常载入")
+    tb.expectClose(badRecord.style(for: .rectangle).lineWidth, 6, "单条坏记录跳过：正常方框线宽照常载入")
+    tb.expect(spColorsMatch(badRecord.style(for: .arrow).color, def.style(for: .arrow).color),
+              "单条坏箭头记录跳过：箭头回退默认颜色")
+    tb.expectClose(badRecord.style(for: .arrow).lineWidth, def.style(for: .arrow).lineWidth,
+                   "单条坏箭头记录跳过：箭头回退默认线宽")
+    tb.expect(spColorsMatch(badRecord.style(for: .text).color, def.style(for: .text).color),
+              "坏文本 opacity 记录跳过：文本回退默认颜色")
+    tb.expectClose(badRecord.style(for: .text).lineWidth, def.style(for: .text).lineWidth,
+                   "坏文本 opacity 记录跳过：文本回退默认字号")
+    tb.expectEqual(badRecord.textFontFamily, "Menlo", "单条坏记录不影响顶层字体家族")
+    tb.expectEqual(badRecord.lastTool, .rectangle, "单条坏记录不影响 lastTool")
+    defaults.removeObject(forKey: badRecordKey)
+
+    // 未知 lastTool → 回退默认工具（矩形），其余样式 / 字体照常保留
+    let badLastToolKey = "tShot.toolStyleStore.badLastTool"
+    let badLastToolJSON = "{\"version\":1,\"styles\":{\"rectangle\":{\"r\":0.04,\"g\":0.52,\"b\":1,\"a\":1,\"lineWidth\":6}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"spiral\"}"
+    defaults.set(Data(badLastToolJSON.utf8), forKey: badLastToolKey)
+    let badLastTool = ToolStyleStore(persistingTo: defaults, key: badLastToolKey)
+    tb.expectEqual(badLastTool.lastTool, .rectangle, "未知 lastTool 回退默认工具 rectangle")
+    tb.expectClose(badLastTool.style(for: .rectangle).lineWidth, 6, "未知 lastTool 不影响已存样式载入")
+    tb.expectEqual(badLastTool.textFontFamily, "Menlo", "未知 lastTool 不影响字体家族载入")
+    defaults.removeObject(forKey: badLastToolKey)
 
     if tb.failures == 0 {
         print("✅ StylePersistence \(tb.checks) 项断言全部通过")
