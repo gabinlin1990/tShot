@@ -16,13 +16,48 @@ enum AutomationCommand: String, CaseIterable, Equatable {
     /// Info.plist `CFBundleURLTypes` 注册的 scheme（唯一事实源）
     static let urlScheme = "tshot"
 
-    /// 是否要走交互流程互斥：截图 / OCR / 取色 / 重复上次截图同一时刻只能跑一个。
-    /// 贴图与历史窗口不占用交互流程，任何流程进行中都可以执行。
-    var requiresIdleFlows: Bool {
-        switch self {
-        case .pinLatest, .history: return false
-        case .capture, .captureFullScreen, .captureWindow, .ocr, .colorPicker, .repeatLast: return true
-        }
+    /// 是否要走交互流程互斥：所有自动化动作都要求流程空闲。
+    /// 贴图与历史窗口在录屏 / 选区遮罩 / 取色占用时也会共享或干扰屏幕内容，
+    /// 因此不再例外放行，避免共享屏幕期间弹出历史窗口或贴图泄露画面。
+    var requiresIdleFlows: Bool { true }
+}
+
+/// 自动化命令的原始入口来源：待发命令补发时保留，用于按来源决定错误回传方式。
+enum AutomationSource: String, Equatable {
+    case url
+    case shortcut
+}
+
+/// 一条待发的自动化命令（命令 + 原始来源）。
+struct PendingAutomationCommand: Equatable {
+    let command: AutomationCommand
+    let source: AutomationSource
+}
+
+/// 启动完成前缓存的待发自动化命令队列：有上限，满了丢最旧并返回被丢弃项（调用方记日志）。
+struct PendingAutomationQueue: Equatable {
+    /// 待发命令上限：冷启动被短时间大量唤起时防止无界堆积。
+    static let defaultCapacity = 8
+
+    let capacity: Int
+    private(set) var entries: [PendingAutomationCommand] = []
+
+    init(capacity: Int = PendingAutomationQueue.defaultCapacity) {
+        self.capacity = max(1, capacity)
+    }
+
+    /// 入队一条命令；超出上限时丢弃最旧的一条并返回它（未超限返回 nil）。
+    @discardableResult
+    mutating func enqueue(_ command: AutomationCommand, source: AutomationSource) -> PendingAutomationCommand? {
+        entries.append(PendingAutomationCommand(command: command, source: source))
+        guard entries.count > capacity else { return nil }
+        return entries.removeFirst()
+    }
+
+    /// 取出全部待发命令并清空队列（保持入队顺序与原始来源）。
+    mutating func drain() -> [PendingAutomationCommand] {
+        defer { entries.removeAll() }
+        return entries
     }
 }
 

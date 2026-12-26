@@ -37,8 +37,8 @@ func runAutomationCommandTests() -> Int {
     tb.expect(AutomationCommand.ocr.requiresIdleFlows, "OCR 需要空闲流程")
     tb.expect(AutomationCommand.colorPicker.requiresIdleFlows, "取色需要空闲流程")
     tb.expect(AutomationCommand.repeatLast.requiresIdleFlows, "重复上次需要空闲流程")
-    tb.expect(!AutomationCommand.pinLatest.requiresIdleFlows, "贴图不占用交互流程")
-    tb.expect(!AutomationCommand.history.requiresIdleFlows, "历史窗口不占用交互流程")
+    tb.expect(AutomationCommand.pinLatest.requiresIdleFlows, "贴图在流程占用时也拒绝")
+    tb.expect(AutomationCommand.history.requiresIdleFlows, "历史窗口在流程占用时也拒绝")
 
     // MARK: 2) URL 解析：合法变体
     tb.expectEqual(AutomationURLParser.command(from: URL(string: "TSHOT://CAPTURE")!), .success(.capture),
@@ -76,18 +76,45 @@ func runAutomationCommandTests() -> Int {
     let idle = AutomationBusyState()
     tb.expect(AutomationPolicy.rejection(for: .capture, busy: idle) == nil, "空闲时截图放行")
     tb.expect(AutomationPolicy.rejection(for: .pinLatest, busy: idle) == nil, "空闲时贴图放行")
+    tb.expect(AutomationPolicy.rejection(for: .history, busy: idle) == nil, "空闲时历史窗口放行")
     for busy in [AutomationBusyState(capture: true), AutomationBusyState(recording: true),
                  AutomationBusyState(colorPicker: true)] {
-        for command in AutomationCommand.allCases where command.requiresIdleFlows {
+        for command in AutomationCommand.allCases {
             tb.expectEqual(AutomationPolicy.rejection(for: command, busy: busy), .busy,
                            "流程占用时 \(command.rawValue) 拒绝")
         }
-        tb.expect(AutomationPolicy.rejection(for: .pinLatest, busy: busy) == nil, "贴图不受流程占用影响")
-        tb.expect(AutomationPolicy.rejection(for: .history, busy: busy) == nil, "历史窗口不受流程占用影响")
     }
     tb.expectEqual(AutomationBusyState(capture: true, recording: false, colorPicker: false).isAnyBusy, true,
                    "任一流忙 = isAnyBusy")
     tb.expectEqual(AutomationBusyState().isAnyBusy, false, "全闲 = 不忙")
+
+    // MARK: 4.1) 待发队列：上限 8、超限丢最旧、保留原始来源与顺序
+    tb.expectEqual(PendingAutomationQueue.defaultCapacity, 8, "待发自动化命令上限 8 条")
+    let queuedCommands: [AutomationCommand] = [.capture, .captureFullScreen, .captureWindow, .ocr,
+                                               .colorPicker, .pinLatest, .history, .repeatLast]
+    var queue = PendingAutomationQueue()
+    var unexpectedDrops: [PendingAutomationCommand] = []
+    for (index, command) in queuedCommands.enumerated() {
+        let source: AutomationSource = index.isMultiple(of: 2) ? .url : .shortcut
+        if let dropped = queue.enqueue(command, source: source) {
+            unexpectedDrops.append(dropped)
+        }
+    }
+    tb.expect(unexpectedDrops.isEmpty, "未超过 8 条不丢弃")
+    tb.expectEqual(queue.entries.count, 8, "上限内保留全部 8 条")
+    let overflowDrop = queue.enqueue(.capture, source: .shortcut)
+    tb.expectEqual(overflowDrop, PendingAutomationCommand(command: .capture, source: .url),
+                   "第 9 条入队丢弃最旧命令并保留它的原始来源 .url")
+    tb.expectEqual(queue.entries.count, 8, "超出上限后仍只保留 8 条")
+    let drained = queue.drain()
+    tb.expectEqual(drained.count, 8, "drain 取出全部待发命令")
+    tb.expectEqual(drained.first, PendingAutomationCommand(command: .captureFullScreen, source: .shortcut),
+                   "丢弃最旧后首条为原第 2 条，原始来源 .shortcut 保留")
+    tb.expectEqual(drained.last, PendingAutomationCommand(command: .capture, source: .shortcut),
+                   "drain 末条为新入队命令，原始来源 .shortcut 保留")
+    tb.expect(queue.entries.isEmpty, "drain 后队列清空")
+    tb.expectEqual(drained.filter { $0.source == .url }.count, 3, "drain 后保留 3 条 URL 来源")
+    tb.expectEqual(drained.filter { $0.source == .shortcut }.count, 5, "drain 后保留 5 条快捷指令来源")
 
     // MARK: 5) 错误文案中英文
     L10n.language = .simplifiedChinese
