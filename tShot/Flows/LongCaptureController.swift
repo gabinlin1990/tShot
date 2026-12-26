@@ -103,11 +103,13 @@ final class LongCaptureController: @unchecked Sendable {
     /// 在 `init` 里一次性建好（不是 `lazy`）：流回调线程和 `workQueue` 都会碰它，
     /// 惰性初始化在多线程下可能各自建一份
     private var streamPipeline: StreamFramePipeline<CVPixelBuffer>!
-    /// 下一次消费时拿到的流帧尺寸（sourceRect 没生效时按选区裁，兜底口径同轮询抓帧；只在 workQueue 上读写）
+    /// 流帧尺寸（sourceRect 没生效时按选区裁，兜底口径同轮询抓帧）：由 `streamSourceReady` 在任意线程写入，
+    /// workQueue 上消费；`streamPixelSizeLock` 保护跨线程读写
+    private let streamPixelSizeLock = NSLock()
     private var streamPixelSize: CGSize?
 
     /// 每会话诊断计数（流式与轮询共用一份）：存在管线里，控制器照常按字段记
-    /// （只在 workQueue 上读写，`finish()` 里同步取一次打汇总）
+    /// （只在 workQueue 上读写，`finish()` 里异步取一次打汇总）
     private var stats: LongCaptureStats {
         get { streamPipeline.stats }
         set { streamPipeline.stats = newValue }
@@ -141,6 +143,8 @@ final class LongCaptureController: @unchecked Sendable {
     private let stateLock = NSLock()
     private var pausedFlag = false
     private var finishedFlag = false
+    /// 正在导出画布（完成 / 贴图 / 保存面板）：只在主线程读写，挡住导出期间的重复触发
+    private var isExporting = false
     /// 抓帧 / 拼接的串行工作队列
     private let workQueue = DispatchQueue(label: "tShot.longcapture.work", qos: .userInitiated)
     /// 预览缩略图输出尺寸：面板视口宽 × 屏幕缩放（像素）与视口高宽比（在 init 主线程先算好，
@@ -520,7 +524,7 @@ final class LongCaptureController: @unchecked Sendable {
         var targetWidth = width
         var targetHeight = height
         var crop: ((CGImage) -> CGImage?)?
-        if let expected = streamPixelSize, Int(expected.width) != width || Int(expected.height) != height {
+        if let expected = currentStreamPixelSize(), Int(expected.width) != width || Int(expected.height) != height {
             targetWidth = Int(expected.width)
             targetHeight = Int(expected.height)
             let screen = self.screen
@@ -538,10 +542,22 @@ final class LongCaptureController: @unchecked Sendable {
         streamPipeline.reset()
     }
 
-    /// 抓帧源给的选区像素尺寸到了（在 `startCapture` 之前）：同步写进 workQueue，
-    /// 保证任何流帧被处理前尺寸已经就位（否则 `sourceRect` 没生效时的兜底裁剪会落空）
+    /// 抓帧源给的选区像素尺寸到了（在 `startCapture` 之前、可能在任意线程回调）：
+    /// 异步投到 workQueue 并走锁写，不阻塞回调线程；因为 onReady 在首帧回调之前触发，
+    /// 同一串行队列 FIFO 保证任何流帧被处理前尺寸已经就位（否则兜底裁剪会落空）
     private func streamSourceReady(pixelSize: CGSize) {
-        workQueue.sync { self.streamPixelSize = pixelSize }
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.streamPixelSizeLock.lock()
+            self.streamPixelSize = pixelSize
+            self.streamPixelSizeLock.unlock()
+        }
+    }
+
+    private func currentStreamPixelSize() -> CGSize? {
+        streamPixelSizeLock.lock()
+        defer { streamPixelSizeLock.unlock() }
+        return streamPixelSize
     }
 
     private func setStreamCapturer(_ source: ScreenRegionStreamCapturer) {
@@ -606,7 +622,7 @@ final class LongCaptureController: @unchecked Sendable {
     /// - Parameter clearingPreview: 是否顺手放掉预览缩略图（`previewCache`）。暂停 / 结束时放掉，
     ///   保存面板可能开很久，先把这块内存还回去；恢复时不放 —— 恢复后的第一帧万一拼不上，
     ///   快照会因为拿不到缩略图而让预览面板退回「等待画面…」，把已拼好的长图从界面上抹掉。
-    /// 只在 workQueue 上（或 `workQueue.sync` / `workQueue.async` 里）调。
+    /// 只在 workQueue 上（或 `workQueue.async` 里）调。
     private func resetFrameState(clearingPreview: Bool) {
         discardQueuedFrames()
         streamPipeline.reset()   // 环 + 已处理 PTS + 上次处理帧的指纹 / 缓存
@@ -1125,10 +1141,14 @@ final class LongCaptureController: @unchecked Sendable {
         refreshPreview()
     }
 
-    /// 当前画布图片（导出用）：在工作队列上同步拿（CGImage 零拷贝借画布内存，provider 会 retain 画布对象，
-    /// 所以 `finish()` 清掉会话后图像仍可安全编码读取）
-    private func currentCanvasImage() -> CGImage? {
-        workQueue.sync { session.makeOutputCGImage() }
+    /// 取当前画布图片（导出用）：异步投到 workQueue 生成，主线程不再 `workQueue.sync` 等配准队列。
+    /// CanvasBuffer.makeCGImage 是写时复制快照（provider 持有画布存储），之后会话 reset / 继续拼接都安全可读。
+    private func fetchCanvasImage() async -> CGImage? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<CGImage?, Never>) in
+            workQueue.async { [weak self] in
+                continuation.resume(returning: self?.session.makeOutputCGImage())
+            }
+        }
     }
 
 
@@ -1136,73 +1156,96 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 「完成」：长图写剪贴板（PNG + TIFF），同普通截图的 ✓ / 回车
     private func complete() {
-        guard let image = currentCanvasImage() else { return }
-        finish()
-        do {
-            try autoreleasepool {
-                let png = try ScreenshotOutput.copyToPasteboard(image)
-                longCaptureLogger.info("长图已复制到剪贴板: \(image.width)×\(image.height)")
-                addToShelf(image: image, pngData: png)
+        guard !isFinished, !isExporting else { return }
+        isExporting = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let image = await self.fetchCanvasImage(), !self.isFinished else {
+                self.isExporting = false
+                return
             }
-        } catch {
-            showError(error)
+            self.finish()
+            do {
+                let png = try await ScreenshotOutput.copyToPasteboardAsync(image)
+                longCaptureLogger.info("长图已复制到剪贴板: \(image.width)×\(image.height)")
+                self.addToShelf(image: image, pngData: png)
+            } catch {
+                self.showError(error)
+            }
         }
     }
 
     /// 「贴图」：把当前长图贴到屏幕上（原地贴出，按屏幕缩放比换算点尺寸），然后结束长截图模式
     private func pinToScreen() {
-        guard let image = currentCanvasImage() else { return }
-        finish()
-        let scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 2
-        let pointSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-        PinManager.shared.pin(image: image, pointSize: pointSize)
-        longCaptureLogger.info("长图已贴图: \(image.width)×\(image.height)")
+        guard !isFinished, !isExporting else { return }
+        isExporting = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let image = await self.fetchCanvasImage(), !self.isFinished else {
+                self.isExporting = false
+                return
+            }
+            self.finish()
+            let scale = self.screen.backingScaleFactor > 0 ? self.screen.backingScaleFactor : 2
+            let pointSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+            PinManager.shared.pin(image: image, pointSize: pointSize)
+            longCaptureLogger.info("长图已贴图: \(image.width)×\(image.height)")
+        }
     }
 
     /// 「保存…」：同普通截图的保存（NSSavePanel → PNG）；取消则恢复预览、继续拼接
     private func promptSave() {
-        guard let image = currentCanvasImage() else { return }
-
-        // 保存面板开着时不能再往底层 App 发滚动事件
-        stopAutoScroll(reason: .userRequested)
-        isPaused = true
-        overlayWindow?.orderOut(nil)
-        previewPanel?.orderOut(nil)
-        // 保存面板可能开着很久：暂停期间先放掉「上一帧」和预览缩略图（画布要留着，取消后还得继续拼）
-        workQueue.sync {
-            // 暂停前还没配准的帧、流式环里的帧一并丢掉（暂停期间的帧不许拼进恢复后的画布）
-            self.resetFrameState(clearingPreview: true)
-        }
-        if !NSApp.isActive {
-            NSApp.activate(ignoringOtherApps: true)
-        }
-
-        let preferences = OutputPreferencesStore.load()
-        let panel = NSSavePanel()
-        panel.title = L10n.t("保存长截图", "Save Long Screenshot")
-        panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(format: preferences.imageFormat,
-                                                                     template: preferences.fileNameTemplate,
-                                                                     context: naming)
-        panel.allowedContentTypes = [preferences.imageFormat.contentType]
-        panel.canCreateDirectories = true
-        panel.isExtensionHidden = false
-        panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
-
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                try ScreenshotOutput.write(image, to: url,
-                                           format: preferences.imageFormat,
-                                           quality: preferences.imageQuality)
-                longCaptureLogger.info("长图已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
-                addToShelf(image: image)
-                finish()
-            } catch {
-                resumeAfterSavePanel()
-                showError(error)
+        guard !isFinished, !isExporting else { return }
+        isExporting = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let image = await self.fetchCanvasImage(), !self.isFinished else {
+                self.isExporting = false
+                return
             }
-        } else {
-            resumeAfterSavePanel()
+
+            // 保存面板开着时不能再往底层 App 发滚动事件
+            self.stopAutoScroll(reason: .userRequested)
+            self.isPaused = true
+            self.overlayWindow?.orderOut(nil)
+            self.previewPanel?.orderOut(nil)
+            // 保存面板可能开着很久：暂停期间先放掉「上一帧」和预览缩略图（画布要留着，取消后还得继续拼）
+            self.workQueue.async { [weak self] in
+                // 暂停前还没配准的帧、流式环里的帧一并丢掉（暂停期间的帧不许拼进恢复后的画布）
+                self?.resetFrameState(clearingPreview: true)
+            }
+            if !NSApp.isActive {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+
+            let preferences = OutputPreferencesStore.load()
+            let panel = NSSavePanel()
+            panel.title = L10n.t("保存长截图", "Save Long Screenshot")
+            panel.prompt = L10n.t("保存", "Save")
+            panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(format: preferences.imageFormat,
+                                                                         template: preferences.fileNameTemplate,
+                                                                         context: self.naming)
+            panel.allowedContentTypes = [preferences.imageFormat.contentType]
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+            panel.directoryURL = OutputPreferencesStore.resolvedAutoSaveDirectory(preferences)
+
+            if panel.runModal() == .OK, let url = panel.url {
+                do {
+                    try ScreenshotOutput.write(image, to: url,
+                                               format: preferences.imageFormat,
+                                               quality: preferences.imageQuality)
+                    longCaptureLogger.info("长图已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
+                    self.addToShelf(image: image)
+                    self.finish()
+                } catch {
+                    self.resumeAfterSavePanel()
+                    self.showError(error)
+                }
+            } else {
+                self.resumeAfterSavePanel()
+            }
+            self.isExporting = false
         }
     }
 
@@ -1216,9 +1259,9 @@ final class LongCaptureController: @unchecked Sendable {
         let saved: ShelfEntry?
         if let pngData {
             saved = store.add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
-                              pointSize: pointSize)
+                              pointSize: pointSize, naming: naming)
         } else {
-            saved = store.add(image: image, pointSize: pointSize)
+            saved = store.add(image: image, pointSize: pointSize, naming: naming)
         }
         guard let saved else { return }
         let draft = CaptureDocumentDraft(canvasSize: pointSize,
@@ -1242,9 +1285,13 @@ final class LongCaptureController: @unchecked Sendable {
             _ = await self.waitUntilOverlaysOnScreen(ids)
             guard !self.isFinished else { return }
             // 暂停期间抓到的残留帧不留到恢复后；流式环里的陈旧帧 + 「上一帧 / 已处理 PTS」状态一并清掉
-            // （预览缩略图留着，否则恢复后第一帧拼不上会把预览面板清成「等待画面…」）
-            self.workQueue.sync { self.resetFrameState(clearingPreview: false) }
-            self.isPaused = false
+            // （预览缩略图留着，否则恢复后第一帧拼不上会把预览面板清成「等待画面…」）。
+            // 异步投到 workQueue，不阻塞主线程；清完再取消暂停，避免恢复帧抢在清理前被配准
+            self.workQueue.async { [self] in
+                guard !self.isFinished else { return }
+                self.resetFrameState(clearingPreview: false)
+                self.isPaused = false
+            }
         }
     }
 
@@ -1273,21 +1320,19 @@ final class LongCaptureController: @unchecked Sendable {
         previewPanel?.contentView = nil
         previewPanel = nil
         // 主动清掉大缓冲（画布 / 上一帧 / 预览）：长截图结束内存立刻回落，不等 ARC / 分配器慢慢回收。
-        // 这里同步在 workQueue 上清（finish 只在主线程调；当前没有别的任务时马上执行，
-        // 正在跑的一次抓帧处理也会在它前面排完），避免 async 清理还没跑控制器先释放导致跳过 / 延迟。
+        // 清理异步投到 workQueue，主线程不等（finish 只在主线程调，主线程先置状态 / 撤窗 / 停流）；
+        // 闭包强持有 self，避免 onFinish 清掉外部引用后清理被跳过。
         capturer = nil
         snapshot = CanvasSnapshot()
-        let summary = workQueue.sync { () -> String in
+        workQueue.async { [self] in
             self.resetFrameState(clearingPreview: true)
             self.session = LongCaptureSession(config: self.config)
             // 诊断：每会话只在结束打一条汇总（收帧 / 处理 / 拼入 / 失败分类 / 中间帧补回），不逐帧刷屏
-            let snapshot = self.stats
+            let summary = self.stats
             self.stats = LongCaptureStats()
-            return snapshot.received > 0 || snapshot.polled > 0 || snapshot.processed > 0
-                ? snapshot.summary : ""
-        }
-        if !summary.isEmpty {
-            longCaptureLogger.info("\(summary, privacy: .public)")
+            if summary.received > 0 || summary.polled > 0 || summary.processed > 0 {
+                longCaptureLogger.info("\(summary.summary, privacy: .public)")
+            }
         }
         let callback = onFinish
         onFinish = nil

@@ -13,6 +13,8 @@ final class DocumentEditFlowController {
     static let shared = DocumentEditFlowController()
 
     private var editor: DocumentEditorWindowController?
+    /// 当前编辑条目的命名上下文（`{app}` / `{title}` / `{seq}`）：从暂存条目还原，重编辑保存时沿用
+    private var naming: FileNameContext = .empty
 
     private init() {}
 
@@ -96,8 +98,10 @@ final class DocumentEditFlowController {
         }
         controller.onWindowClose = { [weak self] in
             self?.editor = nil
+            self?.naming = .empty
         }
         editor = controller
+        naming = entry.namingContext
         controller.present()
         return true
     }
@@ -105,6 +109,7 @@ final class DocumentEditFlowController {
     private func closeEditor() {
         editor?.close()
         editor = nil
+        naming = .empty
     }
 
     // MARK: - 渲染 / 更新暂存
@@ -175,8 +180,10 @@ final class DocumentEditFlowController {
         let entryID = editor.entryID
         switch preferences.confirmAction {
         case .copy:
-            performCopyOutput(composed, preferences: preferences, entryID: entryID)
-            closeEditor()
+            Task { @MainActor [weak self] in
+                await self?.performCopyOutput(composed, preferences: preferences, entryID: entryID)
+                self?.closeEditor()
+            }
         case .pin:
             performPinOutput(composed, preferences: preferences, entryID: entryID)
             closeEditor()
@@ -195,8 +202,10 @@ final class DocumentEditFlowController {
                                      annotations: annotations, transform: transform),
               saveComposed(composed, entryID: editor.entryID) else { return }
         let preferences = OutputPreferencesStore.load()
-        performCopyOutput(composed, preferences: preferences, entryID: editor.entryID)
-        closeEditor()
+        Task { @MainActor [weak self] in
+            await self?.performCopyOutput(composed, preferences: preferences, entryID: editor.entryID)
+            self?.closeEditor()
+        }
     }
 
     private func handlePin(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
@@ -218,7 +227,7 @@ final class DocumentEditFlowController {
         let panel = NSSavePanel()
         panel.title = L10n.t("保存截图", "Save Screenshot")
         panel.prompt = L10n.t("保存", "Save")
-        panel.nameFieldStringValue = ScreenshotOutput.saveName(preferences: preferences)
+        panel.nameFieldStringValue = ScreenshotOutput.saveName(preferences: preferences, context: naming)
         panel.allowedContentTypes = [preferences.imageFormat.contentType]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
@@ -242,9 +251,10 @@ final class DocumentEditFlowController {
 
     // MARK: - 输出动作（与截图确认动作同语义）
 
-    private func performCopyOutput(_ composed: Composed, preferences: OutputPreferences, entryID: String) {
+    private func performCopyOutput(_ composed: Composed, preferences: OutputPreferences,
+                                   entryID: String) async {
         do {
-            _ = try ScreenshotOutput.copyToPasteboard(composed.image)
+            _ = try await ScreenshotOutput.copyToPasteboardAsync(composed.image)
         } catch {
             showAlert(title: L10n.t("复制失败", "Copy failed"),
                       message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
@@ -271,7 +281,7 @@ final class DocumentEditFlowController {
                                                     format: current.imageFormat,
                                                     quality: current.imageQuality,
                                                     template: current.fileNameTemplate,
-                                                    context: .empty)
+                                                    context: naming)
             notify(image: composed.image, action: .saveToDirectory, savedURL: url, editEntryID: entryID)
             return true
         } catch {
@@ -292,7 +302,7 @@ final class DocumentEditFlowController {
                                                  format: current.imageFormat,
                                                  quality: current.imageQuality,
                                                  template: current.fileNameTemplate,
-                                                 context: .empty)
+                                                 context: naming)
         } catch {
             documentEditLogger.error("自动保存失败: \(error.localizedDescription, privacy: .public)")
             return nil

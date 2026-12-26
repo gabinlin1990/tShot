@@ -424,6 +424,49 @@ func runShelfStoreTests() -> Int {
         tb.expect(false, "更新后读回成品")
     }
 
+    // 命名上下文 {app}/{title}/{seq} 持久化：add 存下 / 读回 / 历史更新保留 / 老索引缺失回退
+    let namingStore = ShelfStore(directory: root.appendingPathComponent("naming", isDirectory: true))
+    let naming = FileNameContext(appName: "Xcode", windowTitle: "ContentView.swift", sequence: 7)
+    let namedImage = shMakeImage(width: 20, height: 12, seed: 50)
+    let namedEntry = namingStore.add(image: namedImage, pointSize: CGSize(width: 10, height: 6),
+                                     createdAt: t0, maxCount: 5, naming: naming)!
+    tb.expectEqual(namedEntry.naming, naming, "add(image:) 返回条目带命名上下文")
+    tb.expectEqual(namingStore.entries().first?.namingContext, naming, "索引读回命名上下文")
+    let namedPng = ScreenshotOutput.pngData(namedImage)!
+    let pngNaming = FileNameContext(appName: "Safari", windowTitle: "Apple", sequence: 3)
+    let namedPngEntry = namingStore.add(pngData: namedPng, pixelWidth: 20, pixelHeight: 12,
+                                        pointSize: CGSize(width: 10, height: 6),
+                                        createdAt: t0, maxCount: 5, naming: pngNaming)!
+    tb.expectEqual(namedPngEntry.naming, pngNaming, "add(pngData:) 也保存命名上下文")
+    let namedDraft = CaptureDocumentDraft(canvasSize: CGSize(width: 20, height: 12),
+                                          selection: CGRect(x: 0, y: 0, width: 20, height: 12),
+                                          annotations: [], transform: .identity)
+    tb.expect(namingStore.attachDocument(namedDraft, sourceImageData: nil, to: namedEntry.id),
+              "命名测试：挂可编辑文档")
+    let namedUpdated = namingStore.updateDocument(
+        namedDraft,
+        image: shMakeImage(width: 20, height: 12, seed: 51),
+        pointSize: CGSize(width: 10, height: 6),
+        for: namedEntry.id
+    )
+    tb.expectEqual(namedUpdated?.namingContext, naming, "updateDocument 保留原命名上下文")
+    let legacyNamingData = Data("[\(shelfEntryJSON(id: "legacyNaming", fileName: "legacyNaming.png"))]".utf8)
+    if let legacyNamingEntries = try? JSONDecoder().decode([ShelfEntry].self, from: legacyNamingData),
+       let legacyNaming = legacyNamingEntries.first {
+        tb.expect(legacyNaming.naming == nil, "老索引缺 naming → nil")
+        tb.expectEqual(legacyNaming.namingContext, FileNameContext.empty, "老索引缺 naming → 回退 .empty")
+    } else {
+        tb.expect(false, "老索引缺 naming 应能解码")
+    }
+    let badNamingJSON = "[\(shelfEntryJSON(id: "badNaming", fileName: "badNaming.png"))]"
+        .replacingOccurrences(of: "\"pointHeight\":12.0", with: "\"pointHeight\":12.0,\"naming\":\"broken\"")
+    if let badNamingEntries = try? JSONDecoder().decode([ShelfEntry].self, from: Data(badNamingJSON.utf8)),
+       let badNaming = badNamingEntries.first {
+        tb.expectEqual(badNaming.namingContext, FileNameContext.empty, "naming 字段类型坏 → 回退 .empty")
+    } else {
+        tb.expect(false, "naming 字段类型坏不应连累整条解码")
+    }
+
     // 全画布无标注无变换：源图引用成品，不重复写 source.png
     let pristineStore = ShelfStore(directory: root.appendingPathComponent("pristine", isDirectory: true))
     let pristineImg = shMakeImage(width: 30, height: 18, seed: 14)

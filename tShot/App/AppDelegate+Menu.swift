@@ -244,7 +244,9 @@ extension AppDelegate {
     @objc func shelfCopy(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String,
               let image = ShelfStore().image(id: id) else { return }
-        _ = try? ScreenshotOutput.copyToPasteboard(image)
+        Task { @MainActor in
+            _ = try? await ScreenshotOutput.copyToPasteboardAsync(image)
+        }
     }
 
     @objc func shelfSave(_ sender: NSMenuItem) {

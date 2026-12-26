@@ -372,11 +372,13 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
             reload()
             return
         }
-        do {
-            _ = try ScreenshotOutput.copyToPasteboard(image)
-            close()
-        } catch {
-            showError(error)
+        Task { @MainActor [weak self] in
+            do {
+                _ = try await ScreenshotOutput.copyToPasteboardAsync(image)
+                self?.close()
+            } catch {
+                self?.showError(error)
+            }
         }
     }
 

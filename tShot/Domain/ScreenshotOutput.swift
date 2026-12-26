@@ -66,18 +66,17 @@ enum ScreenshotOutput {
 
     /// 在已有文件里找一个不重名的名字：`base.png` → `base-2.png` → `base-3.png` …
     /// `exists` 可注入（单测不必真建文件）；永不会覆盖已有的图。
-    /// 上限 9999 个后缀，超了就直接返回最后一个候选（不会死循环）。
-    static func uniqueFileName(_ fileName: String, exists: (String) -> Bool) -> String {
+    /// 上限 9999 个后缀，全被占用 → 返回 nil（明确失败，绝不返回一个已存在的名字导致覆盖）。
+    static func uniqueFileName(_ fileName: String, exists: (String) -> Bool) -> String? {
         guard exists(fileName) else { return fileName }
         let ns = fileName as NSString
         let ext = ns.pathExtension
         let stem = ns.deletingPathExtension
-        var candidate = fileName
         for index in 2...9999 {
-            candidate = ext.isEmpty ? "\(stem)-\(index)" : "\(stem)-\(index).\(ext)"
+            let candidate = ext.isEmpty ? "\(stem)-\(index)" : "\(stem)-\(index).\(ext)"
             if !exists(candidate) { return candidate }
         }
-        return candidate
+        return nil
     }
 
     /// 自动保存：把图存成目录下的默认文件名（按配置的格式 / 质量，重名自动加 -2/-3 后缀），返回写入的 URL。
@@ -97,9 +96,12 @@ enum ScreenshotOutput {
         } catch {
             throw OutputError.writeFailed(error.localizedDescription)
         }
-        let name = uniqueFileName(defaultSaveName(date: date, timeZone: timeZone, format: format,
-                                                 template: template, context: context)) { candidate in
+        guard let name = uniqueFileName(defaultSaveName(date: date, timeZone: timeZone, format: format,
+                                                       template: template, context: context), exists: { candidate in
             fm.fileExists(atPath: directory.appendingPathComponent(candidate).path)
+        }) else {
+            throw OutputError.writeFailed(L10n.t("同名文件过多，无法生成不重名的文件名。",
+                                                  "Too many files with the same name; could not generate a unique file name."))
         }
         let url = directory.appendingPathComponent(name)
         try write(image, to: url, format: format, quality: quality)
@@ -152,7 +154,77 @@ enum ScreenshotOutput {
         try write(image, to: url, format: .png)
     }
 
+    /// PNG + TIFF 并行编码的结果收集盒（编码在全局并发队列，完成后由调用方合并结果）
+    private final class EncodeBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var png: Data?
+        private var tiff: Data?
+
+        func setPNG(_ data: Data?) { lock.lock(); png = data; lock.unlock() }
+        func setTIFF(_ data: Data?) { lock.lock(); tiff = data; lock.unlock() }
+        func result() -> (png: Data?, tiff: Data?) {
+            lock.lock(); defer { lock.unlock() }
+            return (png, tiff)
+        }
+    }
+
+    /// 把截图写进系统剪贴板（PNG + TIFF 两份）：后台并行编码，编码完回主线程写 NSPasteboard，
+    /// 不阻塞调用线程（长图编码可达秒级）。
+    /// 返回刚编码出的 PNG 数据，调用方存暂存时可以复用，别再编码一遍。
+    @discardableResult
+    static func copyToPasteboardAsync(_ image: CGImage) async throws -> Data {
+        try await copyToPasteboardAsync(image, pasteboard: .general)
+    }
+
+    /// 指定剪贴板（单测注入用）：编码在后台，写剪贴板回主线程
+    @discardableResult
+    static func copyToPasteboardAsync(_ image: CGImage, pasteboard: NSPasteboard) async throws -> Data {
+        let encoded = await encodeClipboardPayloads(image)
+        guard let png = encoded.png else { throw OutputError.encodeFailed }
+        let box = PasteboardBox(pasteboard)
+        await MainActor.run {
+            writeToPasteboard(box.pasteboard, png: png, tiff: encoded.tiff)
+        }
+        return png
+    }
+
+    /// 把 NSPasteboard 跨到主线程闭包里的 Sendable 包装（只在主线程读写）
+    private final class PasteboardBox: @unchecked Sendable {
+        let pasteboard: NSPasteboard
+        init(_ pasteboard: NSPasteboard) { self.pasteboard = pasteboard }
+    }
+
+    /// 后台并行编码 PNG + TIFF（用 DispatchGroup 通知而不是 wait，不阻塞调用线程）
+    private static func encodeClipboardPayloads(_ image: CGImage) async -> (png: Data?, tiff: Data?) {
+        await withCheckedContinuation { continuation in
+            let box = EncodeBox()
+            let group = DispatchGroup()
+            DispatchQueue.global(qos: .userInitiated).async(group: group) {
+                box.setPNG(Self.pngData(image))
+            }
+            DispatchQueue.global(qos: .userInitiated).async(group: group) {
+                box.setTIFF(Self.tiffData(image))
+            }
+            group.notify(queue: .global(qos: .userInitiated)) {
+                continuation.resume(returning: box.result())
+            }
+        }
+    }
+
+    /// 把编码结果写进剪贴板（主线程调用）
+    private static func writeToPasteboard(_ pasteboard: NSPasteboard, png: Data, tiff: Data?) {
+        pasteboard.clearContents()
+        pasteboard.setData(png, forType: .png)
+        // 注意：不要用 `NSImage.tiffRepresentation`——它编码的是未压缩 TIFF（4K 屏 ~33MB/张），
+        // 且实测每张会在 ImageIO 里泄漏约 33MB（每截图一次常驻内存就涨一截）。
+        // 改用 ImageIO + LZW 压缩的 TIFF：体积小一个量级，也没有这个泄漏。
+        if let tiff {
+            pasteboard.setData(tiff, forType: .tiff)
+        }
+    }
+
     /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）。
+    /// 同步版本保留给单测 / 兜底；App 内调用点走 `copyToPasteboardAsync` 避免阻塞主线程。
     /// 返回刚编码出的 PNG 数据，调用方存暂存时可以复用，别再编码一遍。
     @discardableResult
     static func copyToPasteboard(_ image: CGImage) throws -> Data {
@@ -163,17 +235,6 @@ enum ScreenshotOutput {
     @discardableResult
     static func copyToPasteboard(_ image: CGImage, pasteboard: NSPasteboard) throws -> Data {
         // PNG 与 TIFF 两份编码互相独立：并行跑（长图各 ~300ms → 一起 ~330ms）
-        final class EncodeBox: @unchecked Sendable {
-            private let lock = NSLock()
-            private var png: Data?
-            private var tiff: Data?
-            func setPNG(_ data: Data?) { lock.lock(); png = data; lock.unlock() }
-            func setTIFF(_ data: Data?) { lock.lock(); tiff = data; lock.unlock() }
-            func result() -> (png: Data?, tiff: Data?) {
-                lock.lock(); defer { lock.unlock() }
-                return (png, tiff)
-            }
-        }
         let box = EncodeBox()
         let group = DispatchGroup()
         DispatchQueue.global(qos: .userInitiated).async(group: group) {
@@ -185,16 +246,7 @@ enum ScreenshotOutput {
         group.wait()
         let (maybePNG, maybeTIFF) = box.result()
         guard let png = maybePNG else { throw OutputError.encodeFailed }
-
-        pasteboard.clearContents()
-        pasteboard.setData(png, forType: .png)
-
-        // 注意：不要用 `NSImage.tiffRepresentation`——它编码的是未压缩 TIFF（4K 屏 ~33MB/张），
-        // 且实测每张会在 ImageIO 里泄漏约 33MB（每截图一次常驻内存就涨一截）。
-        // 改用 ImageIO + LZW 压缩的 TIFF：体积小一个量级，也没有这个泄漏。
-        if let tiff = maybeTIFF {
-            pasteboard.setData(tiff, forType: .tiff)
-        }
+        writeToPasteboard(pasteboard, png: png, tiff: maybeTIFF)
         return png
     }
 

@@ -1463,19 +1463,22 @@ final class CaptureFlowController {
 
         switch action {
         case .copy:
-            let pngForShelf: Data?
-            do {
-                pngForShelf = try ScreenshotOutput.copyToPasteboard(output.image)
-                captureLogger.info("已复制到剪贴板: \(output.image.width)×\(output.image.height)")
-            } catch {
-                showError(error)
-                return
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let pngForShelf: Data?
+                do {
+                    pngForShelf = try await ScreenshotOutput.copyToPasteboardAsync(output.image)
+                    captureLogger.info("已复制到剪贴板: \(output.image.width)×\(output.image.height)")
+                } catch {
+                    self.showError(error)
+                    return
+                }
+                let entryID = self.addToShelf(image: output.image, pointSize: output.pointSize, pngData: pngForShelf,
+                                              document: document, sourceImage: sourceImage)
+                let autoSaved = self.autoSave(image: output.image, preferences: preferences)
+                self.notify(image: output.image, action: .copy, autoSavedURL: autoSaved,
+                            editEntryID: document == nil ? nil : entryID)
             }
-            let entryID = addToShelf(image: output.image, pointSize: output.pointSize, pngData: pngForShelf,
-                                     document: document, sourceImage: sourceImage)
-            let autoSaved = autoSave(image: output.image, preferences: preferences)
-            notify(image: output.image, action: .copy, autoSavedURL: autoSaved,
-                   editEntryID: document == nil ? nil : entryID)
 
         case .pin:
             PinManager.shared.pin(image: image, pointSize: pointSize, near: screenRect)
@@ -1806,9 +1809,9 @@ final class CaptureFlowController {
         let saved: ShelfEntry?
         if let pngData {
             saved = store.add(pngData: pngData, pixelWidth: image.width, pixelHeight: image.height,
-                              pointSize: pointSize)
+                              pointSize: pointSize, naming: naming)
         } else {
-            saved = store.add(image: image, pointSize: pointSize)
+            saved = store.add(image: image, pointSize: pointSize, naming: naming)
         }
         guard let saved else { return nil }
         captureLogger.info("已存入截图暂存（最多 \(ShelfStore.loadMaxCount()) 张）")

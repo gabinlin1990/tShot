@@ -15,9 +15,13 @@ struct ShelfEntry: Codable, Equatable {
     /// 内容修订号：历史重编辑原地更新成品 / 文档后 +1（缩略图缓存按它失效）；
     /// 老索引没有该字段 → 解码为 1（兼容旧 index.json）
     var revision: Int
+    /// 截图命名上下文（`{app}` / `{title}` / `{seq}`）：历史重编辑保存时还原原文件名上下文；
+    /// 老索引没有该字段 / 损坏 → nil（回退 `.empty`，不崩）
+    var naming: FileNameContext?
 
     init(id: String, fileName: String, createdAt: Date, pixelWidth: Int, pixelHeight: Int,
-         pointWidth: Double, pointHeight: Double, revision: Int = 1) {
+         pointWidth: Double, pointHeight: Double, revision: Int = 1,
+         naming: FileNameContext? = nil) {
         self.id = id
         self.fileName = fileName
         self.createdAt = createdAt
@@ -26,10 +30,11 @@ struct ShelfEntry: Codable, Equatable {
         self.pointWidth = pointWidth
         self.pointHeight = pointHeight
         self.revision = revision
+        self.naming = naming
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, fileName, createdAt, pixelWidth, pixelHeight, pointWidth, pointHeight, revision
+        case id, fileName, createdAt, pixelWidth, pixelHeight, pointWidth, pointHeight, revision, naming
     }
 
     init(from decoder: Decoder) throws {
@@ -60,9 +65,14 @@ struct ShelfEntry: Codable, Equatable {
         // 老索引没有 revision → 1；写坏成 <= 0 也归 1
         let rawRevision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1
         revision = max(1, rawRevision)
+        // 老索引没有 naming / 字段类型坏 → nil（回退 .empty）；内部字段由 FileNameContext 宽松解码
+        naming = (try? c.decode(FileNameContext.self, forKey: .naming)) ?? nil
     }
 
     var pointSize: CGSize { CGSize(width: pointWidth, height: pointHeight) }
+
+    /// 还原命名上下文（没有存过 → 空上下文）
+    var namingContext: FileNameContext { naming ?? .empty }
 }
 
 /// 截图暂存：最近 N 张截图存在 Application Support/tShot/shelf（PNG + index.json，最新在前）。
@@ -315,7 +325,8 @@ struct ShelfStore {
     /// `pointSize` 传 .zero 时按 1/2 像素尺寸兜底（Retina 2x 截图 ≈ 原点数）。写盘失败返回 nil。
     @discardableResult
     func add(image: CGImage, pointSize: CGSize, createdAt: Date = Date(),
-             maxCount: Int = ShelfStore.loadMaxCount()) -> ShelfEntry? {
+             maxCount: Int = ShelfStore.loadMaxCount(),
+             naming: FileNameContext = .empty) -> ShelfEntry? {
         guard image.width > 0, image.height > 0 else { return nil }
         let fm = FileManager.default
         do {
@@ -337,13 +348,15 @@ struct ShelfStore {
         }
         return finalizeAdd(id: id, fileName: fileName,
                            pixelWidth: image.width, pixelHeight: image.height,
-                           pointSize: pointSize, createdAt: createdAt, maxCount: maxCount)
+                           pointSize: pointSize, createdAt: createdAt, maxCount: maxCount,
+                           naming: naming)
     }
 
     /// 直接给已经编码好的 PNG 数据入库（复制到剪贴板时顺手复用那份 PNG，别整幅再编码一次）
     @discardableResult
     func add(pngData: Data, pixelWidth: Int, pixelHeight: Int, pointSize: CGSize,
-             createdAt: Date = Date(), maxCount: Int = ShelfStore.loadMaxCount()) -> ShelfEntry? {
+             createdAt: Date = Date(), maxCount: Int = ShelfStore.loadMaxCount(),
+             naming: FileNameContext = .empty) -> ShelfEntry? {
         guard pixelWidth > 0, pixelHeight > 0 else { return nil }
         let fm = FileManager.default
         do {
@@ -353,7 +366,8 @@ struct ShelfStore {
             try pngData.write(to: directory.appendingPathComponent(fileName), options: .atomic)
             return finalizeAdd(id: id, fileName: fileName,
                                pixelWidth: pixelWidth, pixelHeight: pixelHeight,
-                               pointSize: pointSize, createdAt: createdAt, maxCount: maxCount)
+                               pointSize: pointSize, createdAt: createdAt, maxCount: maxCount,
+                               naming: naming)
         } catch {
             return nil
         }
@@ -362,7 +376,8 @@ struct ShelfStore {
     /// 文件写好后的统一收尾：建条目 → 插到最前 → 存索引 → 超上限删最旧 → 发变更通知
     private func finalizeAdd(id: String, fileName: String,
                              pixelWidth: Int, pixelHeight: Int, pointSize: CGSize,
-                             createdAt: Date, maxCount: Int) -> ShelfEntry? {
+                             createdAt: Date, maxCount: Int,
+                             naming: FileNameContext = .empty) -> ShelfEntry? {
         let width = pointSize.width > 0 ? pointSize.width : CGFloat(pixelWidth) / 2
         let height = pointSize.height > 0 ? pointSize.height : CGFloat(pixelHeight) / 2
         let entry = ShelfEntry(
@@ -372,7 +387,8 @@ struct ShelfStore {
             pixelWidth: pixelWidth,
             pixelHeight: pixelHeight,
             pointWidth: Double(width),
-            pointHeight: Double(height)
+            pointHeight: Double(height),
+            naming: naming == .empty ? nil : naming
         )
         var list = entries()
         list.insert(entry, at: 0)
@@ -582,7 +598,8 @@ struct ShelfStore {
             id: old.id, fileName: old.fileName, createdAt: old.createdAt,
             pixelWidth: image.width, pixelHeight: image.height,
             pointWidth: Double(width), pointHeight: Double(height),
-            revision: old.revision + 1
+            revision: old.revision + 1,
+            naming: old.naming
         )
         list[index] = updated
         // 索引写失败要能看到（以前 `try?` 静默吞掉）：成品 / 文档已替换但元数据没落盘 → 报 nil

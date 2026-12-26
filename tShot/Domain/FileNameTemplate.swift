@@ -2,7 +2,7 @@ import Foundation
 
 /// 截图命名的**占位符上下文**（`{app}` / `{title}` / `{seq}` 的来源）。
 /// 纯数据，可单测；真正的取值在 `CaptureNamingContext`（截图流程里调）。
-struct FileNameContext: Equatable, Sendable {
+struct FileNameContext: Equatable, Sendable, Codable {
     /// 截图前的前台 App 名（`{app}`）
     var appName: String = ""
     /// 该 App 最前面的窗口标题（`{title}`，取不到就是空串）
@@ -11,6 +11,25 @@ struct FileNameContext: Equatable, Sendable {
     var sequence: Int = 1
 
     static let empty = FileNameContext()
+
+    /// 保留原有逐字段默认值写法（`FileNameContext(sequence: 2)` 等）
+    init(appName: String = "", windowTitle: String = "", sequence: Int = 1) {
+        self.appName = appName
+        self.windowTitle = windowTitle
+        self.sequence = sequence
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case appName, windowTitle, sequence
+    }
+
+    /// 宽松解码：缺字段 / 坏类型一律回退默认（老索引 / 老快照兼容），序号钳到 >= 1
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        appName = (try? container.decode(String.self, forKey: .appName)) ?? ""
+        windowTitle = (try? container.decode(String.self, forKey: .windowTitle)) ?? ""
+        sequence = max(1, (try? container.decode(Int.self, forKey: .sequence)) ?? 1)
+    }
 }
 
 /// 截图文件名模板：占位符解析 / 渲染 / 非法字符清洗 / 回退默认。
