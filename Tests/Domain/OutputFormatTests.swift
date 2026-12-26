@@ -48,9 +48,11 @@ private func oftContainsBytes(_ data: Data, _ needle: [UInt8]) -> Bool {
 private final class OFTFailingFileManager: FileManager {
     var removes: [URL] = []
     var failMove = false
+    /// 模拟 replaceItemAt 失败后「把暂存文件搬回源路径」也失败
+    var failRestoreMove = false
 
     override func moveItem(at srcURL: URL, to dstURL: URL) throws {
-        if failMove {
+        if failMove || (failRestoreMove && srcURL.lastPathComponent.hasPrefix(".tshot-replace-")) {
             throw NSError(domain: "tShotTest", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "injected move failure"])
         }
@@ -591,6 +593,63 @@ func runOutputFormatTests() -> Int {
             tb.expect(false, "install 覆盖已存在目标不应抛错：\(error)")
         }
 
+        // replaceItemAt 失败（目标已存在）：源已先搬到目标目录隐藏暂存名；失败后必须搬回源路径，
+        // 保证调用方提示「临时文件保留在 result.url」属实，且目标目录不留隐藏暂存文件
+        let replaceFailManager = OFTFailingFileManager()
+        let failingReplace: (URL, URL) throws -> URL? = { _, _ in
+            throw NSError(domain: "tShotTest", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "injected replace failure"])
+        }
+        let replaceFailSource = recordingRoot.appendingPathComponent("replace-fail-source.tmp")
+        try payload.write(to: replaceFailSource)
+        let existingBeforeReplaceFail = try Data(contentsOf: existing)
+        do {
+            try RecordingOutput.install(replaceFailSource, at: existing, fileManager: replaceFailManager,
+                                        replaceItem: failingReplace)
+            tb.expect(false, "replaceItemAt 失败时 install 应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "replaceItemAt 失败抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "replaceItemAt 失败应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "replaceItemAt 失败应抛 OutputError，实际 \(type(of: error))")
+        }
+        tb.expect(fm.fileExists(atPath: replaceFailSource.path), "replaceItemAt 失败后源临时录像回到提示路径（result.url）")
+        tb.expectEqual(try Data(contentsOf: replaceFailSource), payload, "replaceItemAt 失败后提示路径上的录像内容完整")
+        tb.expectEqual(try Data(contentsOf: existing), existingBeforeReplaceFail, "replaceItemAt 失败时目标已有文件保持原样")
+        tb.expectEqual(try fm.contentsOfDirectory(atPath: replaceDir.path).filter { $0.hasPrefix(".tshot-replace-") }.count, 0,
+                       "replaceItemAt 失败后目标目录不留隐藏暂存文件")
+
+        // 搬回源路径也失败：错误信息必须给出真实保留路径（隐藏暂存文件仍存在）
+        let restoreFailManager = OFTFailingFileManager()
+        restoreFailManager.failRestoreMove = true
+        let restoreFailSource = recordingRoot.appendingPathComponent("restore-fail-source.tmp")
+        try payload.write(to: restoreFailSource)
+        var restoreFailMessage = ""
+        do {
+            try RecordingOutput.install(restoreFailSource, at: existing, fileManager: restoreFailManager,
+                                        replaceItem: failingReplace)
+            tb.expect(false, "replaceItemAt + 搬回都失败时 install 应抛错")
+        } catch {
+            restoreFailMessage = error.localizedDescription
+        }
+        let stagingFiles = try fm.contentsOfDirectory(atPath: replaceDir.path).filter { $0.hasPrefix(".tshot-replace-") }
+        tb.expectEqual(stagingFiles.count, 1, "搬回失败时隐藏暂存文件仍在目标目录")
+        if let stagingName = stagingFiles.first {
+            tb.expect(restoreFailMessage.contains(stagingName), "搬回失败时错误信息给出真实保留路径")
+            tb.expect(fm.fileExists(atPath: replaceDir.appendingPathComponent(stagingName).path),
+                      "错误信息给出的隐藏暂存路径上能找回唯一录像")
+        } else {
+            tb.expect(false, "应找到隐藏暂存文件")
+        }
+        tb.expect(!fm.fileExists(atPath: restoreFailSource.path), "搬回失败时源路径不再有文件（真实路径在错误信息里）")
+        // 清掉该测试留下的隐藏暂存，避免影响后续目录断言
+        for name in stagingFiles {
+            try? fm.removeItem(at: replaceDir.appendingPathComponent(name))
+        }
+
         let badDir = URL(fileURLWithPath: "/dev/null/nope")
         let source3 = recordingRoot.appendingPathComponent("source3.tmp")
         try payload.write(to: source3)
@@ -636,6 +695,82 @@ func runOutputFormatTests() -> Int {
         } catch {
             tb.expect(false, "应抛 OutputError，实际 \(type(of: error))")
         }
+
+        // 剪贴板类型表：视频容器（MP4）写格式类型 + public.movie 兜底；GIF 只写 GIF
+        tb.expectEqual(RecordingOutput.pasteboardTypes(for: .mp4),
+                       [NSPasteboard.PasteboardType(UTType.mpeg4Movie.identifier),
+                        NSPasteboard.PasteboardType(UTType.movie.identifier)],
+                       "MP4 剪贴板类型 = mpeg4Movie + movie")
+        tb.expectEqual(RecordingOutput.pasteboardTypes(for: .gif),
+                       [NSPasteboard.PasteboardType(UTType.gif.identifier)],
+                       "GIF 剪贴板只写 GIF 类型")
+
+        // clearContents 失败（返回 0）必须抛 writeFailed，不能静默当成功
+        do {
+            try RecordingOutput.writeToPasteboard(payload, types: [.png], pasteboard: pasteboard,
+                                                  clear: { 0 }, write: { _, _ in true })
+            tb.expect(false, "清空剪贴板失败应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "清空剪贴板失败抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "清空剪贴板失败应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "清空剪贴板失败应抛 OutputError，实际 \(type(of: error))")
+        }
+
+        // setData 返回 false：第一种类型失败即抛错，不继续写后续类型
+        var failedWriteCalls = 0
+        do {
+            try RecordingOutput.writeToPasteboard(payload, types: RecordingOutput.pasteboardTypes(for: .mp4),
+                                                  pasteboard: pasteboard, clear: { 1 },
+                                                  write: { _, _ in
+                                                      failedWriteCalls += 1
+                                                      return false
+                                                  })
+            tb.expect(false, "setData 返回 false 应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "setData 返回 false 抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "setData 返回 false 应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "setData 返回 false 应抛 OutputError，实际 \(type(of: error))")
+        }
+        tb.expectEqual(failedWriteCalls, 1, "第一种类型写入失败就抛错（不继续写后续类型）")
+
+        // 第二种类型（public.movie 兜底）写失败同样抛错
+        var partialWriteCalls = 0
+        do {
+            try RecordingOutput.writeToPasteboard(payload, types: RecordingOutput.pasteboardTypes(for: .mp4),
+                                                  pasteboard: pasteboard, clear: { 1 },
+                                                  write: { _, _ in
+                                                      partialWriteCalls += 1
+                                                      return partialWriteCalls == 1
+                                                  })
+            tb.expect(false, "第二种类型写入失败应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "第二种类型写失败抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "第二种类型写失败应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "第二种类型写失败应抛 OutputError，实际 \(type(of: error))")
+        }
+        tb.expectEqual(partialWriteCalls, 2, "第一种成功后继续写第二种类型")
+
+        // writeToPasteboard 正常路径：真实 pasteboard 写入数据
+        let writingPasteboard = NSPasteboard.withUniqueName()
+        defer { writingPasteboard.releaseGlobally() }
+        try RecordingOutput.writeToPasteboard(payload, types: RecordingOutput.pasteboardTypes(for: .mp4),
+                                              pasteboard: writingPasteboard)
+        tb.expectEqual(writingPasteboard.data(forType: NSPasteboard.PasteboardType(UTType.mpeg4Movie.identifier)), payload,
+                       "writeToPasteboard 写入格式类型数据")
+        tb.expectEqual(writingPasteboard.data(forType: NSPasteboard.PasteboardType(UTType.movie.identifier)), payload,
+                       "writeToPasteboard 写入 movie 兜底类型数据")
     } catch {
         tb.expect(false, "RecordingOutput 保存 / 剪贴板测试不应抛错：\(error)")
     }

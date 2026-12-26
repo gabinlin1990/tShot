@@ -60,15 +60,17 @@ extension RecordingFlowController {
     }
 
     /// 预览窗点「保存…」：
-    /// - 没裁剪（区间 = 全程）→ 和改版前完全一致：收窗 + 弹保存面板
+    /// - 没裁剪（区间 = 全程）→ 弹保存面板；只有真正落盘成功才收窗，取消 / 失败都保留原片与预览窗
     /// - 裁剪了 → 先按区间导出新临时文件（期间预览窗禁用按钮、显示「正在裁剪…」），
-    ///   导出成功后才删掉原临时文件、收窗，把裁剪后的文件交给保存面板；失败则留在预览窗可重试或丢弃
+    ///   导出成功后再弹保存面板；裁剪产物成功落盘后才删原片并收窗；
+    ///   取消 / 失败则删掉裁剪副本、保留原片并恢复预览可重试或丢弃
     private func savePreviewedRecording(_ result: RecordingResult, trim: RecordingTrim,
                                         preferences: RecordingOutputPreferences,
                                         controller: RecordingPreviewWindowController) {
         guard !trim.isFull(duration: result.duration) else {
-            closePreview(controller)
-            promptSave(result, preferences: preferences)
+            if promptSave(result, preferences: preferences) {
+                closePreview(controller)
+            }
             return
         }
         controller.setTrimming(true)
@@ -76,11 +78,16 @@ extension RecordingFlowController {
         Task { @MainActor in
             do {
                 let trimmed = try await RecordingTrimmer.trimmed(result, trim: trim, format: format)
-                self.closePreview(controller)
-                // 裁剪后的文件接管后续保存 / 丢弃，原临时文件立刻清掉（不留两份）
-                try? FileManager.default.removeItem(at: result.url)
-                recordingFlowLogger.info("录屏已裁剪：\(trim.segmentCount) 段 / 共保留 \(trim.duration, format: .fixed(precision: 2))s（\(trim.rangeText(), privacy: .public)）")
-                self.promptSave(trimmed, preferences: preferences)
+                if self.promptSave(trimmed, preferences: preferences) {
+                    // 裁剪产物已成功落盘：这时才删掉原临时文件并收窗（不留两份）
+                    self.closePreview(controller)
+                    try? FileManager.default.removeItem(at: result.url)
+                    recordingFlowLogger.info("录屏已裁剪：\(trim.segmentCount) 段 / 共保留 \(trim.duration, format: .fixed(precision: 2))s（\(trim.rangeText(), privacy: .public)）")
+                } else {
+                    // 保存面板取消 / 落盘失败：裁剪副本丢弃，原片保持不动，预览恢复可重试或明确丢弃
+                    try? FileManager.default.removeItem(at: trimmed.url)
+                    controller.setTrimming(false)
+                }
             } catch {
                 controller.setTrimming(false)
                 recordingFlowLogger.error("录屏裁剪失败：\(error.localizedDescription, privacy: .public)")
@@ -141,8 +148,11 @@ extension RecordingFlowController {
         }
     }
 
-    /// 录完弹系统保存面板：把临时文件移到用户选的位置；取消就删掉临时文件
-    func promptSave(_ result: RecordingResult, preferences: RecordingOutputPreferences) {
+    /// 录完弹系统保存面板：把临时文件移到用户选的位置。
+    /// - Returns: true = 已成功落盘；false = 面板取消 / 落盘失败（临时文件保留、调用方保持预览窗可重试）
+    /// 只有预览窗的「丢弃」按钮才删临时录像；保存面板取消 / Esc / 失败一律不删。
+    @discardableResult
+    func promptSave(_ result: RecordingResult, preferences: RecordingOutputPreferences) -> Bool {
         if !NSApp.isActive {
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -161,14 +171,17 @@ extension RecordingFlowController {
                 // 不先删目标：目标那份是用户既有文件，move 失败不能把它一起毁掉
                 try RecordingOutput.install(result.url, at: url)
                 recordingFlowLogger.info("录屏已保存：\(url.path, privacy: .public)")
+                return true
             } catch {
-                // 落盘失败不删临时成品：这份录像可能是唯一一份，留在临时目录里还能人工找回
+                // 落盘失败不删临时成品：这份录像可能是唯一一份，留在临时目录里还能人工找回 / 重试
                 recordingFlowLogger.error("录屏保存失败，临时文件保留在：\(result.url.path, privacy: .public)")
                 showError(error)
+                return false
             }
         } else {
-            // 用户点取消 = 明确不要这次录像，这时才删临时文件
-            try? FileManager.default.removeItem(at: result.url)
+            // 保存面板取消 / Esc：保留临时文件与预览窗，用户仍可再保存或明确点「丢弃」
+            recordingFlowLogger.info("取消保存面板，临时文件保留在：\(result.url.path, privacy: .public)")
+            return false
         }
     }
 }
