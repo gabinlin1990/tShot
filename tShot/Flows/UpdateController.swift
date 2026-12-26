@@ -80,6 +80,8 @@ final class UpdateController {
     private var progressPanel: UpdateProgressPanelController?
     /// 下载任务（取消 = 取消整个下载 / 校验 / 解压）
     private var downloadTask: Task<Void, Never>?
+    /// 是否已进入安装阶段：进去之后忽略取消请求（面板关窗也会回调取消，不能把安装/回滚打断）
+    private var isInstalling = false
     /// 本次下载尝试过的下载源显示名（失败提示里告诉用户查过哪些源）
     private var attemptedDownloadSources: [String] = []
 
@@ -99,8 +101,15 @@ final class UpdateController {
     /// 启动后延迟调用：距上次检查超过 24h 才自动查（没新版 / 失败都静默）
     @MainActor
     func autoCheckIfDue() {
-        // 顺手清掉上次更新留下的旧 App 备份（沙盒容器临时目录里）
-        UpdateInstall.cleanupStaleBackups(in: FileManager.default.temporaryDirectory)
+        // 顺手清掉上次更新留下的旧 App 备份（沙盒容器临时目录里）和 /Applications 下崩溃残留的暂存目录
+        // （没有目录访问权限时读不到，安静跳过；拿到授权后的安装流程里还会再清一次）
+        let targetParent = UpdateInstall.installTarget(runningApp: Bundle.main.bundleURL)?
+            .deletingLastPathComponent()
+        // 新版本自己启动成功（例如延迟重启场景旧进程已退出）：确认之前留下的待确认备份
+        UpdateInstall.confirmPendingBackups(in: FileManager.default.temporaryDirectory,
+                                            runningVersion: currentVersionProvider())
+        UpdateInstall.cleanupStaleBackups(in: FileManager.default.temporaryDirectory,
+                                          stagingParent: targetParent)
         // 「不再提醒」= 不再自动检查（手动「检查更新…」仍可用，设置里可重新打开）
         if UpdatePreferencesStore.load().autoRemindersDisabled {
             updateLogger.info("自动检查更新：已关闭自动提醒，跳过")
@@ -265,24 +274,44 @@ final class UpdateController {
         /// 下好了：候选地址 + 临时 zip 文件（还没校验）
         case downloaded(url: URL, file: URL)
         case failed
+        case tooLarge
         case cancelled
     }
 
     /// 并发尝试所有下载地址（GitHub 主地址 + Gitee 镜像）：下完一个校验一个，第一个 SHA-256 校验通过的胜出并取消其余；
     /// 返回校验通过的临时 zip 文件 URL。
+    /// 生产路径只接受 HTTPS 下载地址（Debug 的 `-TSHOTAppcastURL` 覆盖才允许 http 方便本地调试）。
     /// - `reporter`：聚合各候选的下载进度并推进阶段（校验 / 校验失败退回下载中）
     /// - 被取消（`Task.cancel`）→ 抛 `CancellationError`，已下好的临时文件一并删掉
     func downloadAndVerify(_ feed: UpdateFeed,
                            reporter: UpdateProgressReporter? = nil) async throws -> URL {
         let fm = FileManager.default
-        let candidates = feed.downloadURLs
-        let outcome = await withTaskGroup(of: CandidateOutcome.self) { group -> (winnerFile: URL?, winnerSource: URL?, checksumMismatch: Bool) in
+        // 调试覆盖只在 Debug 构建存在且只认回环地址；生产路径一律强制 https
+        let allowInsecureHTTP: Bool
+        #if DEBUG
+        allowInsecureHTTP = overrideAppcastURL != nil
+        #else
+        allowInsecureHTTP = false
+        #endif
+        let allURLs = feed.downloadURLs
+        let candidates = allURLs.filter {
+            UpdateDownloadPolicy.isAllowedDownloadURL($0, allowInsecureHTTP: allowInsecureHTTP)
+        }
+        if candidates.count != allURLs.count {
+            let rejected = allURLs.filter { !candidates.contains($0) }
+                .map(\.absoluteString).joined(separator: ", ")
+            updateLogger.error("已拒绝非 HTTPS 的更新包下载地址：\(rejected, privacy: .public)")
+        }
+        guard !candidates.isEmpty else { throw UpdateError.insecureURL }
+
+        let outcome = await withTaskGroup(of: CandidateOutcome.self) { group -> (winnerFile: URL?, winnerSource: URL?, checksumMismatch: Bool, tooLarge: Bool) in
             for url in candidates {
                 group.addTask { await Self.downloadCandidate(from: url, reporter: reporter) }
             }
             var winnerFile: URL?
             var winnerSource: URL?
             var sawChecksumMismatch = false
+            var sawTooLarge = false
             while let item = await group.next() {
                 if winnerFile != nil {
                     // 已决出胜者：其余候选下好的文件直接删掉（任务已取消）
@@ -304,11 +333,13 @@ final class UpdateController {
                         // 还有别的候选在下：剔除这个候选，回到下载中继续等
                         reporter?.rejectCandidate(url: url)
                     }
+                case .tooLarge:
+                    sawTooLarge = true
                 case .failed, .cancelled:
                     break
                 }
             }
-            return (winnerFile, winnerSource, sawChecksumMismatch)
+            return (winnerFile, winnerSource, sawChecksumMismatch, sawTooLarge)
         }
         if let winnerFile = outcome.winnerFile {
             if let source = outcome.winnerSource {
@@ -320,6 +351,7 @@ final class UpdateController {
         }
         try Task.checkCancellation()
         if outcome.checksumMismatch { throw UpdateError.checksumMismatch }
+        if outcome.tooLarge { throw UpdateError.downloadTooLarge }
         throw URLError(.badServerResponse)
     }
 
@@ -337,6 +369,10 @@ final class UpdateController {
             return .cancelled
         } catch let error as URLError where error.code == .cancelled {
             return .cancelled
+        } catch let error as UpdateError where error == .downloadTooLarge {
+            updateLogger.error("候选包超过体积上限：\(UpdateProgressText.sourceName(for: url), privacy: .public)（\(url.absoluteString, privacy: .public)）")
+            reporter?.candidateFailed(url: url)
+            return .tooLarge
         } catch {
             updateLogger.info("候选下载失败：\(UpdateProgressText.sourceName(for: url), privacy: .public)（\(url.absoluteString, privacy: .public)）（\(error.localizedDescription, privacy: .public)）")
             // 失败的候选从聚合里剔除：进度条和「当前下载源」自动切到还在下的其它源
@@ -555,6 +591,7 @@ final class UpdateController {
     private func startDownload(_ feed: UpdateFeed) {
         guard !isDownloading else { return }
         isDownloading = true
+        isInstalling = false
 
         let panel = UpdateProgressPanelController(version: feed.version)
         panel.onCancel = { [weak self] in
@@ -580,15 +617,25 @@ final class UpdateController {
             defer {
                 self.isDownloading = false
                 self.downloadTask = nil
+                self.isInstalling = false
             }
             do {
                 updateLogger.info("开始下载更新 \(feed.version, privacy: .public)")
                 let newApp = try await self.downloadAndPrepare(feed: feed, reporter: reporter)
                 try Task.checkCancellation()
                 updateLogger.info("更新下载并解压完成: \(newApp.lastPathComponent, privacy: .public)")
+                // 进入安装阶段后忽略取消请求（关窗回调 / 外部 task.cancel 都不能打断安装）
+                self.isInstalling = true
                 reporter.enterInstalling()
                 // 让「正在安装」先画出来；安装开始后不再允许取消
                 try? await Task.sleep(nanoseconds: 250_000_000)
+                do {
+                    try Task.checkCancellation()
+                } catch {
+                    // 安装前被取消：清掉解压出来的新 App 目录，别留在临时目录里
+                    try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
+                    throw error
+                }
                 self.closeProgressPanel()
                 self.installAndRelaunch(newApp: newApp)
             } catch is CancellationError {
@@ -632,10 +679,14 @@ final class UpdateController {
         return names
     }
 
-    /// 点「取消」/ Esc：取消整个下载 / 校验 / 解压任务
+    /// 点「取消」/ Esc / 关窗：取消整个下载 / 校验 / 解压任务；进入安装阶段后忽略取消
     @MainActor
     private func cancelDownload() {
         guard isDownloading, let task = downloadTask, !task.isCancelled else { return }
+        guard !isInstalling else {
+            updateLogger.info("正在安装更新，忽略取消请求")
+            return
+        }
         updateLogger.info("用户取消更新下载")
         task.cancel()
     }
@@ -682,7 +733,7 @@ final class UpdateController {
         }
         let parent = target.deletingLastPathComponent()
 
-        guard hasInstallFolderAccess(to: parent) else {
+        guard let access = requestInstallFolderAccess(to: parent) else {
             // 用户没授权（取消）或选的不是当前目录 → 退回手动安装
             fallbackToManualInstall(newApp: newApp,
                                     reason: L10n.t("需要授权访问 tShot 所在文件夹才能自动安装（选「应用程序」文件夹即可，之后更新就不用再授权了）。",
@@ -690,6 +741,9 @@ final class UpdateController {
             return
         }
 
+        // 已经拿到目录授权：顺手清掉上次崩溃残留的暂存目录（/Applications/.tShot-update-staging-*）
+        UpdateInstall.cleanupStaleBackups(in: FileManager.default.temporaryDirectory,
+                                          stagingParent: parent)
         do {
             let result = try UpdateInstall.install(newApp: newApp, replacing: target,
                                                    backupDirectory: FileManager.default.temporaryDirectory)
@@ -705,8 +759,10 @@ final class UpdateController {
             }
             // 装完把解压临时目录（tShot-update-<uuid>）删掉，别留在容器 tmp 里占地方
             try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
-            relaunch(at: result.appURL, quarantineRemaining: quarantineLeft)
+            relaunch(at: result.appURL, backupURL: result.backupURL,
+                     quarantineRemaining: quarantineLeft, access: access)
         } catch {
+            access.stop()
             updateLogger.error("自动安装更新失败: \(error.localizedDescription, privacy: .public)")
             fallbackToManualInstall(newApp: newApp,
                                     reason: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
@@ -714,13 +770,20 @@ final class UpdateController {
     }
 
     /// 拿到「App 所在目录」的写权限：存过的 bookmark 还能用就直接用；没有就弹一次 NSOpenPanel（沙盒要求用户选目录）。
+    /// 返回的访问令牌用完后必须 `stop()`（配对 security-scoped 访问，不能只 start 不 stop）。
     @MainActor
-    private func hasInstallFolderAccess(to parent: URL) -> Bool {
+    private func requestInstallFolderAccess(to parent: URL) -> InstallFolderAccess? {
         let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: installFolderBookmarkKey),
-           let resolved = OutputPreferencesStore.resolveBookmark(data),
-           resolved.url.startAccessingSecurityScopedResource() {
-            return true
+           let resolved = OutputPreferencesStore.resolveBookmark(data) {
+            // 书签里的目录必须就是当前 App 所在目录（对照下面面板分支的比对），否则换不到原位
+            if UpdateInstall.isSameDirectory(resolved.url, parent) {
+                if resolved.url.startAccessingSecurityScopedResource() {
+                    return InstallFolderAccess(url: resolved.url, didStart: true)
+                }
+            } else {
+                updateLogger.error("已存授权目录不对：书签是 \(resolved.url.path, privacy: .public)，应为 \(parent.path, privacy: .public)")
+            }
         }
 
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
@@ -733,51 +796,59 @@ final class UpdateController {
         panel.prompt = L10n.t("授权更新", "Allow Update")
         panel.message = L10n.t("选择 tShot 所在的文件夹，授权它自动安装新版本（只需授权一次）",
                                "Choose the folder that contains tShot to let it install updates automatically (only asked once).")
-        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
 
         // 必须就是当前 App 所在目录（选别处换不到原位）
-        let chosen = url.standardizedFileURL.resolvingSymlinksInPath().path
-        let expected = parent.standardizedFileURL.resolvingSymlinksInPath().path
-        guard chosen == expected else {
-            updateLogger.error("授权目录不对：选的是 \(chosen, privacy: .public)，应为 \(expected, privacy: .public)")
-            return false
+        guard UpdateInstall.isSameDirectory(url, parent) else {
+            updateLogger.error("授权目录不对：选的是 \(url.standardizedFileURL.resolvingSymlinksInPath().path, privacy: .public)，应为 \(parent.standardizedFileURL.resolvingSymlinksInPath().path, privacy: .public)")
+            return nil
         }
         if let data = try? url.bookmarkData(options: [.withSecurityScope],
                                             includingResourceValuesForKeys: nil, relativeTo: nil) {
             defaults.set(data, forKey: installFolderBookmarkKey)
         }
-        return url.startAccessingSecurityScopedResource()
+        guard url.startAccessingSecurityScopedResource() else { return nil }
+        return InstallFolderAccess(url: url, didStart: true)
     }
 
     /// 启动新版本，**确认新进程真的起来了**再退出当前进程。
     /// `openApplication` 报错为 nil 不算数：未公证 App 首次启动会被 Gatekeeper 评估 / 拦下
-    /// （实测新版本被拦后直接退出），所以隔一会儿查一下进程列表，没起来就留在当前版本并提示手动打开。
+    /// （实测新版本被拦后直接退出），所以隔一会儿查一下进程列表（bundle id + 可执行路径）；
+    /// 没起来就用备份回滚旧版本；回滚失败则保留备份并在提示 / 日志里给出恢复路径。
     ///
     /// - Parameter quarantineRemaining: 安装后仍带 quarantine 的文件数（>0 = 沙盒里清不掉，首次启动会弹系统确认框 /
     ///   需要用户去「系统设置 → 隐私与安全性」点一下「仍要打开」）。这种情况要等用户去点，不能 1.5s 就判失败。
     @MainActor
-    private func relaunch(at appURL: URL, quarantineRemaining: Int = 0) {
+    private func relaunch(at appURL: URL, backupURL: URL, quarantineRemaining: Int = 0,
+                          access: InstallFolderAccess) {
         // 当前实例若是 AppTranslocation 只读副本：挂载点还被自己占着，
         // 直接 open 带 quarantine 的新版本 → LaunchServices 想卸载旧挂载点 → EBUSY(16) →「无法打开 (-47)」
         if UpdateInstall.relaunchPlan(runningApp: Bundle.main.bundleURL) == .delayedOpen {
-            scheduleDetachedOpen(at: appURL)
+            scheduleDetachedOpen(at: appURL, backupURL: backupURL, access: access)
             return
         }
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         let ourPID = ProcessInfo.processInfo.processIdentifier
         let ourBundleID = Bundle.main.bundleIdentifier
+        // 新进程可执行路径校验：同 bundle id 的旧进程不算新版本起来了
+        let expectedExecutableURL = Bundle(url: appURL)?.executableURL
+            ?? appURL.appendingPathComponent("Contents/MacOS/\(Bundle.main.executableURL?.lastPathComponent ?? "tShot")")
         NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, error in
             DispatchQueue.main.async {
                 if let error {
                     updateLogger.error("重启新版本失败: \(error.localizedDescription, privacy: .public)")
-                    Self.showOpenManuallyAlert()
+                    Self.handleRelaunchFailure(appURL: appURL, backupURL: backupURL)
+                    access.stop()
                     return
                 }
                 // 带 quarantine 时需要等用户过 Gatekeeper（可能去系统设置点「仍要打开」），多给点时间
                 let timeout: TimeInterval = quarantineRemaining > 0 ? 120 : 5
                 let deadline = Date().addingTimeInterval(timeout)
-                Self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
+                Self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID,
+                                        expectedExecutableURL: expectedExecutableURL,
+                                        appURL: appURL, backupURL: backupURL,
+                                        deadline: deadline, access: access)
             }
         }
     }
@@ -785,56 +856,108 @@ final class UpdateController {
     /// 当前实例在 AppTranslocation 里时：用 /bin/sh 起一个「等 2 秒再 open」的子进程，自己先退出。
     /// 沙盒里实测可以起 /bin/sh、子进程能活到父进程退出之后；挂载点随自己退出释放，新版本才打得开。
     @MainActor
-    private func scheduleDetachedOpen(at appURL: URL) {
+    private func scheduleDetachedOpen(at appURL: URL, backupURL: URL, access: InstallFolderAccess) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "sleep 2; /usr/bin/open \"\(appURL.path)\""]
+        // 路径作为位置参数 "$1" 传入，不拼进 shell 命令串：路径里有 " / $() / 反引号也不会被当成命令执行
+        process.arguments = ["-c", "sleep 2; exec /usr/bin/open \"$1\"", "sh", appURL.path]
         do {
             try process.run()
-            updateLogger.info("当前实例在 AppTranslocation：延迟打开新版本，旧实例先退出腾挂载点")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { exit(0) }
+            updateLogger.info("当前实例在 AppTranslocation：延迟打开新版本，旧实例先退出腾挂载点（旧版备份保留在 \(backupURL.path, privacy: .public)，新版确认启动前不会被清理）")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                access.stop()
+                exit(0)
+            }
         } catch {
             updateLogger.error("延迟打开新版本失败: \(error.localizedDescription, privacy: .public)")
-            Self.showOpenManuallyAlert()
+            Self.handleRelaunchFailure(appURL: appURL, backupURL: backupURL)
+            access.stop()
         }
     }
 
-    /// 轮询等新实例起来；起来了就退出自己（单实例保护兜底），超时再提示手动打开。
+    /// 轮询等新实例起来；起来了确认备份并退出自己（单实例保护兜底），超时回滚旧版本。
     @MainActor
-    private static func waitForNewInstance(ourPID: pid_t, ourBundleID: String?, deadline: Date) {
+    private static func waitForNewInstance(ourPID: pid_t, ourBundleID: String?,
+                                           expectedExecutableURL: URL?,
+                                           appURL: URL, backupURL: URL,
+                                           deadline: Date, access: InstallFolderAccess) {
         let running = NSWorkspace.shared.runningApplications.map {
-            (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier)
+            (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier,
+             executableURL: $0.executableURL)
         }
-        if UpdateInstall.isRelaunched(ourPID: ourPID, bundleIdentifier: ourBundleID, running: running) {
+        if UpdateInstall.isRelaunched(ourPID: ourPID, bundleIdentifier: ourBundleID,
+                                      expectedExecutableURL: expectedExecutableURL,
+                                      running: running) {
             updateLogger.info("新版本已启动，旧进程退出")
+            UpdateInstall.confirmBackup(backupURL)
+            access.stop()
             NSApp.terminate(nil)
             return
         }
         if Date() >= deadline {
-            updateLogger.error("重启新版本失败：新进程没有起来（可能被 Gatekeeper 拦下）")
-            Self.showOpenManuallyAlert()
+            updateLogger.error("重启新版本失败：新进程没有起来（可能被 Gatekeeper 拦下），尝试回滚旧版本")
+            Self.handleRelaunchFailure(appURL: appURL, backupURL: backupURL)
+            access.stop()
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            Self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID, deadline: deadline)
+            Self.waitForNewInstance(ourPID: ourPID, ourBundleID: ourBundleID,
+                                    expectedExecutableURL: expectedExecutableURL,
+                                    appURL: appURL, backupURL: backupURL,
+                                    deadline: deadline, access: access)
         }
     }
 
-    /// 新版本已装好但没能自动拉起来：留在旧进程里提示用户手动打开（不静默消失）
+    /// 新版本没能启动：优先用安装时的备份回滚旧版本；回滚也失败时保留备份并提示恢复路径
     @MainActor
-    private static func showOpenManuallyAlert() {
+    private static func handleRelaunchFailure(appURL: URL, backupURL: URL) {
+        if UpdateInstall.rollback(backupURL: backupURL, to: appURL) {
+            updateLogger.info("新版本未能启动，已自动回滚到旧版本")
+            Self.showRelaunchRolledBackAlert()
+        } else {
+            updateLogger.error("新版本未能启动，回滚旧版本失败；旧版本备份保留在 \(backupURL.path, privacy: .public)")
+            Self.showRelaunchFailedAlert(backupURL: backupURL)
+        }
+    }
+
+    @MainActor
+    private static func showRelaunchRolledBackAlert() {
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         let alert = NSAlert()
-        alert.messageText = L10n.t("新版本已安装", "Update Installed")
+        alert.messageText = L10n.t("新版本未能启动，已恢复旧版本", "Update Couldn't Launch — Previous Version Restored")
         alert.informativeText = L10n.t("""
-            macOS 拦下了新版本的第一次启动（首次打开需要确认一次）。
+            macOS 可能拦下了新版本的第一次启动。
 
-            请到「应用程序」里打开 tShot 完成更新；如果弹「仍要打开」，点它确认一次即可。
+            已自动恢复到当前版本，你可以稍后再次检查更新。
             """, """
-            macOS blocked the first launch of the new version (it needs a one-time confirmation).
+            macOS may have blocked the first launch of the new version.
 
-            Please open tShot from the Applications folder to finish updating; if macOS offers "Open Anyway", confirm it once.
+            The previous version has been restored automatically. You can check for updates again later.
             """)
+        alert.addButton(withTitle: L10n.t("好", "OK"))
+        alert.runModal()
+    }
+
+    @MainActor
+    private static func showRelaunchFailedAlert(backupURL: URL) {
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("新版本未能启动", "Update Couldn't Launch")
+        alert.informativeText = L10n.t("""
+            新版本没有启动起来，自动恢复旧版本也失败了。
+
+            旧版本备份保留在：
+            %@
+
+            请把备份里的 tShot.app 拖回「应用程序」文件夹，或重新下载安装。
+            """, """
+            The new version failed to start, and automatic rollback also failed.
+
+            Your previous version is backed up at:
+            %@
+
+            Move tShot.app from that backup back into Applications, or download the update again.
+            """, backupURL.path)
         alert.addButton(withTitle: L10n.t("好", "OK"))
         alert.runModal()
     }
@@ -866,6 +989,27 @@ final class UpdateController {
     @MainActor
     private func openReleasesPage() {
         NSWorkspace.shared.open(releasesPageURL)
+    }
+}
+
+/// 持有一次「App 所在目录」的 security-scoped 访问；用完后必须 stop()（幂等，配对 startAccessing）
+private final class InstallFolderAccess: @unchecked Sendable {
+    private let url: URL
+    private let didStart: Bool
+    private let lock = NSLock()
+    private var stopped = false
+
+    init(url: URL, didStart: Bool) {
+        self.url = url
+        self.didStart = didStart
+    }
+
+    func stop() {
+        lock.lock()
+        let shouldStop = didStart && !stopped
+        if shouldStop { stopped = true }
+        lock.unlock()
+        if shouldStop { url.stopAccessingSecurityScopedResource() }
     }
 }
 
