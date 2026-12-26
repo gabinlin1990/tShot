@@ -60,6 +60,8 @@ export GITEE_TOKEN='<你的 Gitee 私人令牌>'
 
 同时本机需要能通过 SSH 推 `git@gitee.com:<GITEE_REPO>.git`（`git ls-remote` 可通）。脚本给 Gitee 镜像单独用 `GITEE_SSH_COMMAND`（默认 `ssh`），不会被仓库本地为 GitHub 配置的 `core.sshCommand` 影响；需要指定 key 时设 `GITEE_SSH_COMMAND='ssh -i ~/.ssh/xxx'`。
 
+令牌处理：`release.sh` 不把令牌放进 `curl` 命令行参数（避免 `ps` 可见），而是写入 `umask 077` 创建的 0600 临时文件，由 `curl --data-urlencode "access_token@<文件>"` / `-F "access_token=<<文件>"` 从文件读取，`EXIT` trap 兜底删除（请求失败路径也立即清理）；令牌文件权限过宽（group / other 有权限位）时脚本会警告并提示 `chmod 600`，不自动改用户文件权限。
+
 说明：Gitee 是**代码 + Release 资产镜像**，同时也是 App 内的第二个更新源：`appcast.json` 的 `zipURL` 仍指 GitHub 主源，`zipMirrors` 指向 Gitee 同版本 zip；Gitee latest Release API 公开仓库免令牌可读。Gitee 发布失败时脚本会报错退出，GitHub Release 不受影响，可照提示手动补传。
 
 ### appcast 签名私钥（防中间人）
@@ -111,7 +113,7 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
   - Gitee：`https://gitee.com/api/v5/repos/gabinlin/tShop/releases/latest`（公开仓库免令牌，实测 HTTP 200）→ 从 `assets` 找 `appcast.json` 的 `browser_download_url`
   - 每个 appcast 先用内置 Ed25519 公钥验签；任一源成功即可，都成功时取版本最高的一份；同版本 `sha256` / `minOS` 不一致则整次拒绝；全部失败才算检查失败
   - 下载：并发尝试 `zipURL` + `zipMirrors`（GitHub / Gitee 同版本 zip），失败的候选自动剔除并切到其它源，第一个 SHA-256 校验通过的胜出；进度面板显示阶段 / 进度条 / 已下载字节 / 取消，左下角提示「下载源：GitHub / Gitee」（切源时同步刷新），日志（`Update` category）记录当前下载源、候选失败来源与校验通过来自哪个源；全部失败时提示已尝试的下载源
-  - 发布页跟随唯一成功的源（都成功默认 GitHub）；调试覆盖 `TSHOTReleasesPageURL` 可固定
+  - 发布页跟随唯一成功的源（都成功默认 GitHub）；调试覆盖 `TSHOTReleasesPageURL` 可固定（仅 Debug 构建读取，Release 编译剔除）
 - 启动后延迟 5 秒自动检查（24 小时内只查一次、失败静默）；状态栏菜单「检查更新…」强制检查
 - 发现新版：弹窗显示更新说明 →「下载并安装」→ 下载 zip → SHA-256 校验 → `ditto` 解压 → bundle id 校验 →
   **自动安装**（`UpdateInstall` 把新 App 换到当前 App 位置、旧 App 备份进临时目录）→ 重启新版本
@@ -131,7 +133,7 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 2. `cd build/release && python3 -m http.server 8000`，
 3. 启动 Debug 版时用覆盖参数指向本地源（不用改代码）：
    `tShot.app/Contents/MacOS/tShot -TSHOTAppcastURL http://127.0.0.1:8000/appcast.json`
-   （覆盖模式下只查这一个源、不查 Gitee、不要求签名，便于本地造 feed；`TSHOTReleasesPageURL` 可覆盖「打开发布页」的地址；生产环境不传就走 GitHub + Gitee 双源）
+   （覆盖模式下只查这一个源、不查 Gitee、不要求签名，便于本地造 feed；`TSHOTAppcastURL` / `TSHOTReleasesPageURL` 仅 Debug 构建读取、Release 编译剔除，Debug 下也只接受回环地址 `127.0.0.1` / `localhost` / `::1`；生产环境不传就走 GitHub + Gitee 双源）
 
 ## 4) 用户安装
 

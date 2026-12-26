@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 安全/健壮性（R2 评估剩余 P2/P3）
+- **调试开关 Release 编译剔除**：`TSHOT_LONGCAPTURE_DEBUG_RECT`、`TSHOT_AUTOSCROLL_TRACE`（含 `_PATH`）、`TSHOT_AUTO_SCROLL`（含 `_AUTOSTART` / `_SECONDS`）、`TSHOT_CANVAS_RAM`、`TSHOT_LONG_CAPTURE_STREAM` 及对应调试 defaults 读取只在 Debug 生效，Release 编译剔除、恒走默认（自动滚动 / 流式抓帧恒开、画布恒 mmap、遥测恒关不做 IO、调试选区直进与自动起停不生效）；`AutoScrollTrace` 单文件 8 MB 上限，自定义路径 `O_NOFOLLOW` + `O_NONBLOCK` + `fstat` 只接普通文件
+- **截图 / 长截图输出并发**：保存面板写盘、自动保存、暂存 PNG 编码与索引写盘全部移到后台（`CaptureOutputWork`：整图编码 / 写盘走 global，暂存索引走串行 `shelfQueue`），主线程不再整图编码；确认 / 复制 / 贴图 / 保存入口统一 `isFinalizing` 重入守卫 + 保存面板 `isSaving` 守卫（异步收尾期间连按只生效一次，失败恢复遮罩仍可重试）；截图 / 暂存临时文件 0600 独占创建（`O_EXCL | O_NOFOLLOW`）、失败 / 成功后清理无残留，录屏替换暂存文件收口 0600；启动清理超过 24 小时的 `tShot-recording-*` / `tShot-trim-*` 遗留
+- **流式抓帧生命周期**：`ScreenRegionStreamCapturer.stop()` 置 stopped / 清回调 / 取消看门狗并返回停流任务，`waitForStop()` 等系统侧 `stopCapture()` 真正完成（含停流后才返回的起流回滚任务）后再起轮询；起流前 / `preparePlan` / `startCapture` / 重建 filter 各阶段取消与 stop 竞态统一静默回滚，迟到回调锁内丢弃；`LongCaptureController` 轮询抓帧源 / 流帧像素尺寸 / 屏幕 frame 缓存加锁，`workQueue` 不跨线程碰 `NSScreen` 与主线程状态
+- **暂存存储加固（`ShelfStore` / `Annotation`）**：索引 `fileName` 收紧为合法 PNG 成品名（拒绝索引 / 文档 / 源图 / 隐藏临时名，重复成品名大小写不敏感去重）、`revision` 钳制到 `Int.max - 1` 饱和 +1；`updateDocument` 两阶段写盘（新成品 / 源图 / 文档 / 索引先写临时文件再逐个替换，任一步失败逆序回滚旧文件）；新增成品 PNG 容量预算（默认 2 GB，超预算从最旧淘汰并保护最新 / 本次条目，与源图预算独立）；`clear()` 先备份坏索引再清空并扫清顶层安全暂存文件；`reclaimOrphans` 把无引用旧成品 / 文档 / 源图移到 `orphans/`（坏索引跳过），启动自动执行；`Annotation` 解码 / 编码校验几何有限非负、线宽 1…512、步序号 1…999999、点数 ≤ 200000，构造处夹取线宽与不透明度
+- **OCR 子进程与 helper 直启加固**：`VisionOCRRecognizer` helper 子进程 60 秒超时，超时 / 任务取消统一 `terminate`、0.5 秒宽限期后 SIGKILL，状态机锁保护覆盖启动前 / 运行中 / 读 stdout 阻塞期，continuation 只 resume 一次（复用「文字识别子进程被终止」文案，不新增词条）；`OCRHelper` 直启纵深防御（环境标记 + 父进程可执行文件与自身同 inode、请求文件位于当前用户 0700 私有目录且为 0600 单链接普通文件、输入须同目录、请求 ≤ 256 KB，`O_NOFOLLOW` + `fstat`）
+- **Gitee 令牌不经 argv**：`scripts/release.sh` 把令牌写入 `umask 077` 创建的 0600 临时文件，`curl` 用 `--data-urlencode access_token@文件` / `-F access_token=<文件` 读取，`EXIT` trap 与失败路径清理（不落日志、不打印）；令牌文件权限过宽时警告并提示 `chmod 600`
+- 测试：`OCRTests` 143 → 175、`ShelfStoreTests` 188 → 242、`DocumentModelTests` 231 → 253、`OutputFormatTests` 268 → 276、`OutputTests` 11 → 15、`CanvasBufferTests` 96 → 98、`LongCaptureStreamTests` 218 → 219、`AutoScrollPlanTests` 新增 50 项至 266；全量 68 组 / 8179 项；`docs/TESTING.md` 同步
+
 ### 安全（R2 评估 P0/P1 修复）
 - **更新安全（TOCTOU / 验签 fail-closed / 输入上限）**：安装改为先复制到目标目录 staging 副本，暂存后与旧 App 移走后各验签一次（去掉 250ms sleep 空窗），回滚前先验备份；验签 fail-closed（`identifier + anchor apple generic + leaf[subject.OU] == Team` requirement、Team 策略、嵌套代码与全架构严格校验，拒绝非法字符注入、Release 下无 Team 不回退 ad-hoc）；元数据响应体积上限按 Content-Length 与累计字节拦截（`responseTooLarge`）；Gitee API / appcast 仅允许 https 且 host 限定 `gitee.com` 白名单（拒绝 user-info）；`unzip` 清单大小 / 条目数 / 解压总字节与文件数上限，超限整包拒绝
 - **录屏并发与落盘安全**：`ScreenRecorder` stop 排空竞态修复（帧入队进锁、停止中到达的帧不再写入收尾文件、deinit 兜底停流取消）；`ScreenCaptureKitStream` 适配器加锁；start 状态机与回滚（启动中重复 start / stop / cancel 不发布 `recording=true`、不留幽灵录制，回滚停流 / 停麦克风 / 停摄像头 / 取消写入器）；保存面板取消 / 失败保留临时文件与预览窗（可重试或明确丢弃）；复制剪贴板校验 `clearContents` / `setData` 返回值，失败抛错不留半成品；`RecordingOutput.install` 失败路径提示真实保留路径
