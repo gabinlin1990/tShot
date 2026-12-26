@@ -636,7 +636,7 @@ func runLongCaptureCaptureTests() -> Int {
     // ============================================================
 
     func capBorderImage(paintBlueEdge: Bool) -> CGImage {
-        var buf = PixelBuffer(width: 40, height: 30, rgba: (26, 26, 30, 255))
+        var buf = PixelBuffer(width: 40, height: 30, rgba: (26, 26, 30, 255))!
         if paintBlueEdge {
             for x in 0..<40 {
                 for k in 0..<2 {

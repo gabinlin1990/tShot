@@ -11,15 +11,15 @@ extension AppDelegate {
 
     func localizeMenu() {
         captureItem.title = L10n.t("截图", "Capture")
-        fullScreenItem?.title = L10n.t("全屏截图", "Capture Full Screen")
-        windowItem?.title = L10n.t("窗口截图", "Capture Window")
-        colorPickerItem?.title = L10n.t("取色", "Color Picker")
-        delayItem?.title = L10n.t("延时截图", "Capture Delay")
+        fullScreenItem.title = L10n.t("全屏截图", "Capture Full Screen")
+        windowItem.title = L10n.t("窗口截图", "Capture Window")
+        colorPickerItem.title = L10n.t("取色", "Color Picker")
+        delayItem.title = L10n.t("延时截图", "Capture Delay")
         rebuildDelayMenu()
-        repeatLastItem?.title = L10n.t("重复上次选区", "Repeat Last Selection")
+        repeatLastItem.title = L10n.t("重复上次选区", "Repeat Last Selection")
         recordingItem.title = L10n.t("录制屏幕…", "Record Screen…")
-        fullScreenRecordingItem?.title = L10n.t("全屏录屏", "Full Screen Recording")
-        windowRecordingItem?.title = L10n.t("窗口录屏", "Window Recording")
+        fullScreenRecordingItem.title = L10n.t("全屏录屏", "Full Screen Recording")
+        windowRecordingItem.title = L10n.t("窗口录屏", "Window Recording")
         pauseRecordingItem.title = recordingFlow.isRecordingPaused
             ? L10n.t("继续录制", "Resume Recording")
             : L10n.t("暂停录制", "Pause Recording")
@@ -50,14 +50,14 @@ extension AppDelegate {
 
     func updateFullScreenMenuShortcut() {
         let config = fullScreenHotKeyCenter.config
-        fullScreenItem?.keyEquivalent = config.menuKeyEquivalent
-        fullScreenItem?.keyEquivalentModifierMask = config.menuModifierFlags
+        fullScreenItem.keyEquivalent = config.menuKeyEquivalent
+        fullScreenItem.keyEquivalentModifierMask = config.menuModifierFlags
     }
 
     func updateWindowMenuShortcut() {
         let config = windowHotKeyCenter.config
-        windowItem?.keyEquivalent = config.menuKeyEquivalent
-        windowItem?.keyEquivalentModifierMask = config.menuModifierFlags
+        windowItem.keyEquivalent = config.menuKeyEquivalent
+        windowItem.keyEquivalentModifierMask = config.menuModifierFlags
     }
 
     func updateRecordingMenuShortcut() {
@@ -68,14 +68,14 @@ extension AppDelegate {
 
     func updateFullScreenRecordingMenuShortcut() {
         let config = fullScreenRecordingHotKeyCenter.config
-        fullScreenRecordingItem?.keyEquivalent = config.menuKeyEquivalent
-        fullScreenRecordingItem?.keyEquivalentModifierMask = config.menuModifierFlags
+        fullScreenRecordingItem.keyEquivalent = config.menuKeyEquivalent
+        fullScreenRecordingItem.keyEquivalentModifierMask = config.menuModifierFlags
     }
 
     func updateWindowRecordingMenuShortcut() {
         let config = windowRecordingHotKeyCenter.config
-        windowRecordingItem?.keyEquivalent = config.menuKeyEquivalent
-        windowRecordingItem?.keyEquivalentModifierMask = config.menuModifierFlags
+        windowRecordingItem.keyEquivalent = config.menuKeyEquivalent
+        windowRecordingItem.keyEquivalentModifierMask = config.menuModifierFlags
     }
 
     func updatePinMenuShortcut() {
@@ -98,8 +98,8 @@ extension AppDelegate {
 
     func updateColorPickerMenuShortcut() {
         let config = colorPickerHotKeyCenter.config
-        colorPickerItem?.keyEquivalent = config.menuKeyEquivalent
-        colorPickerItem?.keyEquivalentModifierMask = config.menuModifierFlags
+        colorPickerItem.keyEquivalent = config.menuKeyEquivalent
+        colorPickerItem.keyEquivalentModifierMask = config.menuModifierFlags
     }
 
     // MARK: - 历史截图窗口
@@ -136,7 +136,7 @@ extension AppDelegate {
             rebuildPinMenu()
         } else if menu === statusMenu {
             rebuildDelayMenu()
-            repeatLastItem?.isEnabled = LastCaptureSelectionStore.load() != nil
+            repeatLastItem.isEnabled = LastCaptureSelectionStore.load() != nil
             rebuildPinMenu()
         }
     }

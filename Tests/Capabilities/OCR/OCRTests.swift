@@ -425,6 +425,67 @@ func runOCRTests() -> Int {
         tb.expect(false, "乱码输出应判失败")
     }
 
+    // 原始 RGBA 请求边界：合法布局放行；非法 / 溢出 / 越界一律返回 nil 或抛错（不 trap）
+    if let validLayout = OCRHelper.validatedRawLayout(width: 2, height: 2, rowBytes: 8) {
+        tb.expectEqual(validLayout.rowBytes, 8, "RGBA 合法布局保留行步长")
+        tb.expectEqual(validLayout.byteCount, 16, "RGBA 合法布局总字节数 = rowBytes*height")
+    } else {
+        tb.expect(false, "合法 2×2 RGBA 布局应通过校验")
+    }
+    tb.expect(OCRHelper.validatedRawLayout(width: 0, height: 2, rowBytes: 8) == nil, "RGBA 宽 0 → 非法")
+    tb.expect(OCRHelper.validatedRawLayout(width: 2, height: 0, rowBytes: 8) == nil, "RGBA 高 0 → 非法")
+    tb.expect(OCRHelper.validatedRawLayout(width: -1, height: 2, rowBytes: 8) == nil, "RGBA 负宽 → 非法")
+    tb.expect(OCRHelper.validatedRawLayout(width: 2, height: 2, rowBytes: 4) == nil, "RGB 行步长小于 width*4 → 非法")
+    tb.expect(OCRHelper.validatedRawLayout(width: Int.max, height: 2, rowBytes: 8) == nil, "width*4 溢出 → 非法")
+    tb.expect(OCRHelper.validatedRawLayout(width: 2, height: Int.max, rowBytes: 8) == nil, "rowBytes*height 溢出 → 非法")
+    tb.expect(OCRHelper.validatedRawLayout(width: OCRHelper.maxRawDimension + 1, height: 1,
+                                           rowBytes: (OCRHelper.maxRawDimension + 1) * 4) == nil,
+              "单边超过尺寸上界 → 非法")
+    tb.expect(OCRHelper.validatedRawLayout(width: 2, height: 2,
+                                           rowBytes: OCRHelper.maxRawByteCount + 1) == nil,
+              "行步长超过字节上界 → 非法")
+    tb.expect(OCRHelper.validatedRawLayout(width: 4096, height: 4096, rowBytes: 4096 * 4) != nil,
+              "常见 4K RGBA 布局仍合法")
+    tb.expect(OCRHelper.validatedRawLayout(width: 4096, height: 4096,
+                                           rowBytes: OCRHelper.maxRawByteCount) == nil,
+              "总字节数超上界 / 溢出 → 非法")
+
+    let rawURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-ocr-test-\(UUID().uuidString).rgba")
+    let rawBytes = Data([UInt8](repeating: 255, count: 16))
+    if (try? rawBytes.write(to: rawURL)) != nil {
+        var rawRequest = OCRHelper.makeRequest(inputPath: rawURL.path, options: helperOptions)
+        rawRequest.inputFormat = "rgba"
+        rawRequest.rawWidth = 2
+        rawRequest.rawHeight = 2
+        rawRequest.rawBytesPerRow = 8
+        rawRequest.rawBitmapInfo = OCRHelper.rawBitmapInfoValue
+        if let image = try? OCRHelper.loadInputImage(from: rawRequest) {
+            tb.expectEqual(image.width, 2, "合法 RGBA 请求读回宽")
+            tb.expectEqual(image.height, 2, "合法 RGBA 请求读回高")
+        } else {
+            tb.expect(false, "合法 RGBA 请求应能加载图像")
+        }
+        rawRequest.rawWidth = Int.max
+        do {
+            _ = try OCRHelper.loadInputImage(from: rawRequest)
+            tb.expect(false, "溢出尺寸的 RGBA 请求应抛错")
+        } catch {
+            tb.expect(true, "溢出尺寸的 RGBA 请求抛错（不 trap）")
+        }
+        rawRequest.rawWidth = 2
+        rawRequest.rawBytesPerRow = 4
+        do {
+            _ = try OCRHelper.loadInputImage(from: rawRequest)
+            tb.expect(false, "行步长不足的 RGBA 请求应抛错")
+        } catch {
+            tb.expect(true, "行步长不足的 RGBA 请求抛错（不 trap）")
+        }
+        try? FileManager.default.removeItem(at: rawURL)
+    } else {
+        tb.expect(false, "写临时 RGBA 文件失败")
+    }
+
     // ============================================================
     // MARK: - 二维码 / 条形码识别（OCRHelper 顺带检测 + 结果模型）
     // ============================================================

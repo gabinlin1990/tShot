@@ -11,7 +11,8 @@ import UniformTypeIdentifiers
 /// - `AppDelegate+Settings.swift`：设置窗口、首次引导、诊断信息、热键应用、工具样式重置
 /// - `AppDelegate+Capture.swift`：截图 / 录屏入口与录制中的状态栏停止按钮
 class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private var statusItem: NSStatusItem!
+    /// 状态栏主图标：首次访问（applicationDidFinishLaunching）时创建，不再隐式解包
+    private lazy var statusItem: NSStatusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let hotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .capture))
     /// 全屏截图热键（默认 ⌥⌘F）：截鼠标所在屏幕整屏（不进遮罩）
     let fullScreenHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .fullScreen), id: 6)
@@ -36,38 +37,38 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let colorPickerFlow = ColorPickerFlowController()
     /// 系统级自动化入口：启动完成前先缓存（冷启动 `tshot://...` / 快捷指令），didFinish 后补发
     var automationReady = false
-    var captureItem: NSMenuItem!
+    var captureItem = NSMenuItem()
     /// 全屏截图 / 窗口截图直达入口（不进选区遮罩）
-    var fullScreenItem: NSMenuItem!
-    var windowItem: NSMenuItem!
+    var fullScreenItem = NSMenuItem()
+    var windowItem = NSMenuItem()
     /// 「延时截图」子菜单（关闭 / 3 / 5 / 10 秒）
-    var delayItem: NSMenuItem!
+    var delayItem = NSMenuItem()
     let delayMenu = NSMenu()
     /// 重复上次选区截图
-    var repeatLastItem: NSMenuItem!
-    var recordingItem: NSMenuItem!
+    var repeatLastItem = NSMenuItem()
+    var recordingItem = NSMenuItem()
     /// 全屏录屏 / 窗口录屏直达入口（不进选区遮罩）
-    var fullScreenRecordingItem: NSMenuItem!
-    var windowRecordingItem: NSMenuItem!
+    var fullScreenRecordingItem = NSMenuItem()
+    var windowRecordingItem = NSMenuItem()
     /// 录制中的「暂停 / 继续录制」（录制时才启用，标题跟着状态变）
-    var pauseRecordingItem: NSMenuItem!
-    var ocrItem: NSMenuItem!
+    var pauseRecordingItem = NSMenuItem()
+    var ocrItem = NSMenuItem()
     /// 「取色」菜单项（热键 / 菜单都走 `startColorPicker`）
-    var colorPickerItem: NSMenuItem!
-    var pinItem: NSMenuItem!
-    var historyItem: NSMenuItem!
-    var recentItem: NSMenuItem!
+    var colorPickerItem = NSMenuItem()
+    var pinItem = NSMenuItem()
+    var historyItem = NSMenuItem()
+    var recentItem = NSMenuItem()
     let recentMenu = NSMenu()
     /// 状态栏主菜单（打开时刷新「贴图」子菜单的显示/隐藏）
-    var statusMenu: NSMenu!
+    var statusMenu = NSMenu()
     /// 「贴图」子菜单：列出所有贴图（尺寸 + 位置），可单独关闭 / 取消穿透 / 全部关闭
-    var pinsItem: NSMenuItem!
+    var pinsItem = NSMenuItem()
     let pinsMenu = NSMenu()
-    var settingsItem: NSMenuItem!
-    var guideItem: NSMenuItem!
-    var diagnosticsItem: NSMenuItem!
-    var updateItem: NSMenuItem!
-    var quitItem: NSMenuItem!
+    var settingsItem = NSMenuItem()
+    var guideItem = NSMenuItem()
+    var diagnosticsItem = NSMenuItem()
+    var updateItem = NSMenuItem()
+    var quitItem = NSMenuItem()
     /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
     var mainMenuQuitItem: NSMenuItem?
     var settingsController: SettingsWindowController?
@@ -79,7 +80,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         terminateOtherInstances()
         setupMainMenu()
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
         if let button = statusItem.button {
             button.image = StatusBarIcon.image   // logo 的单色（灰色）版：取景角 + 圆点，template 自适应菜单栏深浅色

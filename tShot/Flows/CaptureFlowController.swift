@@ -255,7 +255,7 @@ final class CaptureFlowController {
                 self.performConfirmAction(image: image, pointSize: canvasSize, screenRect: target.frame,
                                           document: draft, sourceImage: nil)
             } catch {
-                captureLogger.error("窗口截图失败: \(error.localizedDescription, privacy: .public)")
+                captureLogger.error("窗口截图失败: \(error.localizedDescription, privacy: .private)")
                 NSSound.beep()
             }
         }
@@ -1512,7 +1512,7 @@ final class CaptureFlowController {
                                                     quality: current.imageQuality,
                                                     template: current.fileNameTemplate,
                                                     context: naming)
-            captureLogger.info("已保存到默认目录: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
+            captureLogger.info("已保存到默认目录: \(url.path, privacy: .private)（\(image.width)×\(image.height)）")
             let entryID = addToShelf(image: image, pointSize: pointSize,
                                      document: document, sourceImage: sourceImage)
             notify(image: image, action: .saveToDirectory, savedURL: url,
@@ -1536,10 +1536,10 @@ final class CaptureFlowController {
                                                     quality: current.imageQuality,
                                                     template: current.fileNameTemplate,
                                                     context: naming)
-            captureLogger.info("已自动保存到: \(url.path, privacy: .public)")
+            captureLogger.info("已自动保存到: \(url.path, privacy: .private)")
             return url
         } catch {
-            captureLogger.error("自动保存失败: \(error.localizedDescription, privacy: .public)")
+            captureLogger.error("自动保存失败: \(error.localizedDescription, privacy: .private)")
             return nil
         }
     }
@@ -1882,7 +1882,7 @@ final class CaptureFlowController {
                 if let recordSelection {
                     recordLastSelection(screen: recordSelection.screen, rect: recordSelection.rect)
                 }
-                captureLogger.info("已保存到: \(url.path, privacy: .public)（\(finalImage.width)×\(finalImage.height)）")
+                captureLogger.info("已保存到: \(url.path, privacy: .private)（\(finalImage.width)×\(finalImage.height)）")
                 let entryID = addToShelf(image: finalImage, pointSize: finalPointSize,
                                          document: document, sourceImage: sourceImage)
                 notify(image: finalImage, action: .save, savedURL: url,

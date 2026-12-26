@@ -794,7 +794,8 @@ func runOutputFormatTests() -> Int {
     let report = DiagnosticsReport.text(diagnosticsInput)
     tb.expect(report.contains("JPEG"), "诊断信息含图片格式")
     tb.expect(report.contains("Low"), "诊断信息含图片质量")
-    tb.expect(report.contains("/tmp/rec"), "诊断信息含录屏保存目录")
+    tb.expect(report.contains("(…)"), "诊断信息里的录屏目录脱敏为 …")
+    tb.expect(!report.contains("/tmp/rec"), "诊断信息不泄露录屏目录绝对路径")
     tb.expect(report.contains("GIF 15 fps"), "诊断信息含视频格式与 GIF 采样率")
 
     defaults.removePersistentDomain(forName: suiteName)

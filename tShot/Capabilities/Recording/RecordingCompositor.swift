@@ -34,8 +34,12 @@ final class RecordingCompositor {
               let destination = makePixelBuffer(width: width, height: height) else { return nil }
 
         // 1. 原帧逐行拷到新缓冲（不直接改抓屏流持有的缓冲）
-        CVPixelBufferLockBaseAddress(sourceBuffer, .readOnly)
-        CVPixelBufferLockBaseAddress(destination, [])
+        // 加锁失败（缓冲区被占用 / 无效）直接放弃这一帧；只在锁成功时才配对 unlock
+        guard CVPixelBufferLockBaseAddress(sourceBuffer, .readOnly) == kCVReturnSuccess else { return nil }
+        guard CVPixelBufferLockBaseAddress(destination, []) == kCVReturnSuccess else {
+            CVPixelBufferUnlockBaseAddress(sourceBuffer, .readOnly)
+            return nil
+        }
         defer {
             CVPixelBufferUnlockBaseAddress(destination, [])
             CVPixelBufferUnlockBaseAddress(sourceBuffer, .readOnly)

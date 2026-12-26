@@ -53,7 +53,7 @@ final class ColorPickerFlowController {
                 }
                 self.present(screen: screen, snapshot: snapshot, cursor: point)
             } catch {
-                colorPickerLogger.error("取色抓屏失败: \(error.localizedDescription, privacy: .public)")
+                colorPickerLogger.error("取色抓屏失败: \(error.localizedDescription, privacy: .private)")
                 NSSound.beep()
             }
         }

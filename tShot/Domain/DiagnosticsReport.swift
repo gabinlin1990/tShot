@@ -59,7 +59,7 @@ enum DiagnosticsReport {
                      + " / \(L10n.t("取色", "Color Picker")) \(input.colorPicker.displayString)")
         lines.append("\(L10n.t("确认动作", "Confirm action")): \(input.confirmAction.shortTitle)")
         let autoSave = input.autoSaveEnabled ? L10n.t("开", "on") : L10n.t("关", "off")
-        let directory = input.autoSaveDirectory.isEmpty ? "-" : input.autoSaveDirectory
+        let directory = redactedPath(input.autoSaveDirectory)
         lines.append("\(L10n.t("自动保存", "Auto-save")): \(autoSave) (\(directory))")
         if !input.imageFormat.isEmpty {
             let quality = input.imageQuality.isEmpty ? "-" : input.imageQuality
@@ -67,7 +67,7 @@ enum DiagnosticsReport {
         }
         if !input.recordingSaveBehavior.isEmpty {
             let format = input.recordingVideoFormat.isEmpty ? "-" : input.recordingVideoFormat
-            let recordingDirectory = input.recordingDirectory.isEmpty ? "-" : input.recordingDirectory
+            let recordingDirectory = redactedPath(input.recordingDirectory)
             lines.append("\(L10n.t("录屏输出", "Recording output")): \(input.recordingSaveBehavior) · \(format) (\(recordingDirectory))")
         }
         if !input.ocrAccuracy.isEmpty {
@@ -80,6 +80,25 @@ enum DiagnosticsReport {
         lines.append("\(L10n.t("贴图数量", "Pinned images")): \(input.pinCount)")
         lines.append("\(L10n.t("开机自启", "Launch at login")): \(launchAtLoginText(input.launchAtLogin))")
         return lines.joined(separator: "\n")
+    }
+
+    /// 诊断信息里的路径脱敏：绝不输出用户名 / 具体目录名。
+    /// - 空串 → `-`
+    /// - 家目录（`~` / `/Users/<name>/...` / `/home/<name>/...`）→ `~/…`
+    /// - 其他绝对路径或相对路径 → `…`
+    static func redactedPath(_ rawPath: String) -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "-" }
+        if trimmed == "~" || trimmed.hasPrefix("~/") {
+            return "~/…"
+        }
+        if trimmed.hasPrefix("/") {
+            let components = (trimmed as NSString).pathComponents
+            if components.count >= 3, components[1] == "Users" || components[1] == "home" {
+                return "~/…"
+            }
+        }
+        return "…"
     }
 
     static func launchAtLoginText(_ state: LaunchAtLoginStore.State) -> String {

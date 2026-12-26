@@ -106,7 +106,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         if panel.runModal() == .OK, let url = panel.url {
             do {
                 try ScreenshotOutput.writePNG(image, to: url)
-                pinLogger.info("贴图已保存到: \(url.path, privacy: .public)（\(self.image.width)×\(self.image.height)）")
+                pinLogger.info("贴图已保存到: \(url.path, privacy: .private)（\(self.image.width)×\(self.image.height)）")
             } catch {
                 showError(title: L10n.t("保存失败", "Save failed"), error: error)
             }

@@ -158,9 +158,13 @@ func runBlockRegistrationTests() -> Int {
     let blink = PixelBuffer(width: frameA.width, height: frameA.height, pixels: blinkPixels)
     tb.expect(DHash.isNearlyStatic(hashA, DHash.hash(blink), threshold: 2),
              "单像素闪烁 → dHash 仍在静止阈值内")
-    tb.expectEqual(DHash.hammingDistance(DHash.hash(PixelBuffer(width: 10, height: 10, rgba: (255, 255, 255, 255))),
-                                        DHash.hash(PixelBuffer(width: 10, height: 10, rgba: (255, 255, 255, 255)))),
-                  0, "空白帧 dHash 稳定 = 0 距离")
+    if let whiteA = PixelBuffer(width: 10, height: 10, rgba: (255, 255, 255, 255)),
+       let whiteB = PixelBuffer(width: 10, height: 10, rgba: (255, 255, 255, 255)) {
+        tb.expectEqual(DHash.hammingDistance(DHash.hash(whiteA), DHash.hash(whiteB)),
+                       0, "空白帧 dHash 稳定 = 0 距离")
+    } else {
+        tb.expect(false, "白底 PixelBuffer 构造失败")
+    }
     tb.expectEqual(DHash.hash(PixelBuffer(width: 0, height: 0, pixels: [])), 0, "空尺寸 dHash = 0")
 
     // ============================================================

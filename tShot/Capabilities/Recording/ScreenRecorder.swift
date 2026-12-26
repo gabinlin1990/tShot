@@ -216,7 +216,7 @@ final class ScreenRecorder {
                         candidate.onSample = nil
                         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                         stateLock.withLock { microphoneFailure = message }
-                        recordingRecorderLogger.error("麦克风采集启动失败，本次录制不带麦克风：\(message, privacy: .public)")
+                        recordingRecorderLogger.error("麦克风采集启动失败，本次录制不带麦克风：\(message, privacy: .private)")
                         candidate.stop()
                     }
                 } else {
@@ -242,7 +242,7 @@ final class ScreenRecorder {
                         candidate.onFrame = nil
                         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                         stateLock.withLock { cameraFailure = message }
-                        recordingRecorderLogger.error("摄像头采集启动失败，本次录制不带画中画：\(message, privacy: .public)")
+                        recordingRecorderLogger.error("摄像头采集启动失败，本次录制不带画中画：\(message, privacy: .private)")
                         candidate.stop()
                     }
                 } else {

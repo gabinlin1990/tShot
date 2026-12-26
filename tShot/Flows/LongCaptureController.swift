@@ -469,7 +469,7 @@ final class LongCaptureController: @unchecked Sendable {
         stopStreamSource()
         monitorTask?.cancel()
         monitorTask = nil
-        longCaptureLogger.info("长截图流式抓帧不可用，回退轮询抓帧：\(reason, privacy: .public)")
+        longCaptureLogger.info("长截图流式抓帧不可用，回退轮询抓帧：\(reason, privacy: .private)")
         // 环里残留的是已停掉那条流的帧：丢掉（顺带清「上一帧 / 已处理 PTS」状态），别和轮询帧混在一起
         workQueue.async { [weak self] in
             guard let self else { return }
@@ -1246,7 +1246,7 @@ final class LongCaptureController: @unchecked Sendable {
                     try ScreenshotOutput.write(image, to: url,
                                                format: preferences.imageFormat,
                                                quality: preferences.imageQuality)
-                    longCaptureLogger.info("长图已保存到: \(url.path, privacy: .public)（\(image.width)×\(image.height)）")
+                    longCaptureLogger.info("长图已保存到: \(url.path, privacy: .private)（\(image.width)×\(image.height)）")
                     self.addToShelf(image: image)
                     self.finish()
                 } catch {

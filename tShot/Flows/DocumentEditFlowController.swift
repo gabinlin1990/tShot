@@ -304,7 +304,7 @@ final class DocumentEditFlowController {
                                                  template: current.fileNameTemplate,
                                                  context: naming)
         } catch {
-            documentEditLogger.error("自动保存失败: \(error.localizedDescription, privacy: .public)")
+            documentEditLogger.error("自动保存失败: \(error.localizedDescription, privacy: .private)")
             return nil
         }
     }

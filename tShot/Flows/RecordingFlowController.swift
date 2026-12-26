@@ -511,7 +511,7 @@ final class RecordingFlowController {
                 let result = try await screenRecorder.stop()
                 recordingFlowLogger.info("录屏完成：\(preferences.formatSummary) \(result.frameCount) 帧、\(result.audioFrameCount) 帧音频，\(result.duration, format: .fixed(precision: 2))s")
                 if let failure = screenRecorder.microphoneStartFailureDescription {
-                    recordingFlowLogger.info("本次录制不带麦克风：\(failure, privacy: .public)")
+                    recordingFlowLogger.info("本次录制不带麦克风：\(failure, privacy: .private)")
                 }
                 self.showPreview(result, preferences: preferences)
             } catch {

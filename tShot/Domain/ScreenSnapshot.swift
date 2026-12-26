@@ -22,11 +22,28 @@ final class ScreenSnapshot {
 
     var pixelSize: CGSize { CGSize(width: pixelWidth, height: pixelHeight) }
 
+    /// 每行字节数（width * 4）；负数 / 溢出返回 nil（避免算术溢出 trap）
+    static func rowByteCount(width: Int) -> Int? {
+        guard width >= 0 else { return nil }
+        let (bytes, overflow) = width.multipliedReportingOverflow(by: 4)
+        return overflow ? nil : bytes
+    }
+
+    /// 整幅字节数（width * 4 * height）；负数 / 溢出返回 nil
+    static func pixelByteCount(width: Int, height: Int) -> Int? {
+        guard width >= 0, height >= 0,
+              let rowBytes = rowByteCount(width: width) else { return nil }
+        let (bytes, overflow) = rowBytes.multipliedReportingOverflow(by: height)
+        return overflow ? nil : bytes
+    }
+
     /// 从整屏截图生成冻结快照（原始像素 1:1 拷进 mmap；初始化完成后调用方即可释放原图）。
     init?(image: CGImage) {
         let width = image.width
         let height = image.height
-        guard width > 0, height > 0 else { return nil }
+        guard width > 0, height > 0,
+              let rowBytes = Self.rowByteCount(width: width),
+              let byteCount = Self.pixelByteCount(width: width, height: height) else { return nil }
         let space: CGColorSpace
         if let source = image.colorSpace, source.model == .rgb {
             space = source
@@ -36,8 +53,7 @@ final class ScreenSnapshot {
             space = CGColorSpaceCreateDeviceRGB()
         }
 
-        let rowBytes = width * 4
-        guard let map = MappedMemory.allocate(size: rowBytes * height),
+        guard let map = MappedMemory.allocate(size: byteCount),
               let ctx = CGContext(
                 data: map.raw,
                 width: width,
@@ -128,8 +144,10 @@ private final class MappedMemory {
 
     /// 零拷贝 CGImage：provider 借映射内存并 retain 自己，直到图像释放才 munmap
     func makeCGImage(width: Int, height: Int, colorSpace: CGColorSpace) -> CGImage? {
-        let count = width * 4 * height
-        guard width > 0, height > 0, count > 0, count <= size else { return nil }
+        guard width > 0, height > 0,
+              let rowBytes = ScreenSnapshot.rowByteCount(width: width),
+              let count = ScreenSnapshot.pixelByteCount(width: width, height: height),
+              count > 0, count <= size else { return nil }
         let info = Unmanaged.passRetained(self).toOpaque()
         guard let provider = CGDataProvider(
             dataInfo: info,
@@ -148,7 +166,7 @@ private final class MappedMemory {
             height: height,
             bitsPerComponent: 8,
             bitsPerPixel: 32,
-            bytesPerRow: width * 4,
+            bytesPerRow: rowBytes,
             space: colorSpace,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider,
