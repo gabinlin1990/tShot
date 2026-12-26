@@ -20,12 +20,86 @@ enum AutomationCommand: String, CaseIterable, Equatable {
     /// 贴图与历史窗口在录屏 / 选区遮罩 / 取色占用时也会共享或干扰屏幕内容，
     /// 因此不再例外放行，避免共享屏幕期间弹出历史窗口或贴图泄露画面。
     var requiresIdleFlows: Bool { true }
+
+    /// 确认弹窗 / 轻提示里展示的动作名（复用现有菜单 / 本地化文案，不另造动作名）
+    var localizedName: String {
+        switch self {
+        case .capture:
+            return L10n.t("截图", "Capture")
+        case .captureFullScreen:
+            return L10n.t("全屏截图", "Capture Full Screen")
+        case .captureWindow:
+            return L10n.t("窗口截图", "Capture Window")
+        case .ocr:
+            return L10n.t("文字识别", "OCR")
+        case .colorPicker:
+            return L10n.t("取色", "Color Picker")
+        case .pinLatest:
+            return L10n.t("贴图最近一张", "Pin Latest Screenshot")
+        case .history:
+            return L10n.t("历史截图", "Screenshot History")
+        case .repeatLast:
+            return L10n.t("重复上次选区", "Repeat Last Selection")
+        }
+    }
 }
 
 /// 自动化命令的原始入口来源：待发命令补发时保留，用于按来源决定错误回传方式。
 enum AutomationSource: String, Equatable {
     case url
     case shortcut
+}
+
+/// `tshot://` URL 来源动作的用户确认策略（纯逻辑，可单测）。
+/// URL 可能被任意本机进程 / 网页触发，默认必须由用户确认；快捷指令是用户在快捷指令里主动触发，不弹确认。
+/// 只有用户在确认框里选过「总是允许」才持久化，之后 URL 来源不再弹确认。
+enum AutomationURLPolicy {
+    /// 决策：直接允许 / 需要弹确认 / 已拒绝
+    enum Decision: Equatable {
+        case allowed
+        case needConfirm
+        case denied
+    }
+
+    /// 确认弹窗的用户选择
+    enum PromptChoice: Equatable {
+        case allowOnce
+        case alwaysAllow
+        case deny
+    }
+
+    /// 「总是允许」持久化开关（UserDefaults 简单布尔，默认 false；不引入设置页 UI）
+    static let allowAlwaysDefaultsKey = "tShot.automation.urlAllowAlways"
+
+    static var allowAlwaysEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: allowAlwaysDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: allowAlwaysDefaultsKey) }
+    }
+
+    /// 纯判定：给命令 / 来源 / 是否已总是允许 /（可选）用户刚在确认框里的选择，得到是否放行。
+    /// - 非 URL 来源（快捷指令）：永远直接允许，不受 allowAlways / choice 影响
+    /// - URL 来源且已「总是允许」：直接允许
+    /// - URL 来源未总是允许：未询问 → needConfirm；允许一次 / 总是允许 → allowed；拒绝 → denied
+    static func decision(for command: AutomationCommand,
+                         source: AutomationSource,
+                         allowAlways: Bool,
+                         choice: PromptChoice? = nil) -> Decision {
+        guard source == .url else { return .allowed }
+        if allowAlways { return .allowed }
+        switch choice {
+        case .none:
+            return .needConfirm
+        case .some(.allowOnce), .some(.alwaysAllow):
+            return .allowed
+        case .some(.deny):
+            return .denied
+        }
+    }
+
+    /// 仅「总是允许」需要写持久化；「允许一次」只放行当次，「拒绝」不写。
+    static func persistsAlwaysAllow(_ choice: PromptChoice) -> Bool {
+        choice == .alwaysAllow
+    }
 }
 
 /// 一条待发的自动化命令（命令 + 原始来源）。

@@ -116,6 +116,56 @@ func runAutomationCommandTests() -> Int {
     tb.expectEqual(drained.filter { $0.source == .url }.count, 3, "drain 后保留 3 条 URL 来源")
     tb.expectEqual(drained.filter { $0.source == .shortcut }.count, 5, "drain 后保留 5 条快捷指令来源")
 
+    // MARK: 4.2) URL 来源确认策略：快捷指令不弹；URL 默认需确认；仅「总是允许」持久化
+    let defaults = UserDefaults.standard
+    let oldAllowAlways = defaults.object(forKey: AutomationURLPolicy.allowAlwaysDefaultsKey)
+    defer {
+        if let oldAllowAlways {
+            defaults.set(oldAllowAlways, forKey: AutomationURLPolicy.allowAlwaysDefaultsKey)
+        } else {
+            defaults.removeObject(forKey: AutomationURLPolicy.allowAlwaysDefaultsKey)
+        }
+    }
+    AutomationURLPolicy.allowAlwaysEnabled = false
+    for command in AutomationCommand.allCases {
+        tb.expectEqual(AutomationURLPolicy.decision(for: command, source: .url, allowAlways: false),
+                       .needConfirm, "URL 来源默认必须确认：\(command.rawValue)")
+        tb.expectEqual(AutomationURLPolicy.decision(for: command, source: .url, allowAlways: true),
+                       .allowed, "URL 来源已总是允许直接放行：\(command.rawValue)")
+        tb.expectEqual(AutomationURLPolicy.decision(for: command, source: .shortcut, allowAlways: false),
+                       .allowed, "快捷指令来源不弹确认：\(command.rawValue)")
+        tb.expectEqual(AutomationURLPolicy.decision(for: command, source: .shortcut, allowAlways: true),
+                       .allowed, "快捷指令来源已总是允许也不受影响：\(command.rawValue)")
+        tb.expect(!command.localizedName.isEmpty, "动作有本地化名称：\(command.rawValue)")
+    }
+    for command in AutomationCommand.allCases {
+        tb.expectEqual(AutomationURLPolicy.decision(for: command, source: .url, allowAlways: false, choice: .allowOnce),
+                       .allowed, "允许一次仅放行当次：\(command.rawValue)")
+        tb.expectEqual(AutomationURLPolicy.decision(for: command, source: .url, allowAlways: false, choice: .alwaysAllow),
+                       .allowed, "总是允许放行：\(command.rawValue)")
+        tb.expectEqual(AutomationURLPolicy.decision(for: command, source: .url, allowAlways: false, choice: .deny),
+                       .denied, "拒绝不执行：\(command.rawValue)")
+        tb.expectEqual(AutomationURLPolicy.decision(for: command, source: .shortcut, allowAlways: false, choice: .deny),
+                       .allowed, "快捷指令即使带拒绝选择也不受影响：\(command.rawValue)")
+    }
+    tb.expect(!AutomationURLPolicy.persistsAlwaysAllow(.allowOnce), "允许一次不持久化")
+    tb.expect(AutomationURLPolicy.persistsAlwaysAllow(.alwaysAllow), "总是允许持久化")
+    tb.expect(!AutomationURLPolicy.persistsAlwaysAllow(.deny), "拒绝不持久化")
+    tb.expectEqual(AutomationURLPolicy.decision(for: .capture, source: .url, allowAlways: true, choice: .deny),
+                   .allowed, "已总是允许后不再走到确认选择")
+    tb.expectEqual(AutomationURLPolicy.allowAlwaysDefaultsKey, "tShot.automation.urlAllowAlways",
+                   "总是允许的 UserDefaults 键名明确唯一")
+    tb.expectEqual(AutomationURLPolicy.allowAlwaysEnabled, false, "默认不是总是允许")
+    AutomationURLPolicy.allowAlwaysEnabled = true
+    tb.expect(AutomationURLPolicy.allowAlwaysEnabled, "总是允许写入 UserDefaults")
+    tb.expectEqual(AutomationURLPolicy.decision(for: .capture, source: .url,
+                                                allowAlways: AutomationURLPolicy.allowAlwaysEnabled),
+                   .allowed, "持久化后后续 URL 来源不再确认")
+    AutomationURLPolicy.allowAlwaysEnabled = false
+    tb.expectEqual(AutomationURLPolicy.decision(for: .capture, source: .url,
+                                                allowAlways: AutomationURLPolicy.allowAlwaysEnabled),
+                   .needConfirm, "关闭持久化后恢复逐次确认")
+
     // MARK: 5) 错误文案中英文
     L10n.language = .simplifiedChinese
     tb.expectEqual(AutomationError.unknownAction("bogus").errorDescription, "未知的自动化动作：bogus",
