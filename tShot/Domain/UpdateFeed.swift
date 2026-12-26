@@ -173,6 +173,29 @@ enum UpdateSignature {
     }
 }
 
+/// 更新包下载策略（纯逻辑，可单测）：
+/// - URL 白名单：生产路径只允许 https（`UpdateFeed.parse` 宽松允许 http 只给测试 / Debug 覆盖用）
+/// - 体积硬上限：Content-Length 或累计下载字节任一超限就中止，防异常 / 恶意超大包写满磁盘
+enum UpdateDownloadPolicy {
+    /// 单个更新包最大 300 MiB（远大于当前安装包体积）
+    static let maxDownloadBytes: Int64 = 300 * 1024 * 1024
+
+    static func isAllowedDownloadURL(_ url: URL, allowInsecureHTTP: Bool) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              let host = url.host, !host.isEmpty else { return false }
+        if scheme == "https" { return true }
+        return allowInsecureHTTP && scheme == "http"
+    }
+
+    /// 是否超过体积上限：`totalBytesExpected`（Content-Length，未知传 <= 0）或累计已写字节超过上限
+    static func shouldAbortDownload(totalBytesExpected: Int64, totalBytesWritten: Int64,
+                                    maxBytes: Int64 = maxDownloadBytes) -> Bool {
+        guard maxBytes > 0 else { return false }
+        if totalBytesExpected > maxBytes { return true }
+        return totalBytesWritten > maxBytes
+    }
+}
+
 /// 更新器错误（面向用户的中文/英文描述）
 enum UpdateError: LocalizedError, Equatable {
     case checksumMismatch
@@ -180,6 +203,8 @@ enum UpdateError: LocalizedError, Equatable {
     case bundleMismatch
     case signatureInvalid
     case sourceConflict
+    case insecureURL
+    case downloadTooLarge
 
     var errorDescription: String? {
         switch self {
@@ -193,6 +218,10 @@ enum UpdateError: LocalizedError, Equatable {
             return L10n.t("更新信息签名校验失败，已取消。", "The update feed failed signature verification.")
         case .sourceConflict:
             return L10n.t("多个更新源对同一版本给出的信息不一致，已取消。", "The update sources disagree about the same version.")
+        case .insecureURL:
+            return L10n.t("更新包下载地址不是 HTTPS，已拒绝。", "The update download URL is not HTTPS; the update was rejected.")
+        case .downloadTooLarge:
+            return L10n.t("更新包超过允许的最大体积，已取消下载。", "The update package exceeds the maximum allowed size; the download was cancelled.")
         }
     }
 }

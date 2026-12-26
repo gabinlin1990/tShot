@@ -4,6 +4,8 @@ import Foundation
 /// 完成后把临时文件搬到自己名下再返回（URLSession 给的临时文件在 delegate 回调返回后就被删了）。
 final class UpdateFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let onProgress: @Sendable (Int64, Int64) -> Void
+    /// 下载体积硬上限（含 Content-Length 与累计字节）：超限中止并清理临时文件
+    private let maxBytes: Int64
     private let lock = NSLock()
     private var continuation: CheckedContinuation<URL, Error>?
     private var session: URLSession?
@@ -16,15 +18,18 @@ final class UpdateFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked
         var errorDescription: String? { "HTTP \(code)" }
     }
 
-    private init(onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+    private init(maxBytes: Int64, onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+        self.maxBytes = maxBytes
         self.onProgress = onProgress
     }
 
     /// 下载一个地址：`onProgress(已下载字节, 总字节)`（总字节未知时是 -1）。
-    /// 任务取消 → 抛 `CancellationError`；HTTP 非 2xx → 抛错；完成后返回临时文件（调用方负责删）。
+    /// 任务取消 → 抛 `CancellationError`；HTTP 非 2xx → 抛错；超过 `maxBytes` → 中止并抛 `UpdateError.downloadTooLarge`；
+    /// 完成后返回临时文件（调用方负责删）。
     static func run(url: URL, timeout: TimeInterval = 15, resourceTimeout: TimeInterval = 300,
+                    maxBytes: Int64 = UpdateDownloadPolicy.maxDownloadBytes,
                     onProgress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> URL {
-        let operation = UpdateFileDownload(onProgress: onProgress)
+        let operation = UpdateFileDownload(maxBytes: maxBytes, onProgress: onProgress)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
                 operation.start(url: url, timeout: timeout, resourceTimeout: resourceTimeout,
@@ -76,11 +81,13 @@ final class UpdateFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked
         continuation?.resume(throwing: CancellationError())
     }
 
-    private func finish(_ result: Result<URL, Error>) {
+    /// - Returns: false = 已经结束过（取消 / 其它回调先完成），调用方要清掉自己刚搬出来的文件
+    @discardableResult
+    private func finish(_ result: Result<URL, Error>) -> Bool {
         lock.lock()
         guard !finished, let continuation = continuation else {
             lock.unlock()
-            return
+            return false
         }
         finished = true
         self.continuation = nil
@@ -91,6 +98,7 @@ final class UpdateFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked
         // 在 delegate 回调里不要用 invalidateAndCancel（会打断正在回调的队列），让它自然收尾
         session?.finishTasksAndInvalidate()
         continuation.resume(with: result)
+        return true
     }
 
     // MARK: - URLSessionDownloadDelegate
@@ -98,25 +106,62 @@ final class UpdateFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
+        // Content-Length 一开始就能看到；服务器不给长度时按累计字节兜底
+        if UpdateDownloadPolicy.shouldAbortDownload(totalBytesExpected: totalBytesExpectedToWrite,
+                                                    totalBytesWritten: totalBytesWritten,
+                                                    maxBytes: maxBytes) {
+            abortForSize(downloadTask)
+            return
+        }
         lock.lock()
-        let active = !finished
+        let active = !finished && !cancelled
         lock.unlock()
         guard active else { return }
         onProgress(totalBytesWritten, totalBytesExpectedToWrite)
     }
 
+    /// 超过体积上限：取消下载任务（URLSession 会清掉它自己的临时下载文件），以明确错误结束
+    private func abortForSize(_ task: URLSessionDownloadTask) {
+        lock.lock()
+        let active = !finished && !cancelled
+        lock.unlock()
+        guard active else { return }
+        task.cancel()
+        finish(.failure(UpdateError.downloadTooLarge))
+    }
+
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
+        let fm = FileManager.default
+        lock.lock()
+        let active = !finished && !cancelled
+        lock.unlock()
+        guard active else {
+            try? fm.removeItem(at: location)
+            return
+        }
         if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            try? fm.removeItem(at: location)
             finish(.failure(HTTPStatusError(code: http.statusCode)))
             return
         }
-        let destination = FileManager.default.temporaryDirectory
+        // 兜底：服务器不给 Content-Length / 谎报长度时，按实际落盘文件大小再卡一次上限
+        let fileSize = ((try? fm.attributesOfItem(atPath: location.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        if UpdateDownloadPolicy.shouldAbortDownload(totalBytesExpected: -1, totalBytesWritten: fileSize,
+                                                    maxBytes: maxBytes) {
+            try? fm.removeItem(at: location)
+            finish(.failure(UpdateError.downloadTooLarge))
+            return
+        }
+        let destination = fm.temporaryDirectory
             .appendingPathComponent("tShot-update-download-\(UUID().uuidString).zip")
         do {
-            try FileManager.default.moveItem(at: location, to: destination)
-            finish(.success(destination))
+            try fm.moveItem(at: location, to: destination)
+            if !finish(.success(destination)) {
+                try? fm.removeItem(at: destination)
+            }
         } catch {
+            try? fm.removeItem(at: location)
             finish(.failure(error))
         }
     }

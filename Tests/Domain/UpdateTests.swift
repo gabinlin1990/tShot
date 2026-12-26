@@ -9,6 +9,18 @@ private let tb = TestBed("UpdateTests.swift")
 
 private let upSha = String(repeating: "a1", count: 32)   // 64 位 hex
 
+/// 测试用 FileManager：让指定目标路径的 moveItem 失败（模拟安装第 4 步 / 回滚失败）
+private final class UpFailingMoveFileManager: FileManager {
+    var failingDestinationPath: String?
+
+    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+        if let failingDestinationPath, dstURL.standardizedFileURL.path == failingDestinationPath {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: nil)
+        }
+        try super.moveItem(at: srcURL, to: dstURL)
+    }
+}
+
 private func upFeedJSON(version: String = "1.0.1", zipURL: String = "https://example.com/tShot-1.0.1.zip",
                         sha: String = upSha, minOS: String? = "14.0", notes: String? = "修复问题",
                         history: String? = nil, zipMirrors: [String]? = nil,
@@ -147,6 +159,29 @@ func runUpdateTests() -> Int {
     tb.expect(UpdateFeed.parse(missingURL) == nil, "缺 zipURL → nil")
     let httpFeed = UpdateFeed.parse(upFeedJSON(zipURL: "http://example.com/a.zip"))
     tb.expect(httpFeed != nil, "http 也允许（本地调试）")
+
+    // 下载策略：生产路径只允许 https（parse 保持宽松给测试 / Debug 覆盖）；体积硬上限
+    tb.expect(UpdateDownloadPolicy.isAllowedDownloadURL(URL(string: "https://example.com/a.zip")!, allowInsecureHTTP: false),
+              "生产下载路径允许 https")
+    tb.expect(!UpdateDownloadPolicy.isAllowedDownloadURL(URL(string: "http://example.com/a.zip")!, allowInsecureHTTP: false),
+              "生产下载路径拒绝 http")
+    tb.expect(UpdateDownloadPolicy.isAllowedDownloadURL(URL(string: "http://127.0.0.1:8000/a.zip")!, allowInsecureHTTP: true),
+              "Debug 覆盖允许 http")
+    tb.expect(!UpdateDownloadPolicy.isAllowedDownloadURL(URL(string: "ftp://example.com/a.zip")!, allowInsecureHTTP: true),
+              "任何模式都拒绝非 http(s)")
+    let downloadCap = UpdateDownloadPolicy.maxDownloadBytes
+    tb.expect(!UpdateDownloadPolicy.shouldAbortDownload(totalBytesExpected: downloadCap, totalBytesWritten: downloadCap, maxBytes: downloadCap),
+              "正好等于体积上限不中止")
+    tb.expect(UpdateDownloadPolicy.shouldAbortDownload(totalBytesExpected: downloadCap + 1, totalBytesWritten: 0, maxBytes: downloadCap),
+              "Content-Length 超过上限 → 中止")
+    tb.expect(UpdateDownloadPolicy.shouldAbortDownload(totalBytesExpected: -1, totalBytesWritten: downloadCap + 1, maxBytes: downloadCap),
+              "总长度未知但累计字节超过上限 → 中止")
+    tb.expect(!UpdateDownloadPolicy.shouldAbortDownload(totalBytesExpected: -1, totalBytesWritten: 100, maxBytes: downloadCap),
+              "总长度未知且未超限 → 继续下载")
+    tb.expect(!UpdateDownloadPolicy.shouldAbortDownload(totalBytesExpected: 0, totalBytesWritten: 0, maxBytes: 0),
+              "上限 <= 0 视为不限制")
+    tb.expect(UpdateError.insecureURL.errorDescription?.isEmpty == false, "非 HTTPS 错误有描述")
+    tb.expect(UpdateError.downloadTooLarge.errorDescription?.isEmpty == false, "超过体积上限错误有描述")
 
     // ============================================================
     // MARK: - 3.5) 跨版本更新说明（history / notesSince）+ 说明排版
@@ -402,8 +437,10 @@ func runUpdateTests() -> Int {
     upMakeTestBundle(at: newApp, bundleID: "io.test.tshot", marker: "new")
 
     // 正常安装：旧 App 被换成新的，旧 App 进备份目录，暂存目录不残留
+    var installedBackupURL: URL?
     do {
         let result = try UpdateInstall.install(newApp: newApp, replacing: oldApp, backupDirectory: backupDir)
+        installedBackupURL = result.backupURL
         tb.expectEqual(result.appURL.standardizedFileURL.path, oldApp.standardizedFileURL.path, "装回原位")
         tb.expectEqual(upMarker(in: oldApp), "new", "原位已是新版本")
         tb.expectEqual(upMarker(in: result.backupURL.appendingPathComponent("tShot.app")), "old", "旧版本进了备份")
@@ -412,6 +449,68 @@ func runUpdateTests() -> Int {
     } catch {
         tb.expect(false, "正常安装不应抛错：\(error)")
     }
+
+    // 备份待确认：新版确认启动前（哪怕超过 60 秒）不清理；确认后才按时间清掉
+    if let backup = installedBackupURL {
+        tb.expect(UpdateInstall.isBackupPendingConfirmation(backup), "自动安装后的备份标记为待确认")
+        try? fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: backup.path)
+        UpdateInstall.cleanupStaleBackups(in: backupDir, olderThan: 60)
+        tb.expect(fm.fileExists(atPath: backup.path), "待确认备份即使超过 60 秒也不被清理")
+        UpdateInstall.confirmBackup(backup)
+        tb.expect(!UpdateInstall.isBackupPendingConfirmation(backup), "新版确认启动后去掉待确认标记")
+        // 去掉标记会刷新目录修改时间；模拟确认后已过了 60 秒，再清理
+        try? fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: backup.path)
+        UpdateInstall.cleanupStaleBackups(in: backupDir, olderThan: 60)
+        tb.expect(!fm.fileExists(atPath: backup.path), "确认后的旧备份超过 60 秒才被清掉")
+    } else {
+        tb.expect(false, "正常安装应返回备份路径")
+    }
+
+    // 延迟重启场景：新版本启动后按标记里的目标版本自动确认（旧版本启动不会误确认）
+    let pendingRoot = fm.temporaryDirectory.appendingPathComponent("tShot-pending-test-\(UUID().uuidString)", isDirectory: true)
+    let pendingBackup = pendingRoot.appendingPathComponent(UpdateInstall.backupPrefix + "delayed", isDirectory: true)
+    try? fm.createDirectory(at: pendingBackup, withIntermediateDirectories: true)
+    try? Data("2.0.0".utf8).write(to: pendingBackup.appendingPathComponent(UpdateInstall.backupPendingMarker))
+    UpdateInstall.confirmPendingBackups(in: pendingRoot, runningVersion: "1.9.9")
+    tb.expect(UpdateInstall.isBackupPendingConfirmation(pendingBackup), "旧版本启动不会确认待确认备份")
+    UpdateInstall.confirmPendingBackups(in: pendingRoot, runningVersion: "2.0.0")
+    tb.expect(!UpdateInstall.isBackupPendingConfirmation(pendingBackup), "新版本启动后自动确认对应待确认备份")
+    try? fm.removeItem(at: pendingRoot)
+
+    // 安装第 4 步失败且回滚也失败：旧 App 备份必须保留，错误描述 / 日志里给出备份路径
+    let rollbackRoot = fm.temporaryDirectory.appendingPathComponent("tShot-rollback-test-\(UUID().uuidString)", isDirectory: true)
+    let rbApps = rollbackRoot.appendingPathComponent("apps", isDirectory: true)
+    let rbBackup = rollbackRoot.appendingPathComponent("backup", isDirectory: true)
+    try? fm.createDirectory(at: rbApps, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: rbBackup, withIntermediateDirectories: true)
+    let rbOld = rbApps.appendingPathComponent("tShot.app", isDirectory: true)
+    upMakeTestBundle(at: rbOld, bundleID: "io.test.tshot", marker: "old-rb")
+    let rbNew = rollbackRoot.appendingPathComponent("new/tShot.app", isDirectory: true)
+    upMakeTestBundle(at: rbNew, bundleID: "io.test.tshot", marker: "new-rb")
+    let failingFM = UpFailingMoveFileManager()
+    failingFM.failingDestinationPath = rbOld.standardizedFileURL.path
+    do {
+        _ = try UpdateInstall.install(newApp: rbNew, replacing: rbOld, backupDirectory: rbBackup, fileManager: failingFM)
+        tb.expect(false, "新 App 放不回原位且回滚失败应抛 rollbackFailed")
+    } catch let UpdateInstallError.rollbackFailed(backupURL) {
+        let backupApp = backupURL.appendingPathComponent("tShot.app")
+        tb.expectEqual(upMarker(in: backupApp), "old-rb", "回滚失败时旧 App 备份仍保留")
+        let error = UpdateInstallError.rollbackFailed(backupURL: backupURL)
+        tb.expect(error.errorDescription?.contains(backupURL.path) == true, "回滚失败错误描述里含备份路径")
+        tb.expect(UpdateInstall.isBackupPendingConfirmation(backupURL), "回滚失败的备份保持待确认（不被自动清理）")
+    } catch {
+        tb.expect(false, "抛了别的错：\(error)")
+    }
+    // 正常回滚：把备份旧 App 放回原位并清掉备份
+    let rbBackup2 = rbBackup.appendingPathComponent(UpdateInstall.backupPrefix + "manual", isDirectory: true)
+    try? fm.createDirectory(at: rbBackup2, withIntermediateDirectories: true)
+    upMakeTestBundle(at: rbBackup2.appendingPathComponent("tShot.app", isDirectory: true), bundleID: "io.test.tshot", marker: "old-manual")
+    tb.expect(UpdateInstall.rollback(backupURL: rbBackup2, to: rbOld), "备份存在且目标缺失时回滚成功")
+    tb.expectEqual(upMarker(in: rbOld), "old-manual", "回滚后旧 App 回到原位")
+    tb.expect(!fm.fileExists(atPath: rbBackup2.path), "回滚成功后清掉备份目录")
+    tb.expect(!UpdateInstall.rollback(backupURL: rbBackup.appendingPathComponent("missing"), to: rbOld), "备份缺失 → 回滚返回 false")
+    tb.expectEqual(upMarker(in: rbOld), "old-manual", "回滚失败不动现有 App")
+    try? fm.removeItem(at: rollbackRoot)
 
     // bundle id 不一致 → 不装，旧 App 原样保留
     let wrongApp = installRoot.appendingPathComponent("wrong/tShot.app", isDirectory: true)
@@ -435,7 +534,31 @@ func runUpdateTests() -> Int {
     UpdateInstall.cleanupStaleBackups(in: backupDir, olderThan: 60)
     tb.expect(!fm.fileExists(atPath: staleBackup.path), "超过 60 秒的旧备份被清掉")
     tb.expect(fm.fileExists(atPath: freshBackup.path), "刚建的备份先留着")
+
+    // 目标父目录（如 /Applications）下崩溃残留的暂存目录也一起清：旧的删、新的留、不动目标 App
+    let staleStaging = appsDir.appendingPathComponent(UpdateInstall.stagingPrefix + "stale", isDirectory: true)
+    let freshStaging = appsDir.appendingPathComponent(UpdateInstall.stagingPrefix + "fresh", isDirectory: true)
+    try? fm.createDirectory(at: staleStaging, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: freshStaging, withIntermediateDirectories: true)
+    try? fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: staleStaging.path)
+    UpdateInstall.cleanupStaleBackups(in: backupDir, olderThan: 60, stagingParent: appsDir)
+    tb.expect(!fm.fileExists(atPath: staleStaging.path), "目标父目录下超过 60 秒的 .tShot-update-staging-* 残留被清掉")
+    tb.expect(fm.fileExists(atPath: freshStaging.path), "刚建的暂存目录先留着")
+    tb.expect(fm.fileExists(atPath: oldApp.path), "清理暂存目录不误删目标 App")
+    try? fm.removeItem(at: freshStaging)
+
+    // 授权目录比对：解析符号链接后同一目录算相同，不同目录不算
+    let sameDirRoot = fm.temporaryDirectory.appendingPathComponent("tShot-same-dir-\(UUID().uuidString)", isDirectory: true)
+    let realDir = sameDirRoot.appendingPathComponent("real", isDirectory: true)
+    try? fm.createDirectory(at: realDir, withIntermediateDirectories: true)
+    let linkDir = sameDirRoot.appendingPathComponent("link", isDirectory: true)
+    try? fm.createSymbolicLink(at: linkDir, withDestinationURL: realDir)
+    tb.expect(UpdateInstall.isSameDirectory(realDir, linkDir), "isSameDirectory：符号链接指向同一目录算相同")
+    tb.expect(!UpdateInstall.isSameDirectory(realDir, sameDirRoot), "isSameDirectory：不同目录不相等")
+    try? fm.removeItem(at: sameDirRoot)
+
     tb.expect(UpdateInstallError.bundleIDMismatch.errorDescription?.isEmpty == false, "安装失败有描述")
+    tb.expect(UpdateInstallError.rollbackFailed(backupURL: rbBackup).errorDescription?.isEmpty == false, "回滚失败错误有描述")
 
     // quarantine 清理：解压出来的 App（含内部文件）上的 com.apple.quarantine 要清干净
     let qBundle = installRoot.appendingPathComponent("quarantine/tShot.app", isDirectory: true)
@@ -513,18 +636,36 @@ func runUpdateTests() -> Int {
     // ============================================================
 
     let bundle = "io.github.gabinlin1990.tshot"
+    let expectedExe = URL(fileURLWithPath: "/Applications/tShot.app/Contents/MacOS/tShot")
+    let otherExe = URL(fileURLWithPath: "/Applications/tShot-old.app/Contents/MacOS/tShot")
     tb.expect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
-                                         running: [(pid: 100, bundleIdentifier: bundle)]),
+                                         expectedExecutableURL: expectedExe,
+                                         running: [(pid: 100, bundleIdentifier: bundle, executableURL: expectedExe)]),
              "只有自己这个进程 → 还没重启起来")
     tb.expect(UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
-                                        running: [(pid: 100, bundleIdentifier: bundle),
-                                                  (pid: 200, bundleIdentifier: bundle)]),
-             "有另一个同 bundle id 的进程 → 新版本起来了")
+                                        expectedExecutableURL: expectedExe,
+                                        running: [(pid: 100, bundleIdentifier: bundle, executableURL: expectedExe),
+                                                  (pid: 200, bundleIdentifier: bundle, executableURL: expectedExe)]),
+             "有另一个同 bundle id 且可执行路径匹配的进程 → 新版本起来了")
     tb.expect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
-                                         running: [(pid: 200, bundleIdentifier: "com.apple.finder")]),
+                                         expectedExecutableURL: expectedExe,
+                                         running: [(pid: 200, bundleIdentifier: bundle, executableURL: otherExe)]),
+             "同 bundle id 但可执行路径不对（旧进程）→ 不算新版本起来了")
+    tb.expect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
+                                         expectedExecutableURL: expectedExe,
+                                         running: [(pid: 200, bundleIdentifier: bundle, executableURL: nil)]),
+             "拿不到可执行路径 → 不算重启成功")
+    tb.expect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
+                                         expectedExecutableURL: nil,
+                                         running: [(pid: 200, bundleIdentifier: bundle, executableURL: expectedExe)]),
+             "预期可执行路径为空 → 不算重启成功")
+    tb.expect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: bundle,
+                                         expectedExecutableURL: expectedExe,
+                                         running: [(pid: 200, bundleIdentifier: "com.apple.finder", executableURL: expectedExe)]),
              "只有别的 App 在跑 → 没起来")
     tb.expect(!UpdateInstall.isRelaunched(ourPID: 100, bundleIdentifier: nil,
-                                         running: [(pid: 200, bundleIdentifier: bundle)]),
+                                         expectedExecutableURL: expectedExe,
+                                         running: [(pid: 200, bundleIdentifier: bundle, executableURL: expectedExe)]),
              "自己的 bundle id 为空 → 不算重启成功")
 
     // 单实例守卫：同 bundle id 的其它实例（不含自己）
