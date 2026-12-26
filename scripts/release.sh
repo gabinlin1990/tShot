@@ -120,7 +120,8 @@ TODAY="$(TZ=Asia/Shanghai date +%F)"
 
 # ---------- 版本号 ----------
 read_version() {
-  grep -m1 "\"$VERSION_KEY\"" "$VERSION_FILE" | sed -E 's/.*: *"([^"]+)".*/\1/'
+  # 字段缺失时 grep 非 0（pipefail 下整条管道失败）会静默退出 → 兜成空串，由下面的合法版本号校验报错
+  { grep -m1 "\"$VERSION_KEY\"" "$VERSION_FILE" | sed -E 's/.*: *"([^"]+)".*/\1/'; } || true
 }
 CURRENT_VERSION="$(read_version)"
 [[ "$CURRENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "读不到合法版本号（${VERSION_FILE} 的 ${VERSION_KEY}：${CURRENT_VERSION}）"
@@ -154,7 +155,15 @@ BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "tag $TAG 已存在"
 if [ "$SKIP_PUBLISH" = "0" ] && [ "$DRY_RUN" = "0" ]; then
   command -v gh >/dev/null || die "缺少 gh（GitHub CLI）"
-  ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || die "GitHub Release $TAG 已存在"
+  # gh 预检放在提交/打 tag 之前：登录态或仓库权限问题要在这里失败，不能等打完 tag 才炸
+  gh auth status >/dev/null 2>&1 || die "gh 未登录或令牌失效（gh auth status 失败）；先 gh auth login 再发版"
+  gh repo view "$REPO" >/dev/null 2>&1 || die "无法访问 GitHub 仓库 ${REPO}（检查 gh 登录账号与权限）"
+  # 只有明确「release not found」才算未占用；认证/网络等其它错误不能当成不存在
+  gh_release_err="$(gh release view "$TAG" --repo "$REPO" 2>&1 >/dev/null)" && die "GitHub Release $TAG 已存在"
+  case "$gh_release_err" in
+    *"release not found"*) ;;
+    *) die "检查 GitHub Release 失败（gh release view）：${gh_release_err:-未知错误}" ;;
+  esac
   if [ "$GITEE_ENABLED" = "1" ]; then
     command -v curl >/dev/null || die "缺少 curl（Gitee 镜像发布需要）"
     GITEE_TOKEN_VALUE="$(gitee_token)"
@@ -162,7 +171,7 @@ if [ "$SKIP_PUBLISH" = "0" ] && [ "$DRY_RUN" = "0" ]; then
     if ! gitee_tag="$(gitee_git ls-remote --tags "$GITEE_PUSH_URL" "refs/tags/$TAG")"; then
       die "无法访问 Gitee 仓库 ${GITEE_PUSH_URL}（检查 SSH key / 仓库是否存在）"
     fi
-    [ -z "$gitee_tag" ] || die "Gitee 已存在 tag $TAG（${GITEE_PUSH_URL}）"
+    [ -z "$gitee_tag" ] || die "Gitee 已存在 tag ${TAG}（${GITEE_PUSH_URL}）"
     gitee_check="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-check.XXXXXX")"
     gitee_prepare_token_file "$GITEE_TOKEN_VALUE"
     gitee_http="$(curl -sS -m 20 -G -o "$gitee_check" -w '%{http_code}' \
@@ -177,9 +186,9 @@ if [ "$SKIP_PUBLISH" = "0" ] && [ "$DRY_RUN" = "0" ]; then
         ;;
       404) ;;
       401|403)
-        rm -f "$gitee_check"; die "Gitee 令牌无效或无权限（HTTP $gitee_http；需要勾选 projects 读写仓库权限）" ;;
+        rm -f "$gitee_check"; die "Gitee 令牌无效或无权限（HTTP ${gitee_http}；需要勾选 projects 读写仓库权限）" ;;
       *)
-        rm -f "$gitee_check"; die "检查 Gitee Release 失败（HTTP $gitee_http）" ;;
+        rm -f "$gitee_check"; die "检查 Gitee Release 失败（HTTP ${gitee_http}）" ;;
     esac
     rm -f "$gitee_check"
   fi
@@ -276,14 +285,16 @@ fi
 
 if [ "$ASSUME_YES" = "0" ]; then
   printf '\n确认发布 v%s ？[y/N] ' "$NEXT_VERSION"
-  read -r answer
+  read -r answer || answer=""
   [ "$answer" = "y" ] || [ "$answer" = "Y" ] || die "已取消"
 fi
 
 # ---------- 校验 ----------
 if [ "$SKIP_TEST" = "0" ] && [ -n "${TEST_CMD:-}" ]; then
   step "运行校验"
-  eval "$TEST_CMD"
+  if ! eval "$TEST_CMD"; then
+    die "校验失败（${TEST_CMD}）——未改版本号、未提交、未打 tag"
+  fi
 fi
 
 # ---------- 改版本号 / 归档文档 ----------
@@ -341,15 +352,27 @@ if count != 1:
 open(path, "w", encoding="utf-8").write(new_text)
 PY
 }
-[ -n "${CHANGELOG_FILE:-}" ] && finalize_doc "$CHANGELOG_FILE"
-finalize_doc "$RELEASE_NOTES_FILE"
 
+# 还原版本号与文档改动：直接从 HEAD 取（同时重置暂存区），提交前 / add 后 / commit 失败都能用；
+# 还原不干净时返回非 0，由调用方明确报错，不静默吞掉。
 rollback_docs() {
-  git checkout -- "$VERSION_FILE" "${CHANGELOG_FILE:-$RELEASE_NOTES_FILE}" "$RELEASE_NOTES_FILE" 2>/dev/null || true
-  if [ -n "${CHANGELOG_FILE:-}" ]; then
-    git checkout -- "$CHANGELOG_FILE" 2>/dev/null || true
+  local paths=("$VERSION_FILE" "$RELEASE_NOTES_FILE")
+  if [ -n "${CHANGELOG_FILE:-}" ] && [ "$CHANGELOG_FILE" != "$RELEASE_NOTES_FILE" ]; then
+    paths+=("$CHANGELOG_FILE")
   fi
+  git checkout HEAD -- "${paths[@]}"
 }
+
+if [ -n "${CHANGELOG_FILE:-}" ]; then
+  if ! finalize_doc "$CHANGELOG_FILE"; then
+    rollback_docs || die "归档 $CHANGELOG_FILE 失败，且自动还原版本号与文档失败：请手动 git checkout HEAD -- $VERSION_FILE $RELEASE_NOTES_FILE $CHANGELOG_FILE"
+    die "归档 $CHANGELOG_FILE 失败，已还原版本号与文档改动"
+  fi
+fi
+if ! finalize_doc "$RELEASE_NOTES_FILE"; then
+  rollback_docs || die "归档 $RELEASE_NOTES_FILE 失败，且自动还原版本号与文档失败：请手动 git checkout HEAD -- $VERSION_FILE $RELEASE_NOTES_FILE${CHANGELOG_FILE:+ $CHANGELOG_FILE}"
+  die "归档 $RELEASE_NOTES_FILE 失败，已还原版本号与文档改动"
+fi
 
 # ---------- 打包 ----------
 if [ "$SKIP_BUILD" = "0" ]; then
@@ -357,7 +380,7 @@ if [ "$SKIP_BUILD" = "0" ]; then
   step "打包 Release"
   # make-release.sh 内含发布签名断言（无 get-task-allow + Hardened Runtime），失败非 0 退出
   if ! eval "$BUILD_CMD"; then
-    rollback_docs
+    rollback_docs || die "打包失败，且自动还原版本号与文档失败：请手动 git checkout HEAD -- $VERSION_FILE $RELEASE_NOTES_FILE${CHANGELOG_FILE:+ $CHANGELOG_FILE}"
     die "打包失败，已还原版本号与文档改动"
   fi
 fi
@@ -366,15 +389,119 @@ ASSETS=()
 for template in "${RELEASE_ASSETS[@]:-}"; do
   [ -n "$template" ] || continue
   asset="${template//\{version\}/$NEXT_VERSION}"
-  [ -f "$asset" ] || { rollback_docs; die "找不到发布产物 $asset"; }
+  if [ ! -f "$asset" ]; then
+    rollback_docs || die "找不到发布产物 ${asset}，且自动还原版本号与文档失败：请手动 git checkout HEAD -- $VERSION_FILE $RELEASE_NOTES_FILE${CHANGELOG_FILE:+ $CHANGELOG_FILE}"
+    die "找不到发布产物 ${asset}（已还原版本号与文档改动）"
+  fi
   ASSETS+=("$asset")
 done
 
 # ---------- 提交 / 打 tag / 推送 / 发布 ----------
+# 发布状态：失败善后据此判断能否自动回滚（本地 release 提交 / tag 已建、未推任何远端）以及还剩哪些远端步骤
+RELEASE_COMMITTED=0
+TAG_CREATED=0
+REMOTE_PUSHED=0
+GITHUB_BRANCH_PUSHED=0
+GITHUB_TAG_PUSHED=0
+GITHUB_RELEASED=0
+GITEE_BRANCH_PUSHED=0
+GITEE_TAG_PUSHED=0
+GITEE_RELEASE_CREATED=0
+GITEE_RELEASED=0
+
+# 还没推到任何远端时：撤销本地 release 提交与 tag，回到发版前。失败返回非 0（调用方提示手动命令）。
+rollback_local_release() {
+  local ok=0
+  if [ "$TAG_CREATED" = "1" ]; then
+    if git tag -d "$TAG" >/dev/null 2>&1; then
+      TAG_CREATED=0
+    else
+      echo "警告：删除本地 tag ${TAG} 失败，请手动执行：git tag -d ${TAG}" >&2
+      ok=1
+    fi
+  fi
+  if [ "$RELEASE_COMMITTED" = "1" ]; then
+    if git reset --keep HEAD~1 >/dev/null 2>&1; then
+      RELEASE_COMMITTED=0
+    else
+      echo "警告：撤销本地 release 提交失败，请手动执行：git reset --hard HEAD~1" >&2
+      ok=1
+    fi
+  fi
+  return "$ok"
+}
+
+# 已推到远端（不能自动回滚，否则与远端分叉）时，打印补完剩余步骤的命令/动作
+print_remaining_release_steps() {
+  local notes_copy
+  if [ "$GITHUB_BRANCH_PUSHED" = "0" ]; then
+    echo "  - git push origin ${BRANCH} && git push origin ${TAG}" >&2
+  elif [ "$GITHUB_TAG_PUSHED" = "0" ]; then
+    echo "  - git push origin ${TAG}" >&2
+  fi
+  if [ "$GITHUB_RELEASED" = "0" ]; then
+    # NOTES_TMP 退出即删：复制一份到 build/（不进仓库），供手动补建 GitHub Release 时 --notes-file
+    notes_copy="build/release-notes-v${NEXT_VERSION}.md"
+    if cp "$NOTES_TMP" "$notes_copy" 2>/dev/null; then
+      echo "  - gh release create ${TAG} ${ASSETS[*]} --repo ${REPO} --title \"v${NEXT_VERSION}\" --notes-file ${notes_copy}" >&2
+    else
+      echo "  - gh release create ${TAG} ${ASSETS[*]} --repo ${REPO} --title \"v${NEXT_VERSION}\" --notes-file <发版说明>（内容见 git show ${TAG}:${RELEASE_NOTES_FILE} 的 ${NEXT_VERSION} 小节）" >&2
+    fi
+  fi
+  if [ "$GITEE_ENABLED" = "1" ]; then
+    if [ "$GITEE_BRANCH_PUSHED" = "0" ]; then
+      echo "  - GIT_SSH_COMMAND=\"\${GITEE_SSH_COMMAND:-ssh}\" git push ${GITEE_PUSH_URL} ${BRANCH}" >&2
+    fi
+    if [ "$GITEE_TAG_PUSHED" = "0" ]; then
+      echo "  - GIT_SSH_COMMAND=\"\${GITEE_SSH_COMMAND:-ssh}\" git push ${GITEE_PUSH_URL} ${TAG}" >&2
+    elif [ "$GITEE_RELEASED" = "0" ]; then
+      if [ "$GITEE_RELEASE_CREATED" = "1" ]; then
+        echo "  - Gitee Release ${TAG} 已创建但资产未传完：到 Gitee 发布页确认并补传 ${ASSETS[*]}" >&2
+      else
+        echo "  - 到 Gitee 网页为 tag ${TAG} 新建 Release（标题 v${NEXT_VERSION}、说明同 GitHub Release）并上传 ${ASSETS[*]}" >&2
+      fi
+    fi
+  fi
+  echo "  本地 release 提交与 tag ${TAG} 保留且与远端一致；补完上面步骤即完成发版，不要重跑整个脚本（tag 已存在会被拦住）。" >&2
+}
+
+# 发布阶段失败的统一出口（提交 / 打 tag / 推送 / 建 Release 之后）：
+#   未推任何远端 → 自动撤销本地 release 提交与 tag，修复原因后可直接重跑；
+#   已推远端     → 不回滚，打印剩余步骤的确切命令/动作。
+release_failed() {
+  local reason="$1"
+  echo "错误：${reason}" >&2
+  if [ "$REMOTE_PUSHED" = "0" ]; then
+    if [ "$RELEASE_COMMITTED" = "1" ] || [ "$TAG_CREATED" = "1" ]; then
+      if rollback_local_release; then
+        echo "已回滚：本地 release 提交与 tag ${TAG} 已撤销（工作区回到发版前），修复原因后可直接重跑。" >&2
+      else
+        echo "本地 release 提交 / tag ${TAG} 仍在：按上面的命令手动清理后再重跑。" >&2
+      fi
+    fi
+  else
+    echo "说明：release 提交 / tag 已推送到远端，不自动回滚（避免与远端分叉）。按下面步骤补完：" >&2
+    print_remaining_release_steps
+  fi
+  exit 1
+}
+
 step "提交并打 tag $TAG"
-git add -- "$VERSION_FILE" ${CHANGELOG_FILE:+"$CHANGELOG_FILE"} "$RELEASE_NOTES_FILE"
-git commit -m "release: v${NEXT_VERSION}（${TITLE}）"
-git tag "$TAG"
+if ! git add -- "$VERSION_FILE" ${CHANGELOG_FILE:+"$CHANGELOG_FILE"} "$RELEASE_NOTES_FILE"; then
+  rollback_docs || true
+  die "git add 失败（未提交、未打 tag）"
+fi
+if ! git commit -m "release: v${NEXT_VERSION}（${TITLE}）"; then
+  if rollback_docs; then
+    die "git commit 失败，已还原版本号与文档改动（未提交、未打 tag）"
+  fi
+  die "git commit 失败，且自动还原版本号与文档失败：请手动 git checkout HEAD -- $VERSION_FILE $RELEASE_NOTES_FILE${CHANGELOG_FILE:+ $CHANGELOG_FILE}"
+fi
+RELEASE_COMMITTED=1
+if ! git tag "$TAG"; then
+  release_failed "打 tag ${TAG} 失败"
+fi
+TAG_CREATED=1
 
 # 创建 Gitee Release 并上传资产（access_token 放 0600 临时文件由 curl 从文件读取，不进 argv、不打印）
 publish_gitee_release() {
@@ -393,14 +520,15 @@ publish_gitee_release() {
     --data-urlencode "name=v$version" \
     --data-urlencode "body@$notes_file" \
     --data-urlencode "prerelease=false")"; then
-    cat "$resp" >&2; rm -f "$resp"; gitee_clear_token_file; die "Gitee Release 创建请求失败"
+    cat "$resp" >&2; rm -f "$resp"; gitee_clear_token_file; release_failed "Gitee Release 创建请求失败"
   fi
   if [ "$http" != "200" ] && [ "$http" != "201" ]; then
-    cat "$resp" >&2; rm -f "$resp"; gitee_clear_token_file; die "Gitee Release 创建失败（HTTP $http）"
+    cat "$resp" >&2; rm -f "$resp"; gitee_clear_token_file; release_failed "Gitee Release 创建失败（HTTP ${http}）"
   fi
-  release_id="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("id", "") if isinstance(d, dict) else "")' "$resp")"
+  GITEE_RELEASE_CREATED=1
+  release_id="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("id", "") if isinstance(d, dict) else "")' "$resp")" || release_id=""
   rm -f "$resp"
-  [ -n "$release_id" ] || { gitee_clear_token_file; die "Gitee Release 响应缺少 id"; }
+  [ -n "$release_id" ] || { gitee_clear_token_file; release_failed "Gitee Release 响应缺少 id（Release 可能已创建，请到 Gitee 发布页确认）"; }
   echo "  Gitee Release id=${release_id}（${GITEE_REPO}）"
 
   for asset in "$@"; do
@@ -408,12 +536,12 @@ publish_gitee_release() {
     if ! http2="$(curl -sS -m 600 -o "$resp2" -w '%{http_code}' -X POST "${api}/${release_id}/attach_files" \
       -F "access_token=<$token_file" \
       -F "file=@${asset}")"; then
-      cat "$resp2" >&2; rm -f "$resp2"; gitee_clear_token_file; die "Gitee 资产上传失败：$asset"
+      cat "$resp2" >&2; rm -f "$resp2"; gitee_clear_token_file; release_failed "Gitee 资产上传失败：$asset"
     fi
     if [ "$http2" != "200" ] && [ "$http2" != "201" ]; then
-      cat "$resp2" >&2; rm -f "$resp2"; gitee_clear_token_file; die "Gitee 资产上传失败：$asset（HTTP $http2）"
+      cat "$resp2" >&2; rm -f "$resp2"; gitee_clear_token_file; release_failed "Gitee 资产上传失败：${asset}（HTTP ${http2}）"
     fi
-    url="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("browser_download_url", "") if isinstance(d, dict) else "")' "$resp2")"
+    url="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("browser_download_url", "") if isinstance(d, dict) else "")' "$resp2")" || url=""
     echo "  ✓ $(basename "$asset")${url:+ -> $url}"
     rm -f "$resp2"
   done
@@ -422,22 +550,39 @@ publish_gitee_release() {
 
 if [ "$SKIP_PUBLISH" = "0" ]; then
   step "推送到 GitHub"
-  git push origin "$BRANCH"
-  git push origin "$TAG"
+  if ! git push origin "$BRANCH"; then
+    release_failed "推送分支 ${BRANCH} 到 origin 失败"
+  fi
+  GITHUB_BRANCH_PUSHED=1
+  REMOTE_PUSHED=1
+  if ! git push origin "$TAG"; then
+    release_failed "推送 tag ${TAG} 到 origin 失败"
+  fi
+  GITHUB_TAG_PUSHED=1
 
   step "创建 GitHub Release $TAG"
-  gh release create "$TAG" "${ASSETS[@]}" \
+  if ! gh release create "$TAG" "${ASSETS[@]}" \
     --repo "$REPO" \
     --title "v${NEXT_VERSION}" \
-    --notes-file "$NOTES_TMP"
+    --notes-file "$NOTES_TMP"; then
+    release_failed "创建 GitHub Release ${TAG} 失败"
+  fi
+  GITHUB_RELEASED=1
 
   if [ "$GITEE_ENABLED" = "1" ]; then
     step "推送到 Gitee 镜像（${GITEE_REPO}）"
-    gitee_git push "$GITEE_PUSH_URL" "$BRANCH"
-    gitee_git push "$GITEE_PUSH_URL" "$TAG"
+    if ! gitee_git push "$GITEE_PUSH_URL" "$BRANCH"; then
+      release_failed "推送分支 ${BRANCH} 到 Gitee 镜像失败（GitHub Release 已完成）"
+    fi
+    GITEE_BRANCH_PUSHED=1
+    if ! gitee_git push "$GITEE_PUSH_URL" "$TAG"; then
+      release_failed "推送 tag ${TAG} 到 Gitee 镜像失败（GitHub Release 已完成）"
+    fi
+    GITEE_TAG_PUSHED=1
 
     step "创建 Gitee Release $TAG"
     publish_gitee_release "$GITEE_TOKEN_VALUE" "$TAG" "$NEXT_VERSION" "$BRANCH" "$NOTES_TMP" "${ASSETS[@]}"
+    GITEE_RELEASED=1
   fi
 else
   step "已跳过推送与 GitHub / Gitee Release（--skip-publish）"

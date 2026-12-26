@@ -18,7 +18,11 @@ PROJECT_NAME="${PROJECT_NAME:-tShot}"
 REPO="${TSHOT_REPO:-gabinlin1990/tShot}"
 # Gitee 镜像仓库（release.sh 会 export GITEE_REPO；单独跑本脚本时从 release.conf 读）
 if [ -z "${GITEE_REPO:-}" ] && [ -f scripts/release.conf ]; then
-  GITEE_REPO="$(. scripts/release.conf >/dev/null 2>&1; printf '%s' "${GITEE_REPO:-}")"
+  # 读配置失败不能静默：否则 appcast 少了 zipMirrors / 下载镜像地址，用户看不出哪里不对
+  if ! GITEE_REPO="$(. scripts/release.conf >/dev/null 2>&1; printf '%s' "${GITEE_REPO:-}")"; then
+    echo "错误：读取 scripts/release.conf 的 GITEE_REPO 失败（appcast 会缺 Gitee 镜像地址）" >&2
+    exit 1
+  fi
 fi
 if [ "${1:-}" = "--notes-file" ]; then
   [ -n "${2:-}" ] && [ -f "$2" ] || { echo "找不到更新说明文件：${2:-}" >&2; exit 1; }
@@ -27,7 +31,8 @@ else
   NOTES="${1:-}"
 fi
 
-VER=$(grep -m1 '"MARKETING_VERSION"' tShot.xcodeproj/project.xcproj | sed -E 's/.*: *"([^"]+)".*/\1/')
+# grep 找不到时 pipefail 会让整条管道失败 → 兜成空串，由下面的非空校验报错（否则静默退出无提示）
+VER=$(grep -m1 '"MARKETING_VERSION"' tShot.xcodeproj/project.xcproj | sed -E 's/.*: *"([^"]+)".*/\1/' || true)
 if [ -z "$VER" ]; then
   echo "无法读取 MARKETING_VERSION" >&2
   exit 1
@@ -68,7 +73,7 @@ APP="build/dd/Build/Products/Release/tShot.app"
 # 失败时非 0 退出 → release.sh 会回滚版本号与文档；断言放在打 zip 之前，避免产出不合格产物。
 echo "==> 校验发布签名（无 get-task-allow + Hardened Runtime）"
 SIGN_ENTITLEMENTS="$(codesign -d --entitlements - "$APP" 2>/dev/null)" || {
-  echo "发布校验失败：无法读取产物 entitlements（$APP）" >&2
+  echo "发布校验失败：无法读取产物 entitlements（${APP}）" >&2
   exit 1
 }
 if grep -q "com.apple.security.get-task-allow" <<<"$SIGN_ENTITLEMENTS"; then
@@ -96,8 +101,10 @@ fi
 
 echo "==> 生成 appcast.json"
 APPCAST_PAYLOAD="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-appcast-payload.XXXXXX")"
-trap 'rm -f "$APPCAST_PAYLOAD"' EXIT
-python3 - "$VER" "$ZIP_URL" "$GITEE_ZIP_URL" "$SHA" "$NOTES" "$APPCAST_PAYLOAD" > build/release/appcast.json <<'PY'
+APPCAST_TMP="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-appcast.XXXXXX")"
+trap 'rm -f "$APPCAST_PAYLOAD" "$APPCAST_TMP"' EXIT
+# 先写临时文件，签名成功后再原子落位到 build/release/appcast.json（失败不留半成品）
+python3 - "$VER" "$ZIP_URL" "$GITEE_ZIP_URL" "$SHA" "$NOTES" "$APPCAST_PAYLOAD" > "$APPCAST_TMP" <<'PY'
 import json, re, sys
 version, zip_url, gitee_zip_url, sha, notes, payload_path = sys.argv[1:7]
 notes = notes.strip()
@@ -106,16 +113,21 @@ zip_mirrors = [gitee_zip_url] if gitee_zip_url else []
 # 跨版本更新时客户端会把「当前版本之后到目标版本」的所有版本说明都列出来（UpdateFeed.notesSince）。
 # 技术细节只写 CHANGELOG.md，不进 appcast（避免把内部实现暴露给用户）。
 history = []
+# 这份文件是 history 的唯一出处：读不到时 appcast 会整段缺跨版本说明（老版本用户看不到中间版本的更新内容），
+# 不能静默吞掉 → 直接失败，不产出 appcast.json（release.sh 会据此回滚版本号与文档）
+notes_source = "docs/RELEASE_NOTES.md"
 try:
-    with open("docs/RELEASE_NOTES.md", encoding="utf-8") as fh:
+    with open(notes_source, encoding="utf-8") as fh:
         release_notes = fh.read()
-    for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\][^\n]*\n(.*?)(?=^## \[|\Z)", release_notes, re.S | re.M):
-        entry_version = match.group(1).strip()
-        body = match.group(2).strip()
-        if body:
-            history.append({"version": entry_version, "notes": body})
-except OSError:
-    pass
+except OSError as exc:
+    sys.exit(f"错误：无法读取 {notes_source}（appcast history 的唯一出处）：{exc}")
+for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\][^\n]*\n(.*?)(?=^## \[|\Z)", release_notes, re.S | re.M):
+    entry_version = match.group(1).strip()
+    body = match.group(2).strip()
+    if body:
+        history.append({"version": entry_version, "notes": body})
+if not history:
+    sys.exit(f"错误：{notes_source} 里没有任何 ## [x.y.z] 版本的说明（appcast history 会为空）")
 doc = {
     "version": version,
     "minOS": "14.0",
@@ -161,9 +173,12 @@ if [ ! -f "$SIGN_KEY" ]; then
   exit 1
 fi
 command -v swift >/dev/null || { echo "缺少 swift（签名 appcast 需要，Xcode 自带）" >&2; exit 1; }
-SIGNATURE="$(swift scripts/appcast-sign.swift sign "$SIGN_KEY" "$APPCAST_PAYLOAD")"
-[ -n "$SIGNATURE" ] || { echo "appcast 签名为空" >&2; exit 1; }
-python3 - build/release/appcast.json "$SIGNATURE" <<'PY'
+if ! SIGNATURE="$(swift scripts/appcast-sign.swift sign "$SIGN_KEY" "$APPCAST_PAYLOAD")"; then
+  echo "发布校验失败：appcast 签名失败（scripts/appcast-sign.swift sign 非 0 退出），未产出 build/release/appcast.json" >&2
+  exit 1
+fi
+[ -n "$SIGNATURE" ] || { echo "发布校验失败：appcast 签名为空，未产出 build/release/appcast.json" >&2; exit 1; }
+if ! python3 - "$APPCAST_TMP" "$SIGNATURE" <<'PY'
 import json, sys
 path, signature = sys.argv[1:3]
 with open(path, encoding="utf-8") as fh:
@@ -173,6 +188,11 @@ with open(path, "w", encoding="utf-8") as fh:
     json.dump(doc, fh, ensure_ascii=False, indent=2)
     fh.write("\n")
 PY
+then
+  echo "发布校验失败：写入 appcast 签名失败，未产出 build/release/appcast.json" >&2
+  exit 1
+fi
+mv -f "$APPCAST_TMP" build/release/appcast.json
 
 echo
 echo "完成："
