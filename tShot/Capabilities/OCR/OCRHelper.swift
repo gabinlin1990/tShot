@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -164,9 +165,134 @@ enum OCRHelper {
         decodePayload(data).map(\.lines)
     }
 
-    // MARK: - 子进程入口
+    // MARK: - 子进程入口与纵深防御
 
-    /// 子进程入口：读请求 → 直接跑 Vision → 响应 JSON 写到 stdout → 退出（不返回）
+    /// 请求 JSON 文件大小上界（正常请求只有几百字节；防异常大文件占内存）
+    static let maxRequestBytes = 256 * 1024
+
+    /// 父进程可执行文件是否就是 helper 自身（由主 App 通过 `Process` 拉起同一个二进制）。
+    /// 比较文件身份（st_dev/st_ino）防符号链接 / 路径写法差异；stat 失败时退回标准化路径比较。
+    static func isTrustedParent(parentPath: String?, ownPath: String?) -> Bool {
+        guard let parentPath, let ownPath, !parentPath.isEmpty, !ownPath.isEmpty else { return false }
+        var parentInfo = stat()
+        var ownInfo = stat()
+        if stat(parentPath, &parentInfo) == 0, stat(ownPath, &ownInfo) == 0 {
+            return parentInfo.st_dev == ownInfo.st_dev && parentInfo.st_ino == ownInfo.st_ino
+        }
+        return URL(fileURLWithPath: parentPath).standardizedFileURL.path
+            == URL(fileURLWithPath: ownPath).standardizedFileURL.path
+    }
+
+    /// 取进程可执行文件路径（proc_pidpath；应用沙盒允许 `process-info-pidinfo`）
+    private static func executablePath(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    /// 当前 helper 是否由主 App 拉起：环境标记 + 父进程可执行文件 = 自身。
+    /// 说明：这是纵深防御（拦住任意同用户进程 / shell 直接 `tShot --ocr-helper ...`）；
+    /// 真正可靠的跨进程鉴权需要 XPC + audit token（检查调用方签名），本离线单文件工具不做 XPC。
+    static func isTrustedHelperContext(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                       parentPID: pid_t = getppid()) -> Bool {
+        guard environment[envKey] == "1" else { return false }
+        guard let parentPath = executablePath(of: parentPID),
+              let ownPath = executablePath(of: getpid()) else { return false }
+        return isTrustedParent(parentPath: parentPath, ownPath: ownPath)
+    }
+
+    private static func validatePrivateDirectory(_ path: String) throws {
+        var info = stat()
+        guard lstat(path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard (info.st_mode & S_IFMT) == S_IFDIR,
+              info.st_uid == geteuid(),
+              (info.st_mode & 0o777) == 0o700 else {
+            throw POSIXError(POSIXErrorCode.EACCES)
+        }
+    }
+
+    private static func validatePrivateFileMetadata(_ info: stat) throws {
+        guard (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == geteuid(),
+              (info.st_mode & 0o777) == 0o600,
+              info.st_nlink == 1 else {
+            throw POSIXError(POSIXErrorCode.EACCES)
+        }
+    }
+
+    /// O_NOFOLLOW 打开 + 已打开 fd 上 fstat 校验 + 定长读（防符号链接 / 校验后换文件 / 超大分配）
+    private static func readPrivateRegularFile(atPath path: String, maxBytes: Int) throws -> Data {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try validatePrivateFileMetadata(info)
+        guard info.st_size > 0, info.st_size <= off_t(maxBytes) else {
+            throw POSIXError(POSIXErrorCode.EACCES)
+        }
+        var data = Data(count: Int(info.st_size))
+        try data.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset < raw.count {
+                let got = read(fd, base.advanced(by: offset), raw.count - offset)
+                if got < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                if got == 0 { throw POSIXError(POSIXErrorCode.EIO) }
+                offset += got
+            }
+        }
+        return data
+    }
+
+    private static func validatePrivateInputFile(atPath path: String) throws {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try validatePrivateFileMetadata(info)
+        guard info.st_size > 0, info.st_size <= off_t(maxRawByteCount) else {
+            throw POSIXError(POSIXErrorCode.EACCES)
+        }
+    }
+
+    /// 读取并校验 helper 请求文件：
+    /// - 请求路径必须绝对；所在目录属于当前用户且权限 0700；请求文件为当前用户 0600 普通单链接文件（O_NOFOLLOW）
+    /// - 请求 JSON 大小不超过 `maxRequestBytes`
+    /// - `inputPath` 必须在请求同一 0700 工作目录内且为当前用户 0600 普通文件（主进程写到 workDir/input.rgba|png）
+    /// 注意：同用户攻击者仍可自己造 0700/0600 文件，真正拦截直接拉起靠 `isTrustedHelperContext`；
+    /// 这里保证 helper 只接受主进程约定格式，避免被指向任意输入路径的文件被利用。
+    static func loadValidatedRequest(atPath path: String) throws -> Request {
+        guard path.hasPrefix("/") else { throw POSIXError(POSIXErrorCode.EINVAL) }
+        let dirPath = (path as NSString).deletingLastPathComponent
+        try validatePrivateDirectory(dirPath)
+        let data = try readPrivateRegularFile(atPath: path, maxBytes: maxRequestBytes)
+        let request = try JSONDecoder().decode(Request.self, from: data)
+        let inputPath = request.inputPath
+        guard inputPath.hasPrefix("/") else { throw POSIXError(POSIXErrorCode.EINVAL) }
+        let inputDir = URL(fileURLWithPath: inputPath).standardizedFileURL.deletingLastPathComponent().path
+        let expectedDir = URL(fileURLWithPath: dirPath).standardizedFileURL.path
+        guard inputDir == expectedDir else { throw POSIXError(POSIXErrorCode.EACCES) }
+        try validatePrivateInputFile(atPath: inputPath)
+        return request
+    }
+
+    /// 子进程入口：鉴权 + 读请求 → 直接跑 Vision → 响应 JSON 写到 stdout → 退出（不返回）
     static func runAsHelperAndExit(arguments: [String] = CommandLine.arguments) -> Never {
         guard let flagIndex = arguments.firstIndex(of: flag), flagIndex + 1 < arguments.count else {
             FileHandle.standardError.write(Data("missing request path\n".utf8))
@@ -174,8 +300,8 @@ enum OCRHelper {
         }
         let requestPath = arguments[flagIndex + 1]
         do {
-            let requestData = try Data(contentsOf: URL(fileURLWithPath: requestPath))
-            let request = try JSONDecoder().decode(Request.self, from: requestData)
+            guard isTrustedHelperContext() else { throw POSIXError(POSIXErrorCode.EPERM) }
+            let request = try loadValidatedRequest(atPath: requestPath)
             let recognized = try recognizeAll(request: request)
             let data = encodeResponse(lines: recognized.lines, barcodes: recognized.barcodes)
             FileHandle.standardOutput.write(data)

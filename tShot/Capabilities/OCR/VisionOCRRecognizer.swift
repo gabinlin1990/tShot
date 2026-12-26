@@ -43,8 +43,12 @@ struct VisionOCRRecognizer: OCRRecognizing {
             guard CGImageDestinationFinalize(destination) else {
                 throw OCRError.recognitionFailed(L10n.t("无法写入待识别的图像。", "Could not write the image for recognition."))
             }
-            // 整屏像素文件收口为仅当前用户可读写（0600）
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inputURL.path)
+            // 整屏像素文件收口为仅当前用户可读写（0600）；收口失败按写入失败处理，避免 helper 校验拒绝
+            do {
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inputURL.path)
+            } catch {
+                throw OCRError.recognitionFailed(L10n.t("无法写入待识别的图像。", "Could not write the image for recognition."))
+            }
             request = OCRHelper.makeRequest(inputPath: inputURL.path, options: options)
         }
 
@@ -123,71 +127,238 @@ struct VisionOCRRecognizer: OCRRecognizing {
         }
     }
 
+    /// helper 子进程超时（秒）：超时后先 terminate、宽限期后 SIGKILL，并报友好的文字识别失败。
+    /// 精确档首次识别可能触发系统一次性模型编译（实测可达几十秒），因此给 60 秒；
+    /// 界面侧另有 3 秒降级快速档（`OCRFirstResponsePolicy`），不受这个超时影响。
+    static let helperTimeout: TimeInterval = 60
+
+    /// stop 信号发出后等多久仍未退出就升级 SIGKILL（防忽略/卡住 SIGTERM 的子进程泄漏）
+    static let helperKillGrace: TimeInterval = 0.5
+
     /// 拉起 helper 子进程（同一个可执行文件 + `--ocr-helper <requestPath>`），返回它 stdout 的 JSON
     private static func runHelper(requestPath: String) async throws -> Data {
         guard let executable = Bundle.main.executableURL else {
             throw OCRError.engineUnavailable("vision")
         }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = [OCRHelper.flag, requestPath]
         var environment = ProcessInfo.processInfo.environment
         environment[OCRHelper.envKey] = "1"
-        process.environment = environment
+        return try await runHelperProcess(executableURL: executable,
+                                          arguments: [OCRHelper.flag, requestPath],
+                                          environment: environment,
+                                          timeout: helperTimeout)
+    }
+
+    /// 通用子进程运行：超时 / 取消 → terminate → 宽限期后 SIGKILL，保证 continuation 只 resume 一次；
+    /// 单独抽出便于单测用系统命令验证正常输出 / 超时 / 取消路径（不依赖真实 Vision）。
+    static func runHelperProcess(executableURL: URL, arguments: [String],
+                                 environment: [String: String]? = nil,
+                                 timeout: TimeInterval) async throws -> Data {
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = arguments
+        if let environment {
+            process.environment = environment
+        }
         let stdoutPipe = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = FileHandle.nullDevice
 
-        let box = ProcessCancellationBox()
-        return try await withTaskCancellationHandler {
+        let controller = HelperProcessController(process: process, stdoutPipe: stdoutPipe,
+                                                 timeout: timeout)
+        let data = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    do {
-                        let attached = box.attach(process)
-                        try process.run()
-                        if !attached { process.terminate() }
-                        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                        process.waitUntilExit()
-                        if Task.isCancelled {
-                            continuation.resume(throwing: CancellationError())
-                            return
-                        }
-                        if data.isEmpty {
-                            let reason = process.terminationReason == .uncaughtSignal
-                                ? L10n.t("文字识别子进程被终止。", "The OCR helper was terminated.")
-                                : L10n.t("文字识别子进程没有输出（状态 %@）。", "The OCR helper produced no output (status %@).", String(describing: (process.terminationStatus)))
-                            continuation.resume(throwing: OCRError.recognitionFailed(reason))
-                            return
-                        }
-                        continuation.resume(returning: data)
-                    } catch {
-                        continuation.resume(throwing: OCRError.recognitionFailed(error.localizedDescription))
-                    }
-                }
+                controller.attach(continuation)
+                controller.start()
             }
         } onCancel: {
-            box.cancel()
+            controller.cancel()
         }
+        try Task.checkCancellation()
+        return data
     }
 }
 
-/// 记录 helper 子进程并处理任务取消：取消时 terminate 子进程；attach 时若已取消返回 false
-private final class ProcessCancellationBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var process: Process?
-    private var cancelled = false
+/// 管理一次 OCR helper 子进程：超时/取消可发生在启动前、run 途中、读 stdout 阻塞中或进程退出后任意时窗。
+/// - 停止请求统一走 terminate，宽限期后仍未退出则 SIGKILL（避免卡死的子进程/线程泄漏）
+/// - 所有状态由锁保护；continuation 只由 worker 线程通过 `finish` resume 一次
+private final class HelperProcessController: @unchecked Sendable {
+    enum StopReason {
+        case cancelled
+        case timedOut
+    }
 
-    func attach(_ process: Process) -> Bool {
-        lock.lock(); defer { lock.unlock() }
+    private let process: Process
+    private let stdoutPipe: Pipe
+    private let timeout: TimeInterval
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Data, Error>?
+    private var stopReason: StopReason?
+    private var didFinish = false
+    private var killEscalationScheduled = false
+    private var timeoutWork: DispatchWorkItem?
+    private var killWork: DispatchWorkItem?
+
+    init(process: Process, stdoutPipe: Pipe, timeout: TimeInterval) {
         self.process = process
-        return !cancelled
+        self.stdoutPipe = stdoutPipe
+        self.timeout = timeout
+    }
+
+    func attach(_ continuation: CheckedContinuation<Data, Error>) {
+        lock.lock()
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func start() {
+        let timeoutWork = DispatchWorkItem { [weak self] in
+            self?.requestStop(.timedOut)
+        }
+        lock.lock()
+        self.timeoutWork = timeoutWork
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutWork)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            self.runWorker()
+        }
     }
 
     func cancel() {
+        requestStop(.cancelled)
+    }
+
+    private func runWorker() {
         lock.lock()
-        cancelled = true
-        let running = process
+        let alreadyStopped = stopReason != nil
         lock.unlock()
-        if let running, running.isRunning { running.terminate() }
+        if alreadyStopped {
+            finish(.failure(stopFailure(stopReasonOrCancelled())))
+            return
+        }
+
+        do {
+            try process.run()
+        } catch {
+            finish(.failure(OCRError.recognitionFailed(error.localizedDescription)))
+            return
+        }
+        // 子进程已继承 stdout 写端：关闭父进程这份写端，保证子进程退出后 readDataToEndOfFile 能拿到 EOF
+        try? stdoutPipe.fileHandleForWriting.close()
+        stopIfRequested()
+
+        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        if let reason = currentStopReason() {
+            finish(.failure(stopFailure(reason)))
+            return
+        }
+        if data.isEmpty {
+            let reason = process.terminationReason == .uncaughtSignal
+                ? L10n.t("文字识别子进程被终止。", "The OCR helper was terminated.")
+                : L10n.t("文字识别子进程没有输出（状态 %@）。", "The OCR helper produced no output (status %@).", String(describing: (process.terminationStatus)))
+            finish(.failure(OCRError.recognitionFailed(reason)))
+            return
+        }
+        finish(.success(data))
+    }
+
+    private func stopReasonOrCancelled() -> StopReason {
+        currentStopReason() ?? .cancelled
+    }
+
+    /// 复用已有「子进程被终止」文案（超时也走这里），不新增 L10n 词条
+    private func stopFailure(_ reason: StopReason) -> Error {
+        switch reason {
+        case .cancelled:
+            return CancellationError()
+        case .timedOut:
+            return OCRError.recognitionFailed(L10n.t("文字识别子进程被终止。", "The OCR helper was terminated."))
+        }
+    }
+
+    private func currentStopReason() -> StopReason? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopReason
+    }
+
+    private func requestStop(_ reason: StopReason) {
+        var shouldStop = false
+        var scheduleKill = false
+        lock.lock()
+        if !didFinish {
+            if stopReason == nil { stopReason = reason }
+            if !killEscalationScheduled {
+                killEscalationScheduled = true
+                scheduleKill = true
+            }
+            shouldStop = true
+        }
+        lock.unlock()
+        if shouldStop { terminateIfRunning() }
+        if scheduleKill { scheduleKillEscalation() }
+    }
+
+    /// 覆盖「attach 时未取消 → cancel 检查 isRunning 时进程还没 run → run 后已取消」的竞态；
+    /// 也覆盖取消恰在 process.run() 持续期间（首次 SIGKILL 定时器可能在子进程真正运行前就跳过），
+    /// 所以这里终止后重新挂一次 SIGKILL 升级定时器。
+    private func stopIfRequested() {
+        lock.lock()
+        let shouldStop = !didFinish && stopReason != nil
+        lock.unlock()
+        if shouldStop {
+            terminateIfRunning()
+            scheduleKillEscalation()
+        }
+    }
+
+    private func terminateIfRunning() {
+        if process.isRunning {
+            process.terminate()
+        }
+    }
+
+    private func scheduleKillEscalation() {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let shouldKill = !self.didFinish && self.process.isRunning
+            let pid = self.process.processIdentifier
+            self.lock.unlock()
+            if shouldKill {
+                _ = kill(pid, SIGKILL)
+            }
+        }
+        lock.lock()
+        let previous = killWork
+        killWork = work
+        lock.unlock()
+        previous?.cancel()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.killGrace, execute: work)
+    }
+
+    private static let killGrace = VisionOCRRecognizer.helperKillGrace
+
+    private func finish(_ result: Result<Data, Error>) {
+        lock.lock()
+        if didFinish {
+            lock.unlock()
+            return
+        }
+        didFinish = true
+        let continuation = self.continuation
+        self.continuation = nil
+        let timeoutWork = self.timeoutWork
+        self.timeoutWork = nil
+        let killWork = self.killWork
+        self.killWork = nil
+        lock.unlock()
+
+        timeoutWork?.cancel()
+        killWork?.cancel()
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stdoutPipe.fileHandleForReading.close()
+        continuation?.resume(with: result)
     }
 }

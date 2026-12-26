@@ -1,5 +1,6 @@
-import Foundation
 import CoreGraphics
+import Darwin
+import Foundation
 
 private let tb = TestBed("OCRTests.swift")
 
@@ -26,6 +27,23 @@ private func oAwait<T>(_ operation: @escaping @Sendable () async throws -> T) ->
     }
     semaphore.wait()
     return result
+}
+
+/// 带等待上限的同步桥接（防超时 / 取消路径若卡住把整个测试挂死）
+private func oAwaitBounded<T>(_ seconds: TimeInterval = 5,
+                              _ operation: @escaping @Sendable () async throws -> T)
+    -> (result: Result<T, Error>?, elapsed: TimeInterval) {
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<T, Error>!
+    let started = Date()
+    Task.detached {
+        do { result = .success(try await operation()) }
+        catch { result = .failure(error) }
+        semaphore.signal()
+    }
+    let waited = semaphore.wait(timeout: .now() + seconds)
+    let elapsed = Date().timeIntervalSince(started)
+    return (waited == .success ? result : nil, elapsed)
 }
 
 /// 造一张最小的合法 CGImage
@@ -484,6 +502,334 @@ func runOCRTests() -> Int {
         try? FileManager.default.removeItem(at: rawURL)
     } else {
         tb.expect(false, "写临时 RGBA 文件失败")
+    }
+
+    // ============================================================
+    // MARK: - OCR 子进程超时 / 取消 / SIGKILL 升级（HelperProcessController）
+    // ============================================================
+
+    let helperEcho = oAwaitBounded {
+        try await VisionOCRRecognizer.runHelperProcess(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'ocr-ok'"],
+            timeout: 5
+        )
+    }
+    switch helperEcho.result {
+    case .success(let data)?:
+        tb.expectEqual(String(decoding: data, as: UTF8.self), "ocr-ok", "helper 正常子进程返回完整 stdout")
+    case .failure(let error)?:
+        tb.expect(false, "helper 正常子进程不该失败：\(error)")
+    case nil:
+        tb.expect(false, "helper 正常子进程超时未返回")
+    }
+
+    let helperNoOutput = oAwaitBounded {
+        try await VisionOCRRecognizer.runHelperProcess(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "exit 7"],
+            timeout: 5
+        )
+    }
+    switch helperNoOutput.result {
+    case .failure(let error)?:
+        if case .recognitionFailed(let message)? = error as? OCRError {
+            tb.expect(message.contains("7"), "子进程无输出失败带退出状态：\(message)")
+        } else {
+            tb.expect(false, "子进程无输出应抛 recognitionFailed：\(error)")
+        }
+    case .success?:
+        tb.expect(false, "子进程无输出不该返回成功")
+    case nil:
+        tb.expect(false, "子进程无输出测试超时未返回")
+    }
+
+    let helperTimeout = oAwaitBounded(3) {
+        try await VisionOCRRecognizer.runHelperProcess(
+            executableURL: URL(fileURLWithPath: "/bin/sleep"),
+            arguments: ["10"],
+            timeout: 0.2
+        )
+    }
+    switch helperTimeout.result {
+    case .failure(let error)?:
+        tb.expectEqual(error as? OCRError,
+                       .recognitionFailed(L10n.t("文字识别子进程被终止。", "The OCR helper was terminated.")),
+                       "helper 超时复用终止文案报 OCRError")
+        tb.expect(helperTimeout.elapsed < 2.5, "helper 超时后及时返回（\(helperTimeout.elapsed)s）")
+    case .success?:
+        tb.expect(false, "helper 超时不该返回成功")
+    case nil:
+        tb.expect(false, "helper 超时测试 3 秒内未返回")
+    }
+
+    // SIGTERM 被忽略时：宽限期后 SIGKILL，不泄漏子进程
+    let helperPIDFile = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-ocr-helper-pid-\(UUID().uuidString).txt")
+    let helperStubborn = oAwaitBounded(4) {
+        try await VisionOCRRecognizer.runHelperProcess(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "echo $$ > \"$1\"; trap '' TERM; while :; do :; done", "sh",
+                        helperPIDFile.path],
+            timeout: 0.2
+        )
+    }
+    switch helperStubborn.result {
+    case .failure(let error)?:
+        tb.expectEqual(error as? OCRError,
+                       .recognitionFailed(L10n.t("文字识别子进程被终止。", "The OCR helper was terminated.")),
+                       "忽略 SIGTERM 的子进程超时仍报终止错误")
+    case .success?:
+        tb.expect(false, "忽略 SIGTERM 的子进程超时不该成功")
+    case nil:
+        tb.expect(false, "忽略 SIGTERM 的子进程未能被超时清理（4 秒内未返回）")
+    }
+    if let pidText = try? String(contentsOf: helperPIDFile, encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines), let pid = Int32(pidText) {
+        errno = 0
+        let alive = kill(pid, 0) == 0 || errno == EPERM
+        tb.expect(!alive, "SIGKILL 升级后子进程已退出（pid \(pid)）")
+    } else {
+        tb.expect(false, "未拿到忽略 SIGTERM 子进程的 pid")
+    }
+    try? FileManager.default.removeItem(at: helperPIDFile)
+
+    // 运行中取消 → 终止子进程并抛 CancellationError
+    let cancelSemaphore = DispatchSemaphore(value: 0)
+    var cancelResult: Result<Data, Error>?
+    let cancelTask = Task {
+        do {
+            let data = try await VisionOCRRecognizer.runHelperProcess(
+                executableURL: URL(fileURLWithPath: "/bin/sleep"),
+                arguments: ["10"],
+                timeout: 10
+            )
+            cancelResult = .success(data)
+        } catch {
+            cancelResult = .failure(error)
+        }
+        cancelSemaphore.signal()
+    }
+    Thread.sleep(forTimeInterval: 0.2)
+    let cancelStarted = Date()
+    cancelTask.cancel()
+    let cancelWaited = cancelSemaphore.wait(timeout: .now() + 3) == .success
+    let cancelElapsed = Date().timeIntervalSince(cancelStarted)
+    tb.expect(cancelWaited, "helper 运行中取消 3 秒内返回")
+    if cancelWaited {
+        switch cancelResult {
+        case .failure(let error)?:
+            tb.expect(error is CancellationError, "helper 运行中取消抛 CancellationError")
+        default:
+            tb.expect(false, "helper 运行中取消不该成功")
+        }
+        tb.expect(cancelElapsed < 2.5, "取消后及时终止子进程（\(cancelElapsed)s）")
+    } else {
+        tb.expect(false, "取消路径略过")
+        tb.expect(false, "取消计时略过")
+    }
+
+    // 启动前/中立即取消：不泄漏 continuation，也不启动（或立刻清掉）子进程
+    let immediateSemaphore = DispatchSemaphore(value: 0)
+    var immediateResult: Result<Data, Error>?
+    let immediateTask = Task {
+        do {
+            let data = try await VisionOCRRecognizer.runHelperProcess(
+                executableURL: URL(fileURLWithPath: "/bin/sleep"),
+                arguments: ["10"],
+                timeout: 10
+            )
+            immediateResult = .success(data)
+        } catch {
+            immediateResult = .failure(error)
+        }
+        immediateSemaphore.signal()
+    }
+    immediateTask.cancel()
+    let immediateWaited = immediateSemaphore.wait(timeout: .now() + 3) == .success
+    tb.expect(immediateWaited, "helper 启动前/中取消 3 秒内返回")
+    if immediateWaited {
+        switch immediateResult {
+        case .failure(let error)?:
+            tb.expect(error is CancellationError, "helper 启动前/中取消抛 CancellationError")
+        default:
+            tb.expect(false, "helper 启动前/中取消不该成功")
+        }
+    } else {
+        tb.expect(false, "启动前取消略过")
+    }
+
+    // 取消与快速完成竞态：只 resume 一次（双 resume 会崩），结果为完整输出或 CancellationError
+    let raceSemaphore = DispatchSemaphore(value: 0)
+    var raceResult: Result<Data, Error>?
+    let raceTask = Task {
+        do {
+            let data = try await VisionOCRRecognizer.runHelperProcess(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "printf ok"],
+                timeout: 5
+            )
+            raceResult = .success(data)
+        } catch {
+            raceResult = .failure(error)
+        }
+        raceSemaphore.signal()
+    }
+    raceTask.cancel()
+    let raceWaited = raceSemaphore.wait(timeout: .now() + 3) == .success
+    tb.expect(raceWaited, "helper 取消/完成竞态 3 秒内返回")
+    if raceWaited {
+        switch raceResult {
+        case .success(let data)?:
+            tb.expectEqual(String(decoding: data, as: UTF8.self), "ok", "取消竞态命中完成时输出完整")
+        case .failure(let error)?:
+            tb.expect(error is CancellationError, "取消竞态命中取消时抛 CancellationError")
+        case nil:
+            tb.expect(false, "取消竞态无结果")
+        }
+    } else {
+        tb.expect(false, "取消竞态略过")
+    }
+
+    // ============================================================
+    // MARK: - OCR helper 直启鉴权（纵深防御）：父进程同文件 + 私有请求校验
+    // ============================================================
+
+    let trustSelf = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-ocr-trust-self-\(UUID().uuidString).bin")
+    let trustOther = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-ocr-trust-other-\(UUID().uuidString).bin")
+    let trustLink = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-ocr-trust-link-\(UUID().uuidString).bin")
+    if (try? Data([1]).write(to: trustSelf)) != nil,
+       (try? Data([2]).write(to: trustOther)) != nil {
+        try? FileManager.default.createSymbolicLink(at: trustLink, withDestinationURL: trustSelf)
+        tb.expect(OCRHelper.isTrustedParent(parentPath: trustSelf.path, ownPath: trustSelf.path),
+                  "父进程可执行文件与自身同一文件 → 信任")
+        tb.expect(OCRHelper.isTrustedParent(parentPath: trustLink.path, ownPath: trustSelf.path),
+                  "同文件经符号链接 → 按文件身份仍信任")
+        tb.expect(!OCRHelper.isTrustedParent(parentPath: trustOther.path, ownPath: trustSelf.path),
+                  "不同可执行文件 → 拒绝")
+        tb.expect(!OCRHelper.isTrustedParent(parentPath: nil, ownPath: trustSelf.path),
+                  "缺父进程可执行路径 → 拒绝")
+        tb.expect(!OCRHelper.isTrustedParent(parentPath: trustSelf.path, ownPath: ""),
+                  "自身可执行路径为空 → 拒绝")
+    } else {
+        tb.expect(false, "创建信任测试临时文件失败")
+    }
+    try? FileManager.default.removeItem(at: trustSelf)
+    try? FileManager.default.removeItem(at: trustOther)
+    try? FileManager.default.removeItem(at: trustLink)
+
+    tb.expect(OCRHelper.isTrustedHelperContext(environment: [OCRHelper.envKey: "1"], parentPID: getpid()),
+              "环境标记 + 父进程指向同一可执行文件 → helper 上下文鉴权通过")
+    tb.expect(!OCRHelper.isTrustedHelperContext(environment: [:], parentPID: getpid()),
+              "缺少 helper 环境标记 → 鉴权拒绝")
+    tb.expect(!OCRHelper.isTrustedHelperContext(environment: [OCRHelper.envKey: "1"], parentPID: 1),
+              "父进程可执行文件不是自身（launchd 直启）→ 鉴权拒绝")
+
+    if let authWorkDir = try? VisionOCRRecognizer.makePrivateWorkDirectory() {
+        let authInputURL = authWorkDir.appendingPathComponent("input.rgba")
+        let authInputData = Data([UInt8](repeating: 255, count: 16))
+        let authRequestURL = authWorkDir.appendingPathComponent("request.json")
+        let authRequest = OCRHelper.makeRequest(inputPath: authInputURL.path, options: helperOptions)
+        var authSetupOK = true
+        do {
+            try VisionOCRRecognizer.writePrivateFile(authInputData, to: authInputURL)
+            try VisionOCRRecognizer.writePrivateFile(JSONEncoder().encode(authRequest), to: authRequestURL)
+        } catch {
+            authSetupOK = false
+            tb.expect(false, "写私有 helper 请求/输入失败：\(error)")
+        }
+        if authSetupOK {
+            if let loaded = try? OCRHelper.loadValidatedRequest(atPath: authRequestURL.path) {
+                tb.expectEqual(loaded.inputPath, authInputURL.path, "0700/0600 私有请求通过校验并解码")
+                tb.expectEqual(loaded.level, authRequest.level, "私有请求字段完整")
+            } else {
+                tb.expect(false, "合法私有 helper 请求应通过校验")
+                tb.expect(false, "合法私有 helper 请求字段略过")
+            }
+
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644],
+                                                   ofItemAtPath: authRequestURL.path)
+            tb.expect((try? OCRHelper.loadValidatedRequest(atPath: authRequestURL.path)) == nil,
+                      "0644 请求文件被拒绝")
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                                   ofItemAtPath: authRequestURL.path)
+
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644],
+                                                   ofItemAtPath: authInputURL.path)
+            tb.expect((try? OCRHelper.loadValidatedRequest(atPath: authRequestURL.path)) == nil,
+                      "0644 输入图被拒绝")
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                                   ofItemAtPath: authInputURL.path)
+
+            let authLinkURL = authWorkDir.appendingPathComponent("link.json")
+            try? FileManager.default.createSymbolicLink(at: authLinkURL, withDestinationURL: authRequestURL)
+            tb.expect((try? OCRHelper.loadValidatedRequest(atPath: authLinkURL.path)) == nil,
+                      "符号链接请求被拒绝")
+
+            let authInputLinkURL = authWorkDir.appendingPathComponent("input-link.rgba")
+            try? FileManager.default.createSymbolicLink(at: authInputLinkURL, withDestinationURL: authInputURL)
+            let authInputLinkReqURL = authWorkDir.appendingPathComponent("input-link.json")
+            let authInputLinkReq = OCRHelper.makeRequest(inputPath: authInputLinkURL.path, options: helperOptions)
+            if let linkReqData = try? JSONEncoder().encode(authInputLinkReq),
+               (try? VisionOCRRecognizer.writePrivateFile(linkReqData, to: authInputLinkReqURL)) != nil {
+                tb.expect((try? OCRHelper.loadValidatedRequest(atPath: authInputLinkReqURL.path)) == nil,
+                          "符号链接输入图被拒绝")
+            } else {
+                tb.expect(false, "写符号链接输入请求失败")
+            }
+
+            let authOutsideURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("tshot-ocr-outside-\(UUID().uuidString).rgba")
+            if (try? authInputData.write(to: authOutsideURL)) != nil {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                                       ofItemAtPath: authOutsideURL.path)
+                let outsideReqURL = authWorkDir.appendingPathComponent("outside.json")
+                let outsideReq = OCRHelper.makeRequest(inputPath: authOutsideURL.path, options: helperOptions)
+                if let outsideData = try? JSONEncoder().encode(outsideReq),
+                   (try? VisionOCRRecognizer.writePrivateFile(outsideData, to: outsideReqURL)) != nil {
+                    tb.expect((try? OCRHelper.loadValidatedRequest(atPath: outsideReqURL.path)) == nil,
+                              "工作目录外的输入路径被拒绝")
+                } else {
+                    tb.expect(false, "写工作目录外输入请求失败")
+                }
+                try? FileManager.default.removeItem(at: authOutsideURL)
+            } else {
+                tb.expect(false, "写工作目录外测试输入失败")
+            }
+
+            tb.expect((try? OCRHelper.loadValidatedRequest(atPath: "request.json")) == nil,
+                      "相对请求路径被拒绝")
+
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                                   ofItemAtPath: authWorkDir.path)
+            tb.expect((try? OCRHelper.loadValidatedRequest(atPath: authRequestURL.path)) == nil,
+                      "工作目录 0755 被拒绝")
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                                   ofItemAtPath: authWorkDir.path)
+
+            let bigReqURL = authWorkDir.appendingPathComponent("big.json")
+            let bigReqData = Data(repeating: 0x20, count: OCRHelper.maxRequestBytes + 1)
+            if (try? VisionOCRRecognizer.writePrivateFile(bigReqData, to: bigReqURL)) != nil {
+                tb.expect((try? OCRHelper.loadValidatedRequest(atPath: bigReqURL.path)) == nil,
+                          "超过大小上界的请求文件被拒绝")
+            } else {
+                tb.expect(false, "写超界请求文件失败")
+            }
+
+            let badJSONURL = authWorkDir.appendingPathComponent("bad.json")
+            if (try? VisionOCRRecognizer.writePrivateFile(Data("not json".utf8), to: badJSONURL)) != nil {
+                tb.expect((try? OCRHelper.loadValidatedRequest(atPath: badJSONURL.path)) == nil,
+                          "非法 JSON 请求被拒绝")
+            } else {
+                tb.expect(false, "写非法 JSON 请求失败")
+            }
+        }
+        try? FileManager.default.removeItem(at: authWorkDir)
+    } else {
+        tb.expect(false, "创建 helper 鉴权测试工作目录失败")
     }
 
     // ============================================================
