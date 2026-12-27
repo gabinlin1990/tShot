@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+### 修复（发版脚本失败善后与静默失败）
+- **`scripts/release.sh` 失败善后**：提交 / 打 tag / 推送 / GitHub Release / Gitee 推送与建 Release 各步失败统一经 `release_failed` 按已完成步骤处理；还没推到任何远端时自动撤销本地 release 提交与 tag（`git tag -d` + `git reset --keep HEAD~1`，撤不干净给出手动命令），已推送到部分远端时明确告知剩余人工收尾项；`finalize_doc` 归档失败与打包失败自动 `rollback_docs`（`git checkout HEAD --`，连带重置暂存区，回滚失败给出完整手动命令）；`gh` 预检前移到提交 / 打 tag 之前（`gh auth status`、`gh repo view`），`gh release view` 只有明确 "release not found" 才算未占用，其它错误不再误判为可发布；`read` 读版本号 / 确认输入遇到 EOF / 管道失败不再因 `pipefail` 静默退出（版本号读不到明确报错，确认按取消处理）；`release.conf` 的 `GITEE_REPO` 读取失败在 `make-release.sh` 里明确报错
+- **`scripts/make-release.sh` appcast 产出**：`docs/RELEASE_NOTES.md` 读不到或没有任何 `## [x.y.z]` 版本说明时非 0 退出（否则 appcast 的跨版本 `history` 会整段缺失）；appcast 先写临时文件、签名成功后再原子落位 `build/release/appcast.json`，签名失败 / 签名为空 / 写入失败均报错且不留半成品
+
+### 修复（退出确认 / 暂存失败可见 / 贴图归位）
+- **退出确认与收尾清理**：`AppDelegate.applicationShouldTerminate` 在录屏或截图 / 长截图进行中先弹确认（Esc / 回车走「取消」，确认框层级抬到 `screenSaver + 2` 盖住录制红框与控制条）；`applicationWillTerminate` 清理本次进程未收尾的 `tShot-recording-*` / `tShot-trim-*` 临时文件并执行 `ShelfStore.reclaimOrphans()`
+- **暂存 / 历史删除失败不再静默**：`AppDelegate+Menu` 的暂存复制 / 保存 / 删除 / 清空与 `HistoryWindowController` 的删除失败弹 `L10n` 错误提示；`ShelfStore` 两阶段提交的回滚抽成 `rollbackReplacedFiles`，回滚失败写 `Shelf` 日志并保留 `.tshot-shelf-bak-*` 备份（删新文件失败时不强搬备份，免连旧文件一起毁），坏索引备份失败 / 源图收紧 0600 失败 / 清理旧备份失败均记日志；`remove` / `clear` 删除失败返回 `false`
+- **贴图归位与倍率**：`PinManager` / `PinWindowController` 贴图倍率按目标屏（`screenForPin`）取；监听屏幕配置变化把贴图窗口夹回可见范围
+- **死代码清理**：删除 `MaskEscapeMonitor` 从未被读取的 `onEscape` / `isFallbackRegistered` / `hasActiveCallback`，随后移除整个 `MaskEscapeMonitor` 类型及 `CaptureFlowController` / `ColorPickerFlowController` / `RecordingFlowController` 的残留调用（Esc 完全由各遮罩视图的本地键盘事件处理）
+- 文案：新增 9 条（9 份译文表 585 → 594，合并后续批次后共 597）；测试 `ShelfStoreTests` 242 → 260、`L10nTooltipTests` 130 项同步
+
+### 修复（全局热键录制互斥 / 注册失败回滚）
+- **录制互斥**：新增 `Domain/HotKeyRecording.swift`（`HotKeyRecordingArbiter` 全局唯一当前录制者），`HotKeyRecorderView` 开始录制前先取消旧录制者（移除其 local monitor）；`SettingsWindowController` 在全局热键录制开始时取消选区快捷键录制框，双向互斥
+- **失焦恢复热键**：`SettingsWindowController` 补 `windowDidResignKey` → `cancelHotKeyRecording()`，取消录制经 `onRecordingStateChange(false)` 重新注册全部全局热键，不再永久 suspend
+- **注册失败回滚**：`HotKeyCenter.register()` 返回 `HotKeyRegistrationResult`（含注册失败状态）；`update()` 按 `Domain/HotKeyApply.swift` 的纯逻辑在失败时回滚原配置并重新注册旧键，`AppDelegate` 仅在成功时落盘 / 刷新菜单，失败把 `L10n` 文案回传给录制框（红字 + 抖动），「恢复默认」改走统一 `resetHotKey` helper 同样失败回滚并提示
+- 测试：新增 `Tests/Domain/HotKeyRecordingTests.swift`（`HotKeyRecordingArbiter` 42 项 + `HotKeyApply` 45 项），已加进 `Tests/Support/main.swift` / `tShotHarnessTests.swift` / `scripts/test.sh` / `project.xcproj`
+
+### 修复（录屏链路审计）
+- **停止 / 失败不重复弹窗**：`RecordingFlowController` 开录途中停止按正常取消处理（`notRecording` / `StartCancelledError` 不弹窗），`onRecordingDidEnd` 幂等、录制失败弹窗只弹一次；`cancelAll` 加 `isFinishing` 守卫避免与在飞 `stop()` 抢删成品；接入抓屏流异常回调，系统收流时立刻收尾报错
+- **失败不再静默**：`ScreenCaptureKitStream` / `ScreenRecorder` 把 `didStopWithError` 与 `stopCapture` 失败经 `ScreenStreamReporting` 上报，`stop()` 抛 `streamFailed` 不静默截断；空 catch 记录并区分已停 / 真失败；`isCancellation` 识别正常取消；`RecordingTrimmer` 音轨拼接失败、动图解码失败显式抛错（不再静默丢帧 / 丢音轨）；`RecordingOutput` 0600 权限收紧失败记日志
+- **性能**：`RecordingCompositor` 用 `CVPixelBufferPool` 复用输出缓冲；`RecordingAudioMixer` 读游标替代 `removeFirst`；`ScreenRecorder.pause()` / `resume()` 不在主线程 `frameQueue.sync`
+- 文案：新增 2 条补齐 9 份译文表；测试 `RecordingTests` 203 → 245、`RecordingAudioTests` 288 项、`RecordingOverlayTests` 76 项同步；全量 70 组 / 8344 项，`docs/TESTING.md` 同步
+
 ## [1.0.63] - 2026-12-26
 
 ### 安全/健壮性（R2 评估剩余 P2/P3）
