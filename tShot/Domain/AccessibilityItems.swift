@@ -188,6 +188,53 @@ enum AccessibilityLabels {
                "Read-only text, selectable and copyable; Tab moves to the buttons, Esc closes")
     }
 
+    // MARK: OCR 翻译开关与译文浮窗
+
+    /// 主面板底部「翻译」开关的标签（按下 = 旁边的浮窗里显示译文）
+    static func ocrTranslationToggle() -> String {
+        L10n.t("翻译", "Translate")
+    }
+
+    /// 「翻译」开关的悬停说明 / 无障碍帮助：关闭时说明用途，按下时说明能收起来
+    static func ocrTranslationToggleHelp(isOn: Bool) -> String {
+        if isOn {
+            return L10n.t("关闭译文浮窗", "Close the translation panel")
+        }
+        return L10n.t("在旁边的浮窗里显示译文", "Show the translation in a floating panel")
+    }
+
+    /// 译文浮窗标题
+    static func ocrTranslationTitle() -> String {
+        L10n.t("译文", "Translation")
+    }
+
+    /// 译文文本区的无障碍标签 / 帮助
+    static func ocrTranslationText() -> String {
+        L10n.t("译文文本", "Translated text")
+    }
+
+    static func ocrTranslationTextHelp() -> String {
+        L10n.t("只读文本，可选中或复制；Tab 切到按钮，Esc 关闭",
+               "Read-only text, selectable and copyable; Tab moves to the buttons, Esc closes")
+    }
+
+    /// 译文浮窗底部控件：方向下拉 / 重试 / 复制译文
+    static func ocrTranslationDirection() -> String {
+        L10n.t("翻译方向", "Translation direction")
+    }
+
+    static func ocrTranslationRetry() -> String {
+        L10n.t("重试", "Retry")
+    }
+
+    static func ocrTranslationCopy() -> String {
+        L10n.t("复制译文", "Copy translation")
+    }
+
+    static func ocrTranslationCopyHint() -> String {
+        L10n.t("复制译文（回车）", "Copy the translation (Return)")
+    }
+
     /// 快捷键不可用时的轻提示文案（同时用于遮罩 toast 与 VoiceOver 播报）
     static func shortcutBlockReason(_ reason: SelectionShortcuts.BlockReason) -> String {
         switch reason {

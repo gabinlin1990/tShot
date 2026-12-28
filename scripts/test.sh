@@ -176,6 +176,7 @@ swiftc -O \
   tShot/Domain/ColorCopyFormatStore.swift \
   tShot/Domain/RecentColorStore.swift \
   tShot/Domain/ColorPickerOverlayLayout.swift \
+  tShot/Domain/OCRPanelLayout.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \
   Tests/Domain/HistoryTests.swift \
@@ -245,6 +246,7 @@ swiftc -O \
   Tests/Capabilities/Translation/TranslationTests.swift \
   Tests/Domain/ColorToolsTests.swift \
   Tests/Domain/AutomationCommandTests.swift \
+  Tests/Domain/OCRPanelLayoutTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 

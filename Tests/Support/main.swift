@@ -32,6 +32,7 @@ private let testRunners: [() -> Int] = [
     runAutomationCommandTests,
     runAccessibilityAuditTests,
     runPermissionResumeTests,
+    runOCRPanelLayoutTests,
 ]
 var failedCount = 0
 for runner in testRunners {
