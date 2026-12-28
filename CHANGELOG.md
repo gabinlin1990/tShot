@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.79] - 2026-12-28
+
 ### 优化（贴图窗口搬到子进程：贴图开着时不再占主进程内存）
 
 - **贴图窗口整体搬到子进程渲染**（同一个可执行文件 + 隐藏参数 `--pin-helper` + 环境标记 `TSHOT_PIN_HELPER=1`，照 `--ocr-helper` 的做法）：新增 `Capabilities/Pin/PinHelper.swift`（`PinHelperServer`：从 stdin 收命令建 / 关 / 夹取贴图窗口、监听窗口移动与缩放回传位置、最后一个贴图关掉 0.3s 后退出）与 `Capabilities/Pin/PinHelperMessages.swift`（`PinHelperMessage` + JSON Lines 编解码 `PinHelperWire` + 增量切行 `PinHelperLineBuffer`，主进程与 helper 共用）；`PinWindowController` 本体在 helper 里原样运行，拖拽 / 四角缩放 / 滚轮 / 右键菜单 / 复制 / 保存 / 不透明度 / 鼠标穿透 / 无障碍 / 屏幕变化夹取全部不变（只为「主进程同步穿透状态」加了一个 `onClickThroughChanged` 回调）
