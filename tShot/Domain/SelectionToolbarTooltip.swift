@@ -23,6 +23,8 @@ enum SelectionToolbarTooltip {
                                       "Line style (choose solid / dashed / dotted)")
         case .arrowHead: return L10n.t("箭头方向（点击切换单向 / 双向）",
                                        "Arrow ends (click to toggle single / double)")
+        case .measureToggle: return L10n.t("直线 / 测量（点击切换测量线：两端刻度 + 实时像素长度）",
+                                           "Line / Measure (click to toggle a measure line: end ticks + live pixel length)")
         case .undo: return SelectionShortcuts.tip(for: .undo)
         case .redo: return SelectionShortcuts.tip(for: .redo)
         case .pin: return SelectionShortcuts.tip(for: .pin)
@@ -48,6 +50,7 @@ enum SelectionToolbarTooltip {
         case .textShadow: return L10n.t("文本阴影", "Text shadow")
         case .lineDash: return L10n.t("线型", "Line style")
         case .arrowHead: return L10n.t("箭头方向", "Arrow ends")
+        case .measureToggle: return L10n.t("直线 / 测量", "Line / Measure")
         case .undo: return SelectionShortcuts.label(for: .undo)
         case .redo: return SelectionShortcuts.label(for: .redo)
         case .pin: return SelectionShortcuts.label(for: .pin)

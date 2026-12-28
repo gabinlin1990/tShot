@@ -161,6 +161,35 @@ func runStylePersistenceTests() -> Int {
     tb.expectEqual(legacyLoaded.style(for: .rectangle).opacity, 1, "老样式快照缺 opacity → 默认 1")
     tb.expectEqual(legacyLoaded.style(for: .rectangle).textDecoration, .none, "老样式快照缺文本装饰 → 全关")
     tb.expectEqual(legacyLoaded.style(for: .rectangle).lineStyle, .plain, "老样式快照缺线型 → 实线 + 单向")
+    tb.expectEqual(legacyLoaded.style(for: .line).isMeasure, false, "老样式快照缺测量模式 → 普通直线")
+
+    // 直线 / 测量模式（模式不是样式：跟线型互不干扰）
+    var measureStore = ToolStyleStore()
+    tb.expectEqual(measureStore.style(for: .line).isMeasure, false, "直线工具默认普通直线")
+    measureStore.setMeasure(true)
+    tb.expectEqual(measureStore.style(for: .line).isMeasure, true, "setMeasure 写进直线工具")
+    tb.expectEqual(measureStore.style(for: .line).lineStyle, .plain, "开测量模式不改线型")
+    tb.expectEqual(measureStore.style(for: .arrow).isMeasure, false, "测量模式只对直线工具有意义")
+    measureStore.setLineDash(.dashed, for: .line)
+    tb.expectEqual(measureStore.style(for: .line).isMeasure, true, "改线型不清掉测量模式")
+    let measureKey = "tShot.toolStyleStore.measure"
+    tb.expect(measureStore.save(to: defaults, key: measureKey), "保存测量模式成功")
+    let reloadedMeasure = ToolStyleStore(persistingTo: defaults, key: measureKey)
+    tb.expectEqual(reloadedMeasure.style(for: .line).isMeasure, true, "测量模式往返一致")
+    tb.expectEqual(reloadedMeasure.style(for: .line).lineStyle.dash, .dashed, "线型与测量模式各自往返")
+    tb.expectEqual(reloadedMeasure.style(for: .arrow).isMeasure, false, "其它工具不会被写成测量模式")
+    defaults.removeObject(forKey: measureKey)
+    // adopt 选中标注：测量线 → 直线工具默认变测量；普通直线 → 变回普通直线
+    var adoptStore = ToolStyleStore()
+    adoptStore.adopt(Annotation(shape: .line(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 100, y: 0)),
+                                color: blue, lineWidth: 4, isMeasure: true))
+    tb.expectEqual(adoptStore.style(for: .line).isMeasure, true, "adopt 测量线 → 直线工具默认变测量模式")
+    adoptStore.adopt(Annotation(shape: .line(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 100, y: 0)),
+                                color: blue, lineWidth: 4))
+    tb.expectEqual(adoptStore.style(for: .line).isMeasure, false, "adopt 普通直线 → 直线工具默认变回普通直线")
+    adoptStore.adopt(Annotation(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 10)),
+                                color: blue, lineWidth: 4))
+    tb.expectEqual(adoptStore.style(for: .line).isMeasure, false, "adopt 别的形态不动直线工具的测量模式")
     defaults.set(Data("{\"version\":1,\"styles\":{\"rectangle\":{\"r\":1,\"g\":0,\"b\":0,\"a\":1,\"lineWidth\":4,\"opacity\":99,\"textBackground\":true}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}".utf8),
                  forKey: legacyStyleKey)
     let clampedLoaded = ToolStyleStore(persistingTo: defaults, key: legacyStyleKey)

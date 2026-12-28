@@ -27,14 +27,17 @@ enum AnnotationPainter {
     // MARK: - 对外入口
 
     /// 逐个画一组标注（context 的 CTM 必须是「视图坐标」）
-    static func draw(_ annotations: [Annotation], mosaic: MosaicSource?, in context: CGContext) {
+    /// - Parameter bounds: 画布 / 选区范围（视图坐标）：只用于测量线标签贴边时的自动翻转；nil = 不判断
+    static func draw(_ annotations: [Annotation], mosaic: MosaicSource?,
+                     bounds: CGRect? = nil, in context: CGContext) {
         for annotation in annotations {
-            draw(annotation, mosaic: mosaic, in: context)
+            draw(annotation, mosaic: mosaic, bounds: bounds, in: context)
         }
     }
 
     /// 画一条标注（context 的 CTM 必须是「视图坐标」）
-    static func draw(_ annotation: Annotation, mosaic: MosaicSource?, in context: CGContext) {
+    static func draw(_ annotation: Annotation, mosaic: MosaicSource?,
+                     bounds: CGRect? = nil, in context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
 
@@ -58,8 +61,14 @@ enum AnnotationPainter {
                       lineStyle: annotation.lineStyle, in: context)
 
         case .line(let start, let end):
-            drawLine(from: start, to: end, color: annotation.color, lineWidth: lineWidth,
-                     dash: annotation.lineStyle.dash, in: context)
+            if annotation.isMeasure {
+                // 测量线：线身 + 两端刻度 + 实时像素数值标签（数值从几何现算，不落文档）
+                drawMeasureLine(from: start, to: end, annotation: annotation,
+                                pixelScale: pixelScale(for: mosaic), bounds: bounds ?? .null, in: context)
+            } else {
+                drawLine(from: start, to: end, color: annotation.color, lineWidth: lineWidth,
+                         dash: annotation.lineStyle.dash, in: context)
+            }
 
         case .brush(let points):
             drawBrush(points, color: annotation.color, lineWidth: lineWidth, in: context)
@@ -139,6 +148,102 @@ enum AnnotationPainter {
         context.addLine(to: end)
         context.strokePath()
         context.setLineDash(phase: 0, lengths: [])
+    }
+
+    // MARK: - 直线 / 测量
+
+    /// 每点像素数（「数值标签的 px 口径」唯一来源）：
+    /// 直接从马赛克源的「视图坐标 → 源图像素」映射取缩放，所以
+    /// - 选区遮罩预览 = 屏幕 backingScaleFactor（底图按原始像素显示）；
+    /// - 历史编辑窗口 = 源图像素 ÷ 画布点；
+    /// - 导出 = 输出像素 ÷ 点（跟 `AnnotationRenderer` 的 CTM 同一口径）。
+    /// 没有马赛克源（录屏实时标注等）时按 1:1 计。
+    static func pixelScale(for mosaic: MosaicSource?) -> CGFloat {
+        guard let transform = mosaic?.viewToImage else { return 1 }
+        let determinant = transform.a * transform.d - transform.b * transform.c
+        guard determinant.isFinite, determinant != 0 else { return 1 }
+        let scale = abs(determinant).squareRoot()
+        return scale.isFinite && scale > 0 ? scale : 1
+    }
+
+    /// 测量线：线身（线型照生效）+ 两端短竖刻度 + 水平数值标签（带可读性底块）。
+    /// 数值 = 两端视图坐标距离 × 每点像素数，四舍五入取整；永远现算，不存进文档。
+    private static func drawMeasureLine(from start: CGPoint, to end: CGPoint, annotation: Annotation,
+                                        pixelScale: CGFloat, bounds: CGRect, in context: CGContext) {
+        guard start != end else { return }
+        let color = annotation.color
+        let lineWidth = annotation.lineWidth
+        // 线身（测量线没有箭头头部；实线 / 虚线 / 点线照旧生效）
+        drawLine(from: start, to: end, color: color, lineWidth: lineWidth,
+                 dash: annotation.lineStyle.dash, in: context)
+        // 两端短竖刻度：垂直平分端点，长度随线宽（刻度始终实线，虚线的线身也看得清端点）
+        let ticks = MeasureAnnotation.tickSegments(from: start, to: end, lineWidth: lineWidth)
+        if !ticks.isEmpty {
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(lineWidth)
+            context.setLineCap(.round)
+            context.setLineDash(phase: 0, lengths: [])
+            context.beginPath()
+            for tick in ticks {
+                context.move(to: tick.start)
+                context.addLine(to: tick.end)
+            }
+            context.strokePath()
+        }
+        // 数值标签
+        let layout = MeasureAnnotation.labelLayout(from: start, to: end, lineWidth: lineWidth,
+                                                   pixelScale: pixelScale,
+                                                   placement: annotation.measureLabel, bounds: bounds)
+        drawMeasureLabel(layout, color: color, in: context)
+    }
+
+    /// 测量数值标签：标注色圆角底块 + 反差文字（跟文本标注的背景 / 边框装饰同一套思路）。
+    /// **文字始终水平**：先把当前 CTM 的旋转 / 翻转 / 非等比缩放抵掉（只留一个统一缩放，
+    /// 所以导出放大与画布旋转 / 翻转都不会把数字带歪）。
+    private static func drawMeasureLabel(_ layout: MeasureAnnotation.LabelLayout, color: NSColor,
+                                         in context: CGContext) {
+        let metrics = layout.metrics
+        let size = metrics.size
+        guard size.width >= 1, size.height >= 1,
+              layout.center.x.isFinite, layout.center.y.isFinite else { return }
+        let ctm = context.ctm
+        let determinant = ctm.a * ctm.d - ctm.b * ctm.c
+        let deviceScale = (determinant.isFinite && determinant != 0) ? abs(determinant).squareRoot() : 1
+        let center = layout.center.applying(ctm)
+        guard deviceScale.isFinite, deviceScale > 0, center.x.isFinite, center.y.isFinite else { return }
+
+        let rect = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+        let textColor = TextBoxRenderer.contrastColor(for: color)
+
+        context.saveGState()
+        defer { context.restoreGState() }
+        // 换到设备空间（抵消 CTM 的旋转 / 翻转 / 非等比缩放），再按统一缩放在标签中心作画
+        context.concatenate(ctm.inverted())
+        context.translateBy(x: center.x, y: center.y)
+        context.scaleBy(x: deviceScale, y: deviceScale)
+
+        // 可读性底块：标注色实心底 + 反差色细描边（深浅底图都看得清数字）
+        let path = TextBoxRenderer.decorationPath(for: rect, size: metrics.fontSize)
+        context.addPath(path)
+        context.setFillColor(color.cgColor)
+        context.fillPath()
+        context.addPath(path)
+        context.setStrokeColor(textColor.withAlphaComponent(0.4).cgColor)
+        context.setLineWidth(1)
+        context.strokePath()
+
+        // 文字（等宽数字，数值变化时不抖）
+        let attributed = NSAttributedString(string: metrics.text, attributes: [
+            .font: MeasureAnnotation.labelFont(size: metrics.fontSize),
+            .foregroundColor: textColor
+        ])
+        let line = CTLineCreateWithAttributedString(attributed as CFAttributedString)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: -width / 2, y: -(ascent - descent) / 2)
+        CTLineDraw(line, context)
     }
 
     // MARK: - 箭头

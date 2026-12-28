@@ -11,6 +11,8 @@ struct SelectionToolbarRenderState {
     let styleKind: AnnotationTool
     /// 打码工具当前样式（类型按钮文字 / 纯色色块是否展示颜色圆点）
     let redactionStyle: RedactionStyle
+    /// 当前「直线 / 测量」状态（有选中直线时跟选中项走，否则跟直线工具默认走）——按钮文字与高亮
+    var isMeasure: Bool = false
     let isPickerOpen: Bool
     let textFontFamily: String
     /// 鼠标当前悬停的按钮（只影响底色高亮，不影响点击命中 / tooltip）
@@ -178,6 +180,20 @@ enum SelectionToolbarPainter {
         if let rect = layout.arrowHeadButtonRect {
             drawIconButtonBackground(rect, isHovered: state.hoveredItem == .arrowHead, cornerRadius: 5, palette: palette)
             drawCenteredText(style.lineStyle.arrowHead.displayName, in: rect, color: palette.textPrimary, size: 11)
+        }
+
+        // 直线 / 测量切换按钮（直线工具）：开测量模式时反色高亮（跟文本装饰开关同一套），点一下切换
+        if let rect = layout.measureButtonRect {
+            if state.isMeasure {
+                let active = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+                palette.textPrimary.setFill()
+                active.fill()
+            } else {
+                drawIconButtonBackground(rect, isHovered: state.hoveredItem == .measureToggle,
+                                         cornerRadius: 5, palette: palette)
+            }
+            drawCenteredText(MeasureAnnotation.modeName(measure: state.isMeasure), in: rect,
+                             color: state.isMeasure ? .black : palette.textPrimary, size: 11)
         }
 
         // 大小滑块（线宽 1–20 / 字号 8–72 / 打码大小 4–40，可拖；纯色色块不显示）

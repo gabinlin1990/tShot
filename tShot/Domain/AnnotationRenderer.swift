@@ -61,8 +61,9 @@ enum AnnotationRenderer {
             )
         )
 
-        // 4. 所有标注走统一画笔
-        AnnotationPainter.draw(annotations, mosaic: mosaic, in: ctx)
+        // 4. 所有标注走统一画笔（画布范围 = 输出图在标注坐标系里覆盖的区域，测量标签贴边翻转用）
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height).applying(transform.inverted())
+        AnnotationPainter.draw(annotations, mosaic: mosaic, bounds: canvas, in: ctx)
 
         return ctx.makeImage() ?? image
     }

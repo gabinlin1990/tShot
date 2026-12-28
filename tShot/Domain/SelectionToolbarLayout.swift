@@ -11,6 +11,7 @@ enum SelectionToolbarItem: Equatable {
     case textShadow                 // 文本阴影开关
     case lineDash                   // 线型（实线 / 虚线 / 点线，点击弹菜单）
     case arrowHead                  // 箭头端数（单向 / 双向，点击切换）
+    case measureToggle              // 直线 / 测量（直线工具的模式开关，点击切换）
     case color(Int)                 // 预设颜色圆点
     case customColor                // 打开/关闭色盘
     case undo                       // 撤销
@@ -51,6 +52,7 @@ enum SelectionToolbarMetrics {
     static let opacityButtonWidth: CGFloat = 50
     static let lineDashButtonWidth: CGFloat = 54
     static let arrowHeadButtonWidth: CGFloat = 48
+    static let measureButtonWidth: CGFloat = 54
     static let decorationButtonWidth: CGFloat = 26
     static let decorationButtonSpacing: CGFloat = 4
     static let pickerSize = CGSize(width: 144, height: 120)
@@ -73,6 +75,7 @@ struct SelectionToolbarLayout {
     let textShadowRect: CGRect?     // 文本工具：阴影开关
     let lineDashButtonRect: CGRect? // 箭头 / 直线：线型按钮
     let arrowHeadButtonRect: CGRect? // 箭头：端数按钮（单向 / 双向）
+    let measureButtonRect: CGRect?  // 直线：直线 / 测量切换按钮（测量线没有箭头，所以和端数按钮互斥）
     let sliderTrackRect: CGRect?    // 粗细/字号/打码大小 滑块轨道
     let sliderValueRect: CGRect?    // 滑块右侧数值文字
     let pinRect: CGRect             // 第一行右侧：贴图（钉在屏幕上）
@@ -101,7 +104,10 @@ struct SelectionToolbarLayout {
         let showsOpacity = styleKind != .mosaic && styleKind != .eraser
         let showsTextDecoration = styleKind == .text
         let showsLineDash = styleKind == .arrow || styleKind == .line
+        // 箭头端数只对箭头有意义；测量线（`styleKind == .line` 且开了测量）在属性区看的是「直线 / 测量」按钮，
+        // 箭头方向按钮本来就不出现（等于对测量线隐藏）
         let showsArrowHead = styleKind == .arrow
+        let showsMeasure = styleKind == .line
         let showsSlider = !(styleKind == .mosaic && redactionStyle == .solidFill)
         let edge = SelectionToolbarMetrics.edge
 
@@ -133,12 +139,13 @@ struct SelectionToolbarLayout {
             : 0
         let lineDashBlockWidth = showsLineDash ? 6 + SelectionToolbarMetrics.lineDashButtonWidth : 0
         let arrowHeadBlockWidth = showsArrowHead ? 6 + SelectionToolbarMetrics.arrowHeadButtonWidth : 0
+        let measureBlockWidth = showsMeasure ? 6 + SelectionToolbarMetrics.measureButtonWidth : 0
         let sliderBlockWidth = showsSlider
             ? 10 + SelectionToolbarMetrics.sliderTrackWidth + 6 + SelectionToolbarMetrics.sliderValueWidth
             : 0
         let attrsWidth = colorsWidth + fontBlockWidth + typeBlockWidth
             + opacityBlockWidth + decorationBlockWidth + lineDashBlockWidth + arrowHeadBlockWidth
-            + sliderBlockWidth
+            + measureBlockWidth + sliderBlockWidth
 
         // 工具按钮宽度：屏幕放不下整行（工具从 7 个增加到 9 个后更容易发生）时按可用宽度收窄，
         // 不低于 minToolWidth，保证工具栏不溢出屏幕
@@ -219,6 +226,7 @@ struct SelectionToolbarLayout {
         var textShadowRect: CGRect?
         var lineDashButtonRect: CGRect?
         var arrowHeadButtonRect: CGRect?
+        var measureButtonRect: CGRect?
         var sliderTrackRect: CGRect?
         var sliderValueRect: CGRect?
         if showsAttributes {
@@ -281,6 +289,12 @@ struct SelectionToolbarLayout {
                                              width: SelectionToolbarMetrics.arrowHeadButtonWidth, height: 22)
                 cx += SelectionToolbarMetrics.arrowHeadButtonWidth
             }
+            if showsMeasure {
+                cx += 6
+                measureButtonRect = CGRect(x: cx, y: bottomMidY - 11,
+                                           width: SelectionToolbarMetrics.measureButtonWidth, height: 22)
+                cx += SelectionToolbarMetrics.measureButtonWidth
+            }
             if showsSlider {
                 cx += 10
                 sliderTrackRect = CGRect(x: cx, y: bottomMidY - SelectionToolbarMetrics.sliderTrackHeight / 2,
@@ -305,6 +319,7 @@ struct SelectionToolbarLayout {
             textShadowRect: textShadowRect,
             lineDashButtonRect: lineDashButtonRect,
             arrowHeadButtonRect: arrowHeadButtonRect,
+            measureButtonRect: measureButtonRect,
             sliderTrackRect: sliderTrackRect,
             sliderValueRect: sliderValueRect,
             pinRect: pinRect,
@@ -360,6 +375,9 @@ struct SelectionToolbarLayout {
         if let rect = arrowHeadButtonRect, rect.contains(point) {
             return .arrowHead
         }
+        if let rect = measureButtonRect, rect.contains(point) {
+            return .measureToggle
+        }
         return nil
     }
 
@@ -377,6 +395,7 @@ struct SelectionToolbarLayout {
         case .textShadow: return textShadowRect
         case .lineDash: return lineDashButtonRect
         case .arrowHead: return arrowHeadButtonRect
+        case .measureToggle: return measureButtonRect
         case .color(let index): return colorRects.indices.contains(index) ? colorRects[index] : nil
         case .customColor: return customColorRect
         case .undo: return undoRect

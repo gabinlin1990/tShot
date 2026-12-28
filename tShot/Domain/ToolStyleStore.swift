@@ -11,6 +11,8 @@ struct ToolStyle: Equatable {
     var textDecoration: TextDecoration = .none
     /// 箭头 / 直线默认样式（线型 + 箭头端数；其它工具忽略）
     var lineStyle: LineStyle = .plain
+    /// 直线工具的「直线 / 测量」模式（true = 拖出来就是测量线；**模式不是样式**，跟线型互不干扰；其它工具忽略）
+    var isMeasure: Bool = false
 }
 
 /// 每种工具各自的属性 + 文本字体家族 + 「上次用的工具」。
@@ -165,6 +167,13 @@ struct ToolStyleStore: Equatable {
         styles[tool] = style
     }
 
+    /// 改直线工具的「直线 / 测量」默认模式（下次用直线工具拖出来就是测量线）
+    mutating func setMeasure(_ isMeasure: Bool, for tool: AnnotationTool = .line) {
+        var style = style(for: tool)
+        style.isMeasure = isMeasure
+        styles[tool] = style
+    }
+
     /// 把选中/刚画的标注的属性记为该类型的当前属性（并记下「上次用的工具」）
     mutating func adopt(_ annotation: Annotation) {
         let kind = Self.kind(of: annotation.shape)
@@ -172,7 +181,8 @@ struct ToolStyleStore: Equatable {
         styles[kind] = ToolStyle(color: annotation.color, lineWidth: annotation.lineWidth,
                                  opacity: kind == .mosaic ? 1 : Annotation.clampedOpacity(annotation.opacity),
                                  textDecoration: annotation.textDecoration,
-                                 lineStyle: annotation.lineStyle)
+                                 lineStyle: annotation.lineStyle,
+                                 isMeasure: kind == .line ? annotation.isMeasure : false)
         if case .text(_, _, let family) = annotation.shape {
             textFontFamily = family
         }
@@ -244,7 +254,7 @@ extension ToolStyleStore {
     static let currentSnapshotVersion = 1
 
     /// 单种工具的样式记录：颜色存 sRGB 分量（r,g,b,a），线宽原样存；
-    /// opacity / 文本装饰为 v1 可选字段（老快照缺失 → 1 / 全关）。
+    /// opacity / 文本装饰为 v1 可选字段（老快照缺失 → 1 / 全关）；直线测量模式同为可选（缺失 → 普通直线）。
     private struct StyleRecord: Codable {
         var r: Double
         var g: Double
@@ -257,6 +267,7 @@ extension ToolStyleStore {
         var textShadow: Bool?
         var lineDash: String?
         var arrowHead: String?
+        var isMeasure: Bool?
     }
 
     /// 整份持久化快照（version = 1）
@@ -378,7 +389,8 @@ extension ToolStyleStore {
                            textBorder: style.textDecoration.border,
                            textShadow: style.textDecoration.shadow,
                            lineDash: style.lineStyle.dash.rawValue,
-                           arrowHead: style.lineStyle.arrowHead.rawValue)
+                           arrowHead: style.lineStyle.arrowHead.rawValue,
+                           isMeasure: style.isMeasure ? true : nil)
     }
 
     private static func load(from defaults: UserDefaults, key: String) -> ToolStyleStore? {
@@ -416,7 +428,8 @@ extension ToolStyleStore {
             )
             styles[tool] = ToolStyle(color: color, lineWidth: lineWidth,
                                      opacity: opacity, textDecoration: decoration,
-                                     lineStyle: lineStyle)
+                                     lineStyle: lineStyle,
+                                     isMeasure: record.isMeasure ?? false)
         }
 
         // 不认识的 lastTool 回退默认工具（矩形），其余样式 / 字体照常载入

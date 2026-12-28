@@ -130,8 +130,49 @@ extension SelectionView {
             annotations[index].shape = .line(from: p, to: end)
         case (.line(let start, _), .arrowTip):
             annotations[index].shape = .line(from: start, to: p)
+        case (.line, .measureLabel):
+            // 测量线：拖数字标签（只改标签位置，几何不变）
+            dragMeasureLabel(to: point)
         default:
             break
+        }
+    }
+
+    // MARK: - 测量线（直线 / 测量）
+
+    /// 拖测量标签：把标签中心换算成「沿线比例 + 垂直偏移」存进标注（几何不动、不拆线）。
+    /// 拖动全过程由按下 / 松手的 `beginEdit` / `endEdit` 记成一步撤销。
+    func dragMeasureLabel(to point: CGPoint) {
+        guard let index = selectedAnnotationIndex,
+              annotations[index].isMeasureLine,
+              case .line(let start, let end) = annotations[index].shape else { return }
+        let size = MeasureAnnotation.labelMetrics(from: start, to: end, pixelScale: measurePixelScale,
+                                                 lineWidth: annotations[index].lineWidth).size
+        // 夹在参照区里（整块标签可见，不会被导出裁掉），再反算回「沿线比例 + 垂直偏移」
+        let center = MeasureAnnotation.clampedLabelCenter(point, labelSize: size, bounds: measureLabelBounds)
+        annotations[index].measureLabel = MeasureAnnotation.placement(forLabelCenter: center,
+                                                                     from: start, to: end)
+    }
+
+    /// 双击命中的测量标签所在的标注下标（倒序：后画的在上层）
+    func measureLabelIndex(at point: CGPoint) -> Int? {
+        let measure = measureHitContext()
+        for index in annotations.indices.reversed() {
+            guard annotations[index].isMeasureLine else { continue }
+            if SelectionInteraction.measureLabelHit(at: point, annotation: annotations[index], measure: measure) {
+                return index
+            }
+        }
+        return nil
+    }
+
+    /// 双击测量标签：标签归位（回到默认「贴线中点 + 法线偏移」，清掉自定义位置）；一步撤销
+    func resetMeasureLabel(at index: Int) {
+        guard annotations.indices.contains(index) else { return }
+        if !session.isSelected(annotations[index].id) { selectAnnotation(index) }
+        guard annotations[index].measureLabel != nil else { return }
+        performEdit {
+            annotations[index].measureLabel = nil
         }
     }
     /// 图层顺序：选中标注上移 / 下移一层（可撤销；选中的 id 保持不变，选中集合不动）
@@ -165,7 +206,8 @@ extension SelectionView {
             let source = annotations[index]
             return Annotation(shape: offsetShape(source.shape), color: source.color, lineWidth: source.lineWidth,
                               opacity: source.opacity, textDecoration: source.textDecoration,
-                              lineStyle: source.lineStyle)
+                              lineStyle: source.lineStyle, isMeasure: source.isMeasure,
+                              measureLabel: source.measureLabel)
         }
         performEdit {
             annotations.append(contentsOf: copies)

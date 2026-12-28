@@ -4,6 +4,8 @@ import CoreGraphics
 enum AnnotationHandle: Equatable {
     case rectBottomLeft, rectBottomRight, rectTopLeft, rectTopRight
     case arrowTail, arrowTip
+    /// 测量线数字标签上的手柄（拖动标签位置；只对测量线有意义）
+    case measureLabel
 }
 
 /// 标注几何 / 命中判定 / 取色的纯函数（不依赖 AppKit），便于单测。

@@ -289,7 +289,13 @@ enum AccessibilityLabels {
             }
         case .arrow:
             return L10n.t("箭头 %@", "Arrow %@", String(describing: (ordinal)))
-        case .line:
+        case .line(let start, let end):
+            if annotation.isMeasure {
+                // 测量线：把实时像素长度读出来（与画面上的数值标签同一份换算）
+                let pixels = MeasureAnnotation.pixelLength(from: start, to: end, pixelScale: scale)
+                return L10n.t("测量线 %@，%@ 像素", "Measure line %@, %@ pixels",
+                              String(describing: ordinal), String(describing: pixels))
+            }
             return L10n.t("直线 %@", "Line %@", String(describing: (ordinal)))
         case .brush(let points):
             return L10n.t("画笔 %@，%@ 个点", "Brush %@, %@ points", String(describing: (ordinal)), String(describing: (points.count)))
@@ -721,6 +727,7 @@ enum AccessibilityItems {
         case .textShadow: return "textShadow"
         case .lineDash: return "lineDash"
         case .arrowHead: return "arrowHead"
+        case .measureToggle: return "measureToggle"
         case .color(let index): return "color.\(index)"
         case .customColor: return "customColor"
         case .undo: return "undo"
