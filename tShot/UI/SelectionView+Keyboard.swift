@@ -193,21 +193,21 @@ extension SelectionView {
 
     // MARK: - 整图变换（旋转 / 翻转）
 
-    /// 顺时针旋转 90°（`R`）：只改导出图，选区 / 标注坐标不动；连点 4 次回到原样
+    /// 顺时针旋转 90°（`R`）：只改导出图，选区 / 标注坐标不动；连点 4 次回到原样（进撤销栈）
     func rotateOutputClockwise() {
-        outputTransform.rotateClockwise()
+        performEdit { outputTransform.rotateClockwise() }
         announceOutputTransform()
     }
 
-    /// 水平翻转（`H`）：左右镜像
+    /// 水平翻转（`H`）：左右镜像（进撤销栈）
     func flipOutputHorizontally() {
-        outputTransform.flipHorizontally()
+        performEdit { outputTransform.flipHorizontally() }
         announceOutputTransform()
     }
 
-    /// 垂直翻转（`V`）：上下镜像
+    /// 垂直翻转（`V`）：上下镜像（进撤销栈）
     func flipOutputVertically() {
-        outputTransform.flipVertically()
+        performEdit { outputTransform.flipVertically() }
         announceOutputTransform()
     }
 

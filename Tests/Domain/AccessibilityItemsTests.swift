@@ -515,6 +515,23 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(pickerItems, id: "picker.saturation")?.frame, picker.wheelRect, "饱和度滑块 frame = 色轮")
     tb.expectEqual(aItem(pickerItems, id: "picker.brightness")?.action, .pickerAdjust(.brightness), "明度滑块带通道动作")
 
+    // 色盘底部的最近用色色块：按钮项 + HEX 值 + 套用动作
+    let recentRed = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+    let recentBlue = NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)
+    let pickerWithRecent = SelectionPickerLayout.make(toolbarFrame: expanded.frame, bounds: bounds, recentCount: 2)
+    let recentItems = AccessibilityItems.pickerRecentItems(layout: pickerWithRecent,
+                                                           recentColors: [recentRed, recentBlue])
+    tb.expectEqual(recentItems.count, 2, "色盘最近用色：2 个色块项")
+    tb.expectEqual(recentItems.map(\.role), [.button, .button], "最近用色色块都是按钮")
+    tb.expectEqual(aItem(recentItems, id: "picker.recent.0")?.label, "最近取色 1", "中文：最近用色色块标签")
+    tb.expectEqual(aItem(recentItems, id: "picker.recent.0")?.value, "#FF0000", "最近用色色块 value = HEX 色值")
+    tb.expectEqual(aItem(recentItems, id: "picker.recent.1")?.frame, pickerWithRecent.recentSwatchRects[1],
+                   "最近用色色块 frame = 布局矩形")
+    tb.expectEqual(aItem(recentItems, id: "picker.recent.1")?.action, .pickerPickRecentColor(1),
+                   "最近用色色块带套用颜色动作")
+    tb.expect(AccessibilityItems.pickerRecentItems(layout: picker, recentColors: []).isEmpty,
+              "没有最近用色 → 没有色块项")
+
     tb.expectEqual(AccessibilityLabels.hueDegrees(0), 0, "色相 0 → 0°")
     tb.expectEqual(AccessibilityLabels.hueDegrees(1), 360, "色相 1 → 360°")
     tb.expectEqual(AccessibilityLabels.percent(0.855), 86, "0.855 → 86%")

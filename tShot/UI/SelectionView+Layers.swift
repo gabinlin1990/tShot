@@ -78,6 +78,8 @@ struct ChromeLayerRenderKey: Equatable {
     let pickerHue: CGFloat
     let pickerSaturation: CGFloat
     let pickerValue: CGFloat
+    /// 最近用色色块（变了要重画色盘里那一行）
+    let pickerRecentColors: [NSColor]
     let hoveredToolbarItem: SelectionToolbarItem?
     let canUndo: Bool
     let canRedo: Bool
@@ -430,6 +432,7 @@ extension SelectionView {
             pickerHue: picker.hue,
             pickerSaturation: picker.saturation,
             pickerValue: picker.value,
+            pickerRecentColors: styleStore.recentColors,
             hoveredToolbarItem: hoveredToolbarItem,
             canUndo: history.canUndo,
             canRedo: history.canRedo,
@@ -640,7 +643,8 @@ extension SelectionView {
                 SelectionToolbarPainter.drawToolbar(layout, tools: annotationTools, colors: annotationColors, state: state)
             }
             if let layout = pickerLayout() {
-                SelectionToolbarPainter.drawPicker(layout, hue: picker.hue, saturation: picker.saturation, value: picker.value)
+                SelectionToolbarPainter.drawPicker(layout, hue: picker.hue, saturation: picker.saturation,
+                                                   value: picker.value, recentColors: styleStore.recentColors)
             }
             drawMagnifier()
             drawShortcutToast()

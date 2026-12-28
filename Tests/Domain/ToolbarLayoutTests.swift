@@ -232,6 +232,32 @@ func runToolbarLayoutTests() -> Int {
     tb.expectClose(pickerNearBottom.frame.maxX, bounds.width - 8, "色盘贴右被夹回视图内")
     tb.expect(pickerNearBottom.frame.maxY <= 760 - 6, "下方放不下 → 色盘翻到工具栏上方")
 
+    // MARK: 6.5) 色盘底部的最近用色色块行
+
+    let pickerRecent = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40),
+                                                  bounds: bounds, recentCount: 3)
+    tb.expectEqual(pickerRecent.frame.size, CGSize(width: 144, height: 142),
+                   "有最近用色：色盘面板加高到 144×142")
+    tb.expectEqual(pickerRecent.recentSwatchRects.count, 3, "3 条最近用色 → 3 个色块")
+    tb.expectClose(pickerRecent.wheelRect.maxY, pickerRecent.frame.maxY - 10, "色轮仍贴面板顶部 10pt")
+    tb.expect(pickerRecent.recentSwatchRects.allSatisfy { $0.maxY < pickerRecent.wheelRect.minY },
+              "色块行在色轮下方")
+    tb.expect(pickerRecent.recentSwatchRects.allSatisfy { pickerRecent.frame.contains($0) },
+              "色块都在面板内")
+    tb.expectClose(pickerRecent.recentSwatchRects[0].midX,
+                   pickerRecent.frame.midX - (SelectionPickerLayout.recentSwatchSize
+                                               + SelectionPickerLayout.recentSwatchSpacing),
+                   "3 个色块整行居中")
+    let pickerClamped = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40),
+                                                   bounds: bounds, recentCount: 99)
+    tb.expectEqual(pickerClamped.recentSwatchRects.count, ToolStyleStore.maxRecentColors,
+                   "最近用色色块最多 6 个")
+    let pickerNoRecent = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40),
+                                                    bounds: bounds, recentCount: 0)
+    tb.expectEqual(pickerNoRecent.recentSwatchRects.count, 0, "没有最近用色时不摆色块行")
+    tb.expectEqual(pickerNoRecent.frame.size, CGSize(width: 144, height: 120),
+                   "没有最近用色时面板仍是 144×120")
+
     // MARK: 7) 9 个工具（椭圆 / 直线加入）：整行宽度 + 窄屏不溢出屏幕
 
     let allTools: [AnnotationTool] = [.rectangle, .ellipse, .arrow, .line,
