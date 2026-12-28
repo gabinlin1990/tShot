@@ -2,8 +2,9 @@ import Cocoa
 import QuartzCore
 
 // 选区视图的分层渲染（低内存核心，底图按原始分辨率 1:1 显示）：
-// - 底图（冻结屏原始像素）由 `SnapshotLayer.draw(in:)` 自绘（`Domain/SnapshotLayer.swift`），
-//   不给 `CALayer.contents` 赋整屏 CGImage（那样 CA 会再复制一份整屏位图，见该类注释）；
+// - 底图（冻结屏原始像素）直接 `contents = snapshot.surface`（IOSurface）：CA 直接把这块
+//   surface 交给 WindowServer 合成，不分配图层 backing、不做 `CA::Render::copy_image` 整屏副本，
+//   也不走 `draw(in:)`（CG 往图层 backing 画整屏图会另开整屏 purgeable 缓冲）；
 // - 暗化蒙层 / 选区边框 / 手柄 / 十字线 / 窗口高亮 / 参考线 / 被动跨屏边框 全部是矢量 CAShapeLayer（WindowServer 直接合成，无位图）；
 // - 只有标注、工具栏、色盘、放大镜、角标、toast、速查面板这些「局部内容」画进离屏 2x 位图：
 //   annotationLayer：标注 / 草稿 / 选中手柄（按内容键跳过重画；选区移动、工具栏悬停都不动它）

@@ -156,9 +156,6 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runScreenSnapshotTests(), 0, "冻结快照断言有失败")
     }
 
-    func testSnapshotLayer() {
-        XCTAssertEqual(runSnapshotLayerTests(), 0, "遮罩底图图层渲染断言有失败")
-    }
 
     func testL10nTooltip() {
         XCTAssertEqual(runL10nTooltipTests(), 0, "文案与悬停说明断言有失败")

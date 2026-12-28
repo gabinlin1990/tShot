@@ -124,7 +124,6 @@
     { "path": "Tests/Domain/ColorPickerStateTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/TextEditingStateTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/ScreenSnapshotTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
-    { "path": "Tests/Domain/SnapshotLayerTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/SelectionShortcutsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/SelectionSnapTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/ShelfStoreTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-### 优化（每次截图后不再多留一块整屏 purgeable 缓冲）
+### 优化（每次截图后不再多留一块整屏 purgeable 缓冲；已被下方 IOSurface 方案取代）
 
 - **遮罩底图直接写图层 backing，不再让 CoreGraphics 另建整屏解码 / 转换缓冲**：`SnapshotLayer.draw(in:)` 新增直写路径（`writePixels(of:into:)`）——把快照 mmap 里的原始像素按「整块 backing、1:1 像素、8 位 32bpp、`bitmapInfo` 完全一致」逐行 `memcpy` 进 `ctx.data`；抓屏带显示器 ICC 描述、图层 backing 是 sRGB 时改用 Accelerate（`vImageConverter_CreateWithCGImageFormat` + `vImageConvert_AnyToAny`）就地转换后写进同一块内存。有平移 / 缩放 / 裁剪 / 格式不一致 / 转换失败时一律回退原来的 `CGContext.draw(image:)`，行为不变
   - 起因（实测，本机 `vmmap` 计数）：`ctx.draw(previewImage)` 画进 CA 交给 `draw(in:)` 的图层 backing 时，CoreGraphics 每次都会另开一块**整屏** purgeable 缓冲（`DefaultPurgeableMallocZone`，`PURGE=V`、0 驻留）——4K 屏 31.7MB / 1080p 8.1MB，每张新快照 +1 块，快照释放后也不归还虚拟地址（只增不减）
@@ -13,6 +13,13 @@
   - 改后（同样条件、同一套探针）：3 次「新图 → 画进 CA 图层 backing → 释放」后 purgeable 块数 **0**（改前 1 / 2 / 3 逐次递增，每块 31.7MB）
   - 像素一致性：`Tests/Domain/SnapshotLayerTests.swift` 把直写结果与 `CGContext.draw(image:)` 自己的输出逐字节对拍（同格式 memcpy / P3 → sRGB 转换 / 2x backing + `premultipliedFirst` / y 轴向下叠加转换 / 平移与格式不一致的回退），9 项断言全等
 - 测试：`SnapshotLayerTests` 56 → 65 项，全量 71 组 / 8962 项；`docs/TESTING.md` 已同步计数与说明
+
+### 优化（遮罩底图直接合成快照的 IOSurface：不再分配图层 backing）
+
+- **冻结屏快照存储从 mmap 临时文件换成 IOSurface**：`ScreenSnapshot` 把整屏原始像素直接写进一块 8 位 BGRA 预乘 IOSurface（`IOSurfaceSetValue` 挂上源图色彩空间 / ICC）；`previewImage` 改成借 surface 基址的零拷贝 CGImage（provider retain surface），取色 / 放大镜 / 裁剪 / OCR 接口与行为不变；删除 `MappedMemory`
+- **遮罩底图改成 `baseLayer.contents = snapshot.surface`**（`baseLayer` 回到普通 `CALayer`）：CoreAnimation 把这块 surface 直接交给 WindowServer 合成——不分配图层 backing、不做 `CA::Render::copy_image` 整屏副本、也不走 `draw(in:)`（CG 往图层 backing 画整屏图会另开整屏 purgeable 缓冲）。`SnapshotLayer` 与 `SnapshotLayerTests` 一并删除；截图遮罩与历史编辑窗口共用 `SelectionView`，同时生效
+- 隔离实测（4K 单屏 3840×2160 窗，footprint）：`draw(in:)` 自绘 39.3 → 开 107.0 → 关后 42.2；`contents = IOSurface`（快照像素直接存 surface）39.3 → 开 41.7 → 41.8，`vmmap` 显示该 surface `shared with WindowServer`；旧路 `contents = CGImage` 关后仍 106.8（`Malloc Large (empty)` 31.6MB 不吐）
+- 测试：删除 `SnapshotLayerTests`（65 项）；`ScreenSnapshotTests` 70 项照旧通过；全量 70 组 / 8897 项；`docs/TESTING.md` 已同步计数与说明
 
 ## [1.0.79] - 2026-12-28
 
