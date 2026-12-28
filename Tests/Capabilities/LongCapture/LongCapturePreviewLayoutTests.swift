@@ -16,7 +16,7 @@ func runLongCapturePreviewLayoutTests() -> Int {
     let selection = CGRect(x: 400, y: 200, width: 500, height: 300)
     let left = LongCapturePreviewLayout.panelFrame(selectionScreen: selection, screen: screen)
     tb.expectClose(left.width, 264, "面板宽 264（放得下四个按钮）")
-    tb.expectClose(left.height, 392, "面板高 392（预览视口 240 + 标题 / 方向 / 状态 / 警告 / 按钮行）")
+    tb.expectClose(left.height, 428, "面板高 428（预览视口 240 + 标题 / 方向 / 状态 / 警告 / 操作说明 / 按钮行）")
     tb.expectClose(left.maxX, 400 - 12, "面板右边距选区 12（放左侧）")
     tb.expectClose(left.minX, 124, "面板左边 x = 400 - 12 - 264")
     tb.expectClose(left.midY, selection.midY, "垂直居中对齐选区")
@@ -90,26 +90,29 @@ func runLongCapturePreviewLayoutTests() -> Int {
     tb.expectEqual(LongCapturePreviewLayout.previewDrawRect(canvasSize: CGSize(width: 0, height: 100), viewport: viewport), .zero, "宽 0 → 零矩形")
 
     // ============================================================
-    // MARK: - 面板内部区域（264 × 392）
+    // MARK: - 面板内部区域（264 × 428）
     // ============================================================
 
     let panelBounds = CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize)
     let rects = LongCapturePreviewLayout.rects(in: panelBounds)
 
     for (name, rect) in [("标题", rects.title), ("方向", rects.direction), ("预览", rects.preview),
-                         ("状态", rects.status), ("警告", rects.warning),
+                         ("状态", rects.status), ("警告", rects.warning), ("操作说明", rects.hint),
                          ("完成", rects.finishButton), ("贴图", rects.pinButton),
                          ("保存", rects.saveButton), ("取消", rects.cancelButton)] {
         tb.expect(panelBounds.contains(rect), "\(name) 区域在面板内")
         tb.expect(rect.width > 0 && rect.height > 0, "\(name) 区域尺寸有效")
     }
 
-    // 从上到下：标题 > 方向 > 预览 > 警告 > 状态 > 按钮行
+    // 从上到下：标题 > 方向 > 预览 > 警告 > 状态 > 操作说明 > 按钮行
     tb.expect(rects.title.minY > rects.direction.maxY, "标题在方向上面")
     tb.expect(rects.direction.minY > rects.preview.maxY, "方向在预览上面")
     tb.expect(rects.preview.minY > rects.warning.maxY, "预览在警告上面")
     tb.expect(rects.warning.minY > rects.status.maxY, "警告在状态上面")
-    tb.expect(rects.status.minY > rects.finishButton.maxY, "状态在按钮行上面")
+    tb.expect(rects.status.minY > rects.hint.maxY, "状态在操作说明上面")
+    tb.expect(rects.hint.minY > rects.finishButton.maxY, "操作说明在按钮行上面")
+    tb.expectClose(rects.hint.width, 240, "操作说明宽 = 面板宽 - 2×12")
+    tb.expectClose(rects.hint.height, 28, "操作说明两行高 28")
 
     // 按钮同一行、从左到右：完成 → 贴图 → 保存 → 取消，间距 6
     tb.expectEqual(rects.finishButton.midY, rects.cancelButton.midY, "四个按钮同一行")

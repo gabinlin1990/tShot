@@ -31,8 +31,8 @@ enum LongCaptureOverlayGeometry {
 /// 长截图左侧预览面板的布局（纯几何，不依赖 AppKit，可单测）。
 /// 坐标约定：屏幕/选区用全局屏幕坐标（点，y 向上）；视图内用视图坐标（左下原点）。
 enum LongCapturePreviewLayout {
-    /// 面板尺寸：宽 264（按钮行要放下 完成 / 贴图 / 保存 / 取消 四个按钮），高 392（预览视口 240 高）
-    static let panelSize = CGSize(width: 264, height: 392)
+    /// 面板尺寸：宽 264（按钮行要放下 完成 / 贴图 / 保存 / 取消 四个按钮），高 428（预览视口 240 高 + 常驻两行操作说明）
+    static let panelSize = CGSize(width: 264, height: 428)
     /// 面板与屏幕边缘的最小距离
     static let edge: CGFloat = 10
     /// 面板与选区之间的间隔
@@ -66,13 +66,15 @@ enum LongCapturePreviewLayout {
         return CGRect(x: viewport.minX, y: y, width: viewport.width, height: height)
     }
 
-    /// 面板内部各区域（相对面板 bounds，左下原点；bounds 一般是 264 × 392）
+    /// 面板内部各区域（相对面板 bounds，左下原点；bounds 一般是 264 × 428）
     struct Rects: Equatable {
         let title: CGRect
         let direction: CGRect
         let preview: CGRect
         let status: CGRect
         let warning: CGRect
+        /// 常驻两行操作说明（在选区内滚动拼接 / 退出点取消、Esc 不生效）
+        let hint: CGRect
         let finishButton: CGRect
         let pinButton: CGRect
         let saveButton: CGRect
@@ -90,7 +92,9 @@ enum LongCapturePreviewLayout {
         let pinButton = CGRect(x: saveButton.minX - buttonGap - 48, y: pad, width: 48, height: buttonHeight)
         let finishButton = CGRect(x: pad, y: pad, width: pinButton.minX - buttonGap - pad, height: buttonHeight)
 
-        let status = CGRect(x: pad, y: finishButton.maxY + 8, width: bounds.width - pad * 2, height: 18)
+        // 常驻操作说明：按钮行上方两行（高 28），状态 / 警告依次上移
+        let hint = CGRect(x: pad, y: finishButton.maxY + 8, width: bounds.width - pad * 2, height: 28)
+        let status = CGRect(x: pad, y: hint.maxY + 8, width: bounds.width - pad * 2, height: 18)
         let warning = CGRect(x: pad, y: status.maxY + 2, width: bounds.width - pad * 2, height: 16)
 
         let title = CGRect(x: pad, y: bounds.maxY - pad - 22, width: bounds.width - pad * 2, height: 22)
@@ -108,6 +112,7 @@ enum LongCapturePreviewLayout {
             preview: preview,
             status: status,
             warning: warning,
+            hint: hint,
             finishButton: finishButton,
             pinButton: pinButton,
             saveButton: saveButton,
