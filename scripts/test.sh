@@ -115,6 +115,7 @@ swiftc -O \
   tShot/Capabilities/OCR/OCROptionsStore.swift \
   tShot/Capabilities/Translation/TranslationModels.swift \
   tShot/Capabilities/Translation/TranslationLanguageDetector.swift \
+  tShot/Capabilities/Translation/TranslationHostView.swift \
   tShot/Domain/RecordingOptionsStore.swift \
   tShot/Capabilities/Recording/RecordingModels.swift \
   tShot/Capabilities/Recording/CameraCapture.swift \
@@ -170,6 +171,7 @@ swiftc -O \
   tShot/Domain/LaunchAtLoginStore.swift \
   tShot/Domain/FirstLaunchGuide.swift \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
+  tShot/Domain/MaskFocusPolicy.swift \
   tShot/Domain/PermissionResume.swift \
   tShot/Domain/DiagnosticsReport.swift \
   Tests/Support/TestBed.swift \
