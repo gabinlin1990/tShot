@@ -850,6 +850,15 @@ func runOCRTests() -> Int {
     let barcodeOnly = OCRResult(lines: [], engine: "vision", barcodes: [qr])
     tb.expectEqual(barcodeOnly.displayText, qr.payload, "只有二维码没有文字 → 展示条码内容")
     tb.expect(OCRResult(lines: [], engine: "vision").displayText.isEmpty, "都没有 → 空串")
+    // 顶部条码提示行（让用户知道顺带认出了码）
+    tb.expectEqual(barcodeResult.barcodeNotice, "识别到二维码（QR）", "条码提示：二维码带短码制名（去 VNBarcodeSymbology 前缀）")
+    tb.expect(OCRResult(lines: [], engine: "vision").barcodeNotice == nil, "没有条码 → 无提示行")
+    let ean = OCRBarcode(payload: "6901234567892", symbology: "VNBarcodeSymbologyEAN13", boundingBox: .zero)
+    tb.expectEqual(OCRResult(lines: [], engine: "vision", barcodes: [ean]).barcodeNotice, "识别到条形码（EAN13）",
+                   "条码提示：纯条形码")
+    let mixedCodes = OCRResult(lines: [], engine: "vision", barcodes: [qr, wifiCode, ean])
+    tb.expectEqual(mixedCodes.barcodeNotice, "识别到二维码 / 条形码（QR / EAN13）",
+                   "条码提示：混合码型 + 码制去重")
     tb.expect(OCRHelper.makeRequest(inputPath: "/tmp/a.png", options: helperOptions).detectBarcodes,
              "helper 请求默认顺带检测条码")
     let barcodeData = OCRHelper.encodeResponse(lines: helperLines, barcodes: [qr, wifiCode])

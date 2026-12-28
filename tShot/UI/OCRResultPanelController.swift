@@ -24,11 +24,15 @@ final class OCRResultPanelController: NSWindowController {
     private let refineButton = NSButton(title: "", target: nil, action: nil)
     private let openLinkButton = NSButton(title: "", target: nil, action: nil)
     private let hintLabel = NSTextField(labelWithString: "")
+    /// 顶部条码提示行（识别到二维码 / 条形码时才显示）
+    private let barcodeNoticeLabel = NSTextField(labelWithString: "")
     private let refineSpinner = NSProgressIndicator()
     /// 二维码/条码里的链接（有才显示「打开链接」按钮）
     private var linkURL: URL?
     /// 是否识别到二维码/条码（决定窗口标题）
     private var isBarcode: Bool
+    /// 顶部条码提示文案（「识别到二维码（QR）」；nil = 没识别到码）
+    private var barcodeNotice: String?
     private var copyResetWork: DispatchWorkItem?
 
     // 翻译：只有系统支持离线翻译、且有可用方向时才显示「翻译」开关；
@@ -62,12 +66,14 @@ final class OCRResultPanelController: NSWindowController {
 
     init(text: String, screen: NSScreen?, level: OCRRecognitionLevel? = nil,
          canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false,
+         barcodeNotice: String? = nil,
          translator: (any TextTranslating)? = nil) {
         self.text = text
         self.level = level
         self.canRefine = canRefine
         self.linkURL = linkURL
         self.isBarcode = isBarcode
+        self.barcodeNotice = barcodeNotice
         self.translator = translator
         let panel = OCRPanel(
             contentRect: OCRResultPanelController.panelFrame(on: screen),
@@ -119,10 +125,12 @@ final class OCRResultPanelController: NSWindowController {
     }
 
     /// 精确档识别成功：替换文本、标题去掉「快速档」、收起提示与按钮
-    func applyAccurateResult(_ newText: String, linkURL: URL? = nil, isBarcode: Bool = false) {
+    func applyAccurateResult(_ newText: String, linkURL: URL? = nil, isBarcode: Bool = false,
+                             barcodeNotice: String? = nil) {
         text = newText
         self.linkURL = linkURL
         self.isBarcode = isBarcode
+        applyBarcodeNotice(barcodeNotice)
         setDisplayedText(newText)
         window?.title = Self.panelTitle(level: .accurate, isBarcode: isBarcode)
         isRefining = false
@@ -231,6 +239,14 @@ final class OCRResultPanelController: NSWindowController {
         refreshHint()
         content.addSubview(hintLabel)
 
+        // 顶部条码提示行（识别到二维码 / 条形码时显示，带 qrcode 图标）
+        barcodeNoticeLabel.lineBreakMode = .byTruncatingTail
+        barcodeNoticeLabel.maximumNumberOfLines = 1
+        barcodeNoticeLabel.autoresizingMask = [.width]
+        barcodeNoticeLabel.setAccessibilityIdentifier("ocr.result.barcodeNotice")
+        applyBarcodeNotice(barcodeNotice)
+        content.addSubview(barcodeNoticeLabel)
+
         refineSpinner.style = .spinning
         refineSpinner.controlSize = .small
         refineSpinner.isIndeterminate = true
@@ -312,6 +328,12 @@ final class OCRResultPanelController: NSWindowController {
             hintLabel.frame = NSRect(x: m + 20, y: hintY,
                                      width: bounds.width - m * 2 - 20, height: Metrics.hintHeight)
             cursorY = hintY + Metrics.hintHeight
+        }
+        if !barcodeNoticeLabel.isHidden {
+            let noticeY = cursorY + Metrics.hintGap
+            barcodeNoticeLabel.frame = NSRect(x: m, y: noticeY,
+                                              width: bounds.width - m * 2, height: Metrics.hintHeight)
+            cursorY = noticeY + Metrics.hintHeight
         }
         let scrollY = cursorY + Metrics.contentGap
         let textFrame = NSRect(x: m, y: scrollY,
@@ -555,6 +577,31 @@ final class OCRResultPanelController: NSWindowController {
                                                 range: fullRange)
         }
         textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+    }
+
+    /// 顶部条码提示行：图标 + 「识别到二维码（QR）」；nil 时隐藏
+    private func applyBarcodeNotice(_ notice: String?) {
+        barcodeNotice = notice
+        guard let notice, !notice.isEmpty else {
+            barcodeNoticeLabel.isHidden = true
+            barcodeNoticeLabel.attributedStringValue = NSAttributedString(string: "")
+            return
+        }
+        barcodeNoticeLabel.isHidden = false
+        let composed = NSMutableAttributedString()
+        if let icon = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil) {
+            let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor.secondaryLabelColor]))
+            let attachment = NSTextAttachment()
+            attachment.image = icon.withSymbolConfiguration(config)
+            composed.append(NSAttributedString(attachment: attachment))
+            composed.append(NSAttributedString(string: " "))
+        }
+        composed.append(NSAttributedString(string: notice, attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.secondaryLabelColor
+        ]))
+        barcodeNoticeLabel.attributedStringValue = composed
     }
 
     /// 提示行内容 = 精确识别提示（含失败原因）；没有就隐藏

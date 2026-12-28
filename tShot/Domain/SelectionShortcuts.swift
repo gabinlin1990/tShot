@@ -685,7 +685,7 @@ enum SelectionShortcuts {
         case .redo:
             return L10n.t("重做已撤销的标注", "Redo the undone annotation")
         case .ocr:
-            return L10n.t("识别选区内的文字", "Recognize text in the selection")
+            return L10n.t("识别选区内的文字和二维码 / 条形码", "Recognize text and QR codes / barcodes in the selection")
         case .longCapture:
             return L10n.t("滚动页面并拼接成长图", "Scroll and stitch into a long screenshot")
         case .rotateClockwise:
@@ -745,8 +745,8 @@ enum SelectionShortcuts {
                                  keys: [cancel])
         }
         if autoOCR {
-            return segmentedHint(L10n.t("框选要识别的区域 · 松手自动识别 · %@ 取消",
-                                        "Drag over the text to recognize · Release to run OCR · %@ to cancel"),
+            return segmentedHint(L10n.t("框选文字或二维码 · 松手自动识别 · %@ 取消",
+                                        "Drag over text or a QR code · Release to run OCR · %@ to cancel"),
                                  keys: [cancel])
         }
         if hasValidSelection {

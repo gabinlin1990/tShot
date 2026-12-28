@@ -81,7 +81,8 @@ final class OCRSelectionService {
                 } else {
                     self.present(text: shown, level: options.level, screen: screen,
                                  linkURL: result.openableURL,
-                                 isBarcode: !result.barcodes.isEmpty)
+                                 isBarcode: !result.barcodes.isEmpty,
+                                 barcodeNotice: result.barcodeNotice)
                     onSuccess?()
                 }
             } catch {
@@ -111,7 +112,8 @@ final class OCRSelectionService {
                 } else {
                     self.present(text: shown, level: .accurate, screen: screen,
                                  linkURL: result.openableURL,
-                                 isBarcode: !result.barcodes.isEmpty)
+                                 isBarcode: !result.barcodes.isEmpty,
+                                 barcodeNotice: result.barcodeNotice)
                     onSuccess?()
                 }
             case .failed(let message):
@@ -129,7 +131,8 @@ final class OCRSelectionService {
                     self.fallbackOptions = options
                     self.present(text: fastResult.displayText, level: .fast, screen: screen,
                                  canRefine: true, linkURL: fastResult.openableURL,
-                                 isBarcode: !fastResult.barcodes.isEmpty)
+                                 isBarcode: !fastResult.barcodes.isEmpty,
+                                 barcodeNotice: fastResult.barcodeNotice)
                     onSuccess?()
                 } catch {
                     OCRProgressHUD.shared.hide()
@@ -170,7 +173,8 @@ final class OCRSelectionService {
                 } else {
                     controller.applyAccurateResult(result.displayText,
                                                    linkURL: result.openableURL,
-                                                   isBarcode: !result.barcodes.isEmpty)
+                                                   isBarcode: !result.barcodes.isEmpty,
+                                                   barcodeNotice: result.barcodeNotice)
                     self.fallbackCropped = nil
                     self.fallbackOptions = nil
                 }
@@ -236,7 +240,8 @@ final class OCRSelectionService {
     // MARK: - 浮窗
 
     private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?,
-                         canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false) {
+                         canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false,
+                         barcodeNotice: String? = nil) {
         // 记住遮罩 / 编辑窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 O 才能继续用）
         let maskWindow = NSApp.keyWindow
         let previousResponder = maskWindow?.firstResponder as? NSView
@@ -246,6 +251,7 @@ final class OCRSelectionService {
                                                   canRefine: canRefine,
                                                   linkURL: linkURL,
                                                   isBarcode: isBarcode,
+                                                  barcodeNotice: barcodeNotice,
                                                   translator: TranslationService.makeTranslator())
         controller.onRefine = { [weak self, weak controller] in
             guard let self, let controller else { return }

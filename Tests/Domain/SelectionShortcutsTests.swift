@@ -456,7 +456,7 @@ func runSelectionShortcutsTests() -> Int {
                    "拖拽框选录制区域 · ESC 取消", "中文：遮罩操作提示（录制选区）")
     tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: true,
                                     isMultiWindowPicking: false, hasValidSelection: false),
-                   "框选要识别的区域 · 松手自动识别 · ESC 取消", "中文：遮罩操作提示（全局 OCR）")
+                   "框选文字或二维码 · 松手自动识别 · ESC 取消", "中文：遮罩操作提示（全局 OCR）")
 
     // 操作提示分段（键帽）：键名单独成段、拼起来与纯文本完全一致
     tb.expectEqual(SC.operationHintSegments(isRecordingPicker: false, autoOCR: false,
@@ -478,7 +478,7 @@ func runSelectionShortcutsTests() -> Int {
                    "操作提示分段：Shift 多窗口点选")
     tb.expectEqual(SC.operationHintSegments(isRecordingPicker: false, autoOCR: true,
                                             isMultiWindowPicking: false, hasValidSelection: false),
-                   [.text("框选要识别的区域 · 松手自动识别 · "), .key("ESC"), .text(" 取消")],
+                   [.text("框选文字或二维码 · 松手自动识别 · "), .key("ESC"), .text(" 取消")],
                    "操作提示分段：全局 OCR")
 
     L10n.language = .english
@@ -510,7 +510,7 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.tip(for: .confirm, confirmAction: .save),
                   "Confirm & Save to File… (↩)\nRuns the action set in Capture → Confirm action",
                   "英文：确认悬停说明跟随确认动作（保存）")
-    tb.expectEqual(SC.tip(for: .ocr), "Recognize text in selection (O)\nRecognize text in the selection",
+    tb.expectEqual(SC.tip(for: .ocr), "Recognize text in selection (O)\nRecognize text and QR codes / barcodes in the selection",
                   "英文：OCR 悬停说明带 O")
     tb.expectEqual(SC.tip(for: .longCapture),
                   "Scrolling capture (scroll & stitch) (S)\nScroll and stitch into a long screenshot",
@@ -536,7 +536,7 @@ func runSelectionShortcutsTests() -> Int {
                    "Drag to select recording area · ESC to cancel", "英文：遮罩操作提示（录制选区）")
     tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: true,
                                     isMultiWindowPicking: false, hasValidSelection: false),
-                   "Drag over the text to recognize · Release to run OCR · ESC to cancel",
+                   "Drag over text or a QR code · Release to run OCR · ESC to cancel",
                    "英文：遮罩操作提示（全局 OCR）")
 
     for action in ConfirmAction.allCases {
