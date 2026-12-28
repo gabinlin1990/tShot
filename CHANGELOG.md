@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 优化（每次截图后不再多留一块整屏 purgeable 缓冲）
+
+- **遮罩底图直接写图层 backing，不再让 CoreGraphics 另建整屏解码 / 转换缓冲**：`SnapshotLayer.draw(in:)` 新增直写路径（`writePixels(of:into:)`）——把快照 mmap 里的原始像素按「整块 backing、1:1 像素、8 位 32bpp、`bitmapInfo` 完全一致」逐行 `memcpy` 进 `ctx.data`；抓屏带显示器 ICC 描述、图层 backing 是 sRGB 时改用 Accelerate（`vImageConverter_CreateWithCGImageFormat` + `vImageConvert_AnyToAny`）就地转换后写进同一块内存。有平移 / 缩放 / 裁剪 / 格式不一致 / 转换失败时一律回退原来的 `CGContext.draw(image:)`，行为不变
+  - 起因（实测，本机 `vmmap` 计数）：`ctx.draw(previewImage)` 画进 CA 交给 `draw(in:)` 的图层 backing 时，CoreGraphics 每次都会另开一块**整屏** purgeable 缓冲（`DefaultPurgeableMallocZone`，`PURGE=V`、0 驻留）——4K 屏 31.7MB / 1080p 8.1MB，每张新快照 +1 块，快照释放后也不归还虚拟地址（只增不减）
+  - 定位过程（同一张 3840×2160 图、同一进程内对照）：画进普通 malloc 位图 context **0 块**；画进 CA 的图层 backing（含「用 CA 自己的缓冲指针新建一个普通 CGContext 再画」）**每次新图 +1 块**。块大小 = 图像像素大小（1000×1000 → 3936K）、同一张图重复画不再加（按图像缓存），所以它是 CG 的「解码 + 色彩转换」副本，而不是每次绘制的临时缓冲
+  - 无效的猜测（都测过、都还在 +1 块，注释里也写清了免得再走一遍）：`CGDataProvider` 换成 direct-access（`CGDataProviderDirectCallbacks` / `getBytePointer`）；让源图 `bitmapInfo`、色彩空间与目标完全一致；`setBlendMode(.copy)`；不透明源图（`noneSkipFirst`）；把 CTM 归一成单位矩阵；`NSWindow.colorSpace` 设为源图色彩空间（CA 的 backing 仍是 sRGB）；换 IOSurface 作为目标位图
+  - 改后（同样条件、同一套探针）：3 次「新图 → 画进 CA 图层 backing → 释放」后 purgeable 块数 **0**（改前 1 / 2 / 3 逐次递增，每块 31.7MB）
+  - 像素一致性：`Tests/Domain/SnapshotLayerTests.swift` 把直写结果与 `CGContext.draw(image:)` 自己的输出逐字节对拍（同格式 memcpy / P3 → sRGB 转换 / 2x backing + `premultipliedFirst` / y 轴向下叠加转换 / 平移与格式不一致的回退），9 项断言全等
+- 测试：`SnapshotLayerTests` 56 → 65 项，全量 71 组 / 8962 项；`docs/TESTING.md` 已同步计数与说明
+
 ## [1.0.79] - 2026-12-28
 
 ### 优化（贴图窗口搬到子进程：贴图开着时不再占主进程内存）

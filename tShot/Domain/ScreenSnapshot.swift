@@ -22,6 +22,14 @@ final class ScreenSnapshot {
 
     var pixelSize: CGSize { CGSize(width: pixelWidth, height: pixelHeight) }
 
+    /// 原始像素基址（与 `previewImage` 同一块 mmap）。给 `SnapshotLayer` 直接往图层 backing 拷字节用：
+    /// 走 `CGContext.draw(image:)` 会让 CoreGraphics 另建一整屏 purgeable 转换缓冲（见 `SnapshotLayer` 注释），
+    /// 直接读这块内存则不产生任何 CG 侧分配。**只在快照存活期间有效**（快照释放即 munmap）。
+    var pixelBaseAddress: UnsafeRawPointer { UnsafeRawPointer(mapping.raw) }
+
+    /// 原始像素每行字节数（= `pixelWidth` × 4，`previewImage.bytesPerRow` 同值）
+    var pixelRowBytes: Int { Self.rowByteCount(width: pixelWidth) ?? 0 }
+
     /// 每行字节数（width * 4）；负数 / 溢出返回 nil（避免算术溢出 trap）
     static func rowByteCount(width: Int) -> Int? {
         guard width >= 0 else { return nil }

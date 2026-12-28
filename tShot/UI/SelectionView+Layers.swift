@@ -137,7 +137,7 @@ extension SelectionView {
             baseLayer.masksToBounds = true
             baseLayer.isOpaque = true
             baseLayer.needsDisplayOnBoundsChange = true
-            baseLayer.snapshotImage = snapshot.previewImage
+            baseLayer.snapshot = snapshot
             baseLayer.setNeedsDisplay()
 
             dimLayer.fillColor = NSColor(white: 0, alpha: 0.45).cgColor
@@ -270,7 +270,7 @@ extension SelectionView {
         // 1) 矢量层（底图按原始分辨率 1:1 显示 / 暗化蒙层 / 光标跟随装饰 / 参考线 / 选区边框与手柄）：按状态键差量更新，
         //    不再每次同步都重建全部 path（带阴影的层重设 path 会重算阴影）
         if vectorLayerKeys == nil {
-            baseLayer.snapshotImage = snapshot.previewImage
+            baseLayer.snapshot = snapshot
             baseLayer.setNeedsDisplay()
         }
         let highlightedRect: CGRect? = {
@@ -796,7 +796,7 @@ extension SelectionView {
     func releaseLayerContents() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        baseLayer.snapshotImage = nil
+        baseLayer.snapshot = nil
         annotationLayer.contents = nil
         watermarkLayer.contents = nil
         overlayLayer.contents = nil
