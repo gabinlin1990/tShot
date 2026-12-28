@@ -1090,12 +1090,6 @@ struct ShelfStore {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 
-    /// 条目成品 PNG 在暂存目录里的文件位置；文件名不合法 / 不像合法成品名 → nil。
-    /// 贴图直接拿它当原图来源（`.file(url)`），不必先把整幅解码进内存。
-    func fileURL(for entry: ShelfEntry) -> URL? {
-        containedFileURL(entry.fileName)
-    }
-
     /// 读回某条暂存的图片；文件丢了 / 损坏 / 文件名不合法返回 nil
     func image(for entry: ShelfEntry) -> CGImage? {
         guard let url = containedFileURL(entry.fileName),

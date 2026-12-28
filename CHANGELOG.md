@@ -4,15 +4,6 @@
 
 ## [Unreleased]
 
-### 优化（贴图不再常驻全分辨率解码位图）
-
-- **贴图只留「压缩来源 + 按窗口像素尺寸降采样的显示图」**：新增 `Domain/PinImageSource.swift`（`.data(Data)` 压缩字节 / `.file(URL)` 原图文件 / 临时 `.image(CGImage)` 刚生成还没编码的图），`PinWindowController` 删掉原来那份一直攥着的全尺寸解码位图（4K ≈ 33MB、5K ≈ 59MB），改成 `source` + `pixelSize`（只读元数据由 `CGImageSourceCopyPropertiesAtIndex` 拿，不整幅解码）+ `displayImage`（当前窗口像素尺寸的降采样图，无缓存、不落盘）
-- **显示图跟着窗口像素尺寸走**：init 里按 `pointSize × 屏幕倍率`（封顶到原图像素尺寸，不放大）经 `CGImageSourceCreateThumbnailAtIndex` 解码即缩；缩放 / 拖拽 / 「实际大小」改窗口尺寸后 `windowDidResize` 防抖 ~0.12s，在串行后台队列按 `pinView.bounds × backingScaleFactor` 重解一张（同尺寸跳过，递增 token 防旧结果盖新图），拖动过程中旧图继续用；`PinView.draw` 改用 `CGContext.draw(_:in:)` + `.high` 插值直接画进 bounds（不再每帧 `NSImage(cgImage:size:)`），VoiceOver 标签与状态栏「贴图」菜单照旧报**原图像素尺寸**
-- **复制 / 保存按需临时解码、用完即放**：`copyImage()` 临时 `source.image(maxPixel: 0)` 解一份（解码在后台队列，不占主线程）交 `ScreenshotOutput.copyToPasteboardAsync`，`saveImage()` 同理给 `writePNG`
-- **暂存 / 历史 / 剪贴板贴图不再预先解码整幅**：`ShelfStore` 新增 `fileURL(for:)`，历史窗口「贴到屏幕」、状态栏暂存菜单「贴到屏幕」、「贴图最近一张」的暂存分支都直接 `PinManager.pin(source: .file(url), pixelSize: pointSize:)`；剪贴板分支不再先解 `CGImage`，优先取 `pasteboard.data(forType: .png)`（其次 `.tiff`）当字节来源，像素尺寸读元数据（读不到就跳过）
-- **`PinManager.pin(image:pointSize:near:)` 签名不变**（截图 / 长截图 / 文档编辑等入口照旧）：内部转 `pin(source: .image(image), pixelSize:pointSize:near:)`，随后在全局 utility 队列把这份图解成 PNG 字节、回主线程 `replaceSource(.data)` 换掉临时来源，换掉后整幅位图就没人持有（编码失败保持 `.image` 不变，记日志不崩）
-- 测试：`bash scripts/test.sh` 全绿（70 组 / 8887 项断言，本次未增删断言）
-
 ### 优化（截图后那块 70MB 的抓屏位图不再常驻）
 
 - **关掉选区遮罩 / 历史窗 / 设置窗后立刻把空闲大块内存还给系统**：新增 `MemoryRelief.relieve()`（公开 API `malloc_zone_pressure_relief`），在 `CaptureFlowController.closeMaskWindows()` 与历史截图窗 / 设置窗的 `onClose` 里各调一次

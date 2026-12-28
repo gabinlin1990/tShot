@@ -11,44 +11,25 @@ private let pinLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot
 final class PinWindowController: NSWindowController, NSWindowDelegate {
     /// PinManager 分配的稳定编号：状态栏「贴图」菜单靠它指定操作哪一张
     var id: Int = 0
-    /// 原图来源：压缩字节 / 文件位置 / 临时未编码的图 —— 不常驻解码后的整幅位图
-    private(set) var source: PinImageSource
-    /// 原图像素尺寸（状态栏菜单 / 无障碍标签用）
-    let pixelSize: CGSize
+    let image: CGImage
     /// 100% 时的显示尺寸（点）
     let pointSize: CGSize
-    /// 当前窗口像素尺寸的降采样显示图（不缓存、不落盘；缩放停下后再按新尺寸重算）
-    private(set) var displayImage: CGImage?
     /// 窗口关了以后回调（PinManager 用它把 controller 移出列表）
     var onClose: (() -> Void)?
     /// 用户调了不透明度（记住最后一张的不透明度，新贴图沿用它）
     var onOpacityChanged: ((CGFloat) -> Void)?
 
     private let pinView: PinView
-    /// 改窗口尺寸后的显示图重算排队（~0.12s 防抖）
-    private var resizeWorkItem: DispatchWorkItem?
-    /// 显示图重算的世代号：只有最新一次的结果才准落到 `pinView` 上（防止慢的旧解码盖掉新图）
-    private var displayToken = 0
-    /// 当前 `displayImage` 是按哪个 `maxPixel` 解的（相同就跳过重算）
-    private var displayMaxPixel = 0
-    /// 显示图的解码 / 降采样队列（串行，不卡主线程拖动）
-    private static let displayQueue = DispatchQueue(label: "tShot.pin.display", qos: .userInitiated)
 
-    init(source: PinImageSource, pixelSize: CGSize, pointSize: CGSize, backingScale: CGFloat, frame: CGRect) {
-        self.source = source
-        self.pixelSize = pixelSize
+    init(image: CGImage, pointSize: CGSize, frame: CGRect) {
+        self.image = image
         self.pointSize = pointSize
         self.pinView = PinView(frame: CGRect(origin: .zero, size: frame.size))
 
         let panel = PinPanel(contentRect: frame)
-        let maxPixel = Self.displayMaxPixel(for: pointSize, backingScale: backingScale, pixelSize: pixelSize)
-        displayMaxPixel = maxPixel
-        let initial = source.image(maxPixel: maxPixel)
-        displayImage = initial
         super.init(window: panel)
 
-        pinView.displayImage = initial
-        pinView.pixelSize = pixelSize
+        pinView.image = image
         pinView.baseSize = pointSize
         pinView.onCopy = { [weak self] in self?.copyImage() }
         pinView.onSave = { [weak self] in self?.saveImage() }
@@ -64,23 +45,6 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    // MARK: - 显示图（按窗口像素尺寸降采样）
-
-    /// 换掉原图来源（PinManager 把临时 `.image` 来源在后台编码成 PNG 后换成 `.data`）；
-    /// 显示图不动 —— 屏幕上那张已经按窗口像素尺寸降采样好了。
-    func replaceSource(_ source: PinImageSource) {
-        self.source = source
-    }
-
-    /// 当前窗口需要的显示图长边像素：窗口点尺寸 × 屏幕倍率，封顶到原图像素尺寸（不放大，超过原图就按原图）
-    private static func displayMaxPixel(for size: CGSize, backingScale: CGFloat, pixelSize: CGSize) -> Int {
-        let scale = backingScale > 0 ? backingScale : 2
-        let wanted = Int((max(size.width, size.height) * scale).rounded())
-        let ceiling = Int(max(pixelSize.width, pixelSize.height).rounded())
-        let pixel = ceiling > 0 ? min(wanted, ceiling) : wanted
-        return max(1, pixel)
     }
 
     /// 显示到屏幕上（不抢当前 App 焦点，只在最前）+ 轻微淡入
@@ -165,31 +129,14 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - 动作
 
-    /// 复制到剪贴板：临时按全分辨率解一份，编码完就放（贴图本身只留显示图）
     private func copyImage() {
-        let source = self.source
-        let size = pixelSize
+        let image = self.image
         Task { @MainActor [weak self] in
-            // 整幅解码放后台：4K / 5K 要几十毫秒，别卡住点下 ⌘C 的主线程
-            let image = await Self.decodeFullImage(source)
-            guard let image else {
-                pinLogger.error("贴图复制失败：无法从来源解码原图（\(Int(size.width))×\(Int(size.height))）")
-                return
-            }
             do {
                 _ = try await ScreenshotOutput.copyToPasteboardAsync(image)
                 pinLogger.info("贴图已复制到剪贴板: \(image.width)×\(image.height)")
             } catch {
                 self?.showError(title: L10n.t("复制失败", "Copy failed"), error: error)
-            }
-        }
-    }
-
-    /// 整幅解码（复制 / 保存要全分辨率时用）：放后台队列解，不占主线程
-    private static func decodeFullImage(_ source: PinImageSource) async -> CGImage? {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: source.image(maxPixel: 0))
             }
         }
     }
@@ -207,13 +154,9 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
 
         if panel.runModal() == .OK, let url = panel.url {
-            guard let image = source.image(maxPixel: 0) else {
-                pinLogger.error("贴图保存失败：无法从来源解码原图（\(Int(self.pixelSize.width))×\(Int(self.pixelSize.height))）")
-                return
-            }
             do {
                 try ScreenshotOutput.writePNG(image, to: url)
-                pinLogger.info("贴图已保存到: \(url.path, privacy: .private)（\(Int(self.pixelSize.width))×\(Int(self.pixelSize.height))）")
+                pinLogger.info("贴图已保存到: \(url.path, privacy: .private)（\(self.image.width)×\(self.image.height)）")
             } catch {
                 showError(title: L10n.t("保存失败", "Save failed"), error: error)
             }
@@ -229,58 +172,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - NSWindowDelegate
 
-    /// 窗口尺寸变了（拖拽四角 / 滚轮缩放 / 实际大小 / 换显示器）：防抖后按新的窗口像素尺寸重算显示图
-    func windowDidResize(_ notification: Notification) {
-        scheduleDisplayImageUpdate()
-    }
-
-    /// 排一次显示图重算（~0.12s 防抖）：连续拖动过程中旧图继续用（draw 会缩放到 `bounds` 填满，
-    /// 稍微糊一下可以接受），停下来再解一张刚好够用的
-    private func scheduleDisplayImageUpdate() {
-        resizeWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.updateDisplayImage()
-        }
-        resizeWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
-    }
-
-    /// 按当前窗口尺寸重算显示图：主线程读 `pinView.bounds` 与窗口倍率，解码放串行后台队列
-    private func updateDisplayImage() {
-        resizeWorkItem = nil
-        guard let window else { return }
-        let bounds = pinView.bounds.size
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let maxPixel = Self.displayMaxPixel(for: bounds,
-                                            backingScale: window.backingScaleFactor,
-                                            pixelSize: pixelSize)
-        // 需要的像素尺寸没变（比如 100% 缩到 90% 仍在同一档）→ 不重解
-        guard maxPixel != displayMaxPixel else { return }
-        let previous = displayMaxPixel
-        displayMaxPixel = maxPixel
-        displayToken += 1
-        let token = displayToken
-        let source = self.source
-        Self.displayQueue.async { [weak self] in
-            let image = source.image(maxPixel: maxPixel)
-            DispatchQueue.main.async {
-                guard let self, self.displayToken == token else { return }
-                guard let image else {
-                    // 解码失败：把上次的 maxPixel 记回去，下次尺寸变化还能重试
-                    self.displayMaxPixel = previous
-                    return
-                }
-                self.displayImage = image
-                self.pinView.displayImage = image
-            }
-        }
-    }
-
     func windowWillClose(_ notification: Notification) {
-        // 关窗后不再重算显示图：撤掉排队的重算，递增 token 让在途的降采样结果落地时被丢掉
-        resizeWorkItem?.cancel()
-        resizeWorkItem = nil
-        displayToken += 1
         guard let handler = onClose else { return }
         onClose = nil
         DispatchQueue.main.async {
@@ -311,10 +203,7 @@ private final class PinPanel: NSPanel {
 
 /// 贴图内容视图：画图 + 细边框、拖动/四角等比缩放/滚轮缩放、右键菜单、键盘
 private final class PinView: NSView {
-    /// 当前窗口像素尺寸的降采样显示图
-    var displayImage: CGImage? { didSet { needsDisplay = true } }
-    /// 原图像素尺寸（VoiceOver 标签报它，不报显示图的尺寸）
-    var pixelSize: CGSize = .zero
+    var image: CGImage? { didSet { needsDisplay = true } }
     /// 100% 时的显示尺寸（点）
     var baseSize: CGSize = .zero
     var onCopy: (() -> Void)?
@@ -429,19 +318,15 @@ private final class PinView: NSView {
     // MARK: - 绘制
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let displayImage else { return }
+        guard let image else { return }
+        let displaySize = baseSize.width > 0 && baseSize.height > 0 ? baseSize : bounds.size
 
         // 图按统一面板圆角裁切（与工具栏 / 通知一致）
         let palette = PanelStyle.currentPalette
         let panelPath = PanelStyle.panelPath(in: bounds, borderWidth: palette.borderWidth)
         NSGraphicsContext.saveGraphicsState()
         panelPath.addClip()
-        // 显示图按窗口像素尺寸降采样过，直接画进 bounds（非 flipped 视图方向正确）；
-        // 拖动缩放期间尺寸没跟上，也让 CG 高插值缩放到填满
-        if let context = NSGraphicsContext.current?.cgContext {
-            context.interpolationQuality = .high
-            context.draw(displayImage, in: bounds)
-        }
+        NSImage(cgImage: image, size: displaySize).draw(in: bounds)
         NSGraphicsContext.restoreGraphicsState()
 
         // 细边框：白底截图贴在白页面上也能看出边界（外深 + 统一面板亮边）
@@ -626,8 +511,8 @@ private final class PinView: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { .image }
 
     override func accessibilityLabel() -> String? {
-        guard pixelSize.width > 0, pixelSize.height > 0 else { return L10n.t("贴图", "Pinned image") }
-        return AccessibilityLabels.pin(pixelWidth: Int(pixelSize.width), pixelHeight: Int(pixelSize.height))
+        guard let image else { return L10n.t("贴图", "Pinned image") }
+        return AccessibilityLabels.pin(pixelWidth: image.width, pixelHeight: image.height)
     }
 
     override func accessibilityHelp() -> String? { AccessibilityLabels.pinHelp() }
