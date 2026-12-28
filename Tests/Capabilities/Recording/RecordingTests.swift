@@ -140,7 +140,7 @@ private final class AsyncGate {
 }
 
 /// 启动卡在 await stream.start 上的流：测启动期间 stop/cancel 的等待与回滚
-private final class GatedStartStream: ScreenStreaming {
+private final class GatedStartStream: ScreenStreaming, ScreenStreamReporting {
     private let lock = NSLock()
     private let entered = DispatchSemaphore(value: 0)
     private let gate = AsyncGate()
@@ -148,6 +148,10 @@ private final class GatedStartStream: ScreenStreaming {
     private var _stopCount = 0
     private var frameHandler: ((CMSampleBuffer) -> Void)?
     private var audioHandler: ((CMSampleBuffer) -> Void)?
+    /// 支持上报系统停流（ScreenStreamReporting）
+    var onStreamFailure: ((String) -> Void)?
+    /// 模拟 stopCapture 抛真失败：stop() 时上报这条原因
+    var stopFailureMessage: String?
 
     var startCount: Int {
         lock.lock()
@@ -195,6 +199,9 @@ private final class GatedStartStream: ScreenStreaming {
             _stopCount += 1
             frameHandler = nil
             audioHandler = nil
+        }
+        if let stopFailureMessage {
+            onStreamFailure?(stopFailureMessage)
         }
     }
 }
@@ -780,8 +787,12 @@ func runRecordingTests() -> Int {
         tb.expect(startError != nil, "被停止打断的 start 抛错")
         if let stopError {
             tb.expectEqual(stopError as? RecordingError, .notRecording, "启动中 stop → notRecording")
+            tb.expect(ScreenRecorder.isCancellation(stopError), "启动中 stop 的 notRecording 识别为正常取消")
         } else {
             tb.expect(false, "启动中 stop 应以 notRecording 失败")
+        }
+        if let startError {
+            tb.expect(ScreenRecorder.isCancellation(startError), "启动被停止打断的 start 错误识别为正常取消")
         }
         tb.expect(!gatedRecorder.isRecording, "启动被取消后不发布 recording=true（无幽灵录制）")
         tb.expectEqual(gatedStream.stopCount, 1, "回滚停止已启动的抓屏流")
@@ -906,6 +917,135 @@ func runRecordingTests() -> Int {
         tb.expect(deinitStopSemaphore.wait(timeout: .now() + 3) == .success, "deinit 兜底停止抓屏流")
         tb.expect(deinitCancelSemaphore.wait(timeout: .now() + 3) == .success, "deinit 兜底取消写入器")
         tb.expect(!deinitWriter.finished, "deinit 兜底不调用 finish")
+    }
+
+    // MARK: 流错误判读 / 取消识别（ScreenCaptureKit 停流错误不静默吞掉）
+    do {
+        let domain = ScreenStreamErrorClassification.streamErrorDomain
+        tb.expectEqual(domain, "com.apple.ScreenCaptureKit.SCStreamErrorDomain", "SCStreamErrorDomain 常量值")
+        tb.expect(ScreenStreamErrorClassification.isAlreadyStopped(NSError(domain: domain, code: -3808)),
+                  "AttemptToStopStreamState(-3808) 视为已停")
+        tb.expect(ScreenStreamErrorClassification.isAlreadyStopped(NSError(domain: domain, code: -3817)),
+                  "UserStopped(-3817) 视为已停")
+        tb.expect(ScreenStreamErrorClassification.isAlreadyStopped(NSError(domain: domain, code: -3821)),
+                  "SystemStoppedStream(-3821) 视为已停")
+        tb.expect(!ScreenStreamErrorClassification.isAlreadyStopped(NSError(domain: domain, code: -3811)),
+                  "InternalError(-3811) 不算已停")
+        tb.expect(!ScreenStreamErrorClassification.isAlreadyStopped(NSError(domain: NSPOSIXErrorDomain, code: -3808)),
+                  "别的错误域同码不算已停")
+        tb.expect(!ScreenStreamErrorClassification.isAlreadyStopped(RecordingError.streamFailed("x")),
+                  "RecordingError 不算已停")
+        tb.expectEqual(ScreenStreamErrorClassification.message(for: RecordingError.streamFailed("abc")),
+                       "抓屏失败：abc", "错误描述优先取 LocalizedError")
+        let rawError = NSError(domain: "TestDomain", code: 7,
+                               userInfo: [NSLocalizedDescriptionKey: "模拟系统错误"])
+        tb.expectEqual(ScreenStreamErrorClassification.message(for: rawError), "模拟系统错误", "普通 NSError 取 localizedDescription")
+
+        tb.expect(ScreenRecorder.isCancellation(RecordingError.notRecording), "notRecording 识别为正常取消")
+        tb.expect(!ScreenRecorder.isCancellation(RecordingError.streamFailed("x")), "streamFailed 不算正常取消")
+        tb.expect(!ScreenRecorder.isCancellation(RecordingError.emptyRecording), "emptyRecording 不算正常取消")
+        tb.expect(!ScreenRecorder.isCancellation(RecordingError.writerFailed("x")), "writerFailed 不算正常取消")
+    }
+
+    // MARK: 流被系统停掉 / 停流失败：错误传给上层，stop() 抛错不静默截断
+    do {
+        // 1) 录制中系统停流（didStopWithError）：回调上层 + stop() 抛 streamFailed
+        let failStream = GatedStartStream()
+        let failWriter = MockWriter()
+        let failRecorder = ScreenRecorder(stream: failStream, makeWriter: { _ in failWriter })
+        var reported: [RecordingError] = []
+        failRecorder.onStreamFailure = { reported.append($0) }
+        let startSemaphore = DispatchSemaphore(value: 0)
+        var startFailure: Error?
+        Task {
+            do {
+                try await failRecorder.start(region: region, outputURL: outputURL)
+            } catch {
+                startFailure = error
+            }
+            startSemaphore.signal()
+        }
+        tb.expect(failStream.waitUntilStartEntered(), "流失败测试：start 卡在等流启动")
+        failStream.releaseStart()
+        tb.expect(startSemaphore.wait(timeout: .now() + 5) == .success, "流失败测试：start 完成")
+        tb.expect(startFailure == nil, "流失败测试：正常进入录制")
+        tb.expect(failRecorder.isRecording, "流失败测试：首轮进入录制")
+        tb.expect(reported.isEmpty, "流失败测试：正常启动不上报")
+        if let frame = rMockSampleBuffer(ptsSeconds: 0) { failStream.emit(frame) }
+        tb.expect(failRecorder.streamFailureDescription == nil, "流失败测试：初始没有流失败")
+        failStream.onStreamFailure?("屏幕录制权限被收回")
+        tb.expectEqual(failRecorder.streamFailureDescription, "屏幕录制权限被收回", "录制中流失败记下原因")
+        tb.expectEqual(reported, [.streamFailed("屏幕录制权限被收回")], "录制中流失败立刻回调上层")
+        if case .failure(let error) = rRun({ try await failRecorder.stop() }) {
+            tb.expectEqual(error as? RecordingError, .streamFailed("屏幕录制权限被收回"), "流失败后 stop() 抛 streamFailed")
+        } else {
+            tb.expect(false, "流失败后 stop() 应抛错而不是静默返回截断成片")
+        }
+        tb.expect(failWriter.finished, "流失败后 stop() 仍会收尾写入器（保留已有帧）")
+        tb.expect(!failRecorder.isRecording, "流失败 stop 后回到未录制")
+        tb.expectEqual(failStream.stopCount, 1, "流失败 stop 调用了流 stop")
+
+        // 2) stop() 进行中 stopCapture 抛真错误（流在 stop() 里上报）：记下原因并在收尾后抛 streamFailed
+        let stopErrStream = GatedStartStream()
+        let stopErrWriter = MockWriter()
+        let stopErrRecorder = ScreenRecorder(stream: stopErrStream, makeWriter: { _ in stopErrWriter })
+        let seStart = DispatchSemaphore(value: 0)
+        Task {
+            _ = try? await stopErrRecorder.start(region: region, outputURL: outputURL)
+            seStart.signal()
+        }
+        tb.expect(stopErrStream.waitUntilStartEntered(), "停流失败：start 卡在等流启动")
+        stopErrStream.releaseStart()
+        tb.expect(seStart.wait(timeout: .now() + 5) == .success, "停流失败：start 完成")
+        if let frame = rMockSampleBuffer(ptsSeconds: 0) { stopErrStream.emit(frame) }
+        stopErrStream.stopFailureMessage = "停流失败：模拟错误"
+        if case .failure(let error) = rRun({ try await stopErrRecorder.stop() }) {
+            tb.expectEqual(error as? RecordingError, .streamFailed("停流失败：模拟错误"), "停流失败后 stop() 抛 streamFailed")
+        } else {
+            tb.expect(false, "停流失败后 stop() 应抛错")
+        }
+        tb.expect(stopErrWriter.finished, "停流失败后仍收尾写入器（不丢已有帧）")
+        tb.expectEqual(stopErrRecorder.streamFailureDescription, "停流失败：模拟错误", "停流失败原因留在 streamFailureDescription")
+
+        // 4) 启动中系统停流：start 抛 streamFailed（不当成「启动已取消」），回滚取消写入器
+        let startPhaseStream = GatedStartStream()
+        let startPhaseWriter = MockWriter()
+        let startPhaseRecorder = ScreenRecorder(stream: startPhaseStream, makeWriter: { _ in startPhaseWriter })
+        let spStart = DispatchSemaphore(value: 0)
+        var spError: Error?
+        Task {
+            do {
+                try await startPhaseRecorder.start(region: region, outputURL: outputURL)
+            } catch {
+                spError = error
+            }
+            spStart.signal()
+        }
+        tb.expect(startPhaseStream.waitUntilStartEntered(), "启动中停流：start 卡在等流启动")
+        startPhaseStream.onStreamFailure?("启动中系统停流")
+        tb.expectEqual(startPhaseRecorder.streamFailureDescription, "启动中系统停流", "启动中流失败也记下原因")
+        startPhaseStream.releaseStart()
+        tb.expect(spStart.wait(timeout: .now() + 5) == .success, "启动中停流：start 结束")
+        if let spError {
+            tb.expectEqual(spError as? RecordingError, .streamFailed("启动中系统停流"),
+                           "启动中系统停流 → start 抛 streamFailed")
+            tb.expect(!ScreenRecorder.isCancellation(spError), "流失败不被当成正常取消")
+        } else {
+            tb.expect(false, "启动中系统停流应抛错")
+        }
+        tb.expect(!startPhaseRecorder.isRecording, "启动中系统停流不发布录制")
+        tb.expect(startPhaseWriter.cancelled, "启动中系统停流回滚取消写入器")
+        tb.expectEqual(startPhaseStream.stopCount, 1, "启动中系统停流回滚停流")
+
+        // 5) 流已停止之后迟到的上报不覆盖 / 不再回调
+        let lateStream = GatedStartStream()
+        let lateWriter = MockWriter()
+        let lateRecorder = ScreenRecorder(stream: lateStream, makeWriter: { _ in lateWriter })
+        var lateReported: [RecordingError] = []
+        lateRecorder.onStreamFailure = { lateReported.append($0) }
+        lateStream.onStreamFailure?("空闲时的上报")
+        tb.expect(lateRecorder.streamFailureDescription == nil, "空闲时流上报被忽略")
+        tb.expect(lateReported.isEmpty, "空闲时流上报不回调上层")
     }
 
     // MARK: GIF 写入器（ImageIO 真实编码：抽帧 / 延迟量化 / 循环 / 无音频）

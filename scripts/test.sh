@@ -93,6 +93,8 @@ swiftc -O \
   tShot/Domain/SelectionOverlayLayout.swift \
   tShot/Domain/HistoryStack.swift \
   tShot/Domain/HotKeyConfig.swift \
+  tShot/Domain/HotKeyRecording.swift \
+  tShot/Domain/HotKeyApply.swift \
   tShot/Domain/SelectionShortcuts.swift \
   tShot/Domain/StatusBarVisibility.swift \
   tShot/Domain/StatusBarIcon.swift \
@@ -142,10 +144,7 @@ swiftc -O \
   tShot/Capabilities/Recording/RecordingTrimmer.swift \
   tShot/Domain/RecordingTrim.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
-  tShot/Domain/AutoScrollPlan.swift \
-  tShot/Domain/AutoScrollTicker.swift \
   tShot/Domain/BoundedFrameQueue.swift \
-  tShot/Domain/AutoScrollFeature.swift \
   tShot/Domain/LongCaptureStreamFeature.swift \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/SemVer.swift \
@@ -174,6 +173,7 @@ swiftc -O \
   tShot/Domain/ColorCopyFormatStore.swift \
   tShot/Domain/RecentColorStore.swift \
   tShot/Domain/ColorPickerOverlayLayout.swift \
+  tShot/Domain/OCRPanelLayout.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \
   Tests/Domain/HistoryTests.swift \
@@ -185,13 +185,9 @@ swiftc -O \
   Tests/Capabilities/LongCapture/StitchTests.swift \
   Tests/Capabilities/LongCapture/BlockRegistrationTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \
-  Tests/Capabilities/LongCapture/PixelClosedLoopTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureCaptureTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureStreamTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
-  Tests/Domain/AutoScrollPlanTests.swift \
-  Tests/Domain/AutoScrollLoopTests.swift \
-  Tests/Domain/AutoScrollTickerTests.swift \
   Tests/Capabilities/LongCapture/CanvasBufferTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/DocumentModelTests.swift \
@@ -226,6 +222,7 @@ swiftc -O \
   Tests/Domain/OutputFormatTests.swift \
   Tests/Domain/ThumbnailNotificationTests.swift \
   Tests/Domain/HotKeyConflictTests.swift \
+  Tests/Domain/HotKeyRecordingTests.swift \
   Tests/Domain/ConfigRobustnessTests.swift \
   Tests/Domain/LaunchGuideDiagnosticsTests.swift \
   Tests/Domain/StatusBarVisibilityTests.swift \
@@ -242,6 +239,7 @@ swiftc -O \
   Tests/Capabilities/Translation/TranslationTests.swift \
   Tests/Domain/ColorToolsTests.swift \
   Tests/Domain/AutomationCommandTests.swift \
+  Tests/Domain/OCRPanelLayoutTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 

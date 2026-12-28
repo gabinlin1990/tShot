@@ -21,17 +21,15 @@ private let testRunners: [() -> Int] = [
     runShelfStoreTests, runCrossScreenComposeTests, runCrossScreenStitchTests,
     runCrossScreenCombineTests, runMultiWindowCaptureTests,
     runPinOpacityTests, runOutputPreferencesTests, runOutputFormatTests,
-    runThumbnailNotificationTests, runHotKeyConflictTests, runConfigRobustnessTests,
+    runThumbnailNotificationTests, runHotKeyConflictTests, runHotKeyRecordingArbiterTests, runHotKeyApplyTests, runConfigRobustnessTests,
     runLaunchGuideDiagnosticsTests, runUpdateTests, runWindowCapturePickerTests,
-    runRecordingTrimTests, runRecordingTrimExportTests, runAutoScrollPlanTests,
-    runAutoScrollLoopTests,
-    runAutoScrollTickerTests,
-    runPixelClosedLoopTests,
+    runRecordingTrimTests, runRecordingTrimExportTests,
     runOutputTransformTests, runFileNameTemplateTests, runColorToolsTests,
     runVersionedSnapshotStoreTests, runSettingsFormLayoutTests, runTranslationTests,
     runAutomationCommandTests,
     runAccessibilityAuditTests,
     runPermissionResumeTests,
+    runOCRPanelLayoutTests,
 ]
 var failedCount = 0
 for runner in testRunners {

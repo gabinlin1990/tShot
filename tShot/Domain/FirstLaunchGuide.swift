@@ -88,10 +88,10 @@ enum FirstLaunchGuide {
                "Menu bar icon → “Settings…” (⌘,); when hidden, open tShot.app again.")
     }
 
-    /// 其他按需权限怎么给（辅助功能 / 麦克风）
+    /// 其他按需权限怎么给（录屏旁白要用麦克风）
     static func otherPermissionsHint() -> String {
-        L10n.t("长截图自动滚动需「辅助功能」（系统设置 → 隐私与安全性 → 辅助功能）；录屏旁白首次开启「麦克风」时按系统提示允许。",
-               "Auto-scroll: System Settings → Privacy & Security → Accessibility. Microphone: allow when asked.")
+        L10n.t("录屏旁白首次开启「麦克风」时按系统提示允许。",
+               "Microphone: allow when asked the first time a recording uses it.")
     }
 
     /// 底部说明

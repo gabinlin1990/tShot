@@ -37,6 +37,10 @@ final class RecordingFlowController {
     private var activeOutputPreferences: RecordingOutputPreferences?
     private var countdownTask: Task<Void, Never>?
     private var isFinishing = false
+    /// 本次录制是否已经发过 onRecordingDidEnd（幂等：开录失败 / 停止 / 取消共用，一次录制只通知一次）
+    private var didNotifyRecordingDidEnd = false
+    /// 本次录制是否已经弹过录制失败弹窗（开录失败 / 收尾失败只弹一次，不双弹窗）
+    private var didShowRecordingError = false
     /// 正在等麦克风权限结果（.notDetermined 的异步 requestAccess）：期间忽略重复点「开始录制」
     private var isResolvingMicrophone = false
     /// 正在等摄像头权限结果（同上）
@@ -201,7 +205,8 @@ final class RecordingFlowController {
             }
             maskWindows.append(window)
         }
-        MaskEscapeMonitor.shared.start { [weak self] in
+        // 焦点看门狗：遮罩存续期间 App 被抢走激活时自动拉回前台，Esc 始终能退出
+        MaskFocusKeeper.shared.start { [weak self] in
             self?.cancelAll()
         }
     }
@@ -400,10 +405,19 @@ final class RecordingFlowController {
                               preferences: RecordingOutputPreferences) {
         guard recorder == nil, !isFinishing else { return }
         activeOutputPreferences = preferences
+        didNotifyRecordingDidEnd = false
+        didShowRecordingError = false
         let overlayState = RecordingOverlayState()
         overlay = overlayState
         let screenRecorder = ScreenRecorder.live(overlay: overlayState)
         recorder = screenRecorder
+        // 录制中抓屏流被系统停掉 / 停流失败：立刻收尾报错，不让计时和状态栏继续假装在录
+        screenRecorder.onStreamFailure = { [weak self, weak screenRecorder] error in
+            DispatchQueue.main.async {
+                guard let self, let screenRecorder else { return }
+                self.handleStreamFailure(error, from: screenRecorder)
+            }
+        }
 
         // 页面上不留控制条：停止按钮交给状态栏；只留录屏区边框每 5 秒闪一下（点击穿透、不录进视频）
         let beganAt = Date()
@@ -416,7 +430,7 @@ final class RecordingFlowController {
         clickHighlight = highlight
         panel?.close()
         panel = nil
-        onRecordingDidStart?(beganAt)
+        notifyRecordingDidStart(beganAt)
         recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) quality=\(options.quality.rawValue, privacy: .public) countdown=\(options.countdownSeconds) cursor=\(options.showsCursor) systemAudio=\(options.capturesSystemAudio) microphone=\(options.capturesMicrophone) format=\(preferences.videoFormat.rawValue, privacy: .public) output=\(preferences.formatSummary, privacy: .public)")
 
         Task { @MainActor in
@@ -427,6 +441,7 @@ final class RecordingFlowController {
                 self.startAuxiliaryOverlays(region: region, options: options,
                                             preferences: preferences, recorder: screenRecorder)
             } catch {
+                screenRecorder.onStreamFailure = nil
                 self.recorder = nil
                 self.recordingURL = nil
                 self.activeOutputPreferences = nil
@@ -438,10 +453,43 @@ final class RecordingFlowController {
                 self.framePanel = nil
                 self.clickHighlight?.stop()
                 self.clickHighlight = nil
-                self.onRecordingDidEnd?()
-                self.showError(error)
+                self.notifyRecordingDidEndIfNeeded()
+                // 开录途中被点停止（正常取消）：不弹错误框，停止那边也只按取消收尾
+                if !ScreenRecorder.isCancellation(error) {
+                    self.reportRecordingErrorOnce(error)
+                }
             }
         }
+    }
+
+    // MARK: - 开始 / 结束通知与错误上报（幂等）
+
+    /// 录制真正开始：通知上层（状态栏停止按钮出现），并复位本次录制的「已通知结束」标记
+    private func notifyRecordingDidStart(_ date: Date) {
+        didNotifyRecordingDidEnd = false
+        onRecordingDidStart?(date)
+    }
+
+    /// 通知本次录制结束（幂等）：开录失败 / 停止 / 取消任一先到先发，后到的直接忽略
+    private func notifyRecordingDidEndIfNeeded() {
+        guard !didNotifyRecordingDidEnd else { return }
+        didNotifyRecordingDidEnd = true
+        onRecordingDidEnd?()
+    }
+
+    /// 录制失败弹窗（每次录制只弹一次）：开录失败与停止收尾失败可能同时被 catch 到，避免双弹窗
+    private func reportRecordingErrorOnce(_ error: Error) {
+        guard !didShowRecordingError else { return }
+        didShowRecordingError = true
+        showError(error)
+    }
+
+    /// 录制中抓屏流被系统停掉 / 停流失败（权限被收回、屏幕配置变化等）：
+    /// 立即走停止收尾 → 收尾时把流错误抛给上层并弹一次错，而不是计时照跑、文件悄悄截断
+    private func handleStreamFailure(_ error: Error, from screenRecorder: ScreenRecorder) {
+        guard recorder === screenRecorder, !isFinishing else { return }
+        recordingFlowLogger.error("录制中抓屏流异常结束，立即停止收尾：\(error.localizedDescription, privacy: .private)")
+        stopRecording()
     }
 
     // MARK: - 录制中叠加辅助（实时标注 / 按键显示 / 音量表）
@@ -498,10 +546,11 @@ final class RecordingFlowController {
         clickHighlight?.stop()
         clickHighlight = nil
         stopAuxiliaryOverlays()
-        onRecordingDidEnd?()
+        notifyRecordingDidEndIfNeeded()
 
         Task { @MainActor in
             defer {
+                screenRecorder.onStreamFailure = nil
                 self.isFinishing = false
                 self.recorder = nil
                 self.recordingURL = nil
@@ -516,12 +565,18 @@ final class RecordingFlowController {
                 self.showPreview(result, preferences: preferences)
             } catch {
                 // 走到这里说明 ScreenRecorder.stop() 自己抛了错：出片成功后不再有可抛错步骤，
-                // 抛错只可能是「写入器失败 / 一帧都没录到（写入器已自行删掉半成品）」「其实没在录（没有成品）」，
+                // 抛错只可能是「写入器失败 / 一帧都没录到（写入器已自行删掉半成品）」「抓屏流被系统停掉」
+                // 「开录还没完成就点了停止（正常取消，不是失败）」。
+                if ScreenRecorder.isCancellation(error) {
+                    // 开录途中点停止：start 已回滚（清理在 beginCapture 的 catch 里），不弹错误框
+                    recordingFlowLogger.info("停止录制：开录尚未完成，按取消收尾（不弹错）")
+                    return
+                }
                 // 清理的只是空占位或半成品，不会误删唯一成品
                 if let url = self.recordingURL {
                     try? FileManager.default.removeItem(at: url)
                 }
-                self.showError(error)
+                self.reportRecordingErrorOnce(error)
             }
         }
     }
@@ -541,6 +596,12 @@ final class RecordingFlowController {
 
     /// 放弃这次录屏（选区阶段 ESC / 右键 / 倒计时点 ✕ / 出错）
     private func cancelAll() {
+        // 停止收尾在飞（stopRecording 的 Task 还在 finish 写文件）：不能再 cancel() 并删它正在写的文件，
+        // 交给那次停止收尾统一决定（成功进预览、失败才删半成品）
+        guard !isFinishing else {
+            recordingFlowLogger.info("取消录屏：停止收尾正在进行，忽略本次取消")
+            return
+        }
         closeMaskWindows()
         countdownTask?.cancel()
         countdownTask = nil
@@ -558,7 +619,8 @@ final class RecordingFlowController {
         if let screenRecorder = recorder {
             recorder = nil
             isFinishing = true
-            onRecordingDidEnd?()
+            screenRecorder.onStreamFailure = nil
+            notifyRecordingDidEndIfNeeded()
             let url = recordingURL
             recordingURL = nil
             Task { @MainActor in
@@ -605,7 +667,7 @@ final class RecordingFlowController {
     }
 
     private func closeMaskWindows() {
-        MaskEscapeMonitor.shared.stop()
+        MaskFocusKeeper.shared.stop()
         for window in maskWindows {
             window.close()
             // 立刻断开窗口对 SelectionView（快照）的引用，不等 AppKit 释放窗口（与截图流程一致）

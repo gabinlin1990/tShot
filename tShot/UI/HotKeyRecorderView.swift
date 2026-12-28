@@ -2,21 +2,23 @@ import Cocoa
 
 /// 快捷键录制框：点击后进入录制状态，按下新组合键即生效；Esc 取消。
 /// 录制期间用本地事件监听取键（连 ⌘ 组合也能接管，不会触发菜单快捷键）。
+/// 全局同一时刻只允许一个录制框在录制（`HotKeyRecordingArbiter`）：点开新录制框会先把旧的取消掉。
 /// 与别的槽位冲突时：红边 + 红字提示，**拒绝保存**并继续录制（原值不变，可按 Esc 退出）。
-final class HotKeyRecorderView: NSView {
+final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
     var config: HotKeyConfig {
         didSet { needsDisplay = true }
     }
 
     /// 开始/结束录制（外部据此临时停用/恢复全局热键）
     var onRecordingStateChange: ((Bool) -> Void)?
-    /// 录到合规的新快捷键
-    var onRecorded: ((HotKeyConfig) -> Void)?
+    /// 录到合规的新快捷键。返回 nil = 已生效；返回文案 = 全局注册失败（如被别的 App 占用），
+    /// 录制框回滚为原快捷键并红字提示。
+    var onRecorded: ((HotKeyConfig) -> String?)?
     /// 录制到新组合后的校验：返回错误文案 = 拒绝保存（冲突），nil = 接受
     var onValidate: ((HotKeyConfig) -> String?)?
 
     private(set) var isRecording = false
-    /// 冲突提示文案（非 nil 时框显示红边 + 红字）
+    /// 提示文案（非 nil 时框显示红边 + 红字）：冲突拒绝 / 注册失败
     private(set) var rejectionText: String?
     private var eventMonitor: Any?
 
@@ -79,13 +81,26 @@ final class HotKeyRecorderView: NSView {
         beginRecording()
     }
 
-    /// 外部取消录制（窗口关闭/失焦时）
+    /// 外部取消录制（窗口关闭/失焦/切页/被别的录制框顶替时）；顺带清掉上次的失败提示
     func cancelRecording() {
+        let hadRejection = rejectionText != nil
+        rejectionText = nil
         endRecording()
+        if hadRejection { needsDisplay = true }
+    }
+
+    /// 外部把一次注册失败显示在框上（红边 + 红字），例如「恢复默认」时默认键位被别的 App 占用
+    func showFailure(_ message: String) {
+        rejectionText = message
+        NSSound.beep()
+        needsDisplay = true
     }
 
     private func beginRecording() {
         guard !isRecording else { return }
+        // 全局唯一当前录制者：先把别的录制框取消掉（它会在 cancelRecording 里移除自己的 local monitor），
+        // 保证同一时刻只有一个按键监听在吞事件
+        HotKeyRecordingArbiter.shared.begin(self)
         isRecording = true
         rejectionText = nil
         window?.invalidateCursorRects(for: self)
@@ -113,9 +128,17 @@ final class HotKeyRecorderView: NSView {
                 return
             }
             rejectionText = nil
+            let previous = config
             config = candidate
             endRecording()
-            onRecorded?(candidate)
+            if let failure = onRecorded?(candidate) {
+                // 全局注册失败（如被别的 App 占用）：回滚显示 + 红字提示，不静默
+                config = previous
+                rejectionText = failure
+                NSSound.beep()
+                needsDisplay = true
+                shake()
+            }
         } else {
             NSSound.beep()                // 没带 ⌘/⌥/⌃ 或不支持的键：提示重按
         }
@@ -140,6 +163,7 @@ final class HotKeyRecorderView: NSView {
             self.eventMonitor = nil
         }
         window?.invalidateCursorRects(for: self)
+        HotKeyRecordingArbiter.shared.end(self)
         onRecordingStateChange?(false)
         needsDisplay = true
     }

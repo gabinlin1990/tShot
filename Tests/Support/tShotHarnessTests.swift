@@ -84,22 +84,6 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runCanvasBufferTests(), 0, "画布存储断言有失败")
     }
 
-    func testAutoScrollPlan() {
-        XCTAssertEqual(runAutoScrollPlanTests(), 0, "自动滚动决策断言有失败")
-    }
-
-    func testAutoScrollLoop() {
-        XCTAssertEqual(runAutoScrollLoopTests(), 0, "自动滚动闭环仿真断言有失败")
-    }
-
-    func testAutoScrollTicker() {
-        XCTAssertEqual(runAutoScrollTickerTests(), 0, "自动滚动一拍接线断言有失败")
-    }
-
-    func testPixelClosedLoop() {
-        XCTAssertEqual(runPixelClosedLoopTests(), 0, "自动滚动像素级闭环断言有失败")
-    }
-
     func testOCRCrop() {
         XCTAssertEqual(runOCRCropTests(), 0, "OCR 裁剪断言有失败")
     }
@@ -282,5 +266,17 @@ final class tShotHarnessTests: XCTestCase {
 
     func testPermissionResume() {
         XCTAssertEqual(runPermissionResumeTests(), 0, "授权后自动继续（偏好 / 等待状态机）断言有失败")
+    }
+
+    func testHotKeyRecordingArbiter() {
+        XCTAssertEqual(runHotKeyRecordingArbiterTests(), 0, "热键录制互斥仲裁断言有失败")
+    }
+
+    func testHotKeyApply() {
+        XCTAssertEqual(runHotKeyApplyTests(), 0, "热键注册失败回滚断言有失败")
+    }
+
+    func testOCRPanelLayout() {
+        XCTAssertEqual(runOCRPanelLayoutTests(), 0, "OCR 按钮条 / 译文浮窗定位断言有失败")
     }
 }

@@ -13,6 +13,10 @@ final class RecordingCompositor {
     private let regionSize: CGSize
     /// 叠加内容状态柜（主线程写、合成线程读）
     private let overlay: RecordingOverlayState
+    /// 输出像素缓冲池（按尺寸缓存）：避免每帧 CVPixelBufferCreate 分配 IOSurface。
+    /// 只由调用 composite 的帧写入队列（ScreenRecorder.frameQueue）串行访问。
+    private var pixelBufferPool: CVPixelBufferPool?
+    private var poolPixelSize: RecordingPixelSize?
 
     init(regionSize: CGSize, overlay: RecordingOverlayState) {
         self.regionSize = regionSize
@@ -99,7 +103,19 @@ final class RecordingCompositor {
         return status == noErr ? output : nil
     }
 
+    /// 从按尺寸缓存的 CVPixelBufferPool 取一块输出缓冲（池里没有空闲块时会自动再分配，不覆盖仍在写盘的帧）
     private func makePixelBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+        let size = RecordingPixelSize(width: width, height: height)
+        if pixelBufferPool == nil || poolPixelSize != size {
+            pixelBufferPool = Self.makePool(width: width, height: height)
+            poolPixelSize = size
+        }
+        if let pixelBufferPool {
+            var buffer: CVPixelBuffer?
+            let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pixelBufferPool, &buffer)
+            if status == kCVReturnSuccess, let buffer { return buffer }
+        }
+        // 池创建 / 取块失败（极少）：退回一次性创建，保证这一帧照常叠加
         let attributes: [String: Any] = [
             kCVPixelBufferIOSurfacePropertiesKey as String: [:]
         ]
@@ -108,6 +124,24 @@ final class RecordingCompositor {
                                          kCVPixelFormatType_32BGRA,
                                          attributes as CFDictionary, &buffer)
         return status == kCVReturnSuccess ? buffer : nil
+    }
+
+    private static func makePool(width: Int, height: Int) -> CVPixelBufferPool? {
+        let poolAttributes: [String: Any] = [
+            kCVPixelBufferPoolMinimumBufferCountKey as String: 3
+        ]
+        let bufferAttributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        var pool: CVPixelBufferPool?
+        let status = CVPixelBufferPoolCreate(kCFAllocatorDefault,
+                                             poolAttributes as CFDictionary,
+                                             bufferAttributes as CFDictionary,
+                                             &pool)
+        return status == kCVReturnSuccess ? pool : nil
     }
 
     // MARK: - 实时标注

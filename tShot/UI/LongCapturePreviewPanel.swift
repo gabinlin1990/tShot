@@ -15,13 +15,9 @@ final class LongCapturePreviewPanel: NSPanel {
     }
 }
 
-/// 预览面板内容：方向 / 实时拼接预览 / 状态 / 警告 / 自动滚动开关 + 完成·保存·取消 按钮（全部自绘 + 自己命中）
+/// 预览面板内容：方向 / 实时拼接预览 / 状态 / 警告 + 完成·贴图·保存·取消 按钮（全部自绘 + 自己命中）
 final class LongCapturePreviewView: NSView {
-    /// 是否显示「自动滚动 / 停止滚动」按钮（默认隐藏，后台开关控制）
-    let showsAutoScroll: Bool
-
-    init(frame: NSRect, showsAutoScroll: Bool = true) {
-        self.showsAutoScroll = showsAutoScroll
+    override init(frame: NSRect) {
         super.init(frame: frame)
     }
 
@@ -40,8 +36,6 @@ final class LongCapturePreviewView: NSView {
         var warningText: String?
         /// 有画布才能完成 / 保存
         var canFinish: Bool
-        /// 自动滚动进行中（按钮文字 / 高亮跟着切）
-        var isAutoScrolling = false
     }
 
     var state = State(canvas: nil, direction: nil, statusText: L10n.t("等待画面…", "Waiting for frames…"),
@@ -52,8 +46,7 @@ final class LongCapturePreviewView: NSView {
             let hadWarning = !(oldValue.warningText ?? "").isEmpty
             let hasWarning = !(state.warningText ?? "").isEmpty
             if oldValue.canFinish != state.canFinish || hadWarning != hasWarning
-                || oldValue.direction != state.direction
-                || oldValue.isAutoScrolling != state.isAutoScrolling {
+                || oldValue.direction != state.direction {
                 postAccessibilityLayoutChanged()
             } else if oldValue.statusText != state.statusText {
                 NSAccessibility.post(element: self, notification: .valueChanged)
@@ -62,8 +55,6 @@ final class LongCapturePreviewView: NSView {
     }
 
     var onFinish: (() -> Void)?
-    /// 「自动滚动 / 停止滚动」开关（真正的发事件 / 停发由 LongCaptureController 负责）
-    var onToggleAutoScroll: (() -> Void)?
     /// 贴图：把当前长图贴到屏幕上（贴图窗口由 PinManager 持有）
     var onPin: (() -> Void)?
     var onSave: (() -> Void)?
@@ -84,8 +75,8 @@ final class LongCapturePreviewView: NSView {
     override func accessibilityLabel() -> String? { AccessibilityLabels.previewTitle() }
 
     override func accessibilityHelp() -> String? {
-        L10n.t("完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作；自动滚动开关可开始或停止滚动",
-               "Done, Pin, Save, and Cancel are available to VoiceOver; the auto scroll switch starts or stops scrolling")
+        L10n.t("完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作",
+               "Done, Pin, Save, and Cancel are available to VoiceOver")
     }
 
     override func accessibilityChildren() -> [Any]? {
@@ -93,9 +84,7 @@ final class LongCapturePreviewView: NSView {
                                                     canFinish: state.canFinish,
                                                     statusText: state.statusText,
                                                     warningText: state.warningText,
-                                                    direction: state.direction,
-                                                    isAutoScrolling: state.isAutoScrolling,
-                                                    showsAutoScroll: showsAutoScroll)
+                                                    direction: state.direction)
         return AccessibilityElementFactory.make(items, in: self) { [weak self] action, _ in
             guard case .preview(let button) = action else { return }
             self?.press(button)
@@ -105,7 +94,7 @@ final class LongCapturePreviewView: NSView {
     // MARK: - 绘制
 
     override func draw(_ dirtyRect: NSRect) {
-        let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
+        let rects = LongCapturePreviewLayout.rects(in: bounds)
 
         let palette = PanelStyle.currentPalette
         // 底板：统一面板外观（按 Increase Contrast / Reduce Transparency 自动调底色 / 边框）
@@ -143,38 +132,17 @@ final class LongCapturePreviewView: NSView {
         viewportPath.lineWidth = 1
         viewportPath.stroke()
 
-        // 状态 + 警告（自动滚动中：前面加一颗绿点，一眼看出滚动器在运行）
-        if state.isAutoScrolling {
-            let dot = NSBezierPath(ovalIn: CGRect(x: rects.status.minX + 2, y: rects.status.midY - 3,
-                                                  width: 6, height: 6))
-            NSColor(srgbRed: 0.35, green: 0.86, blue: 0.45, alpha: 1).setFill()
-            dot.fill()
-            var textRect = rects.status
-            textRect.origin.x += 12
-            textRect.size.width = max(0, textRect.width - 12)
-            drawText(state.statusText, in: textRect,
-                     font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-                     color: palette.textPrimary)
-        } else {
-            drawText(state.statusText, in: rects.status,
-                     font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-                     color: palette.textPrimary)
-        }
+        // 状态 + 警告
+        drawText(state.statusText, in: rects.status,
+                 font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+                 color: palette.textPrimary)
         if let warning = state.warningText {
             drawText(warning, in: rects.warning,
                      font: .systemFont(ofSize: 11, weight: .medium),
                      color: .systemOrange)
         }
 
-        // 按钮（悬停高亮）：自动滚动开关（开启时显示；默认隐藏）+ 完成 / 贴图 / 保存 / 取消
-        if showsAutoScroll {
-            drawButton(rects.autoScrollButton,
-                       title: AccessibilityLabels.previewAutoScrollButton(isScrolling: state.isAutoScrolling),
-                       primary: state.isAutoScrolling,
-                       enabled: true,
-                       hovered: hoveredButton == .autoScroll,
-                       glyph: state.isAutoScrolling ? "■" : "▼")
-        }
+        // 按钮（悬停高亮）：完成 / 贴图 / 保存 / 取消
         drawButton(rects.finishButton, title: AccessibilityLabels.previewButton(.finish),
                    primary: true, enabled: state.canFinish, hovered: hoveredButton == .finish)
         drawButton(rects.pinButton, title: AccessibilityLabels.previewButton(.pin),
@@ -212,8 +180,7 @@ final class LongCapturePreviewView: NSView {
     }
 
     private func button(at point: CGPoint) -> PreviewButton? {
-        let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
-        if showsAutoScroll, rects.autoScrollButton.contains(point) { return .autoScroll }
+        let rects = LongCapturePreviewLayout.rects(in: bounds)
         if state.canFinish {
             if rects.finishButton.contains(point) { return .finish }
             if rects.pinButton.contains(point) { return .pin }
@@ -227,10 +194,8 @@ final class LongCapturePreviewView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
-        if showsAutoScroll, rects.autoScrollButton.contains(point) {
-            press(.autoScroll)
-        } else if rects.finishButton.contains(point) {
+        let rects = LongCapturePreviewLayout.rects(in: bounds)
+        if rects.finishButton.contains(point) {
             press(.finish)
         } else if rects.pinButton.contains(point) {
             press(.pin)
@@ -241,16 +206,13 @@ final class LongCapturePreviewView: NSView {
         }
     }
 
-    /// 按钮动作（鼠标点击与 VoiceOver 按下走同一份）：还没拼出图时完成 / 贴图 / 保存不可用；
-    /// 自动滚动开关始终可用（权限检查在控制器里）
+    /// 按钮动作（鼠标点击与 VoiceOver 按下走同一份）：还没拼出图时完成 / 贴图 / 保存不可用
     func press(_ button: PreviewButton) {
         switch button {
         case .finish: if state.canFinish { onFinish?() }
         case .pin: if state.canFinish { onPin?() }
         case .save: if state.canFinish { onSave?() }
         case .cancel: onCancel?()
-        case .autoScroll:
-            if showsAutoScroll { onToggleAutoScroll?() }
         }
     }
 
@@ -274,8 +236,7 @@ final class LongCapturePreviewView: NSView {
                                 withAttributes: attributes)
     }
 
-    private func drawButton(_ rect: CGRect, title: String, primary: Bool, enabled: Bool, hovered: Bool,
-                            glyph: String? = nil) {
+    private func drawButton(_ rect: CGRect, title: String, primary: Bool, enabled: Bool, hovered: Bool) {
         let palette = PanelStyle.currentPalette
         let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
         if primary {
@@ -293,15 +254,13 @@ final class LongCapturePreviewView: NSView {
             path.stroke()
         }
 
-        // 图标 + 文字当成一整段居中画（图标只是文字前缀，读屏标签仍是纯文字）
-        let display = glyph.map { "\($0)  \(title)" } ?? title
         let baseColor: NSColor = primary ? .black : palette.textPrimary
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: baseColor.withAlphaComponent(enabled ? 1 : palette.options.increaseContrast ? 0.55 : 0.4)
         ]
-        let size = (display as NSString).size(withAttributes: attributes)
-        (display as NSString).draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
-                                   withAttributes: attributes)
+        let size = (title as NSString).size(withAttributes: attributes)
+        (title as NSString).draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
+                                 withAttributes: attributes)
     }
 }

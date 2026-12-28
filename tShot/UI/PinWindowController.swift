@@ -77,6 +77,56 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     /// 当前窗口在屏幕上的位置（全局屏幕坐标，点）
     var frame: CGRect { window?.frame ?? .zero }
 
+    // MARK: - 屏幕配置变化（分辨率 / 缩放 / 插拔显示器）
+
+    /// 把贴图窗口拉回现有屏幕的可见范围内：
+    /// 优先留在包含窗口中心 / 交集最大的屏（该屏被拔掉时搬到离窗口中心最近的屏）；
+    /// 比目标屏可见区还大就等比缩到放得下，再把原点夹进可见区（宁可挪位置也不能让贴图落到屏幕外点不到）。
+    func clampToVisibleScreens(_ screens: [NSScreen] = NSScreen.screens) {
+        guard let window, let target = Self.targetScreen(for: window.frame, in: screens) else { return }
+        let clamped = Self.clampedFrame(window.frame, into: target.visibleFrame)
+        if clamped != window.frame {
+            window.setFrame(clamped, display: true)
+        }
+    }
+
+    /// 为贴图窗口挑目标屏：包含窗口中心的屏 > 交集面积最大的屏 > 离窗口中心最近的屏
+    static func targetScreen(for frame: CGRect, in screens: [NSScreen]) -> NSScreen? {
+        guard !screens.isEmpty else { return nil }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        if let containing = screens.first(where: { $0.frame.contains(center) }) { return containing }
+        func intersectionArea(_ screen: NSScreen) -> CGFloat {
+            let inter = screen.frame.intersection(frame)
+            return inter.isNull ? 0 : max(0, inter.width) * max(0, inter.height)
+        }
+        if let best = screens.max(by: { intersectionArea($0) < intersectionArea($1) }), intersectionArea(best) > 0 {
+            return best
+        }
+        func distanceSquared(_ screen: NSScreen) -> CGFloat {
+            let dx = center.x - screen.frame.midX
+            let dy = center.y - screen.frame.midY
+            return dx * dx + dy * dy
+        }
+        return screens.min { distanceSquared($0) < distanceSquared($1) }
+    }
+
+    /// 把窗口 frame 夹进屏幕可见区：尺寸超出就等比缩小（保持长宽比），再把原点夹进可见区
+    static func clampedFrame(_ frame: CGRect, into visible: CGRect) -> CGRect {
+        guard frame.width > 0, frame.height > 0, visible.width > 0, visible.height > 0 else { return frame }
+        var result = frame
+        let fit = min(1, visible.width / frame.width, visible.height / frame.height)
+        if fit < 1 {
+            let size = CGSize(width: frame.width * fit, height: frame.height * fit)
+            result = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+                            width: size.width, height: size.height)
+        }
+        let maxX = max(visible.maxX - result.width, visible.minX)
+        let maxY = max(visible.maxY - result.height, visible.minY)
+        result.origin.x = min(max(result.minX, visible.minX), maxX)
+        result.origin.y = min(max(result.minY, visible.minY), maxY)
+        return result
+    }
+
     // MARK: - 动作
 
     private func copyImage() {

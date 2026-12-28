@@ -261,6 +261,18 @@ func runAccessibilityAuditTests() -> Int {
                    "中文：OCR 二维码标题")
     tb.expectEqual(AccessibilityLabels.ocrResultText(), "识别结果文本", "中文：OCR 文本区标签")
     tb.expectContains(AccessibilityLabels.ocrResultTextHelp(), "Esc 关闭", "中文：OCR 文本区帮助提示 Esc")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationToggle(), "翻译", "中文：翻译开关标签")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationToggleHelp(isOn: false), "在旁边的浮窗里显示译文",
+                   "中文：翻译开关关闭时的说明")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationToggleHelp(isOn: true), "关闭译文浮窗",
+                   "中文：翻译开关按下时的说明")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationTitle(), "译文", "中文：译文浮窗标题")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationText(), "译文文本", "中文：译文文本区标签")
+    tb.expectContains(AccessibilityLabels.ocrTranslationTextHelp(), "Esc 关闭", "中文：译文文本区帮助提示 Esc")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationDirection(), "翻译方向", "中文：译文方向下拉标签")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationRetry(), "重试", "中文：重试按钮标签")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationCopy(), "复制译文", "中文：复制译文按钮标签")
+    tb.expectContains(AccessibilityLabels.ocrTranslationCopyHint(), "回车", "中文：复制译文悬停说明提到回车")
 
     tb.expectEqual(AccessibilityLabels.historyGrid(), "历史截图网格", "中文：历史网格标签")
     tb.expectContains(AccessibilityLabels.historyGridHelp(), "Home / End", "中文：历史网格帮助提到 Home / End")
@@ -297,6 +309,16 @@ func runAccessibilityAuditTests() -> Int {
                    "英文：OCR 快速档标题")
     tb.expectEqual(AccessibilityLabels.ocrResultTitle(isFast: false, isBarcode: true), "Recognized Barcode",
                    "英文：OCR 二维码标题")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationToggle(), "Translate", "英文：翻译开关标签")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationToggleHelp(isOn: false),
+                   "Show the translation in a floating panel", "英文：翻译开关关闭时的说明")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationToggleHelp(isOn: true),
+                   "Close the translation panel", "英文：翻译开关按下时的说明")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationTitle(), "Translation", "英文：译文浮窗标题")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationText(), "Translated text", "英文：译文文本区标签")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationDirection(), "Translation direction", "英文：译文方向下拉标签")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationRetry(), "Retry", "英文：重试按钮标签")
+    tb.expectEqual(AccessibilityLabels.ocrTranslationCopy(), "Copy translation", "英文：复制译文按钮标签")
     tb.expectEqual(AccessibilityLabels.historyGrid(), "Screenshot history grid", "英文：历史网格标签")
     tb.expectEqual(AccessibilityLabels.historyEntry(time: "12:34:56", pixelWidth: 1200, pixelHeight: 800),
                    "12:34:56, 1200×800 pixels", "英文：历史条目标签")
@@ -323,6 +345,16 @@ func runAccessibilityAuditTests() -> Int {
         AccessibilityLabels.ocrResultTitle(isFast: false, isBarcode: false),
         AccessibilityLabels.ocrResultText(),
         AccessibilityLabels.ocrResultTextHelp(),
+        AccessibilityLabels.ocrTranslationToggle(),
+        AccessibilityLabels.ocrTranslationToggleHelp(isOn: false),
+        AccessibilityLabels.ocrTranslationToggleHelp(isOn: true),
+        AccessibilityLabels.ocrTranslationTitle(),
+        AccessibilityLabels.ocrTranslationText(),
+        AccessibilityLabels.ocrTranslationTextHelp(),
+        AccessibilityLabels.ocrTranslationDirection(),
+        AccessibilityLabels.ocrTranslationRetry(),
+        AccessibilityLabels.ocrTranslationCopy(),
+        AccessibilityLabels.ocrTranslationCopyHint(),
         AccessibilityLabels.historyGrid(),
         AccessibilityLabels.historyGridHelp(),
         AccessibilityLabels.historyEntryHelp(),

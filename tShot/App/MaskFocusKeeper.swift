@@ -1,24 +1,22 @@
 import Cocoa
 
-/// 遮罩显示期间的「Esc 能退出」保障：
+/// 遮罩显示期间的「Esc 能退出」保障（焦点看门狗）：
 ///
 /// 遮罩窗口（截图 / 录屏选区 / 取色）都靠成为 key window 后本地的 `SelectionView.keyDown / cancelOperation`、
 /// `ColorPickerOverlayView.keyDown / cancelOperation`、`RecordingControlPanel.keyDown / cancelOperation` 收 Esc。
 /// 一旦 App 失活（系统弹窗、通知抢焦点、其它 App 被切到前台等），本地键盘事件就到不了遮罩，
 /// 此时按 Esc 完全没反应——遮罩盖满全屏，用户只能点回遮罩或切回 tShot 才能退出。
 ///
-/// 以前 App 失活（`didResignActive`）时这里会注册一个无修饰的 Carbon 全局 Esc 热键：虽然能按 Esc 退出，
-/// 但会吞掉系统权限弹窗与其它 App 自己的 Esc（用户按 Esc 关不掉系统弹窗 / 误触取消），所以已移除全局热键。
+/// 以前这里注册过无修饰的 Carbon 全局 Esc 热键：虽然能按 Esc 退出，但会吞掉系统权限弹窗与其它 App
+/// 自己的 Esc（用户按 Esc 关不掉系统弹窗 / 误触取消），所以不再注册全局热键。
 /// 现在改为**焦点看门狗**：遮罩存续期间监听 `didResignActive`，下一轮主线程把 tShot 重新激活（最多试 3 次），
 /// 让遮罩窗口重新拿到键盘焦点；不注册任何全局热键、不吞任何按键，Esc 仍走本地事件分发。
-/// 保序：各流程的 `close` 都是先 `MaskEscapeMonitor.shared.stop()` 再关窗 / 把焦点还给原 App，
+/// 保序：各流程的 `close` 都是先 `MaskFocusKeeper.shared.stop()` 再关窗 / 把焦点还给原 App，
 /// 所以正常退出时不会再被拉回前台。
-final class MaskEscapeMonitor {
-    static let shared = MaskEscapeMonitor()
+final class MaskFocusKeeper {
+    static let shared = MaskFocusKeeper()
 
-    /// 兼容自检：全局 Esc 兜底热键已移除，始终为 false
-    private(set) var isFallbackRegistered = false
-    /// 当前是否有遮罩登记了 Esc 取消回调（仅诊断用，不再经由全局热键转发）
+    /// 当前是否有遮罩登记了 Esc 取消回调（仅诊断用）
     private(set) var hasActiveCallback = false
 
     private var onEscape: (() -> Void)?
@@ -37,7 +35,6 @@ final class MaskEscapeMonitor {
     func start(onEscape: @escaping () -> Void) {
         self.onEscape = onEscape
         hasActiveCallback = true
-        isFallbackRegistered = false
         installObserverIfNeeded()
         scheduleReactivation(resetAttempts: true)
     }
@@ -46,7 +43,6 @@ final class MaskEscapeMonitor {
     func stop() {
         onEscape = nil
         hasActiveCallback = false
-        isFallbackRegistered = false
         reactivationWorkItem?.cancel()
         reactivationWorkItem = nil
         reactivationAttempts = 0

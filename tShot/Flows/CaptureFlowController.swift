@@ -630,11 +630,11 @@ final class CaptureFlowController {
                 target.window.orderFrontRegardless()
             }
         }
-        // 系统权限弹窗 / 切 App 后 tShot 失去激活时，Esc 也能退出整屏遮罩（回到 active 即恢复普通键盘分发）
-        MaskEscapeMonitor.shared.start { [weak self] in
+        installShiftMonitor()
+        // 焦点看门狗：遮罩存续期间 App 被抢走激活时自动拉回前台，Esc 始终能退出
+        MaskFocusKeeper.shared.start { [weak self] in
             self?.closeMaskWindows()
         }
-        installShiftMonitor()
     }
 
     // MARK: - 跨屏遮罩的释放
@@ -1675,27 +1675,6 @@ final class CaptureFlowController {
         alert.runModal()
     }
 
-    /// 调试用（自动滚动闭环遥测）：`TSHOT_LONGCAPTURE_DEBUG_RECT="x,y,w,h"`（CG 全局坐标，左上原点，
-    /// 单位点）→ 跳过选区遮罩直接进长截图，方便脚本重复跑同一块选区。
-    /// 不设环境变量时完全不生效。
-    func debugBeginLongCaptureFromEnvironmentIfRequested() {
-#if DEBUG
-        guard let raw = ProcessInfo.processInfo.environment["TSHOT_LONGCAPTURE_DEBUG_RECT"],
-              !raw.isEmpty else { return }
-        let parts = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-        guard parts.count == 4, parts[2] > 1, parts[3] > 1 else { return }
-        let primaryHeight = NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height
-            ?? NSScreen.screens.first?.frame.height ?? 1080
-        // CG（左上原点 y 向下）→ Cocoa 全局坐标（左下原点 y 向上）
-        let cocoaRect = CGRect(x: parts[0], y: primaryHeight - parts[1] - parts[3],
-                               width: parts[2], height: parts[3])
-        guard let screen = NSScreen.screens.first(where: {
-            $0.frame.contains(CGPoint(x: cocoaRect.midX, y: cocoaRect.midY))
-        }) else { return }
-        beginLongCapture(screen: screen, screenRect: cocoaRect.intersection(screen.frame))
-#endif
-    }
-
     /// 从遮罩切到长截图模式：遮罩退场 → 还焦点给原 App → 选区滚动监测 + 左侧预览 + 实时拼接
     private func beginLongCapture(screen: NSScreen, screenRect: CGRect) {
         guard longCapture == nil else { return }
@@ -1715,7 +1694,7 @@ final class CaptureFlowController {
     }
 
     private func closeMaskWindows() {
-        MaskEscapeMonitor.shared.stop()
+        MaskFocusKeeper.shared.stop()
         uninstallShiftMonitor()
         multiWindowOwnerView = nil
         multiWindowCompositeCache = nil
@@ -1947,9 +1926,8 @@ final class CaptureFlowController {
         let finalImage = image
         let finalPointSize = pointSize
 
-        // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏，取消 / 写失败后再恢复
-        // 隐藏期间注销全局 Esc 兜底，避免吞掉保存面板自己的 Esc 取消
-        MaskEscapeMonitor.shared.stop()
+        // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏（暂停焦点看门狗，免得把焦点从保存面板抢回遮罩），取消 / 写失败后再恢复
+        MaskFocusKeeper.shared.stop()
         for target in maskTargets {
             target.window.orderOut(nil)
         }
@@ -2013,12 +1991,12 @@ final class CaptureFlowController {
                 target.window.orderFrontRegardless()
             }
         }
-        MaskEscapeMonitor.shared.start { [weak self] in
-            self?.closeMaskWindows()
-        }
         // 遮罩下屏期间 Shift 监听状态可能已经错位（lastShiftDown 与实际按键 / 视图点选态不同步），
         // 统一在恢复路径里重装并按当前修饰键对齐
         installShiftMonitor()
+        MaskFocusKeeper.shared.start { [weak self] in
+            self?.closeMaskWindows()
+        }
     }
 
     // MARK: - 提示

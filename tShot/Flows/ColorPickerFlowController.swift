@@ -92,12 +92,13 @@ final class ColorPickerFlowController {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         PanelStyle.fadeIn(window, duration: PanelStyle.fadeInDuration)
-        MaskEscapeMonitor.shared.start { [weak self] in
-            self?.close()
-        }
         // 初始光标位置（窗口坐标 = 全局屏幕坐标 - 屏幕原点）
         let local = CGPoint(x: cursor.x - screen.frame.minX, y: cursor.y - screen.frame.minY)
         view.updateCursor(local)
+        // 焦点看门狗：遮罩存续期间 App 被抢走激活时自动拉回前台，Esc 始终能退出
+        MaskFocusKeeper.shared.start { [weak self] in
+            self?.close()
+        }
     }
 
     /// 取到颜色（单击像素 / 点中最近取色色块）：按当前格式写剪贴板 → 记进最近取色 → 收遮罩
@@ -114,7 +115,7 @@ final class ColorPickerFlowController {
     /// 收遮罩（Esc / 右键 / 复制完成都走这里）：断开回调、释放快照、把焦点还给原 App
     private func close() {
         guard let window else { return }
-        MaskEscapeMonitor.shared.stop()
+        MaskFocusKeeper.shared.stop()
         view?.onCopy = nil
         view?.onCancel = nil
         window.makeFirstResponder(nil)

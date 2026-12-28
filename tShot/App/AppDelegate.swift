@@ -1,6 +1,9 @@
 import Cocoa
 import ImageIO
 import UniformTypeIdentifiers
+import os
+
+private let appLifecycleLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "App")
 
 /// 只负责状态栏菜单、全局热键接线、设置窗口；截图流程交给 `CaptureFlowController`。
 ///
@@ -197,6 +200,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(accessibilityDisplayOptionsDidChange),
                                                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
                                                object: nil)
+        // 屏幕配置变化（插拔显示器 / 改分辨率 / 改缩放）：把贴图重新夹回现有屏幕的可见范围
+        NotificationCenter.default.addObserver(self, selector: #selector(screenParametersDidChange),
+                                               name: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil)
 
         // 全局热键：别的 App 在前台时也能唤起截图（默认 ⌥⌘A，可在设置里改）
         hotKeyCenter.onPressed = { [weak self] in
@@ -307,15 +314,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // 启动清理：上次异常退出遗留的录屏 / 裁剪临时文件与暂存孤儿文件（仅清旧文件，避免误删正在写入的）
         cleanupStaleTemporaryFiles()
-
-        // 调试用（自动滚动闭环遥测）：设置 TSHOT_LONGCAPTURE_DEBUG_RECT 时自动进长截图，不用手拖选区
-#if DEBUG
-        if ProcessInfo.processInfo.environment["TSHOT_LONGCAPTURE_DEBUG_RECT"] != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                self?.captureFlow.debugBeginLongCaptureFromEnvironmentIfRequested()
-            }
-        }
-#endif
     }
 
     /// 启动清理：临时目录里超过 24 小时的录屏 / 裁剪遗留文件；暂存目录里无索引引用的旧孤儿文件移到 orphans/
@@ -365,6 +363,65 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 系统「增强对比度 / 降低透明度」切换：统一重画面板（并通知卡片式自绘视图刷新）
     @objc func accessibilityDisplayOptionsDidChange() {
         PanelStyle.refreshAppearance()
+    }
+
+    /// 屏幕配置变化（插拔显示器 / 分辨率 / 缩放）：贴图窗口重新夹回现有屏幕的可见范围
+    @objc func screenParametersDidChange() {
+        PinManager.shared.screenParametersDidChange()
+    }
+
+    // MARK: - 退出收尾（⌘Q / NSApp.terminate）
+
+    /// 退出前确认：录屏（选区 / 倒计时 / 录制 / 收尾 / 录后预览）或截图流程（遮罩 / 合成 / 保存 / 长截图）
+    /// 还在进行时不能直接退（录屏写的是临时文件，退出既不 finalize 也不提示）：
+    /// 先弹确认框（Esc / 回车都落在安全的「取消」上），用户明确点「仍要退出」才返回 `.terminateNow`，
+    /// 否则一律 `.terminateCancel` 保持当前流程；放行后的清理统一走 `applicationWillTerminate`。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let recordingBusy = recordingFlow.isBusy
+        let captureBusy = captureFlow.isBusy
+        guard recordingBusy || captureBusy else { return .terminateNow }
+
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if recordingBusy {
+            alert.messageText = L10n.t("录屏进行中，仍要退出？", "Recording in progress — quit anyway?")
+            alert.informativeText = L10n.t(
+                "退出后本次录屏不会保存，未完成的录像临时文件会被清理。",
+                "If you quit now, this recording won't be saved and its temporary recording will be removed."
+            )
+        } else {
+            alert.messageText = L10n.t("截图尚未完成，仍要退出？", "Capture in progress — quit anyway?")
+            alert.informativeText = L10n.t(
+                "退出后当前选区、标注或未完成的长截图会丢失。",
+                "If you quit now, the current selection, annotations or unfinished long screenshot will be lost."
+            )
+        }
+        alert.addButton(withTitle: L10n.t("取消", "Cancel"))
+        alert.addButton(withTitle: L10n.t("仍要退出", "Quit Anyway"))
+        alert.buttons[0].keyEquivalent = "\u{1b}"      // Esc / 回车 = 安全项（取消退出）
+        if alert.buttons.count > 1 {
+            alert.buttons[1].hasDestructiveAction = true
+        }
+        // 录制中的红框 / 控制条在 screenSaver+1 层级：确认框抬到 +2 保证盖得住
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+        let response = alert.runModal()
+        guard response == .alertSecondButtonReturn else { return .terminateCancel }
+        appLifecycleLogger.info("用户确认退出（录屏/截图流程仍在进行）")
+        return .terminateNow
+    }
+
+    /// 退出收尾（已确认退出 / 无流程进行中都会走到）：
+    /// 清掉临时目录里本次进程未收尾的录屏 / 裁剪临时文件（`tShot-recording-*` / `tShot-trim-*`），
+    /// 以及暂存目录里的旧孤儿文件，避免中断的录屏（未 finalize）白占磁盘。
+    func applicationWillTerminate(_ notification: Notification) {
+        let removed = RecordingOutput.cleanupStaleTemporaryFiles(olderThan: 0)
+        _ = ShelfStore().reclaimOrphans()
+        if removed > 0 {
+            appLifecycleLogger.info("退出清理临时文件 \(removed, privacy: .public) 个")
+        }
     }
 
     // MARK: - 单实例保护 / 更新后重授权说明

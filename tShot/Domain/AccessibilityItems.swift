@@ -7,8 +7,6 @@ enum PreviewButton: Equatable, CaseIterable {
     case pin
     case save
     case cancel
-    /// 「自动滚动 / 停止滚动」开关
-    case autoScroll
 }
 
 /// 录制控制条上的按钮 / 开关（无障碍元素的动作目标）
@@ -188,6 +186,53 @@ enum AccessibilityLabels {
                "Read-only text, selectable and copyable; Tab moves to the buttons, Esc closes")
     }
 
+    // MARK: OCR 翻译开关与译文浮窗
+
+    /// 主面板底部「翻译」开关的标签（按下 = 旁边的浮窗里显示译文）
+    static func ocrTranslationToggle() -> String {
+        L10n.t("翻译", "Translate")
+    }
+
+    /// 「翻译」开关的悬停说明 / 无障碍帮助：关闭时说明用途，按下时说明能收起来
+    static func ocrTranslationToggleHelp(isOn: Bool) -> String {
+        if isOn {
+            return L10n.t("关闭译文浮窗", "Close the translation panel")
+        }
+        return L10n.t("在旁边的浮窗里显示译文", "Show the translation in a floating panel")
+    }
+
+    /// 译文浮窗标题
+    static func ocrTranslationTitle() -> String {
+        L10n.t("译文", "Translation")
+    }
+
+    /// 译文文本区的无障碍标签 / 帮助
+    static func ocrTranslationText() -> String {
+        L10n.t("译文文本", "Translated text")
+    }
+
+    static func ocrTranslationTextHelp() -> String {
+        L10n.t("只读文本，可选中或复制；Tab 切到按钮，Esc 关闭",
+               "Read-only text, selectable and copyable; Tab moves to the buttons, Esc closes")
+    }
+
+    /// 译文浮窗底部控件：方向下拉 / 重试 / 复制译文
+    static func ocrTranslationDirection() -> String {
+        L10n.t("翻译方向", "Translation direction")
+    }
+
+    static func ocrTranslationRetry() -> String {
+        L10n.t("重试", "Retry")
+    }
+
+    static func ocrTranslationCopy() -> String {
+        L10n.t("复制译文", "Copy translation")
+    }
+
+    static func ocrTranslationCopyHint() -> String {
+        L10n.t("复制译文（回车）", "Copy the translation (Return)")
+    }
+
     /// 快捷键不可用时的轻提示文案（同时用于遮罩 toast 与 VoiceOver 播报）
     static func shortcutBlockReason(_ reason: SelectionShortcuts.BlockReason) -> String {
         switch reason {
@@ -279,58 +324,6 @@ enum AccessibilityLabels {
         case .pin: return L10n.t("贴图", "Pin")
         case .save: return L10n.t("保存…", "Save…")
         case .cancel: return L10n.t("取消", "Cancel")
-        case .autoScroll: return previewAutoScrollButton(isScrolling: false)
-        }
-    }
-
-    // MARK: 自动滚动（长截图预览面板上的开关）
-
-    /// 自动滚动开关的标签（双态：开始 / 停止）
-    static func previewAutoScrollButton(isScrolling: Bool) -> String {
-        isScrolling
-            ? L10n.t("停止滚动", "Stop Scrolling")
-            : L10n.t("自动滚动", "Auto Scroll")
-    }
-
-    /// 自动滚动开关的悬停 / VoiceOver 帮助说明
-    static func previewAutoScrollHelp(isScrolling: Bool) -> String {
-        isScrolling
-            ? L10n.t("点一下立即停止发送滚动事件", "Click to stop sending scroll events right away")
-            : L10n.t("让这个选区自动向下滚动并继续拼接（需要辅助功能权限）",
-                     "Scroll this selection down automatically and keep stitching (needs Accessibility permission)")
-    }
-
-    /// 自动滚动进行中的状态值（VoiceOver 会在按钮后补一句）
-    static func previewAutoScrollValue() -> String {
-        L10n.t("滚动中", "scrolling")
-    }
-
-    /// 没有「辅助功能」权限时的面板提示（一行放得下：详细路径由系统授权弹窗 / 系统设置页给出）
-    static func autoScrollPermissionNeeded() -> String {
-        L10n.t("需要辅助功能权限：系统设置里勾选 tShot",
-               "Accessibility permission needed")
-    }
-
-    /// 自动滚动自动停下时的提示（警告行只有一行，文案保持短）
-    static func autoScrollStopReason(_ reason: AutoScrollStopReason) -> String? {
-        switch reason {
-        case .userRequested, .finished:
-            return nil
-        case .reachedLimit:
-            return L10n.t("已达最大长度，自动滚动已停止",
-                          "Max length reached — auto scroll stopped")
-        case .alignmentRisk:
-            return L10n.t("对齐有风险，自动滚动已停止",
-                          "Alignment risk — auto scroll stopped")
-        case .tooManyFailures(let count):
-            return L10n.t("连续 %@ 帧没拼上，自动滚动已停止", "%@ frames failed — auto scroll stopped", String(describing: (count)))
-        case .cursorLeftSelection:
-            return L10n.t("鼠标移出选区，自动滚动已停止",
-                          "Cursor left the selection — auto scroll stopped")
-        case .noProgress(let count):
-            return L10n.t("连续 %@ 秒没有新内容（可能已滚到底），自动滚动已停止",
-                          "%@s with no new content (may have reached the bottom) — auto scroll stopped",
-                          String(describing: (count)))
         }
     }
 
@@ -742,15 +735,13 @@ enum AccessibilityItems {
 
     // MARK: - 长截图预览面板
 
-    /// 面板里的只读文本（方向 / 状态 / 警告）+ 五个按钮（自动滚动 / 完成 / 贴图 / 保存 / 取消）
+    /// 面板里的只读文本（方向 / 状态 / 警告）+ 四个按钮（完成 / 贴图 / 保存 / 取消）
     static func previewItems(bounds: CGRect,
                              canFinish: Bool,
                              statusText: String,
                              warningText: String?,
-                             direction: ScrollDirection?,
-                             isAutoScrolling: Bool = false,
-                             showsAutoScroll: Bool = true) -> [AccessibilityItem] {
-        let rects = LongCapturePreviewLayout.rects(in: bounds, showsAutoScroll: showsAutoScroll)
+                             direction: ScrollDirection?) -> [AccessibilityItem] {
+        let rects = LongCapturePreviewLayout.rects(in: bounds)
         var items: [AccessibilityItem] = [
             AccessibilityItem(id: "preview.title",
                               role: .staticText,
@@ -772,19 +763,7 @@ enum AccessibilityItems {
                                            frame: rects.warning))
         }
 
-        // 自动滚动开关：默认隐藏（试验功能，后台开关打开才出现）；显示时一直可用
-        if showsAutoScroll {
-            items.append(AccessibilityItem(
-                id: "preview.autoScroll",
-                role: .button,
-                label: AccessibilityLabels.previewAutoScrollButton(isScrolling: isAutoScrolling),
-                help: AccessibilityLabels.previewAutoScrollHelp(isScrolling: isAutoScrolling),
-                value: isAutoScrolling ? AccessibilityLabels.previewAutoScrollValue() : nil,
-                frame: rects.autoScrollButton,
-                action: .preview(.autoScroll)
-            ))
-        }
-
+        // 四个操作按钮：完成 / 贴图 / 保存 要有画布才可用，取消始终可用
         let buttons: [(PreviewButton, CGRect, Bool)] = [
             (.finish, rects.finishButton, canFinish),
             (.pin, rects.pinButton, canFinish),
@@ -810,7 +789,6 @@ enum AccessibilityItems {
         case .pin: return "pin"
         case .save: return "save"
         case .cancel: return "cancel"
-        case .autoScroll: return "autoScroll"
         }
     }
 
