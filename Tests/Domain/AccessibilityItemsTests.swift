@@ -88,7 +88,11 @@ func runAccessibilityItemsTests() -> Int {
         layout: collapsed, tools: tools, styleKind: .rectangle, lineWidth: 4,
         canUndo: false, canRedo: false, activeTool: nil, selectedColorIndex: nil, isPickerOpen: false)
 
-    tb.expectEqual(collapsedItems.count, 12, "属性区收起：5 个工具 + 7 个右侧按钮 = 12 个元素")
+    tb.expectEqual(collapsedItems.count, 13, "属性区收起：5 个工具 + 8 个右侧按钮 = 13 个元素")
+    tb.expectEqual(aItem(collapsedItems, id: "toolbar.watermark")?.label, "水印", "中文：水印按钮标签")
+    tb.expectEqual(aItem(collapsedItems, id: "toolbar.watermark")?.frame, collapsed.watermarkRect,
+                 "水印按钮 frame = 布局里的水印矩形")
+    tb.expectEqual(aItem(collapsedItems, id: "toolbar.watermark")?.isEnabled, true, "水印按钮始终可用")
     tb.expect(aItem(collapsedItems, id: "toolbar.slider") == nil, "属性区收起时没有滑块元素")
     tb.expect(aItem(collapsedItems, id: "toolbar.color.0") == nil, "属性区收起时没有颜色圆点元素")
     tb.expectEqual(aItem(collapsedItems, id: "toolbar.tool.0")?.label, "方框 (1)", "中文：第一个工具标签 = 方框 (1)")
@@ -142,7 +146,7 @@ func runAccessibilityItemsTests() -> Int {
         layout: expanded, tools: tools, styleKind: .rectangle, lineWidth: 4,
         canUndo: false, canRedo: false, activeTool: .rectangle, selectedColorIndex: 2, isPickerOpen: false)
 
-    tb.expectEqual(expandedItems.count, 12 + 5 + 1 + 1 + 1,
+    tb.expectEqual(expandedItems.count, 13 + 5 + 1 + 1 + 1,
                    "展开：12 + 5 个颜色 + 自定义颜色 + 不透明度 + 滑块 = 20 个元素")
     let colorItems = expandedItems.filter { $0.id.hasPrefix("toolbar.color.") }
     tb.expectEqual(colorItems.count, 5, "5 个预设颜色圆点")

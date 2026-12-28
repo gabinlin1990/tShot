@@ -81,17 +81,21 @@ final class DocumentEditFlowController {
         let controller = DocumentEditorWindowController(entryID: entry.id,
                                                          document: document,
                                                          sourceSnapshot: snapshot)
-        controller.onConfirm = { [weak self] selection, annotations, transform in
-            self?.handleConfirm(selection: selection, annotations: annotations, transform: transform)
+        controller.onConfirm = { [weak self] selection, annotations, transform, watermark in
+            self?.handleConfirm(selection: selection, annotations: annotations, transform: transform,
+                                watermark: watermark)
         }
-        controller.onSave = { [weak self] selection, annotations, transform in
-            self?.handleSave(selection: selection, annotations: annotations, transform: transform)
+        controller.onSave = { [weak self] selection, annotations, transform, watermark in
+            self?.handleSave(selection: selection, annotations: annotations, transform: transform,
+                             watermark: watermark)
         }
-        controller.onPin = { [weak self] selection, annotations, transform in
-            self?.handlePin(selection: selection, annotations: annotations, transform: transform)
+        controller.onPin = { [weak self] selection, annotations, transform, watermark in
+            self?.handlePin(selection: selection, annotations: annotations, transform: transform,
+                            watermark: watermark)
         }
-        controller.onCopy = { [weak self] selection, annotations, transform in
-            self?.handleCopy(selection: selection, annotations: annotations, transform: transform)
+        controller.onCopy = { [weak self] selection, annotations, transform, watermark in
+            self?.handleCopy(selection: selection, annotations: annotations, transform: transform,
+                             watermark: watermark)
         }
         controller.onCancel = { [weak self] in
             self?.closeEditor()
@@ -124,7 +128,8 @@ final class DocumentEditFlowController {
     private func compose(editor: DocumentEditorWindowController,
                          selection: CGRect,
                          annotations: [Annotation],
-                         transform: OutputTransform) -> Composed? {
+                         transform: OutputTransform,
+                         watermark: Watermark?) -> Composed? {
         let document = editor.captureDocument
         guard SelectionGeometry.isValid(selection) else {
             showAlert(title: L10n.t("无法出图", "Can't Render"),
@@ -136,7 +141,8 @@ final class DocumentEditFlowController {
                                                           source: editor.sourceSnapshot.previewImage,
                                                           selection: selection,
                                                           annotations: annotations,
-                                                          transform: transform) else {
+                                                          transform: transform,
+                                                          watermark: watermark) else {
             showAlert(title: L10n.t("无法出图", "Can't Render"),
                       message: L10n.t("无法从源图裁出当前选区，请调整裁剪框后再试。",
                                       "Could not crop the selection from the source image. Adjust the crop and try again."))
@@ -145,7 +151,8 @@ final class DocumentEditFlowController {
         let draft = CaptureDocumentDraft(canvasSize: document.canvasSize,
                                          selection: selection,
                                          annotations: annotations,
-                                         transform: transform)
+                                         transform: transform,
+                                         watermark: watermark)
         return Composed(draft: draft, image: output.image, pointSize: output.pointSize)
     }
 
@@ -167,15 +174,16 @@ final class DocumentEditFlowController {
 
     // MARK: - 确认动作
 
-    private func handleConfirm(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
+    private func handleConfirm(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
+                               watermark: Watermark?) {
         guard let editor else { return }
         let preferences = OutputPreferencesStore.load()
         if preferences.confirmAction == .save {
-            handleSave(selection: selection, annotations: annotations, transform: transform)
+            handleSave(selection: selection, annotations: annotations, transform: transform, watermark: watermark)
             return
         }
         guard let composed = compose(editor: editor, selection: selection,
-                                     annotations: annotations, transform: transform),
+                                     annotations: annotations, transform: transform, watermark: watermark),
               saveComposed(composed, entryID: editor.entryID) else { return }
         let entryID = editor.entryID
         switch preferences.confirmAction {
@@ -196,10 +204,11 @@ final class DocumentEditFlowController {
         }
     }
 
-    private func handleCopy(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
+    private func handleCopy(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
+                            watermark: Watermark?) {
         guard let editor,
               let composed = compose(editor: editor, selection: selection,
-                                     annotations: annotations, transform: transform),
+                                     annotations: annotations, transform: transform, watermark: watermark),
               saveComposed(composed, entryID: editor.entryID) else { return }
         let preferences = OutputPreferencesStore.load()
         Task { @MainActor [weak self] in
@@ -208,10 +217,11 @@ final class DocumentEditFlowController {
         }
     }
 
-    private func handlePin(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
+    private func handlePin(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
+                           watermark: Watermark?) {
         guard let editor,
               let composed = compose(editor: editor, selection: selection,
-                                     annotations: annotations, transform: transform),
+                                     annotations: annotations, transform: transform, watermark: watermark),
               saveComposed(composed, entryID: editor.entryID) else { return }
         let preferences = OutputPreferencesStore.load()
         performPinOutput(composed, preferences: preferences, entryID: editor.entryID)
@@ -219,10 +229,11 @@ final class DocumentEditFlowController {
     }
 
     /// 工具栏保存：选位置写出；取消则留在编辑器继续改（不更新暂存）
-    private func handleSave(selection: CGRect, annotations: [Annotation], transform: OutputTransform) {
+    private func handleSave(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
+                            watermark: Watermark?) {
         guard let editor,
               let composed = compose(editor: editor, selection: selection,
-                                     annotations: annotations, transform: transform) else { return }
+                                     annotations: annotations, transform: transform, watermark: watermark) else { return }
         let preferences = OutputPreferencesStore.load()
         let panel = NSSavePanel()
         panel.title = L10n.t("保存截图", "Save Screenshot")

@@ -567,6 +567,7 @@ enum AccessibilityItems {
 
         // 第一行右侧：贴图 / OCR / 长截图 / 撤销 / 重做 / 保存 / 确认
         let rightButtons: [(SelectionToolbarItem, CGRect, Bool)] = [
+            (.watermark, layout.watermarkRect, true),
             (.pin, layout.pinRect, true),
             (.ocr, layout.ocrRect, true),
             (.longCapture, layout.longCaptureRect, true),
@@ -726,6 +727,7 @@ enum AccessibilityItems {
         case .undo: return "undo"
         case .redo: return "redo"
         case .pin: return "pin"
+        case .watermark: return "watermark"
         case .ocr: return "ocr"
         case .longCapture: return "longCapture"
         case .save: return "save"

@@ -37,6 +37,8 @@ class SelectionView: NSView {
     let handlesStrokeLayer = CAShapeLayer()
     let passiveBorderLayer = CAShapeLayer()
     let annotationLayer = CALayer()
+    /// 水印层：画在所有标注之上（最顶层）、工具栏等 chrome 之下
+    let watermarkLayer = CALayer()
     let overlayLayer = CALayer()
     /// 工具栏悬停气泡独立一层：气泡尺寸随悬停按钮变化，单独渲染才不会撑动工具栏那块叠加层位图
     let tooltipLayer = CALayer()
@@ -50,6 +52,12 @@ class SelectionView: NSView {
 
     // 标注
     var annotations: [Annotation] = []
+    /// 这张图的水印（按图独立；进撤销 / 重做快照与文档持久化。默认 nil = 没有水印）
+    var watermark: Watermark?
+    /// 水印配置面板（nil = 没开）
+    var watermarkPanel: WatermarkPanelController?
+    /// 水印连续编辑（拖滑块）开始前的文档快照：松手 / 关面板时一次性提交进历史
+    var watermarkEditStartState: AnnotationDocument?
     var session = AnnotationSession()      // 工具 / 选中标注 id / 色盘开关（纯状态机，有单测）
 
     /// 当前选中的所有标注下标（按文档数组顺序；按稳定 id 现查，增删/撤销都不会错位）
@@ -111,16 +119,16 @@ class SelectionView: NSView {
     var shortcutToastWorkItem: DispatchWorkItem?
     var isShortcutHelpVisible = false
 
-    /// 回车确认：把选区（视图坐标）、标注与整图变换交出去
-    var onConfirm: ((CGRect, [Annotation], OutputTransform) -> Void)?
-    /// 点「保存」：把选区（视图坐标）、标注与整图变换交出去（控制器合成后存文件）
-    var onSave: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    /// 回车确认：把选区（视图坐标）、标注、整图变换与水印交出去
+    var onConfirm: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
+    /// 点「保存」：把选区（视图坐标）、标注、整图变换与水印交出去（控制器合成后存文件）
+    var onSave: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
     /// 点工具栏「长截图」：把选区（视图坐标）交出去，进入长截图模式（滚动监测 + 实时拼接）
     var onLongCapture: ((CGRect) -> Void)?
-    /// 点工具栏「贴图」：把选区（视图坐标）、标注与整图变换交出去（控制台合成后钉在屏幕上）
-    var onPin: ((CGRect, [Annotation], OutputTransform) -> Void)?
-    /// ⌘C 复制到剪贴板：把选区（视图坐标）、标注与整图变换交出去（控制器合成后强制复制）
-    var onCopy: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    /// 点工具栏「贴图」：把选区（视图坐标）、标注、整图变换与水印交出去（控制台合成后钉在屏幕上）
+    var onPin: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
+    /// ⌘C 复制到剪贴板：把选区（视图坐标）、标注、整图变换与水印交出去（控制器合成后强制复制）
+    var onCopy: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
     /// 多窗口选区（iShot 式）：nil = 不是多窗口选区；非 nil 时选区几何锁定（只能标注），
     /// 最终合成走控制器逐窗抓取（见 `MultiWindowCapture` / `MultiWindowCompose`）
     var multiWindowSelection: MultiWindowSelection?
@@ -209,6 +217,8 @@ class SelectionView: NSView {
     }
 
     deinit {
+        // 视图销毁时还有开着的面板：一起收掉（面板不会自己变成孤儿窗口）
+        watermarkPanel?.close()
         // 视图销毁时还有未落盘的样式改动（去抖任务没来得及跑）：先取消任务再立即保存
         styleSaveWorkItem?.cancel()
         if styleSavePending {
@@ -245,6 +255,7 @@ class SelectionView: NSView {
     var tooltipPayloadCacheValue: BadgePayload?
     var vectorLayerKeys: SelectionVectorKeys?
     var annotationLayerRenderKey: AnnotationLayerRenderKey?
+    var watermarkLayerRenderKey: WatermarkLayerRenderKey?
     var chromeLayerRenderKey: ChromeLayerRenderKey?
     var tooltipLayerRenderKey: TooltipLayerRenderKey?
 

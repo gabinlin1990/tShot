@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 新增（水印：文字 / 图片，按图独立保存 + 水印库）
+- **水印按图独立**：`AnnotationDocument` / `CaptureDocument` 新增可选 `watermark`（老文档缺字段解码为 nil，新图默认**无**水印）；水印跟着这张图的文档进撤销 / 重做快照与 `{id}.doc.json` 持久化，历史截图重编辑可继续改
+- **`Domain/Watermark.swift`**：值类型配置 —— 文字（`{date}` → yyyy-MM-dd、`{time}` → HH:mm 占位符、字体、字号 = 图片**短边**百分比）、图片（`assetID` 内容寻址）、颜色、描边开关（描边色自动反色、线宽随字号）、透明度 0.05–0.5（默认 0.12）、角度 -90…90（默认 -30）、布局 平铺（水平 / 垂直间距 + 交错）/ 单条（九宫格锚点 + X / Y 偏移）；常量与夹取函数（损坏数据回退默认）+ 宽容 `Codable`
+- **`Domain/WatermarkLayout.swift`**（纯算法，有单测）：占位符替换（注入时间）、项尺寸、平铺中心点（按旋转后外接矩形算步长、最少行列数铺满整张画布，旋转后也不露白角；项数上限防极端参数）、单条中心点（锚点取自画布内缩半个项尺寸的矩形）
+- **`Domain/WatermarkPainter.swift`**：预览与导出唯一绘制实现（CoreText 排一行 + 墨迹居中 + 先描边后填充；图片等比缩放 + 透明度）；`AnnotationRenderer.render(...)` 新增可选 `watermark` 参数，画完所有标注后把 CTM 还原成输出像素坐标系再画水印（**永远在最顶层**，百分比按输出短边算，1x / 2x 一致）；复制 / 保存 / 贴图 / 历史缩略图自动带上
+- **水印库 + 图片资产库**（`Domain/WatermarkLibrary.swift`）：条目列表存 `Application Support/tShot/watermarks/library.json`（`VersionedSnapshotStore` + 原子写 + 逐条容错）；导入的图片按内容 SHA-256 复制进同目录 `<sha256>.<ext>`（重复导入自动去重），文档只存 assetID；删条目时按「库条目 + 当前文档 + 暂存文档」合并引用清理没被引用的资产；应用条目 = 值拷贝（之后改条目不影响已应用的水印）
+- **界面**：工具栏右侧新增显式**水印**按钮（水滴图标 + 悬停说明「水印（点击设置文字 / 图片水印）」+ 无障碍元素），点开 `UI/WatermarkPanelController` 浮窗：为当前图片加水印开关 / 水印库列表（名称 + 缩略图，点选即应用并可撤销；存为库条目… / 删除条目）/ 编辑区（类型、文本与字体、字号或宽度、选择图片…、颜色、描边、透明度、角度、平铺间距与交错、九宫格锚点与偏移）；改动即时进画布预览，拖滑块松手 / 关面板才记一步历史；面板预填上次用过的那套参数（`WatermarkPreferencesStore`）
+- 文案：新增 49 条（10 份 `L10nCatalog*` 补齐译文，591 → 640 条）；无障碍清单同步工具栏水印按钮；测试新增 `Tests/Domain/WatermarkTests.swift`（222 项），`ToolbarLayoutTests` 140 → 143、`AccessibilityItemsTests` 255 → 258；全量 68 组 / 8011 项，`docs/TESTING.md` / `docs/FEATURES.md` / `docs/ARCHITECTURE.md` 同步
+
 ## [1.0.65] - 2026-12-28
 
 ### 修复 / 优化

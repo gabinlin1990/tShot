@@ -25,6 +25,8 @@ struct CaptureDocument: Equatable, Codable, VersionedSnapshot {
     var selection: CGRect
     var annotations: [Annotation]
     var transform: OutputTransform
+    /// 这张图的水印（按图独立保存；老文档没有该字段 → 解码为 nil）
+    var watermark: Watermark?
 
     init(version: Int = CaptureDocument.currentVersion,
          sourceFileName: String,
@@ -33,7 +35,8 @@ struct CaptureDocument: Equatable, Codable, VersionedSnapshot {
          canvasSize: CGSize,
          selection: CGRect,
          annotations: [Annotation],
-         transform: OutputTransform) {
+         transform: OutputTransform,
+         watermark: Watermark? = nil) {
         self.version = version
         self.sourceFileName = sourceFileName
         self.sourcePixelWidth = sourcePixelWidth
@@ -43,6 +46,27 @@ struct CaptureDocument: Equatable, Codable, VersionedSnapshot {
         self.selection = selection
         self.annotations = annotations
         self.transform = transform
+        self.watermark = watermark
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, sourceFileName, sourcePixelWidth, sourcePixelHeight
+        case canvasWidth, canvasHeight, selection, annotations, transform, watermark
+    }
+
+    /// 宽容解码：`watermark` 是后加的可选字段，老文档缺字段 / 类型不对一律解码为 nil（不连累整份文档）
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        sourceFileName = try container.decode(String.self, forKey: .sourceFileName)
+        sourcePixelWidth = try container.decode(Int.self, forKey: .sourcePixelWidth)
+        sourcePixelHeight = try container.decode(Int.self, forKey: .sourcePixelHeight)
+        canvasWidth = try container.decode(Double.self, forKey: .canvasWidth)
+        canvasHeight = try container.decode(Double.self, forKey: .canvasHeight)
+        selection = try container.decode(CGRect.self, forKey: .selection)
+        annotations = try container.decode([Annotation].self, forKey: .annotations)
+        transform = try container.decode(OutputTransform.self, forKey: .transform)
+        watermark = try? container.decodeIfPresent(Watermark.self, forKey: .watermark)
     }
 
     var canvasSize: CGSize { CGSize(width: canvasWidth, height: canvasHeight) }
@@ -161,12 +185,15 @@ enum CaptureDocumentRenderer {
     ///   - selection: 当前导出裁剪框（文档坐标，点）
     ///   - annotations: 当前矢量标注（文档坐标，点）
     ///   - transform: 整图旋转 / 翻转
+    ///   - watermark: 当前水印（nil = 不加；画在每个标注之上）
     /// - Returns: 最终图与 100% 点尺寸；选区无效 / 裁不出像素 / 源图与文档尺寸不符 → nil
     static func render(document: CaptureDocument,
                        source: CGImage,
                        selection: CGRect,
                        annotations: [Annotation],
-                       transform: OutputTransform) -> Rendered? {
+                       transform: OutputTransform,
+                       watermark: Watermark? = nil,
+                       watermarkImages: WatermarkPainter.ImageLoader = AnnotationRenderer.defaultWatermarkImages) -> Rendered? {
         guard SelectionGeometry.isValid(selection),
               source.width == document.sourcePixelWidth,
               source.height == document.sourcePixelHeight,
@@ -176,7 +203,8 @@ enum CaptureDocumentRenderer {
         guard let pixelRect = CaptureGeometry.pixelRect(for: selection, screenFrame: canvasFrame,
                                                         imageSize: imageSize),
               let cropped = source.cropping(to: pixelRect) else { return nil }
-        let rendered = AnnotationRenderer.render(on: cropped, selection: selection, annotations: annotations)
+        let rendered = AnnotationRenderer.render(on: cropped, selection: selection, annotations: annotations,
+                                                 watermark: watermark, watermarkImages: watermarkImages)
         let finalImage = transform.apply(to: rendered) ?? rendered
         return Rendered(image: finalImage, pointSize: transform.transformedSize(selection.size))
     }
@@ -189,6 +217,8 @@ struct CaptureDocumentDraft: Equatable {
     var selection: CGRect
     var annotations: [Annotation]
     var transform: OutputTransform
+    /// 这张图的水印（nil = 没有水印）
+    var watermark: Watermark? = nil
 
     /// 从一张整屏（未标注）源图里裁一块的文档草稿：源图 = 整屏抓图，画布 = 屏幕点尺寸，
     /// 选区用该屏视图坐标（原点 = 屏幕左下角），无标注 / 无变换（重复上次选区、跨屏分别两张用）
@@ -205,9 +235,10 @@ struct CaptureDocumentDraft: Equatable {
                       width: rect.width, height: rect.height)
     }
 
-    /// 全画布选区 + 无标注 + 无变换（源图可直接引用成品图）
+    /// 全画布选区 + 无标注 + 无变换 + 无水印（源图可直接引用成品图）
     var isPristineFullCanvas: Bool {
         annotations.isEmpty
+            && watermark == nil
             && transform.isIdentity
             && selection.insetBy(dx: -0.5, dy: -0.5).contains(CGRect(origin: .zero, size: canvasSize))
     }

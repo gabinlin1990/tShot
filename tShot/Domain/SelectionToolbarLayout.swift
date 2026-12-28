@@ -17,6 +17,7 @@ enum SelectionToolbarItem: Equatable {
     case redo                       // 重做
     case pin                        // 贴图（把选区钉在屏幕上）
     case ocr                        // 识别选区文字（本地 Vision）
+    case watermark                  // 水印（按图独立：文字 / 图片，平铺或单条）
     case longCapture                // 长截图（进入滚动监测 + 实时拼接预览）
     case save                       // 保存 PNG 到本地
     case confirm                    // ✓ 确认（同回车）
@@ -38,12 +39,9 @@ enum SelectionToolbarMetrics {
     static let sliderTrackWidth: CGFloat = 110
     static let sliderTrackHeight: CGFloat = 4
     static let sliderValueWidth: CGFloat = 34
-    static let saveButtonWidth: CGFloat = 30
-    static let confirmButtonWidth: CGFloat = 30
-    static let historyButtonWidth: CGFloat = 30
-    static let longCaptureButtonWidth: CGFloat = 30
-    static let ocrButtonWidth: CGFloat = 30
-    static let pinButtonWidth: CGFloat = 30
+    /// 右侧按钮（水印 / 贴图 / OCR / 长截图 / 撤销 / 重做 / 保存 / 确认）统一宽度；窄屏时收到 `minToolWidth`
+    static let rightButtonWidth: CGFloat = 30
+    static let rightButtonCount = 8
     static let rightButtonsGap: CGFloat = 4
     static let rightBlockLeftGap: CGFloat = 16
     static let fontButtonWidth: CGFloat = 88
@@ -75,6 +73,7 @@ struct SelectionToolbarLayout {
     let arrowHeadButtonRect: CGRect? // 箭头：端数按钮（单向 / 双向）
     let sliderTrackRect: CGRect?    // 粗细/字号/打码大小 滑块轨道
     let sliderValueRect: CGRect?    // 滑块右侧数值文字
+    let watermarkRect: CGRect       // 第一行右侧：水印（打开水印配置面板）
     let pinRect: CGRect             // 第一行右侧：贴图（钉在屏幕上）
     let ocrRect: CGRect             // 第一行右侧：文字识别（OCR）
     let longCaptureRect: CGRect     // 第一行右侧：长截图
@@ -105,18 +104,17 @@ struct SelectionToolbarLayout {
         let showsSlider = !(styleKind == .mosaic && redactionStyle == .solidFill)
         let edge = SelectionToolbarMetrics.edge
 
-        let rightWidth = SelectionToolbarMetrics.historyButtonWidth * 2
-            + SelectionToolbarMetrics.rightButtonsGap * 2
-            + SelectionToolbarMetrics.saveButtonWidth
-            + SelectionToolbarMetrics.rightButtonsGap
-            + SelectionToolbarMetrics.confirmButtonWidth
-            + SelectionToolbarMetrics.rightButtonsGap
-            + SelectionToolbarMetrics.longCaptureButtonWidth
-            + SelectionToolbarMetrics.rightButtonsGap
-            + SelectionToolbarMetrics.ocrButtonWidth
-            + SelectionToolbarMetrics.rightButtonsGap
-            + SelectionToolbarMetrics.pinButtonWidth
-        let fixedRowWidth = SelectionToolbarMetrics.rightBlockLeftGap + rightWidth
+        // 右侧 8 个按钮（水印 / 贴图 / OCR / 长截图 / 撤销 / 重做 / 保存 / 确认）统一同宽：
+        // 默认 30，屏幕实在放不下时和工具按钮一起收窄到 minToolWidth
+        let rightButtonCount = SelectionToolbarMetrics.rightButtonCount
+        func rightBlockWidth(buttonWidth: CGFloat) -> CGFloat {
+            buttonWidth * CGFloat(rightButtonCount)
+                + SelectionToolbarMetrics.rightButtonsGap * CGFloat(rightButtonCount - 1)
+        }
+        var rightButtonWidth = SelectionToolbarMetrics.rightButtonWidth
+        func fixedRowWidth(buttonWidth: CGFloat) -> CGFloat {
+            SelectionToolbarMetrics.rightBlockLeftGap + rightBlockWidth(buttonWidth: buttonWidth)
+        }
         let spacingWidth = CGFloat(max(toolCount - 1, 0)) * SelectionToolbarMetrics.toolSpacing
 
         let colorsWidth = showsColors
@@ -147,14 +145,24 @@ struct SelectionToolbarLayout {
             CGFloat(toolCount) * toolWidth + spacingWidth
         }
         var toolWidth = SelectionToolbarMetrics.toolWidth
-        let naturalRowWidth = toolsWidth(toolWidth: toolWidth) + fixedRowWidth
+        let naturalRowWidth = toolsWidth(toolWidth: toolWidth) + fixedRowWidth(buttonWidth: rightButtonWidth)
         let naturalContentWidth = showsAttributes ? max(attrsWidth, naturalRowWidth) : naturalRowWidth
         if naturalContentWidth > maxContentWidth, toolCount > 0 {
-            let available = maxContentWidth - fixedRowWidth - spacingWidth
+            let available = maxContentWidth - fixedRowWidth(buttonWidth: rightButtonWidth) - spacingWidth
             let fitted = (available / CGFloat(toolCount)).rounded(.down)
             toolWidth = max(SelectionToolbarMetrics.minToolWidth, min(toolWidth, fitted))
         }
-        let toolsRowWidth = toolsWidth(toolWidth: toolWidth) + fixedRowWidth
+        // 工具按钮已经收到底还放不下（窄屏 + 工具多）：右侧按钮也按同一档位收窄，保证整行不溢出屏幕
+        let rowWidthWithMinTools = toolsWidth(toolWidth: toolWidth) + fixedRowWidth(buttonWidth: rightButtonWidth)
+        if rowWidthWithMinTools > maxContentWidth {
+            let available = maxContentWidth - toolsWidth(toolWidth: toolWidth)
+                - SelectionToolbarMetrics.rightBlockLeftGap
+                - SelectionToolbarMetrics.rightButtonsGap * CGFloat(rightButtonCount - 1)
+            let fitted = (available / CGFloat(rightButtonCount)).rounded(.down)
+            rightButtonWidth = max(SelectionToolbarMetrics.minToolWidth,
+                                   min(SelectionToolbarMetrics.rightButtonWidth, fitted))
+        }
+        let toolsRowWidth = toolsWidth(toolWidth: toolWidth) + fixedRowWidth(buttonWidth: rightButtonWidth)
         let contentWidth = showsAttributes ? max(attrsWidth, toolsRowWidth) : toolsRowWidth
         let totalWidth = SelectionToolbarMetrics.padding + contentWidth + SelectionToolbarMetrics.padding
 
@@ -185,28 +193,23 @@ struct SelectionToolbarLayout {
             cursorX += toolWidth + SelectionToolbarMetrics.toolSpacing
         }
 
-        // 第一行右侧：✓ 确认在最右，保存是它左边（从右数第二个），再往左是重做、撤销
-        let confirmRect = CGRect(x: frame.maxX - SelectionToolbarMetrics.padding - SelectionToolbarMetrics.confirmButtonWidth,
+        // 第一行右侧：✓ 确认在最右，保存是它左边（从右数第二个），再往左是重做、撤销、长截图、OCR、贴图、水印
+        let rightButtonWidthHere = rightButtonWidth
+        func rightRect(after rightEdge: CGFloat) -> CGRect {
+            CGRect(x: rightEdge - SelectionToolbarMetrics.rightButtonsGap - rightButtonWidthHere,
+                   y: topMidY - rowHeight / 2,
+                   width: rightButtonWidthHere, height: rowHeight)
+        }
+        let confirmRect = CGRect(x: frame.maxX - SelectionToolbarMetrics.padding - rightButtonWidthHere,
                                  y: topMidY - rowHeight / 2,
-                                 width: SelectionToolbarMetrics.confirmButtonWidth, height: rowHeight)
-        let saveRect = CGRect(x: confirmRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.saveButtonWidth,
-                              y: topMidY - rowHeight / 2,
-                              width: SelectionToolbarMetrics.saveButtonWidth, height: rowHeight)
-        let redoRect = CGRect(x: saveRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.historyButtonWidth,
-                              y: topMidY - rowHeight / 2,
-                              width: SelectionToolbarMetrics.historyButtonWidth, height: rowHeight)
-        let undoRect = CGRect(x: redoRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.historyButtonWidth,
-                              y: topMidY - rowHeight / 2,
-                              width: SelectionToolbarMetrics.historyButtonWidth, height: rowHeight)
-        let longCaptureRect = CGRect(x: undoRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.longCaptureButtonWidth,
-                                     y: topMidY - rowHeight / 2,
-                                     width: SelectionToolbarMetrics.longCaptureButtonWidth, height: rowHeight)
-        let ocrRect = CGRect(x: longCaptureRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.ocrButtonWidth,
-                             y: topMidY - rowHeight / 2,
-                             width: SelectionToolbarMetrics.ocrButtonWidth, height: rowHeight)
-        let pinRect = CGRect(x: ocrRect.minX - SelectionToolbarMetrics.rightButtonsGap - SelectionToolbarMetrics.pinButtonWidth,
-                             y: topMidY - rowHeight / 2,
-                             width: SelectionToolbarMetrics.pinButtonWidth, height: rowHeight)
+                                 width: rightButtonWidthHere, height: rowHeight)
+        let saveRect = rightRect(after: confirmRect.minX)
+        let redoRect = rightRect(after: saveRect.minX)
+        let undoRect = rightRect(after: redoRect.minX)
+        let longCaptureRect = rightRect(after: undoRect.minX)
+        let ocrRect = rightRect(after: longCaptureRect.minX)
+        let pinRect = rightRect(after: ocrRect.minX)
+        let watermarkRect = rightRect(after: pinRect.minX)
 
         // 第二行（下）：属性区 —— 颜色圆点 / 色盘按钮 / 字体按钮（文本）/ 类型按钮（马赛克）/ 大小滑块
         var colorRects: [CGRect] = []
@@ -307,6 +310,7 @@ struct SelectionToolbarLayout {
             arrowHeadButtonRect: arrowHeadButtonRect,
             sliderTrackRect: sliderTrackRect,
             sliderValueRect: sliderValueRect,
+            watermarkRect: watermarkRect,
             pinRect: pinRect,
             ocrRect: ocrRect,
             longCaptureRect: longCaptureRect,
@@ -324,6 +328,7 @@ struct SelectionToolbarLayout {
         if undoRect.contains(point) { return .undo }
         if redoRect.contains(point) { return .redo }
         if pinRect.contains(point) { return .pin }
+        if watermarkRect.contains(point) { return .watermark }
         if ocrRect.contains(point) { return .ocr }
         if longCaptureRect.contains(point) { return .longCapture }
         for (index, rect) in toolRects.enumerated() where rect.contains(point) {
@@ -382,6 +387,7 @@ struct SelectionToolbarLayout {
         case .undo: return undoRect
         case .redo: return redoRect
         case .pin: return pinRect
+        case .watermark: return watermarkRect
         case .ocr: return ocrRect
         case .longCapture: return longCaptureRect
         case .save: return saveRect

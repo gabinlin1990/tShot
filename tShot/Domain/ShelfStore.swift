@@ -527,6 +527,11 @@ struct ShelfStore {
         return document
     }
 
+    /// 全部可编辑文档里的水印图片资产 id（清理水印资产时作为引用来源之一）
+    func watermarkAssetIDs() -> Set<String> {
+        WatermarkReferences.assetIDs(in: entries().map { document(for: $0)?.watermark })
+    }
+
     /// 是否可进历史编辑器（文档合法且引用的源图文件实际存在）
     func hasDocument(id: String) -> Bool {
         guard let entry = entries().first(where: { $0.id == id }),
@@ -583,7 +588,8 @@ struct ShelfStore {
                 canvasSize: draft.canvasSize,
                 selection: draft.selection,
                 annotations: draft.annotations,
-                transform: draft.transform
+                transform: draft.transform,
+                watermark: draft.watermark
             )
         } else {
             guard draft.isPristineFullCanvas else { return false }
@@ -595,7 +601,8 @@ struct ShelfStore {
                 canvasSize: draft.canvasSize,
                 selection: draft.selection,
                 annotations: draft.annotations,
-                transform: draft.transform
+                transform: draft.transform,
+                watermark: draft.watermark
             )
         }
         // 先校验 / 编码文档再落盘：非法草稿不留孤立的源图文件
@@ -648,7 +655,8 @@ struct ShelfStore {
             canvasSize: draft.canvasSize,
             selection: draft.selection,
             annotations: draft.annotations,
-            transform: draft.transform
+            transform: draft.transform,
+            watermark: draft.watermark
         )
         guard updatedDocument.isValid, let docData = CaptureDocument.encode(updatedDocument) else {
             return nil

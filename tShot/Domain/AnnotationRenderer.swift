@@ -1,15 +1,29 @@
 import Cocoa
 
 /// 把选区里的标注"烧录"进裁剪后的截图。
-/// 绘制本身全部交给 `AnnotationPainter`（与屏幕预览共用同一份实现）：
-/// 这里只负责建输出上下文、把「视图坐标」经 CTM 映射到输出像素、提供马赛克源图。
+/// 绘制本身全部交给 `AnnotationPainter`（与屏幕预览共用同一份实现）：这里只负责建输出上下文、
+/// 把「视图坐标」经 CTM 映射到输出像素、提供马赛克源图；
+/// 水印（文字 / 图片）永远画在所有标注之上（最顶层），走 `WatermarkPainter`（与预览同一份实现）。
 enum AnnotationRenderer {
+    /// 默认的图片水印资产查找：从 app 自己的资产库（Application Support/tShot/watermarks）解码
+    static let defaultWatermarkImages: WatermarkPainter.ImageLoader = { assetID in
+        WatermarkAssetStore().image(for: assetID)
+    }
+
     /// - Parameters:
     ///   - image: 裁剪后的选区图（像素尺寸）
     ///   - selection: 选区在视图里的矩形（点，左下原点）——标注坐标与它同一坐标系
     ///   - annotations: 标注列表
-    /// - Returns: 合成后的图；没有标注时原样返回
-    static func render(on image: CGImage, selection: CGRect, annotations: [Annotation]) -> CGImage {
+    ///   - watermark: 水印（nil = 不加；默认 nil，保持旧调用兼容）
+    ///   - watermarkImages: 图片水印资产查找（测试可注入）
+    ///   - now: 水印占位符（`{date}` / `{time}`）替换用的时间（可注入，测试固定日期）
+    /// - Returns: 合成后的图；既没有标注也没有水印时原样返回
+    static func render(on image: CGImage,
+                       selection: CGRect,
+                       annotations: [Annotation],
+                       watermark: Watermark? = nil,
+                       watermarkImages: WatermarkPainter.ImageLoader = AnnotationRenderer.defaultWatermarkImages,
+                       now: Date = Date()) -> CGImage {
         guard selection.width > 0, selection.height > 0 else { return image }
         let scaleX = CGFloat(image.width) / selection.width
         let scaleY = CGFloat(image.height) / selection.height
@@ -20,7 +34,8 @@ enum AnnotationRenderer {
             tx: -selection.minX * scaleX,
             ty: -selection.minY * scaleY
         )
-        return render(on: image, transform: transform, annotations: annotations)
+        return render(on: image, transform: transform, annotations: annotations,
+                      watermark: watermark, watermarkImages: watermarkImages, now: now)
     }
 
     /// 跨屏拼图用：标注坐标（起始屏视图坐标，点、y 向上）到输出像素（y 向上）的映射不再是
@@ -29,8 +44,14 @@ enum AnnotationRenderer {
     ///   - image: 底图（单屏裁剪图，或跨屏拼出来的画布）
     ///   - transform: 标注坐标 → 输出像素（y 向上）
     ///   - annotations: 标注列表
-    static func render(on image: CGImage, transform: CGAffineTransform, annotations: [Annotation]) -> CGImage {
-        guard !annotations.isEmpty else { return image }
+    ///   - watermark: 水印（按输出图短边算百分比，永远画在标注之上）
+    static func render(on image: CGImage,
+                       transform: CGAffineTransform,
+                       annotations: [Annotation],
+                       watermark: Watermark? = nil,
+                       watermarkImages: WatermarkPainter.ImageLoader = AnnotationRenderer.defaultWatermarkImages,
+                       now: Date = Date()) -> CGImage {
+        guard !annotations.isEmpty || watermark != nil else { return image }
         guard let ctx = CGContext(
             data: nil,
             width: image.width,
@@ -62,7 +83,22 @@ enum AnnotationRenderer {
         )
 
         // 4. 所有标注走统一画笔
-        AnnotationPainter.draw(annotations, mosaic: mosaic, in: ctx)
+        if !annotations.isEmpty {
+            AnnotationPainter.draw(annotations, mosaic: mosaic, in: ctx)
+        }
+
+        // 5. 水印：永远在最顶层。先把 CTM 还原成「输出像素（y 向上）」，按输出图短边算字号 / 间距，
+        //    这样 1x / 2x 导出与屏幕预览的相对位置一致，也不受上面标注坐标系影响。
+        if let watermark {
+            ctx.saveGState()
+            ctx.concatenate(transform.inverted())
+            WatermarkPainter.draw(watermark,
+                                  in: ctx,
+                                  canvas: CGRect(x: 0, y: 0, width: width, height: height),
+                                  now: now,
+                                  images: watermarkImages)
+            ctx.restoreGState()
+        }
 
         return ctx.makeImage() ?? image
     }

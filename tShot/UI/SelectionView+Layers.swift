@@ -58,6 +58,16 @@ struct AnnotationLayerRenderKey: Equatable {
     let editingID: Annotation.ID?
 }
 
+/// 水印层渲染键：水印 / 选区 / 缩放不变时跳过重画水印位图
+struct WatermarkLayerRenderKey: Equatable {
+    let box: CGRect
+    let scale: CGFloat
+    let watermark: Watermark?
+    let selection: CGRect
+    /// 图片水印的资产版本（资产被删 / 换过 → 重新取图）
+    let assetStamp: String
+}
+
 /// 其余叠加层（chrome）渲染键：清单覆盖所有影响绘制结果的输入
 struct ChromeLayerRenderKey: Equatable {
     let box: CGRect
@@ -75,6 +85,8 @@ struct ChromeLayerRenderKey: Equatable {
     let style: ToolStyle
     let textFontFamily: String
     let isPickerOpen: Bool
+    /// 水印配置面板是否开着（工具栏水印按钮高亮）
+    let isWatermarkPanelOpen: Bool
     let pickerHue: CGFloat
     let pickerSaturation: CGFloat
     let pickerValue: CGFloat
@@ -173,6 +185,10 @@ extension SelectionView {
             annotationLayer.masksToBounds = true
             annotationLayer.isHidden = true
 
+            watermarkLayer.contentsGravity = .resize
+            watermarkLayer.masksToBounds = true
+            watermarkLayer.isHidden = true
+
             overlayLayer.contentsGravity = .resize
             overlayLayer.masksToBounds = true
             overlayLayer.isHidden = true
@@ -183,12 +199,13 @@ extension SelectionView {
 
             for sub in [baseLayer, dimLayer, windowHighlightLayer, multiBorderLayer, crosshairLayer, guidesLayer,
                         selectionBorderLayer, handlesFillLayer, handlesStrokeLayer,
-                        passiveBorderLayer, annotationLayer, overlayLayer, tooltipLayer] {
+                        passiveBorderLayer, annotationLayer, watermarkLayer, overlayLayer, tooltipLayer] {
                 host.addSublayer(sub)
             }
             // 图层树重建（换窗口等）后清掉渲染键，保证下一帧重新填充 contents
             vectorLayerKeys = nil
             annotationLayerRenderKey = nil
+            watermarkLayerRenderKey = nil
             chromeLayerRenderKey = nil
             tooltipLayerRenderKey = nil
             layerTreeReady = true
@@ -208,7 +225,7 @@ extension SelectionView {
         layer?.contentsScale = scale
         for sub in [baseLayer, dimLayer, windowHighlightLayer, multiBorderLayer, crosshairLayer, guidesLayer,
                     selectionBorderLayer, handlesFillLayer, handlesStrokeLayer, passiveBorderLayer,
-                    annotationLayer, overlayLayer, tooltipLayer] {
+                    annotationLayer, watermarkLayer, overlayLayer, tooltipLayer] {
             if sub.contentsScale != scale {
                 sub.contentsScale = scale
             }
@@ -368,6 +385,9 @@ extension SelectionView {
         // 2) 标注层：标注 / 草稿 / 选中不变时跳过重画（选区移动、工具栏悬停都不动它）
         syncAnnotationLayer(hasHighlight: hasHighlight, passive: passive, scale: scale)
 
+        // 2.5) 水印层：水印 / 选区不变时跳过重画（水印永远画在标注之上）
+        syncWatermarkLayer(hasHighlight: hasHighlight, passive: passive, scale: scale)
+
         // 3) 其余局部叠加层（工具栏 / 色盘 / 放大镜 / 角标 / toast / 速查）：按渲染键跳过未变内容
         syncChromeLayer(hasHighlight: hasHighlight, passive: passive, scale: scale)
 
@@ -404,6 +424,48 @@ extension SelectionView {
         }
     }
 
+    /// 水印层：覆盖整个选区的一块位图（水印要铺满整幅图，无法像标注那样按内容包围盒裁剪）。
+    /// 只在「水印 / 选区 / 缩放 / 资产版本」变化时重画；没有水印（默认）时这一层一直不生成位图。
+    private func syncWatermarkLayer(hasHighlight: Bool, passive: Bool, scale: CGFloat) {
+        guard !passive, !isRecordingPicker, hasHighlight, let watermark,
+              SelectionGeometry.isValid(selection) else {
+            watermarkLayer.isHidden = true
+            watermarkLayer.contents = nil
+            watermarkLayerRenderKey = nil
+            return
+        }
+        let box = selection.insetBy(dx: -1, dy: -1).intersection(bounds)
+        guard !box.isEmpty else {
+            watermarkLayer.isHidden = true
+            watermarkLayer.contents = nil
+            watermarkLayerRenderKey = nil
+            return
+        }
+        let key = WatermarkLayerRenderKey(box: box, scale: scale, watermark: watermark,
+                                          selection: selection, assetStamp: watermarkAssetStamp())
+        if watermarkLayerRenderKey == key, !watermarkLayer.isHidden { return }
+        if let image = renderBitmap(box: box, scale: scale, draw: { self.drawWatermarkOverlay() }) {
+            watermarkLayer.isHidden = false
+            watermarkLayer.frame = box
+            watermarkLayer.contents = image
+            watermarkLayerRenderKey = key
+        } else {
+            watermarkLayer.isHidden = true
+            watermarkLayer.contents = nil
+            watermarkLayerRenderKey = nil
+        }
+    }
+
+    /// 预览里的水印：和导出共用 `WatermarkPainter`（画布 = 选区，视图坐标 / 点）
+    func drawWatermarkOverlay() {
+        guard let watermark, let context = NSGraphicsContext.current?.cgContext,
+              SelectionGeometry.isValid(selection) else { return }
+        WatermarkPainter.draw(watermark,
+                              in: context,
+                              canvas: selection,
+                              images: SelectionView.watermarkImageLoader)
+    }
+
     private func syncChromeLayer(hasHighlight: Bool, passive: Bool, scale: CGFloat) {
         guard !passive, let box = chromeContentBounds(hasHighlight: hasHighlight), !box.isEmpty else {
             overlayLayer.isHidden = true
@@ -427,6 +489,7 @@ extension SelectionView {
             style: currentStyle(),
             textFontFamily: styleStore.textFontFamily,
             isPickerOpen: session.isPickerOpen,
+            isWatermarkPanelOpen: watermarkPanel != nil,
             pickerHue: picker.hue,
             pickerSaturation: picker.saturation,
             pickerValue: picker.value,
@@ -634,6 +697,7 @@ extension SelectionView {
                     styleKind: styleKind(),
                     redactionStyle: currentRedactionStyle(),
                     isPickerOpen: session.isPickerOpen,
+                    isWatermarkPanelOpen: watermarkPanel != nil,
                     textFontFamily: styleStore.textFontFamily,
                     hoveredItem: hoveredToolbarItem
                 )
