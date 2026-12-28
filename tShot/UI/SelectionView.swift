@@ -442,6 +442,29 @@ class SelectionView: NSView {
         )
     }
 
+    /// 测量数值的换算口径：每点像素数。
+    /// 直接取预览底图的「视图坐标 → 源图像素」比例（与尺寸角标 / 选区数值编辑 / 放大镜同源，不另造一套）：
+    /// - 选区遮罩：底图按原始像素显示 → 就是屏幕 backingScaleFactor；
+    /// - 历史编辑窗口：底图是源图、画布是文档画布点 → 源图像素 ÷ 画布点。
+    /// 拿不到底图时回退窗口 backingScaleFactor。
+    var measurePixelScale: CGFloat {
+        if let source = previewMosaicSource() {
+            let scale = AnnotationPainter.pixelScale(for: source)
+            if scale.isFinite, scale > 0 { return scale }
+        }
+        return max(window?.backingScaleFactor ?? 2, 1)
+    }
+
+    /// 测量标签翻转 / 拖拽夹取的参照区：有有效选区就用选区（导出正好裁到它，所见即所得），否则用视图 bounds
+    var measureLabelBounds: CGRect {
+        SelectionGeometry.isValid(selection) ? selection : bounds
+    }
+
+    /// 测量线命中判定用的场景参数（每点像素数 + 标签参照区）
+    func measureHitContext() -> MeasureHitContext {
+        MeasureHitContext(pixelScale: measurePixelScale, labelBounds: measureLabelBounds)
+    }
+
     /// 选中标注的编辑手柄：方框/椭圆/马赛克四角小方块 / 箭头两端的圆点 / 直线两端端点
     func drawAnnotationHandles(for annotation: Annotation) {
         switch annotation.shape {
@@ -485,6 +508,23 @@ class SelectionView: NSView {
                 NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
                 circle.lineWidth = 1.5
                 circle.stroke()
+            }
+            // 测量线：数字标签上再画一个可拖手柄（描边圈 + 右下角小圆点），提示标签位置能拖、双击归位
+            if annotation.isMeasure,
+               let layout = MeasureAnnotation.labelLayout(for: annotation, pixelScale: measurePixelScale,
+                                                          bounds: measureLabelBounds) {
+                let ring = NSBezierPath(roundedRect: layout.rect.insetBy(dx: -2.5, dy: -2.5),
+                                        xRadius: 5, yRadius: 5)
+                ring.lineWidth = 1.5
+                NSColor.controlAccentColor.setStroke()
+                ring.stroke()
+                let grip = NSBezierPath(ovalIn: CGRect(x: layout.rect.maxX - 4, y: layout.rect.minY - 4,
+                                                        width: 9, height: 9))
+                NSColor.controlAccentColor.setFill()
+                grip.fill()
+                NSColor.white.setStroke()
+                grip.lineWidth = 1.2
+                grip.stroke()
             }
 
         case .brush, .highlighter, .text, .step:

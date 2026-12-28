@@ -113,9 +113,19 @@ extension SelectionView {
         if !isRecordingPicker, !isMultiWindowPicking,
            modifiers.intersection([.command, .shift]).isEmpty == false,
            modifiers.intersection([.option, .control]).isEmpty,
-           let index = SelectionInteraction.annotationIndex(at: point, annotations: annotations) {
+           let index = SelectionInteraction.annotationIndex(at: point, annotations: annotations,
+                                                            measure: measureHitContext()) {
             session.toggleAnnotationSelection(id: annotations[index].id)
             syncStyleFromSelectedAnnotation()
+            needsDisplay = true
+            postAccessibilityLayoutChanged()
+            return
+        }
+
+        // ①.45 双击测量线的数字标签 → 标签归位（回到默认「贴线中点 + 法线偏移」，可撤销）
+        if !isRecordingPicker, clickCount == 2, textEditor == nil,
+           let index = measureLabelIndex(at: point) {
+            resetMeasureLabel(at: index)
             needsDisplay = true
             postAccessibilityLayoutChanged()
             return
@@ -142,7 +152,8 @@ extension SelectionView {
         let press = SelectionInteraction.press(at: point, selection: selection, annotations: annotations,
                                                selectedAnnotationIndex: selectedAnnotationIndex,
                                                activeTool: session.activeTool,
-                                               allowsMovingSelectionWithAnnotations: isDocumentEditor)
+                                               allowsMovingSelectionWithAnnotations: isDocumentEditor,
+                                               measure: measureHitContext())
         if multiWindowSelection != nil {
             switch press {
             case .movingSelection, .resizingSelection:
@@ -228,7 +239,9 @@ extension SelectionView {
                 color: style.color,
                 lineWidth: style.lineWidth,
                 opacity: tool == .mosaic ? 1 : style.opacity,
-                lineStyle: style.lineStyle
+                lineStyle: style.lineStyle,
+                // 直线工具的「直线 / 测量」模式：记住的上次模式决定这次拖出来是什么
+                isMeasure: tool == .line && style.isMeasure
             )
 
         case .moveAnnotation(let index):

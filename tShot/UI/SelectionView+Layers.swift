@@ -56,6 +56,8 @@ struct AnnotationLayerRenderKey: Equatable {
     let draft: Annotation?
     let selectedAnnotationIDs: Set<Annotation.ID>
     let editingID: Annotation.ID?
+    /// 测量标签贴边翻转 / 夹取的参照区（选区变了标签位置可能跟着翻）
+    let measureLabelBounds: CGRect
 }
 
 /// 水印层渲染键：水印 / 选区 / 缩放不变时跳过重画水印位图
@@ -83,6 +85,8 @@ struct ChromeLayerRenderKey: Equatable {
     let showsAttributes: Bool
     let styleKind: AnnotationTool
     let style: ToolStyle
+    /// 直线 / 测量按钮当前状态（选中直线跟选中项走，可能与工具默认不同 → 必须进缓存键）
+    let isMeasure: Bool
     let textFontFamily: String
     let isPickerOpen: Bool
     /// 水印配置面板是否开着（工具栏水印按钮高亮）
@@ -411,7 +415,8 @@ extension SelectionView {
             annotations: annotations,
             draft: drag.draftAnnotation,
             selectedAnnotationIDs: session.selectedAnnotationIDs,
-            editingID: textEditing.editingAnnotationID
+            editingID: textEditing.editingAnnotationID,
+            measureLabelBounds: measureLabelBounds
         )
         if annotationLayerRenderKey == key, !annotationLayer.isHidden { return }
         if let image = renderBitmap(box: box, scale: scale, draw: { self.drawAnnotationsOverlay() }) {
@@ -489,6 +494,7 @@ extension SelectionView {
             showsAttributes: session.showsAttributes,
             styleKind: styleKind(),
             style: currentStyle(),
+            isMeasure: currentMeasureState(),
             textFontFamily: styleStore.textFontFamily,
             isPickerOpen: session.isPickerOpen,
             isWatermarkPanelOpen: watermarkPanel != nil,
@@ -592,6 +598,12 @@ extension SelectionView {
         case .line(let start, let end):
             rect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                           width: abs(end.x - start.x), height: abs(end.y - start.y))
+            // 测量线的数值标签可能落在线的外侧：包围盒把标签（含刻度 / 手柄余量）一起算进去，
+            // 否则叠加层位图会把它裁掉
+            if let layout = MeasureAnnotation.labelLayout(for: annotation, pixelScale: measurePixelScale,
+                                                         bounds: measureLabelBounds) {
+                rect = rect.union(layout.hitRect)
+            }
         case .brush(let points), .highlighter(let points):
             guard let first = points.first else { return nil }
             var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
@@ -699,6 +711,7 @@ extension SelectionView {
                     style: currentStyle(),
                     styleKind: styleKind(),
                     redactionStyle: currentRedactionStyle(),
+                    isMeasure: currentMeasureState(),
                     isPickerOpen: session.isPickerOpen,
                     isWatermarkPanelOpen: watermarkPanel != nil,
                     textFontFamily: styleStore.textFontFamily,
@@ -745,14 +758,16 @@ extension SelectionView {
     func drawAnnotationsOverlay() {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let mosaic = previewMosaicSource()
+        // 画布范围（测量标签贴边翻转 / 夹取用）：与命中判定、导出裁切同一份口径
+        let canvas = measureLabelBounds
         // 正在原位重编辑的文本先不画（下面盖着 NSTextView，免得旧字透出来）
         let editingID = textEditing.editingAnnotationID
         let visible = editingID == nil
             ? annotations
             : annotations.filter { $0.id != editingID }
-        AnnotationPainter.draw(visible, mosaic: mosaic, in: context)
+        AnnotationPainter.draw(visible, mosaic: mosaic, bounds: canvas, in: context)
         if let draft = drag.draftAnnotation {
-            AnnotationPainter.draw(draft, mosaic: mosaic, in: context)
+            AnnotationPainter.draw(draft, mosaic: mosaic, bounds: canvas, in: context)
         }
         let selected = selectedAnnotationIndices.filter { annotations[$0].id != editingID }
         if selected.count == 1 {

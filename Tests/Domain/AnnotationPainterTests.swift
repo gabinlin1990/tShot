@@ -338,6 +338,118 @@ func runAnnotationPainterTests() -> Int {
     tb.expect(paintIsBlue(paintPixel(dashedArrowPixels, width: 48, height: 24, x: 39, y: 12)),
               "虚线箭头：尖端头部保持实线（不会被虚线切碎）")
 
+    // MARK: 9) 测量线：线身 + 两端刻度 + 水平数值标签（可读性底块）
+
+    let measureFrom = CGPoint(x: 6, y: 20)
+    let measureTo = CGPoint(x: 42, y: 20)
+
+    /// 画一条测量线（48×48 画布）：可选虚线 / 标签自定义位置 / 旋转 CTM / 像素比
+    func drawMeasure(dash: LineDashStyle = .solid,
+                     placement: MeasureLabelPlacement? = nil,
+                     pixelScale: CGFloat = 1,
+                     rotate90: Bool = false) -> [UInt8] {
+        let base = paintMakeImage(width: 48, height: 48) { _ in }
+        let image = paintMakeImage(width: 48, height: 48) { ctx in
+            if rotate90 {
+                // 模拟「画布 / 导出被转过 90°」：CTM 带旋转，标签里的数字仍要水平
+                ctx.translateBy(x: 48, y: 0)
+                ctx.rotate(by: .pi / 2)
+            }
+            let mosaic = AnnotationPainter.MosaicSource(
+                image: base,
+                viewToImage: CGAffineTransform(a: pixelScale, b: 0, c: 0, d: -pixelScale,
+                                               tx: 0, ty: 48 * pixelScale)
+            )
+            AnnotationPainter.draw([
+                Annotation(shape: .line(from: measureFrom, to: measureTo), color: red, lineWidth: 2,
+                           lineStyle: LineStyle(dash: dash), isMeasure: true, measureLabel: placement)
+            ], mosaic: mosaic, bounds: CGRect(x: 0, y: 0, width: 48, height: 48), in: ctx)
+        }
+        return paintPixels(of: image)
+    }
+
+    // 两端刻度：横线 y = 20、线宽 2 → 刻度长 max(2×3, 6) = 6，在 x = 6 / 42 上下各伸出 3 点
+    let measurePixels = drawMeasure()
+    tb.expect(paintIsRed(paintPixel(measurePixels, width: 48, height: 48, x: 6, y: 22)),
+              "测量线：起点处有竖向刻度（在线身上方 2 点）")
+    tb.expect(paintIsRed(paintPixel(measurePixels, width: 48, height: 48, x: 42, y: 18)),
+              "测量线：终点处有竖向刻度（在线身下方 2 点）")
+    tb.expect(paintIsWhite(paintPixel(shapePixels, width: 48, height: 48, x: 28, y: 18)),
+              "对照：普通直线同样位置没有刻度")
+    // 数值标签（默认位置在线身上方）：底块是标注色实心块，数字用反差色（白）
+    let measureLayout = MeasureAnnotation.labelLayout(from: measureFrom, to: measureTo, lineWidth: 2,
+                                                      pixelScale: 1, placement: nil)
+    tb.expectEqual(measureLayout.metrics.text, "36 px", "48 画布下的 36 点横线 → 标签 36 px")
+    let labelRect = measureLayout.rect
+    let labelLeftProbe = paintPixel(measurePixels, width: 48, height: 48,
+                                    x: Int(labelRect.minX.rounded()) + 2,
+                                    y: Int(labelRect.midY.rounded()))
+    tb.expect(paintIsRed(labelLeftProbe),
+              "测量标签有可读性底块（标注色实心，左侧内边距处为红）")
+    tb.expect(labelRect.minY > 20 + 1, "默认标签整块落在线身上方（不压线）")
+    var labelHasContrastText = false
+    for x in Int(labelRect.minX.rounded())..<Int(labelRect.maxX.rounded()) {
+        let probe = paintPixel(measurePixels, width: 48, height: 48, x: x, y: Int(labelRect.midY.rounded()) + 3)
+        if paintIsWhite(probe) { labelHasContrastText = true; break }
+    }
+    tb.expect(labelHasContrastText, "标签里有反差色（白）数字笔画")
+
+    // 每点像素数来自「视图坐标 → 源图像素」映射：2x 口径下同一个 36 点 → 72 px（标签按现算的口径变宽）
+    let retinaLayout = MeasureAnnotation.labelLayout(from: measureFrom, to: measureTo, lineWidth: 2,
+                                                     pixelScale: 2, placement: nil)
+    tb.expectEqual(retinaLayout.metrics.text, "72 px", "2x 口径：36 点 → 72 px")
+    let wideScaleLayout = MeasureAnnotation.labelLayout(from: measureFrom, to: measureTo, lineWidth: 2,
+                                                        pixelScale: 8, placement: nil)
+    tb.expectEqual(wideScaleLayout.metrics.text, "288 px", "8x 口径：36 点 → 288 px")
+    tb.expect(wideScaleLayout.rect.width > labelRect.width, "位数变多 → 标签变宽（数值随口径现算）")
+    tb.expectEqual(AnnotationPainter.pixelScale(for: nil), 1, "没有马赛克源 → 按 1:1 计")
+    let retinaMosaic = AnnotationPainter.MosaicSource(
+        image: paintMakeImage(width: 96, height: 96) { _ in },
+        viewToImage: CGAffineTransform(a: 2, b: 0, c: 0, d: -2, tx: 0, ty: 96)
+    )
+    tb.expectClose(AnnotationPainter.pixelScale(for: retinaMosaic), 2, "从 viewToImage 取每点像素数（2x）")
+
+    // 线型照生效：虚线的线身有缝，但端点是刻度（实线）仍看得见
+    let dashedMeasure = drawMeasure(dash: .dashed)
+    tb.expect(paintIsRed(paintPixel(dashedMeasure, width: 48, height: 48, x: 6, y: 22)),
+              "虚线测量线：端点刻度仍是实线")
+    var dashedHasGap = false
+    for x in 8...40 where paintIsWhite(paintPixel(dashedMeasure, width: 48, height: 48, x: x, y: 20)) {
+        dashedHasGap = true
+        break
+    }
+    tb.expect(dashedHasGap, "虚线测量线：线身照旧有间隙")
+
+    // 画布旋转 90° 时数字仍水平：CTM 把视图 (x, y) 映射到设备 (48 - y, x)
+    let draggedLayout = MeasureAnnotation.labelLayout(from: measureFrom, to: measureTo, lineWidth: 2,
+                                                      pixelScale: 1, placement: MeasureLabelPlacement(along: 0.5, offset: -10))
+    let rotatedPixels = drawMeasure(placement: MeasureLabelPlacement(along: 0.5, offset: -10), rotate90: true)
+    let deviceCenter = CGPoint(x: 48 - draggedLayout.center.y, y: draggedLayout.center.x)
+    tb.expect(paintIsRed(paintPixel(rotatedPixels, width: 48, height: 48,
+                                    x: Int(deviceCenter.x - draggedLayout.rect.width / 2) + 2,
+                                    y: Int(deviceCenter.y))),
+              "旋转 90° 导出：标签底块仍是水平长条（没被 CTM 带歪）")
+    tb.expect(paintIsWhite(paintPixel(rotatedPixels, width: 48, height: 48,
+                                      x: Int(deviceCenter.x),
+                                      y: Int(deviceCenter.y - draggedLayout.rect.width / 2) + 2)),
+              "旋转 90° 导出：标签没有跟着转成竖条")
+
+    // 导出路径（AnnotationRenderer）：测量线的刻度与数值标签照样烧进图里
+    let exportBase = paintMakeImage(width: 48, height: 48) { _ in }
+    let exportedMeasure = AnnotationRenderer.render(
+        on: exportBase,
+        selection: CGRect(x: 0, y: 0, width: 48, height: 48),
+        annotations: [Annotation(shape: .line(from: measureFrom, to: measureTo), color: blue, lineWidth: 2,
+                                 isMeasure: true)]
+    )
+    let exportedPixels = paintPixels(of: exportedMeasure)
+    tb.expect(paintIsBlue(paintPixel(exportedPixels, width: 48, height: 48, x: 6, y: 22)),
+              "导出：测量线两端刻度也烧进图里")
+    tb.expect(paintIsBlue(paintPixel(exportedPixels, width: 48, height: 48,
+                                     x: Int(labelRect.minX.rounded()) + 2,
+                                     y: Int(labelRect.midY.rounded()))),
+              "导出：数值标签底块也烧进图里（与预览同一份实现）")
+
     if tb.failures == 0 {
         print("✅ AnnotationPainter \(tb.checks) 项断言全部通过")
     } else {

@@ -4,12 +4,6 @@
 
 ## [Unreleased]
 
-### 新增 / 优化（色盘常用色：频次排行 + 三种可配置排序模式）
-- **色盘底部从「最近用色」升级为「常用色」**：在色盘里调完松手才记一次使用（总次数 + 最近使用时间 + 时间戳；时间戳只留最近 90 天）；`ToolStyleStore` 快照新增 `colorUsages`（`count` / `lastUsedAt` / `uses`），最多跟踪 16 条（超出按 LRU 淘汰最久没用的）、色盘最多显示 6 个；旧 `recentColors` 只读迁移为 `count = 1` 并保留原顺序，新快照不再写旧字段；排序偏好独立存 `ColorRankingPreferencesStore`（避免样式写盘覆盖排序偏好）
-- **三种排序模式**（`ColorRankingMode`；设置 → 标注 →「色盘常用色排序」，默认「常用优先」）：**常用优先**（总次数降序 → 最近使用降序）、**最近使用**（最近使用降序 → 总次数降序）、**近期趋势**（统计窗口内次数降序 → 总次数降序 → 最近使用降序）；**趋势统计窗口**可配置 7 / 14 / 30 / 90 天（默认 30 天，仅「近期趋势」下可改）；`rankedRecentColors(now:preferences:)` 支持注入时钟单测（窗口边界 / 打平 / 三模式）
-- **无障碍与文案**：色盘底部色块 VoiceOver 标签改「常用色 N」，新增设置项 / 模式名 / 窗口格式 / 提示文案共 8 条，9 份 `L10nCatalog*` 640 → 648 条
-- 测试：`StylePersistence` 重写为使用记录 / 三模式 / 窗口边界 / LRU / 迁移 / 偏好快照断言（582 → 618）；全量 68 组 / 8062 → 8098 项（并入下面的 fuzz 套件与边界修复后为 8133 项）；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
-
 ### 修复（fuzz 抓到的 7 个边界问题 + 弹窗层级 / 安全按键 / 死参数）
 
 - **非有限坐标不再出假裁剪框**：`CaptureGeometry.pixelRect` 原来只挡了屏幕尺寸，`globalRect` / `imageSize` 里的 NaN / ±inf 经 `CGRect.integral` / `intersection` 会变成一个「看着合法」的满宽矩形；现在屏幕 / 选区 / 图像尺寸必须全部有限且图像尺寸为正，否则返回 nil。`capturePixelSize` 同样补上有限性校验并把单边像素夹到上限（之前 `Int((pointSize.width * scale).rounded())` 遇 NaN 直接 `SIGTRAP`）
@@ -19,19 +13,12 @@
 - **错误弹窗不再「看不见却抢输入」**：截图流程的 `showError` / `showOCRError` 与退出确认 / 结束录制确认的 `NSAlert` 抬到 `screenSaver + 2`（比全屏遮罩与录制红框高一档），统一走新增的 `UI/AlertPresentation.swift`
 - **回车真的落到安全项**：退出确认（`AppDelegate.applicationShouldTerminate`）与结束录制确认（`RecordingFlowController.requestStopWithConfirmation`）的注释写着「回车 / Esc 都走安全项」，但把 `buttons[0].keyEquivalent` 改成 `\u{1b}` 后没有任何按钮绑 `\r`；现在第一个按钮绑回回车、Esc 由本地键盘监听映射到同一个按钮（`AlertPresentation.runSafeConfirmation`）
 - **死参数清理**：`MaskFocusKeeper.start(onEscape:)` 的回调存了从未调用（三个遮罩流程传的取消闭包都是死代码），删掉这个参数与三个调用点，注释改成「只管焦点看门狗，Esc 仍由遮罩视图的本地键盘事件处理」
-- 测试：`GeometryTests` 补 NaN / ±inf / 负 imageSize → nil、`capturePixelSize` 脏输入、等比边中点手柄夹 bounds、跨屏脏屏与重复 `imageIndex`；`PinOpacityTests` 补 NaN / ±inf 夹取与 `title`；`RecordingTests` 补 `evenPixelValue` 的 NaN / ±inf / 极大值；`L10nTooltipTests` 补遮罩操作提示 5 条 + 长截图面板说明 3 条译文校验；`docs/TESTING.md` 的 fuzz「已知问题」清单清空（默认 seed 23 个案例全过）
+- 测试：`GeometryTests` 补 NaN / ±inf / 负 imageSize → nil、`capturePixelSize` 脏输入、等比边中点手柄夹 bounds、跨屏脏屏与重复 `imageIndex`；`PinOpacityTests` 补 NaN / ±inf 夹取与 `title`；`RecordingTests` 补 `evenPixelValue` 的 NaN / ±inf / 极大值；`L10nTooltipTests` 补遮罩操作提示 5 条 + 长截图面板说明 3 条译文校验；`docs/TESTING.md` 的 fuzz「已知问题」清单清空（默认 seed 23 个案例全过）；合入后全量 69 组 / 8287 项（v1.0.66 发版时 8252 项）
 
 ### 修复（补齐 8 条缺失译文）
 
-- 9 份 `L10nCatalog*.swift` 补上 8 条（分支内 591 → 599 条；与 main 的 648 条取并集后为 648 → 656 条）：选区遮罩常驻操作提示 5 条（录制选区 / Shift 多窗口 / 全局 OCR / 已框选 / 未框选）与长截图预览面板说明 3 条（无障碍 help、滚动即可自动拼接、退出请点「取消」· Esc 不生效）。之前这 8 条没有 key，9 种语言一律回退英文
+- 9 份 `L10nCatalog*.swift` 补上 8 条（分支内 591 → 599 条；与 main 的 652 条取并集后为 660 条）：选区遮罩常驻操作提示 5 条（录制选区 / Shift 多窗口 / 全局 OCR / 已框选 / 未框选）与长截图预览面板说明 3 条（无障碍 help、滚动即可自动拼接、退出请点「取消」· Esc 不生效）。之前这 8 条没有 key，9 种语言一律回退英文
 - 全仓另有约 181 条 `L10n.t` 调用在译文表里没有 key（`Update*` / `Recording*` / 设置页说明等历史文案），**这批不动**，留给后续单独批量补
-
-### 修复 / 优化（防返工 + 颜色手感）
-- **整图旋转 / 翻转可撤销**：`R` / `H` / `V` 每一步进撤销栈，误按可 ⌘Z 恢复；撤销快照 `AnnotationDocument` 补上整图变换（`outputTransform`，老调用点缺省为恒等），撤销 / 重做 / 重新框选恢复时选区 + 标注 + 变换一起还原
-- **误触小选区不再清空标注和历史**：拖框太小 / 单击误触会还原按下前的选区、标注与整图变换（之前会清空标注并 `history.reset()`，连撤销都救不回来）；重新框选 / 窗口单击也进撤销历史、不再重置旧历史（新截图流程仍以新选区 + 空标注 + 原始方向作当前文档，⌘Z 可回到框选前的整份文档）
-- **最近用色**：色盘调出来的颜色自动记入最近用色（去重置顶、最多 6 条、`ToolStyleStore` 快照持久化、跨重启保留；老快照缺字段 / 坏类型回退空且不影响样式载入）；色盘面板底部多一行色块，点一下即套用并收起色盘（VoiceOver 作为按钮暴露，标签「最近取色 N」+ HEX 值）
-- **点当前色换回上一色**：每个工具记着自己的上一色（色盘拖动中间帧不记，松手记拖动前的颜色），再点当前预设色点在两种颜色间快速切换（按工具独立、内存态不持久化）
-- 测试：`StylePersistence` 新增最近用色 / 上一色断言、`ToolbarLayout` 新增色盘最近用色色块行布局、`AccessibilityItems` 新增最近用色色块无障碍项、`DocumentModel` 新增整图变换快照与重新框选撤销断言；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
 
 ### 测试
 - **纯逻辑层随机 fuzz / 属性测试套件**（`Tests/Fuzz/` + `scripts/fuzz.sh`）：固定 seed（默认 `4028768292` = 0xF0222024）
@@ -44,11 +31,30 @@
   布局几何（4 个：角标与提示条夹在屏幕内且不压选区、按钮不重叠、译文浮窗三级定位、预览等比、行 / 分区槽位不重叠）、
   数值夹取（3 个：NaN / ±inf 之后仍在承诺值域、帧率与采样率归一化、像素取偶、GIF 帧延迟一秒凑满）与本地化
   （3 个：随机模板与文档口径参考实现对拍、随机抽查 9 份译文表的占位符数量、首选语言解析）
-- fuzz 首跑即在 `docs/TESTING.md` 的「已知问题」里记下 7 个真实问题（**未改业务代码**，留给后续单独修）：
+- fuzz 首跑即在 `docs/TESTING.md` 的「已知问题」里记下 7 个真实问题（**同批次已全修**，见上面「修复（fuzz 抓到的 7 个边界问题…）」）：
   `CaptureGeometry.pixelRect` 非有限输入返回假矩形而不是 nil、`SelectionGeometry.resized` 的 Shift 等比边手柄
   不夹 bounds、`CrossScreenCompose.plan` 对 `pixelSize = inf` 不设防、`PinOpacity.clamped` 缺 `isFinite` 守卫
   （NaN 透传、`title` 还会 trap）、`CaptureGeometry.capturePixelSize` / `RecordingGeometry.evenPixelValue` 遇 NaN trap、
   `CrossScreenCombine.plan` 重复 `imageIndex` 时 `Dictionary(uniqueKeysWithValues:)` trap；每条都带一行复现命令
+
+## [1.0.66] - 2026-12-28
+
+### 新增
+- **直线 / 测量（尺寸标注）**：直线工具的属性区新增**「直线 / 测量」切换按钮**（跟「线型」按钮同一套样式与布局；直线工具激活、或当前选中的标注含直线时才出现；开启测量模式时反色高亮，悬停气泡沿用遮罩自绘气泡）。测量线 = 线身 + **两端短竖刻度**（垂直平分端点，长度 = 线宽 × 3，下限 6 点）+ **水平数值标签 `<N> px`**（N = 两端视图坐标距离 × 当前出图口径的「每点像素数」，四舍五入取整，斜线按欧氏距离）；**数值永远从几何现算，不写进文档**。每点像素数复用现有换算、不另造：遮罩 = 屏幕 `backingScaleFactor`（与尺寸角标 / 选区数值编辑 / 放大镜同源）、历史编辑窗口 = 源图像素 ÷ 画布点、导出 = 输出像素 ÷ 点，统一取自 `AnnotationPainter` 的「视图坐标 → 源图像素」映射。文字**始终水平**（不随线角度转，画布 / 导出旋转翻转也不会带歪），底块为标注色实心圆角矩形 + 反差色数字（跟颜色 / 不透明度 / 线宽走）。**已画的线可在直线 ↔ 测量之间双向切换**（几何不变、不重画、一步撤销；多选时把选中的全部直线统一切换），切换同时改直线工具默认模式并持久化（下次用直线工具拖出来就是测量线；模式与线型互不干扰）。**标签位置可用户控制**：默认贴线中点、朝法线方向偏移（斜线也不压线），贴到选区 / 画布边缘自动翻到另一侧；选中测量线后标签上有可拖手柄（描边圈 + 角上小圆点），位置存成「沿线比例 + 垂直偏移」（默认态不写字段），拖两端点改线长时按比例跟随；**双击标签**复位到默认位置，拖动全过程只记一步撤销。命中优先级 **标签手柄 > 两端端点 > 线身拖动**（热区 ≥ 20 点，细线也好点中）；测量线没有箭头（「箭头方向」按钮本来就不出现在直线属性区），线型 / 颜色 / 线宽 / 不透明度照旧生效；⌘D 复制 / Delete / 方向键微调 / ⌘] ⌘[ 图层 / 撤销重做照常。**旧文档兼容**：文档里缺 `isMeasure` 字段 → 按普通直线解码（默认值 / 默认标签位置都不写进 JSON）
+- 文案：新增 4 条（直线 / 测量按钮与悬停说明、测量模式名、无障碍「测量线 N 像素」），9 份译文表 591 → 595（与下面水印的 49 条、色盘常用色的 8 条合计 652 条）
+- 测试：新增 `Tests/Domain/MeasureAnnotationTests.swift`（96 项：像素换算与取整 / 斜线距离 / 刻度 / 标签默认定位与贴边翻转 / 归一化位置往返与线长跟随 / 热区 / Codable 向后兼容）；`AnnotationPainterTests` 44 → 62（测量线刻度与标签像素断言、每点像素数取自 `viewToImage`、CTM 旋转 90° 时标签仍水平、导出路径同样烧进刻度与标签）、`ToolbarLayoutTests` 149 → 155（与水印断言合计 158）、`StylePersistenceTests` 582 → 595（与色盘常用色断言合计 631）、`SelectionInteractionTests` 115 → 128、`L10nTooltipTests` 132 → 140；全量 69 组 / 8252 项；`docs/TESTING.md`、`docs/FEATURES.md`（含已知限制：录屏实时标注暂不支持测量线、成品再缩放不改数字）、`docs/USAGE.md` 同步
+### 新增 / 优化（色盘常用色：频次排行 + 三种可配置排序模式）
+- **色盘底部从「最近用色」升级为「常用色」**：在色盘里调完松手才记一次使用（总次数 + 最近使用时间 + 时间戳；时间戳只留最近 90 天）；`ToolStyleStore` 快照新增 `colorUsages`（`count` / `lastUsedAt` / `uses`），最多跟踪 16 条（超出按 LRU 淘汰最久没用的）、色盘最多显示 6 个；旧 `recentColors` 只读迁移为 `count = 1` 并保留原顺序，新快照不再写旧字段；排序偏好独立存 `ColorRankingPreferencesStore`（避免样式写盘覆盖排序偏好）
+- **三种排序模式**（`ColorRankingMode`；设置 → 标注 →「色盘常用色排序」，默认「常用优先」）：**常用优先**（总次数降序 → 最近使用降序）、**最近使用**（最近使用降序 → 总次数降序）、**近期趋势**（统计窗口内次数降序 → 总次数降序 → 最近使用降序）；**趋势统计窗口**可配置 7 / 14 / 30 / 90 天（默认 30 天，仅「近期趋势」下可改）；`rankedRecentColors(now:preferences:)` 支持注入时钟单测（窗口边界 / 打平 / 三模式）
+- **无障碍与文案**：色盘底部色块 VoiceOver 标签改「常用色 N」，新增设置项 / 模式名 / 窗口格式 / 提示文案共 8 条，9 份 `L10nCatalog*` 640 → 648 条（与直线 / 测量的 4 条合计 652 条）
+- 测试：`StylePersistence` 重写为使用记录 / 三模式 / 窗口边界 / LRU / 迁移 / 偏好快照断言（582 → 618；与直线 / 测量断言合计 631）；全量 69 组 / 8252 项；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
+
+### 修复 / 优化（防返工 + 颜色手感）
+- **整图旋转 / 翻转可撤销**：`R` / `H` / `V` 每一步进撤销栈，误按可 ⌘Z 恢复；撤销快照 `AnnotationDocument` 补上整图变换（`outputTransform`，老调用点缺省为恒等），撤销 / 重做 / 重新框选恢复时选区 + 标注 + 变换一起还原
+- **误触小选区不再清空标注和历史**：拖框太小 / 单击误触会还原按下前的选区、标注与整图变换（之前会清空标注并 `history.reset()`，连撤销都救不回来）；重新框选 / 窗口单击也进撤销历史、不再重置旧历史（新截图流程仍以新选区 + 空标注 + 原始方向作当前文档，⌘Z 可回到框选前的整份文档）
+- **最近用色**：色盘调出来的颜色自动记入最近用色（去重置顶、最多 6 条、`ToolStyleStore` 快照持久化、跨重启保留；老快照缺字段 / 坏类型回退空且不影响样式载入）；色盘面板底部多一行色块，点一下即套用并收起色盘（VoiceOver 作为按钮暴露，标签「最近取色 N」+ HEX 值）
+- **点当前色换回上一色**：每个工具记着自己的上一色（色盘拖动中间帧不记，松手记拖动前的颜色），再点当前预设色点在两种颜色间快速切换（按工具独立、内存态不持久化）
+- 测试：`StylePersistence` 新增最近用色 / 上一色断言、`ToolbarLayout` 新增色盘最近用色色块行布局、`AccessibilityItems` 新增最近用色色块无障碍项、`DocumentModel` 新增整图变换快照与重新框选撤销断言；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
 
 ### 优化
 - **长截图预览面板常驻操作说明**：按钮上方新增两行说明「在选区内滚动页面即可自动拼接」/「退出请点「取消」· Esc 在此模式不生效」——长截图把焦点还给原 App 后收不到 Esc，明确告诉用户退出走面板「取消」按钮；面板高度 392 → 428（预览视口仍 240），无障碍 help 同步；`LongCapturePreviewLayoutTests` 88 → 93（新增操作说明区域在面板内、两行高 28、宽 240、位于状态与按钮行之间）；`docs/FEATURES.md` / `docs/USAGE.md` 同步
@@ -60,7 +66,7 @@
 - **`Domain/WatermarkPainter.swift`**：预览与导出唯一绘制实现（CoreText 排一行 + 墨迹居中 + 先描边后填充；图片等比缩放 + 透明度）；`AnnotationRenderer.render(...)` 新增可选 `watermark` 参数，画完所有标注后把 CTM 还原成输出像素坐标系再画水印（**永远在最顶层**，百分比按输出短边算，1x / 2x 一致）；复制 / 保存 / 贴图 / 历史缩略图自动带上
 - **水印库 + 图片资产库**（`Domain/WatermarkLibrary.swift`）：条目列表存 `Application Support/tShot/watermarks/library.json`（`VersionedSnapshotStore` + 原子写 + 逐条容错）；导入的图片按内容 SHA-256 复制进同目录 `<sha256>.<ext>`（重复导入自动去重），文档只存 assetID；删条目时按「库条目 + 当前文档 + 暂存文档」合并引用清理没被引用的资产；应用条目 = 值拷贝（之后改条目不影响已应用的水印）
 - **界面**：工具栏右侧新增显式**水印**按钮（水滴图标 + 悬停说明「水印（点击设置文字 / 图片水印）」+ 无障碍元素），点开 `UI/WatermarkPanelController` 浮窗：为当前图片加水印开关 / 水印库列表（名称 + 缩略图，点选即应用并可撤销；存为库条目… / 删除条目）/ 编辑区（类型、文本与字体、字号或宽度、选择图片…、颜色、描边、透明度、角度、平铺间距与交错、九宫格锚点与偏移）；改动即时进画布预览，拖滑块松手 / 关面板才记一步历史；面板预填上次用过的那套参数（`WatermarkPreferencesStore`）
-- 文案：新增 49 条（10 份 `L10nCatalog*` 补齐译文，591 → 640 条）；无障碍清单同步工具栏水印按钮；测试新增 `Tests/Domain/WatermarkTests.swift`（222 项），`ToolbarLayoutTests` 140 → 143、`AccessibilityItemsTests` 255 → 258；全量 68 组 / 8062 项，`docs/TESTING.md` / `docs/FEATURES.md` / `docs/ARCHITECTURE.md` 同步
+- 文案：新增 49 条（10 份 `L10nCatalog*` 补齐译文，591 → 640 条；与直线 / 测量的 4 条、色盘常用色的 8 条合计 652 条）；无障碍清单同步工具栏水印按钮；测试新增 `Tests/Domain/WatermarkTests.swift`（222 项），`ToolbarLayoutTests` 140 → 143（与直线 / 测量断言合计 158）、`AccessibilityItemsTests` 255 → 258（合并后 265）；全量 69 组 / 8252 项，`docs/TESTING.md` / `docs/FEATURES.md` / `docs/ARCHITECTURE.md` 同步
 
 ## [1.0.65] - 2026-12-28
 

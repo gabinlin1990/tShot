@@ -24,10 +24,12 @@ enum SelectionInteraction {
                       annotations: [Annotation],
                       selectedAnnotationIndex: Int?,
                       activeTool: AnnotationTool?,
-                      allowsMovingSelectionWithAnnotations: Bool = false) -> SelectionPress {
+                      allowsMovingSelectionWithAnnotations: Bool = false,
+                      measure: MeasureHitContext = .none) -> SelectionPress {
         // ② 选中标注的手柄：不论工具是否激活，抓住手柄就能拉伸/改大小（画的优先级让给手柄）
+        //    测量线：数字标签手柄 > 两端端点 > 线身（`handle` 里按这个顺序判）
         if let index = selectedAnnotationIndex, annotations.indices.contains(index),
-           let handle = handle(at: point, for: annotations[index]) {
+           let handle = handle(at: point, for: annotations[index], measure: measure) {
             return .resizeSelectedAnnotation(handle: handle)
         }
 
@@ -43,7 +45,8 @@ enum SelectionInteraction {
         // ③ 边缘命中已有标注 → 选中并拖动它（倒序：后画的在上层）。
         //    方框/文本/马赛克只有**边框带**算命中，框内部留给叠加画（比如在马赛克上写文本）；
         //    箭头/画笔本身是线条，整条都算边。
-        for index in annotations.indices.reversed() where edgeHit(at: point, annotation: annotations[index]) {
+        for index in annotations.indices.reversed()
+            where edgeHit(at: point, annotation: annotations[index], measure: measure) {
             return .moveAnnotation(index: index)
         }
 
@@ -90,8 +93,10 @@ enum SelectionInteraction {
     }
 
     /// 点中的已有标注下标（倒序：后画的在上层；先判边缘再判主体）——⌘/⇧ 多选切换用
-    static func annotationIndex(at point: CGPoint, annotations: [Annotation]) -> Int? {
-        for index in annotations.indices.reversed() where edgeHit(at: point, annotation: annotations[index]) {
+    static func annotationIndex(at point: CGPoint, annotations: [Annotation],
+                                measure: MeasureHitContext = .none) -> Int? {
+        for index in annotations.indices.reversed()
+            where edgeHit(at: point, annotation: annotations[index], measure: measure) {
             return index
         }
         for index in annotations.indices.reversed() where bodyHit(at: point, annotation: annotations[index]) {
@@ -100,16 +105,30 @@ enum SelectionInteraction {
         return nil
     }
 
-    /// 标注手柄命中：方框/椭圆/马赛克 → 四角；箭头/直线 → 两端；画笔没有手柄；文本自动尺寸（随字数长）也没有手柄
-    static func handle(at point: CGPoint, for annotation: Annotation) -> AnnotationHandle? {
+    /// 标注手柄命中：方框/椭圆/马赛克 → 四角；箭头/直线 → 两端；画笔没有手柄；文本自动尺寸（随字数长）也没有手柄。
+    /// 测量线多一个数字标签手柄，且**标签优先于端点**（标签热区 ≥ 20 点，细线也好点中）
+    static func handle(at point: CGPoint, for annotation: Annotation,
+                       measure: MeasureHitContext = .none) -> AnnotationHandle? {
         switch annotation.shape {
         case .rectangle(let rect), .ellipse(let rect), .redaction(let rect, _):
             return AnnotationGeometry.rectHandle(at: point, in: rect)
-        case .arrow(let tail, let tip), .line(let tail, let tip):
+        case .arrow(let tail, let tip):
+            return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
+        case .line(let tail, let tip):
+            if measureLabelHit(at: point, annotation: annotation, measure: measure) { return .measureLabel }
             return AnnotationGeometry.arrowHandle(at: point, from: tail, to: tip)
         case .brush, .highlighter, .text, .step:
             return nil
         }
+    }
+
+    /// 按下的点是否落在测量线的数字标签热区内（非测量线恒为 false）
+    static func measureLabelHit(at point: CGPoint, annotation: Annotation,
+                                measure: MeasureHitContext = .none) -> Bool {
+        guard annotation.isMeasureLine,
+              let layout = MeasureAnnotation.labelLayout(for: annotation, pixelScale: measure.pixelScale,
+                                                         bounds: measure.labelBounds) else { return false }
+        return layout.hitRect.contains(point)
     }
 
     /// 悬停光标语义（纯判定）：可抓 → 张开抓手；其余 → 箭头。
@@ -126,14 +145,16 @@ enum SelectionInteraction {
                             selection: CGRect,
                             annotations: [Annotation],
                             selectedAnnotationIndex: Int?,
-                            activeTool: AnnotationTool?) -> HoverCursor {
+                            activeTool: AnnotationTool?,
+                            measure: MeasureHitContext = .none) -> HoverCursor {
         // 选中标注的手柄
         if let index = selectedAnnotationIndex, annotations.indices.contains(index),
-           handle(at: point, for: annotations[index]) != nil {
+           handle(at: point, for: annotations[index], measure: measure) != nil {
             return .grab
         }
         // 边缘命中（与 press 的 ③ 一致）
-        for index in annotations.indices.reversed() where edgeHit(at: point, annotation: annotations[index]) {
+        for index in annotations.indices.reversed()
+            where edgeHit(at: point, annotation: annotations[index], measure: measure) {
             return .grab
         }
         // 没选工具时：框内主体也能抓（与 press 的 ④ 一致）
@@ -148,7 +169,9 @@ enum SelectionInteraction {
     /// 边缘命中（iShot 式）：
     /// - 方框 / 椭圆 / 文本 / 马赛克：框的**边框带**算命中（内部不算 → 工具激活时可在框内继续叠加画新的）
     /// - 箭头 / 直线 / 画笔：本身就是线条，整条都算"边"
-    static func edgeHit(at point: CGPoint, annotation: Annotation) -> Bool {
+    /// - 测量线：除了线身，数字标签热区也算（点标签就能选中这条线，选中后标签才是可拖手柄）
+    static func edgeHit(at point: CGPoint, annotation: Annotation,
+                        measure: MeasureHitContext = .none) -> Bool {
         switch annotation.shape {
         case .rectangle(let rect):
             return isNearBorder(point, rect: rect, tolerance: max(4, annotation.lineWidth / 2 + 2))
@@ -163,6 +186,7 @@ enum SelectionInteraction {
         case .arrow(let tail, let tip):
             return AnnotationGeometry.hitTestArrow(at: point, from: tail, to: tip, lineWidth: annotation.lineWidth)
         case .line(let start, let end):
+            if measureLabelHit(at: point, annotation: annotation, measure: measure) { return true }
             return AnnotationGeometry.hitTestLine(at: point, from: start, to: end, lineWidth: annotation.lineWidth)
         case .brush(let points):
             return AnnotationGeometry.hitTestBrush(at: point, points: points, lineWidth: annotation.lineWidth)

@@ -63,6 +63,40 @@ struct LineStyle: Equatable, Codable {
     static let plain = LineStyle()
 }
 
+/// 测量标签的自定义位置（**只有用户拖过标签才存**，默认态存 nil 不写进文档）：
+/// `along` = 沿线比例（0…1，随线长等比跟随）、`offset` = 沿线的法线方向的垂直偏移（点，正 = 线左侧）。
+struct MeasureLabelPlacement: Equatable, Codable {
+    var along: CGFloat
+    var offset: CGFloat
+
+    /// 垂直偏移的合法上界（拦住损坏 JSON 里的荒谬值）
+    static let maxOffset: CGFloat = 100_000
+
+    /// 夹到合法范围（非有限值回退「中点 + 不偏移」）
+    init(along: CGFloat, offset: CGFloat) {
+        self.along = along.isFinite ? min(max(along, 0), 1) : 0.5
+        self.offset = offset.isFinite ? min(max(offset, -Self.maxOffset), Self.maxOffset) : 0
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case along, offset
+    }
+
+    /// 解码：缺字段回退默认，越界 / 非有限夹进合法范围（不抛错，坏值只影响这一个字段）
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawAlong = try container.decodeIfPresent(CGFloat.self, forKey: .along) ?? 0.5
+        let rawOffset = try container.decodeIfPresent(CGFloat.self, forKey: .offset) ?? 0
+        self.init(along: rawAlong, offset: rawOffset)
+    }
+
+    /// 是否可信（夹取后恒为真；留作 Annotation.isValid 的显式校验位）
+    var isValid: Bool {
+        along.isFinite && along >= 0 && along <= 1
+            && offset.isFinite && abs(offset) <= Self.maxOffset
+    }
+}
+
 /// 一个标注（坐标使用与选区相同的视图坐标系，左下原点，单位点）
 /// lineWidth 的含义随形态而定：方框/椭圆/箭头/直线/画笔 = 线宽；文本 = 字号；打码 = 格子大小 / 模糊半径；橡皮擦 = 直径。
 /// opacity 是整体不透明度（0.2–1）；打码区域固定不透明（避免露出被遮挡内容）。
@@ -93,6 +127,11 @@ struct Annotation: Equatable {
     var textDecoration: TextDecoration = .none
     /// 箭头 / 直线样式（线型 + 箭头端数；其它形态忽略）
     var lineStyle: LineStyle = .plain
+    /// 「直线 / 测量」模式开关：**只对 `.line` 有意义**（true = 测量线：两端刻度 + 实时像素数值标签；
+    /// 数值永远从几何现算，不存进文档）。其它形态忽略此字段
+    var isMeasure: Bool = false
+    /// 测量标签的自定义位置（只有用户拖过标签才有值；nil = 默认位置「贴线中点 + 法线偏移」）
+    var measureLabel: MeasureLabelPlacement?
 
     /// 不透明度可调范围（下限保证淡淡一笔仍可见；打码区域不开放透明度）
     static let opacityRange: ClosedRange<CGFloat> = 0.2...1
@@ -126,7 +165,8 @@ struct Annotation: Equatable {
     /// 常规创建（id 自动生成）；解码文档时传回原 id。
     /// 标量字段在构造处收口：lineWidth 夹到合法范围、opacity 夹到 0.2–1（非有限值回退默认）。
     init(id: ID = ID(), shape: Shape, color: NSColor, lineWidth: CGFloat,
-         opacity: CGFloat = 1, textDecoration: TextDecoration = .none, lineStyle: LineStyle = .plain) {
+         opacity: CGFloat = 1, textDecoration: TextDecoration = .none, lineStyle: LineStyle = .plain,
+         isMeasure: Bool = false, measureLabel: MeasureLabelPlacement? = nil) {
         self.id = id
         self.shape = shape
         self.color = color
@@ -134,6 +174,14 @@ struct Annotation: Equatable {
         self.opacity = Self.clampedOpacity(opacity)
         self.textDecoration = textDecoration
         self.lineStyle = lineStyle
+        self.isMeasure = isMeasure
+        self.measureLabel = measureLabel
+    }
+
+    /// 是不是测量线（`.line` + isMeasure；其它形态一律不算）
+    var isMeasureLine: Bool {
+        if case .line = shape { return isMeasure }
+        return false
     }
 
     /// 几何 / 标量是否可信（有限、非负尺寸、合理范围）：解码与编码前都校验，防止坏 JSON / NaN 流进渲染
@@ -143,6 +191,7 @@ struct Annotation: Equatable {
               opacity >= Self.opacityRange.lowerBound, opacity <= Self.opacityRange.upperBound else {
             return false
         }
+        if let measureLabel, !measureLabel.isValid { return false }
         if let rgb = color.usingColorSpace(.sRGB) {
             let components = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent]
             guard components.allSatisfy({ $0.isFinite }) else { return false }
@@ -183,7 +232,7 @@ struct Annotation: Equatable {
         }
     }
 
-    /// 值相等：比较内容（形状 / 颜色 / 线宽 / 不透明度 / 文本装饰 / 线型），**不比较 id**。
+    /// 值相等：比较内容（形状 / 颜色 / 线宽 / 不透明度 / 文本装饰 / 线型 / 测量模式与标签位置），**不比较 id**。
     /// 这样历史栈的「前后相同则忽略」和单测里按内容比较都照常工作，身份另由 id 承担。
     static func == (lhs: Annotation, rhs: Annotation) -> Bool {
         lhs.shape == rhs.shape
@@ -192,6 +241,8 @@ struct Annotation: Equatable {
             && lhs.opacity == rhs.opacity
             && lhs.textDecoration == rhs.textDecoration
             && lhs.lineStyle == rhs.lineStyle
+            && lhs.isMeasure == rhs.isMeasure
+            && lhs.measureLabel == rhs.measureLabel
     }
 
     /// 颜色按 sRGB 分量比较（`.white` 这类灰度色与 sRGB 白视为同色：
@@ -211,7 +262,7 @@ struct Annotation: Equatable {
 
 extension Annotation: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, shape, color, lineWidth, opacity, textDecoration, lineStyle
+        case id, shape, color, lineWidth, opacity, textDecoration, lineStyle, isMeasure, measureLabel
     }
 
     init(from decoder: Decoder) throws {
@@ -233,12 +284,18 @@ extension Annotation: Codable {
         let opacity = Self.clampedOpacity(rawOpacity)
         let textDecoration = try container.decodeIfPresent(TextDecoration.self, forKey: .textDecoration) ?? .none
         let lineStyle = try container.decodeIfPresent(LineStyle.self, forKey: .lineStyle) ?? .plain
+        // 老文档没有这两个字段 → 普通直线（isMeasure=false）+ 默认标签位置（nil）；
+        // 类型不对的标签位置只丢这一个字段（回退默认位置），不让整条标注解码失败
+        let isMeasure = try container.decodeIfPresent(Bool.self, forKey: .isMeasure) ?? false
+        let measureLabel: MeasureLabelPlacement? =
+            (try? container.decodeIfPresent(MeasureLabelPlacement.self, forKey: .measureLabel)) ?? nil
         guard Self.isValid(shape: shape) else {
             throw DecodingError.dataCorruptedError(forKey: .shape, in: container,
                                                    debugDescription: "invalid annotation geometry")
         }
         self.init(id: id, shape: shape, color: color, lineWidth: lineWidth,
-                  opacity: opacity, textDecoration: textDecoration, lineStyle: lineStyle)
+                  opacity: opacity, textDecoration: textDecoration, lineStyle: lineStyle,
+                  isMeasure: isMeasure, measureLabel: measureLabel ?? nil)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -256,6 +313,8 @@ extension Annotation: Codable {
         if opacity != 1 { try container.encode(opacity, forKey: .opacity) }
         if textDecoration != .none { try container.encode(textDecoration, forKey: .textDecoration) }
         if lineStyle != .plain { try container.encode(lineStyle, forKey: .lineStyle) }
+        if isMeasure { try container.encode(isMeasure, forKey: .isMeasure) }
+        if let measureLabel { try container.encode(measureLabel, forKey: .measureLabel) }
     }
 }
 
@@ -415,7 +474,8 @@ extension Annotation {
             newShape = .redaction(rect: Self.mapRect(rect, by: transform), style: style)
         }
         return Annotation(id: id, shape: newShape, color: color, lineWidth: lineWidth,
-                          opacity: opacity, textDecoration: textDecoration, lineStyle: lineStyle)
+                          opacity: opacity, textDecoration: textDecoration, lineStyle: lineStyle,
+                          isMeasure: isMeasure, measureLabel: measureLabel)
     }
 
     /// 矩形四角映射后的外接矩形（只用于平移 / 均匀缩放；翻转也能得到正宽高）

@@ -206,6 +206,32 @@ extension SelectionView {
         needsDisplay = true
     }
 
+    /// 「直线 / 测量」当前状态（按钮显示 / 点击切换用）：
+    /// 选中的标注里有直线就跟着选中项走（多选取第一个选中的直线），否则跟直线工具的默认模式走
+    func currentMeasureState() -> Bool {
+        for index in selectedAnnotationIndices {
+            if case .line = annotations[index].shape { return annotations[index].isMeasure }
+        }
+        return styleStore.style(for: .line).isMeasure
+    }
+
+    /// 切换「直线 / 测量」：把选中的全部直线统一改成 `on`（几何不变、不重画；一步撤销），
+    /// 同时把直线工具的默认模式改成 `on` 并持久化（下次用直线工具拖出来就是测量线）
+    func applyMeasureToggle(_ on: Bool) {
+        performEdit {
+            for index in selectedAnnotationIndices {
+                guard case .line = annotations[index].shape else { continue }
+                annotations[index].isMeasure = on
+                // 切回普通直线就别把标签位置留在文档里（再切回测量时回到默认位置）
+                if !on { annotations[index].measureLabel = nil }
+            }
+            styleStore.setMeasure(on, for: .line)
+        }
+        scheduleStyleSave()
+        needsDisplay = true
+        postAccessibilityLayoutChanged()
+    }
+
     /// 改箭头端数（单向 / 双向）：选中箭头时改它，否则改箭头工具默认
     func applyArrowHead(_ arrowHead: ArrowHeadStyle) {
         let kind = styleKind()
@@ -400,6 +426,9 @@ extension SelectionView {
         case .arrowHead:
             let next: ArrowHeadStyle = currentStyle().lineStyle.arrowHead == .double ? .single : .double
             applyArrowHead(next)
+        case .measureToggle:
+            // 一步撤销（只改了工具默认模式时历史栈自己会忽略）+ 立即可见，所以直接切换
+            applyMeasureToggle(!currentMeasureState())
         case .customColor:
             if session.isPickerOpen {
                 session.setPickerOpen(false)

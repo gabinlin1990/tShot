@@ -23,12 +23,14 @@ enum SelectionCursor {
                       selectedAnnotationIndex: Int?,
                       activeTool: AnnotationTool?,
                       isOverToolbar: Bool = false,
-                      locksSelectionGeometry: Bool = false) -> SelectionCursorShape {
+                      locksSelectionGeometry: Bool = false,
+                      measure: MeasureHitContext = .none) -> SelectionCursorShape {
         guard !isOverToolbar else { return .arrow }
 
         switch SelectionInteraction.press(at: point, selection: selection, annotations: annotations,
                                           selectedAnnotationIndex: selectedAnnotationIndex,
-                                          activeTool: activeTool) {
+                                          activeTool: activeTool,
+                                          measure: measure) {
         case .resizeSelectedAnnotation(let handle):
             return shape(for: handle)
         case .drawNew:
@@ -56,12 +58,12 @@ enum SelectionCursor {
         }
     }
 
-    /// 标注手柄 → 光标：方框 / 椭圆 / 马赛克四角按对角线拉；箭头 / 直线两端是"可拖"的抓手
+    /// 标注手柄 → 光标：方框 / 椭圆 / 马赛克四角按对角线拉；箭头 / 直线两端、测量标签是"可拖"的抓手
     static func shape(for handle: AnnotationHandle) -> SelectionCursorShape {
         switch handle {
         case .rectTopLeft, .rectBottomRight: return .resizeDiagonalDownRight
         case .rectTopRight, .rectBottomLeft: return .resizeDiagonalUpRight
-        case .arrowTail, .arrowTip: return .openHand
+        case .arrowTail, .arrowTip, .measureLabel: return .openHand
         }
     }
 }

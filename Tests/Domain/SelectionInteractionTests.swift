@@ -385,6 +385,70 @@ func runSelectionInteractionTests() -> Int {
                  .resizeSelectedAnnotation(handle: .rectTopRight),
                  "标注手柄与选区手柄重合 → 仍先认选中标注的手柄")
 
+    // MARK: 9) 测量线：命中优先级 = 标签手柄 > 端点 > 线身
+
+    let measureAnn = Annotation(shape: .line(from: CGPoint(x: 120, y: 130), to: CGPoint(x: 260, y: 130)),
+                                color: red, lineWidth: 2, isMeasure: true)
+    let measureContext = MeasureHitContext(pixelScale: 2, labelBounds: selection)
+    let measureLabel = MeasureAnnotation.labelLayout(for: measureAnn, pixelScale: 2, bounds: selection)
+    tb.expect(measureLabel != nil, "测量线有标签布局（判命中要用）")
+    if let label = measureLabel {
+        // 选中态：点标签 → 拖标签（不是拖端点、也不是拖整条线）
+        tb.expectEqual(SelectionInteraction.press(at: label.center, selection: selection,
+                                                annotations: [measureAnn], selectedAnnotationIndex: 0,
+                                                activeTool: nil, measure: measureContext),
+                       .resizeSelectedAnnotation(handle: .measureLabel),
+                       "选中测量线 + 点在标签上 → 拖标签")
+        tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 120, y: 130), selection: selection,
+                                                annotations: [measureAnn], selectedAnnotationIndex: 0,
+                                                activeTool: nil, measure: measureContext),
+                       .resizeSelectedAnnotation(handle: .arrowTail),
+                       "选中测量线 + 点在端点 → 拖端点（标签让位）")
+        tb.expectEqual(SelectionInteraction.press(at: CGPoint(x: 190, y: 130), selection: selection,
+                                                annotations: [measureAnn], selectedAnnotationIndex: 0,
+                                                activeTool: nil, measure: measureContext),
+                       .moveAnnotation(index: 0), "选中测量线 + 点在线上 → 拖整条线（几何平移）")
+        // 标签贴在端点附近时优先认标签（热区 ≥ 20 点）
+        let nearLabel = CGPoint(x: label.hitRect.maxX - 2, y: label.hitRect.midY)
+        tb.expectEqual(SelectionInteraction.press(at: nearLabel, selection: selection,
+                                                annotations: [measureAnn], selectedAnnotationIndex: 0,
+                                                activeTool: nil, measure: measureContext),
+                       .resizeSelectedAnnotation(handle: .measureLabel),
+                       "标签热区边缘（≥ 20 点）也能抓住标签")
+        // 未选中：点标签 = 命中这条标注（选中后可再拖标签）
+        tb.expectEqual(SelectionInteraction.press(at: label.center, selection: selection,
+                                                annotations: [measureAnn], selectedAnnotationIndex: nil,
+                                                activeTool: nil, measure: measureContext),
+                       .moveAnnotation(index: 0), "未选中 + 点标签 → 先选中并拖动这条测量线")
+        tb.expectEqual(SelectionInteraction.annotationIndex(at: label.center, annotations: [measureAnn],
+                                                           measure: measureContext), 0,
+                       "⌘ 多选点标签也算命中这条测量线")
+        // 线身中段（离标签远）不是手柄；端点仍是手柄
+        tb.expect(SelectionInteraction.handle(at: CGPoint(x: 190, y: 130), for: measureAnn,
+                                              measure: measureContext) == nil,
+                  "测量线中段不是手柄（拖整条线）")
+        tb.expectEqual(SelectionInteraction.handle(at: CGPoint(x: 260, y: 130), for: measureAnn,
+                                                   measure: measureContext), .arrowTip,
+                       "测量线终点仍是端点手柄")
+        tb.expectEqual(SelectionInteraction.handle(at: label.center, for: measureAnn,
+                                                   measure: measureContext), .measureLabel,
+                       "给了测量上下文时标签命中标签手柄")
+    }
+    // 普通直线（没开测量）不受影响：点线上方不会命中标签
+    let plainAnn = Annotation(shape: .line(from: CGPoint(x: 120, y: 130), to: CGPoint(x: 260, y: 130)),
+                              color: red, lineWidth: 2)
+    tb.expect(SelectionInteraction.handle(at: CGPoint(x: 190, y: 150), for: plainAnn,
+                                          measure: measureContext) == nil,
+              "普通直线没有标签手柄")
+    tb.expectEqual(SelectionCursor.shape(for: .measureLabel), .openHand,
+                   "测量标签手柄的光标是张开抓手")
+    if let label = measureLabel {
+        tb.expectEqual(SelectionInteraction.hoverCursor(at: label.center, selection: selection,
+                                                        annotations: [measureAnn], selectedAnnotationIndex: 0,
+                                                        activeTool: nil, measure: measureContext),
+                       .grab, "悬停在测量标签上 → 可抓（抓手）")
+    }
+
     if tb.failures == 0 {
         print("✅ SelectionInteraction \(tb.checks) 项断言全部通过")
     } else {

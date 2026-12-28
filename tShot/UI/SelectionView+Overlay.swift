@@ -162,7 +162,8 @@ extension SelectionView {
                                           selectedAnnotationIndex: selectedAnnotationIndex,
                                           activeTool: session.activeTool,
                                           isOverToolbar: isOverToolbarOrPicker(point),
-                                          locksSelectionGeometry: multiWindowSelection != nil)
+                                          locksSelectionGeometry: multiWindowSelection != nil,
+                                          measure: measureHitContext())
         SelectionCursor.apply(shape)
     }
 

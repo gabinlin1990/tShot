@@ -178,9 +178,18 @@ func runToolbarLayoutTests() -> Int {
     guard let lineL = lineLayout else { tb.expect(false, "直线工具应能布局"); return tb.failures }
     tb.expect(lineL.lineDashButtonRect != nil, "直线显示线型按钮")
     tb.expect(lineL.arrowHeadButtonRect == nil, "直线不显示箭头端数按钮")
+    tb.expect(lineL.measureButtonRect != nil, "直线显示「直线 / 测量」切换按钮")
+    tb.expect(arrow.measureButtonRect == nil, "箭头不显示「直线 / 测量」按钮")
+    tb.expect(lineL.measureButtonRect!.midX > lineL.lineDashButtonRect!.midX, "直线 / 测量按钮在线型右边")
+    tb.expect(lineL.sliderTrackRect!.midX > lineL.measureButtonRect!.midX, "滑块在直线 / 测量右边")
+    tb.expectEqual(lineL.item(at: CGPoint(x: lineL.measureButtonRect!.midX, y: lineL.measureButtonRect!.midY),
+                              tools: tools), .measureToggle, "点直线 / 测量按钮 → measureToggle")
+    tb.expectEqual(lineL.rect(for: .measureToggle, tools: tools), lineL.measureButtonRect,
+                   "measureToggle rect")
     tb.expect(lineL.opacityButtonRect != nil && lineL.sliderTrackRect != nil, "直线显示不透明度与滑块")
-    // attrsWidth=146+56+60+160=422 < toolsRowWidth 450 → width=8+450+8=466
-    tb.expectClose(lineL.frame.width, 466, "直线属性区宽 466（工具行更宽）")
+    // attrsWidth=146（色点）+56（不透明度）+60（线型 6+54）+60（直线/测量 6+54）+160（滑块）=482，
+    // 比工具行宽（5 工具 + 右侧 8 按钮 = 450）更大 → width = 8 + 482 + 8 = 498
+    tb.expectClose(lineL.frame.width, 498, "直线属性区宽 498（多出「直线 / 测量」按钮）")
     tb.expect(layout.lineDashButtonRect == nil && layout.arrowHeadButtonRect == nil, "方框不显示线型 / 箭头端数")
 
     // MARK: 5) 命中：各按钮 / 色点 / 滑块加宽区

@@ -82,9 +82,10 @@ enum AnnotationRenderer {
             )
         )
 
-        // 4. 所有标注走统一画笔
+        // 4. 所有标注走统一画笔（画布范围 = 输出图在标注坐标系里覆盖的区域，测量标签贴边翻转用）
         if !annotations.isEmpty {
-            AnnotationPainter.draw(annotations, mosaic: mosaic, in: ctx)
+            let canvas = CGRect(x: 0, y: 0, width: width, height: height).applying(transform.inverted())
+            AnnotationPainter.draw(annotations, mosaic: mosaic, bounds: canvas, in: ctx)
         }
 
         // 5. 水印：永远在最顶层。先把 CTM 还原成「输出像素（y 向上）」，按输出图短边算字号 / 间距，
