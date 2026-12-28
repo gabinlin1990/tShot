@@ -67,11 +67,20 @@ enum FuzzSnapshotCases {
             report.expect(VersionedSnapshotStore.decode(FuzzSampleSnapshot.self, from: Data(prefix)) == nil,
                           "截断到 \(length)/\(data.count) 字节仍被当成有效快照")
         }
-        // 也有尾部多一截垃圾的情况
+        // 也有尾部多一截「垃圾」的情况：**非空白**垃圾必须拒（口径见 VersionedSnapshotStore.decode）；
+        // 尾随空白（空格 / 制表 / 换行）是合法 JSON，必须仍解出同一份快照
+        // —— 换 seed `12345` 时第 176 次迭代撞到的正是这里（垃圾恰好是一个 0x09 制表符），不是解码器的漏洞。
         var extended = data
-        extended.append(rng.bytes(rng.int(1...8)))
-        report.expect(VersionedSnapshotStore.decode(FuzzSampleSnapshot.self, from: extended) == nil,
-                      "尾部带垃圾字节不该被当成有效快照")
+        let garbage = rng.bytes(rng.int(1...8))
+        extended.append(garbage)
+        let garbageIsWhitespace = garbage.allSatisfy { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }
+        if garbageIsWhitespace {
+            report.expect(VersionedSnapshotStore.decode(FuzzSampleSnapshot.self, from: extended) == snapshot,
+                          "尾部只有空白仍是合法 JSON，应解出同一份快照")
+        } else {
+            report.expect(VersionedSnapshotStore.decode(FuzzSampleSnapshot.self, from: extended) == nil,
+                          "尾部带非空白垃圾字节不该被当成有效快照：\(garbage.map { String(format: "%02x", $0) }.joined())")
+        }
     }
 
     // MARK: - 3) version 信封
