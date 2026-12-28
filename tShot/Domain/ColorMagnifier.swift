@@ -1,4 +1,5 @@
 import CoreGraphics
+import AppKit
 import Foundation
 
 /// 放大镜取色的纯逻辑：像素取样、hex 换算、放大窗口与面板位置、显示时机（全部可单测）。
@@ -39,6 +40,16 @@ enum ColorMagnifier {
 
     static func hexString(red: UInt8, green: UInt8, blue: UInt8) -> String {
         String(format: "#%02X%02X%02X", Int(red), Int(green), Int(blue))
+    }
+
+    /// NSColor（系统颜色采集器返回）→ Sample（sRGB 8 位，四舍五入并夹到 0…255）；转换失败 → nil
+    static func sample(from color: NSColor) -> Sample? {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+        func byte(_ value: CGFloat) -> UInt8 {
+            guard value.isFinite else { return 0 }
+            return UInt8(min(max((value * 255).rounded(), 0), 255))
+        }
+        return Sample(red: byte(rgb.redComponent), green: byte(rgb.greenComponent), blue: byte(rgb.blueComponent))
     }
 
     // MARK: - 视图坐标 → 图像像素

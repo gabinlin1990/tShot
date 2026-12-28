@@ -113,8 +113,8 @@ extension AppDelegate {
         recordingFlow.startWindowRecording()
     }
 
-    /// 全局取色入口（热键 / 菜单「取色」）：抓鼠标所在屏冻结画面 → 全屏取色遮罩，
-    /// 鼠标移动实时显示放大镜 + 坐标 + 色值，单击复制并退出，Esc / 右键取消。
+    /// 全局取色入口（热键 / 菜单「取色」）：打开系统颜色采集器（`NSColorSampler`，不冻结、跨屏），
+    /// 选到颜色后按当前取色格式写剪贴板 + 轻提示 + 记进最近取色；Esc / 右键取消。
     /// 不写截图暂存、不弹确认动作；截图 / 录屏占着时忽略。
     func startColorPicker() {
         guard !captureFlow.isBusy, !recordingFlow.isBusy else { return }

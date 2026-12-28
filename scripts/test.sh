@@ -181,7 +181,6 @@ swiftc -O \
   tShot/Domain/UsageRanking.swift \
   tShot/Domain/StyleUsage.swift \
   tShot/Domain/RecentColorStore.swift \
-  tShot/Domain/ColorPickerOverlayLayout.swift \
   tShot/Domain/OCRPanelLayout.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \
