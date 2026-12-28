@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 private let tb = TestBed("TranslationTests.swift")
@@ -194,6 +195,19 @@ func runTranslationTests() -> Int {
     tb.expect(!TranslationFailure.unsupportedDirection.message.isEmpty, "方向不支持文案非空")
     tb.expect(!TranslationFailure.languagePackNotInstalled.message.isEmpty, "语言包未安装文案非空")
     tb.expect(!TranslationFailure.cancelled.message.isEmpty, "取消文案非空")
+
+    // ============================================================
+    // MARK: - 翻译宿主视图（每个浮窗一份，不能共用同一个实例）
+    // ============================================================
+
+    // SystemTextTranslator.makeHostView() 就走这个工厂：AppKit 的 addSubview 会把视图从旧父视图摘走，
+    // 主面板与译文浮窗共用一个宿主时，浮窗一开主面板那份就没了 —— 这里锁住「每次都是新实例」。
+    let hostA = TranslationHostViews.make()
+    let hostB = TranslationHostViews.make()
+    tb.expect(hostA !== hostB, "两次 makeHostView 必须返回不同实例（不许共享同一个宿主视图）")
+    tb.expect(hostA is TranslationHostContainerView && hostB is TranslationHostContainerView,
+              "宿主是 TranslationHostContainerView")
+    tb.expect(hostA.hitTest(NSPoint(x: 1, y: 1)) == nil, "宿主不拦截鼠标事件（hitTest 返回 nil）")
 
     // ============================================================
     // MARK: - 结果
