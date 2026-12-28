@@ -291,4 +291,8 @@ final class tShotHarnessTests: XCTestCase {
     func testHotKeyApply() {
         XCTAssertEqual(runHotKeyApplyTests(), 0, "热键注册失败回滚断言有失败")
     }
+
+    func testOCRPanelLayout() {
+        XCTAssertEqual(runOCRPanelLayoutTests(), 0, "OCR 按钮条 / 译文浮窗定位断言有失败")
+    }
 }

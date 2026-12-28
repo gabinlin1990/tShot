@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增 / 交互改版（OCR 结果面板：翻译开关 + 译文浮窗）
+- **OCR 结果面板只显示原文**：删掉底部「原文 / 译文」分段切换、「翻译」执行按钮与主面板上的方向下拉、翻译错误提示行；文本区永远只有 OCR 原文，「复制」继续复制原文
+- **「翻译」开关按钮**：系统支持离线翻译且探测到可用方向时才出现在底部按钮条（`pushOnPushOff`，按下态 = 译文浮窗开着；悬停说明按开关状态切换）；关掉开关或关掉译文浮窗（红叉 / Esc）都收起浮窗并取消在飞的翻译任务，主面板关闭时一并收窗（不产生来回回调）
+- **译文浮窗**（新 `UI/OCRTranslationPanelController.swift`）：紧挨主面板弹出（优先右侧 8pt、顶部对齐 → 右侧放不下贴左侧 → 两侧都放不下放主面板正下方左对齐，定位纯函数在 `Domain/OCRPanelLayout.swift`）；显示即自动翻译，状态行给「翻译中…」/ 失败原因；方向下拉（多方向时才显示，改动即重译）、失败后的「重试」、「复制译文」（还没有译文时禁用，1.2 秒「已复制」）都在浮窗里
+- **精确识别替换原文后**：开关是按下态就用新文本自动重译；新文本下没有可用翻译方向则把开关拨回 off 并收起译文浮窗
+- **按钮条宽度自适应**：最小宽度 = 左右边距 + 各可见按钮宽 + 间距（`OCRPanelButtonBar`），按钮显隐变化时更新 `minSize` 并把窗口加宽到放得下，窄到极限也不重叠
+- 文案：新增 7 条（9 份译文表 597 → 604）；测试新增 `Tests/Domain/OCRPanelLayoutTests.swift`（98 项），`AccessibilityAuditTests` 180 → 208、`L10nTooltipTests` 130 → 132 项；全量 71 组 / 8472 项，`docs/TESTING.md` 同步
+
 ### 修复（发版脚本失败善后与静默失败）
 - **`scripts/release.sh` 失败善后**：提交 / 打 tag / 推送 / GitHub Release / Gitee 推送与建 Release 各步失败统一经 `release_failed` 按已完成步骤处理；还没推到任何远端时自动撤销本地 release 提交与 tag（`git tag -d` + `git reset --keep HEAD~1`，撤不干净给出手动命令），已推送到部分远端时明确告知剩余人工收尾项；`finalize_doc` 归档失败与打包失败自动 `rollback_docs`（`git checkout HEAD --`，连带重置暂存区，回滚失败给出完整手动命令）；`gh` 预检前移到提交 / 打 tag 之前（`gh auth status`、`gh repo view`），`gh release view` 只有明确 "release not found" 才算未占用，其它错误不再误判为可发布；`read` 读版本号 / 确认输入遇到 EOF / 管道失败不再因 `pipefail` 静默退出（版本号读不到明确报错，确认按取消处理）；`release.conf` 的 `GITEE_REPO` 读取失败在 `make-release.sh` 里明确报错
 - **`scripts/make-release.sh` appcast 产出**：`docs/RELEASE_NOTES.md` 读不到或没有任何 `## [x.y.z]` 版本说明时非 0 退出（否则 appcast 的跨版本 `history` 会整段缺失）；appcast 先写临时文件、签名成功后再原子落位 `build/release/appcast.json`，签名失败 / 签名为空 / 写入失败均报错且不留半成品
