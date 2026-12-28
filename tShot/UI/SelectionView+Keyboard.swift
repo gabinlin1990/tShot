@@ -105,8 +105,13 @@ extension SelectionView {
     /// 工具区快捷键 → 现有操作（与点工具栏按钮 / 点 ✓ / 按方向键走同一批方法，不另起逻辑）。
     /// 行前先查 `SelectionShortcuts.blockReason`：录制选区只放行确认 / 取消，无有效选区 / 不可撤销等给轻提示。
     func performShortcut(_ command: SelectionShortcuts.Command) {
-        // Shift 多窗口点选期间只放行取消；确认 / 标注工具 / 保存等都要等松开 Shift 定稿后再用
-        if isMultiWindowPicking, command != .cancel { return }
+        // Shift 多窗口点选期间只放行取消；确认 / 标注工具 / 保存等都要等松开 Shift 定稿后再用。
+        // 例外：?（默认 ⇧/）自己就带 Shift —— 还没画选区时按 Shift 会先进多窗口点选并闪烁窗口高亮，
+        // 这里退出点选去开速查浮层；否则「按 ? 看速查」在多窗口点选下只会闪一下、什么也不发生
+        if isMultiWindowPicking, command != .cancel {
+            guard command == .help else { return }
+            endMultiWindowPicking()
+        }
         let hasValidSelection = SelectionGeometry.isValid(selection)
         if let reason = SelectionShortcuts.blockReason(for: command,
                                                        isRecordingPicker: isRecordingPicker,
