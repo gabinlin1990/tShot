@@ -41,6 +41,10 @@ struct SizeBadgeCacheKey: Equatable {
     let toolbarFrame: CGRect?
     /// 拖框越出本屏时的跨屏提示（随设置 / 是否越屏变化）
     let crossScreenHint: String?
+    /// 选区定下来后是否显示常驻分辨率角标（速查浮层 / 文字 / 数值编辑打开时让位）
+    let showsResolutionBadge: Bool
+    /// 复制分辨率的当前快捷键显示串（改键后角标上的提示跟着变）
+    let copyResolutionShortcut: String?
 }
 
 struct TransformBadgeCacheKey: Equatable {
@@ -357,6 +361,7 @@ extension SelectionView {
 
     /// 尺寸角标的文案与位置（绘制与叠加层包围盒共用，避免两处口径漂移）
     func sizeBadgePayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+        let badgeVisible = showsResolutionBadge
         let key = SizeBadgeCacheKey(
             selection: selection,
             bounds: bounds,
@@ -364,7 +369,9 @@ extension SelectionView {
             recordingPicker: isRecordingPicker,
             hidesMeasuringChrome: hidesMeasuringChrome,
             toolbarFrame: toolbarLayout()?.frame,
-            crossScreenHint: sizeBadgeCrossScreenHint()
+            crossScreenHint: sizeBadgeCrossScreenHint(),
+            showsResolutionBadge: badgeVisible,
+            copyResolutionShortcut: badgeVisible ? SelectionShortcuts.displayString(for: .copyResolution) : nil
         )
         if let cachedKey = sizeBadgeCacheKey, cachedKey == key {
             return sizeBadgeCacheValue.map { ($0.attributed, $0.frame) }
@@ -391,18 +398,31 @@ extension SelectionView {
                       " · Hold ⌘ while releasing to keep other screens")
     }
 
+    /// 选区定下来后常驻显示的「分辨率角标」（可点 / 快捷键复制）是否显示：
+    /// 录制选区、被动跨屏、历史编辑窗口、多窗口点选、全局 OCR 自动识别、速查浮层 / 文字 / 数值编辑期间不显示。
+    var showsResolutionBadge: Bool {
+        guard !isRecordingPicker, !isPassiveCrossScreen, !isDocumentEditor, !autoOCROnRelease else { return false }
+        guard !isMultiWindowPicking, multiWindowSelection == nil else { return false }
+        guard !isShortcutHelpVisible, textEditor == nil, numericEditor == nil else { return false }
+        return hidesMeasuringChrome
+    }
+
     private func computeSizeBadgePayload() -> BadgePayload? {
         guard SelectionGeometry.isValid(selection) else { return nil }
-        // 选区定下来后收起尺寸角标（拖框 / 移动 / 拉伸时才显示）
-        guard !hidesMeasuringChrome else { return nil }
         let scale = window?.backingScaleFactor ?? 2
-        let sizeText = "\(Int(selection.width * scale)) × \(Int(selection.height * scale))"
+        let sizeText = SelectionResolution.text(width: selection.width, height: selection.height, scale: scale) ?? "0 × 0"
         var text: String
         if isRecordingPicker {
             let confirm = SelectionShortcuts.displayString(for: .confirm)
             let cancel = SelectionShortcuts.displayString(for: .cancel)
             text = L10n.t("%@ · %@ 开始录制 · %@ 取消", "%@ · %@ to record · %@ to cancel", String(describing: (sizeText)), String(describing: (confirm)), String(describing: (cancel)))
+        } else if showsResolutionBadge {
+            // 选区定下来：常驻分辨率角标「1920 × 1080 · ⇧⌘C 复制」（点角标或按快捷键复制）
+            let shortcut = SelectionShortcuts.displayString(for: .copyResolution)
+            text = L10n.t("%@ · %@ 复制", "%@ · %@ to copy", String(describing: (sizeText)), String(describing: (shortcut)))
         } else {
+            // 拖框 / 移动 / 拉伸时实时的尺寸角标；其余情形（定下来但不显示分辨率角标）不显示
+            guard !hidesMeasuringChrome else { return nil }
             text = sizeText + (sizeBadgeCrossScreenHint() ?? "")
         }
         let attributed = NSAttributedString(string: text, attributes: [
@@ -416,7 +436,26 @@ extension SelectionView {
         return BadgePayload(attributed: attributed, frame: frame)
     }
 
-    /// 实时尺寸角标：深色圆角小标签「W × H」（像素），拖框 / 移动 / 拉伸时实时更新
+    /// 当前选区像素分辨率文本（与尺寸角标同口径：「1920 × 1080」）；无效选区 → nil
+    func selectionResolutionText() -> String? {
+        guard SelectionGeometry.isValid(selection) else { return nil }
+        let scale = window?.backingScaleFactor ?? 2
+        return SelectionResolution.text(width: selection.width, height: selection.height, scale: scale)
+    }
+
+    /// 复制选区分辨率到剪贴板（快捷键「复制分辨率」/ 点分辨率角标共用）：写剪贴板 + 顶部轻提示 + VoiceOver 播报
+    @discardableResult
+    func copySelectionResolution() -> Bool {
+        guard let text = selectionResolutionText() else { return false }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        showShortcutToast(L10n.t("已复制分辨率 %@", "Resolution copied: %@", String(describing: (text))))
+        return true
+    }
+
+    /// 实时尺寸角标：深色圆角小标签「W × H」（像素），拖框 / 移动 / 拉伸时实时更新；
+    /// 选区定下来后常驻显示「W × H · 快捷键 复制」的分辨率角标
     func drawSizeBadge() {
         guard let payload = sizeBadgePayload() else { return }
         let palette = PanelStyle.currentPalette

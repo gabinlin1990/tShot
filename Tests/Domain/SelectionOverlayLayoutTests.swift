@@ -108,6 +108,17 @@ func runSelectionOverlayLayoutTests() -> Int {
     let wideToast = SelectionOverlayLayout.toastFrame(textSize: CGSize(width: 2000, height: 14), bounds: bounds)
     tb.expect(wideToast.minX >= bounds.minX && wideToast.maxX <= bounds.maxX, "超宽 toast 夹回屏幕内不越界")
 
+    // MARK: 4.8) 选区分辨率文本（尺寸角标 / 分辨率角标 / 复制分辨率共用口径）
+    tb.expectEqual(SelectionResolution.text(width: 960, height: 540, scale: 2), "1920 × 1080", "2x 屏：960×540 点 → 1920 × 1080")
+    tb.expectEqual(SelectionResolution.text(width: 333.5, height: 100, scale: 2), "667 × 200", "像素向下取整（与尺寸角标一致）")
+    tb.expect(SelectionResolution.text(width: 0, height: 100, scale: 2) == nil, "零宽 → nil")
+    tb.expect(SelectionResolution.text(width: .nan, height: 100, scale: 2) == nil, "NaN → nil")
+    tb.expect(SelectionResolution.text(width: 100, height: 100, scale: 0) == nil, "scale 0 → nil")
+    tb.expectEqual(SelectionResolution.text(width: 100, height: 200, scale: 1), "100 × 200", "1x 屏原样")
+    let resolutionBadge = SelectionOverlayLayout.sizeBadgeFrame(textSize: CGSize(width: 220, height: 14),
+                                                               selection: selection, bounds: bounds)
+    tb.expect(bounds.contains(resolutionBadge), "分辨率角标（文字更长）仍夹在屏幕内")
+
     // MARK: 6) 快捷键速查浮层：卡片式分组（每个页面一张卡）、两列排布、键帽条目都在面板内不重叠
 
     let catalogCards = ShortcutHelpCatalog.cards()
