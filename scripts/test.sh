@@ -80,6 +80,10 @@ swiftc -O \
   tShot/Domain/MeasureAnnotation.swift \
   tShot/Domain/AnnotationPainter.swift \
   tShot/Domain/AnnotationRenderer.swift \
+  tShot/Domain/Watermark.swift \
+  tShot/Domain/WatermarkLayout.swift \
+  tShot/Domain/WatermarkPainter.swift \
+  tShot/Domain/WatermarkLibrary.swift \
   tShot/Domain/AnnotationSession.swift \
   tShot/Domain/SelectionInteraction.swift \
   tShot/Domain/SelectionDragState.swift \
@@ -242,6 +246,7 @@ swiftc -O \
   Tests/Domain/ColorToolsTests.swift \
   Tests/Domain/AutomationCommandTests.swift \
   Tests/Domain/OCRPanelLayoutTests.swift \
+  Tests/Domain/WatermarkTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 
