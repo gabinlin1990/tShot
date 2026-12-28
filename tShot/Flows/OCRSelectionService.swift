@@ -51,6 +51,9 @@ final class OCRSelectionService {
         }
 
         isRunning = true
+        // 新一轮识别开始：上一轮降级留下的整幅选区图 / 选项 / 后台精确任务先放掉
+        // （选区图是整块选区，可能好几 MB；不能等下一轮降级把它覆盖）
+        discardFallbackState()
         let options = OCROptionsStore.options()
         OCRProgressHUD.shared.show(selectionScreen: screenRect)
         if OCRFirstResponsePolicy.shouldDegradeOnTimeout(configuredLevel: options.level) {
@@ -175,8 +178,8 @@ final class OCRSelectionService {
                                                    linkURL: result.openableURL,
                                                    isBarcode: !result.barcodes.isEmpty,
                                                    barcodeNotice: result.barcodeNotice)
-                    self.fallbackCropped = nil
-                    self.fallbackOptions = nil
+                    // 精确结果已上屏：降级留下的整幅选区图不再需要
+                    self.discardFallbackState()
                 }
             } catch {
                 guard self.panelController === controller else { return }
@@ -239,9 +242,24 @@ final class OCRSelectionService {
 
     // MARK: - 浮窗
 
+    /// 放掉降级（超时先出快速档）时留下的整幅选区图与后台精确任务
+    private func discardFallbackState() {
+        fallbackCropped = nil
+        fallbackOptions = nil
+        pendingAccurateTask = nil
+    }
+
     private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?,
                          canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false,
                          barcodeNotice: String? = nil) {
+        // 上一个结果浮窗还开着（用户没关就又发起了一次识别）：先收掉它，别留一个没人管的孤儿浮窗
+        // （先摘掉它的回调：状态由本次识别接管，关窗也不用再把焦点还给上一轮的遮罩）
+        if let previous = panelController {
+            panelController = nil
+            previous.onRefine = nil
+            previous.onClose = nil
+            previous.close()
+        }
         // 记住遮罩 / 编辑窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 O 才能继续用）
         let maskWindow = NSApp.keyWindow
         let previousResponder = maskWindow?.firstResponder as? NSView
@@ -261,9 +279,7 @@ final class OCRSelectionService {
             Self.restoreKeyWindow(maskWindow, firstResponder: previousResponder ?? nil)
             guard let self, let controller, self.panelController === controller else { return }
             self.panelController = nil
-            self.pendingAccurateTask = nil
-            self.fallbackCropped = nil
-            self.fallbackOptions = nil
+            self.discardFallbackState()
         }
         panelController = controller
         controller.present()

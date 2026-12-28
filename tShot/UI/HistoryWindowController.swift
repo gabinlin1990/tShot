@@ -16,8 +16,11 @@ private enum ShelfDeleteError: LocalizedError {
 }
 
 /// 历史截图窗口：网格展示截图暂存（`ShelfStore`）里的截图，选中后复制到剪贴板或贴到屏幕。
-/// 每次打开都重新读暂存并自动选中最新一张；关闭后控制器保留，再次打开复用。
+/// 每次打开都重新读暂存并自动选中最新一张；关窗后控制器整只释放（`onClose` 让 AppDelegate 置 nil），
+/// 下次打开重新建——离屏窗口 + 视图树 + 缩略图缓存不再常驻。
 final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
+    /// 窗口关闭后回调（AppDelegate 据此把强引用置 nil，让整个控制器释放）
+    var onClose: (() -> Void)?
     private let store = ShelfStore()
     private var entries: [ShelfEntry] = []
     private var thumbnails: [String: NSImage] = [:]
@@ -286,7 +289,9 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         updateEmptyState()
         updateActionButtons()
 
-        // 缺缩略图的条目后台渐进解码（新截图 / 首次打开只解码新增的那些）；先显示占位图标
+        // 缺缩略图的条目后台渐进解码（新截图 / 首次打开只解码新增的那些）；先显示占位图标。
+        // 窗口不可见时就别排了：解码结果回主线程也会被丢弃，白占解码时间与内存
+        guard window?.isVisible == true else { return }
         let store = self.store
         for entry in all where thumbnails[entry.id] == nil {
             let revision = entry.revision
@@ -346,10 +351,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     func present() {
         localize()
-        reload()
         NSApp.activate(ignoringOtherApps: true)
+        // 先上屏再 reload：缩略图后台解码要求窗口可见（同一轮 runloop 内完成，画面上不会闪一下空态）
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        reload()
         window?.makeFirstResponder(collectionView)
     }
 
@@ -588,7 +594,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         }
     }
 
-    /// 窗口关闭后控制器会被保留复用，缩略图缓存（最多 30 张 480px）不能一直占着内存
+    /// 关窗：收起 Quick Look、放掉缩略图与条目，然后通知 AppDelegate 把控制器整只释放
+    /// （下次打开重新建；离屏窗口 + 视图树不再常驻）
     func windowWillClose(_ notification: Notification) {
         closeQuickLookIfNeeded()
         thumbnailLoadToken &+= 1   // 丢弃还在路上的解码结果
@@ -597,6 +604,12 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         entries.removeAll()
         selectedID = nil
         collectionView.reloadData()
+        // 自己的状态清完再放手；异步回调，避免在 AppKit 正在收尾的调用栈里把 self（含窗口）释放掉
+        let handler = onClose
+        onClose = nil
+        DispatchQueue.main.async {
+            handler?()
+        }
     }
 
     // MARK: - NSCollectionViewDataSource / Delegate

@@ -23,9 +23,11 @@ extension AppDelegate {
     /// 剪贴板里的图（PNG / TIFF）→ CGImage + 显示点尺寸（按 1/2 像素估算）
     private func clipboardImage() -> (CGImage, CGSize)? {
         let pasteboard = NSPasteboard.general
+        // 不把整屏解码位图留进 ImageIO 的 purgeable 缓存（贴图自己会持有需要的位图）
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
         if let data = pasteboard.data(forType: .png),
-           let source = CGImageSourceCreateWithData(data as CFData, nil),
-           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+           let source = CGImageSourceCreateWithData(data as CFData, options),
+           let image = CGImageSourceCreateImageAtIndex(source, 0, options) {
             return (image, CGSize(width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2))
         }
         if let data = pasteboard.data(forType: .tiff),

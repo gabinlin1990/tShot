@@ -137,7 +137,9 @@ enum RecordingTrimmer {
         guard let container = AnimatedImageContainer.resolve(format) else {
             throw RecordingError.trimFailed(L10n.t("裁剪不支持 %@ 格式的动图", "Trimming does not support %@ animations", String(describing: format.displayName)))
         }
-        guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil) else {
+        // 不把解码结果留在 source 的 purgeable 缓存里（逐帧写盘，内存里只留当前这一帧）
+        let frameOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, frameOptions) else {
             throw RecordingError.trimFailed(L10n.t("无法读取动图", "Could not read the animation"))
         }
         let count = CGImageSourceGetCount(imageSource)
@@ -194,7 +196,7 @@ enum RecordingTrimmer {
             // destination 已按 framePlan.count 预声明帧数（HEICS 要求精确帧数）：解码失败必须显式抛错，
             // 不能默默少写一帧导致 finalize 失败或帧数对不上
             let added: Bool = autoreleasepool {
-                guard let image = CGImageSourceCreateImageAtIndex(imageSource, frame.index, nil) else { return false }
+                guard let image = CGImageSourceCreateImageAtIndex(imageSource, frame.index, frameOptions) else { return false }
                 let delay = Double(frame.delayTicks) * container.delayUnit
                 let properties: [String: Any] = [
                     container.dictionaryKey: [

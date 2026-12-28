@@ -4,8 +4,20 @@
 
 ## [Unreleased]
 
-## [1.0.77] - 2026-12-28
+### 优化（内存清理：本该释放的位图 / 视图 / 控制台不再被长生命周期对象留住，下次用到再重新加载）
 
+- **ImageIO 读图一律带 `kCGImageSourceShouldCache: false`**（原来全项目 13 处读图只有 2 处设了）：暂存读图 / 读源图 / 读缩略图（`ShelfStore`）、水印资产解码与导入校验（`WatermarkAssetStore`）、桌面壁纸（`DesktopWallpaper`）、剪贴板贴图（`AppDelegate+Pins`）、动图逐帧裁剪（`RecordingTrimmer`）、OCR 输入解码（`OCRHelper`）都不再把解码结果留进 source 的 purgeable 解码缓存（默认会留一块整图位图，直到系统内存吃紧才回收）。缓存归属不变：水印资产仍走 `WatermarkAssetCache`，解码语义 / 输出像素尺寸全部不变
+- **GIF 预览不再整帧解码再缩**：`GIFPreviewPlayer.frameImage` 改用 `CGImageSourceCreateThumbnailAtIndex`（`FromImageAlways` + `WithTransform` + 缩到 `maxPixelSize` + 不缓存），让 ImageIO 解码时直接出预览尺寸的小帧（一帧 4K 少 ~48MB 峰值临时位图）；帧尺寸不变（实测 2000×1200 → 960×576、1000×333 → 960×320、≤ `maxPixelSize` 的帧不放大）
+- **历史截图窗口关窗即放手**：`HistoryWindowController` 新增 `onClose`，`windowWillClose` 清完缩略图 / 条目后异步回调，`AppDelegate.openHistoryWindow` 据此把 `historyController` 置 nil（原来只建不删，离屏窗口 + 整棵视图树 + 缩略图缓存永久常驻）；下次打开重新建，Quick Look 照样收起。`reload()` 的后台缩略图解码加「窗口可见」前置判断，`present()` 改为先上屏再 reload（同一轮 runloop 完成，不闪空态）
+- **设置窗口关窗即放手**：`SettingsWindowController` 新增 `onClose`（`windowWillClose` 里先 `cancelHotKeyRecording()` 再异步回调），`AppDelegate` 收到后把 `settingsController` 置 nil（与首次引导窗 `guideController` 一致），下次打开重新建
+- **水印资产缓存改成按字节预算 LRU**：`WatermarkAssetCache` 从「超过 32 张整表清空」改成按解码后像素字节（`宽 × 高 × 4`）算总占用、上限 24MB，超了淘汰最久未用的那张（`image(forKey:)` 算一次使用）；接口（`image / store / remove / removeAll`）与语义不变，刚存进来的那张永远留着，避免同一张大图反复重解码
+- **多语言译文表按需解码**：`L10nCatalog` 原来启动就把 9 种语言的译文 JSON 全解成常驻字典，改成首次用到某语言才解码并缓存（带锁，解码在锁外做），`rawTables` 保持编译期常量不变
+- **OCR 选区图不再跨轮滞留**：`OCRSelectionService` 的降级帧 `fallbackCropped` 除「面板关闭 / 精确识别出结果」外，新一轮识别开始时也一并放掉；若上一次的结果浮窗还开着（用户没关就又发起识别），`present()` 先收掉它再弹新窗，不再留一个没人管的孤儿浮窗
+- **录屏遮罩关窗时断开视图回调**：`RecordingFlowController.closeMaskWindows` 对齐截图流程 —— 关窗前把 SelectionView 上所有回调置 nil、`closeWatermarkPanel()`、清 first responder、`contentView = nil`，让整屏快照（mmap 位图）随视图一起释放
+- **修法不引入新文案、不改用户可见行为**（除「旧结果浮窗被新一次识别的浮窗取代」这一条：两个浮窗本就叠在同一位置，且服务层只跟踪一个）
+- 测试：`WatermarkTests` 222 → 244（新增 `WatermarkAssetCache` 字节预算 LRU 断言：预算内保留 / 超预算淘汰最久未用 / 读算使用 / 同 key 不重复计费 / 单张超预算仍保留 / `remove` 与 `removeAll` 扣字节 / 共享实例 24MB 预算）；全量 70 组 / 8887 项；`docs/TESTING.md` 同步计数与说明
+
+## [1.0.77] - 2026-12-28
 ### 修复（选区遮罩里按 `?`（⇧/）打不开快捷键速查、窗口高亮一闪一闪）
 
 - 根因：速查默认键位是 ⇧/（带 Shift）。还没画选区时按 Shift 会先被「多窗口点选」的 Shift 监听接手（`beginMultiWindowPicking` + 高亮当前窗口），随后 `/` 的 `.help` 命令又被 `performShortcut` 里的「多窗口点选期间只放行取消」挡掉 → 速查不出现，只剩窗口高亮随 Shift 按下 / 松开闪一下

@@ -76,6 +76,9 @@ struct WatermarkAssetStore {
     /// 允许的图片扩展名（小写；不在表里的导入落成 png）
     static let supportedExtensions: [String] = ["png", "jpg", "jpeg", "heic", "heif", "tiff", "tif", "gif", "bmp", "webp"]
 
+    /// ImageIO 读图选项：不让 source 留住解码结果的 purgeable 缓存（内存由 `WatermarkAssetCache` 统一管）
+    private static let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+
     /// 内容哈希（SHA-256 十六进制小写）——资产 id 就是它
     static func contentID(for data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -163,7 +166,7 @@ struct WatermarkAssetStore {
     /// 资产的像素尺寸（不解码整图，只读头部）
     func pixelSize(for assetID: String) -> CGSize? {
         guard let url = url(for: assetID),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let source = CGImageSourceCreateWithURL(url as CFURL, Self.sourceOptions),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? NSNumber,
               let height = props[kCGImagePropertyPixelHeight] as? NSNumber,
@@ -176,8 +179,8 @@ struct WatermarkAssetStore {
         guard let url = url(for: assetID) else { return nil }
         let key = url.path
         if let cached = WatermarkAssetCache.shared.image(forKey: key) { return cached }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, Self.sourceOptions),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, Self.sourceOptions) else { return nil }
         WatermarkAssetCache.shared.store(image, forKey: key)
         return image
     }
@@ -205,43 +208,102 @@ struct WatermarkAssetStore {
     }
 
     /// 数据能不能解成图片（导入前校验，避免把坏文件存进资产库）
+    /// 仍然真的解一遍：只读属性会把「头部正常、数据截断」的坏文件放进来；
+    /// 解出来的位图带 `ShouldCache: false` 立刻放掉，不留在 ImageIO 的 purgeable 缓存里。
     static func canDecode(_ data: Data) -> Bool {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return false }
+        return CGImageSourceCreateImageAtIndex(source, 0, sourceOptions) != nil
     }
 }
 
-/// 资产位图缓存（预览与导出共用；带锁，`AnnotationRenderer` 可能被后台线程调用）
+/// 资产位图缓存（预览与导出共用；带锁，`AnnotationRenderer` 可能被后台线程调用）。
+/// 上限按解码后的像素字节数算（`width * height * 4`），超了按最久未用淘汰：
+/// 水印图尺寸差别很大（小 logo 几十 KB，整屏底图几十 MB），按张数限量拦不住大图。
 final class WatermarkAssetCache: @unchecked Sendable {
     static let shared = WatermarkAssetCache()
+    /// 整表字节预算上限（24MB）：够放常用的一批水印图，又不会长期压着内存
+    static let defaultByteBudget = 24 * 1024 * 1024
 
     private let lock = NSLock()
+    /// 单张位图按 4 字节/像素估算的成本
+    private let byteBudget: Int
     private var images: [String: CGImage] = [:]
+    private var costs: [String: Int] = [:]
+    /// 最近使用顺序：队尾最新
+    private var recency: [String] = []
+    private var totalBytes = 0
+
+    init(byteBudget: Int = WatermarkAssetCache.defaultByteBudget) {
+        self.byteBudget = max(0, byteBudget)
+    }
+
+    /// 当前占用的字节数（单测 / 诊断用）
+    var currentBytes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return totalBytes
+    }
+
+    /// 当前缓存的张数（单测 / 诊断用）
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return images.count
+    }
 
     func image(forKey key: String) -> CGImage? {
         lock.lock()
         defer { lock.unlock() }
-        return images[key]
+        guard let image = images[key] else { return nil }
+        touch(key)
+        return image
     }
 
     func store(_ image: CGImage, forKey key: String) {
+        let cost = max(1, image.width) * max(1, image.height) * 4
         lock.lock()
         defer { lock.unlock() }
-        // 简单上限：超过 32 张整表清掉（水印图都很小，不值得做 LRU）
-        if images.count > 32 { images.removeAll() }
+        if let old = costs[key] {
+            totalBytes -= old
+            recency.removeAll { $0 == key }
+        }
         images[key] = image
+        costs[key] = cost
+        recency.append(key)
+        totalBytes += cost
+        // 超预算就淘汰最久没用的（刚存进来的这张永远留着：否则同一张大图会反复解）
+        while totalBytes > byteBudget, recency.count > 1 {
+            let victim = recency.removeFirst()
+            images.removeValue(forKey: victim)
+            totalBytes -= costs.removeValue(forKey: victim) ?? 0
+        }
     }
 
     func remove(forKey key: String) {
         lock.lock()
         defer { lock.unlock() }
-        images.removeValue(forKey: key)
+        removeLocked(key)
     }
 
     func removeAll() {
         lock.lock()
         defer { lock.unlock() }
         images.removeAll()
+        costs.removeAll()
+        recency.removeAll()
+        totalBytes = 0
+    }
+
+    private func touch(_ key: String) {
+        guard let index = recency.firstIndex(of: key), index != recency.count - 1 else { return }
+        recency.remove(at: index)
+        recency.append(key)
+    }
+
+    private func removeLocked(_ key: String) {
+        if let cost = costs.removeValue(forKey: key) { totalBytes -= cost }
+        images.removeValue(forKey: key)
+        recency.removeAll { $0 == key }
     }
 }
 

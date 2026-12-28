@@ -108,6 +108,9 @@ struct ShelfStore {
     ]
     /// 暂存数据变化通知（新增 / 删除 / 清空）：历史截图窗口等视图据此实时刷新
     static let didChangeNotification = Notification.Name("tShot.shelfDidChange")
+    /// 读图 / 读缩略图的 ImageIO 选项：不把解码结果留进 source 的可清除缓存
+    /// （否则每次解码都会多留一块 purgeable 解码位图，直到系统内存吃紧才回收）
+    private static let decodeOptions = [kCGImageSourceShouldCache: false] as CFDictionary
 
     /// 暂存目录（默认 Application Support/tShot/shelf）
     let directory: URL
@@ -557,8 +560,8 @@ struct ShelfStore {
     /// 读文档引用的未标注源图；缺失 / 损坏 / 像素尺寸与文档不符 → nil
     func sourceImage(for document: CaptureDocument) -> CGImage? {
         guard let url = containedImageReferenceURL(document.sourceFileName),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let source = CGImageSourceCreateWithURL(url as CFURL, Self.decodeOptions),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, Self.decodeOptions),
               image.width == document.sourcePixelWidth,
               image.height == document.sourcePixelHeight else {
             return nil
@@ -1090,8 +1093,8 @@ struct ShelfStore {
     /// 读回某条暂存的图片；文件丢了 / 损坏 / 文件名不合法返回 nil
     func image(for entry: ShelfEntry) -> CGImage? {
         guard let url = containedFileURL(entry.fileName),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+              let source = CGImageSourceCreateWithURL(url as CFURL, Self.decodeOptions) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, Self.decodeOptions)
     }
 
     /// 按 id 读图片（菜单操作用）
@@ -1104,11 +1107,12 @@ struct ShelfStore {
     /// （菜单 / 历史网格用；原图可能是一屏 4K 或几万像素的长图）
     func thumbnail(for entry: ShelfEntry, maxPixel: Int = 96) -> CGImage? {
         guard maxPixel > 0, let url = containedFileURL(entry.fileName),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+              let source = CGImageSourceCreateWithURL(url as CFURL, Self.decodeOptions) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceShouldCache: false
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
