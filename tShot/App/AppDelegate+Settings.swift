@@ -79,7 +79,11 @@ extension AppDelegate {
                 }
             )
             // 关窗即放手（与首次引导窗一致）：窗口 + 全部表单控件的视图树不再常驻，下次打开重新建
-            controller.onClose = { [weak self] in self?.settingsController = nil }
+            controller.onClose = { [weak self] in
+                self?.settingsController = nil
+                // 关窗后把空闲大块（含抓屏留下的 purgeable 位图）还给系统
+                MemoryRelief.relieve()
+            }
             settingsController = controller
         }
         NSApp.activate(ignoringOtherApps: true)

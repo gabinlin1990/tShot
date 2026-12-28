@@ -122,7 +122,11 @@ extension AppDelegate {
         if historyController == nil {
             let controller = HistoryWindowController()
             // 关窗即放手：离屏窗口 + 视图树 + 缩略图缓存不再常驻，下次打开重新建
-            controller.onClose = { [weak self] in self?.historyController = nil }
+            controller.onClose = { [weak self] in
+                self?.historyController = nil
+                // 关窗后把空闲大块（含抓屏留下的 purgeable 位图）还给系统
+                MemoryRelief.relieve()
+            }
             historyController = controller
         }
         historyController?.present()

@@ -1752,6 +1752,9 @@ final class CaptureFlowController {
             target.window.contentView = nil
         }
         maskTargets.removeAll()
+        // 遮罩关掉后引用已释放，但整屏抓图（31.7MB / 36.0MB，purgeable zone）还挂在 malloc
+        // 空闲链表上，footprint 照样按脏页统计（实测关遮罩后仍有 71MB）→ 主动请求把空闲页还给系统
+        MemoryRelief.relieve()
     }
 
     /// 让当前还开着的截图遮罩立即恢复默认工具样式（设置窗口点「恢复默认工具样式」时调用）

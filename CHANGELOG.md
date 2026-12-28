@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 优化（截图后那块 70MB 的抓屏位图不再常驻）
+
+- **关掉选区遮罩 / 历史窗 / 设置窗后立刻把空闲大块内存还给系统**：新增 `MemoryRelief.relieve()`（公开 API `malloc_zone_pressure_relief`），在 `CaptureFlowController.closeMaskWindows()` 与历史截图窗 / 设置窗的 `onClose` 里各调一次
+  - 实测（1.0.78，独立实例 + `footprint` / `vmmap`）：选区遮罩每开一次，`SCScreenshotManager` 会按屏给一张整屏原始像素图（3840×2160×4 = 31.7MB、4096×2304×4 = 36.0MB），两块都分配在 libmalloc 的 purgeable zone（`Malloc Large … PURGE=V DefaultPurgeableMallocZone`）；关遮罩后引用已释放，但块还挂在 zone 的空闲链表上（`vmmap` 可见 `Malloc Large (empty) 31.7M`），`footprint` 仍按脏页统计 —— 关遮罩后仍占 71MB（其中 68MB reclaimable），再开一次遮罩变 139MB，只有等进程里发生别的内存活动（如打开历史窗）才被回收（71MB → 32MB）
+  - 现在关遮罩 / 关窗即请求 libmalloc `madvise` 掉空闲页，只动没人引用的空闲页、不影响正确性
+
 ## [1.0.78] - 2026-12-28
 
 ### 优化（内存清理：本该释放的位图 / 视图 / 控制台不再被长生命周期对象留住，下次用到再重新加载）
