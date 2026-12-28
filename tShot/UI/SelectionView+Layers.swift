@@ -136,9 +136,10 @@ extension SelectionView {
         if !layerTreeReady {
             baseLayer.masksToBounds = true
             baseLayer.isOpaque = true
-            baseLayer.needsDisplayOnBoundsChange = true
-            baseLayer.snapshot = snapshot
-            baseLayer.setNeedsDisplay()
+            baseLayer.contentsGravity = .resize
+            // 直接把冻结屏像素所在的 IOSurface 交给图层：CA/WindowServer 直接合成，
+            // 不做整屏副本、也不给图层分配 backing（像素只有一份，在快照的 surface 里）。
+            baseLayer.contents = snapshot.surface
 
             dimLayer.fillColor = NSColor(white: 0, alpha: 0.45).cgColor
 
@@ -270,8 +271,7 @@ extension SelectionView {
         // 1) 矢量层（底图按原始分辨率 1:1 显示 / 暗化蒙层 / 光标跟随装饰 / 参考线 / 选区边框与手柄）：按状态键差量更新，
         //    不再每次同步都重建全部 path（带阴影的层重设 path 会重算阴影）
         if vectorLayerKeys == nil {
-            baseLayer.snapshot = snapshot
-            baseLayer.setNeedsDisplay()
+            baseLayer.contents = snapshot.surface
         }
         let highlightedRect: CGRect? = {
             guard !passive, let frame = highlightedWindow, frame.width > 1, frame.height > 1 else { return nil }
@@ -796,7 +796,7 @@ extension SelectionView {
     func releaseLayerContents() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        baseLayer.snapshot = nil
+        baseLayer.contents = nil
         annotationLayer.contents = nil
         watermarkLayer.contents = nil
         overlayLayer.contents = nil
