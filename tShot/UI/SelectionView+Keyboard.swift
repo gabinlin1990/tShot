@@ -151,6 +151,8 @@ extension SelectionView {
             if !copyColorUnderCursor() {
                 showShortcutFeedback(.noColorUnderCursor)
             }
+        case .copyResolution:
+            copySelectionResolution()
         case .help:
             showShortcutHelp()
         case .cancel:

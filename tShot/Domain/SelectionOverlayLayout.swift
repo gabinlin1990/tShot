@@ -206,6 +206,23 @@ enum SelectionToolbarHoverLayout {
     }
 }
 
+/// 选区像素分辨率（尺寸角标 / 分辨率角标 / 复制分辨率共用同一口径）：
+/// 像素 = 视图点 × backingScaleFactor，向下取整；非有限 / 非正输入 → nil。
+enum SelectionResolution {
+    static func pixelSize(width: CGFloat, height: CGFloat, scale: CGFloat) -> (width: Int, height: Int)? {
+        guard width.isFinite, height.isFinite, scale.isFinite, width > 0, height > 0, scale > 0 else { return nil }
+        let w = Int(width * scale)
+        let h = Int(height * scale)
+        return w > 0 && h > 0 ? (w, h) : nil
+    }
+
+    /// 「1920 × 1080」；非法输入 → nil
+    static func text(width: CGFloat, height: CGFloat, scale: CGFloat) -> String? {
+        guard let size = pixelSize(width: width, height: height, scale: scale) else { return nil }
+        return "\(size.width) × \(size.height)"
+    }
+}
+
 /// 快捷键速查浮层布局（纯几何，可单测）：卡片式分组（每个「页面 / 场景」一张圆角卡片，
 /// 卡片内两列「键帽 + 说明」条目），两列等高排布 + 顶部标题 + 底部关闭提示。
 struct ShortcutHelpLayout {

@@ -51,7 +51,7 @@ func runSelectionShortcutsTests() -> Int {
     // MARK: 1) 表完整性：每个命令都有唯一个默认绑定，没有重复键位
 
     let commands = SC.allCommands
-    tb.expectEqual(commands.count, 26, "工具 10 + 操作 16（含速查/旋转/翻转/层级）= 26 条命令")
+    tb.expectEqual(commands.count, 27, "工具 10 + 操作 17（含速查/旋转/翻转/层级/复制分辨率）= 27 条命令")
     tb.expectEqual(SC.toolCommands, [.tool(.rectangle), .tool(.ellipse), .tool(.arrow), .tool(.line),
                                     .tool(.brush), .tool(.highlighter), .tool(.eraser), .tool(.text),
                                     .tool(.step), .tool(.mosaic)],
@@ -93,6 +93,7 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: []), .confirm, "小键盘回车 = 确认")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_C), modifiers: .command), .copy, "⌘C = 复制到剪贴板")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_C), modifiers: []), .copyColor, "C = 复制光标处颜色")
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_C), modifiers: [.command, .shift]), .copyResolution, "⇧⌘C = 复制分辨率")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_Z), modifiers: .command), .undo, "⌘Z = 撤销")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_Z), modifiers: [.command, .shift]), .redo, "⇧⌘Z = 重做")
     tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_Slash), modifiers: .shift), .help, "⇧/ = 快捷键速查")
@@ -434,6 +435,9 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.label(for: .tool(.rectangle)), "方框 (1)", "中文：无障碍简洁标签不带说明")
     tb.expectEqual(SC.tip(for: .copy), "复制到剪贴板 (⌘C)\n强制复制选区，不受确认动作设置影响", "中文：复制悬停说明")
     tb.expectEqual(SC.tip(for: .copyColor), "复制光标处颜色 (C)\n把光标下的像素颜色复制为 HEX", "中文：取色悬停说明")
+    tb.expectEqual(SC.displayString(for: .copyResolution), "⇧⌘C", "复制分辨率默认 ⇧⌘C")
+    tb.expectEqual(SC.tip(for: .copyResolution), "复制分辨率 (⇧⌘C)\n把选区的像素分辨率复制到剪贴板", "中文：复制分辨率悬停说明")
+    tb.expectEqual(SC.blockReason(for: .copyResolution, isRecordingPicker: false, hasValidSelection: false, canUndo: false, canRedo: false), .noValidSelection, "复制分辨率要求有效选区")
     tb.expectEqual(SC.tip(for: .undo), "撤销 (⌘Z)\n撤销上一步标注", "中文：撤销悬停说明")
     tb.expectEqual(SC.tip(for: .redo), "重做 (⇧⌘Z)\n重做已撤销的标注", "中文：重做悬停说明")
     tb.expectEqual(SC.tip(for: .help), "快捷键速查 (?)\n打开快捷键速查", "中文：速查悬停说明")

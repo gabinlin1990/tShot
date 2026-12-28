@@ -90,6 +90,13 @@ extension SelectionView {
             // 其余情况继续按正常流程处理这次点击
         }
 
+        // ⓪.5 分辨率角标（选区定下来后常驻）：点一下复制分辨率；不抢选区的点击
+        if showsResolutionBadge, let badge = sizeBadgePayload(),
+           badge.frame.insetBy(dx: -2, dy: -2).contains(point) {
+            copySelectionResolution()
+            return
+        }
+
         // ① 工具栏按钮 / 粗细滑块
         if !isRecordingPicker, let layout = toolbarLayout() {
             if let item = layout.item(at: point, tools: annotationTools) {

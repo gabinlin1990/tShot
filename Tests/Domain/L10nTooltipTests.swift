@@ -148,7 +148,7 @@ func runL10nTooltipTests() -> Int {
     // MARK: 5) 新增界面语言译文表（每个语言 854 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 909, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 913, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -281,7 +281,10 @@ func runL10nTooltipTests() -> Int {
          "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel."),
         ("文字 / 二维码识别…", "Text / QR Recognition…"), ("文字 / 二维码识别", "Text / QR Recognition"),
         ("识别文字 / 二维码", "Recognize text or QR code"), ("文字 / 二维码", "Text / QR"),
-        ("正在识别文字 / 二维码…", "Recognizing text / QR codes…")
+        ("正在识别文字 / 二维码…", "Recognizing text / QR codes…"),
+        ("复制分辨率", "Copy resolution"),
+        ("把选区的像素分辨率复制到剪贴板", "Copy the selection resolution in pixels to the clipboard"),
+        ("%@ · %@ 复制", "%@ · %@ to copy"), ("已复制分辨率 %@", "Resolution copied: %@")
     ]
     var allQRDiscoverabilityTranslated = true
     for lang in L10nCatalog.languages {
@@ -293,7 +296,7 @@ func runL10nTooltipTests() -> Int {
             }
         }
     }
-    tb.expect(allQRDiscoverabilityTranslated, "新增文案（OCR 二维码可发现性 + 入口命名 13 条）9 种语言均有译文")
+    tb.expect(allQRDiscoverabilityTranslated, "新增文案（OCR 二维码可发现性 / 入口命名 / 复制分辨率 17 条）9 种语言均有译文")
     tb.expectEqual(L10nCatalog.translation(for: "重试\u{1F}Retry", language: "ja"), "再試行", "日文：重试 → 再試行")
     tb.expectEqual(L10nCatalog.translation(for: "截图\u{1F}Capture", language: "ja"), "キャプチャ", "日文：截图 → キャプチャ")
     tb.expectEqual(L10nCatalog.translation(for: "已保存 %@\u{1F}Saved %@", language: "ru")?.contains("%@"), true, "俄文保留占位符")

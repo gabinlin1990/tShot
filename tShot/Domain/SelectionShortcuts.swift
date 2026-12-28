@@ -216,6 +216,7 @@ enum SelectionShortcuts {
         case confirm
         case copy
         case copyColor
+        case copyResolution
         case help
         case cancel
 
@@ -237,6 +238,7 @@ enum SelectionShortcuts {
             case .confirm: return "confirm"
             case .copy: return "copy"
             case .copyColor: return "copyColor"
+            case .copyResolution: return "copyResolution"
             case .help: return "help"
             case .cancel: return "cancel"
             }
@@ -263,6 +265,7 @@ enum SelectionShortcuts {
             case "confirm": self = .confirm
             case "copy": self = .copy
             case "copyColor": self = .copyColor
+            case "copyResolution": self = .copyResolution
             case "help": self = .help
             case "cancel": self = .cancel
             default: return nil
@@ -280,7 +283,7 @@ enum SelectionShortcuts {
         .pin, .undo, .redo, .ocr, .longCapture,
         .rotateClockwise, .flipHorizontal, .flipVertical,
         .bringForward, .sendBackward,
-        .save, .confirm, .copy, .copyColor, .help, .cancel
+        .save, .confirm, .copy, .copyColor, .copyResolution, .help, .cancel
     ]
 
     static let allCommands: [Command] = toolCommands + actionCommands
@@ -311,6 +314,7 @@ enum SelectionShortcuts {
         .confirm: Binding(kVK_Return),
         .copy: Binding(kVK_ANSI_C, .command),
         .copyColor: Binding(kVK_ANSI_C),
+        .copyResolution: Binding(kVK_ANSI_C, [.command, .shift]),
         .help: Binding(kVK_ANSI_Slash, .shift),
         .cancel: Binding(kVK_Escape)
     ]
@@ -582,6 +586,8 @@ enum SelectionShortcuts {
             return nil
         case .copyColor:
             return nil   // 取色不要求选区；取不到颜色由取色动作给反馈
+        case .copyResolution:
+            return hasValidSelection ? nil : .noValidSelection
         case .undo:
             return canUndo ? nil : .nothingToUndo
         case .redo:
@@ -640,6 +646,7 @@ enum SelectionShortcuts {
         case .confirm: return L10n.t("确认", "Confirm")
         case .copy: return L10n.t("复制到剪贴板", "Copy to clipboard")
         case .copyColor: return L10n.t("复制光标处颜色", "Copy color under cursor")
+        case .copyResolution: return L10n.t("复制分辨率", "Copy resolution")
         case .help: return L10n.t("快捷键速查", "Keyboard Shortcuts")
         case .cancel: return L10n.t("取消", "Cancel")
         }
@@ -709,6 +716,8 @@ enum SelectionShortcuts {
             return L10n.t("强制复制选区，不受确认动作设置影响", "Force copy the selection regardless of Confirm action")
         case .copyColor:
             return L10n.t("把光标下的像素颜色复制为 HEX", "Copy the pixel color under the cursor as HEX")
+        case .copyResolution:
+            return L10n.t("把选区的像素分辨率复制到剪贴板", "Copy the selection resolution in pixels to the clipboard")
         case .help:
             return L10n.t("打开快捷键速查", "Show the shortcut cheat sheet")
         case .cancel:
