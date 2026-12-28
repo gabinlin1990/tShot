@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 优化（录屏预览裁剪条支持按住拖动定位播放头）
+
+- `RecordingPreviewWindowController.TrimBarView`：轨道空白处按下后进入 scrubbing 状态，`mouseDragged` 持续按鼠标 X 换算出时刻调 `onSeek`（原来只有 `mouseDown` 单点一跳）；松手结束；只改播放头，不改播放状态（正在播就接着从新位置播，暂停就停在那一帧），拖把手逻辑不变
+- 拖动定位时在播放头位置显示时间气泡（`drawTimeBubble` 抽出与把手悬停 / 拖动共用）
+- 常驻操作说明改「点或拖进度条把播放头移到该位置」；9 份译文表同 key 同步（只替换译文，条数不变）；`docs/USAGE.md` / `docs/FEATURES.md` 同步
+
 ### 修复（历史截图窗口里复制 / 贴图后不再顺手关窗）
 
 - `HistoryWindowController.copySelected()` 复制成功后不再 `close()`；`pinSelected()` 贴到屏幕后也不再 `close()` —— 动作只做自己的事，窗口由用户点「关闭」或 Esc 关；连贴 / 连复制多张不用每次重开历史窗口

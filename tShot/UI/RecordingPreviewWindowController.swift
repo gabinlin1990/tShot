@@ -3,12 +3,12 @@ import Cocoa
 import ImageIO
 
 /// 录后预览小窗：点「停止录制」之后、弹保存面板之前，先让你看一眼录成什么样。
-/// - **「自动播放」跟「点进度条定位」分开**：底部 `自动播放` 勾选框（持久化，默认关）决定打开预览时是否自动开始播；
+/// - **「自动播放」跟「点 / 拖进度条定位」分开**：底部 `自动播放` 勾选框（持久化，默认关）决定打开预览时是否自动开始播；
 ///   点裁剪条只把播放头跳到该位置，不改播放状态（正在播就接着播，暂停着就停在那一帧）
 /// - 点「播放 / 暂停」（或空格）手动播 / 停；播放中「在此处分割 / 剪掉此段」置灰（不随播放头逐帧闪），暂停后可用
 /// - MP4 用 AVPlayerLayer 循环播放；GIF 用按需解码的流式逐帧播放（只保留当前帧，不把整段动图读进内存）
 /// - 播放行显示「播放 / 暂停」+ 当前时间 / 总时长 + 「时长 · 尺寸 · 文件大小」
-/// - 裁剪条：每段保留区间各有起止把手（去头 / 去尾 / 剪掉中段），播放头所在段会描边标出，
+/// - 裁剪条：每段保留区间各有起止把手（去头 / 去尾 / 剪掉中段）；轨道空白处按住可拖动定位播放头，播放头所在段会描边标出，
 ///   可「在此处分割」成多段、「剪掉此段」，各段按时间顺序拼接；区间等于全程就是不裁剪
 /// - 「保存…」→ 走现有的 NSSavePanel 逻辑（`onSave`，带上当前裁剪区间）；
 ///   「丢弃」/ Esc / 关窗 → 删掉临时文件（`onDiscard`）
@@ -404,8 +404,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
 
             // 一句人话说明操作逻辑（按钮名字和播放头的关系都在这）
             hintLabel.stringValue = L10n.t(
-                "拖动两端把手调整要保留的片段；点进度条把播放头跳到该位置（不改播放状态），暂停后用「在此处分割」切成两段，或「剪掉此段」删掉这一段。",
-                "Drag handles to choose what to keep. Click the bar to seek (play state stays as is); when paused, split or cut the segment there.")
+                "拖动两端把手调整要保留的片段；点或拖进度条把播放头移到该位置（不改播放状态），暂停后用「在此处分割」切成两段，或「剪掉此段」删掉这一段。",
+                "Drag handles to choose what to keep. Click or drag the bar to move the playhead (play state stays as is); when paused, split or cut the segment there.")
             hintLabel.font = .systemFont(ofSize: 12)
             hintLabel.textColor = .secondaryLabelColor
             hintLabel.maximumNumberOfLines = 2
@@ -426,7 +426,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             timeLabel.alignment = .left
             timeLabel.lineBreakMode = .byTruncatingTail
 
-            // 「自动播放」开关：跟「点进度条定位」分开——进度条只负责跳转，要不要自动播由这里决定
+            // 「自动播放」开关：跟「点 / 拖进度条定位」分开——进度条只负责跳转，要不要自动播由这里决定
             autoPlayCheckbox.title = L10n.t("自动播放", "Auto-play")
             autoPlayCheckbox.font = .systemFont(ofSize: 13)
             autoPlayCheckbox.toolTip = L10n.t("打开预览时自动开始播放；关掉后每次打开停在第一帧，点「播放」/ 空格才播（进度条定位不受影响）",
@@ -688,7 +688,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             let trimBarY = rangeY + 18 + rowGap
             trimBar.frame = CGRect(x: pad, y: trimBarY, width: bounds.width - pad * 2, height: 36)
 
-            // 操作说明（两行内讲清：拖把手、点进度条定位、分割 / 剪掉此段）
+            // 操作说明（两行内讲清：拖把手、点或拖进度条定位、分割 / 剪掉此段）
             let hintY = trimBar.frame.maxY + rowGap
             hintLabel.frame = CGRect(x: pad, y: hintY, width: bounds.width - pad * 2, height: 32)
 
@@ -817,6 +817,7 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             didSet {
                 if !isEnabled {
                     draggingHandle = nil
+                    isScrubbing = false
                     junctionAlternate = nil
                     hoveredHandle = nil
                     if window?.firstResponder === self { window?.makeFirstResponder(nil) }
@@ -835,6 +836,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         private var trim = RecordingTrim(start: 0, end: 0)
         private var duration: TimeInterval = 0
         private var draggingHandle: RecordingTrimHandle?
+        /// 正在轨道空白处按住拖动定位：播放头连续跟随鼠标（不是拖把手）
+        private var isScrubbing = false
         /// 贴合接缝上的另一侧把手（按下时暂存，按拖动方向决定拖哪一侧）
         private var junctionAlternate: RecordingTrimHandle?
         private var dragOriginX: CGFloat = 0
@@ -1064,34 +1067,41 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 }
             }
 
-            // 时间气泡：拖动或悬停把手时显示该端时间
-            if isEnabled, let activeHandle = draggingHandle ?? hoveredHandle {
+            // 时间气泡：拖动或悬停把手时显示该端时间；轨道拖动定位时显示播放头当前时间
+            if isEnabled, isScrubbing, draggingHandle == nil, hoveredHandle == nil,
+               let playheadTime, duration > 0 {
+                drawTimeBubble(atX: x(for: playheadTime), time: playheadTime, highContrast: highContrast)
+            } else if isEnabled, let activeHandle = draggingHandle ?? hoveredHandle {
                 let time = trim.time(for: activeHandle)
-                let text = RecordingTrim.formatTime(time)
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
-                    .foregroundColor: NSColor.labelColor
-                ]
-                let textSize = (text as NSString).size(withAttributes: attrs)
-                let bubbleWidth = ceil(textSize.width) + 12
-                let handleX = x(for: time)
-                let bubbleX = min(max(handleX - bubbleWidth / 2, 0), max(bounds.width - bubbleWidth, 0))
-                let bubbleRect = CGRect(x: bubbleX, y: Self.trackAreaHeight + 2,
-                                        width: bubbleWidth, height: Self.bubbleHeight)
-                let bubblePath = NSBezierPath(roundedRect: bubbleRect, xRadius: 4, yRadius: 4)
-                NSColor.controlBackgroundColor.setFill()
-                bubblePath.fill()
-                if highContrast {
-                    NSColor.labelColor.withAlphaComponent(0.6).setStroke()
-                } else {
-                    NSColor.separatorColor.setStroke()
-                }
-                bubblePath.lineWidth = highContrast ? 1.5 : 1
-                bubblePath.stroke()
-                (text as NSString).draw(at: CGPoint(x: bubbleRect.midX - textSize.width / 2,
-                                                    y: bubbleRect.midY - textSize.height / 2),
-                                        withAttributes: attrs)
+                drawTimeBubble(atX: x(for: time), time: time, highContrast: highContrast)
             }
+        }
+
+        /// 时间气泡：贴在给定 X 上方，显示该时刻（把手悬停 / 拖动或轨道滚动定位共用）
+        private func drawTimeBubble(atX handleX: CGFloat, time: TimeInterval, highContrast: Bool) {
+            let text = RecordingTrim.formatTime(time)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+                .foregroundColor: NSColor.labelColor
+            ]
+            let textSize = (text as NSString).size(withAttributes: attrs)
+            let bubbleWidth = ceil(textSize.width) + 12
+            let bubbleX = min(max(handleX - bubbleWidth / 2, 0), max(bounds.width - bubbleWidth, 0))
+            let bubbleRect = CGRect(x: bubbleX, y: Self.trackAreaHeight + 2,
+                                    width: bubbleWidth, height: Self.bubbleHeight)
+            let bubblePath = NSBezierPath(roundedRect: bubbleRect, xRadius: 4, yRadius: 4)
+            NSColor.controlBackgroundColor.setFill()
+            bubblePath.fill()
+            if highContrast {
+                NSColor.labelColor.withAlphaComponent(0.6).setStroke()
+            } else {
+                NSColor.separatorColor.setStroke()
+            }
+            bubblePath.lineWidth = highContrast ? 1.5 : 1
+            bubblePath.stroke()
+            (text as NSString).draw(at: CGPoint(x: bubbleRect.midX - textSize.width / 2,
+                                                y: bubbleRect.midY - textSize.height / 2),
+                                    withAttributes: attrs)
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -1108,13 +1118,21 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 needsDisplay = true
                 drag(toX: pointX)
             } else if duration > 0 {
+                // 点在轨道空白 → 按下即定位，按住拖动时播放头连续跟着鼠标走（不改播放状态）
+                isScrubbing = true
+                needsDisplay = true
                 onSeek?(fraction(atX: pointX) * duration)
             }
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard isEnabled, let current = draggingHandle else { return }
             let pointX = convert(event.locationInWindow, from: nil).x
+            if isScrubbing {
+                guard isEnabled, duration > 0 else { return }
+                onSeek?(fraction(atX: pointX) * duration)
+                return
+            }
+            guard isEnabled, let current = draggingHandle else { return }
             // 贴合接缝：往右拖改拖右段起点（剪掉右段开头），往左拖改拖左段终点（剪掉左段结尾）
             if let alternate = junctionAlternate {
                 let draggingRightSegment = current.edge == .end && alternate.edge == .start
@@ -1130,6 +1148,11 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
         }
 
         override func mouseUp(with event: NSEvent) {
+            if isScrubbing {
+                isScrubbing = false
+                needsDisplay = true
+                return
+            }
             guard draggingHandle != nil else { return }
             draggingHandle = nil
             junctionAlternate = nil
