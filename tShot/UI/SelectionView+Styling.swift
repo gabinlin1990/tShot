@@ -235,7 +235,7 @@ extension SelectionView {
         needsDisplay = true
     }
 
-    /// 「直线 / 测量」当前状态（按钮显示 / 点击切换用）：
+    /// 「标尺」开关当前状态（开关绘制 / 点击切换用）：
     /// 选中的标注里有直线就跟着选中项走（多选取第一个选中的直线），否则跟直线工具的默认模式走
     func currentMeasureState() -> Bool {
         for index in selectedAnnotationIndices {
@@ -244,7 +244,7 @@ extension SelectionView {
         return styleStore.style(for: .line).isMeasure
     }
 
-    /// 切换「直线 / 测量」：把选中的全部直线统一改成 `on`（几何不变、不重画；一步撤销），
+    /// 切换「标尺」开关：把选中的全部直线统一改成 `on`（几何不变、不重画；一步撤销），
     /// 同时把直线工具的默认模式改成 `on` 并持久化（下次用直线工具拖出来就是测量线）
     func applyMeasureToggle(_ on: Bool) {
         performEdit {

@@ -56,7 +56,8 @@ extension SelectionView {
                 redactionStyle: currentRedactionStyle(),
                 opacity: style.opacity,
                 textDecoration: style.textDecoration,
-                lineStyle: style.lineStyle
+                lineStyle: style.lineStyle,
+                isMeasure: currentMeasureState()
             )
         }
 

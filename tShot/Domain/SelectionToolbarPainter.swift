@@ -27,7 +27,7 @@ struct SelectionToolbarRenderState {
     let styleKind: AnnotationTool
     /// 打码工具当前样式（类型按钮文字 / 纯色色块是否展示颜色圆点）
     let redactionStyle: RedactionStyle
-    /// 当前「直线 / 测量」状态（有选中直线时跟选中项走，否则跟直线工具默认走）——按钮文字与高亮
+    /// 当前「标尺」开关状态（有选中直线时跟选中项走，否则跟直线工具默认走）——开关轨道 / 圆钮
     var isMeasure: Bool = false
     let isPickerOpen: Bool
     /// 水印配置面板是否开着（开着时水印按钮高亮）
@@ -212,18 +212,12 @@ enum SelectionToolbarPainter {
             drawCenteredText(style.lineStyle.arrowHead.displayName, in: rect, color: palette.textPrimary, size: 11)
         }
 
-        // 直线 / 测量切换按钮（直线工具）：开测量模式时反色高亮（跟文本装饰开关同一套），点一下切换
+        // 标尺开关（直线工具）：固定标题「标尺」+ 拨动开关（开启时轨道填实、圆钮拨到右侧），点一下开关
         if let rect = layout.measureButtonRect {
-            if state.isMeasure {
-                let active = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-                palette.textPrimary.setFill()
-                active.fill()
-            } else {
-                drawIconButtonBackground(rect, isHovered: state.hoveredItem == .measureToggle,
-                                         cornerRadius: 5, palette: palette)
+            if state.hoveredItem == .measureToggle {
+                drawIconButtonBackground(rect, isHovered: true, cornerRadius: 5, palette: palette)
             }
-            drawCenteredText(MeasureAnnotation.modeName(measure: state.isMeasure), in: rect,
-                             color: state.isMeasure ? .black : palette.textPrimary, size: 11)
+            drawMeasureSwitch(in: rect, isOn: state.isMeasure, palette: palette)
         }
 
         // 大小滑块（线宽 1–20 / 字号 8–72 / 打码大小 4–40，可拖；纯色色块不显示）
@@ -255,6 +249,50 @@ enum SelectionToolbarPainter {
                                  color: palette.textSecondary, size: 11)
             }
         }
+    }
+
+    /// 标尺开关：固定标题「标尺」+ 拨动开关（轨道 26×14，开启时轨道填实、圆钮拨到右侧）。
+    /// 标题不随开关变字——开关看的是圆钮位置和轨道填充，不是按钮文字。
+    private static func drawMeasureSwitch(in rect: CGRect, isOn: Bool, palette: PanelStyle.Palette) {
+        let title = MeasureAnnotation.switchTitle
+        let titleAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: palette.textPrimary
+        ]
+        let titleString = NSAttributedString(string: title, attributes: titleAttributes)
+        let titleSize = titleString.size()
+        let trackWidth: CGFloat = 26
+        let trackHeight: CGFloat = 14
+        let gap: CGFloat = 4
+        let groupWidth = titleSize.width + gap + trackWidth
+        let startX = rect.midX - groupWidth / 2
+
+        titleString.draw(at: CGPoint(x: startX, y: rect.midY - titleSize.height / 2))
+
+        let trackRect = CGRect(x: startX + titleSize.width + gap,
+                               y: rect.midY - trackHeight / 2,
+                               width: trackWidth, height: trackHeight)
+        let track = NSBezierPath(roundedRect: trackRect, xRadius: trackHeight / 2, yRadius: trackHeight / 2)
+        if isOn {
+            palette.textPrimary.setFill()
+            track.fill()
+        } else {
+            palette.trackFillColor.setFill()
+            track.fill()
+            palette.textSecondary.setStroke()
+            track.lineWidth = 1
+            track.stroke()
+        }
+
+        // 圆钮：开启时贴右（黑），关闭时贴左（浅灰）
+        let knobInset: CGFloat = 1.5
+        let knobDiameter = trackHeight - knobInset * 2
+        let knobX = isOn ? trackRect.maxX - knobInset - knobDiameter : trackRect.minX + knobInset
+        let knobRect = CGRect(x: knobX, y: trackRect.midY - knobDiameter / 2,
+                              width: knobDiameter, height: knobDiameter)
+        let knob = NSBezierPath(ovalIn: knobRect)
+        (isOn ? NSColor.black : palette.textSecondary).setFill()
+        knob.fill()
     }
 
     /// 文本装饰三枚小图标（背景 / 边框 / 阴影）：用 T 字形 + 装饰提示，不依赖 SF Symbols 可用性

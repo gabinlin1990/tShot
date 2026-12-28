@@ -247,7 +247,7 @@ extension SelectionView {
                 lineWidth: style.lineWidth,
                 opacity: tool == .mosaic ? 1 : style.opacity,
                 lineStyle: style.lineStyle,
-                // 直线工具的「直线 / 测量」模式：记住的上次模式决定这次拖出来是什么
+                // 直线工具的「标尺」开关：上次的开关状态决定这次拖出来是什么
                 isMeasure: tool == .line && style.isMeasure
             )
 

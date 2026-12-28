@@ -85,7 +85,7 @@ struct ChromeLayerRenderKey: Equatable {
     let showsAttributes: Bool
     let styleKind: AnnotationTool
     let style: ToolStyle
-    /// 直线 / 测量按钮当前状态（选中直线跟选中项走，可能与工具默认不同 → 必须进缓存键）
+    /// 标尺开关当前状态（选中直线跟选中项走，可能与工具默认不同 → 必须进缓存键）
     let isMeasure: Bool
     let textFontFamily: String
     let isPickerOpen: Bool

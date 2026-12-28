@@ -11,7 +11,7 @@ enum SelectionToolbarItem: Equatable {
     case textShadow                 // 文本阴影开关
     case lineDash                   // 线型（实线 / 虚线 / 点线，点击弹菜单）
     case arrowHead                  // 箭头端数（单向 / 双向，点击切换）
-    case measureToggle              // 直线 / 测量（直线工具的模式开关，点击切换）
+    case measureToggle              // 标尺开关（直线工具：开 = 拉出来就是测量线 + 实时像素长度）
     case color(Int)                 // 预设颜色圆点
     case customColor                // 打开/关闭色盘
     case undo                       // 撤销
@@ -50,7 +50,7 @@ enum SelectionToolbarMetrics {
     static let opacityButtonWidth: CGFloat = 50
     static let lineDashButtonWidth: CGFloat = 54
     static let arrowHeadButtonWidth: CGFloat = 48
-    static let measureButtonWidth: CGFloat = 54
+    static let measureButtonWidth: CGFloat = 84
     static let decorationButtonWidth: CGFloat = 26
     static let decorationButtonSpacing: CGFloat = 4
     static let pickerSize = CGSize(width: 144, height: 120)
@@ -73,7 +73,7 @@ struct SelectionToolbarLayout {
     let textShadowRect: CGRect?     // 文本工具：阴影开关
     let lineDashButtonRect: CGRect? // 箭头 / 直线：线型按钮
     let arrowHeadButtonRect: CGRect? // 箭头：端数按钮（单向 / 双向）
-    let measureButtonRect: CGRect?  // 直线：直线 / 测量切换按钮（测量线没有箭头，所以和端数按钮互斥）
+    let measureButtonRect: CGRect?  // 直线：标尺开关（固定标题「标尺」+ 拨动开关；测量线没有箭头，所以和端数按钮互斥）
     let sliderTrackRect: CGRect?    // 粗细/字号/打码大小 滑块轨道
     let sliderValueRect: CGRect?    // 滑块右侧数值文字
     let watermarkRect: CGRect       // 第一行右侧：水印（打开水印配置面板）
@@ -103,7 +103,7 @@ struct SelectionToolbarLayout {
         let showsOpacity = styleKind != .mosaic && styleKind != .eraser
         let showsTextDecoration = styleKind == .text
         let showsLineDash = styleKind == .arrow || styleKind == .line
-        // 箭头端数只对箭头有意义；测量线（`styleKind == .line` 且开了测量）在属性区看的是「直线 / 测量」按钮，
+        // 箭头端数只对箭头有意义；测量线（`styleKind == .line` 且开了标尺）在属性区看的是「标尺」开关，
         // 箭头方向按钮本来就不出现（等于对测量线隐藏）
         let showsArrowHead = styleKind == .arrow
         let showsMeasure = styleKind == .line

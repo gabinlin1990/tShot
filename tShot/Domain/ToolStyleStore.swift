@@ -11,7 +11,7 @@ struct ToolStyle: Equatable {
     var textDecoration: TextDecoration = .none
     /// 箭头 / 直线默认样式（线型 + 箭头端数；其它工具忽略）
     var lineStyle: LineStyle = .plain
-    /// 直线工具的「直线 / 测量」模式（true = 拖出来就是测量线；**模式不是样式**，跟线型互不干扰；其它工具忽略）
+    /// 直线工具的「标尺」开关（true = 拖出来就是测量线；**模式不是样式**，跟线型互不干扰；其它工具忽略）
     var isMeasure: Bool = false
 }
 
@@ -182,7 +182,7 @@ struct ToolStyleStore: Equatable {
         styles[tool] = style
     }
 
-    /// 改直线工具的「直线 / 测量」默认模式（下次用直线工具拖出来就是测量线）
+    /// 改直线工具的「标尺」默认开关（下次用直线工具拖出来就是测量线）
     mutating func setMeasure(_ isMeasure: Bool, for tool: AnnotationTool = .line) {
         var style = style(for: tool)
         style.isMeasure = isMeasure

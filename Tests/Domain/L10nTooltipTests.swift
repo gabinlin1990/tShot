@@ -145,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 662 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 661 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 662, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 661, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -263,11 +263,10 @@ func runL10nTooltipTests() -> Int {
     tb.expectEqual(SelectionToolbarTooltip.tip(for: .arrowHead), "箭头方向（点击切换单向 / 双向）", "中文：箭头方向悬停说明")
     tb.expectEqual(LineDashStyle.dashed.displayName, "虚线", "中文：虚线显示名")
     tb.expectEqual(ArrowHeadStyle.double.displayName, "双向", "中文：双向显示名")
-    tb.expectEqual(SelectionToolbarTooltip.label(for: .measureToggle), "直线 / 测量", "中文：直线 / 测量按钮标签")
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .measureToggle), "标尺", "中文：标尺开关标签")
     tb.expectEqual(SelectionToolbarTooltip.tip(for: .measureToggle),
-                   "直线 / 测量（点击切换测量线：两端刻度 + 实时像素长度）", "中文：直线 / 测量悬停说明")
-    tb.expectEqual(MeasureAnnotation.modeName(measure: true), "测量", "中文：测量模式名")
-    tb.expectEqual(MeasureAnnotation.modeName(measure: false), "直线", "中文：直线模式名")
+                   "标尺（点击开关：开启后拉出的线两端带刻度，并实时显示像素长度）", "中文：标尺开关悬停说明")
+    tb.expectEqual(MeasureAnnotation.switchTitle, "标尺", "中文：标尺开关标题（开关状态不变字）")
     L10n.language = .english
     tb.expectEqual(SelectionToolbarTooltip.label(for: .textShadow), "Text shadow", "英文：文本阴影标签")
     tb.expectEqual(SelectionToolbarTooltip.tip(for: .textBackground), "Text background (click to toggle)",
@@ -275,12 +274,11 @@ func runL10nTooltipTests() -> Int {
     tb.expectEqual(SelectionToolbarTooltip.label(for: .lineDash), "Line style", "英文：线型按钮标签")
     tb.expectEqual(LineDashStyle.dotted.displayName, "Dotted", "英文：点线显示名")
     tb.expectEqual(ArrowHeadStyle.single.displayName, "Single", "英文：单向显示名")
-    tb.expectEqual(SelectionToolbarTooltip.label(for: .measureToggle), "Line / Measure", "英文：直线 / 测量按钮标签")
+    tb.expectEqual(SelectionToolbarTooltip.label(for: .measureToggle), "Ruler", "英文：标尺开关标签")
     tb.expectEqual(SelectionToolbarTooltip.tip(for: .measureToggle),
-                   "Line / Measure (click to toggle a measure line: end ticks + live pixel length)",
-                   "英文：直线 / 测量悬停说明")
-    tb.expectEqual(MeasureAnnotation.modeName(measure: true), "Measure", "英文：测量模式名")
-    tb.expectEqual(MeasureAnnotation.modeName(measure: false), "Line", "英文：直线模式名")
+                   "Ruler (click to toggle: lines get end ticks and a live pixel length label)",
+                   "英文：标尺开关悬停说明")
+    tb.expectEqual(MeasureAnnotation.switchTitle, "Ruler", "英文：标尺开关标题（开关状态不变字）")
     L10n.language = .simplifiedChinese
 
     if tb.failures == 0 {

@@ -562,7 +562,8 @@ enum AccessibilityItems {
                              redactionStyle: RedactionStyle = .mosaic,
                              opacity: CGFloat = 1,
                              textDecoration: TextDecoration = .none,
-                             lineStyle: LineStyle = .plain) -> [AccessibilityItem] {
+                             lineStyle: LineStyle = .plain,
+                             isMeasure: Bool = false) -> [AccessibilityItem] {
         var items: [AccessibilityItem] = []
 
         // 第一行：5 个工具
@@ -701,6 +702,16 @@ enum AccessibilityItems {
                 value: lineStyle.arrowHead.displayName,
                 frame: rect,
                 action: .toolbar(.arrowHead)
+            ))
+        }
+        if let rect = layout.measureButtonRect {
+            items.append(AccessibilityItem(
+                id: "toolbar.measureToggle",
+                role: .button,
+                label: SelectionToolbarTooltip.label(for: .measureToggle),
+                value: isMeasure ? selectedValue() : nil,
+                frame: rect,
+                action: .toolbar(.measureToggle)
             ))
         }
         if let track = layout.sliderTrackRect {

@@ -270,6 +270,25 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(arrowItems, id: "toolbar.arrowHead")?.action, .toolbar(.arrowHead),
                    "箭头方向按钮带点击动作")
 
+    // 直线：标尺开关（VoiceOver 能读到固定标题「标尺」，开启时值为「已选中」）
+    let lineLayout = SelectionToolbarLayout.make(selection: selection, bounds: bounds, showsAttributes: true,
+                                                 styleKind: .line, toolCount: tools.count, colorCount: 5)
+    guard let lineLayout else { tb.expect(false, "直线布局应存在"); return tb.failures }
+    let measureOffItems = AccessibilityItems.toolbarItems(
+        layout: lineLayout, tools: tools, styleKind: .line, lineWidth: 4,
+        canUndo: false, canRedo: false, activeTool: .line, selectedColorIndex: nil, isPickerOpen: false)
+    tb.expectEqual(aItem(measureOffItems, id: "toolbar.measureToggle")?.label, "标尺", "中文：标尺开关标签")
+    tb.expectEqual(aItem(measureOffItems, id: "toolbar.measureToggle")?.frame, lineLayout.measureButtonRect,
+                   "标尺开关 frame 来自布局")
+    tb.expectEqual(aItem(measureOffItems, id: "toolbar.measureToggle")?.action, .toolbar(.measureToggle),
+                   "标尺开关带点击动作")
+    tb.expect(aItem(measureOffItems, id: "toolbar.measureToggle")?.value == nil, "标尺关闭时无选中值")
+    let measureOnItems = AccessibilityItems.toolbarItems(
+        layout: lineLayout, tools: tools, styleKind: .line, lineWidth: 4,
+        canUndo: false, canRedo: false, activeTool: .line, selectedColorIndex: nil, isPickerOpen: false,
+        isMeasure: true)
+    tb.expectEqual(aItem(measureOnItems, id: "toolbar.measureToggle")?.value, "已选中", "标尺开启时值为已选中")
+
     // 元素 id 不重复（VoiceOver 靠它区分元素）
     let ids = expandedItems.map(\.id)
     tb.expectEqual(Set(ids).count, ids.count, "同一份元素清单里 id 不重复")
