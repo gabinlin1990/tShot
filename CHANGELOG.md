@@ -11,6 +11,8 @@
 - **手动「检查更新…」轻提示**：菜单 / 设置点检查后居中显示「转圈 + 正在检查更新…」小浮窗（`Flows/UpdateCheckingHUD.swift`，非激活不拦鼠标；延迟 0.15 秒再出，结果 / 报错即收起；新增 1 条文案，9 份译文表 661 → 662 条）
 - 测试：`UpdateTests` 394 → 419（`decideLate` 全部决策分支、`UpdateSourceRace` 首源即出不等的计时、全部失败错误优先 `signatureInvalid`、先失败不判死、迟到失败回调、空源兜底）；`L10nTooltipTests` 141 → 142（新增轻提示文案 9 种语言译文）；全量 70 组 / 8383 项；`docs/RELEASE.md`、`docs/TESTING.md` 同步
 
+## [1.0.67] - 2026-12-28
+
 ### 重构（通用使用习惯排行框架：泛型引擎 + 颜色 × 大小样式组合）
 - **通用泛型引擎**（`Domain/UsageRanking.swift`）：`UsageRanking<Key: Hashable>` / `UsageEntry<Key>` 管记录（总次数 + 最近使用时间 + 90 天时间戳）、去重合并、每桶 16 条 LRU 容量、三种排序模式（常用优先 / 最近使用 / 近期趋势）与窗口次数；`aggregated(by:)` / `merge` 可把 key 投影到另一维度（如样式组合 → 颜色）；`UsageRankingPreferencesStore` 改名为通用偏好（新键 `tShot.usageRankingPreferences.v1`，兼容读旧 `tShot.colorRankingPreferences.v1`）
 - **样式组合按工具分桶**（`Domain/StyleUsage.swift`）：`StyleComboKey = (RGBAColor 1/1000 量化颜色, sizeHalfSteps 0.5 步长大小)`，`UsageHistory` 每个标注工具一个 `style.<tool>` 桶；颜色排行由所有桶按颜色聚合投影得出（单一数据源）；`UsageHistoryStore` 独立版本化快照 `tShot.usageHistory.v1`，旧 `ToolStyleStore` 的 `colorUsages` / `recentColors` 迁移进 `legacy.colors` 占位桶（只参与颜色聚合）；`ToolStyleStore` 只保留工具样式与上一色
