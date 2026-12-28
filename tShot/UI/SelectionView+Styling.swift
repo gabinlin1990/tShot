@@ -56,7 +56,8 @@ extension SelectionView {
 
     func pickerLayout() -> SelectionPickerLayout? {
         guard session.isPickerOpen, let toolbar = toolbarLayout() else { return nil }
-        return SelectionPickerLayout.make(toolbarFrame: toolbar.frame, bounds: bounds)
+        return SelectionPickerLayout.make(toolbarFrame: toolbar.frame, bounds: bounds,
+                                          recentCount: styleStore.recentColors.count)
     }
 
     func openPicker() {
@@ -85,7 +86,8 @@ extension SelectionView {
     func applyPickerColor() {
         let rgb = picker.rgb
         let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
-        applyColor(color)
+        // 拖动中间帧不记「上一色」/ 最近用色，松手（或无障碍步进结束）再记
+        applyColor(color, recordPreviousColor: false)
     }
 
     // MARK: - 属性 / 选中
@@ -117,13 +119,41 @@ extension SelectionView {
     }
 
     /// 改颜色：选中标注时改所有选中的（并记为该类型的当前属性），否则改当前工具的默认
-    func applyColor(_ color: NSColor) {
+    /// - Parameter recordPreviousColor: 是否把旧色记成「上一色」（点当前色可换回）；色盘拖动中间帧传 false
+    func applyColor(_ color: NSColor, recordPreviousColor: Bool = true) {
+        let kind = styleKind()
         for index in selectedAnnotationIndices {
             annotations[index].color = color
         }
-        styleStore.setColor(color, for: styleKind())
+        styleStore.setColor(color, for: kind, recordingPrevious: recordPreviousColor)
         scheduleStyleSave()
         needsDisplay = true
+    }
+
+    /// 点色盘里的最近用色色块：套用该颜色并收起色盘（与点预设色一致，进撤销栈）
+    func pickRecentColor(at index: Int) {
+        guard styleStore.recentColors.indices.contains(index) else { return }
+        let color = styleStore.recentColors[index]
+        performEdit {
+            applyColor(color)
+            session.didPickPreset()
+        }
+        needsDisplay = true
+        postAccessibilityLayoutChanged()
+    }
+
+    /// 色盘拖完松手：记下「上一色」（拖动开始前那色）+ 把调出来的颜色记进最近用色，立刻落盘
+    func finishPickerDrag() {
+        let kind = styleKind()
+        let color = currentStyle().color
+        if let start = pickerDragStartColor, !ToolStyleStore.colorsEqual(start, color) {
+            styleStore.rememberPreviousColor(start, for: kind)
+        }
+        pickerDragStartColor = nil
+        if styleStore.recentColors.first.map({ !ToolStyleStore.colorsEqual($0, color) }) ?? true {
+            styleStore.recordRecentColor(color)
+        }
+        scheduleStyleSave()
     }
 
     /// 改整体不透明度（0.2–1）：选中标注时改所有选中的非打码标注，否则改当前工具默认
@@ -255,7 +285,7 @@ extension SelectionView {
     // MARK: - 撤销 / 重做（PS 式历史）
 
     func currentHistoryState() -> AnnotationDocument {
-        AnnotationDocument(selection: selection, annotations: annotations)
+        AnnotationDocument(selection: selection, annotations: annotations, outputTransform: outputTransform)
     }
 
     /// 手势/拖动开始：记下操作前的文档快照，结束时用 `endEdit()` 提交（没变化会被历史栈忽略）
@@ -287,6 +317,7 @@ extension SelectionView {
         // 只替换文档内容；工具/选中/颜色线宽/色盘等工具栏状态一律不动
         selection = state.selection
         annotations = state.annotations
+        outputTransform = state.outputTransform
         // 唯一例外：选中的标注被撤没了 → 从选中集合移除（按稳定 id 判断，不受数组顺序影响）
         session.retainSelection(in: Set(annotations.map(\.id)))
         drag.draftAnnotation = nil
@@ -322,8 +353,10 @@ extension SelectionView {
             session.clickTool(tool)
         case .color(let index):
             guard annotationColors.indices.contains(index) else { return }
+            // 点的就是当前色且记着上一色 → 换回上一色（在两种颜色间快速切换），否则用点的颜色
+            let next = styleStore.colorAfterTapping(annotationColors[index], for: styleKind())
             performEdit {
-                applyColor(annotationColors[index])
+                applyColor(next)
                 session.didPickPreset()
             }
         case .font:

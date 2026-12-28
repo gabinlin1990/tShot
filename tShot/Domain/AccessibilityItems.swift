@@ -1,5 +1,5 @@
+import Cocoa
 import CoreGraphics
-import Foundation
 
 /// 长截图预览面板上的按钮（无障碍元素的动作目标）
 enum PreviewButton: Equatable, CaseIterable {
@@ -69,6 +69,8 @@ struct AccessibilityItem: Equatable {
         case sliderAdjust
         /// 色盘通道（色相 / 饱和度 / 明度）：增减一档
         case pickerAdjust(PickerChannel)
+        /// 色盘底部的最近用色色块：点一下套用该颜色
+        case pickerPickRecentColor(Int)
         /// 长截图预览面板按钮
         case preview(PreviewButton)
         /// 录制控制条按钮 / 开关
@@ -983,6 +985,33 @@ enum AccessibilityItems {
                 action: .pickerAdjust(channel)
             )
         }
+    }
+
+    /// 色盘底部的最近用色色块（点一下套用该颜色并收起色盘）
+    static func pickerRecentItems(layout: SelectionPickerLayout, recentColors: [NSColor]) -> [AccessibilityItem] {
+        var items: [AccessibilityItem] = []
+        for (index, rect) in layout.recentSwatchRects.enumerated() where recentColors.indices.contains(index) {
+            items.append(AccessibilityItem(
+                id: "picker.recent.\(index)",
+                role: .button,
+                label: "\(L10n.t("最近取色", "Recent colors")) \(index + 1)",
+                value: hexString(recentColors[index]),
+                frame: rect,
+                action: .pickerPickRecentColor(index)
+            ))
+        }
+        return items
+    }
+
+    /// NSColor → `#RRGGBB`（取整夹到 0...255；转不了 sRGB 返回空串）
+    private static func hexString(_ color: NSColor) -> String {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return "" }
+        func byte(_ value: CGFloat) -> UInt8 {
+            UInt8(max(0, min(255, (value * 255).rounded())))
+        }
+        return ColorMagnifier.hexString(red: byte(rgb.redComponent),
+                                        green: byte(rgb.greenComponent),
+                                        blue: byte(rgb.blueComponent))
     }
 
     private static func pickerIdentifier(_ channel: PickerChannel) -> String {
