@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import IOSurface
 
 private let tb = TestBed("ScreenSnapshotTests.swift")
 
@@ -26,6 +27,44 @@ private func snMakePatternImage(width: Int, height: Int) -> CGImage {
         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
     )!
+}
+
+/// 纯色 BGRA（premultipliedFirst + little endian）源图，可指定色彩空间（测 surface 色域 tag 用）
+private func snMakeSolidBGRAImage(width: Int, height: Int, space: CGColorSpace,
+                                  red: UInt8, green: UInt8, blue: UInt8) -> CGImage {
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    for i in stride(from: 0, to: bytes.count, by: 4) {
+        bytes[i] = blue      // B
+        bytes[i + 1] = green // G
+        bytes[i + 2] = red   // R
+        bytes[i + 3] = 255   // A
+    }
+    let provider = CGDataProvider(data: Data(bytes) as CFData)!
+    let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue
+                            | CGBitmapInfo.byteOrder32Little.rawValue)
+    return CGImage(
+        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: width * 4, space: space, bitmapInfo: info,
+        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+    )!
+}
+
+/// `CGColorSpace.name` 的 C 字符串转成 Swift `String?`（方便和 `CGColorSpace.sRGB` 等常量比较）
+private func snColorSpaceName(_ space: CGColorSpace?) -> String? {
+    guard let name = space?.name else { return nil }
+    return name as String
+}
+
+/// 读 IOSurface 上挂的 `kIOSurfaceColorSpace`（序列化的 CGColorSpace）→ CGColorSpace
+private func snSurfaceTaggedColorSpace(_ surface: IOSurface) -> CGColorSpace? {
+    guard let raw = IOSurfaceCopyValue(surface, kIOSurfaceColorSpace) else { return nil }
+    return CGColorSpace(propertyListPlist: raw)
+}
+
+/// 读 IOSurface 上挂的 `kIOSurfaceICCProfile` → Data
+private func snSurfaceICCData(_ surface: IOSurface) -> Data? {
+    guard let raw = IOSurfaceCopyValue(surface, kIOSurfaceICCProfile) else { return nil }
+    return raw as? Data
 }
 
 /// BGRA（premultipliedFirst + little endian）源图；`padding` 模拟行末填充字节（bytesPerRow > width*4）
@@ -224,6 +263,85 @@ func runScreenSnapshotTests() -> Int {
                   "直拷快照保留源图 bitmapInfo")
     } else {
         tb.expect(false, "BGRA 源图应能生成快照")
+    }
+
+    // MARK: 7) 色域跟随源图（surface 挂色彩空间 tag / 预览图一致 / sRGB ↔ Display P3 不串）
+
+    // 快照直拷不改像素数值，但色彩空间必须原样挂到 IOSurface（CA / WindowServer 合成时读它）
+    // 和 previewImage（取色 / 裁剪走它）。
+    if let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+       let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
+        let cases: [(label: String, space: CGColorSpace, expectedName: String)] = [
+            ("sRGB", srgb, CGColorSpace.sRGB as String),
+            ("Display P3", p3, CGColorSpace.displayP3 as String),
+        ]
+        for item in cases {
+            let source = snMakeSolidBGRAImage(width: 4, height: 3, space: item.space,
+                                              red: 200, green: 40, blue: 90)
+            if let spaceSnapshot = ScreenSnapshot(image: source) {
+                tb.expectEqual(snColorSpaceName(spaceSnapshot.colorSpace), item.expectedName,
+                               "\(item.label) 源图快照 colorSpace 跟随源图")
+                tb.expectEqual(snColorSpaceName(spaceSnapshot.previewImage.colorSpace), item.expectedName,
+                               "\(item.label) 源图 previewImage 色域与源图一致")
+                tb.expectEqual(snColorSpaceName(snSurfaceTaggedColorSpace(spaceSnapshot.surface)),
+                               item.expectedName,
+                               "\(item.label) 源图 surface 的 kIOSurfaceColorSpace 挂对色域")
+                let icc = snSurfaceICCData(spaceSnapshot.surface)
+                tb.expect(icc != nil && !(icc?.isEmpty ?? false),
+                          "\(item.label) 源图 surface 挂有非空 ICC 数据")
+                tb.expectEqual(icc, item.space.copyICCData() as Data?,
+                               "\(item.label) 源图 surface 的 ICC 数据与源色域一致")
+                let expected = ColorMagnifier.sample(from: source, pixel: (1, 1))
+                let actual = spaceSnapshot.sample(atPixel: (1, 1))
+                tb.expect(expected != nil && actual == expected,
+                          "\(item.label) 源图快照取色与原图一致（直拷不做色彩转换）")
+            } else {
+                tb.expect(false, "\(item.label) 源图应能生成快照")
+            }
+        }
+
+        // 显示器 ICC 描述的色彩空间（真实抓屏 `image.colorSpace` 就是这种：没有快捷名、只有 ICC）：
+        // 挂到 surface 的 tag 往返后仍是同一份 ICC。
+        if let iccData = p3.copyICCData(), let iccSpace = CGColorSpace(iccData: iccData) {
+            let source = snMakeSolidBGRAImage(width: 3, height: 3, space: iccSpace,
+                                              red: 10, green: 20, blue: 30)
+            if let iccSnapshot = ScreenSnapshot(image: source) {
+                tb.expectEqual(iccSnapshot.colorSpace.copyICCData() as Data?, iccData as Data,
+                               "ICC 色域源图快照 colorSpace 保留原始 ICC")
+                tb.expectEqual(snSurfaceTaggedColorSpace(iccSnapshot.surface)?.copyICCData() as Data?,
+                               iccData as Data,
+                               "ICC 色域源图 surface tag 往返后 ICC 一致")
+                tb.expectEqual(iccSnapshot.previewImage.colorSpace?.copyICCData() as Data?,
+                               iccData as Data,
+                               "ICC 色域源图 previewImage 色域保留原始 ICC")
+            } else {
+                tb.expect(false, "ICC 色域源图应能生成快照")
+            }
+        } else {
+            tb.expect(false, "Display P3 ICC 数据应能重建 ICC 色域")
+        }
+    } else {
+        tb.expect(false, "系统应提供 sRGB / Display P3 色彩空间")
+    }
+
+    // 非 RGB 源图（灰阶）回退 sRGB：surface 同样挂上回退后的色域，不能没有 tag
+    if let gray = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+       let grayProvider = CGDataProvider(data: Data([128, 255]) as CFData),
+       let grayImage = CGImage(width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 8,
+                               bytesPerRow: 2, space: gray,
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                               provider: grayProvider, decode: nil, shouldInterpolate: false,
+                               intent: .defaultIntent),
+       let graySnapshot = ScreenSnapshot(image: grayImage) {
+        tb.expectEqual(snColorSpaceName(graySnapshot.colorSpace), CGColorSpace.sRGB as String,
+                       "灰阶源图快照回退 sRGB 色域")
+        tb.expectEqual(snColorSpaceName(snSurfaceTaggedColorSpace(graySnapshot.surface)),
+                       CGColorSpace.sRGB as String,
+                       "灰阶源图 surface 也挂上回退后的 sRGB 色域")
+        tb.expect(graySnapshot.previewImage.width == 2 && graySnapshot.previewImage.height == 1,
+                  "灰阶源图仍能生成同样尺寸的快照预览")
+    } else {
+        tb.expect(false, "灰阶源图应能生成快照")
     }
 
     if tb.failures == 0 {

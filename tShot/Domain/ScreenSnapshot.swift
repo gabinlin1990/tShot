@@ -19,6 +19,10 @@ final class ScreenSnapshot {
     let previewImage: CGImage
     /// 承载整屏原始像素的 IOSurface（遮罩底图直接作为 `CALayer.contents` 上屏）
     let surface: IOSurface
+    /// 快照像素的色彩空间（源图 `colorSpace`；非 RGB 源图回退 sRGB / DeviceRGB）。
+    /// 同一份色彩空间已挂到 `surface` 的 `kIOSurfaceColorSpace` / `kIOSurfaceICCProfile` 上，
+    /// 也是 `previewImage` 的 `colorSpace`——上层（如遮罩窗口色域）要对齐时读这里，不要自己猜 sRGB。
+    let colorSpace: CGColorSpace
     /// 最近一次像素取色小缓存（同一像素内微动不重复建 1×1 CGContext 取样；只在主线程 / 单测访问）
     private var lastSample: (x: Int, y: Int, sample: ColorMagnifier.Sample)?
 
@@ -118,6 +122,7 @@ final class ScreenSnapshot {
         self.pixelHeight = height
         self.previewImage = frozen
         self.surface = surface
+        self.colorSpace = space
     }
 
     /// 把 BGRA 8 位 32bpp 源图的原始像素逐行拷进 surface；格式不符或没有连续字节 → false（回退 CG 重绘）。

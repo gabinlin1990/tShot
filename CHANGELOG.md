@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 优化（截图遮罩窗口色域跟随所在屏，不再写死 sRGB）
+
+- **`MaskWindow.colorSpace` 从 `.sRGB` 改为 `screen.colorSpace`**：`baseLayer` 现在是 `contents = snapshot.surface`（无图层 backing），原先「宽色域窗口 backing 8 位 → 16 位半浮点、4K 屏 32MB → 63MB，所以写死 sRGB」的折中不再需要。`NSScreen.colorSpace` 是该屏显示器的 ICC 色域；`NSWindow.colorSpace` 不设置时默认就是窗口所在屏的色域、赋 `nil` 也回退到这个默认值（实测）；屏色域为 nil 时随 nil 回退默认，不退回 `.sRGB`
+- **`ScreenSnapshot` 新增只读 `colorSpace`**（= 快照统一使用的色彩空间，源图 `colorSpace`，非 RGB 源图回退 sRGB / DeviceRGB；与 surface 上挂的 `kIOSurfaceColorSpace` / `kIOSurfaceICCProfile`、`previewImage.colorSpace` 同一份）。`sample` / `croppedImage` / `previewImage` 语义不变
+- **实测（macOS 15 / 本机锁屏 / `CGVirtualDisplay` 自建 Display P3 原色虚拟屏 / `screencapture -l` 抓窗读像素）**：
+  - CA / WindowServer **认 IOSurface 上的色域 tag**：P3 tag 的 surface 在 sRGB-like 虚拟屏上输出与 P3 `CGImage` 逐字节一致（(200,40,90) → (218,0,89)）；无 tag 的 surface 才按窗口色域解释（窗口=P3 → (218,0,89)）
+  - P3 虚拟屏（3840×2160，窗口色域=屏幕色域）上：surface tag=屏幕色域时 raw 像素 (200,40,90) 原样直通；tag=sRGB 的 (255,0,0) 按 sRGB→P3 转成 (234,51,35)；tag=none 按窗口色域 P3 解释直通 (255,0,0)。同一场景把窗口色域写死 sRGB、surface tag=P3 时实测输出仍是 P3 原始值 (255,0,0)（未发生 sRGB 夹裁），说明带 tag 的内容由 surface tag 决定；窗口色域只决定无 tag 内容按什么色域解释
+  - 端到端：临时带 env 钩子的 tShot 测试版（自动 `capture`、只抓 P3 虚拟屏）开遮罩后 `winCS=P3V-902`、快照 ICC 3364 字节；`screencapture -l <遮罩窗口>` 与快照源图逐点对比 1032 个采样点，raw 与 sRGB 转换值最大差均为 0（完全一致）
+- 测试：`ScreenSnapshotTests` 70 → 88 项（新增 sRGB / Display P3 / ICC 描述色域三种源图：`ScreenSnapshot.colorSpace`、`previewImage.colorSpace`、surface 的 `kIOSurfaceColorSpace` 往返与 ICC 数据非空且与源一致、直拷不改像素数值；灰阶源图回退 sRGB 也挂 tag）；全量 70 组 / 8915 项；`docs/TESTING.md` 同步计数与说明
+
 ### 优化（每次截图后不再多留一块整屏 purgeable 缓冲；已被下方 IOSurface 方案取代）
 
 - **遮罩底图直接写图层 backing，不再让 CoreGraphics 另建整屏解码 / 转换缓冲**：`SnapshotLayer.draw(in:)` 新增直写路径（`writePixels(of:into:)`）——把快照 mmap 里的原始像素按「整块 backing、1:1 像素、8 位 32bpp、`bitmapInfo` 完全一致」逐行 `memcpy` 进 `ctx.data`；抓屏带显示器 ICC 描述、图层 backing 是 sRGB 时改用 Accelerate（`vImageConverter_CreateWithCGImageFormat` + `vImageConvert_AnyToAny`）就地转换后写进同一块内存。有平移 / 缩放 / 裁剪 / 格式不一致 / 转换失败时一律回退原来的 `CGContext.draw(image:)`，行为不变
