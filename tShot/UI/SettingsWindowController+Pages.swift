@@ -842,7 +842,7 @@ extension SettingsWindowController {
                                  action: #selector(self.ocrLevelChanged))
 
                 let ocrKey = SelectionShortcuts.displayString(for: .ocr)
-                self.addHint(to: b, L10n.t("截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。结果浮窗可复制。", "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. Copy from the result panel.", String(describing: (ocrKey))))
+                self.addHint(to: b, L10n.t("截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。会顺带识别图中的二维码 / 条形码（结果排在文字前面，链接可一键打开）；结果浮窗可复制。", "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel.", String(describing: (ocrKey))))
             },
             makeSection(L10n.t("识别语言", "Recognition Languages"), width: width) { b in
                 let saved = Set(OCROptionsStore.loadLanguages())

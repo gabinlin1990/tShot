@@ -64,6 +64,34 @@ struct OCRResult: Equatable, Sendable {
     var openableURL: URL? {
         barcodes.compactMap(\.url).first
     }
+
+    /// 结果浮窗顶部的条码提示行（纯逻辑）：nil = 没识别到码；否则像「识别到二维码（QR）」
+    /// /「识别到条形码（EAN13）」/「识别到二维码 / 条形码（QR、EAN13）」——让用户知道这次顺带认出了码。
+    var barcodeNotice: String? {
+        guard !barcodes.isEmpty else { return nil }
+        let isQR: (OCRBarcode) -> Bool = { $0.symbology.uppercased().contains("QR") }
+        let qrCount = barcodes.filter(isQR).count
+        let kind: String
+        if qrCount == barcodes.count {
+            kind = L10n.t("二维码", "QR code")
+        } else if qrCount == 0 {
+            kind = L10n.t("条形码", "barcode")
+        } else {
+            kind = L10n.t("二维码 / 条形码", "QR code / barcode")
+        }
+        var symbols: [String] = []
+        for code in barcodes {
+            let short = Self.shortSymbology(code.symbology)
+            if !short.isEmpty, !symbols.contains(short) { symbols.append(short) }
+        }
+        guard !symbols.isEmpty else { return L10n.t("识别到%@", "%@ found", kind) }
+        return L10n.t("识别到%@（%@）", "%@ found (%@)", kind, symbols.joined(separator: " / "))
+    }
+
+    /// 码制短名：Vision 的 rawValue 常带 `VNBarcodeSymbology` 前缀，去掉只留 `QR` / `EAN13` 这类短名
+    private static func shortSymbology(_ raw: String) -> String {
+        raw.hasPrefix("VNBarcodeSymbology") ? String(raw.dropFirst("VNBarcodeSymbology".count)) : raw
+    }
 }
 
 /// OCR 精度档位（不暴露底层引擎的枚举）
