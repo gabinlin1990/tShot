@@ -11,6 +11,23 @@
 - **点当前色换回上一色**：每个工具记着自己的上一色（色盘拖动中间帧不记，松手记拖动前的颜色），再点当前预设色点在两种颜色间快速切换（按工具独立、内存态不持久化）
 - 测试：`StylePersistence` 新增最近用色 / 上一色断言、`ToolbarLayout` 新增色盘最近用色色块行布局、`AccessibilityItems` 新增最近用色色块无障碍项、`DocumentModel` 新增整图变换快照与重新框选撤销断言；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
 
+### 测试
+- **纯逻辑层随机 fuzz / 属性测试套件**（`Tests/Fuzz/` + `scripts/fuzz.sh`）：固定 seed（默认 `4028768292` = 0xF0222024）
+  的伪随机输入跑 23 个案例，`bash scripts/fuzz.sh` 几秒跑完；`--seed` / `--iterations` / `--case` / `--list` /
+  `--fail-fast` / `--trace` / `--exclude` 可选。每个案例单独起进程，崩溃（trap）只丢那一个案例并汇报 seed、案例名与
+  退出码；第 i 次迭代用 `(seed, 案例名, i)` 派生独立子流，失败打印「断言位置 + 迭代号 + 输入值 + 复现命令」。
+  被测源码列表从 `scripts/test.sh` 解析（不进 `test.sh` 编译列表，测试组 / 断言计数不变）。覆盖：坐标换算与跨屏拼接
+  （8 个案例：脏坐标 / 非有限值 / 嵌套单调 / 手柄命中 / 等比拉伸 / 跨屏放置不重叠）、版本化快照编解码
+  （5 个：随机字节 / 前缀截断 / 未知版本 / 15 个 store 读脏数据回退默认 / 合法快照逐字段改坏后仍在合法值域）、
+  布局几何（4 个：角标与提示条夹在屏幕内且不压选区、按钮不重叠、译文浮窗三级定位、预览等比、行 / 分区槽位不重叠）、
+  数值夹取（3 个：NaN / ±inf 之后仍在承诺值域、帧率与采样率归一化、像素取偶、GIF 帧延迟一秒凑满）与本地化
+  （3 个：随机模板与文档口径参考实现对拍、随机抽查 9 份译文表的占位符数量、首选语言解析）
+- fuzz 首跑即在 `docs/TESTING.md` 的「已知问题」里记下 7 个真实问题（**未改业务代码**，留给后续单独修）：
+  `CaptureGeometry.pixelRect` 非有限输入返回假矩形而不是 nil、`SelectionGeometry.resized` 的 Shift 等比边手柄
+  不夹 bounds、`CrossScreenCompose.plan` 对 `pixelSize = inf` 不设防、`PinOpacity.clamped` 缺 `isFinite` 守卫
+  （NaN 透传、`title` 还会 trap）、`CaptureGeometry.capturePixelSize` / `RecordingGeometry.evenPixelValue` 遇 NaN trap、
+  `CrossScreenCombine.plan` 重复 `imageIndex` 时 `Dictionary(uniqueKeysWithValues:)` trap；每条都带一行复现命令
+
 ### 优化
 - **长截图预览面板常驻操作说明**：按钮上方新增两行说明「在选区内滚动页面即可自动拼接」/「退出请点「取消」· Esc 在此模式不生效」——长截图把焦点还给原 App 后收不到 Esc，明确告诉用户退出走面板「取消」按钮；面板高度 392 → 428（预览视口仍 240），无障碍 help 同步；`LongCapturePreviewLayoutTests` 88 → 93（新增操作说明区域在面板内、两行高 28、宽 240、位于状态与按钮行之间）；`docs/FEATURES.md` / `docs/USAGE.md` 同步
 

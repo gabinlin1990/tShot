@@ -17,6 +17,76 @@ xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO t
 - `scripts/test.sh` → `Tests/Support/main.swift`（命令行）
 - `Tests/Support/tShotHarnessTests.swift`（XCTest，每个测试组一个 `func`，内部断言 `runXxxTests() == 0`）
 
+## 随机 fuzz / 属性测试（`scripts/fuzz.sh`）
+
+确定性断言（`scripts/test.sh`）之外，还有一套**固定 seed 的随机 fuzz 套件**，专门找纯逻辑层在边界条件下的
+崩溃、不变量破坏和静默错值。它**不进** `scripts/test.sh` 的编译列表（所以上面的测试组 / 断言数不受影响），
+单独一个脚本跑：
+
+```bash
+bash scripts/fuzz.sh                                  # 默认 seed=4028768292（0xF0222024）跑全部 23 个案例，耗时几秒
+bash scripts/fuzz.sh --seed 12345                     # 换种子
+bash scripts/fuzz.sh --case geometry.pixelRect        # 只跑一个案例
+bash scripts/fuzz.sh --list                           # 列出全部案例名与说明
+bash scripts/fuzz.sh --seed <N> --case <名> --fail-fast  # 复现单点：第一次断言失败就停
+bash scripts/fuzz.sh --exclude geometry.pixelRect,geometry.selection   # 暂时跳过已知问题
+```
+
+- 代码在 `Tests/Fuzz/`（`FuzzSupport.swift` 随机源与汇报、`FuzzGeometryCases.swift` / `FuzzSnapshotCases.swift` /
+  `FuzzLayoutCases.swift` / `FuzzNumericCases.swift` / `FuzzL10nCases.swift` 五组案例、`main.swift` 入口）。
+  被测源码列表直接从 `scripts/test.sh` 的 `swiftc` 列表里解析，`test.sh` 加文件 fuzz 自动跟上。
+- **可复现**：随机源是 SplitMix64，第 i 次迭代用 `(seed, 案例名, i)` 派生独立子流——加案例 / 改案例顺序都不会
+  挪动既有案例的随机序列。每处失败都打印「断言位置 + 迭代号 + 输入值 + 复现命令」。
+- **崩溃可隔离**：脚本按案例分进程跑（`fuzz --case <名>`）。某个案例被 trap（`Int(NaN)` / 字典重复 key 等）时
+  只丢那一个案例，其余照常跑完，最后统一汇报 seed、案例名与退出码（`133` = 信号 5 = `SIGTRAP`）。
+  用 `--trace` 可以在崩溃前看到「第 N 次迭代」定位到具体那一次。
+- 编译用 `swiftc -Onone`（约 40 秒，比 `test.sh` 的 `-O` 快很多）并缓存二进制：源码没改就不重新编译。
+  零第三方依赖。
+- 退出码：0 全部通过；1 有断言失败或崩溃。**目前默认 seed 下 7 个真实问题会失败**，见下面的已知问题清单。
+
+案例（23 个，每案例默认 200 次迭代）：
+
+| 组 | 案例 | 覆盖的不变量 |
+|---|---|---|
+| 坐标换算 | `geometry.pixelRect` / `geometry.pixelRectNested` / `geometry.capturePixelSize` / `geometry.selection` / `geometry.crossScreenPlan` / `geometry.crossScreenHostile` / `geometry.combinePlan` / `geometry.combineHostile` | 裁剪不越界、嵌套选区单调、整屏选区 = 整张图；脏坐标（NaN / ±inf / 负数 / 极大）必须返回 nil 或合法值；手柄命中自洽、移动 / 拉伸不越界、Shift 等比保比例；跨屏放置不重叠且标注变换落在画布内 |
+| 快照编解码 | `snapshot.randomBytes` / `snapshot.truncated` / `snapshot.versionEnvelope` / `snapshot.storeGarbage` / `snapshot.storeMutated` | 随机字节、合法 JSON 的每个前缀截断、未知 / 溢出 / 错类型 version 一律 nil；15 个 store 读脏数据回退默认；合法快照逐字段改坏后读回值仍在文档规定的范围内（不透明度 0.2–1、张数 1–30、容量 256 MB–4 GB、帧率 1–60、快捷键不冲突） |
+| 布局几何 | `layout.selectionOverlay` / `layout.ocrPanel` / `layout.previewPanel` / `layout.settingsForm` | 结果有限非 NaN、放得下就夹在 bounds 内、角标 / 面板不压选区与按钮、按钮不重叠、浮窗优先右侧 → 左侧 → 正下方、预览等比不变形、遮罩边框严格在选区外侧、行 / 分区槽位递增不重叠 |
+| 数值夹取 | `numeric.opacityClamps` / `numeric.recordingGeometry` / `numeric.shelfClamps` | NaN / ±inf / 极大值之后夹取结果仍在承诺值域；帧率 / 采样率归一化幂等；像素尺寸取偶且最小 2；GIF 帧延迟一秒凑满 1 秒 |
+| 本地化 | `l10n.format` / `l10n.catalog` / `l10n.resolve` | 随机模板（含畸形占位符）与文档口径的参考实现对拍；随机抽查 9 份译文表的 key：非空、占位符数量与英文一致、喂满参数后不残留占位符；首选语言列表永远解析成受支持代码 |
+
+### 已知问题（fuzz 发现，业务代码**尚未**改）
+
+默认 seed `4028768292` 下这 7 条会失败；每条都能按命令单独复现。修复后从本清单里删掉即可：
+
+1. **`CaptureGeometry.pixelRect` 对非有限 / 负尺寸输入返回「看着合法」的错误矩形，而不是 nil**
+   （`tShot/Domain/CaptureGeometry.swift:11-32`）。`guard screenFrame.width > 0` 只挡了屏幕尺寸，没有校验
+   `globalRect` / `imageSize` 的有限性，NaN 经 `CGRect.integral` / `intersection` 之后变成一个满宽的假裁剪框。
+   复现：`bash scripts/fuzz.sh --seed 4028768292 --case geometry.pixelRect --fail-fast`（第 7 次迭代）。
+2. **`SelectionGeometry.resized(proportional:bounds:)` 的边中点手柄只夹「垂直那一维」，被拖的那一维能越出 bounds**
+   （`tShot/Domain/SelectionGeometry.swift:163-190` 的 `.left/.right` 与 `.top/.bottom` 分支只算
+   `2 * verticalRoom` / `2 * horizontalRoom`）。按住 Shift 拖边手柄时选区会跑出本屏，和
+   「拉伸过程夹在本屏 bounds 内」的注释矛盾（四角手柄的 `roomX/roomY` 是对的）。
+   复现：`bash scripts/fuzz.sh --seed 4028768292 --case geometry.selection --fail-fast`（第 0 次迭代）。
+3. **`CrossScreenCompose.plan` 对 `pixelSize = ±inf` 的屏不设防**（`tShot/Domain/CrossScreenCompose.swift:74-78`
+   的 `>= 1` 判不出无穷），会给出 `scale = inf`、`canvasSize.height = inf` 的方案。缺 `isFinite` 守卫。
+   复现：`bash scripts/fuzz.sh --seed 4028768292 --case geometry.crossScreenHostile --fail-fast`（第 158 次迭代）。
+4. **`PinOpacity.clamped` 没有 `isFinite` 守卫**（`tShot/Domain/PinOpacity.swift:25-28`），
+   `clamped(nan)` 返回 `nan`（`min/max` 遇 NaN 直接透传），违反「夹到 [minimum, maximum]」；
+   `stepped(from:levels:)` 同样带出 NaN，`title(for: .nan)` 还会 `Int(NaN)` trap。
+   对照：`Annotation.clampedOpacity` / `snappedLineWidth` 已经有 `guard value.isFinite`。
+   复现：`bash scripts/fuzz.sh --seed 4028768292 --case numeric.opacityClamps --fail-fast`（第 13 次迭代）。
+5. **`CaptureGeometry.capturePixelSize` 对 NaN / 极大 `pointSize` trap**（`tShot/Domain/CaptureGeometry.swift:39-43`）：
+   只校验了 `pixelScale`，`Int((pointSize.width * scale).rounded())` 会 fatalError（`SIGTRAP`）。
+   复现：`bash scripts/fuzz.sh --seed 4028768292 --case geometry.capturePixelSize --trace`（第 31 次迭代崩）。
+6. **`CrossScreenCombine.plan` 遇到重复 `imageIndex` + `.selectionOrder` trap**
+   （`tShot/Domain/CrossScreenCombine.swift:79` 的 `Dictionary(uniqueKeysWithValues:)`：
+   `Fatal error: Duplicate values for key: '0'`）。同一仓库的 `ShelfStore` / `HistoryWindowController`
+   已经因为同类问题换成了 `uniquingKeysWith`。
+   复现：`bash scripts/fuzz.sh --seed 4028768292 --case geometry.combineHostile --trace`（第 2 次迭代崩）。
+7. **`RecordingGeometry.evenPixelValue` 对 NaN 输入 trap**（`tShot/Capabilities/Recording/RecordingGeometry.swift:128`
+   的 `Int(value.rounded())`）。
+   复现：`bash scripts/fuzz.sh --seed 4028768292 --case numeric.recordingGeometry --trace`（第 8 次迭代崩）。
+
 新增一个测试组时要同步改：`Tests/你的Tests.swift`、`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`（编译列表）；若该测试依赖 `tShot/Capabilities/` 下的纯逻辑文件，还需要把它加进 `tShot.xcodeproj/project.xcproj` 的 test target 文件表（`tShot/Domain/` 下新增文件会自动被纳入）。
 
 - 脚本开头先对 App 全部源码 `swiftc -typecheck`（防止「单测全绿但 App 编不过」），再用 `swiftc` 把纯逻辑源码与 `Tests/*.swift` 编成一个命令行测试程序，不需要启动 App，也不需要屏幕录制权限。当前共 67 个测试组、7834 项断言（所有测试文件统一用 `TestBed`，不再各自复制 expect 断言函数；`TestBed` 的 message 参数默认空串）。发版时 `scripts/release.sh` 会用 `bash scripts/test.sh --check-docs` 校验这里的数字与实际输出一致，不一致会中止发版。
