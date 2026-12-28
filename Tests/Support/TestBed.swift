@@ -1,6 +1,6 @@
 import Foundation
 
-/// 复位测试之间共享的全局偏好（语言 / 快捷键表 / 取色格式 / 状态栏图标 / 自动滚动开关）：
+/// 复位测试之间共享的全局偏好（语言 / 快捷键表 / 取色格式 / 状态栏图标）：
 /// 所有测试组共用同一份 `UserDefaults.standard`，上一组留下的值会让别组的文案 / 行为断言偶发失败
 /// （老 flake：重跑才绿）。测试入口在每组开始前调用它。
 func resetSharedTestDefaults() {
@@ -9,7 +9,6 @@ func resetSharedTestDefaults() {
     d.removeObject(forKey: SelectionShortcuts.defaultPersistenceKey)
     d.removeObject(forKey: ColorCopyFormatStore.defaultPersistenceKey)
     d.removeObject(forKey: StatusBarVisibility.defaultsKey)
-    d.removeObject(forKey: AutoScrollFeature.defaultsKey)
     SelectionShortcuts.reloadFromDefaults()
 }
 

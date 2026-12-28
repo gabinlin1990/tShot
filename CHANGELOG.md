@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 移除（长截图自动滚动）
+- **移除长截图自动滚动功能**：macOS 27 上自动滚动要往系统里发合成滚轮事件（`CGEvent.post`），会被 EventQuarantine 拒收——只有把辅助功能权限开到很大范围才生效，产品上决定整个功能直接砍掉（不是隐藏按钮）
+- 删除自动滚动专属实现：`Domain/AutoScrollPlan.swift`（滚动节奏 / 停止原因 / 起点权限判定 / 坐标换算）、`Domain/AutoScrollTicker.swift`、`Domain/AutoScrollFeature.swift`（调试开关）、`Capabilities/LongCapture/AutoScrollEventPoster.swift`（合成滚轮 + 光标 park）、`Capabilities/LongCapture/AutoScrollTrace.swift`（遥测）、`App/AccessibilityPermission.swift`（仅自动滚动用）；以及 `Tests/Domain/AutoScrollPlanTests.swift`、`Tests/Domain/AutoScrollTickerTests.swift`、`Tests/Domain/AutoScrollLoopTests.swift`、`Tests/Capabilities/LongCapture/PixelClosedLoopTests.swift` 与整个 `scripts/autoscroll-trace/` 遥测脚手架
+- `LongCaptureController` 去掉全部自动滚动状态 / 队列 / 计时器 / start·stop·tick / 反馈锁 / 光标 park / 权限提示 / 停止提示 / 调试自动开滚（`TSHOT_AUTO_SCROLL*`）与 `AutoScrollTrace` 的 frame、sync 遥测（`TSHOT_LONGCAPTURE_DEBUG_RECT` 调试选区直进一并移除，它只服务于自动滚动闭环）；`LongCaptureSession.lockDirectionDown()` 与面板高度里那一行按钮（426 → 392，预览视口仍 240）同步去掉
+- 面板 / 无障碍 / 文案：`LongCapturePreviewView` 去掉自动滚动按钮的绘制、悬停、命中与 `showsAutoScroll` / `isAutoScrolling` 状态；`AccessibilityItems` / `AccessibilityLabels` 去掉 `autoScroll` 按钮项与权限 / 停止提示文案；首次引导里的「长截图自动滚动需辅助功能」删掉（只留麦克风按需说明）；9 份译文表删掉 13 条不再被引用的自动滚动词条（604 → 591）
+- **保留**：手动滚动拼接（四向自动识别 + 中间帧补拼 + 流式 / 轮询抓帧）、选区滚轮方向提示（`ScrollWheelDirectionMonitor` / `scrollDirectionHint`，只读滚轮、不拦滚动、不需要任何授权）、还焦点给原 App（`restorePreviousApp`）与手动滚动相关的全部能力
+- 测试与文档：`AccessibilityItemsTests`、`LongCaptureSessionTests`、`LongCapturePreviewLayoutTests`、`LaunchGuideDiagnosticsTests`、`L10nTooltipTests` 同步；`docs/TESTING.md`、`docs/FEATURES.md`、`docs/USAGE.md`、`docs/ARCHITECTURE.md`、README、SECURITY 权限说明同步
+
 ### 新增 / 交互改版（OCR 结果面板：翻译开关 + 译文浮窗）
 - **OCR 结果面板只显示原文**：删掉底部「原文 / 译文」分段切换、「翻译」执行按钮与主面板上的方向下拉、翻译错误提示行；文本区永远只有 OCR 原文，「复制」继续复制原文
 - **「翻译」开关按钮**：系统支持离线翻译且探测到可用方向时才出现在底部按钮条（`pushOnPushOff`，按下态 = 译文浮窗开着；悬停说明按开关状态切换）；关掉开关或关掉译文浮窗（红叉 / Esc）都收起浮窗并取消在飞的翻译任务，主面板关闭时一并收窗（不产生来回回调）

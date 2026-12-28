@@ -87,17 +87,6 @@ struct LongCaptureSession {
         self.candidateDirections = candidateDirections
     }
 
-    /// 直接锁定「向下」滚动方向（自动滚动用）：滚轮是我们自己只往一个方向发的，方向本来就已知，
-    /// 不该再让会话在四个候选方向里逐个试——那既多花几轮配准，又可能被重复内容误锁成向上 / 横向。
-    /// 第一帧建好画布后、开始自动滚动时调一次即可。已经在别的方向锁定了（用户手动滚过）就不动。
-    /// - Returns: 这次调用是否真的锁上了
-    @discardableResult
-    mutating func lockDirectionDown() -> Bool {
-        guard direction == nil else { return false }
-        direction = .down
-        return true
-    }
-
     /// 喂一个滚轮事件判定出的方向提示（`ScrollWheelDirectionMonitor` 用）：
     /// 只影响候选方向的尝试顺序，**不锁方向**——帧配准确认后才会真正 `direction = ...`；
     /// 方向已锁定时忽略；方向未定时提示可被后续事件改成别的方向
