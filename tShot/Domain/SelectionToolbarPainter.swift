@@ -287,10 +287,23 @@ enum SelectionToolbarPainter {
 
     // MARK: - 色盘面板
 
-    static func drawPicker(_ layout: SelectionPickerLayout, hue: CGFloat, saturation: CGFloat, value: CGFloat) {
+    static func drawPicker(_ layout: SelectionPickerLayout, hue: CGFloat, saturation: CGFloat, value: CGFloat,
+                           recentColors: [NSColor] = []) {
         // 底板：与工具栏 / 通知统一的面板外观
         let palette = PanelStyle.currentPalette
         PanelStyle.fillPanel(in: layout.frame, palette: palette)
+
+        // 最近用色色块：面板底部一行，点一下套用
+        for (index, rect) in layout.recentSwatchRects.enumerated() where recentColors.indices.contains(index) {
+            let color = recentColors[index]
+            let dot = NSBezierPath(ovalIn: rect)
+            color.setFill()
+            dot.fill()
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+            ring.lineWidth = 1
+            palette.textSecondary.setStroke()
+            ring.stroke()
+        }
 
         // 色相-饱和度圆盘
         if let image = wheelImage {

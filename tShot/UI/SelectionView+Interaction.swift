@@ -51,16 +51,24 @@ extension SelectionView {
 
         // ⓪ 色盘优先（录制选区模式没有色盘/工具栏）
         if !isRecordingPicker, session.isPickerOpen, let picker = pickerLayout() {
+            // 最近用色色块：点一下套用并收起色盘（与点预设色一致）
+            for (index, rect) in picker.recentSwatchRects.enumerated()
+            where rect.insetBy(dx: -2, dy: -2).contains(point) {
+                pickRecentColor(at: index)
+                return
+            }
             let center = picker.wheelCenter
             let dist = hypot(point.x - center.x, point.y - center.y)
             if dist <= picker.wheelRadius + 2 {
                 drag.mode = .pickerWheel
+                pickerDragStartColor = currentStyle().color
                 beginEdit()
                 pickColorFromWheel(point, layout: picker)
                 return
             }
             if picker.valueRect.insetBy(dx: -4, dy: 0).contains(point) {
                 drag.mode = .pickerValue
+                pickerDragStartColor = currentStyle().color
                 beginEdit()
                 pickValue(point, layout: picker)
                 return
@@ -257,8 +265,7 @@ extension SelectionView {
             beginEdit()
             drag.mode = .moving
             drag.moveGrabOffset = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
-            // 历史编辑：标注锚在画布上不动，移动的只是导出裁切框（清空只限新截图流程）
-            if !isDocumentEditor { annotations.removeAll() }
+            // 标注锚在画布上不动，移动的只是选区（已有标注时新截图流程是 lockedSelection，走不到这里）
             drag.draftAnnotation = nil
 
         case .resizingSelection(let handle):
@@ -271,10 +278,9 @@ extension SelectionView {
 
         case .creatingSelection:
             session.deselectAnnotation()
-            if isDocumentEditor {
-                // 历史编辑：重新拉裁剪框也保留已有标注 / 整图变换，改动可撤销
-                beginEdit()
-            }
+            // 重新框选也进撤销历史：新截图流程仍清空旧标注 / 整图变换作新文档起点，
+            // 但按下前的选区 + 标注 + 变换留在撤销栈里，误框选可按 ⌘Z 恢复
+            beginEdit()
             drag.mode = .creating
             drag.anchor = point
             selection = CGRect(origin: point, size: .zero)
@@ -412,38 +418,33 @@ extension SelectionView {
         drag.mode = .none
         clearSnapGuides()                       // 松手：吸附参考线收起来
 
-        // 太小的（只是点了一下）不算选区，清掉
-        if !selection.isNull, !SelectionGeometry.isValid(selection) {
-            if isDocumentEditor {
-                // 历史编辑：点了一下 / 框太小只是误触 → 还原按下前的裁剪框，标注与历史都不动
-                selection = changeStartState?.selection ?? selection
-                changeStartState = nil
-                drag.mode = .none
-                clearSnapGuides()
-                needsDisplay = true
-                updateHoverCursor(at: point)
-                updateHighlightedWindow(at: point)
-                return
-            }
-            selection = .null
-            annotations.removeAll()
-            outputTransform = .identity      // 选区作废：整图变换一起重置
-            session.resetAll()
-            history.reset()
-            changeStartState = nil
+        // 色盘拖动结束：记下「上一色」和最近用色（拖动中间帧不算）
+        if finishedMode == .pickerWheel || finishedMode == .pickerValue {
+            finishPickerDrag()
         }
 
-        if case .creating = finishedMode {
-            if isDocumentEditor {
-                endEdit()                       // 历史编辑：改裁剪框进撤销历史，不清空历史
+        // 太小的（只是点了一下）不算选区：还原按下前的选区 / 标注 / 整图变换，历史不动
+        // （以前误触一下会把标注和撤销历史一起清掉，连 ⌘Z 都救不回来）
+        if !selection.isNull, !SelectionGeometry.isValid(selection) {
+            if let start = changeStartState {
+                applyHistoryState(start)
             } else {
-                // 重新拉了选区：作为新历史的起点（旧历史清空）
-                history.reset()
-                changeStartState = nil
+                selection = .null
+                annotations.removeAll()
+                outputTransform = .identity
+                session.resetAll()
             }
-        } else {
-            endEdit()                           // 没实际变化会自动忽略
+            changeStartState = nil
+            drag.mode = .none
+            clearSnapGuides()
+            needsDisplay = true
+            updateHoverCursor(at: point)
+            updateHighlightedWindow(at: point)
+            return
         }
+
+        // 重新框选 / 改裁剪框同样进撤销历史（新截图流程旧历史不再清空，撤销可回到框选前的整份文档）
+        endEdit()                           // 没实际变化会自动忽略
         flushStyleSave()                        // 松手：去抖中的样式改动立即落盘
         needsDisplay = true
 

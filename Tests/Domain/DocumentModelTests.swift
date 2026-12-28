@@ -78,6 +78,20 @@ func runDocumentModelTests() -> Int {
     let redoDoc = history.redo(current: undoDoc)!
     tb.expect(redoDoc.contains(id: addedID), "重做后新加的标注回来（同一 id）")
 
+    // 整图变换也在文档快照里：重新框选 / 旋转翻转后撤销能把选区、标注与变换一起找回来
+    var transformed = doc
+    transformed.outputTransform.rotateClockwise()
+    tb.expect(transformed != doc, "整图变换不同 → 文档快照不等")
+    let reframed = AnnotationDocument(selection: CGRect(x: 1, y: 2, width: 30, height: 40),
+                                      annotations: [], outputTransform: .identity)
+    var reframeHistory = HistoryStack<AnnotationDocument>()
+    reframeHistory.commit(before: transformed, after: reframed)
+    let undoReframe = reframeHistory.undo(current: reframed)!
+    tb.expectEqual(undoReframe.selection, transformed.selection, "撤销重新框选：选区恢复")
+    tb.expect(undoReframe.contains(id: addedID), "撤销重新框选：旧标注恢复")
+    tb.expect(undoReframe.outputTransform.quarterTurns == 1, "撤销重新框选：整图变换恢复")
+    tb.expectEqual(undoReframe, transformed, "撤销重新框选：整份文档快照完全还原")
+
     // MARK: 2.5) 图层顺序（上移 / 下移一层）：单个 / 连续多选 / 不连续多选 / 边界不动
 
     func makeLayer(_ name: String) -> Annotation {

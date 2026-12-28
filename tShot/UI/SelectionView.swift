@@ -75,6 +75,8 @@ class SelectionView: NSView {
     /// 样式写盘去抖：拖滑块 / 拖色盘时连续改属性，停下 0.3s 后才写一次（见 SelectionView+Styling）
     var styleSaveWorkItem: DispatchWorkItem?
     var styleSavePending = false
+    /// 拖色盘开始前的颜色（松手时记成「上一色」，拖动中间帧不算）
+    var pickerDragStartColor: NSColor?
 
     // 取色器（内置 HSV 色盘；开/关状态在 session 里，HSV 取值在 picker 里）
     var picker = ColorPickerState()

@@ -75,8 +75,8 @@ final class LongCapturePreviewView: NSView {
     override func accessibilityLabel() -> String? { AccessibilityLabels.previewTitle() }
 
     override func accessibilityHelp() -> String? {
-        L10n.t("完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作",
-               "Done, Pin, Save, and Cancel are available to VoiceOver")
+        L10n.t("在选区内滚动页面自动拼接；退出请点「取消」（Esc 在此模式不生效）；完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作",
+               "Scroll inside the selection to stitch; click Cancel to exit (Esc doesn't work here); Done, Pin, Save, and Cancel are available to VoiceOver")
     }
 
     override func accessibilityChildren() -> [Any]? {
@@ -131,6 +131,19 @@ final class LongCapturePreviewView: NSView {
         palette.borderColor.withAlphaComponent(palette.options.increaseContrast ? 0.45 : 0.12).setStroke()
         viewportPath.lineWidth = 1
         viewportPath.stroke()
+
+        // 常驻操作说明（两行）：在选区内滚动拼接 + 明确退出路径（长截图模式 Esc 不生效）
+        let hintLineHeight: CGFloat = 14
+        drawText(L10n.t("在选区内滚动页面即可自动拼接", "Scroll inside the selection to stitch"),
+                 in: CGRect(x: rects.hint.minX, y: rects.hint.maxY - hintLineHeight,
+                            width: rects.hint.width, height: hintLineHeight),
+                 font: .systemFont(ofSize: 10.5, weight: .medium),
+                 color: palette.textSecondary)
+        drawText(L10n.t("退出请点「取消」 · Esc 在此模式不生效", "Click Cancel to exit · Esc doesn't work here"),
+                 in: CGRect(x: rects.hint.minX, y: rects.hint.minY,
+                            width: rects.hint.width, height: hintLineHeight),
+                 font: .systemFont(ofSize: 10.5, weight: .regular),
+                 color: palette.textMuted)
 
         // 状态 + 警告
         drawText(state.statusText, in: rects.status,

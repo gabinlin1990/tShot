@@ -346,6 +346,91 @@ func runStylePersistenceTests() -> Int {
     tb.expectEqual(badLastTool.textFontFamily, "Menlo", "未知 lastTool 不影响字体家族载入")
     defaults.removeObject(forKey: badLastToolKey)
 
+    // MARK: 最近用色 / 上一色（样式手感）
+
+    let custom1 = NSColor(srgbRed: 0.9, green: 0.3, blue: 0.1, alpha: 1)
+    let custom2 = NSColor(srgbRed: 0.1, green: 0.4, blue: 0.9, alpha: 1)
+    let defaultStore = ToolStyleStore()
+    tb.expect(defaultStore.recentColors.isEmpty, "默认没有最近用色")
+    tb.expectEqual(ToolStyleStore.maxRecentColors, 6, "最近用色最多 6 条")
+    tb.expect(ToolStyleStore.colorsEqual(custom1, NSColor(srgbRed: 0.9002, green: 0.3, blue: 0.1, alpha: 1)),
+              "颜色容差比较：极微小差异算同色")
+    tb.expect(!ToolStyleStore.colorsEqual(custom1, custom2), "不同颜色不算同色")
+
+    var recentStore = ToolStyleStore()
+    for step in 0..<8 {
+        recentStore.recordRecentColor(NSColor(srgbRed: CGFloat(step) / 8, green: 0.5, blue: 0.2, alpha: 1))
+    }
+    tb.expectEqual(recentStore.recentColors.count, 6, "最近用色最多留 6 条（超出截掉最旧）")
+    tb.expect(recentStore.recentColors.first.map {
+        ToolStyleStore.colorsEqual($0, NSColor(srgbRed: 7.0 / 8, green: 0.5, blue: 0.2, alpha: 1))
+    } ?? false, "最近用色最新在前")
+    recentStore.recordRecentColor(NSColor(srgbRed: 3.0 / 8, green: 0.5, blue: 0.2, alpha: 1))
+    tb.expectEqual(recentStore.recentColors.count, 6, "重复记已存在的颜色不增加条目")
+    tb.expect(recentStore.recentColors.first.map {
+        ToolStyleStore.colorsEqual($0, NSColor(srgbRed: 3.0 / 8, green: 0.5, blue: 0.2, alpha: 1))
+    } ?? false, "重复记已存在的颜色 → 置顶")
+
+    // 持久化往返 + JSON 字段 + 老快照缺字段 / 坏字段回退
+    var recentCycle = ToolStyleStore()
+    recentCycle.recordRecentColor(custom1)
+    recentCycle.recordRecentColor(custom2)
+    let recentKey = "tShot.toolStyleStore.recent"
+    tb.expect(recentCycle.save(to: defaults, key: recentKey), "保存含最近用色的快照")
+    let recentLoaded = ToolStyleStore(persistingTo: defaults, key: recentKey)
+    tb.expectEqual(recentLoaded.recentColors.count, 2, "最近用色往返：2 条")
+    tb.expect(recentLoaded.recentColors.first.map { spColorsMatch($0, custom2) } ?? false,
+              "最近用色往返：最新在前（custom2）")
+    tb.expect(recentLoaded.recentColors.dropFirst().first.map { spColorsMatch($0, custom1) } ?? false,
+              "最近用色往返：旧的一条（custom1）")
+    let recentJSON = defaults.data(forKey: recentKey)
+        .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+    let recentArray = recentJSON?["recentColors"] as? [[String: Any]]
+    tb.expectEqual(recentArray?.count, 2, "快照记录 recentColors 2 条")
+    tb.expect(recentArray?.first?["r"] != nil && recentArray?.first?["g"] != nil
+              && recentArray?.first?["b"] != nil && recentArray?.first?["a"] != nil,
+              "最近用色每条存 r/g/b/a")
+    defaults.removeObject(forKey: recentKey)
+
+    let legacyRecentKey = "tShot.toolStyleStore.legacyRecent"
+    let legacyRecentJSON = "{\"version\":1,\"styles\":{\"rectangle\":{\"r\":0.04,\"g\":0.52,\"b\":1,\"a\":1,\"lineWidth\":6}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\"}"
+    defaults.set(Data(legacyRecentJSON.utf8), forKey: legacyRecentKey)
+    let legacyRecent = ToolStyleStore(persistingTo: defaults, key: legacyRecentKey)
+    tb.expect(legacyRecent.recentColors.isEmpty, "老快照缺 recentColors 字段 → 空最近用色")
+    tb.expectClose(legacyRecent.style(for: .rectangle).lineWidth, 6, "老快照缺 recentColors 不影响样式载入")
+    defaults.removeObject(forKey: legacyRecentKey)
+
+    let badRecentKey = "tShot.toolStyleStore.badRecent"
+    let badRecentJSON = "{\"version\":1,\"styles\":{\"rectangle\":{\"r\":0.04,\"g\":0.52,\"b\":1,\"a\":1,\"lineWidth\":6}},\"textFontFamily\":\"Menlo\",\"lastTool\":\"rectangle\",\"recentColors\":\"oops\"}"
+    defaults.set(Data(badRecentJSON.utf8), forKey: badRecentKey)
+    let badRecent = ToolStyleStore(persistingTo: defaults, key: badRecentKey)
+    tb.expect(badRecent.recentColors.isEmpty, "recentColors 字段类型不对 → 回退空")
+    tb.expectClose(badRecent.style(for: .rectangle).lineWidth, 6, "recentColors 坏类型不影响样式载入")
+    defaults.removeObject(forKey: badRecentKey)
+
+    // 「上一色」：点当前色换回上一色 / 按工具独立 / 拖动中间帧不记
+    var prevStore = ToolStyleStore()
+    prevStore.setColor(custom1, for: .rectangle)
+    tb.expect(spColorsMatch(prevStore.colorAfterTapping(custom1, for: .rectangle), ToolStyleStore.defaultColor),
+              "点当前色 → 换回上一色（默认色）")
+    tb.expect(spColorsMatch(prevStore.colorAfterTapping(custom2, for: .rectangle), custom2),
+              "点别的颜色 → 用点的颜色")
+    tb.expect(spColorsMatch(prevStore.colorAfterTapping(custom1, for: .arrow), custom1),
+              "上一色按工具独立（箭头没记录 → 用点的颜色）")
+    prevStore.setColor(custom2, for: .rectangle, recordingPrevious: false)
+    tb.expect(spColorsMatch(prevStore.colorAfterTapping(custom2, for: .rectangle), ToolStyleStore.defaultColor),
+              "不记上一色时（色盘拖动中间帧）上一色保持不变")
+    prevStore.rememberPreviousColor(custom2, for: .rectangle)
+    tb.expect(spColorsMatch(prevStore.colorAfterTapping(custom2, for: .rectangle), ToolStyleStore.defaultColor),
+              "记与当前色相同的上一色 → 忽略")
+    prevStore.rememberPreviousColor(custom1, for: .rectangle)
+    tb.expect(spColorsMatch(prevStore.colorAfterTapping(custom2, for: .rectangle), custom1),
+              "色盘松手后上一色 = 拖动前的颜色")
+    let toggledBack = prevStore.colorAfterTapping(custom2, for: .rectangle)
+    prevStore.setColor(toggledBack, for: .rectangle)
+    tb.expect(spColorsMatch(prevStore.colorAfterTapping(toggledBack, for: .rectangle), custom2),
+              "换回上一色后再点当前色 → 切回另一色")
+
     if tb.failures == 0 {
         print("✅ StylePersistence \(tb.checks) 项断言全部通过")
     } else {
