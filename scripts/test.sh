@@ -96,6 +96,7 @@ swiftc -O \
   tShot/Domain/ScreenSnapshot.swift \
   tShot/Domain/SelectionCursor.swift \
   tShot/Domain/SelectionOverlayLayout.swift \
+  tShot/Domain/ShortcutHelpCatalog.swift \
   tShot/Domain/HistoryStack.swift \
   tShot/Domain/HotKeyConfig.swift \
   tShot/Domain/HotKeyRecording.swift \

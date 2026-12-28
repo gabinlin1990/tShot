@@ -24,8 +24,8 @@ enum MeasureAnnotation {
     /// 标签字号范围（点）：跟随线宽，太细的线也保持可读
     static let minFontSize: CGFloat = 11
     static let maxFontSize: CGFloat = 22
-    /// 标签文字描边宽度（CoreText `strokeWidth` 百分比口径；负值 = 填充 + 描边，反差色描边当 halo 用）
-    static let labelOutlineWidth: CGFloat = -6
+    /// 标签文字反差色描边（halo）的偏移半径（点）：8 向偏移垫底，让标注色字在深浅底图都看得清
+    static let labelOutlineWidth: CGFloat = 1.25
 
     // MARK: - 数值
 

@@ -219,19 +219,30 @@ enum AnnotationPainter {
         context.translateBy(x: center.x, y: center.y)
         context.scaleBy(x: deviceScale, y: deviceScale)
 
-        // 文字（等宽数字，数值变化时不抖）：标注色填充 + 反差色描边（负 strokeWidth = 填充 + 描边，百分比按字号算）
-        let attributed = NSAttributedString(string: metrics.text, attributes: [
+        // 文字（等宽数字，数值变化时不抖）：标注色字 + 反差色描边（halo）。
+        // halo 用 8 向偏移画反差色文字垫底，再叠标注色文字——比 CoreText strokeWidth 更可控、深浅底图都看得清。
+        let outlined = NSAttributedString(string: metrics.text, attributes: [
             .font: MeasureAnnotation.labelFont(size: metrics.fontSize),
-            .foregroundColor: color,
-            .strokeColor: TextBoxRenderer.contrastColor(for: color),
-            .strokeWidth: MeasureAnnotation.labelOutlineWidth
+            .foregroundColor: color
         ])
-        let line = CTLineCreateWithAttributedString(attributed as CFAttributedString)
+        let halo = NSAttributedString(string: metrics.text, attributes: [
+            .font: MeasureAnnotation.labelFont(size: metrics.fontSize),
+            .foregroundColor: TextBoxRenderer.contrastColor(for: color)
+        ])
+        let haloLine = CTLineCreateWithAttributedString(halo as CFAttributedString)
+        let line = CTLineCreateWithAttributedString(outlined as CFAttributedString)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        let origin = CGPoint(x: -width / 2, y: -(ascent - descent) / 2)
+        let haloRadius = MeasureAnnotation.labelOutlineWidth
         context.textMatrix = .identity
-        context.textPosition = CGPoint(x: -width / 2, y: -(ascent - descent) / 2)
+        for angle in stride(from: 0.0, to: Double.pi * 2, by: Double.pi / 4) {
+            context.textPosition = CGPoint(x: origin.x + haloRadius * CGFloat(cos(angle)),
+                                           y: origin.y + haloRadius * CGFloat(sin(angle)))
+            CTLineDraw(haloLine, context)
+        }
+        context.textPosition = origin
         CTLineDraw(line, context)
     }
 

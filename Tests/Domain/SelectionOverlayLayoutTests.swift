@@ -108,22 +108,52 @@ func runSelectionOverlayLayoutTests() -> Int {
     let wideToast = SelectionOverlayLayout.toastFrame(textSize: CGSize(width: 2000, height: 14), bounds: bounds)
     tb.expect(wideToast.minX >= bounds.minX && wideToast.maxX <= bounds.maxX, "超宽 toast 夹回屏幕内不越界")
 
-    // MARK: 6) 快捷键速查浮层：两列行都在面板内、不重叠、居中
+    // MARK: 6) 快捷键速查浮层：卡片式分组（每个页面一张卡）、两列排布、键帽条目都在面板内不重叠
 
+    let catalogCards = ShortcutHelpCatalog.cards()
     let help = ShortcutHelpLayoutBuilder.layout(in: bounds)
     tb.expectEqual(help.panel.midX, bounds.midX, "速查面板水平居中")
     tb.expectEqual(help.panel.midY, bounds.midY, "速查面板垂直居中")
     tb.expect(help.panel.width <= ShortcutHelpLayoutBuilder.panelWidth, "速查面板不超过最大宽度")
-    tb.expectEqual(help.rows.count,
-                 ShortcutHelpLayoutBuilder.leftCommands.count + ShortcutHelpLayoutBuilder.rightCommands.count,
-                 "速查行数 = 所有快捷键命令")
-    tb.expectEqual(Set(help.rows.map(\.command)).count, help.rows.count, "速查浮层里每个命令只出现一次")
-    for row in help.rows {
-        tb.expect(help.panel.contains(row.titleRect), "速查标题在面板内（\(row.command)）")
-        tb.expect(help.panel.contains(row.keyRect), "速查键位列在面板内（\(row.command)）")
-        tb.expect(!row.titleRect.intersects(row.keyRect), "速查标题与键位列不重叠（\(row.command)）")
-        tb.expect(row.keyRect.maxX <= help.panel.maxX, "速查键位列靠右但不越界")
+    tb.expectEqual(help.cards.count, catalogCards.count, "速查卡片数 = 内容目录卡片数")
+    tb.expect(help.cards.allSatisfy { help.panel.contains($0.frame) }, "所有卡片都在面板内")
+    for (i, a) in help.cards.enumerated() {
+        for b in help.cards[(i + 1)...] {
+            tb.expect(!a.frame.intersects(b.frame), "速查卡片互不重叠（\(a.card.id) / \(b.card.id)）")
+        }
     }
+    let helpEntries = help.cards.flatMap { $0.items.map(\.entry) }
+    tb.expectEqual(helpEntries.count, catalogCards.reduce(0) { $0 + $1.entries.count }, "速查条目数 = 目录条目总数")
+    for card in help.cards {
+        tb.expect(help.panel.contains(card.titleRect), "卡片标题在面板内（\(card.card.id)）")
+        tb.expect(help.panel.contains(card.iconRect), "卡片图标在面板内（\(card.card.id)）")
+        tb.expect(!card.titleRect.intersects(card.iconRect), "卡片图标与标题不重叠（\(card.card.id)）")
+        for item in card.items {
+            tb.expect(card.frame.contains(item.chipRect), "条目在卡片内（\(card.card.id) / \(item.entry.title)）")
+            tb.expect(!item.keyRect.intersects(item.titleRect), "键帽与说明不重叠（\(item.entry.title)）")
+            tb.expect(item.titleRect.width > 0, "说明有可用宽度（\(item.entry.title)）")
+        }
+        for (i, a) in card.items.enumerated() {
+            for b in card.items[(i + 1)...] {
+                tb.expect(!a.chipRect.intersects(b.chipRect), "条目互不重叠（\(a.entry.title) / \(b.entry.title)）")
+            }
+        }
+    }
+    // 每个页面都要给出：遮罩工具 / 遮罩操作 / 遮罩微调 / 数值输入 / 文字编辑 / 贴图 / 历史 / 录制控制条 / 录屏预览与裁剪 / OCR / 取色
+    let cardIDs = Set(catalogCards.map(\.id))
+    for required in ["tools", "actions", "mask", "numeric", "text", "pin", "history", "record", "preview", "ocr", "color"] {
+        tb.expect(cardIDs.contains(required), "速查目录包含页面分组：\(required)")
+    }
+    tb.expect(Set(catalogCards.map(\.id)).count == catalogCards.count, "速查卡片 id 不重复")
+    tb.expect(catalogCards.allSatisfy { !$0.title.isEmpty && !$0.symbol.isEmpty && !$0.entries.isEmpty }, "卡片有标题 / 图标 / 条目")
+    tb.expect(catalogCards.flatMap(\.entries).allSatisfy { !$0.title.isEmpty && !$0.keys.isEmpty }, "每条都有说明和键位")
+    // 遮罩的工具 / 操作两条卡片必须把全部命令都列出来（不重不漏）
+    let toolCard = catalogCards.first { $0.id == "tools" }
+    let actionCard = catalogCards.first { $0.id == "actions" }
+    tb.expectEqual(toolCard?.entries.count, SelectionShortcuts.toolCommands.count, "速查列出全部工具命令")
+    tb.expectEqual(actionCard?.entries.count, SelectionShortcuts.actionCommands.count, "速查列出全部操作命令")
+    tb.expectEqual(Set((toolCard?.entries ?? []).map(\.keys)).count, SelectionShortcuts.toolCommands.count, "工具键位不重复")
+    tb.expectEqual(Set((actionCard?.entries ?? []).map(\.keys)).count, SelectionShortcuts.actionCommands.count, "操作键位不重复")
     tb.expect(help.panel.contains(help.titleRect), "速查标题在面板内")
     tb.expect(help.panel.contains(help.footerRect), "速查底部提示在面板内")
     let compact = ShortcutHelpLayoutBuilder.layout(in: CGRect(x: 0, y: 0, width: 320, height: 260))

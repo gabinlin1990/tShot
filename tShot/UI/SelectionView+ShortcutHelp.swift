@@ -311,7 +311,7 @@ extension SelectionView {
         let palette = PanelStyle.currentPalette
 
         // 面板：统一面板配色（Increase Contrast / Reduce Transparency 自动适配）
-        let panelPath = PanelStyle.panelPath(in: layout.panel, cornerRadius: 12,
+        let panelPath = PanelStyle.panelPath(in: layout.panel, cornerRadius: 16,
                                              borderWidth: palette.borderWidth)
         palette.fillColor.setFill()
         panelPath.fill()
@@ -320,32 +320,50 @@ extension SelectionView {
         panelPath.stroke()
 
         drawCentered(SelectionShortcuts.title(for: .help), in: layout.titleRect,
-                     font: .systemFont(ofSize: 14, weight: .semibold), color: palette.textPrimary)
-        drawLeftAligned(L10n.t("工具", "Tools"), in: layout.leftHeaderRect,
-                        font: .systemFont(ofSize: 11, weight: .medium),
-                        color: palette.textMuted)
-        drawLeftAligned(L10n.t("操作", "Actions"), in: layout.rightHeaderRect,
-                        font: .systemFont(ofSize: 11, weight: .medium),
-                        color: palette.textMuted)
+                     font: ShortcutHelpLayoutBuilder.helpTitleFont, color: palette.textPrimary)
 
-        for row in layout.rows {
-            drawLeftAligned(SelectionShortcuts.title(for: row.command), in: row.titleRect,
-                            font: .systemFont(ofSize: 12, weight: .regular),
-                            color: palette.textPrimary)
-            let key = NSAttributedString(string: SelectionShortcuts.displayString(for: row.command), attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: palette.textSecondary
-            ])
-            let keySize = key.size()
-            key.draw(at: CGPoint(x: row.keyRect.maxX - keySize.width,
-                                 y: row.keyRect.midY - keySize.height / 2))
+        let keyTextColor = TextBoxRenderer.contrastColor(for: palette.textPrimary)
+        for card in layout.cards {
+            // 卡片底：比面板略亮一档的圆角块 + 细描边
+            let cardPath = NSBezierPath(roundedRect: card.frame, xRadius: 10, yRadius: 10)
+            palette.buttonFillColor.setFill()
+            cardPath.fill()
+            palette.borderColor.setStroke()
+            cardPath.lineWidth = 1
+            cardPath.stroke()
+
+            // 卡片标题：SF Symbol 图标 + 标题
+            let symbolConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [palette.textSecondary]))
+            if let icon = NSImage(systemSymbolName: card.card.symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(symbolConfig) {
+                icon.draw(in: card.iconRect)
+            }
+            drawLeftAligned(card.card.title, in: card.titleRect,
+                            font: ShortcutHelpLayoutBuilder.cardTitleFont, color: palette.textPrimary)
+
+            for item in card.items {
+                // 键帽：白底圆角小块 + 深色等宽键名
+                let keyPath = NSBezierPath(roundedRect: item.keyRect, xRadius: 5, yRadius: 5)
+                palette.textPrimary.setFill()
+                keyPath.fill()
+                let key = NSAttributedString(string: item.entry.keys, attributes: [
+                    .font: ShortcutHelpLayoutBuilder.keyFont,
+                    .foregroundColor: keyTextColor
+                ])
+                let keySize = key.size()
+                key.draw(at: CGPoint(x: item.keyRect.midX - keySize.width / 2,
+                                     y: item.keyRect.midY - keySize.height / 2))
+                drawLeftAligned(item.entry.title, in: item.titleRect,
+                                font: ShortcutHelpLayoutBuilder.entryFont, color: palette.textPrimary)
+            }
         }
 
         let cancel = SelectionShortcuts.displayString(for: .cancel)
         let help = SelectionShortcuts.displayString(for: .help)
         let footer = L10n.t("按 %@ 或 %@ 关闭 · 点击任意处关闭", "%@ or %@ to close · Click anywhere to close", String(describing: (cancel)), String(describing: (help)))
         drawCentered(footer, in: layout.footerRect,
-                     font: .systemFont(ofSize: 11, weight: .regular),
+                     font: ShortcutHelpLayoutBuilder.helpFooterFont,
                      color: palette.textMuted)
     }
 
