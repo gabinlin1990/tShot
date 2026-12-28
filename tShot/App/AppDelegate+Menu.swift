@@ -23,7 +23,7 @@ extension AppDelegate {
         pauseRecordingItem.title = recordingFlow.isRecordingPaused
             ? L10n.t("继续录制", "Resume Recording")
             : L10n.t("暂停录制", "Pause Recording")
-        ocrItem.title = L10n.t("文字识别…", "OCR…")
+        ocrItem.title = L10n.t("文字 / 二维码识别…", "Text / QR Recognition…")
         pinItem.title = L10n.t("贴图最近一张", "Pin Latest Screenshot")
         historyItem.title = L10n.t("历史截图…", "Screenshot History…")
         recentItem.title = L10n.t("最近截图", "Recent Screenshots")

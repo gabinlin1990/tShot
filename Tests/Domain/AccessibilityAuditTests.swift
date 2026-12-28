@@ -252,7 +252,7 @@ func runAccessibilityAuditTests() -> Int {
     // ============================================================
 
     L10n.language = .simplifiedChinese
-    tb.expectEqual(AccessibilityLabels.ocrProgress(), "正在识别文字…", "中文：OCR 进度浮窗标签")
+    tb.expectEqual(AccessibilityLabels.ocrProgress(), "正在识别文字 / 二维码…", "中文：OCR 进度浮窗标签")
     tb.expectEqual(AccessibilityLabels.ocrResultTitle(isFast: false, isBarcode: false), "识别结果",
                    "中文：OCR 结果标题")
     tb.expectEqual(AccessibilityLabels.ocrResultTitle(isFast: true, isBarcode: false), "识别结果（快速档）",
@@ -304,7 +304,7 @@ func runAccessibilityAuditTests() -> Int {
                       "中文：录屏输出提示帮助（无文件）")
 
     L10n.language = .english
-    tb.expectEqual(AccessibilityLabels.ocrProgress(), "Recognizing text…", "英文：OCR 进度浮窗标签")
+    tb.expectEqual(AccessibilityLabels.ocrProgress(), "Recognizing text / QR codes…", "英文：OCR 进度浮窗标签")
     tb.expectEqual(AccessibilityLabels.ocrResultTitle(isFast: true, isBarcode: false), "Recognized Text (Fast)",
                    "英文：OCR 快速档标题")
     tb.expectEqual(AccessibilityLabels.ocrResultTitle(isFast: false, isBarcode: true), "Recognized Barcode",

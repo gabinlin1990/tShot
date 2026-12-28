@@ -510,7 +510,7 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.tip(for: .confirm, confirmAction: .save),
                   "Confirm & Save to File… (↩)\nRuns the action set in Capture → Confirm action",
                   "英文：确认悬停说明跟随确认动作（保存）")
-    tb.expectEqual(SC.tip(for: .ocr), "Recognize text in selection (O)\nRecognize text and QR codes / barcodes in the selection",
+    tb.expectEqual(SC.tip(for: .ocr), "Recognize text or QR code (O)\nRecognize text and QR codes / barcodes in the selection",
                   "英文：OCR 悬停说明带 O")
     tb.expectEqual(SC.tip(for: .longCapture),
                   "Scrolling capture (scroll & stitch) (S)\nScroll and stitch into a long screenshot",

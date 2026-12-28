@@ -243,7 +243,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         copyButton.toolTip = L10n.t("复制当前截图（回车）", "Copy this screenshot (Return)")
         pinButton.title = L10n.t("贴到屏幕", "Pin to Screen")
         pinButton.toolTip = L10n.t("把这张图钉在屏幕上", "Pin this image to the screen")
-        ocrButton.title = L10n.t("文字识别", "OCR")
+        ocrButton.title = L10n.t("文字 / 二维码", "Text / QR")
         ocrButton.toolTip = L10n.t("识别这张图里的文字（O）", "Recognize text in this image (O)")
         closeButton.title = L10n.t("关闭", "Close")
         emptyTitle.stringValue = L10n.t("暂无历史截图", "No screenshot history yet")
@@ -475,7 +475,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         editItem.target = self
         editItem.isEnabled = editable
         menu.addItem(editItem)
-        let ocrItem = NSMenuItem(title: L10n.t("文字识别", "Text Recognition"), action: #selector(recognizeSelected), keyEquivalent: "")
+        let ocrItem = NSMenuItem(title: L10n.t("文字 / 二维码识别", "Text / QR Recognition"), action: #selector(recognizeSelected), keyEquivalent: "")
         ocrItem.target = self
         menu.addItem(ocrItem)
         menu.addItem(.separator())

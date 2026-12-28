@@ -472,7 +472,7 @@ extension SettingsWindowController {
                     (L10n.t("窗口录屏", "Window Recording"), self.windowRecordingRecorder, #selector(self.resetWindowRecordingToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("贴图", "Pin"), self.pinRecorder, #selector(self.resetPinToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("历史截图", "History"), self.historyRecorder, #selector(self.resetHistoryToDefault), L10n.t("恢复默认", "Default")),
-                    (L10n.t("文字识别", "OCR"), self.ocrRecorder, #selector(self.resetOCRToDefault), L10n.t("恢复默认", "Default")),
+                    (L10n.t("文字 / 二维码识别", "Text / QR Recognition"), self.ocrRecorder, #selector(self.resetOCRToDefault), L10n.t("恢复默认", "Default")),
                     (L10n.t("取色", "Color picker"), self.colorPickerRecorder, #selector(self.resetColorPickerToDefault), L10n.t("恢复默认", "Default"))
                 ]
                 for row in rows {
@@ -834,7 +834,7 @@ extension SettingsWindowController {
 
     private func ocrSections(width: CGFloat) -> [SettingsSectionSpec] {
         [
-            makeSection(L10n.t("文字识别", "Text Recognition"), width: width) { b in
+            makeSection(L10n.t("文字 / 二维码识别", "Text / QR Recognition"), width: width) { b in
                 self.addPopupRow(to: b, label: L10n.t("识别精度", "Recognition accuracy"),
                                  popup: self.ocrLevelPopup, popupWidth: 210,
                                  titles: OCROptionsStore.selectableLevels.map { OCROptionsStore.title(for: $0) },
