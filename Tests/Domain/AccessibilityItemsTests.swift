@@ -527,7 +527,7 @@ func runAccessibilityItemsTests() -> Int {
                                                            recentColors: [recentRed, recentBlue])
     tb.expectEqual(recentItems.count, 2, "色盘最近用色：2 个色块项")
     tb.expectEqual(recentItems.map(\.role), [.button, .button], "最近用色色块都是按钮")
-    tb.expectEqual(aItem(recentItems, id: "picker.recent.0")?.label, "最近取色 1", "中文：最近用色色块标签")
+    tb.expectEqual(aItem(recentItems, id: "picker.recent.0")?.label, "常用色 1", "中文：常用色色块标签")
     tb.expectEqual(aItem(recentItems, id: "picker.recent.0")?.value, "#FF0000", "最近用色色块 value = HEX 色值")
     tb.expectEqual(aItem(recentItems, id: "picker.recent.1")?.frame, pickerWithRecent.recentSwatchRects[1],
                    "最近用色色块 frame = 布局矩形")

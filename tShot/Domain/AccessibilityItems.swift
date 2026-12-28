@@ -996,14 +996,14 @@ enum AccessibilityItems {
         }
     }
 
-    /// 色盘底部的最近用色色块（点一下套用该颜色并收起色盘）
+    /// 色盘底部的常用色色块（点一下套用该颜色并收起色盘）
     static func pickerRecentItems(layout: SelectionPickerLayout, recentColors: [NSColor]) -> [AccessibilityItem] {
         var items: [AccessibilityItem] = []
         for (index, rect) in layout.recentSwatchRects.enumerated() where recentColors.indices.contains(index) {
             items.append(AccessibilityItem(
                 id: "picker.recent.\(index)",
                 role: .button,
-                label: "\(L10n.t("最近取色", "Recent colors")) \(index + 1)",
+                label: "\(L10n.t("常用色", "Frequent colors")) \(index + 1)",
                 value: hexString(recentColors[index]),
                 frame: rect,
                 action: .pickerPickRecentColor(index)
