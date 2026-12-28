@@ -441,44 +441,48 @@ struct ShelfStore {
     }
 
     /// 文件写好后的统一收尾：建条目 → 插到最前 → 存索引 → 超上限删最旧 → 成品预算清理 → 发变更通知
+    /// （索引的读改写整段在写锁里；通知在锁外发，别让观察者被锁住）
     private func finalizeAdd(id: String, fileName: String,
                              pixelWidth: Int, pixelHeight: Int, pointSize: CGSize,
                              createdAt: Date, maxCount: Int,
                              naming: FileNameContext = .empty,
                              finalBudgetBytes: Int64 = ShelfStore.defaultFinalBudgetBytes) -> ShelfEntry? {
-        let width = pointSize.width > 0 ? pointSize.width : CGFloat(pixelWidth) / 2
-        let height = pointSize.height > 0 ? pointSize.height : CGFloat(pixelHeight) / 2
-        let entry = ShelfEntry(
-            id: id,
-            fileName: fileName,
-            createdAt: createdAt,
-            pixelWidth: pixelWidth,
-            pixelHeight: pixelHeight,
-            pointWidth: Double(width),
-            pointHeight: Double(height),
-            naming: naming == .empty ? nil : naming
-        )
-        var list = entries()
-        list.insert(entry, at: 0)
-        let limit = Self.clampedMaxCount(maxCount)
-        // 超上限的条目先从索引里剔掉，等索引写成功后再删它们的文件：
-        // 顺序不能反 —— 先删文件再写索引的话，索引写失败就成了「索引里还在、文件已经没了」的幽灵条目。
-        var evicted: [ShelfEntry] = []
-        while list.count > limit {
-            evicted.append(list.removeLast())
+        let added = withWriteLock { () -> ShelfEntry? in
+            let width = pointSize.width > 0 ? pointSize.width : CGFloat(pixelWidth) / 2
+            let height = pointSize.height > 0 ? pointSize.height : CGFloat(pixelHeight) / 2
+            let entry = ShelfEntry(
+                id: id,
+                fileName: fileName,
+                createdAt: createdAt,
+                pixelWidth: pixelWidth,
+                pixelHeight: pixelHeight,
+                pointWidth: Double(width),
+                pointHeight: Double(height),
+                naming: naming == .empty ? nil : naming
+            )
+            var list = entries()
+            list.insert(entry, at: 0)
+            let limit = Self.clampedMaxCount(maxCount)
+            // 超上限的条目先从索引里剔掉，等索引写成功后再删它们的文件：
+            // 顺序不能反 —— 先删文件再写索引的话，索引写失败就成了「索引里还在、文件已经没了」的幽灵条目。
+            var evicted: [ShelfEntry] = []
+            while list.count > limit {
+                evicted.append(list.removeLast())
+            }
+            guard saveEntries(list) else {
+                // 索引没写上：回滚刚写进目录的成品 PNG 并报失败，别留一个谁也指不到的孤儿文件
+                if let url = containedFileURL(fileName) { try? FileManager.default.removeItem(at: url) }
+                return nil
+            }
+            for dropped in evicted {
+                removeFiles(id: dropped.id, fileName: dropped.fileName)
+            }
+            // 成品 PNG 总字节预算：超了从最旧开始淘汰（保留最新一条 / 当前条目），同步删掉对应文档与源图
+            _ = pruneFinalsIfNeeded(protecting: entry.id, maxBytes: finalBudgetBytes)
+            return entry
         }
-        guard saveEntries(list) else {
-            // 索引没写上：回滚刚写进目录的成品 PNG 并报失败，别留一个谁也指不到的孤儿文件
-            if let url = containedFileURL(fileName) { try? FileManager.default.removeItem(at: url) }
-            return nil
-        }
-        for dropped in evicted {
-            removeFiles(id: dropped.id, fileName: dropped.fileName)
-        }
-        // 成品 PNG 总字节预算：超了从最旧开始淘汰（保留最新一条 / 当前条目），同步删掉对应文档与源图
-        _ = pruneFinalsIfNeeded(protecting: entry.id, maxBytes: finalBudgetBytes)
-        postDidChange()
-        return entry
+        if added != nil { postDidChange() }
+        return added
     }
 
     // MARK: - 路径拼装（全部收敛到这里，防止拼到暂存目录之外）
@@ -571,6 +575,19 @@ struct ShelfStore {
                         sourceImageData: Data?,
                         sourcePixelSize: CGSize? = nil,
                         to entryID: String) -> Bool {
+        let attached = withWriteLock { () -> Bool in
+            attachDocumentLocked(draft, sourceImageData: sourceImageData,
+                                 sourcePixelSize: sourcePixelSize, to: entryID)
+        }
+        if attached { postDidChange() }
+        return attached
+    }
+
+    /// `attachDocument` 的持锁实现（调用方已持写锁；不发通知，由外层统一发）
+    private func attachDocumentLocked(_ draft: CaptureDocumentDraft,
+                                      sourceImageData: Data?,
+                                      sourcePixelSize: CGSize?,
+                                      to entryID: String) -> Bool {
         let list = entries()
         guard let entry = list.first(where: { $0.id == entryID }) else { return false }
         let document: CaptureDocument
@@ -621,7 +638,6 @@ struct ShelfStore {
             return false
         }
         _ = pruneSourcesIfNeeded(protecting: entryID)
-        postDidChange()
         return true
     }
 
@@ -635,6 +651,22 @@ struct ShelfStore {
                         pointSize: CGSize,
                         for entryID: String,
                         finalBudgetBytes: Int64 = ShelfStore.defaultFinalBudgetBytes) -> ShelfEntry? {
+        let updated = withWriteLock { () -> ShelfEntry? in
+            updateDocumentLocked(draft, image: image, pointSize: pointSize,
+                                 entryID: entryID, finalBudgetBytes: finalBudgetBytes)
+        }
+        if updated != nil { postDidChange() }
+        return updated
+    }
+
+    /// `updateDocument` 的持锁实现（调用方已持写锁；不发通知，由外层统一发）：
+    /// 索引的读 — 改 — 写与成品 / 文档 / 源图的两阶段替换必须在同一把锁里，
+    /// 否则并发的 `add` 会用旧列表覆盖掉这里的 `revision +1`（历史窗口缩略图不刷新），或反过来被这里覆盖掉新截图。
+    private func updateDocumentLocked(_ draft: CaptureDocumentDraft,
+                                      image: CGImage,
+                                      pointSize: CGSize,
+                                      entryID: String,
+                                      finalBudgetBytes: Int64) -> ShelfEntry? {
         var list = entries()
         guard let index = list.firstIndex(where: { $0.id == entryID }),
               let existing = document(for: list[index]) else { return nil }
@@ -776,7 +808,6 @@ struct ShelfStore {
         }
         _ = pruneFinalsIfNeeded(protecting: entryID, maxBytes: finalBudgetBytes)
         _ = pruneSourcesIfNeeded(protecting: entryID)
-        postDidChange()
         return updated
     }
 
@@ -908,25 +939,27 @@ struct ShelfStore {
     @discardableResult
     func pruneSourcesIfNeeded(protecting entryID: String? = nil, maxBytes: Int? = nil,
                               defaults: UserDefaults = .standard) -> Int {
-        let budget = maxBytes ?? Self.loadSourceBudgetBytes(defaults: defaults)
-        let items = extraSourceItems()
-        var total = items.reduce(Int64(0)) { $0 + $1.bytes }
-        guard total > Int64(max(budget, 0)) else { return 0 }
-        // items 最新在前：第一项（最新源图）+ 指定保护项不清理
-        var protected: Set<String> = []
-        if let newest = items.first?.entryID { protected.insert(newest) }
-        if let entryID { protected.insert(entryID) }
-        var evicted = 0
-        let fm = FileManager.default
-        for item in items.reversed() {          // 从最旧开始清理
-            guard total > Int64(budget) else { break }
-            guard !protected.contains(item.entryID) else { continue }
-            if let url = containedImageReferenceURL(item.sourceFile) { try? fm.removeItem(at: url) }
-            try? fm.removeItem(at: documentURL(id: item.entryID))
-            total -= item.bytes
-            evicted += 1
+        withWriteLock {
+            let budget = maxBytes ?? Self.loadSourceBudgetBytes(defaults: defaults)
+            let items = extraSourceItems()
+            var total = items.reduce(Int64(0)) { $0 + $1.bytes }
+            guard total > Int64(max(budget, 0)) else { return 0 }
+            // items 最新在前：第一项（最新源图）+ 指定保护项不清理
+            var protected: Set<String> = []
+            if let newest = items.first?.entryID { protected.insert(newest) }
+            if let entryID { protected.insert(entryID) }
+            var evicted = 0
+            let fm = FileManager.default
+            for item in items.reversed() {          // 从最旧开始清理
+                guard total > Int64(budget) else { break }
+                guard !protected.contains(item.entryID) else { continue }
+                if let url = containedImageReferenceURL(item.sourceFile) { try? fm.removeItem(at: url) }
+                try? fm.removeItem(at: documentURL(id: item.entryID))
+                total -= item.bytes
+                evicted += 1
+            }
+            return evicted
         }
-        return evicted
     }
 
     // MARK: - 成品 PNG 容量预算（总字节；源图预算只清源图 / 文档，不动成品）
@@ -955,41 +988,43 @@ struct ShelfStore {
     @discardableResult
     func pruneFinalsIfNeeded(protecting entryID: String? = nil,
                              maxBytes: Int64 = ShelfStore.defaultFinalBudgetBytes) -> Int {
-        let list = entries()
-        guard let newest = list.first else { return 0 }
-        let fm = FileManager.default
-        var sizes: [String: Int64] = [:]
-        var total: Int64 = 0
-        for entry in list {
-            guard let url = containedFileURL(entry.fileName),
-                  let attributes = try? fm.attributesOfItem(atPath: url.path),
-                  (attributes[.type] as? FileAttributeType) == .typeRegular,
-                  let size = attributes[.size] as? NSNumber else { continue }
-            let bytes = max(0, size.int64Value)
-            sizes[entry.id] = bytes
-            total += bytes
+        withWriteLock {
+            let list = entries()
+            guard let newest = list.first else { return 0 }
+            let fm = FileManager.default
+            var sizes: [String: Int64] = [:]
+            var total: Int64 = 0
+            for entry in list {
+                guard let url = containedFileURL(entry.fileName),
+                      let attributes = try? fm.attributesOfItem(atPath: url.path),
+                      (attributes[.type] as? FileAttributeType) == .typeRegular,
+                      let size = attributes[.size] as? NSNumber else { continue }
+                let bytes = max(0, size.int64Value)
+                sizes[entry.id] = bytes
+                total += bytes
+            }
+            let budget = max(0, maxBytes)
+            guard total > budget else { return 0 }
+            var protected: Set<String> = [newest.id]
+            if let entryID { protected.insert(entryID) }
+            var evicted: [ShelfEntry] = []
+            var evictedIDs = Set<String>()
+            // 列表最新在前：从最旧（末尾）往前淘汰；保护最新一条与本次操作条目
+            for entry in list.reversed() {
+                guard total > budget else { break }
+                guard !protected.contains(entry.id) else { continue }
+                evictedIDs.insert(entry.id)
+                evicted.append(entry)
+                total -= sizes[entry.id] ?? 0
+            }
+            guard !evicted.isEmpty else { return 0 }
+            let kept = list.filter { !evictedIDs.contains($0.id) }
+            guard saveEntries(kept) else { return 0 }
+            for entry in evicted {
+                removeFiles(id: entry.id, fileName: entry.fileName)
+            }
+            return evicted.count
         }
-        let budget = max(0, maxBytes)
-        guard total > budget else { return 0 }
-        var protected: Set<String> = [newest.id]
-        if let entryID { protected.insert(entryID) }
-        var evicted: [ShelfEntry] = []
-        var evictedIDs = Set<String>()
-        // 列表最新在前：从最旧（末尾）往前淘汰；保护最新一条与本次操作条目
-        for entry in list.reversed() {
-            guard total > budget else { break }
-            guard !protected.contains(entry.id) else { continue }
-            evictedIDs.insert(entry.id)
-            evicted.append(entry)
-            total -= sizes[entry.id] ?? 0
-        }
-        guard !evicted.isEmpty else { return 0 }
-        let kept = list.filter { !evictedIDs.contains($0.id) }
-        guard saveEntries(kept) else { return 0 }
-        for entry in evicted {
-            removeFiles(id: entry.id, fileName: entry.fileName)
-        }
-        return evicted.count
     }
 
     /// 启动 / 手动回收暂存目录里的孤儿文件：索引可正常读取时，把顶层不再被任何条目引用的
@@ -1001,40 +1036,42 @@ struct ShelfStore {
     func reclaimOrphans(olderThan maxAge: TimeInterval = 24 * 60 * 60,
                         now: Date = Date(),
                         fileManager fm: FileManager = .default) -> Int {
-        let loaded = loadIndex()
-        guard !loaded.needsBackup else { return 0 }
-        var referenced = Set<String>()
-        for entry in loaded.entries {
-            referenced.insert(entry.fileName.lowercased())
-            referenced.insert(documentURL(id: entry.id).lastPathComponent.lowercased())
-            referenced.insert(sourceImageURL(id: entry.id).lastPathComponent.lowercased())
-        }
-        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return 0 }
-        let threshold = max(maxAge, 0)
-        let orphanDir = directory.appendingPathComponent("orphans", isDirectory: true)
-        var moved = 0
-        for name in names {
-            guard Self.isSafeFileName(name) || Self.isSafeDocFileName(name) || Self.isSafeSourceFileName(name),
-                  !referenced.contains(name.lowercased()) else { continue }
-            let url = directory.appendingPathComponent(name)
-            guard let attributes = try? fm.attributesOfItem(atPath: url.path),
-                  (attributes[.type] as? FileAttributeType) == .typeRegular,
-                  let modified = attributes[.modificationDate] as? Date,
-                  now.timeIntervalSince(modified) >= threshold else { continue }
-            do {
-                try fm.createDirectory(at: orphanDir, withIntermediateDirectories: true)
-                var target = orphanDir.appendingPathComponent(name)
-                if fm.fileExists(atPath: target.path) {
-                    let stamp = Int(now.timeIntervalSince1970)
-                    target = orphanDir.appendingPathComponent("\(stamp)-\(UUID().uuidString.prefix(8))-\(name)")
-                }
-                try fm.moveItem(at: url, to: target)
-                moved += 1
-            } catch {
-                continue
+        withWriteLock {
+            let loaded = loadIndex()
+            guard !loaded.needsBackup else { return 0 }
+            var referenced = Set<String>()
+            for entry in loaded.entries {
+                referenced.insert(entry.fileName.lowercased())
+                referenced.insert(documentURL(id: entry.id).lastPathComponent.lowercased())
+                referenced.insert(sourceImageURL(id: entry.id).lastPathComponent.lowercased())
             }
+            guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return 0 }
+            let threshold = max(maxAge, 0)
+            let orphanDir = directory.appendingPathComponent("orphans", isDirectory: true)
+            var moved = 0
+            for name in names {
+                guard Self.isSafeFileName(name) || Self.isSafeDocFileName(name) || Self.isSafeSourceFileName(name),
+                      !referenced.contains(name.lowercased()) else { continue }
+                let url = directory.appendingPathComponent(name)
+                guard let attributes = try? fm.attributesOfItem(atPath: url.path),
+                      (attributes[.type] as? FileAttributeType) == .typeRegular,
+                      let modified = attributes[.modificationDate] as? Date,
+                      now.timeIntervalSince(modified) >= threshold else { continue }
+                do {
+                    try fm.createDirectory(at: orphanDir, withIntermediateDirectories: true)
+                    var target = orphanDir.appendingPathComponent(name)
+                    if fm.fileExists(atPath: target.path) {
+                        let stamp = Int(now.timeIntervalSince1970)
+                        target = orphanDir.appendingPathComponent("\(stamp)-\(UUID().uuidString.prefix(8))-\(name)")
+                    }
+                    try fm.moveItem(at: url, to: target)
+                    moved += 1
+                } catch {
+                    continue
+                }
+            }
+            return moved
         }
-        return moved
     }
 
     /// 设置页调整上限 / 手动清理（Enforce）入口：按当前设置清理超预算的最旧源图并发通知刷新历史窗口
@@ -1086,14 +1123,16 @@ struct ShelfStore {
     /// 不存在 / 索引写失败 / 文件删不掉都返回 false（失败写日志，调用方据此提示用户）
     @discardableResult
     func remove(id: String) -> Bool {
-        var list = entries()
-        guard let index = list.firstIndex(where: { $0.id == id }) else { return false }
-        let entry = list.remove(at: index)
-        // 先写索引再删文件：索引写失败时条目与文件都还在，不会留下「索引里有、文件已经没了」的幽灵条目
-        guard saveEntries(list) else { return false }
-        let filesRemoved = removeFiles(id: entry.id, fileName: entry.fileName)
-        postDidChange()
-        return filesRemoved
+        let outcome = withWriteLock { () -> (posts: Bool, filesRemoved: Bool) in
+            var list = entries()
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return (false, false) }
+            let entry = list.remove(at: index)
+            // 先写索引再删文件：索引写失败时条目与文件都还在，不会留下「索引里有、文件已经没了」的幽灵条目
+            guard saveEntries(list) else { return (false, false) }
+            return (true, removeFiles(id: entry.id, fileName: entry.fileName))
+        }
+        if outcome.posts { postDidChange() }
+        return outcome.filesRemoved
     }
 
     /// 清空全部暂存（索引 + 所有成品 / 文档 / 源图）。
@@ -1101,49 +1140,79 @@ struct ShelfStore {
     /// - Returns: 是否全部删干净（索引删不掉 / 有暂存文件删不掉 → false，调用方应提示用户）
     @discardableResult
     func clear() -> Bool {
-        let fm = FileManager.default
-        let loaded = loadIndex()
-        if loaded.needsBackup {
-            backupCorruptIndex()
-        }
-        var allRemoved = true
-        if fm.fileExists(atPath: indexURL.path) {
-            do {
-                try fm.removeItem(at: indexURL)
-            } catch {
-                shelfStoreLogger.error("清空暂存：删除索引失败 \(indexURL.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）；暂存文件保留")
-                allRemoved = false
+        let allRemoved = withWriteLock { () -> Bool in
+            let fm = FileManager.default
+            let loaded = loadIndex()
+            if loaded.needsBackup {
+                backupCorruptIndex()
             }
-        }
-        guard !fm.fileExists(atPath: indexURL.path) else { return false }
-        for entry in loaded.entries {
-            if !removeFiles(id: entry.id, fileName: entry.fileName) { allRemoved = false }
-        }
-        // 坏索引 / 孤儿残留：按已知安全文件名扫描顶层目录一并清掉（不碰 index.corrupt-* 备份与隐藏临时文件）
-        do {
-            let names = try fm.contentsOfDirectory(atPath: directory.path)
-            for name in names {
-                guard Self.isSafeFileName(name) || Self.isSafeDocFileName(name) || Self.isSafeSourceFileName(name) else {
-                    continue
-                }
-                let url = directory.appendingPathComponent(name)
+            var allRemoved = true
+            if fm.fileExists(atPath: indexURL.path) {
                 do {
-                    try fm.removeItem(at: url)
+                    try fm.removeItem(at: indexURL)
                 } catch {
-                    if let cocoa = error as? CocoaError, cocoa.code == .fileNoSuchFile { continue }
-                    shelfStoreLogger.error("清空暂存：删除残留文件失败 \(url.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+                    shelfStoreLogger.error("清空暂存：删除索引失败 \(indexURL.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）；暂存文件保留")
                     allRemoved = false
                 }
             }
-        } catch {
-            // 暂存目录还没建过不算失败
-            if fm.fileExists(atPath: directory.path) {
-                shelfStoreLogger.error("清空暂存：无法读取暂存目录 \(directory.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
-                allRemoved = false
+            guard !fm.fileExists(atPath: indexURL.path) else { return false }
+            for entry in loaded.entries {
+                if !removeFiles(id: entry.id, fileName: entry.fileName) { allRemoved = false }
             }
+            // 坏索引 / 孤儿残留：按已知安全文件名扫描顶层目录一并清掉（不碰 index.corrupt-* 备份与隐藏临时文件）
+            do {
+                let names = try fm.contentsOfDirectory(atPath: directory.path)
+                for name in names {
+                    guard Self.isSafeFileName(name) || Self.isSafeDocFileName(name) || Self.isSafeSourceFileName(name) else {
+                        continue
+                    }
+                    let url = directory.appendingPathComponent(name)
+                    do {
+                        try fm.removeItem(at: url)
+                    } catch {
+                        if let cocoa = error as? CocoaError, cocoa.code == .fileNoSuchFile { continue }
+                        shelfStoreLogger.error("清空暂存：删除残留文件失败 \(url.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+                        allRemoved = false
+                    }
+                }
+            } catch {
+                // 暂存目录还没建过不算失败
+                if fm.fileExists(atPath: directory.path) {
+                    shelfStoreLogger.error("清空暂存：无法读取暂存目录 \(directory.path, privacy: .private)（\(error.localizedDescription, privacy: .private)）")
+                    allRemoved = false
+                }
+            }
+            return allRemoved
         }
         postDidChange()
         return allRemoved
     }
 
+    // MARK: - 并发互斥（索引「整份读 → 改 → 整份写」的临界区）
+
+    /// 暂存索引 / 文件的写锁。
+    ///
+    /// 为什么必须互斥：`add` / `finalizeAdd` / `updateDocument` / `remove` / `clear` / `reclaimOrphans` /
+    /// `prune*` 都是「整份读索引 → 改 → 整份写回 index.json」。写的人分两路：
+    /// - 后台：截图 / 长截图在 `CaptureOutputWork.shelfQueue` 上串行调用；
+    /// - 主线程：历史重编辑（`DocumentEditFlowController`）、历史窗口删除（`HistoryWindowController`）、
+    ///   状态栏菜单增删（`AppDelegate+Menu`）、设置页清理（`SettingsWindowController`）**直接**调用，不走那条队列。
+    /// 两路并发时后写的会用自己读到的旧列表覆盖先写的：刚截的图从历史列表 / 暂存菜单里消失
+    /// （PNG 于是变孤儿，还会被 `reclaimOrphans` 挪进 `orphans/`），或丢掉 `revision +1` 让历史缩略图不刷新。
+    ///
+    /// 为什么挂在类型上：`ShelfStore` 是 struct，每个调用点都 `ShelfStore()` 新建一个实例，
+    /// 实例属性各锁各的等于没锁 —— 必须所有实例共用同一把。
+    /// 为什么用递归锁：入口内部会继续调 `entries()` / `document(for:)` / `pruneFinalsIfNeeded` 等
+    /// 已上同一把锁的方法（同一线程重入），递归锁不会自锁死。
+    /// 为什么只读查询不加锁：索引与文件都是原子写（`Data.write(options: .atomic)` / 临时文件 + 替换），
+    /// 读者看到的要么是旧的一份、要么是新的一份，不会读到半截；不加锁也就不会让主线程刷菜单 / 历史网格时被后台写盘卡住。
+    /// 持锁期间不回调外部：变更通知统一在**锁外**发（见各入口的 `postDidChange()`）。
+    private static let writeLock = NSRecursiveLock()
+
+    /// 在写锁内执行「读索引 → 改 → 写索引」（可嵌套重入；`body` 内不要回调外部、不要做 `DispatchQueue.*.sync`）
+    private func withWriteLock<T>(_ body: () -> T) -> T {
+        Self.writeLock.lock()
+        defer { Self.writeLock.unlock() }
+        return body()
+    }
 }

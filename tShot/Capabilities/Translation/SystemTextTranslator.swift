@@ -5,13 +5,17 @@ import Translation
 
 /// 系统翻译引擎（macOS 15+）：用 Translation 框架的设备端模型（语言包与系统「翻译」App 共享）。
 /// - macOS 15…25 上 TranslationSession 只能从 SwiftUI `.translationTask` 拿到，
-///   所以每次翻译在 `hostView` 里临时挂一个透明 SwiftUI 宿主，翻译完就移除。
+///   所以每次翻译在调用方给的宿主视图里临时挂一个透明 SwiftUI 宿主，翻译完就移除。
 /// - 首次使用未下载的语言包时，系统会自己弹出下载授权与进度（这一步需要网络，App 本身不发网络请求）。
 @available(macOS 15.0, *)
 @MainActor
 final class SystemTextTranslator: TextTranslating {
-    let hostView: NSView = TranslationHostContainerView()
     var isSupported: Bool { true }
+
+    /// 每次都新建：主面板与译文浮窗各拿一份自己的宿主（共用一个会被 `addSubview` 从旧父视图摘走）
+    func makeHostView() -> NSView {
+        TranslationHostViews.make()
+    }
 
     func availability(of direction: TranslationDirection, text: String) async -> TranslationAvailability {
         let availability = LanguageAvailability()
@@ -31,7 +35,7 @@ final class SystemTextTranslator: TextTranslating {
         return Self.map(status)
     }
 
-    func translate(_ text: String, direction: TranslationDirection) async throws -> String {
+    func translate(_ text: String, direction: TranslationDirection, in host: NSView) async throws -> String {
         let plan = TranslationBatchPlanner.plan(for: text)
         guard !plan.requests.isEmpty else { return text }
         let requests = plan.requests.map {
@@ -44,7 +48,7 @@ final class SystemTextTranslator: TextTranslating {
         let run = TranslationHostRun()
         let translations: [String: String] = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: String], Error>) in
-                run.start(in: hostView, configuration: configuration, requests: requests,
+                run.start(in: host, configuration: configuration, requests: requests,
                           continuation: continuation)
             }
         } onCancel: {
@@ -155,9 +159,4 @@ private struct TranslationTaskHostView: View {
         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         return .failed(message)
     }
-}
-
-/// 宿主容器：不拦截鼠标事件（浮窗里的按钮 / 文本选择照常工作）
-private final class TranslationHostContainerView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
