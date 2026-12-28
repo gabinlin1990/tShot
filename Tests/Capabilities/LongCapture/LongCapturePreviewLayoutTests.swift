@@ -16,7 +16,7 @@ func runLongCapturePreviewLayoutTests() -> Int {
     let selection = CGRect(x: 400, y: 200, width: 500, height: 300)
     let left = LongCapturePreviewLayout.panelFrame(selectionScreen: selection, screen: screen)
     tb.expectClose(left.width, 264, "面板宽 264（放得下四个按钮）")
-    tb.expectClose(left.height, 426, "面板高 426（多一行自动滚动开关）")
+    tb.expectClose(left.height, 392, "面板高 392（预览视口 240 + 标题 / 方向 / 状态 / 警告 / 按钮行）")
     tb.expectClose(left.maxX, 400 - 12, "面板右边距选区 12（放左侧）")
     tb.expectClose(left.minX, 124, "面板左边 x = 400 - 12 - 264")
     tb.expectClose(left.midY, selection.midY, "垂直居中对齐选区")
@@ -90,7 +90,7 @@ func runLongCapturePreviewLayoutTests() -> Int {
     tb.expectEqual(LongCapturePreviewLayout.previewDrawRect(canvasSize: CGSize(width: 0, height: 100), viewport: viewport), .zero, "宽 0 → 零矩形")
 
     // ============================================================
-    // MARK: - 面板内部区域（264 × 426）
+    // MARK: - 面板内部区域（264 × 392）
     // ============================================================
 
     let panelBounds = CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize)
@@ -98,32 +98,18 @@ func runLongCapturePreviewLayoutTests() -> Int {
 
     for (name, rect) in [("标题", rects.title), ("方向", rects.direction), ("预览", rects.preview),
                          ("状态", rects.status), ("警告", rects.warning),
-                         ("自动滚动", rects.autoScrollButton),
                          ("完成", rects.finishButton), ("贴图", rects.pinButton),
                          ("保存", rects.saveButton), ("取消", rects.cancelButton)] {
         tb.expect(panelBounds.contains(rect), "\(name) 区域在面板内")
         tb.expect(rect.width > 0 && rect.height > 0, "\(name) 区域尺寸有效")
     }
 
-    // 从上到下：标题 > 方向 > 预览 > 警告 > 状态 > 自动滚动 > 按钮行
+    // 从上到下：标题 > 方向 > 预览 > 警告 > 状态 > 按钮行
     tb.expect(rects.title.minY > rects.direction.maxY, "标题在方向上面")
     tb.expect(rects.direction.minY > rects.preview.maxY, "方向在预览上面")
     tb.expect(rects.preview.minY > rects.warning.maxY, "预览在警告上面")
     tb.expect(rects.warning.minY > rects.status.maxY, "警告在状态上面")
-    tb.expect(rects.status.minY > rects.autoScrollButton.maxY, "状态在自动滚动开关上面")
-    tb.expect(rects.autoScrollButton.minY > rects.finishButton.maxY, "自动滚动开关在按钮行上面")
-
-    // 自动滚动开关：按钮行上方整行，和其它按钮风格一致（同高、同内边距、不重叠）
-    tb.expectClose(rects.autoScrollButton.height, 28, "自动滚动开关和按钮同高 28")
-    tb.expectClose(rects.autoScrollButton.minX, 12, "自动滚动开关贴左内边距 12")
-    tb.expectClose(rects.autoScrollButton.maxX, panelBounds.maxX - 12, "自动滚动开关贴右内边距 12")
-    tb.expectClose(rects.autoScrollButton.width, 240, "自动滚动开关占满面板内容宽")
-    tb.expect(!rects.autoScrollButton.intersects(rects.finishButton), "自动滚动开关不压住完成按钮")
-    tb.expect(!rects.autoScrollButton.intersects(rects.preview), "自动滚动开关不压住预览视口")
-    tb.expect(!rects.autoScrollButton.intersects(rects.status), "自动滚动开关不压住状态行")
-    tb.expect(!rects.autoScrollButton.intersects(rects.warning), "自动滚动开关不压住警告行")
-    // 「停止滚动」四个字在 12pt 下约 48 点，整行 240 点绰绰有余
-    tb.expect(rects.autoScrollButton.width >= 120, "自动滚动开关够宽（放得下「停止滚动」）")
+    tb.expect(rects.status.minY > rects.finishButton.maxY, "状态在按钮行上面")
 
     // 按钮同一行、从左到右：完成 → 贴图 → 保存 → 取消，间距 6
     tb.expectEqual(rects.finishButton.midY, rects.cancelButton.midY, "四个按钮同一行")

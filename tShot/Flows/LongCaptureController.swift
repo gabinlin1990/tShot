@@ -9,9 +9,7 @@ private let longCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?
 /// 长截图模式的 AppKit 侧编排：
 /// 遮罩退场、把屏幕还给原 App → 连续抓选区画面 → LongCaptureSession 自动识别方向并拼接 →
 /// 选区边框 + 左侧悬浮面板实时预览 → 完成（剪贴板）/ 贴图 / 保存（NSSavePanel）/ 取消。
-/// 面板上还有「自动滚动」开关：只往系统里发滚轮事件（`AutoScrollEventPoster`），
-/// 节奏由 `AutoScrollPlan` 按会话状态自适应；抓帧 / 拼接仍然完全走上面那套流程。
-/// 所有退出路径都走 `finish()`：停掉自动滚动与流 / 监测、关掉悬浮窗、回调 `onFinish`。
+/// 所有退出路径都走 `finish()`：停掉流与滚轮监测、关掉悬浮窗、回调 `onFinish`。
 ///
 /// 两条抓帧路径（`LongCaptureStreamFeature` 开关；默认走流，不可用时自动回退轮询）：
 /// 1. **流式（默认）**：会话期间一条 `SCStream`（`ScreenRegionStreamCapturer`：`sourceRect` 只抓选区、
@@ -36,7 +34,7 @@ private let longCaptureLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?
 ///   抓帧节奏走 `pacerLock`，帧队列走 `frameQueueLock`，PTS 环由 `StreamFramePipeline` 内部加锁
 ///   （回调线程入环、`workQueue` 消费），流式抓帧源走 `streamLock`，轮询抓帧源走 `capturerLock`，
 ///   流帧像素尺寸走 `streamPixelSizeLock`，会话状态 / 诊断计数只在 `workQueue` 上读写，
-///   其余（窗口 / 预览图片 / 快照 / 自动滚动面板状态）只在主线程碰。
+///   其余（窗口 / 预览图片 / 快照）只在主线程碰。
 final class LongCaptureController: @unchecked Sendable {
     private let screen: NSScreen
     /// 屏幕 frame（主线程 init 时缓存：workQueue 兜底裁剪整屏流帧时不再跨线程读 NSScreen）
@@ -120,30 +118,6 @@ final class LongCaptureController: @unchecked Sendable {
         set { streamPipeline.stats = newValue }
     }
 
-    // MARK: 自动滚动（只发滚动事件；抓帧 / 拼接完全沿用现有流程）
-
-    /// 自动滚动进行中（主线程读写）：按钮文字 / 高亮跟着它
-    private var autoScrollActive = false
-    /// 缺「辅助功能」权限的提示（主线程读写）：没人别的可提醒时才显示
-    private var autoScrollPermissionNotice: String?
-    /// 自动滚动自动停下来的原因（主线程读写）：比会话警告更靠前，好让用户知道按钮为什么跳回去了
-    private var autoScrollStopNotice: String?
-    /// 是否已经弹过一次系统辅助功能授权引导（系统弹窗只弹一次，之后只开系统设置页）
-    private var didPromptAccessibility = false
-    /// 自动滚动自己的串行队列：发事件很轻，不占主线程也不占抓帧
-    private let autoScrollQueue = DispatchQueue(label: "tShot.longcapture.autoscroll", qos: .userInteractive)
-    /// 自动滚动的计时器与决策状态（只在 autoScrollQueue 上读写）
-    private var autoScrollTimer: DispatchSourceTimer?
-    private var autoScrollTicker: AutoScrollTicker?
-    private var autoScrollPoster: AutoScrollEventPoster?
-    /// 会话状态摘要：workQueue 上写（`makeSnapshot`），autoScrollQueue 上读（决定下一拍）
-    private let autoScrollFeedbackLock = NSLock()
-    private var autoScrollFeedback = AutoScrollPlan.Feedback()
-    /// 光标是否已经停进选区中心（`parkCursor` 跑完才置 true）：`parkCursor` 挂在主线程 asyncAfter 上，
-    /// 主线程忙的时候会被推迟 —— 第一拍 tick 先等它落地，别把「光标还在按钮上」误判成「鼠标移出选区」
-    private let autoScrollParkLock = NSLock()
-    private var autoScrollCursorParked = false
-
     /// 抓帧循环 / 窗口事件（主线程）之间共享的开关
     private let stateLock = NSLock()
     private var pausedFlag = false
@@ -156,10 +130,6 @@ final class LongCaptureController: @unchecked Sendable {
     /// workQueue 刷预览时不再碰 NSScreen）
     private let previewPixelWidth: Int
     private let previewViewportAspect: CGFloat
-    /// 选区帧高（像素）：自动滚动按「帧高 × 目标比例」估每步该滚多少行
-    private let viewportPixelHeight: Int
-    /// 是否启用自动滚动（默认隐藏；后台 UserDefaults/环境变量开启）
-    private let autoScrollEnabled: Bool
     /// 命名上下文（`{app}` / `{title}` / `{seq}`）：进长截图那一刻的，保存面板用（`{seq}` 保留原值，不重复计数）
     private let naming: FileNameContext
 
@@ -192,8 +162,7 @@ final class LongCaptureController: @unchecked Sendable {
         var result: LongCaptureSession.FrameResult?
         var snapshot: CanvasSnapshot
         /// 会话锁定的滚动轴上的位移比例（位移线数 / 帧长，0...1）：估滚动速度 → 算下一帧的采样间隔。
-        /// 只有轮询路径的 `adaptPacer` 消费它（流式路径没有采样间隔可调，选帧门槛就是它的节奏控制），
-        /// 流式帧带出来的值只进 `AutoScrollTrace` 遥测
+        /// 只有轮询路径的 `adaptPacer` 消费它（流式路径没有采样间隔可调，选帧门槛就是它的节奏控制）
         var shiftFraction: Double? = nil
     }
 
@@ -218,17 +187,13 @@ final class LongCaptureController: @unchecked Sendable {
         self.naming = naming
         self.config = config
         self.session = LongCaptureSession(config: config)
-        let autoScrollEnabled = AutoScrollFeature.isEnabled()
-        self.autoScrollEnabled = autoScrollEnabled
         self.streamEnabled = LongCaptureStreamFeature.isEnabled()
         let previewRect = LongCapturePreviewLayout.rects(
-            in: CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize(showsAutoScroll: autoScrollEnabled)),
-            showsAutoScroll: autoScrollEnabled
+            in: CGRect(origin: .zero, size: LongCapturePreviewLayout.panelSize)
         ).preview
         let backingScale = max(1, screen.backingScaleFactor)
         self.previewPixelWidth = max(1, Int((previewRect.width * backingScale).rounded()))
         self.previewViewportAspect = previewRect.width > 0 ? previewRect.height / previewRect.width : 1
-        self.viewportPixelHeight = max(1, Int((selectionScreenRect.height * backingScale).rounded()))
         // 流式抓帧的管线（所有存储属性都就位后才能闭包捕 self，所以放在 init 最后一次性建好）
         self.streamPipeline = StreamFramePipeline<CVPixelBuffer>(
             // 选帧用的指纹轴向跟着会话锁定的方向走：垂直用行指纹，横向用列指纹。
@@ -276,25 +241,6 @@ final class LongCaptureController: @unchecked Sendable {
         } else {
             startMonitoring()
         }
-        scheduleDebugAutoScrollIfRequested()
-    }
-
-    /// 调试用（遥测调参）：`TSHOT_AUTO_SCROLL_AUTOSTART=1` 长截图起来后自动开滚，
-    /// `TSHOT_AUTO_SCROLL_SECONDS=20` 跑够秒数自己停。不设环境变量时什么都不做。
-    private func scheduleDebugAutoScrollIfRequested() {
-#if DEBUG
-        guard let delay = AutoScrollFeature.debugAutostartDelay() else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, !self.isFinished, self.autoScrollEnabled, !self.autoScrollActive else { return }
-            self.startAutoScroll()
-        }
-        if let seconds = AutoScrollFeature.debugAutostopSeconds() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay + seconds) { [weak self] in
-                guard let self, self.autoScrollActive else { return }
-                self.stopAutoScroll(reason: .userRequested)
-            }
-        }
-#endif
     }
 
     // MARK: - 悬浮层（选区边框 + 左侧预览面板）
@@ -319,16 +265,13 @@ final class LongCaptureController: @unchecked Sendable {
         // 2. 左侧预览面板（非激活面板，点按钮不抢焦点）
         let panelFrame = LongCapturePreviewLayout.panelFrame(
             selectionScreen: selectionScreenRect,
-            screen: screen.frame,
-            showsAutoScroll: autoScrollEnabled
+            screen: screen.frame
         )
-        let previewView = LongCapturePreviewView(frame: CGRect(origin: .zero, size: panelFrame.size),
-                                                 showsAutoScroll: autoScrollEnabled)
+        let previewView = LongCapturePreviewView(frame: CGRect(origin: .zero, size: panelFrame.size))
         previewView.onFinish = { [weak self] in self?.complete() }
         previewView.onPin = { [weak self] in self?.pinToScreen() }
         previewView.onSave = { [weak self] in self?.promptSave() }
         previewView.onCancel = { [weak self] in self?.cancel() }
-        previewView.onToggleAutoScroll = { [weak self] in self?.toggleAutoScroll() }
         let panel = LongCapturePreviewPanel(frame: panelFrame, view: previewView)
         panel.orderFrontRegardless()
         panel.displayIfNeeded()
@@ -355,8 +298,7 @@ final class LongCaptureController: @unchecked Sendable {
         }
         // macOS 14+：`yieldActivation(to:)` 只是「允许对方激活」，**不会**真的把前台切过去
         // （文档原文：Calling this method will not deactivate the current app, nor will it activate
-        // the other app）。只让出许可不请对方激活的话，tShot 仍是前台 App：
-        // 自动滚动发出的合成滚轮事件到不了底下的 App（真实滚轮不受影响，所以手动滚正常）。
+        // the other app）。只让出许可不请对方激活的话，tShot 仍是前台 App，焦点没真正还给底层 App。
         // 所以先让出许可，再请对方主动激活（`activate(from:options:)` 是新 API；失败退回老的 activate）。
         NSApp.yieldActivation(to: previousApp)
         if !previousApp.activate(from: NSRunningApplication.current, options: []) {
@@ -793,34 +735,6 @@ final class LongCaptureController: @unchecked Sendable {
         }
         // 失败不逐帧打日志（流式 60fps 下会刷屏）：会话结束时统一打一条汇总（见 `finish()`）
         stats.record(result)
-        if AutoScrollTrace.shared.isEnabled {
-            var frameTrace: [String: Any] = [
-                "canvasH": session.canvas?.height ?? -1,
-                "canvasW": session.canvas?.width ?? -1,
-                "failures": session.consecutiveFailures,
-                "alignRisk": session.hasAlignmentRisk,
-                "atLimit": session.isAtLimit,
-                // hint / shiftFrac 都在会话锁定的滚动轴上（垂直：正 = 向下；横向：正 = 向右）
-                "hint": shiftHint ?? -1,
-                "shiftFrac": shiftFraction ?? -1
-            ]
-            switch result {
-            case .started:
-                frameTrace["result"] = "started"
-                frameTrace["newLines"] = 0
-            case .appended(_, let newLines):
-                frameTrace["result"] = "appended"
-                frameTrace["newLines"] = newLines
-            case .ignored:
-                frameTrace["result"] = "ignored"
-            case .failed(let failure):
-                frameTrace["result"] = "failed"
-                frameTrace["failure"] = String(describing: failure)
-            case .limitReached:
-                frameTrace["result"] = "limitReached"
-            }
-            AutoScrollTrace.shared.emit("frame", frameTrace)
-        }
         return FrameOutcome(result: result, snapshot: makeSnapshot(), shiftFraction: shiftFraction)
     }
 
@@ -863,25 +777,6 @@ final class LongCaptureController: @unchecked Sendable {
 
     /// 工作队列上：按当前会话状态做一个预览快照（只带缩略预览图 + 尺寸，不带画布像素）
     private func makeSnapshot() -> CanvasSnapshot {
-        // 自动滚动要看同一份会话状态（连续失败 / 到上限 / 对齐风险）以及实测进度（画布高度）
-        let feedback = AutoScrollPlan.Feedback(consecutiveFailures: session.consecutiveFailures,
-                                               isAtLimit: session.isAtLimit,
-                                               hasAlignmentRisk: session.hasAlignmentRisk,
-                                               canvasHeightPx: session.canvas?.height ?? 0,
-                                               viewportHeightPx: viewportPixelHeight)
-        autoScrollFeedbackLock.lock()
-        autoScrollFeedback = feedback
-        autoScrollFeedbackLock.unlock()
-        if AutoScrollTrace.shared.isEnabled {
-            AutoScrollTrace.shared.emit("sync", [
-                "canvasH": session.canvas?.height ?? -1,
-                "canvasW": session.canvas?.width ?? -1,
-                "failures": session.consecutiveFailures,
-                "atLimit": session.isAtLimit,
-                "alignRisk": session.hasAlignmentRisk,
-                "version": canvasVersion
-            ])
-        }
         return CanvasSnapshot(preview: previewCache,
                               pixelWidth: session.outputPixelWidth,
                               pixelHeight: session.outputPixelHeight,
@@ -912,21 +807,14 @@ final class LongCaptureController: @unchecked Sendable {
 
         let status: String
         if snapshot.preview != nil {
-            let stitched = L10n.t("已拼接 %@ × %@ px", "Stitched %@ × %@ px", String(describing: (snapshot.pixelWidth)), String(describing: (snapshot.pixelHeight)))
-            status = autoScrollActive
-                ? L10n.t("自动滚动中 · %@", "Auto-scrolling · %@", String(describing: (stitched)))
-                : stitched
+            status = L10n.t("已拼接 %@ × %@ px", "Stitched %@ × %@ px", String(describing: (snapshot.pixelWidth)), String(describing: (snapshot.pixelHeight)))
         } else {
-            status = autoScrollActive
-                ? L10n.t("自动滚动中 · 等待画面…", "Auto-scrolling · waiting for frames…")
-                : L10n.t("等待画面…", "Waiting for frames…")
+            status = L10n.t("等待画面…", "Waiting for frames…")
         }
 
         let warning: String?
         if let captureErrorText {
             warning = captureErrorText
-        } else if let autoScrollStopNotice {
-            warning = autoScrollStopNotice
         } else if snapshot.isAtLimit {
             warning = L10n.t("已达最大长度上限，可以完成或保存了", "Reached the maximum length — you can finish or save now")
         } else if snapshot.hasAlignmentRisk {
@@ -935,8 +823,7 @@ final class LongCaptureController: @unchecked Sendable {
         } else if snapshot.consecutiveFailures >= 2 {
             warning = L10n.t("这一下没拼上：滚慢一点试试", "This step didn't stitch — try scrolling a bit slower")
         } else {
-            // 会话本身没别的问题时，才把「需要辅助功能权限」顶到警告行
-            warning = autoScrollPermissionNotice
+            warning = nil
         }
 
         view.state = LongCapturePreviewView.State(
@@ -945,202 +832,20 @@ final class LongCaptureController: @unchecked Sendable {
             direction: snapshot.direction ?? scrollDirectionHint,
             statusText: status,
             warningText: warning,
-            canFinish: snapshot.preview != nil,
-            isAutoScrolling: autoScrollActive
+            canFinish: snapshot.preview != nil
         )
     }
 
-    // MARK: - 自动滚动（只发滚动事件，不动抓帧 / 拼接逻辑）
-
-    /// 面板上的「自动滚动 / 停止滚动」开关（主线程）
-    private func toggleAutoScroll() {
-        guard autoScrollEnabled else { return }
-        if autoScrollActive {
-            stopAutoScroll(reason: .userRequested)
-        } else {
-            startAutoScroll()
-        }
-    }
-
-    /// 开始自动滚动：先查「辅助功能」权限。没权限就只做引导（弹一次系统弹窗 / 开系统设置页），
-    /// 一个事件都不发；有权限才起计时器，按 `AutoScrollPlan` 一小步一小步往下滚。
-    private func startAutoScroll() {
-        guard autoScrollEnabled, !isFinished else { return }
-        let outcome = AutoScrollStartOutcome.resolve(isAccessibilityTrusted: AccessibilityPermission.isGranted,
-                                                    didPromptBefore: didPromptAccessibility)
-        switch outcome {
-        case .needsPermission(let promptSystemDialog):
-            autoScrollPermissionNotice = AccessibilityLabels.autoScrollPermissionNeeded()
-            autoScrollStopNotice = nil
-            didPromptAccessibility = true
-            refreshPreview()
-            if promptSystemDialog {
-                AccessibilityPermission.requestSystemPrompt()
-            } else {
-                AccessibilityPermission.openSettings()
-            }
-
-        case .start:
-            didPromptAccessibility = false
-            autoScrollPermissionNotice = nil
-            autoScrollStopNotice = nil
-            autoScrollActive = true
-            // 自动滚动只往下滚：方向是已知的，直接让会话锁定「向下」，
-            // 不再在四个候选方向里逐个试（既慢，也可能被重复内容误锁成向上 / 横向）
-            workQueue.async { [weak self] in _ = self?.session.lockDirectionDown() }
-            // 点按钮时前台还是底层 App；再让出一次激活，保证滚轮落在它身上
-            restorePreviousApp()
-            let ticker = AutoScrollTicker()
-            let poster = AutoScrollEventPoster(location: selectionEventLocation(),
-                                               selectionRect: selectionEventRect())
-            let policy = ticker.plan.policy
-            AutoScrollTrace.shared.emit("start", [
-                "selW": Double(selectionScreenRect.width),
-                "selH": Double(selectionScreenRect.height),
-                "scale": Double(screen.backingScaleFactor),
-                "baseLines": Int(policy.baseLines),
-                "minLines": Int(policy.minLines),
-                "maxLines": Int(policy.maxLines),
-                "burstSteps": policy.burstSteps,
-                "stepIntervalMs": policy.stepInterval * 1000,
-                "pauseAfterBurstMs": policy.pauseAfterBurst * 1000,
-                "holdAfterFailureMs": policy.holdAfterFailure * 1000,
-                "recoveryStep": Int(policy.recoveryStep),
-                "failureStopThreshold": policy.failureStopThreshold,
-                "noProgressStopAfterMs": policy.noProgressStopAfter * 1000
-            ])
-            setAutoScrollCursorParked(false)
-            // 鼠标点击事件（mouseDown/mouseUp）收尾后再把光标停进选区，避免 mouseUp 落到别的窗口
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                guard let self, self.autoScrollActive, !self.isFinished else { return }
-                poster.parkCursor()
-                self.setAutoScrollCursorParked(true)
-            }
-            autoScrollQueue.async { [weak self] in
-                guard let self else { return }
-                self.autoScrollTicker = ticker
-                self.autoScrollPoster = poster
-                self.autoScrollTimer?.cancel()
-                let timer = DispatchSource.makeTimerSource(queue: self.autoScrollQueue)
-                timer.setEventHandler { [weak self] in self?.autoScrollTick() }
-                self.autoScrollTimer = timer
-                // 等光标挪到选区中心后发第一步（约 0.15s），之后每一拍按 AutoScrollPlan 给的间隔重新排期
-                timer.schedule(deadline: .now() + 0.15, repeating: .never, leeway: .milliseconds(5))
-                timer.activate()
-            }
-            refreshPreview()
-        }
-    }
-
-    /// 停止自动滚动（主线程）：立刻不再发事件，按钮回到「自动滚动」
-    private func stopAutoScroll(reason: AutoScrollStopReason) {
-        AutoScrollTrace.shared.emit("stop", ["reason": String(describing: reason)])
-        autoScrollActive = false
-        autoScrollPermissionNotice = nil
-        autoScrollStopNotice = AccessibilityLabels.autoScrollStopReason(reason)
-        autoScrollQueue.async { [weak self] in
-            guard let self else { return }
-            self.autoScrollTimer?.cancel()
-            self.autoScrollTimer = nil
-            self.autoScrollTicker = nil
-            self.autoScrollPoster?.restoreCursorIfUnmoved()
-            self.autoScrollPoster = nil
-        }
-        refreshPreview()
-    }
-
-    /// 自动滚动的一拍（在 `autoScrollQueue` 上）：先把这一拍的外部状态收齐，
-    /// 交给 `AutoScrollTicker` 决定「发滚 / 等 / 停 / 停表」（纯逻辑、可单测），这里只执行副作用。
-    private func autoScrollTick() {
-        guard let poster = autoScrollPoster, var ticker = autoScrollTicker else { return }
-        let input = AutoScrollTicker.Input(isFinished: isFinished,
-                                           isPaused: isPaused,
-                                           cursorLeftSelection: poster.cursorLeftSelection(),
-                                           feedback: currentAutoScrollFeedback(),
-                                           isCursorParked: isAutoScrollCursorParked)
-        let linesBefore = ticker.plan.lines
-        let stepsBefore = ticker.plan.stepsInBurst
-        let decision = ticker.tick(input)
-        autoScrollTicker = ticker
-
-        func scheduleNext(_ after: TimeInterval, leewayMs: Int) {
-            autoScrollTimer?.schedule(deadline: .now() + after, repeating: .never,
-                                      leeway: .milliseconds(leewayMs))
-        }
-        func emitTick(_ act: String, _ extra: [String: Any]) {
-            var trace: [String: Any] = [
-                "fbFailures": input.feedback.consecutiveFailures,
-                "fbAtLimit": input.feedback.isAtLimit,
-                "fbAlignRisk": input.feedback.hasAlignmentRisk,
-                "fbCanvasH": input.feedback.canvasHeightPx,
-                "fbViewportH": input.feedback.viewportHeightPx,
-                "linesBefore": Int(linesBefore),
-                "stepsBefore": stepsBefore,
-                "linesAfter": Int(ticker.plan.lines),
-                "totalSteps": ticker.plan.totalSteps,
-                "noProgressElapsedMs": ticker.plan.noProgressElapsed * 1000,
-                "act": act
-            ]
-            for (k, v) in extra { trace[k] = v }
-            AutoScrollTrace.shared.emit("tick", trace)
-        }
-
-        switch decision {
-        case .finish:
-            autoScrollTimer?.cancel()
-            autoScrollTimer = nil
-        case .pauseRetry(let after):
-            scheduleNext(after, leewayMs: 20)
-        case .stop(let reason):
-            // 光标移出选区 / 计划判定停止：先停表，再回主线程收尾
-            autoScrollTimer?.cancel()
-            autoScrollTimer = nil
-            emitTick("stop", ["reason": String(describing: reason)])
-            DispatchQueue.main.async { [weak self] in
-                self?.stopAutoScroll(reason: reason)
-            }
-        case .scroll(let lines, let nextDelay):
-            let posted = poster.scrollDown(lines: lines)
-            emitTick("scroll", ["actLines": Int(lines), "afterMs": nextDelay * 1000, "posted": posted])
-            scheduleNext(nextDelay, leewayMs: 10)
-        case .wait(let nextDelay):
-            emitTick("wait", ["afterMs": nextDelay * 1000])
-            scheduleNext(nextDelay, leewayMs: 10)
-        }
-    }
-
-    private var isAutoScrollCursorParked: Bool {
-        autoScrollParkLock.lock()
-        defer { autoScrollParkLock.unlock() }
-        return autoScrollCursorParked
-    }
-
-    private func setAutoScrollCursorParked(_ value: Bool) {
-        autoScrollParkLock.lock()
-        autoScrollCursorParked = value
-        autoScrollParkLock.unlock()
-    }
-
-    /// 会话状态摘要（读锁保护的副本，避免在自动滚动队列上等 workQueue）
-    private func currentAutoScrollFeedback() -> AutoScrollPlan.Feedback {
-        autoScrollFeedbackLock.lock()
-        defer { autoScrollFeedbackLock.unlock() }
-        return autoScrollFeedback
-    }
-
-    /// 滚动事件落点：选区中心（CGEvent 全局坐标，左上原点），不挪用户的鼠标光标
-    private func selectionEventLocation() -> CGPoint {
-        AutoScrollGeometry.eventLocation(forCocoaGlobalRect: selectionScreenRect,
-                                         primaryScreenHeight: primaryScreenHeight())
-    }
-
-    /// 选区在 CGEvent 坐标系里的矩形（判断光标是否移出选区用）
+    /// 选区在 CGEvent 坐标系里的矩形（左上原点、y 向下）：滚轮监听按它判断事件是否落在选区内
     private func selectionEventRect() -> CGRect {
-        AutoScrollGeometry.eventRect(forCocoaGlobalRect: selectionScreenRect,
-                                     primaryScreenHeight: primaryScreenHeight())
+        let primaryHeight = primaryScreenHeight()
+        return CGRect(x: selectionScreenRect.minX,
+                      y: primaryHeight - selectionScreenRect.maxY,
+                      width: selectionScreenRect.width,
+                      height: selectionScreenRect.height)
     }
 
-    /// 主屏高度（CGEvent 左上原点换算用）
+    /// 主屏高度（Cocoa 左下原点 → Quartz 左上原点的 y 翻转基准）
     private func primaryScreenHeight() -> CGFloat {
         NSScreen.screens.first { $0.frame.origin == .zero }?.frame.height
             ?? NSScreen.screens.first?.frame.height
@@ -1257,8 +962,6 @@ final class LongCaptureController: @unchecked Sendable {
                 return
             }
 
-            // 保存面板开着时不能再往底层 App 发滚动事件
-            self.stopAutoScroll(reason: .userRequested)
             self.isPaused = true
             self.overlayWindow?.orderOut(nil)
             self.previewPanel?.orderOut(nil)
@@ -1369,8 +1072,6 @@ final class LongCaptureController: @unchecked Sendable {
     private func finish() {
         guard !isFinished else { return }
         isFinished = true
-        // 完成 / 保存成功 / 取消 / 退出：先掐掉自动滚动，绝不再往别的 App 发事件
-        stopAutoScroll(reason: .finished)
         // 滚轮监听和方向提示随会话结束一起收掉
         scrollWheelMonitor?.stop()
         scrollWheelMonitor = nil

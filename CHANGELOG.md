@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 移除（长截图自动滚动）
+- **移除长截图自动滚动功能**：macOS 27 上自动滚动要往系统里发合成滚轮事件（`CGEvent.post`），会被 EventQuarantine 拒收——只有把辅助功能权限开到很大范围才生效，产品上决定整个功能直接砍掉（不是隐藏按钮）
+- 删除自动滚动专属实现：`Domain/AutoScrollPlan.swift`（滚动节奏 / 停止原因 / 起点权限判定 / 坐标换算）、`Domain/AutoScrollTicker.swift`、`Domain/AutoScrollFeature.swift`（调试开关）、`Capabilities/LongCapture/AutoScrollEventPoster.swift`（合成滚轮 + 光标 park）、`Capabilities/LongCapture/AutoScrollTrace.swift`（遥测）、`App/AccessibilityPermission.swift`（仅自动滚动用）；以及 `Tests/Domain/AutoScrollPlanTests.swift`、`Tests/Domain/AutoScrollTickerTests.swift`、`Tests/Domain/AutoScrollLoopTests.swift`、`Tests/Capabilities/LongCapture/PixelClosedLoopTests.swift` 与整个 `scripts/autoscroll-trace/` 遥测脚手架
+- `LongCaptureController` 去掉全部自动滚动状态 / 队列 / 计时器 / start·stop·tick / 反馈锁 / 光标 park / 权限提示 / 停止提示 / 调试自动开滚（`TSHOT_AUTO_SCROLL*`）与 `AutoScrollTrace` 的 frame、sync 遥测（`TSHOT_LONGCAPTURE_DEBUG_RECT` 调试选区直进一并移除，它只服务于自动滚动闭环）；`LongCaptureSession.lockDirectionDown()` 与面板高度里那一行按钮（426 → 392，预览视口仍 240）同步去掉
+- 面板 / 无障碍 / 文案：`LongCapturePreviewView` 去掉自动滚动按钮的绘制、悬停、命中与 `showsAutoScroll` / `isAutoScrolling` 状态；`AccessibilityItems` / `AccessibilityLabels` 去掉 `autoScroll` 按钮项与权限 / 停止提示文案；首次引导里的「长截图自动滚动需辅助功能」删掉（只留麦克风按需说明）；9 份译文表删掉 13 条不再被引用的自动滚动词条（585 → 572，合并前面批次后 597 → 584）
+- **保留**：手动滚动拼接（四向自动识别 + 中间帧补拼 + 流式 / 轮询抓帧）、选区滚轮方向提示（`ScrollWheelDirectionMonitor` / `scrollDirectionHint`，只读滚轮、不拦滚动、不需要任何授权）、还焦点给原 App（`restorePreviousApp`）与手动滚动相关的全部能力
+- 测试：`AccessibilityItemsTests` 266 → 255、`LongCaptureSessionTests` 111 → 98、`LongCapturePreviewLayoutTests` 100 → 88、`LaunchGuideDiagnosticsTests` 115 → 114、`L10nTooltipTests` 130 项同步（译文条数 584）；全量 66 组 / 7630 项，`docs/TESTING.md`、`docs/FEATURES.md`、`docs/USAGE.md`、`docs/ARCHITECTURE.md` 同步
+
 ### 修复（发版脚本失败善后与静默失败）
 - **`scripts/release.sh` 失败善后**：提交 / 打 tag / 推送 / GitHub Release / Gitee 推送与建 Release 各步失败统一经 `release_failed` 按已完成步骤处理；还没推到任何远端时自动撤销本地 release 提交与 tag（`git tag -d` + `git reset --keep HEAD~1`，撤不干净给出手动命令），已推送到部分远端时明确告知剩余人工收尾项；`finalize_doc` 归档失败与打包失败自动 `rollback_docs`（`git checkout HEAD --`，连带重置暂存区，回滚失败给出完整手动命令）；`gh` 预检前移到提交 / 打 tag 之前（`gh auth status`、`gh repo view`），`gh release view` 只有明确 "release not found" 才算未占用，其它错误不再误判为可发布；`read` 读版本号 / 确认输入遇到 EOF / 管道失败不再因 `pipefail` 静默退出（版本号读不到明确报错，确认按取消处理）；`release.conf` 的 `GITEE_REPO` 读取失败在 `make-release.sh` 里明确报错
 - **`scripts/make-release.sh` appcast 产出**：`docs/RELEASE_NOTES.md` 读不到或没有任何 `## [x.y.z]` 版本说明时非 0 退出（否则 appcast 的跨版本 `history` 会整段缺失）；appcast 先写临时文件、签名成功后再原子落位 `build/release/appcast.json`，签名失败 / 签名为空 / 写入失败均报错且不留半成品

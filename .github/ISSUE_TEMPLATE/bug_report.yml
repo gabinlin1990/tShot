@@ -63,7 +63,7 @@ body:
     id: permissions
     attributes:
       label: 权限状态
-      description: 屏幕录制 / 麦克风 / 辅助功能（如相关）
+      description: 屏幕录制 / 麦克风 / 输入监控（如相关）
       placeholder: 系统设置 → 隐私与安全性 → 屏幕录制里 tShot 是否已勾选、是否重启过 App
 
   - type: textarea

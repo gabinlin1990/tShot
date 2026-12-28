@@ -9,8 +9,7 @@ import CoreGraphics
 ///
 /// 过滤：
 /// - 光标（`cgEvent.location`，CG 全局坐标：左上原点）不在选区内 → 忽略（只测选区内的方向）；
-/// - 事件来源进程是自己（`eventSourceUnixProcessID == getpid()`）→ 忽略
-///   （自动滚动 `AutoScrollEventPoster` 发的合成滚轮事件投给别的 App，全局监听一样能收到）。
+/// - 事件来源进程是自己（`eventSourceUnixProcessID == getpid()`）→ 忽略（自己合成的滚轮不算用户滚动）。
 final class ScrollWheelDirectionMonitor {
     /// 选区（CG 全局坐标：左上原点、y 向下）
     private let selectionRect: CGRect

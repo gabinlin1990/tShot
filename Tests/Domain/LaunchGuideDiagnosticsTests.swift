@@ -90,7 +90,6 @@ func runLaunchGuideDiagnosticsTests() -> Int {
               "屏幕录制步骤写明 系统设置 → 隐私与安全性 → 屏幕录制 并勾选 tShot")
     let otherPermissions = FirstLaunchGuide.otherPermissionsHint()
     tb.expect(!otherPermissions.isEmpty, "其他权限说明非空")
-    tb.expect(otherPermissions.contains(L10n.t("辅助功能", "Accessibility")), "其他权限说明写明辅助功能")
     tb.expect(otherPermissions.contains(L10n.t("麦克风", "Microphone")), "其他权限说明写明麦克风")
     tb.expect(!StatusBarVisibility.checkboxTitle().isEmpty, "菜单栏图标开关文案非空")
 

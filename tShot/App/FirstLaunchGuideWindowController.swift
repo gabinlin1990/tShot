@@ -315,7 +315,7 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
                                     width: layout.valueWidth, height: layout.settingsHintHeight)
         card.addSubview(settingsHint)
 
-        // 4) 其他按需权限（辅助功能 / 麦克风）
+        // 4) 其他按需权限（麦克风）
         let settingsBottom = settingsTop + layout.settingsHeight
         addSeparator(atTop: settingsBottom)
         let otherTop = settingsBottom + GuideSetupLayout.separatorHeight

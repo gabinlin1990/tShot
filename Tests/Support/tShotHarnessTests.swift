@@ -84,22 +84,6 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runCanvasBufferTests(), 0, "画布存储断言有失败")
     }
 
-    func testAutoScrollPlan() {
-        XCTAssertEqual(runAutoScrollPlanTests(), 0, "自动滚动决策断言有失败")
-    }
-
-    func testAutoScrollLoop() {
-        XCTAssertEqual(runAutoScrollLoopTests(), 0, "自动滚动闭环仿真断言有失败")
-    }
-
-    func testAutoScrollTicker() {
-        XCTAssertEqual(runAutoScrollTickerTests(), 0, "自动滚动一拍接线断言有失败")
-    }
-
-    func testPixelClosedLoop() {
-        XCTAssertEqual(runPixelClosedLoopTests(), 0, "自动滚动像素级闭环断言有失败")
-    }
-
     func testOCRCrop() {
         XCTAssertEqual(runOCRCropTests(), 0, "OCR 裁剪断言有失败")
     }
