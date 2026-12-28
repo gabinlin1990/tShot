@@ -7,6 +7,12 @@ if OCRHelper.shouldRun() {
     OCRHelper.runAsHelperAndExit()
 }
 
+// 贴图子进程入口：必须在主进程的 NSApplication 初始化之前
+// （helper 只跑贴图窗口：自己起一个 accessory 的 NSApplication，不建 AppDelegate / 状态栏 / 热键）
+if PinHelper.shouldRun() {
+    PinHelper.runAsHelperAndExit()
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

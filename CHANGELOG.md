@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 优化（贴图窗口搬到子进程：贴图开着时不再占主进程内存）
+
+- **贴图窗口整体搬到子进程渲染**（同一个可执行文件 + 隐藏参数 `--pin-helper` + 环境标记 `TSHOT_PIN_HELPER=1`，照 `--ocr-helper` 的做法）：新增 `Capabilities/Pin/PinHelper.swift`（`PinHelperServer`：从 stdin 收命令建 / 关 / 夹取贴图窗口、监听窗口移动与缩放回传位置、最后一个贴图关掉 0.3s 后退出）与 `Capabilities/Pin/PinHelperMessages.swift`（`PinHelperMessage` + JSON Lines 编解码 `PinHelperWire` + 增量切行 `PinHelperLineBuffer`，主进程与 helper 共用）；`PinWindowController` 本体在 helper 里原样运行，拖拽 / 四角缩放 / 滚轮 / 右键菜单 / 复制 / 保存 / 不透明度 / 鼠标穿透 / 无障碍 / 屏幕变化夹取全部不变（只为「主进程同步穿透状态」加了一个 `onClickThroughChanged` 回调）
+- **主进程只剩镜像状态**：`PinManager` 重写为 helper 客户端（新增 `UI/PinHelperClient.swift`：懒启动 `Process`、串行写 stdin、后台读 stdout 解事件回主线程），只保留编号 / 像素与点尺寸 / 位置 / 不透明度 / 穿透 / `windowNumber` 的镜像记录，供状态栏「贴图」子菜单与截图 / 长截图把贴图窗口算进画面（`windowNumbers`）；对外 API（`pin` / `summaries` / `count` / `hasClickThroughPin` / `windowNumbers` / `close(id:)` / `closeAll()` / `setClickThrough(_:id:)` / `clearClickThrough()` / `screenParametersDidChange()`）保持原样，`pin(image:pointSize:near:)` 返回值由 `PinWindowController?` 改为贴图编号 `Int?`（调用方只看非 nil）
+- **内存归属**：贴图开着时窗口 backing（每张 ~18.5MB 的 CA IOSurface）算在 helper 子进程头上，主进程不涨；最后一张关闭 0.3s 后 helper 退出，内存全部释放。**不留孤儿进程 / 不留死镜像**：helper 读到 stdin EOF（主进程退出 / 主动关管道）立刻退出；helper 意外退出时主进程清空镜像（它的窗口也没了）、删临时文件，下次贴图重新拉起一个
+- **贴图来源改走文件 / 字节**（主进程不再先把整幅图解码进内存再重新编码）：`ShelfStore.fileURL(for:)` 新增；历史窗「贴到屏幕」、暂存菜单「贴到屏幕」、贴图最近一张的暂存分支都改成把 PNG 路径交给 helper 解码；剪贴板分支改 `clipboardImagePayload()`（只从 ImageIO 元数据读像素尺寸，PNG 优先 / TIFF 兜底，字节直接写临时文件）；`pin(image:)` 仍是「已在内存里的 RGB 图」入口（截图 / 长截图 / 文档编辑不变），PNG 编码放后台队列，编码或写盘失败只丢这一张、不崩
+- **临时文件清理**：贴图字节写在 `tmp/tShotPins/`（`pin-<id>-<UUID>.png|tiff`），贴图关闭 / helper 退出时删对应文件；主进程启动（`PinManager` 初始化）与退出（`applicationWillTerminate` → `PinManager.shutdown()`：关掉 helper 的 stdin 让它立刻退出 + 删文件）时清空整个目录，顺带清掉上次崩溃留下的残留
+- 测试：`bash scripts/test.sh` 全过（既有 70 组断言不变）；另用临时端到端脚本验证了 helper 进程的建 / 关 / 穿透 / 加载失败 / 空退出 / 重启与临时目录清理
+
 ### 优化（截图后那块 70MB 的抓屏位图不再常驻）
 
 - **关掉选区遮罩 / 历史窗 / 设置窗后立刻把空闲大块内存还给系统**：新增 `MemoryRelief.relieve()`（公开 API `malloc_zone_pressure_relief`），在 `CaptureFlowController.closeMaskWindows()` 与历史截图窗 / 设置窗的 `onClose` 里各调一次

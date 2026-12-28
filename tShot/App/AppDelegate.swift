@@ -410,7 +410,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 退出收尾（已确认退出 / 无流程进行中都会走到）：
     /// 清掉临时目录里本次进程未收尾的录屏 / 裁剪临时文件（`tShot-recording-*` / `tShot-trim-*`），
     /// 以及暂存目录里的旧孤儿文件，避免中断的录屏（未 finalize）白占磁盘。
+    /// 贴图 helper 子进程也在这里收掉（关掉它的 stdin 读到 EOF 即退）+ 删掉贴图临时文件。
     func applicationWillTerminate(_ notification: Notification) {
+        PinManager.shared.shutdown()
         let removed = RecordingOutput.cleanupStaleTemporaryFiles(olderThan: 0)
         _ = ShelfStore().reclaimOrphans()
         if removed > 0 {

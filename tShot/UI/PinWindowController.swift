@@ -18,6 +18,9 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
     /// 用户调了不透明度（记住最后一张的不透明度，新贴图沿用它）
     var onOpacityChanged: ((CGFloat) -> Void)?
+    /// 鼠标穿透状态变了（右键菜单开关 / `setClickThrough(_:)`）：
+    /// 贴图跑在 helper 子进程里，主进程靠它同步镜像状态
+    var onClickThroughChanged: ((Bool) -> Void)?
 
     private let pinView: PinView
 
@@ -72,6 +75,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     func setClickThrough(_ on: Bool) {
         window?.ignoresMouseEvents = on
         pinView.isClickThrough = on
+        onClickThroughChanged?(on)
     }
 
     /// 当前窗口在屏幕上的位置（全局屏幕坐标，点）

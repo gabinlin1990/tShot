@@ -250,9 +250,12 @@ extension AppDelegate {
     @objc func shelfPin(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         let store = ShelfStore()
+        // 直接把暂存文件路径交给贴图 helper 解码，主进程不再先把整幅解进内存
         guard let entry = store.entries().first(where: { $0.id == id }),
-              let image = store.image(for: entry) else { return }
-        PinManager.shared.pin(image: image, pointSize: entry.pointSize)
+              let url = store.fileURL(for: entry) else { return }
+        PinManager.shared.pin(fileURL: url,
+                             pixelSize: CGSize(width: entry.pixelWidth, height: entry.pixelHeight),
+                             pointSize: entry.pointSize)
     }
 
     @objc func shelfCopy(_ sender: NSMenuItem) {
