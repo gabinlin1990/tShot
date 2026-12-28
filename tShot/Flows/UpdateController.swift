@@ -141,7 +141,11 @@ final class UpdateController {
             progressPanel?.show()
             return
         }
-        guard !isChecking else { return }
+        // 正在查（可能还停在上一次「发现新版本」面板等用户选择）：手动检查就把面板提到最前，不静默吞掉
+        guard !isChecking else {
+            if force { UpdateNotesPanelController.bringActiveToFront() }
+            return
+        }
         isChecking = true
         lastCheckForce = force
         adoptedFeed = nil
