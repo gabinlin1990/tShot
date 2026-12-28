@@ -577,29 +577,46 @@ enum SelectionToolbarPainter {
             path.fill()
             return
         case .eraser:
-            // 优先用系统 SF Symbol `eraser`（macOS 15+，和贴图 / OCR / 撤销同一套符号）；macOS 14 没有这个符号，退回手绘同款外形
-            if NSImage(systemSymbolName: "eraser", accessibilityDescription: nil) != nil {
-                drawSymbol("eraser", in: rect, color: color)
-                return
-            }
-            // 手绘兜底：斜放的橡皮块（左下 → 右上，和 SF Symbol 同方向），端部一道分界线
+            // 橡皮擦「正在擦」：斜放的橡皮块（端部一道分界）+ 左侧刚被它压住的波浪笔迹 + 右侧淡出的两小段残迹
+            let eraserCenter = CGPoint(x: center.x + 1.3, y: center.y + 2.2)
             if let ctx = NSGraphicsContext.current?.cgContext {
                 ctx.saveGState()
-                ctx.translateBy(x: center.x, y: center.y)
+                ctx.translateBy(x: eraserCenter.x, y: eraserCenter.y)
                 ctx.rotate(by: 45 * CGFloat.pi / 180)
-                let body = NSBezierPath(roundedRect: CGRect(x: -5.9, y: -3.2, width: 11.8, height: 6.4),
+                let body = NSBezierPath(roundedRect: CGRect(x: -6.2, y: -3.4, width: 12.4, height: 6.8),
                                         xRadius: 1.8, yRadius: 1.8)
-                body.lineWidth = 1.55
+                body.lineWidth = 1.6
                 body.lineJoinStyle = .round
                 color.setStroke()
                 body.stroke()
                 let divider = NSBezierPath()
-                divider.lineWidth = 1.55
+                divider.lineWidth = 1.6
                 divider.lineCapStyle = .round
-                divider.move(to: CGPoint(x: -2.7, y: -3.2))
-                divider.line(to: CGPoint(x: -2.7, y: 3.2))
+                divider.move(to: CGPoint(x: -2.8, y: -3.4))
+                divider.line(to: CGPoint(x: -2.8, y: 3.4))
                 divider.stroke()
                 ctx.restoreGState()
+            }
+            // 波浪笔迹：橡皮左下方那一段（还没擦到的）
+            let stroke = NSBezierPath()
+            stroke.lineWidth = 1.7
+            stroke.lineCapStyle = .round
+            stroke.lineJoinStyle = .round
+            stroke.move(to: CGPoint(x: center.x - 9, y: center.y - 4.5))
+            stroke.curve(to: CGPoint(x: center.x - 3.5, y: center.y - 4.5),
+                         controlPoint1: CGPoint(x: center.x - 7.5, y: center.y - 8.3),
+                         controlPoint2: CGPoint(x: center.x - 5, y: center.y - 0.7))
+            color.setStroke()
+            stroke.stroke()
+            // 被擦掉的部分：右侧两小段，越远越淡
+            for (index, (x0, x1)) in [(3.5, 5.6), (7.6, 8.8)].enumerated() {
+                let fade = NSBezierPath()
+                fade.lineWidth = 1.7
+                fade.lineCapStyle = .round
+                fade.move(to: CGPoint(x: center.x + x0, y: center.y - 4.5))
+                fade.line(to: CGPoint(x: center.x + x1, y: center.y - 4.5))
+                color.withAlphaComponent(index == 0 ? 0.45 : 0.25).setStroke()
+                fade.stroke()
             }
             return
         }
@@ -607,25 +624,36 @@ enum SelectionToolbarPainter {
         path.stroke()
     }
 
-    /// 长截图图标：竖长圆角页面 + 页内向下箭头（滚着截一整页；区别于「保存」的箭头+托盘）
+    /// 长截图图标：竖长圆角页面 + 页内向下箭头 + 右侧滚动条滑块（表示「页面还能往下滚」，区别于「保存」的箭头+托盘）
     private static func drawLongCaptureIcon(in rect: CGRect, color: NSColor) {
         let cx = rect.midX
         let cy = rect.midY
-        let page = NSBezierPath(roundedRect: CGRect(x: cx - 5.75, y: cy - 8, width: 11.5, height: 16),
-                                xRadius: 2.2, yRadius: 2.2)
-        page.lineWidth = 1.8
+        let page = NSBezierPath(roundedRect: CGRect(x: cx - 7, y: cy - 8, width: 11, height: 16),
+                                xRadius: 2, yRadius: 2)
+        page.lineWidth = 1.7
         color.setStroke()
         page.stroke()
 
+        // 滚动条：浅轨道 + 靠上的白色滑块
+        let track = NSBezierPath(roundedRect: CGRect(x: cx + 5.6, y: cy - 4, width: 1.4, height: 8),
+                                 xRadius: 0.7, yRadius: 0.7)
+        color.withAlphaComponent(0.3).setFill()
+        track.fill()
+        let thumb = NSBezierPath(roundedRect: CGRect(x: cx + 5, y: cy - 4, width: 2.6, height: 3.6),
+                                 xRadius: 1.3, yRadius: 1.3)
+        color.setFill()
+        thumb.fill()
+
+        // 页内向下箭头（滚动方向）
         let arrow = NSBezierPath()
-        arrow.lineWidth = 1.8
+        arrow.lineWidth = 1.7
         arrow.lineCapStyle = .round
         arrow.lineJoinStyle = .round
-        arrow.move(to: CGPoint(x: cx, y: cy + 4.2))
-        arrow.line(to: CGPoint(x: cx, y: cy - 3.6))
-        arrow.move(to: CGPoint(x: cx - 3, y: cy - 0.6))
-        arrow.line(to: CGPoint(x: cx, y: cy - 3.6))
-        arrow.line(to: CGPoint(x: cx + 3, y: cy - 0.6))
+        arrow.move(to: CGPoint(x: cx - 1.5, y: cy + 4))
+        arrow.line(to: CGPoint(x: cx - 1.5, y: cy - 3.6))
+        arrow.move(to: CGPoint(x: cx - 4.2, y: cy - 0.8))
+        arrow.line(to: CGPoint(x: cx - 1.5, y: cy - 3.6))
+        arrow.line(to: CGPoint(x: cx + 1.2, y: cy - 0.8))
         arrow.stroke()
     }
 
