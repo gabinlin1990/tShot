@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 移除（状态栏「拷贝诊断信息」）
+
+- 删掉状态栏菜单的「拷贝诊断信息」：入口对普通用户不直观、点了也没反馈，容易让人误以为会「上报数据」。一并删除 `App/AppDelegate*` 里的菜单项 / `menuCopyDiagnostics` / `diagnosticsInput()` 与 `Domain/DiagnosticsReport.swift`，以及其单测（`LaunchGuideDiagnosticsTests` 去掉诊断段落、`OutputFormatTests` 去掉诊断相关 5 项）与 `docs/SANDBOX.md` / `docs/FEATURES.md` 相应说明；9 份译文表里的相关词条留在原处（目前仍有无 key 的旧文案，后续统一清理）
+
 ## [1.0.71] - 2026-12-28
 
 ### 修复（发现新版本面板被压到后面后「再也弹不出来」）

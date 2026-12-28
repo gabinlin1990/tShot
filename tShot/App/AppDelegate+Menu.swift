@@ -30,7 +30,6 @@ extension AppDelegate {
         pinsItem.title = L10n.t("贴图", "Pinned Images")
         settingsItem.title = L10n.t("设置…", "Settings…")
         guideItem.title = L10n.t("显示引导", "Show Guide")
-        diagnosticsItem.title = L10n.t("拷贝诊断信息", "Copy Diagnostics")
         updateItem.title = L10n.t("检查更新…", "Check for Updates…")
         quitItem.title = L10n.t("退出 tShot", "Quit tShot")
         mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")

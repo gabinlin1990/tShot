@@ -210,49 +210,4 @@ extension AppDelegate {
             self?.showFirstLaunchGuide()
         }
     }
-
-    /// 「拷贝诊断信息」：把版本 / 系统 / 权限 / 热键 / 各项配置现状拼成纯文本拷到剪贴板
-    @objc func menuCopyDiagnostics() {
-        let text = DiagnosticsReport.text(diagnosticsInput())
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-    }
-
-    func diagnosticsInput() -> DiagnosticsReport.Input {
-        let info = Bundle.main.infoDictionary
-        let preferences = OutputPreferencesStore.load()
-        var input = DiagnosticsReport.Input()
-        input.appVersion = info?["CFBundleShortVersionString"] as? String ?? "1.0"
-        input.build = info?["CFBundleVersion"] as? String ?? "1"
-        input.macOSVersion = ProcessInfo.processInfo.operatingSystemVersionString
-        input.language = L10n.languageName(for: L10n.effectiveLanguage)
-        input.screenRecordingGranted = ScreenPermission.isGranted
-        input.capture = hotKeyCenter.config
-        input.fullScreen = fullScreenHotKeyCenter.config
-        input.window = windowHotKeyCenter.config
-        input.recording = recordingHotKeyCenter.config
-        input.fullScreenRecording = fullScreenRecordingHotKeyCenter.config
-        input.windowRecording = windowRecordingHotKeyCenter.config
-        input.pin = pinHotKeyCenter.config
-        input.history = historyHotKeyCenter.config
-        input.ocr = ocrHotKeyCenter.config
-        input.colorPicker = colorPickerHotKeyCenter.config
-        input.ocrAccuracy = OCROptionsStore.title(for: OCROptionsStore.load())
-        input.colorFormat = ColorCopyFormatStore.load().shortName
-        input.shelfCount = ShelfStore().entries().count
-        input.shelfMaxCount = ShelfStore.loadMaxCount()
-        input.pinCount = PinManager.shared.count
-        input.confirmAction = preferences.confirmAction
-        input.autoSaveEnabled = preferences.autoSaveEnabled
-        input.autoSaveDirectory = OutputPreferencesStore.displayPath(preferences)
-        input.imageFormat = preferences.imageFormat.displayName
-        input.imageQuality = preferences.imageQuality.title
-        let recordingOutput = RecordingOutputPreferencesStore.load()
-        input.recordingSaveBehavior = recordingOutput.saveBehavior.shortTitle
-        input.recordingDirectory = RecordingOutputPreferencesStore.displayPath(recordingOutput)
-        input.recordingVideoFormat = recordingOutput.formatSummary
-        input.launchAtLogin = LaunchAtLoginService.state
-        return input
-    }
 }
