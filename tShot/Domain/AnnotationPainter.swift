@@ -166,7 +166,7 @@ enum AnnotationPainter {
         return scale.isFinite && scale > 0 ? scale : 1
     }
 
-    /// 测量线：线身（线型照生效）+ 两端短竖刻度 + 水平数值标签（带可读性底块）。
+    /// 测量线：线身（线型照生效）+ 两端短竖刻度 + 水平数值标签（无底块，标注色文字 + 反差色描边）。
     /// 数值 = 两端视图坐标距离 × 每点像素数，四舍五入取整；永远现算，不存进文档。
     private static func drawMeasureLine(from start: CGPoint, to end: CGPoint, annotation: Annotation,
                                         pixelScale: CGFloat, bounds: CGRect, in context: CGContext) {
@@ -197,7 +197,7 @@ enum AnnotationPainter {
         drawMeasureLabel(layout, color: color, in: context)
     }
 
-    /// 测量数值标签：标注色圆角底块 + 反差文字（跟文本标注的背景 / 边框装饰同一套思路）。
+    /// 测量数值标签：**背景透明**（不铺底块），标注色文字 + 反差色描边（halo）保证深浅底图都能读。
     /// **文字始终水平**：先把当前 CTM 的旋转 / 翻转 / 非等比缩放抵掉（只留一个统一缩放，
     /// 所以导出放大与画布旋转 / 翻转都不会把数字带歪）。
     private static func drawMeasureLabel(_ layout: MeasureAnnotation.LabelLayout, color: NSColor,
@@ -212,9 +212,6 @@ enum AnnotationPainter {
         let center = layout.center.applying(ctm)
         guard deviceScale.isFinite, deviceScale > 0, center.x.isFinite, center.y.isFinite else { return }
 
-        let rect = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
-        let textColor = TextBoxRenderer.contrastColor(for: color)
-
         context.saveGState()
         defer { context.restoreGState() }
         // 换到设备空间（抵消 CTM 的旋转 / 翻转 / 非等比缩放），再按统一缩放在标签中心作画
@@ -222,20 +219,12 @@ enum AnnotationPainter {
         context.translateBy(x: center.x, y: center.y)
         context.scaleBy(x: deviceScale, y: deviceScale)
 
-        // 可读性底块：标注色实心底 + 反差色细描边（深浅底图都看得清数字）
-        let path = TextBoxRenderer.decorationPath(for: rect, size: metrics.fontSize)
-        context.addPath(path)
-        context.setFillColor(color.cgColor)
-        context.fillPath()
-        context.addPath(path)
-        context.setStrokeColor(textColor.withAlphaComponent(0.4).cgColor)
-        context.setLineWidth(1)
-        context.strokePath()
-
-        // 文字（等宽数字，数值变化时不抖）
+        // 文字（等宽数字，数值变化时不抖）：标注色填充 + 反差色描边（负 strokeWidth = 填充 + 描边，百分比按字号算）
         let attributed = NSAttributedString(string: metrics.text, attributes: [
             .font: MeasureAnnotation.labelFont(size: metrics.fontSize),
-            .foregroundColor: textColor
+            .foregroundColor: color,
+            .strokeColor: TextBoxRenderer.contrastColor(for: color),
+            .strokeWidth: MeasureAnnotation.labelOutlineWidth
         ])
         let line = CTLineCreateWithAttributedString(attributed as CFAttributedString)
         var ascent: CGFloat = 0

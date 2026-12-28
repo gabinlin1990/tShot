@@ -66,17 +66,17 @@ extension SelectionView {
         showShortcutToast(AccessibilityLabels.shortcutBlockReason(reason))
     }
 
-    // MARK: - 常驻操作提示（底部悬浮小胶囊）
+    // MARK: - 常驻操作提示（底部悬浮小胶囊：文字 + 键帽）
 
-    /// 当前状态下要不要显示操作提示、显示什么：
+    /// 当前状态下要不要显示操作提示、给出哪几段（普通文字 / 键名键帽）：
     /// 文档编辑器 / 被动跨屏遮罩不显示；速查浮层、文字 / 数值编辑期间让位；
     /// 录制选区框好后尺寸角标已带「↩ 开始录制 · ESC 取消」，不再重复。
-    func operationHintText() -> String? {
+    func operationHintSegments() -> [SelectionShortcuts.OperationHintSegment]? {
         guard !isDocumentEditor, !isPassiveCrossScreen else { return nil }
         guard !isShortcutHelpVisible, textEditor == nil, numericEditor == nil else { return nil }
         let hasValidSelection = SelectionGeometry.isValid(selection)
         if isRecordingPicker, hasValidSelection { return nil }
-        return SelectionShortcuts.operationHint(
+        return SelectionShortcuts.operationHintSegments(
             isRecordingPicker: isRecordingPicker,
             autoOCR: autoOCROnRelease,
             isMultiWindowPicking: isMultiWindowPicking,
@@ -84,46 +84,123 @@ extension SelectionView {
         )
     }
 
+    /// 常驻操作提示纯文本（缓存键 / 无障碍 / 测试用）
+    func operationHintText() -> String? {
+        operationHintSegments().map { segments in
+            segments.map { segment in
+                switch segment {
+                case .text(let text), .key(let text): return text
+                }
+            }
+            .joined()
+        }
+    }
+
     /// 常驻操作提示的排版与位置（绘制与叠加层包围盒共用）
-    func operationHintPayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+    func operationHintPayload() -> OperationHintPayload? {
         let text = operationHintText()
         let key = ToastCacheKey(text: text, bounds: bounds, appearance: PanelStyle.appearanceKey)
         if let cachedKey = operationHintCacheKey, cachedKey == key {
-            return operationHintCacheValue.map { ($0.attributed, $0.frame) }
+            return operationHintCacheValue
         }
-        let payload = computeOperationHintPayload(text: text)
+        let payload = computeOperationHintPayload()
         operationHintCacheKey = key
         operationHintCacheValue = payload
-        return payload.map { ($0.attributed, $0.frame) }
+        return payload
     }
 
-    private func computeOperationHintPayload(text: String?) -> BadgePayload? {
-        guard let text, !text.isEmpty else { return nil }
+    private func computeOperationHintPayload() -> OperationHintPayload? {
+        guard let segments = operationHintSegments(), !segments.isEmpty else { return nil }
+        let palette = PanelStyle.currentPalette
+        let textFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+        let keyFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        let attributed = NSAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
-            .foregroundColor: PanelStyle.currentPalette.textPrimary,
-            .paragraphStyle: paragraph
-        ])
-        let textSize = attributed.size()
-        let frame = SelectionOverlayLayout.operationHintFrame(textSize: textSize, bounds: bounds)
-        return BadgePayload(attributed: attributed, frame: frame)
+
+        let combined = NSMutableAttributedString()
+        var measured: [(attributed: NSAttributedString, width: CGFloat, isKey: Bool)] = []
+        for segment in segments {
+            switch segment {
+            case .text(let text):
+                let attributed = NSAttributedString(string: text, attributes: [
+                    .font: textFont,
+                    .foregroundColor: palette.textPrimary,
+                    .paragraphStyle: paragraph
+                ])
+                combined.append(attributed)
+                measured.append((attributed, ceil(attributed.size().width), false))
+            case .key(let text):
+                let attributed = NSAttributedString(string: text, attributes: [
+                    .font: keyFont,
+                    .foregroundColor: palette.textPrimary
+                ])
+                combined.append(NSAttributedString(string: text, attributes: [
+                    .font: textFont,
+                    .foregroundColor: palette.textPrimary,
+                    .paragraphStyle: paragraph
+                ]))
+                let keyWidth = ceil(attributed.size().width) + SelectionOverlayLayout.operationHintKeyPaddingH * 2
+                measured.append((attributed, keyWidth, true))
+            }
+        }
+        let contentWidth = measured.reduce(0) { $0 + $1.width }
+        let contentHeight = ceil(max(textFont.ascender - textFont.descender,
+                                     keyFont.ascender - keyFont.descender))
+            + SelectionOverlayLayout.operationHintKeyPaddingV * 2
+        let frame = SelectionOverlayLayout.operationHintFrame(
+            textSize: CGSize(width: contentWidth, height: contentHeight), bounds: bounds)
+        let maxContentWidth = max(frame.width - SelectionOverlayLayout.operationHintPaddingH * 2, 0)
+        guard contentWidth <= maxContentWidth else {
+            // 超宽（小屏）：退化回整条截断文字，保证不越界
+            return OperationHintPayload(attributed: combined, frame: frame, runs: [])
+        }
+        let keyHeight = ceil(keyFont.ascender - keyFont.descender) + SelectionOverlayLayout.operationHintKeyPaddingV * 2
+        var runs: [OperationHintPayload.Run] = []
+        var x = frame.minX + (frame.width - contentWidth) / 2
+        for item in measured {
+            let height = item.isKey ? keyHeight : ceil(item.attributed.size().height)
+            let rect = CGRect(x: x, y: frame.midY - height / 2, width: item.width, height: height)
+            runs.append(OperationHintPayload.Run(attributed: item.attributed, rect: rect, isKey: item.isKey))
+            x += item.width
+        }
+        return OperationHintPayload(attributed: combined, frame: frame, runs: runs)
     }
 
-    /// 底部居中画常驻操作提示：统一面板底色 + 圆角，文字可读、不抢画面
+    /// 底部居中画常驻操作提示：统一面板底 + 圆角，键名画成小圆角键帽（比纯文字更显眼）
     func drawOperationHint() {
         guard let payload = operationHintPayload() else { return }
+        let palette = PanelStyle.currentPalette
         let frame = payload.frame
         PanelStyle.fillPanel(in: frame, cornerRadius: frame.height / 2)
-        let size = payload.attributed.size()
-        let availableWidth = max(frame.width - SelectionOverlayLayout.operationHintPaddingH * 2, 0)
-        let textRect = CGRect(x: frame.minX + SelectionOverlayLayout.operationHintPaddingH,
-                              y: frame.midY - size.height / 2,
-                              width: availableWidth,
-                              height: size.height)
-        payload.attributed.draw(with: textRect,
-                                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        guard !payload.runs.isEmpty else {
+            // 超宽退化：整条截断文字
+            let size = payload.attributed.size()
+            let availableWidth = max(frame.width - SelectionOverlayLayout.operationHintPaddingH * 2, 0)
+            let textRect = CGRect(x: frame.minX + SelectionOverlayLayout.operationHintPaddingH,
+                                  y: frame.midY - size.height / 2,
+                                  width: availableWidth,
+                                  height: size.height)
+            payload.attributed.draw(with: textRect,
+                                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            return
+        }
+        for run in payload.runs {
+            let size = run.attributed.size()
+            if run.isKey {
+                let radius = SelectionOverlayLayout.operationHintKeyCornerRadius
+                let keyPath = NSBezierPath(roundedRect: run.rect, xRadius: radius, yRadius: radius)
+                palette.buttonFillColor.setFill()
+                keyPath.fill()
+                palette.textSecondary.withAlphaComponent(0.55).setStroke()
+                keyPath.lineWidth = 1
+                keyPath.stroke()
+                run.attributed.draw(at: CGPoint(x: run.rect.midX - size.width / 2,
+                                                y: run.rect.midY - size.height / 2))
+            } else {
+                run.attributed.draw(at: CGPoint(x: run.rect.minX,
+                                                y: run.rect.midY - size.height / 2))
+            }
+        }
     }
 
     // MARK: - 绘制（遮罩自绘，层级最上）

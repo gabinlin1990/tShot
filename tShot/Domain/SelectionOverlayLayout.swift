@@ -77,10 +77,14 @@ enum SelectionOverlayLayout {
 
     // MARK: - 遮罩常驻操作提示（底部居中小胶囊）
 
-    static let operationHintHeight: CGFloat = 26
-    static let operationHintPaddingH: CGFloat = 12
-    static let operationHintBottomGap: CGFloat = 20
+    static let operationHintHeight: CGFloat = 32
+    static let operationHintPaddingH: CGFloat = 16
+    static let operationHintBottomGap: CGFloat = 24
     static let operationHintEdge: CGFloat = 12
+    /// 键帽内边距 / 圆角（键名画成小圆角块，比纯文字更显眼）
+    static let operationHintKeyPaddingH: CGFloat = 5
+    static let operationHintKeyPaddingV: CGFloat = 3
+    static let operationHintKeyCornerRadius: CGFloat = 5
 
     /// 常驻操作提示 frame：屏幕底部居中、距底边留 `operationHintBottomGap`，超宽夹回屏幕内
     static func operationHintFrame(textSize: CGSize, bounds: CGRect) -> CGRect {
