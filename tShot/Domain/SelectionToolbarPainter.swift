@@ -103,9 +103,9 @@ enum SelectionToolbarPainter {
         drawIconButtonBackground(layout.ocrRect, isHovered: state.hoveredItem == .ocr, palette: palette)
         drawSymbol("text.viewfinder", in: layout.ocrRect, color: palette.textPrimary)
 
-        // 右侧：长截图按钮（图标 scroll）
+        // 右侧：长截图按钮（图标：竖长页面 + 向下箭头，表示「整页滚着截」）
         drawIconButtonBackground(layout.longCaptureRect, isHovered: state.hoveredItem == .longCapture, palette: palette)
-        drawSymbol("scroll", in: layout.longCaptureRect, color: palette.textPrimary)
+        drawLongCaptureIcon(in: layout.longCaptureRect, color: palette.textPrimary)
 
         // 右侧：下载图标（保存，紧挨 ✓ 左边）/ ✓ 确认（最右，点完等同回车）
         drawIconButtonBackground(layout.saveRect, isHovered: state.hoveredItem == .save, palette: palette)
@@ -577,33 +577,60 @@ enum SelectionToolbarPainter {
             path.fill()
             return
         case .eraser:
-            // 斜放的橡皮块 + 底边擦痕
-            let eraser = NSBezierPath()
-            eraser.lineWidth = 1.8
-            eraser.lineCapStyle = .round
-            eraser.lineJoinStyle = .round
-            eraser.move(to: CGPoint(x: center.x - 7, y: center.y - 3))
-            eraser.line(to: CGPoint(x: center.x - 1, y: center.y + 5))
-            eraser.line(to: CGPoint(x: center.x + 6, y: center.y + 5))
-            eraser.line(to: CGPoint(x: center.x + 1, y: center.y - 3))
-            eraser.close()
-            eraser.move(to: CGPoint(x: center.x - 7, y: center.y - 3))
-            eraser.line(to: CGPoint(x: center.x - 3, y: center.y - 8))
-            eraser.line(to: CGPoint(x: center.x + 4, y: center.y - 8))
-            eraser.line(to: CGPoint(x: center.x + 7, y: center.y - 3))
-            color.setStroke()
-            eraser.stroke()
+            // 斜放的橡皮块：圆角长条 + 中间分界 + 底边擦痕（经典橡皮擦外形，和「一支笔 / 一条线」区分开）
+            let eraserCenter = CGPoint(x: center.x, y: center.y + 1.2)
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.saveGState()
+                ctx.translateBy(x: eraserCenter.x, y: eraserCenter.y)
+                ctx.rotate(by: -40 * CGFloat.pi / 180)
+                let body = NSBezierPath(roundedRect: CGRect(x: -7.6, y: -4.1, width: 15.2, height: 8.2),
+                                        xRadius: 2.2, yRadius: 2.2)
+                body.lineWidth = 1.8
+                body.lineJoinStyle = .round
+                color.setStroke()
+                body.stroke()
+                let divider = NSBezierPath()
+                divider.lineWidth = 1.8
+                divider.lineCapStyle = .round
+                divider.move(to: CGPoint(x: 0.6, y: -4.1))
+                divider.line(to: CGPoint(x: 0.6, y: 4.1))
+                divider.stroke()
+                ctx.restoreGState()
+            }
+            // 擦痕：底部一道浅色横线
             let sweep = NSBezierPath()
             sweep.lineWidth = 1.6
             sweep.lineCapStyle = .round
-            sweep.move(to: CGPoint(x: center.x - 7, y: center.y - 8.5))
-            sweep.line(to: CGPoint(x: center.x + 7, y: center.y - 8.5))
+            sweep.move(to: CGPoint(x: center.x - 7, y: center.y - 8.8))
+            sweep.line(to: CGPoint(x: center.x + 7, y: center.y - 8.8))
             color.withAlphaComponent(0.55).setStroke()
             sweep.stroke()
             return
         }
         color.setStroke()
         path.stroke()
+    }
+
+    /// 长截图图标：竖长圆角页面 + 页内向下箭头（滚着截一整页；区别于「保存」的箭头+托盘）
+    private static func drawLongCaptureIcon(in rect: CGRect, color: NSColor) {
+        let cx = rect.midX
+        let cy = rect.midY
+        let page = NSBezierPath(roundedRect: CGRect(x: cx - 5.75, y: cy - 8, width: 11.5, height: 16),
+                                xRadius: 2.2, yRadius: 2.2)
+        page.lineWidth = 1.8
+        color.setStroke()
+        page.stroke()
+
+        let arrow = NSBezierPath()
+        arrow.lineWidth = 1.8
+        arrow.lineCapStyle = .round
+        arrow.lineJoinStyle = .round
+        arrow.move(to: CGPoint(x: cx, y: cy + 4.2))
+        arrow.line(to: CGPoint(x: cx, y: cy - 3.6))
+        arrow.move(to: CGPoint(x: cx - 3, y: cy - 0.6))
+        arrow.line(to: CGPoint(x: cx, y: cy - 3.6))
+        arrow.line(to: CGPoint(x: cx + 3, y: cy - 0.6))
+        arrow.stroke()
     }
 
     /// 下载图标：向下箭头 + 底部托盘（保存按钮）
