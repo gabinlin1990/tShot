@@ -51,7 +51,7 @@ enum HotKeyConflict {
         case .windowRecording: return L10n.t("窗口录屏", "Window Recording")
         case .pin: return L10n.t("贴图", "Pin")
         case .history: return L10n.t("历史截图", "History")
-        case .ocr: return L10n.t("文字识别", "OCR")
+        case .ocr: return L10n.t("文字 / 二维码识别", "Text / QR Recognition")
         case .colorPicker: return L10n.t("取色", "Color Picker")
         }
     }

@@ -148,7 +148,7 @@ func runL10nTooltipTests() -> Int {
     // MARK: 5) 新增界面语言译文表（每个语言 854 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 904, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 909, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -278,7 +278,10 @@ func runL10nTooltipTests() -> Int {
         ("框选文字或二维码 · 松手自动识别 · %@ 取消", "Drag over text or a QR code · Release to run OCR · %@ to cancel"),
         ("识别选区内的文字和二维码 / 条形码", "Recognize text and QR codes / barcodes in the selection"),
         ("截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。会顺带识别图中的二维码 / 条形码（结果排在文字前面，链接可一键打开）；结果浮窗可复制。",
-         "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel.")
+         "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel."),
+        ("文字 / 二维码识别…", "Text / QR Recognition…"), ("文字 / 二维码识别", "Text / QR Recognition"),
+        ("识别文字 / 二维码", "Recognize text or QR code"), ("文字 / 二维码", "Text / QR"),
+        ("正在识别文字 / 二维码…", "Recognizing text / QR codes…")
     ]
     var allQRDiscoverabilityTranslated = true
     for lang in L10nCatalog.languages {
@@ -290,7 +293,7 @@ func runL10nTooltipTests() -> Int {
             }
         }
     }
-    tb.expect(allQRDiscoverabilityTranslated, "新增文案（OCR 二维码 / 条形码可发现性 8 条）9 种语言均有译文")
+    tb.expect(allQRDiscoverabilityTranslated, "新增文案（OCR 二维码可发现性 + 入口命名 13 条）9 种语言均有译文")
     tb.expectEqual(L10nCatalog.translation(for: "重试\u{1F}Retry", language: "ja"), "再試行", "日文：重试 → 再試行")
     tb.expectEqual(L10nCatalog.translation(for: "截图\u{1F}Capture", language: "ja"), "キャプチャ", "日文：截图 → キャプチャ")
     tb.expectEqual(L10nCatalog.translation(for: "已保存 %@\u{1F}Saved %@", language: "ru")?.contains("%@"), true, "俄文保留占位符")

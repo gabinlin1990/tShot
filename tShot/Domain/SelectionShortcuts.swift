@@ -629,7 +629,7 @@ enum SelectionShortcuts {
         case .pin: return L10n.t("贴图（钉在屏幕上）", "Pin to screen")
         case .undo: return L10n.t("撤销", "Undo")
         case .redo: return L10n.t("重做", "Redo")
-        case .ocr: return L10n.t("识别选区内文字", "Recognize text in selection")
+        case .ocr: return L10n.t("识别文字 / 二维码", "Recognize text or QR code")
         case .longCapture: return L10n.t("长截图（滚动拼接）", "Scrolling capture (scroll & stitch)")
         case .rotateClockwise: return L10n.t("顺时针旋转 90°", "Rotate 90° clockwise")
         case .flipHorizontal: return L10n.t("水平翻转", "Flip horizontally")

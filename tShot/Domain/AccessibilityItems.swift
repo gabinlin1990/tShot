@@ -170,7 +170,7 @@ enum AccessibilityLabels {
 
     /// OCR 识别中进度浮窗（Vision 识别期间显示的小 HUD）
     static func ocrProgress() -> String {
-        L10n.t("正在识别文字…", "Recognizing text…")
+        L10n.t("正在识别文字 / 二维码…", "Recognizing text / QR codes…")
     }
 
     /// 手动「检查更新…」时的轻提示（转圈 + 正在检查更新…）

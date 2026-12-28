@@ -160,7 +160,7 @@ func runHotKeyConflictTests() -> Int {
     tb.expectEqual(HotKeyConflict.name(of: .windowRecording), L10n.t("窗口录屏", "Window Recording"), "窗口录屏槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .pin), L10n.t("贴图", "Pin"), "贴图槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .history), L10n.t("历史截图", "History"), "历史截图槽位名（当前语言）")
-    tb.expectEqual(HotKeyConflict.name(of: .ocr), L10n.t("文字识别", "OCR"), "文字识别槽位名（当前语言）")
+    tb.expectEqual(HotKeyConflict.name(of: .ocr), L10n.t("文字 / 二维码识别", "Text / QR Recognition"), "OCR 槽位名（当前语言）")
     tb.expectEqual(HotKeyConflict.name(of: .colorPicker), L10n.t("取色", "Color Picker"), "取色槽位名（当前语言）")
 
     let message = HotKeyConflict.message(conflictingSlot: .recording)

@@ -58,7 +58,7 @@ enum FirstLaunchGuide {
             Row(title: L10n.t("窗口录屏", "Window recording"), value: windowRecording.displayString),
             Row(title: L10n.t("贴图", "Pin latest"), value: pin.displayString),
             Row(title: L10n.t("历史截图", "History"), value: history.displayString),
-            Row(title: L10n.t("文字识别", "OCR"), value: ocr.displayString),
+            Row(title: L10n.t("文字 / 二维码识别", "Text / QR Recognition"), value: ocr.displayString),
             Row(title: L10n.t("取色", "Color picker"), value: colorPicker.displayString)
         ]
     }
