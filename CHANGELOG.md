@@ -16,6 +16,7 @@
 
 - `RecordingPreviewWindowController.TrimBarView`：轨道空白处按下后进入 scrubbing 状态，`mouseDragged` 持续按鼠标 X 换算出时刻调 `onSeek`（原来只有 `mouseDown` 单点一跳）；松手结束；只改播放头，不改播放状态（正在播就接着从新位置播，暂停就停在那一帧），拖把手逻辑不变
 - 拖动定位时在播放头位置显示时间气泡（`drawTimeBubble` 抽出与把手悬停 / 拖动共用）
+- 拖动定位（`isScrubbing`）时播放头改画在把手上面（平时留在把手下面，不挡把手），扫过把手也看得见拖的是哪条；按下时命中规则不变：离把手中心 ≤ `handleWidth/2 + 4`（9.5pt）算拖把手，其余位置算拖播放头
 - 常驻操作说明改「点或拖进度条把播放头移到该位置」；9 份译文表同 key 同步（只替换译文，条数不变）；`docs/USAGE.md` / `docs/FEATURES.md` 同步
 
 ### 修复（历史截图窗口里复制 / 贴图后不再顺手关窗）

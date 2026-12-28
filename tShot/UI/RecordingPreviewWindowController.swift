@@ -1024,8 +1024,11 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 outline.stroke()
             }
 
-            // 播放头：细竖线（白线配深描边，在浅色/高亮区间上都看得清）
-            if let playheadTime, duration > 0 {
+            // 播放头：细竖线（白线配深描边，在浅色/高亮区间上都看得清）。
+            // 平时画在把手下面（别挡住把手）；按住轨道拖动定位（isScrubbing）时改画在把手上面，
+            // 免得播放头扫过把手被盖住、看不出当前拖的是哪一条
+            let drawPlayheadLine: () -> Void = { [self] in
+                guard let playheadTime, duration > 0 else { return }
                 let fraction = trim.fraction(of: playheadTime, totalDuration: duration)
                 let px = RecordingTrimLayout.handleCenterX(fraction: fraction, width: bounds.width)
                 let line = NSBezierPath()
@@ -1037,6 +1040,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 line.lineWidth = highContrast ? 2.5 : 1.5
                 NSColor.white.setStroke()
                 line.stroke()
+            }
+            if !isScrubbing {
+                drawPlayheadLine()
             }
 
             // 各段起止把手（悬停 / 拖动 / 键盘焦点提亮 + 白描边）；当前操作的把手最后画，叠在贴合的把手上层
@@ -1065,6 +1071,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                 if isFirstResponder, handle == focusedHandle {
                     drawAccessibilityFocusRing(in: handleRect, cornerRadius: 4, palette: palette)
                 }
+            }
+            if isScrubbing {
+                drawPlayheadLine()
             }
 
             // 时间气泡：拖动或悬停把手时显示该端时间；轨道拖动定位时显示播放头当前时间
