@@ -207,8 +207,9 @@ final class OCRResultPanelController: NSWindowController {
         scrollView.drawsBackground = false
         scrollView.documentView = textView
         if let translator {
-            // 系统翻译会话宿主：铺满内容区、在最底层、不拦鼠标（系统下载语言包提示从浮窗弹出）
-            let host = translator.hostView
+            // 系统翻译会话宿主：铺满内容区、在最底层、不拦鼠标（系统下载语言包提示从浮窗弹出）。
+            // 每个浮窗一份自己的宿主：共用一个的话，译文浮窗一开就会把这份从主面板摘走。
+            let host = translator.makeHostView()
             host.frame = content.bounds
             host.autoresizingMask = [.width, .height]
             content.addSubview(host)

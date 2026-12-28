@@ -271,6 +271,46 @@ func runLaunchGuideDiagnosticsTests() -> Int {
 
     permDefaults.removePersistentDomain(forName: permSuite)
 
+    // ============================================================
+    // MARK: - 5) 遮罩焦点看门狗策略（MaskFocusPolicy）
+    // ============================================================
+
+    let selfID = "com.tshot.app"
+    // 自己已经 active → 不用做任何事
+    tb.expect(!MaskFocusPolicy.shouldReactivate(frontmostBundleID: selfID, isSelfActive: true, selfBundleID: selfID),
+              "自己已 active → 不重激活")
+    tb.expect(!MaskFocusPolicy.shouldReactivate(frontmostBundleID: "com.apple.finder", isSelfActive: true,
+                                                selfBundleID: selfID),
+              "已 active 时不看前台是谁，都不动")
+    // 普通 App 抢了焦点（或前台查不到 / 前台是自己但没激活）→ 抢回来，让 Esc 重新生效
+    tb.expect(MaskFocusPolicy.shouldReactivate(frontmostBundleID: "com.apple.finder", isSelfActive: false,
+                                               selfBundleID: selfID),
+              "前台是别的普通 App → 重激活（夺回 Esc）")
+    tb.expect(MaskFocusPolicy.shouldReactivate(frontmostBundleID: selfID, isSelfActive: false, selfBundleID: selfID),
+              "前台是自己但没激活 → 重激活")
+    tb.expect(MaskFocusPolicy.shouldReactivate(frontmostBundleID: nil, isSelfActive: false, selfBundleID: selfID),
+              "拿不到前台信息（前台进程刚退出）→ 重激活")
+    // 系统弹窗类进程在前台 → 绝不抢（抢了用户点不动弹窗，整屏像卡死）
+    for dialog in ["com.apple.UserNotificationCenter", "com.apple.systemuiserver", "com.apple.loginwindow",
+                   "com.apple.notificationcenterui", "com.apple.SecurityAgent"] {
+        tb.expect(MaskFocusPolicy.isSystemDialog(bundleID: dialog), "\(dialog) 算系统弹窗")
+        tb.expect(!MaskFocusPolicy.shouldReactivate(frontmostBundleID: dialog, isSelfActive: false,
+                                                    selfBundleID: selfID),
+                  "\(dialog) 在前台 → 不重激活（不抢系统弹窗的焦点）")
+    }
+    tb.expect(MaskFocusPolicy.isSystemDialog(bundleID: "com.apple.SystemUIServer"), "bundle id 大小写不敏感")
+    tb.expect(!MaskFocusPolicy.isSystemDialog(bundleID: nil), "nil 不算系统弹窗")
+    tb.expect(!MaskFocusPolicy.isSystemDialog(bundleID: ""), "空串不算系统弹窗")
+    // 不按 com.apple. 前缀一刀切：Finder / Dock 这类普通系统 UI 仍然可以抢回焦点
+    tb.expect(!MaskFocusPolicy.isSystemDialog(bundleID: "com.apple.finder") && !MaskFocusPolicy.isSystemDialog(bundleID: "com.apple.dock"),
+              "Finder / Dock 不算系统弹窗")
+    tb.expect(!MaskFocusPolicy.isSystemDialog(bundleID: "com.example.app"), "普通第三方 App 不算系统弹窗")
+    tb.expect(!MaskFocusPolicy.isSystemDialog(bundleID: "com.apple.UserNotificationCenterX"),
+              "白名单是精确匹配，不是前缀匹配")
+    tb.expect(MaskFocusPolicy.systemDialogBundleIDs.count >= 5
+                && MaskFocusPolicy.systemDialogBundleIDs.allSatisfy { !$0.isEmpty },
+              "白名单非空且没有空项")
+
     if tb.failures == 0 {
         print("✅ 首次引导 / 开机自启 / 诊断信息 \(tb.checks) 项断言全部通过")
     } else {

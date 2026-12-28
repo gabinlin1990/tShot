@@ -22,14 +22,80 @@ enum VersionedSnapshotStore {
         try? JSONEncoder().encode(snapshot)
     }
 
-    /// JSON Data → 快照：缺失 / 非 JSON / 字段缺失或类型不对 / 版本不认 → nil（调用方回退自己的默认）
+    /// JSON Data → 快照：缺失 / 非 JSON / 字段缺失或类型不对 / 版本不认 / 尾部带非空白垃圾 → nil
+    /// （调用方回退自己的默认）
     static func decode<Snapshot: VersionedSnapshot>(_ type: Snapshot.Type, from data: Data?) -> Snapshot? {
         guard let data,
+              // 先自查「JSON 值之后只剩空白」：`JSONDecoder` 对尾随字节的容忍度随系统版本不同
+              // （换 seed 的 fuzz 就撞到过被当成有效快照的脏 payload），别把口径交给 Foundation
+              trailingIsWhitespaceOnly(data),
               let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
               snapshot.version == Snapshot.currentVersion else {
             return nil
         }
         return snapshot
+    }
+
+    // MARK: - 尾部垃圾字节校验（纯逻辑，单测直接可用）
+
+    /// 第一个 JSON 值结束之后必须只剩空白（0x20 / 0x09 / 0x0A / 0x0D）——
+    /// 尾随空白是合法 JSON（手工编辑 / `echo` 写盘常带换行），尾随非空白垃圾一律当损坏。
+    /// 没有任何值（空 Data / 全空白）→ false。
+    static func trailingIsWhitespaceOnly(_ data: Data) -> Bool {
+        let bytes = [UInt8](data)
+        guard let end = endOfFirstValue(in: bytes) else { return false }
+        return bytes[end...].allSatisfy(isJSONWhitespace)
+    }
+
+    private static func isJSONWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+    }
+
+    /// 扫出第一个 JSON 值在 bytes 里结束的位置（下一个字节的下标）；结构没闭合 → nil。
+    /// 只做「到哪结束」这一件事：字符串 / 括号配对，数字与 `true` / `false` / `null` 扫到空白为止。
+    /// 合法性由随后的 `JSONDecoder` 判定，这里不为非法 JSON 兜底。
+    private static func endOfFirstValue(in bytes: [UInt8]) -> Int? {
+        var index = 0
+        while index < bytes.count, isJSONWhitespace(bytes[index]) { index += 1 }
+        guard index < bytes.count else { return nil }
+        switch bytes[index] {
+        case 0x7B, 0x5B:            // { 或 [
+            var depth = 0
+            var inString = false
+            var escaped = false
+            while index < bytes.count {
+                let byte = bytes[index]
+                if inString {
+                    if escaped { escaped = false }
+                    else if byte == 0x5C { escaped = true }
+                    else if byte == 0x22 { inString = false }
+                } else if byte == 0x22 {
+                    inString = true
+                } else if byte == 0x7B || byte == 0x5B {
+                    depth += 1
+                } else if byte == 0x7D || byte == 0x5D {
+                    depth -= 1
+                    if depth == 0 { return index + 1 }
+                }
+                index += 1
+            }
+            return nil              // 括号没闭合（截断）
+        case 0x22:                  // 顶层字符串
+            var cursor = index + 1
+            var escaped = false
+            while cursor < bytes.count {
+                let byte = bytes[cursor]
+                if escaped { escaped = false }
+                else if byte == 0x5C { escaped = true }
+                else if byte == 0x22 { return cursor + 1 }
+                cursor += 1
+            }
+            return nil              // 字符串没闭合
+        default:                    // 数字 / true / false / null
+            var cursor = index
+            while cursor < bytes.count, !isJSONWhitespace(bytes[cursor]) { cursor += 1 }
+            return cursor
+        }
     }
 
     // MARK: - UserDefaults 层

@@ -11,6 +11,8 @@ final class OCRTranslationPanelController: NSWindowController {
 
     private var text: String
     private let translator: any TextTranslating
+    /// 本浮窗**自己的**翻译宿主视图（不跟主面板共用：AppKit 的 `addSubview` 会把视图从旧父视图摘走）
+    private let translationHost: NSView
     private var selection: TranslationDirectionSelection
     private var directionStatuses: [TranslationDirection: TranslationAvailability]
     /// 定位基准：主面板 frame（present 时按当时的位置重算，主面板挪过也能贴对）
@@ -56,6 +58,7 @@ final class OCRTranslationPanelController: NSWindowController {
          screen: NSScreen?) {
         self.text = text
         self.translator = translator
+        self.translationHost = translator.makeHostView()
         self.selection = selection
         self.directionStatuses = directionStatuses
         self.mainPanelFrame = mainPanelFrame
@@ -172,11 +175,11 @@ final class OCRTranslationPanelController: NSWindowController {
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
         scrollView.documentView = textView
-        // 系统翻译会话宿主：铺满内容区、在最底层、不拦鼠标（系统下载语言包提示从浮窗弹出）
-        let host = translator.hostView
-        host.frame = content.bounds
-        host.autoresizingMask = [.width, .height]
-        content.addSubview(host)
+        // 系统翻译会话宿主：铺满内容区、在最底层、不拦鼠标（系统下载语言包提示从浮窗弹出）。
+        // 用本浮窗自己那一份（init 里 `translator.makeHostView()`），不去抢主面板的宿主。
+        translationHost.frame = content.bounds
+        translationHost.autoresizingMask = [.width, .height]
+        content.addSubview(translationHost)
         content.addSubview(textCard)
         content.addSubview(scrollView)
 
@@ -345,6 +348,7 @@ final class OCRTranslationPanelController: NSWindowController {
         let direction = selection.selected
         let sourceText = text
         let translator = self.translator
+        let host = translationHost
         isTranslating = true
         failureMessage = nil
         translatedText = nil
@@ -354,7 +358,7 @@ final class OCRTranslationPanelController: NSWindowController {
         layoutContent()
         translateTask = Task { @MainActor [weak self] in
             do {
-                let translated = try await translator.translate(sourceText, direction: direction)
+                let translated = try await translator.translate(sourceText, direction: direction, in: host)
                 guard !Task.isCancelled, let self, self.text == sourceText else { return }
                 self.translateTask = nil
                 self.isTranslating = false

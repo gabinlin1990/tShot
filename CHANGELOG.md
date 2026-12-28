@@ -8,6 +8,48 @@
 
 - **「存为水印库条目…」/「删除条目」/「选择图片」弹窗看不见**：水印面板本身在 `aboveMaskLevel`（`screenSaver + 1`），它弹出的 `NSAlert` / `NSOpenPanel` 也设了同一层级，被面板压在后面——弹窗看不见，但模态会话仍吞掉回车（摸黑按回车居然生效，像卡住）。现在这几个弹窗（含「保存失败」提示、导入失败提示）统一抬到 `AlertPresentation.overlayLevel`（`screenSaver + 2`），盖在水印面板之上
 
+### 修复（暂存索引并发 / 遮罩抢系统弹窗焦点 / 共享翻译宿主 / 快照尾部垃圾字节）
+
+- **暂存索引不再被并发覆盖**：`ShelfStore` 的 `add` / `finalizeAdd` / `attachDocument` / `updateDocument` / `remove` /
+  `clear` / `reclaimOrphans` / `prune*` 都是「整份读 `index.json` → 改 → 整份写回」，但写的人分两路 —— 后台截图 /
+  长截图在 `CaptureOutputWork.shelfQueue` 上串行，历史重编辑（`DocumentEditFlowController`）、历史窗口删除
+  （`HistoryWindowController`）、状态栏菜单增删（`AppDelegate+Menu`）、设置页清理（`SettingsWindowController`）
+  都在**主线程**直调。两边并发时后写的会用自己读到的旧列表覆盖索引：刚截的图从历史列表 / 暂存菜单里消失
+  （PNG 于是变孤儿、还会被 `reclaimOrphans` 挪进 `orphans/`），或丢掉 `revision +1` 让历史窗口缩略图不刷新。
+  现在这些入口统一走 `ShelfStore` 内部一把**类型级的递归写锁**（`tShot/Domain/ShelfStore.swift` 的 `writeLock` +
+  `withWriteLock`：`ShelfStore` 是 struct、每个调用点各建一个实例，所以锁必须挂在类型上；递归是为了让
+  `entries()` / `document(for:)` / `pruneFinalsIfNeeded` 这些内部再入调用不自锁死），变更通知统一挪到**锁外**发
+  （避免在锁里回调观察者）；只读查询（`entries()` / `image(for:)` / `thumbnail(for:)`）不加锁 —— 索引与文件都是原子写，
+  不会读到半截，也就不让主线程刷菜单 / 历史网格时被后台写盘卡住。`updateDocument` / `attachDocument` 拆出
+  「已持锁」私有变体（`updateDocumentLocked` / `attachDocumentLocked`），索引的读改写在同一个临界区里
+- **遮罩不再抢系统弹窗的焦点（不再「卡死」）**：`MaskFocusKeeper` 原来**任何** `didResignActive` 都
+  `NSApp.activate(ignoringOtherApps: true)`（最多 3 次），不看前台是谁 —— 系统权限授权框（TCC）、通知中心、
+  登录窗、软件安装器授权框拿到激活时也被遮罩抢回去，用户点不动弹窗、整屏像卡死。判定抽成纯逻辑
+  `tShot/Domain/MaskFocusPolicy.swift`：`shouldReactivate(frontmostBundleID:isSelfActive:selfBundleID:)` +
+  系统弹窗白名单（`com.apple.UserNotificationCenter` / `systemuiserver` / `loginwindow` / `notificationcenterui` /
+  `SecurityAgent` / `PackageKit.InstallationWizard` 等，精确匹配、大小写不敏感，不按 `com.apple.` 前缀一刀切）；
+  `MaskFocusKeeper` 改成取 `NSWorkspace.shared.frontmostApplication?.bundleIdentifier` 喂判定，命中白名单时
+  **跳过这一轮重激活且不消耗 3 次重试额度**，改为按 0.5 秒复查（弹窗关掉、焦点回到别处时把 Esc 收回来）
+- **译文浮窗不再「偷走」主面板的翻译宿主**：`SystemTextTranslator.hostView` 原来是唯一实例，
+  `OCRResultPanelController` 与 `OCRTranslationPanelController` 两边都 `content.addSubview(host)` —— AppKit 里
+  第二次 `addSubview` 会把视图从旧父视图摘走，等于译文浮窗一开主面板的翻译宿主就没了（系统下载语言包提示
+  跟错窗口 / 直接消失）。协议 `TextTranslating` 改成 `makeHostView()`（每次新建）+ `translate(_:direction:in:)`
+  （会话挂在调用方自己那份宿主上），两个浮窗各持一份；宿主容器视图抽到
+  `tShot/Capabilities/Translation/TranslationHostView.swift`（`TranslationHostViews.make()`）
+- **快照解码拒绝尾部非空白垃圾**：`VersionedSnapshotStore.decode` 原来把「尾部字节是否合法」交给 `JSONDecoder`
+  （它对尾随字节的容忍度随 macOS 版本不同）。现在自己扫一遍 payload（`trailingIsWhitespaceOnly`）：第一个 JSON 值
+  之后只允许空白（空格 / 制表 / 换行 / 回车），**非空白垃圾一律当损坏返回 nil**；尾随空白是合法 JSON，仍照常解出同一份快照
+- 测试：`ShelfStoreTests` 补**并发互斥**两组断言（6 线程同时 `add` 18 张 → 索引一条不丢、文件都在盘上；
+  6 线程 `add` + `remove` + 对同一条目 `updateDocument` 混跑 → 新条目不掉、`revision` 恰好 `1 + 线程数`）；
+  `VersionedSnapshotStoreTests` 补尾部垃圾（NUL / 文本 / 再一个 JSON / 空白后跟垃圾 → nil；空白 → 仍解出）与
+  `trailingIsWhitespaceOnly` 纯逻辑断言；`LaunchGuideDiagnosticsTests` 补 `MaskFocusPolicy` 断言（自己已 active /
+  普通 App / 前台是自己未激活 / 拿不到前台信息 → 重激活；5 个系统弹窗白名单项 → 不重激活；大小写、精确匹配、
+  Finder / Dock 不算弹窗）；`TranslationTests` 补「两次 `makeHostView()` 不是同一实例 + 宿主不拦鼠标」；
+  fuzz 的 `snapshot.truncated` 按新口径断言（尾部垃圾全空白 → 仍解出，含非空白字节 → 必须 nil），
+  `bash scripts/fuzz.sh` 默认 seed 与 `--seed 12345` / `1` / `20261228` 全部 23 个案例通过；
+  `docs/TESTING.md` 的「已修的历史问题」补上 seed `12345` 那一条；合入后全量 70 组 / 8436 项
+  （`ShelfStore` 260 → 271、`VersionedSnapshotStore` 17 → 34、`LaunchGuideDiagnostics` 114 → 136、`Translation` 72 → 75）
+
 ## [1.0.68] - 2026-12-28
 
 ### 优化（更新检查更快：首源即出 + 启动延迟 1.5 秒 + 手动检查轻提示）

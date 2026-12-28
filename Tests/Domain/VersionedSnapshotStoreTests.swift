@@ -61,6 +61,40 @@ func runVersionedSnapshotStoreTests() -> Int {
                    "当前版本号 → 正常解出")
 
     // ============================================================
+    // MARK: - 2.5) 尾部垃圾字节（`JSONDecoder` 的容忍度随系统版本不同，自己把关）
+    // ============================================================
+
+    var withGarbage = data
+    withGarbage.append(Data([0x00]))
+    tb.expect(VersionedSnapshotStore.decode(SampleSnapshot.self, from: withGarbage) == nil,
+              "尾部带 NUL 字节 → nil")
+    tb.expect(VersionedSnapshotStore.decode(SampleSnapshot.self, from: data + Data("junk".utf8)) == nil,
+              "尾部带非空白文本 → nil")
+    tb.expect(VersionedSnapshotStore.decode(SampleSnapshot.self, from: data + Data("{}".utf8)) == nil,
+              "尾部再接一个 JSON 值 → nil")
+    tb.expect(VersionedSnapshotStore.decode(SampleSnapshot.self, from: data + Data(" x ".utf8)) == nil,
+              "尾部空白再跟垃圾 → nil")
+    // 尾随空白是合法 JSON（手工编辑 / echo 写盘的常见形态）：必须仍解出同一份快照
+    for whitespace in ["\n", " ", "\t", "\r\n", "  \n\t "] {
+        tb.expectEqual(VersionedSnapshotStore.decode(SampleSnapshot.self,
+                                                     from: data + Data(whitespace.utf8)),
+                       sample, "尾部空白（\(whitespace.debugDescription)）仍应解出同一份快照")
+    }
+    // 纯逻辑：尾部判定本身（空 / 全空白 / 结构没闭合 → false）
+    tb.expect(VersionedSnapshotStore.trailingIsWhitespaceOnly(data), "原样快照：尾部只剩空白")
+    tb.expect(VersionedSnapshotStore.trailingIsWhitespaceOnly(data + Data("\n".utf8)), "尾部换行算空白")
+    tb.expect(!VersionedSnapshotStore.trailingIsWhitespaceOnly(data + Data("x".utf8)), "尾部非空白 → false")
+    tb.expect(!VersionedSnapshotStore.trailingIsWhitespaceOnly(Data()), "空 Data → false")
+    tb.expect(!VersionedSnapshotStore.trailingIsWhitespaceOnly(Data("  \n".utf8)), "全空白（没有值）→ false")
+    tb.expect(!VersionedSnapshotStore.trailingIsWhitespaceOnly(Data(#"{"version":2,"name":"x""#.utf8)),
+              "括号没闭合（截断）→ false")
+    // 前置空白 / 顶层标量也能定位到值结尾
+    tb.expect(VersionedSnapshotStore.trailingIsWhitespaceOnly(Data("  \n{\"a\":1}".utf8)),
+              "前置空白 + 对象：尾部只剩空白")
+    tb.expect(VersionedSnapshotStore.trailingIsWhitespaceOnly(Data(#"{"a":"}\""}"#.utf8)),
+              "字符串里的括号与转义引号不算结构")
+
+    // ============================================================
     // MARK: - 3) UserDefaults 读写 / 清除 / key 隔离
     // ============================================================
 
