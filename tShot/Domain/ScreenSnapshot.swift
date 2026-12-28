@@ -107,13 +107,11 @@ final class ScreenSnapshot {
                 || alpha == CGImageAlphaInfo.premultipliedLast.rawValue else { return nil }
         let sourceRowBytes = image.bytesPerRow
         guard sourceRowBytes >= rowBytes,
-              let data = image.dataProvider?.data as Data?,
-              data.count >= (height - 1) * sourceRowBytes + rowBytes else { return nil }
-        data.withUnsafeBytes { buffer in
-            guard let base = buffer.baseAddress else { return }
-            for y in 0..<height {
-                memcpy(raw + y * rowBytes, base + y * sourceRowBytes, rowBytes)
-            }
+              let cfData = image.dataProvider?.data else { return nil }
+        guard CFDataGetLength(cfData) >= (height - 1) * sourceRowBytes + rowBytes,
+              let base = CFDataGetBytePtr(cfData) else { return nil }
+        for y in 0..<height {
+            memcpy(raw + y * rowBytes, base + y * sourceRowBytes, rowBytes)
         }
         return info
     }
