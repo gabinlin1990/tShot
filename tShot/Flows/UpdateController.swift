@@ -76,6 +76,12 @@ final class UpdateController {
 
     private var isChecking = false
     private var isDownloading = false
+    /// 最近一次采用的 feed（迟到源比较 / 合并下载镜像用）
+    private var adoptedFeed: UpdateFeed?
+    /// 本轮检查中迟到源带来的更高版本：等当前弹窗结束后再补提示
+    private var pendingUpgradeFeed: UpdateFeed?
+    /// 最近一次 check 是否为手动（迟到源补提示沿用同一强度）
+    private var lastCheckForce = false
     /// 下载 / 校验 / 解压期间显示的进度面板（可取消）
     private var progressPanel: UpdateProgressPanelController?
     /// 下载任务（取消 = 取消整个下载 / 校验 / 解压）
@@ -137,99 +143,177 @@ final class UpdateController {
         }
         guard !isChecking else { return }
         isChecking = true
+        lastCheckForce = force
+        adoptedFeed = nil
+        pendingUpgradeFeed = nil
+        // 手动「检查更新…」给个轻提示：延迟 0.15 秒再显示（极快返回时不闪一下）
+        let hud: UpdateCheckingHUD? = force ? UpdateCheckingHUD() : nil
+        hud?.show(after: 0.15)
         Task { @MainActor in
-            defer { self.isChecking = false }
+            defer {
+                self.isChecking = false
+                self.pendingUpgradeFeed = nil
+                hud?.close()
+            }
             do {
                 let feed = try await fetchFeed()
+                hud?.close()
                 UserDefaults.standard.set(Date(), forKey: lastCheckedKey)
-                let current = currentVersionProvider()
-                guard SemVer.isNewer(current: current, latest: feed.version) else {
-                    updateLogger.info("检查更新：已是最新（当前 \(current, privacy: .public)）")
-                    if force { showUpToDate(current: current) }
-                    return
-                }
-                guard feed.isCompatible(withSystemVersion: systemVersionProvider()) else {
-                    updateLogger.info("检查更新：\(feed.version, privacy: .public) 需要更高系统")
-                    if force {
-                        showAlert(
-                            title: L10n.t("发现新版本 %@", "Update Available: %@", String(describing: (feed.version))),
-                            message: L10n.t("这个版本需要 macOS %@，当前系统是 %@。", "This version requires macOS %@; you are on %@.", String(describing: (feed.minOS ?? "?")), String(describing: (systemVersionProvider()))),
-                            buttons: [L10n.t("打开发布页", "Open Releases Page"), L10n.t("取消", "Cancel")],
-                            primaryOpensReleases: true
-                        )
-                    }
-                    return
-                }
-                // 自动检查遵守「跳过此版本 / 不再提醒」；手动「检查更新…」照常弹面板
-                if !force {
-                    let preferences = UpdatePreferencesStore.load()
-                    guard UpdateReminderPolicy.shouldAutoPrompt(version: feed.version, preferences: preferences) else {
-                        updateLogger.info("检查更新：\(feed.version, privacy: .public) 已被跳过或已关闭自动提醒，不弹窗")
-                        return
-                    }
-                }
-                await promptUpdate(feed, current: current)
+                await self.runCheckFlow(firstFeed: feed, force: force)
             } catch {
+                hud?.close()
                 updateLogger.info("检查更新失败: \(error.localizedDescription, privacy: .private)")
                 if force { showCheckFailed(error) }
             }
         }
     }
 
-    // MARK: - 网络
-
-    private struct SourceLoadOutcome: Sendable {
-        let releasesPageURL: URL
-        let feed: UpdateFeed?
-        let failureError: UpdateError?
+    /// 依次处理本轮检查的 feed：首个采用的结果 + 本轮期间迟到源带来的更高版本（补提示）。
+    /// 每个 feed 都要重新过「是否更新 / 系统兼容 / 提醒策略」再弹窗。
+    @MainActor
+    private func runCheckFlow(firstFeed: UpdateFeed, force: Bool) async {
+        var feed = firstFeed
+        while true {
+            await handleVerifiedFeed(feed, force: force)
+            guard let next = pendingUpgradeFeed, Self.isHigherVersion(next.version, than: feed.version) else { return }
+            pendingUpgradeFeed = nil
+            guard !isDownloading else {
+                updateLogger.info("更新源迟到：已开始下载更新，跳过补提示（v\(next.version, privacy: .public)）")
+                return
+            }
+            adoptedFeed = next
+            feed = next
+        }
     }
 
+    /// 一份验签通过的 feed：是否有新版 → 系统是否兼容 → 提醒策略 → 弹窗并按用户选择分流
+    @MainActor
+    private func handleVerifiedFeed(_ feed: UpdateFeed, force: Bool) async {
+        let current = currentVersionProvider()
+        guard SemVer.isNewer(current: current, latest: feed.version) else {
+            updateLogger.info("检查更新：已是最新（当前 \(current, privacy: .public)）")
+            if force { showUpToDate(current: current) }
+            return
+        }
+        guard feed.isCompatible(withSystemVersion: systemVersionProvider()) else {
+            updateLogger.info("检查更新：\(feed.version, privacy: .public) 需要更高系统")
+            if force {
+                showAlert(
+                    title: L10n.t("发现新版本 %@", "Update Available: %@", String(describing: (feed.version))),
+                    message: L10n.t("这个版本需要 macOS %@，当前系统是 %@。", "This version requires macOS %@; you are on %@.", String(describing: (feed.minOS ?? "?")), String(describing: (systemVersionProvider()))),
+                    buttons: [L10n.t("打开发布页", "Open Releases Page"), L10n.t("取消", "Cancel")],
+                    primaryOpensReleases: true
+                )
+            }
+            return
+        }
+        // 自动检查遵守「跳过此版本 / 不再提醒」；手动「检查更新…」照常弹面板
+        if !force {
+            let preferences = UpdatePreferencesStore.load()
+            guard UpdateReminderPolicy.shouldAutoPrompt(version: feed.version, preferences: preferences) else {
+                updateLogger.info("检查更新：\(feed.version, privacy: .public) 已被跳过或已关闭自动提醒，不弹窗")
+                return
+            }
+        }
+        await promptUpdate(feed, current: current)
+    }
+
+    /// 迟到源结果（首源已采用后才回来，主线程处理）：更高版本 → 补提示；同版本 → 合并镜像；冲突 → 只记录
+    @MainActor
+    private func handleLateSourceOutcome(_ outcome: UpdateSourceOutcome) {
+        guard let late = outcome.feed else {
+            updateLogger.info("更新源迟到失败：\(outcome.releasesPageURL.absoluteString, privacy: .public)（首源已采用，忽略）")
+            return
+        }
+        guard let adopted = adoptedFeed else { return }
+        switch UpdateFeedSelection.decideLate(adopted: adopted, late: late) {
+        case .ignore:
+            updateLogger.info("更新源迟到：与已采用结果一致或更低，忽略（v\(late.version, privacy: .public)）")
+        case .merge(let merged):
+            adoptedFeed = merged
+            updateLogger.info("更新源迟到：同版本可合并下载镜像（v\(merged.version, privacy: .public)）")
+        case .conflict:
+            updateLogger.error("更新源迟到：同版本安全字段不一致（v\(late.version, privacy: .public)）；已采用的首源 appcast 验签通过，仍可用")
+        case .upgrade(let higher):
+            updateLogger.info("更新源迟到：发现更高版本 v\(higher.version, privacy: .public)，准备补提示")
+            offerLateUpgrade(higher)
+        }
+    }
+
+    /// 迟到源带来的更高版本：本轮还在进行就先记下（等当前弹窗结束由 `runCheckFlow` 接着提示），
+    /// 已结束（面板关了 / 结果已提示完）就直接补一轮。
+    @MainActor
+    private func offerLateUpgrade(_ feed: UpdateFeed) {
+        guard !isDownloading else {
+            updateLogger.info("更新源迟到：已在下载更新，跳过补提示（v\(feed.version, privacy: .public)）")
+            return
+        }
+        if isChecking {
+            if let pending = pendingUpgradeFeed, !Self.isHigherVersion(feed.version, than: pending.version) { return }
+            pendingUpgradeFeed = feed
+            return
+        }
+        isChecking = true
+        adoptedFeed = feed
+        let force = lastCheckForce
+        Task { @MainActor in
+            defer {
+                self.isChecking = false
+                self.pendingUpgradeFeed = nil
+            }
+            await self.runCheckFlow(firstFeed: feed, force: force)
+        }
+    }
+
+    /// `lhs` 的版本号是否严格高于 `rhs`（任一解析失败 → false）
+    private static func isHigherVersion(_ lhs: String, than rhs: String) -> Bool {
+        guard let l = SemVer(lhs), let r = SemVer(rhs) else { return false }
+        return l > r
+    }
+
+    // MARK: - 网络
+
     /// 拉取 appcast：调试覆盖（仅 Debug 构建，且仅回环地址）走单源不验签；
-    /// 生产并发查 GitHub + Gitee 两源，选验签通过且版本最高的一份
+    /// 生产**首源即出**：并发查 GitHub + Gitee，第一个验签通过的 feed 立刻返回（不等慢源）；
+    /// 其余源继续后台查，迟到结果交给 `handleLateSourceOutcome`（更高版本补提示 / 同版本合并镜像 / 冲突记录）。
+    /// 全部源都失败才整体失败（错误优先签名失败）。
     @MainActor
     private func fetchFeed() async throws -> UpdateFeed {
         if let overrideAppcastURL {
-            return try await Self.fetchFeed(kind: .appcast(overrideAppcastURL), requireSignature: false)
+            let feed = try await Self.fetchFeed(kind: .appcast(overrideAppcastURL), requireSignature: false)
+            adoptedFeed = feed
+            return feed
         }
-        let outcomes = await withTaskGroup(of: SourceLoadOutcome.self) { group -> [SourceLoadOutcome] in
-            for source in UpdateSourceCatalog.productionSources {
-                group.addTask { await Self.loadSource(source) }
+        let winner = await UpdateSourceRace.firstAvailable(
+            sources: UpdateSourceCatalog.productionSources,
+            load: { source in await Self.loadSource(source) },
+            onLateOutcome: { [weak self] outcome in
+                Task { @MainActor in self?.handleLateSourceOutcome(outcome) }
             }
-            var collected: [SourceLoadOutcome] = []
-            for await outcome in group {
-                collected.append(outcome)
-            }
-            return collected
+        )
+        guard let feed = winner.feed else {
+            if let error = winner.failureError { throw error }
+            throw URLError(.badServerResponse)
         }
-        let feeds = outcomes.compactMap(\.feed)
-        if !releasesPageOverridden, feeds.count == 1,
-           let only = outcomes.first(where: { $0.feed != nil }) {
-            releasesPageURL = only.releasesPageURL
+        // 发布页跟随先到的成功源（两源都成功时即先到的那个；仅影响「打开发布页」降级入口）
+        if !releasesPageOverridden {
+            releasesPageURL = winner.releasesPageURL
         }
-        if let best = UpdateFeedSelection.select(from: feeds) {
-            return best
-        }
-        if feeds.count > 1 {
-            throw UpdateError.sourceConflict
-        }
-        let errors = outcomes.compactMap(\.failureError)
-        if errors.contains(.signatureInvalid) {
-            throw UpdateError.signatureInvalid
-        }
-        throw errors.first ?? URLError(.badServerResponse)
+        adoptedFeed = feed
+        return feed
     }
 
-    private static func loadSource(_ source: UpdateCheckSource) async -> SourceLoadOutcome {
+    private static func loadSource(_ source: UpdateCheckSource) async -> UpdateSourceOutcome {
         do {
             let feed = try await fetchFeed(kind: source.kind, requireSignature: true)
             updateLogger.info("更新源成功：\(source.releasesPageURL.absoluteString, privacy: .public) → v\(feed.version, privacy: .public)")
-            return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: feed, failureError: nil)
+            return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: feed, failureError: nil)
         } catch let error as UpdateError {
             updateLogger.info("更新源失败：\(source.releasesPageURL.absoluteString, privacy: .public)（\(String(describing: error), privacy: .private)）")
-            return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: error)
+            return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: error)
         } catch {
             updateLogger.info("更新源失败：\(source.releasesPageURL.absoluteString, privacy: .public)（\(error.localizedDescription, privacy: .private)）")
-            return SourceLoadOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: nil)
+            return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: nil)
         }
     }
 
@@ -617,7 +701,9 @@ final class UpdateController {
                                                     showsDisableReminders: !preferences.autoRemindersDisabled)
         switch choice {
         case .install:
-            startDownload(feed)
+            // 弹窗期间若有同版本迟到源合并了下载镜像，优先用合并后的（多一个下载候选）
+            let downloadFeed = adoptedFeed?.version == feed.version ? (adoptedFeed ?? feed) : feed
+            startDownload(downloadFeed)
         case .openReleases:
             openReleasesPage()
         case .skipVersion:

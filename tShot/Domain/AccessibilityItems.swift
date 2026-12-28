@@ -173,6 +173,11 @@ enum AccessibilityLabels {
         L10n.t("正在识别文字…", "Recognizing text…")
     }
 
+    /// 手动「检查更新…」时的轻提示（转圈 + 正在检查更新…）
+    static func updateChecking() -> String {
+        L10n.t("正在检查更新…", "Checking for Updates…")
+    }
+
     /// OCR 结果浮窗标题（按精度档 / 二维码区分）
     static func ocrResultTitle(isFast: Bool, isBarcode: Bool) -> String {
         if isFast { return L10n.t("识别结果（快速档）", "Recognized Text (Fast)") }

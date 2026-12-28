@@ -85,4 +85,112 @@ enum UpdateFeedSelection {
         merged.zipMirrors = Array(urls.dropFirst())
         return merged
     }
+
+    /// 迟到源（首源已采用之后才回来的源）怎么处理：
+    /// - 更高版本 → 补提示（`upgrade`）
+    /// - 同版本且安全字段（sha256 / minOS）一致 → 合并下载镜像（`merge`；没有新镜像则 `ignore`）
+    /// - 同版本但安全字段不一致 → 冲突（`conflict`，只记录：已采用的那份本身验签通过，可继续用）
+    /// - 更低版本 / 版本号解析不了 → 忽略
+    static func decideLate(adopted: UpdateFeed, late: UpdateFeed) -> UpdateLateSourceDecision {
+        guard let adoptedVersion = SemVer(adopted.version), let lateVersion = SemVer(late.version) else {
+            return .ignore
+        }
+        if lateVersion > adoptedVersion {
+            return .upgrade(late)
+        }
+        guard lateVersion == adoptedVersion else { return .ignore }
+        guard let merged = select(from: [adopted, late]) else { return .conflict }
+        return merged.downloadURLs.count > adopted.downloadURLs.count ? .merge(merged) : .ignore
+    }
+}
+
+/// 迟到源（首源已采用后才回来）的决策结果，见 `UpdateFeedSelection.decideLate`。
+enum UpdateLateSourceDecision: Equatable {
+    case ignore
+    case merge(UpdateFeed)
+    case upgrade(UpdateFeed)
+    case conflict
+}
+
+/// 一个更新源的加载结果（纯数据）：成功带验签通过的 feed，失败带错误（可为 nil）。
+struct UpdateSourceOutcome: Sendable {
+    let releasesPageURL: URL
+    let feed: UpdateFeed?
+    let failureError: UpdateError?
+}
+
+/// 多源更新检查竞速（纯逻辑，加载器可注入便于单测）：
+/// - 所有源并发查，**第一个验签通过的 feed 立刻交付**（不等慢源：慢源卡满自己的超时也不再挡住弹窗）
+/// - 其余源继续在后台查，迟到结果逐个经 `onLateOutcome` 交回（含失败），怎么处理由调用方定
+/// - 全部失败才整体失败：错误优先 `signatureInvalid`，其次任一失败错误（为 nil 时调用方兜底）
+enum UpdateSourceRace {
+    static func firstAvailable(sources: [UpdateCheckSource],
+                               load: @escaping @Sendable (UpdateCheckSource) async -> UpdateSourceOutcome,
+                               onLateOutcome: @escaping @Sendable (UpdateSourceOutcome) -> Void) async -> UpdateSourceOutcome {
+        guard !sources.isEmpty else {
+            return UpdateSourceOutcome(releasesPageURL: UpdateSourceCatalog.githubReleasesPageURL,
+                                       feed: nil, failureError: nil)
+        }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<UpdateSourceOutcome, Never>) in
+            let state = RaceState(remaining: sources.count, continuation: continuation, onLateOutcome: onLateOutcome)
+            for source in sources {
+                Task.detached {
+                    let outcome = await load(source)
+                    state.finish(outcome)
+                }
+            }
+        }
+    }
+
+    /// 共享状态（锁内读写）：首个成功立即 resume（且只 resume 一次）；全部失败时在最后一个 finish 里 resume。
+    /// 已决定后的结果一律走 `onLateOutcome`（锁外回调）。
+    private final class RaceState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var remaining: Int
+        private var continuation: CheckedContinuation<UpdateSourceOutcome, Never>?
+        private var failures: [UpdateSourceOutcome] = []
+        private var decided = false
+        private let onLateOutcome: @Sendable (UpdateSourceOutcome) -> Void
+
+        init(remaining: Int,
+             continuation: CheckedContinuation<UpdateSourceOutcome, Never>,
+             onLateOutcome: @escaping @Sendable (UpdateSourceOutcome) -> Void) {
+            self.remaining = remaining
+            self.continuation = continuation
+            self.onLateOutcome = onLateOutcome
+        }
+
+        func finish(_ outcome: UpdateSourceOutcome) {
+            var resume: (CheckedContinuation<UpdateSourceOutcome, Never>, UpdateSourceOutcome)?
+            var late: UpdateSourceOutcome?
+
+            lock.lock()
+            remaining -= 1
+            if !decided {
+                if outcome.feed != nil {
+                    decided = true
+                    if let continuation { resume = (continuation, outcome) }
+                    continuation = nil
+                } else {
+                    failures.append(outcome)
+                    if remaining == 0 {
+                        decided = true
+                        let preferred = failures.first { $0.failureError == .signatureInvalid } ?? failures[0]
+                        if let continuation { resume = (continuation, preferred) }
+                        continuation = nil
+                    }
+                }
+            } else {
+                late = outcome
+            }
+            lock.unlock()
+
+            if let (continuation, value) = resume {
+                continuation.resume(returning: value)
+            }
+            if let late {
+                onLateOutcome(late)
+            }
+        }
+    }
 }

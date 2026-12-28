@@ -304,8 +304,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        // 启动后延迟 5 秒检查更新（24h 内只自动查一次，失败静默、不阻塞启动）
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+        // 启动后延迟 1.5 秒检查更新（24h 内只自动查一次，失败静默、不阻塞启动）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             UpdateController.shared.autoCheckIfDue()
         }
 
