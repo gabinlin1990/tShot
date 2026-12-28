@@ -145,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 591 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 599 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 591, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 599, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -207,6 +207,28 @@ func runL10nTooltipTests() -> Int {
         }
     }
     tb.expect(allTranslationPanelTranslated, "新增文案（翻译开关 / 译文浮窗）9 种语言均有译文")
+    // 遮罩常驻操作提示（5 条）/ 长截图预览面板说明（3 条）新增文案：9 种语言都有译文（不是回退英文）
+    let hintKeys = [
+        "拖拽框选录制区域 · %@ 取消\u{1F}Drag to select recording area · %@ to cancel",
+        "点击窗口 / 桌面切换选择 · 松开 Shift 完成 · %@ 取消\u{1F}Click windows / desktop to toggle · Release Shift to finish · %@ to cancel",
+        "框选要识别的区域 · 松手自动识别 · %@ 取消\u{1F}Drag over the text to recognize · Release to run OCR · %@ to cancel",
+        "%@ 确认 · %@ 快捷键 · %@ 取消\u{1F}%@ to confirm · %@ shortcuts · %@ to cancel",
+        "拖拽框选区域 · 单击选窗口 · 按住 Shift 选多窗口 · %@ 快捷键 · %@ 取消\u{1F}Drag to select · Click a window · Hold Shift for multi-window · %@ shortcuts · %@ to cancel",
+        "在选区内滚动页面自动拼接；退出请点「取消」（Esc 在此模式不生效）；完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作\u{1F}Scroll inside the selection to stitch; click Cancel to exit (Esc doesn't work here); Done, Pin, Save, and Cancel are available to VoiceOver",
+        "在选区内滚动页面即可自动拼接\u{1F}Scroll inside the selection to stitch",
+        "退出请点「取消」 · Esc 在此模式不生效\u{1F}Click Cancel to exit · Esc doesn't work here"
+    ]
+    var allHintKeysTranslated = true
+    for lang in L10nCatalog.languages {
+        for key in hintKeys {
+            guard let value = L10nCatalog.translation(for: key, language: lang),
+                  !value.isEmpty, value != key.components(separatedBy: "\u{1F}").last else {
+                allHintKeysTranslated = false
+                break
+            }
+        }
+    }
+    tb.expect(allHintKeysTranslated, "新增文案（遮罩操作提示 5 条 / 长截图面板说明 3 条）9 种语言均有译文")
     tb.expectEqual(L10nCatalog.translation(for: "重试\u{1F}Retry", language: "ja"), "再試行", "日文：重试 → 再試行")
     tb.expectEqual(L10nCatalog.translation(for: "截图\u{1F}Capture", language: "ja"), "キャプチャ", "日文：截图 → キャプチャ")
     tb.expectEqual(L10nCatalog.translation(for: "已保存 %@\u{1F}Saved %@", language: "ru")?.contains("%@"), true, "俄文保留占位符")

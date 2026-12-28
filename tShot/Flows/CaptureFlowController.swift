@@ -632,9 +632,7 @@ final class CaptureFlowController {
         }
         installShiftMonitor()
         // 焦点看门狗：遮罩存续期间 App 被抢走激活时自动拉回前台，Esc 始终能退出
-        MaskFocusKeeper.shared.start { [weak self] in
-            self?.closeMaskWindows()
-        }
+        MaskFocusKeeper.shared.start()
     }
 
     // MARK: - 跨屏遮罩的释放
@@ -1672,7 +1670,8 @@ final class CaptureFlowController {
         let alert = NSAlert()
         alert.messageText = L10n.t("文字识别失败", "Text recognition failed")
         alert.informativeText = message
-        alert.runModal()
+        // 遮罩在 screenSaver+1：弹窗再抬一层，否则看不见却抢输入
+        AlertPresentation.runModalAboveOverlay(alert)
     }
 
     /// 从遮罩切到长截图模式：遮罩退场 → 还焦点给原 App → 选区滚动监测 + 左侧预览 + 实时拼接
@@ -1994,9 +1993,7 @@ final class CaptureFlowController {
         // 遮罩下屏期间 Shift 监听状态可能已经错位（lastShiftDown 与实际按键 / 视图点选态不同步），
         // 统一在恢复路径里重装并按当前修饰键对齐
         installShiftMonitor()
-        MaskFocusKeeper.shared.start { [weak self] in
-            self?.closeMaskWindows()
-        }
+        MaskFocusKeeper.shared.start()
     }
 
     // MARK: - 提示
@@ -2005,6 +2002,7 @@ final class CaptureFlowController {
         let alert = NSAlert()
         alert.messageText = L10n.t("截屏失败", "Capture failed")
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        alert.runModal()
+        // 遮罩在 screenSaver+1：弹窗再抬一层，否则看不见却抢输入
+        AlertPresentation.runModalAboveOverlay(alert)
     }
 }

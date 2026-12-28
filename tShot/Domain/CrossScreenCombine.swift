@@ -40,18 +40,22 @@ enum CrossScreenCombine {
     /// 算出拼接方案；没有有效块 / 尺寸无效 → nil。传入多于 2 块时只取前 2 块（正常 UI 已限制）。
     static func plan(pieces: [Piece], order: CrossScreenOrderMode) -> Plan? {
         guard !pieces.isEmpty else { return nil }
-        let usable = Array(pieces.prefix(2))
+        // 脏块（点尺寸 / 像素尺寸非有限或非正）直接丢掉：留着会在下面算目标像素尺寸时 `Int(NaN)` 崩
+        let usable = pieces.prefix(2).filter {
+            isFiniteSize($0.pointSize) && isFiniteSize($0.pixelSize)
+                && $0.pointSize.width > 0 && $0.pointSize.height > 0
+                && $0.pixelSize.width > 0 && $0.pixelSize.height > 0
+        }
+        guard !usable.isEmpty else { return nil }
 
         // 归一像素比：取各块里最大的「像素 ÷ 点」
         var scale: CGFloat = 0
         for piece in usable {
-            guard piece.pointSize.width > 0, piece.pointSize.height > 0,
-                  piece.pixelSize.width > 0, piece.pixelSize.height > 0 else { continue }
             let sx = piece.pixelSize.width / piece.pointSize.width
             let sy = piece.pixelSize.height / piece.pointSize.height
             scale = max(scale, max(sx, sy))
         }
-        guard scale > 0 else { return nil }
+        guard scale > 0, scale.isFinite else { return nil }
 
         // 横 / 竖：两块屏中心水平距离 >= 垂直距离 → 左右拼；否则上下拼（单块默认左右）
         let horizontal: Bool
@@ -76,8 +80,11 @@ enum CrossScreenCombine {
         case .screenPosition:
             ordered = baseOrdered.map(\.element)
         case .selectionOrder:
-            let baseRank: [Int: Int] = Dictionary(uniqueKeysWithValues:
-                baseOrdered.enumerated().map { ($0.element.element.imageIndex, $0.offset) })
+            // 用 uniquingKeysWith 而不是 uniqueKeysWithValues：重复 imageIndex 时不会 trap（保留先出现的）
+            let baseRank: [Int: Int] = Dictionary(
+                baseOrdered.enumerated().map { ($0.element.element.imageIndex, $0.offset) },
+                uniquingKeysWith: { first, _ in first }
+            )
             ordered = usable.sorted { lhs, rhs in
                 if lhs.selectionOrder != rhs.selectionOrder { return lhs.selectionOrder < rhs.selectionOrder }
                 return (baseRank[lhs.imageIndex] ?? 0) < (baseRank[rhs.imageIndex] ?? 0)
@@ -87,9 +94,8 @@ enum CrossScreenCombine {
         // 统一像素比后的目标像素尺寸
         var sizes: [CGSize] = []
         for piece in ordered {
-            let width = max(1, Int((piece.pointSize.width * scale).rounded()))
-            let height = max(1, Int((piece.pointSize.height * scale).rounded()))
-            sizes.append(CGSize(width: width, height: height))
+            sizes.append(CGSize(width: pixelSide(piece.pointSize.width, scale: scale),
+                                height: pixelSide(piece.pointSize.height, scale: scale)))
         }
 
         var placed: [Placed] = []
@@ -108,6 +114,21 @@ enum CrossScreenCombine {
             ? CGSize(width: offset, height: crossExtent)
             : CGSize(width: crossExtent, height: offset)
         return Plan(canvasSize: canvasSize, scale: scale, placed: placed)
+    }
+
+    /// 单边目标像素上限：极小点尺寸配极大像素比（脏输入）不能把 `Int(_:)` 撑爆
+    private static let maximumPixelSide: CGFloat = 1_000_000
+
+    /// 目标像素单边：点尺寸 × 像素比四舍五入，最小 1；非有限 / 非正值回退成 1
+    private static func pixelSide(_ points: CGFloat, scale: CGFloat) -> Int {
+        let scaled = points * scale
+        guard scaled.isFinite, scaled > 0 else { return 1 }
+        return max(Int(min(scaled, maximumPixelSide).rounded()), 1)
+    }
+
+    /// 有限性判定（NaN / ±inf 都算不合法）
+    private static func isFiniteSize(_ size: CGSize) -> Bool {
+        size.width.isFinite && size.height.isFinite
     }
 
     /// 拼接画布的点尺寸（像素尺寸 ÷ 统一后的像素比）

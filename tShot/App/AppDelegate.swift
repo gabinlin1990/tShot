@@ -401,13 +401,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         alert.addButton(withTitle: L10n.t("取消", "Cancel"))
         alert.addButton(withTitle: L10n.t("仍要退出", "Quit Anyway"))
-        alert.buttons[0].keyEquivalent = "\u{1b}"      // Esc / 回车 = 安全项（取消退出）
         if alert.buttons.count > 1 {
             alert.buttons[1].hasDestructiveAction = true
         }
-        // 录制中的红框 / 控制条在 screenSaver+1 层级：确认框抬到 +2 保证盖得住
-        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
-        let response = alert.runModal()
+        // 录制中的红框 / 控制条在 screenSaver+1 层级：确认框抬到 +2 保证盖得住；
+        // 回车与 Esc 都落到第一个按钮（取消退出）这个安全项
+        let response = AlertPresentation.runSafeConfirmation(alert)
         guard response == .alertSecondButtonReturn else { return .terminateCancel }
         appLifecycleLogger.info("用户确认退出（录屏/截图流程仍在进行）")
         return .terminateNow

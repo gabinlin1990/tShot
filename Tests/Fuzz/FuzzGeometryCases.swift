@@ -444,7 +444,7 @@ enum FuzzGeometryCases {
     // MARK: - CrossScreenCombine 脏输入（含重复 imageIndex）
 
     /// 契约：块信息脏（重复 imageIndex、0 / 负尺寸、超过 2 块、空数组）也不能崩。
-    /// ⚠️ 这一路目前会 trap（`Dictionary(uniqueKeysWithValues:)` 重复 key），见 docs/TESTING.md 的已知问题。
+    /// 曾经会在重复 `imageIndex` + `.selectionOrder` 时 trap（`Dictionary(uniqueKeysWithValues:)`）。
     private static let combineHostile = FuzzCase(
         name: "geometry.combineHostile",
         summary: "CrossScreenCombine.plan：脏块信息（重复 imageIndex / 0 / 负尺寸 / 超 2 块）不崩"

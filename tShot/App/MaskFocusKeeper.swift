@@ -16,10 +16,9 @@ import Cocoa
 final class MaskFocusKeeper {
     static let shared = MaskFocusKeeper()
 
-    /// 当前是否有遮罩登记了 Esc 取消回调（仅诊断用）
+    /// 当前是否有遮罩在看守（遮罩在屏期间为 true；看门狗据此判断要不要把 tShot 拉回前台）
     private(set) var hasActiveCallback = false
 
-    private var onEscape: (() -> Void)?
     private var resignObserver: NSObjectProtocol?
     private var reactivationWorkItem: DispatchWorkItem?
     private var reactivationAttempts = 0
@@ -31,9 +30,10 @@ final class MaskFocusKeeper {
 
     private init() {}
 
-    /// 遮罩上屏时调用：记录取消回调，并开始看住 App 激活状态
-    func start(onEscape: @escaping () -> Void) {
-        self.onEscape = onEscape
+    /// 遮罩上屏时调用：开始看住 App 激活状态。
+    /// （不需要「Esc 取消回调」：Esc 始终由遮罩视图自己的本地键盘事件处理，
+    /// 这里只负责在 App 失活时把焦点拉回来，所以没有回调参数。）
+    func start() {
         hasActiveCallback = true
         installObserverIfNeeded()
         scheduleReactivation(resetAttempts: true)
@@ -41,7 +41,6 @@ final class MaskFocusKeeper {
 
     /// 遮罩退场（或临时隐藏去弹保存面板）时调用：停掉看门狗并取消待执行的重试
     func stop() {
-        onEscape = nil
         hasActiveCallback = false
         reactivationWorkItem?.cancel()
         reactivationWorkItem = nil
@@ -64,7 +63,7 @@ final class MaskFocusKeeper {
     }
 
     private func scheduleReactivation(resetAttempts: Bool) {
-        guard onEscape != nil else { return }
+        guard hasActiveCallback else { return }
         if resetAttempts { reactivationAttempts = 0 }
         reactivationWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -76,7 +75,7 @@ final class MaskFocusKeeper {
 
     private func reactivateIfNeeded() {
         reactivationWorkItem = nil
-        guard onEscape != nil else { return }
+        guard hasActiveCallback else { return }
         guard !NSApp.isActive else {
             reactivationAttempts = 0
             return

@@ -96,9 +96,7 @@ final class ColorPickerFlowController {
         let local = CGPoint(x: cursor.x - screen.frame.minX, y: cursor.y - screen.frame.minY)
         view.updateCursor(local)
         // 焦点看门狗：遮罩存续期间 App 被抢走激活时自动拉回前台，Esc 始终能退出
-        MaskFocusKeeper.shared.start { [weak self] in
-            self?.close()
-        }
+        MaskFocusKeeper.shared.start()
     }
 
     /// 取到颜色（单击像素 / 点中最近取色色块）：按当前格式写剪贴板 → 记进最近取色 → 收遮罩

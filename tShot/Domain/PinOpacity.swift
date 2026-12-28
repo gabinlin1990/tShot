@@ -19,7 +19,9 @@ enum PinOpacity {
     static let step: CGFloat = 0.1
 
     /// 夹到 [minimum, maximum]，并抹掉浮点误差（只保留两位小数，正好是百分比整数）
+    /// 非有限值（NaN / ±inf）回退成上限 `maximum`（同 `Annotation.clampedOpacity`）
     static func clamped(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return maximum }
         let bounded = min(max(value, minimum), maximum)
         return (bounded * 100).rounded() / 100
     }

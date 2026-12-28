@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### 修复（fuzz 抓到的 7 个边界问题 + 弹窗层级 / 安全按键 / 死参数）
+
+- **非有限坐标不再出假裁剪框**：`CaptureGeometry.pixelRect` 原来只挡了屏幕尺寸，`globalRect` / `imageSize` 里的 NaN / ±inf 经 `CGRect.integral` / `intersection` 会变成一个「看着合法」的满宽矩形；现在屏幕 / 选区 / 图像尺寸必须全部有限且图像尺寸为正，否则返回 nil。`capturePixelSize` 同样补上有限性校验并把单边像素夹到上限（之前 `Int((pointSize.width * scale).rounded())` 遇 NaN 直接 `SIGTRAP`）
+- **等比拉伸不再越出本屏**：`SelectionGeometry.resized(proportional:bounds:)` 的边中点手柄（`left/right/top/bottom`）只夹了「对称的那一维」，被拖的那一维能跑出 bounds；现在两个维度都夹
+- **跨屏方案对 inf 设防**：`CrossScreenCompose.plan` 的 `pixelSize >= 1` 判不出 ±inf（会给出 `scale = inf` 的方案），现在屏幕 frame / 像素尺寸 / 选区必须有限，脏屏直接跳过；`CrossScreenCombine.plan` 丢掉点尺寸 / 像素尺寸非正或非有限的脏块，并按选择顺序建索引时改用 `uniquingKeysWith`（重复 `imageIndex` 不再 `Fatal error: Duplicate values for key` trap）
+- **夹取函数补齐 `isFinite`**：`PinOpacity.clamped` 遇 NaN / ±inf 回退上限 100%（之前 `min/max` 直接透传 NaN，`title(for:)` 还会 `Int(NaN)` trap），`RecordingGeometry.evenPixelValue` 遇 NaN / ±inf 回退 2、极大值夹到上限（之前 trap）
+- **错误弹窗不再「看不见却抢输入」**：截图流程的 `showError` / `showOCRError` 与退出确认 / 结束录制确认的 `NSAlert` 抬到 `screenSaver + 2`（比全屏遮罩与录制红框高一档），统一走新增的 `UI/AlertPresentation.swift`
+- **回车真的落到安全项**：退出确认（`AppDelegate.applicationShouldTerminate`）与结束录制确认（`RecordingFlowController.requestStopWithConfirmation`）的注释写着「回车 / Esc 都走安全项」，但把 `buttons[0].keyEquivalent` 改成 `\u{1b}` 后没有任何按钮绑 `\r`；现在第一个按钮绑回回车、Esc 由本地键盘监听映射到同一个按钮（`AlertPresentation.runSafeConfirmation`）
+- **死参数清理**：`MaskFocusKeeper.start(onEscape:)` 的回调存了从未调用（三个遮罩流程传的取消闭包都是死代码），删掉这个参数与三个调用点，注释改成「只管焦点看门狗，Esc 仍由遮罩视图的本地键盘事件处理」
+- 测试：`GeometryTests` 补 NaN / ±inf / 负 imageSize → nil、`capturePixelSize` 脏输入、等比边中点手柄夹 bounds、跨屏脏屏与重复 `imageIndex`；`PinOpacityTests` 补 NaN / ±inf 夹取与 `title`；`RecordingTests` 补 `evenPixelValue` 的 NaN / ±inf / 极大值；`L10nTooltipTests` 补遮罩操作提示 5 条 + 长截图面板说明 3 条译文校验；`docs/TESTING.md` 的 fuzz「已知问题」清单清空（默认 seed 23 个案例全过）
+
+### 修复（补齐 8 条缺失译文）
+
+- 9 份 `L10nCatalog*.swift` 补上 591 → 599 条：选区遮罩常驻操作提示 5 条（录制选区 / Shift 多窗口 / 全局 OCR / 已框选 / 未框选）与长截图预览面板说明 3 条（无障碍 help、滚动即可自动拼接、退出请点「取消」· Esc 不生效）。之前这 8 条没有 key，9 种语言一律回退英文
+- 全仓另有约 181 条 `L10n.t` 调用在译文表里没有 key（`Update*` / `Recording*` / 设置页说明等历史文案），**这批不动**，留给后续单独批量补
+
 ### 修复 / 优化（防返工 + 颜色手感）
 - **整图旋转 / 翻转可撤销**：`R` / `H` / `V` 每一步进撤销栈，误按可 ⌘Z 恢复；撤销快照 `AnnotationDocument` 补上整图变换（`outputTransform`，老调用点缺省为恒等），撤销 / 重做 / 重新框选恢复时选区 + 标注 + 变换一起还原
 - **误触小选区不再清空标注和历史**：拖框太小 / 单击误触会还原按下前的选区、标注与整图变换（之前会清空标注并 `history.reset()`，连撤销都救不回来）；重新框选 / 窗口单击也进撤销历史、不再重置旧历史（新截图流程仍以新选区 + 空标注 + 原始方向作当前文档，⌘Z 可回到框选前的整份文档）

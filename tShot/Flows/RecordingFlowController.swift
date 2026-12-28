@@ -206,9 +206,7 @@ final class RecordingFlowController {
             maskWindows.append(window)
         }
         // 焦点看门狗：遮罩存续期间 App 被抢走激活时自动拉回前台，Esc 始终能退出
-        MaskFocusKeeper.shared.start { [weak self] in
-            self?.cancelAll()
-        }
+        MaskFocusKeeper.shared.start()
     }
 
     /// 视图坐标 → 全局屏幕坐标（Cocoa，左下原点）
@@ -659,9 +657,8 @@ final class RecordingFlowController {
         if alert.buttons.count > RecordingStopConfirmation.stopButtonIndex {
             alert.buttons[RecordingStopConfirmation.stopButtonIndex].hasDestructiveAction = true
         }
-        alert.buttons[0].keyEquivalent = "\u{1b}"      // Esc = 继续录制（安全项）
-        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
-        let response = alert.runModal()
+        // 回车与 Esc 都落到第一个按钮「继续录制」（安全项）；弹窗层级抬到遮罩之上
+        let response = AlertPresentation.runSafeConfirmation(alert)
         guard response == .alertSecondButtonReturn else { return }   // 继续录制：什么都不做
         stopRecording()
     }

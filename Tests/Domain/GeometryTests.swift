@@ -217,6 +217,107 @@ func runGeometryTests() -> Int {
                                      screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
                                      imageSize: CGSize(width: 1920, height: 1080)) == nil, "完全在屏幕外 → nil")
 
+    // 脏输入（NaN / ±inf / 负尺寸）→ nil：绝不能给出「看着合法」的假裁剪框
+    // （NaN 走 CGRect.integral / intersection 会变成一个满宽的假矩形）
+    let validScreen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    let validImage = CGSize(width: 3840, height: 2160)
+    tb.expect(CaptureGeometry.pixelRect(for: CGRect(x: CGFloat.nan, y: 0, width: 500, height: 400),
+                                     screenFrame: validScreen, imageSize: validImage) == nil,
+              "选区 NaN → nil")
+    tb.expect(CaptureGeometry.pixelRect(for: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 400),
+                                     screenFrame: validScreen, imageSize: validImage) == nil,
+              "选区 +inf → nil")
+    tb.expect(CaptureGeometry.pixelRect(for: CGRect(x: 0, y: 0, width: -CGFloat.infinity, height: 400),
+                                     screenFrame: validScreen, imageSize: validImage) == nil,
+              "选区 -inf → nil")
+    tb.expect(CaptureGeometry.pixelRect(for: CGRect(x: 100, y: 100, width: 500, height: 400),
+                                     screenFrame: CGRect(x: CGFloat.nan, y: 0, width: 1920, height: 1080),
+                                     imageSize: validImage) == nil,
+              "屏幕 frame NaN → nil")
+    tb.expect(CaptureGeometry.pixelRect(for: CGRect(x: 100, y: 100, width: 500, height: 400),
+                                     screenFrame: validScreen,
+                                     imageSize: CGSize(width: CGFloat.nan, height: 2160)) == nil,
+              "imageSize NaN → nil")
+    tb.expect(CaptureGeometry.pixelRect(for: CGRect(x: 100, y: 100, width: 500, height: 400),
+                                     screenFrame: validScreen,
+                                     imageSize: CGSize(width: CGFloat.infinity, height: 2160)) == nil,
+              "imageSize +inf → nil")
+    tb.expect(CaptureGeometry.pixelRect(for: CGRect(x: 100, y: 100, width: 500, height: 400),
+                                     screenFrame: validScreen,
+                                     imageSize: CGSize(width: -3840, height: 2160)) == nil,
+              "imageSize 负宽 → nil")
+
+    // capturePixelSize：NaN / 极大点尺寸不 trap，且非法 pixelScale 按 1 处理
+    let dirtyCapture = CaptureGeometry.capturePixelSize(
+        pointSize: CGSize(width: CGFloat.nan, height: CGFloat.infinity), pixelScale: 2)
+    tb.expectEqual(dirtyCapture.width, 1, "点尺寸 NaN → 1 像素（不 trap）")
+    tb.expectEqual(dirtyCapture.height, 1, "点尺寸 +inf → 1 像素（不 trap）")
+    let hugeCapture = CaptureGeometry.capturePixelSize(
+        pointSize: CGSize(width: 12_000_000, height: 1080), pixelScale: 1e9)
+    tb.expect(hugeCapture.width > 0 && hugeCapture.width <= 1_000_000, "极点点尺寸 × 极大缩放被夹住（不 trap）")
+    let nanScaleCapture = CaptureGeometry.capturePixelSize(pointSize: CGSize(width: 1920, height: 1080),
+                                                           pixelScale: CGFloat.nan)
+    let unitScaleCapture = CaptureGeometry.capturePixelSize(pointSize: CGSize(width: 1920, height: 1080),
+                                                           pixelScale: 1)
+    tb.expectEqual(nanScaleCapture.width, unitScaleCapture.width, "非法 pixelScale 按 1 处理（宽）")
+    tb.expectEqual(nanScaleCapture.height, unitScaleCapture.height, "非法 pixelScale 按 1 处理（高）")
+
+    // ============================================================
+    // MARK: - 等比拉伸（边中点手柄也要夹在本屏 bounds 内）
+    // ============================================================
+
+    // 边中点手柄按住 Shift 等比放大时，两个维度都要夹在 bounds 内（之前只夹垂直 / 水平一维）
+    let resizeBounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    let resizeBase = CGRect(x: 100, y: 100, width: 200, height: 200)
+    for handle in [SelectionGeometry.Handle.left, .right, .top, .bottom] {
+        let stretch = SelectionGeometry.resized(base: resizeBase, handle: handle,
+                                               to: CGPoint(x: 5000, y: 5000),
+                                               proportional: true, bounds: resizeBounds)
+        tb.expect(stretch.minX >= resizeBounds.minX - 1e-6 && stretch.maxX <= resizeBounds.maxX + 1e-6
+                      && stretch.minY >= resizeBounds.minY - 1e-6 && stretch.maxY <= resizeBounds.maxY + 1e-6,
+                  "\(handle) 等比拉伸夹在 bounds 内：\(stretch)")
+        tb.expect(abs(stretch.width - stretch.height) < 1e-6, "\(handle) 等比拉伸保持 1:1：\(stretch)")
+    }
+
+    // ============================================================
+    // MARK: - 跨屏合成 / 拼接的脏输入
+    // ============================================================
+
+    // pixelSize = ±inf 的屏必须被跳过（之前给出 scale = inf 的假方案）
+    let hostileInf = CrossScreenCompose.plan(
+        selection: CGRect(x: 0, y: 0, width: 100, height: 100),
+        screens: [CrossScreenCompose.ScreenSpec(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                                                pixelSize: CGSize(width: CGFloat.infinity, height: 2160))])
+    tb.expect(hostileInf == nil, "pixelSize = inf 的屏被跳过 → nil")
+    let hostileMixed = CrossScreenCompose.plan(
+        selection: CGRect(x: 0, y: 0, width: 100, height: 100),
+        screens: [CrossScreenCompose.ScreenSpec(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                                                pixelSize: CGSize(width: CGFloat.infinity, height: 2160)),
+                  CrossScreenCompose.ScreenSpec(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                                                pixelSize: CGSize(width: 3840, height: 2160))])
+    tb.expect(hostileMixed?.scale == 2 && hostileMixed?.pieces.count == 1,
+              "脏屏被跳过后只剩正常屏，scale 有限（\(String(describing: hostileMixed?.scale))）")
+    tb.expect(CrossScreenCompose.plan(selection: CGRect(x: CGFloat.nan, y: 0, width: 100, height: 100),
+                                      screens: [CrossScreenCompose.ScreenSpec(
+                                          frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                                          pixelSize: CGSize(width: 3840, height: 2160))]) == nil,
+              "选区 NaN → nil")
+
+    // 重复 imageIndex + 按选择顺序拼接：不能 trap（uniquingKeysWith 保留先出现的）
+    let duplicatePieces = [
+        CrossScreenCombine.Piece(imageIndex: 0, pointSize: CGSize(width: 400, height: 300),
+                                 pixelSize: CGSize(width: 800, height: 600),
+                                 screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                                 selectionOrder: 1),
+        CrossScreenCombine.Piece(imageIndex: 0, pointSize: CGSize(width: 400, height: 300),
+                                 pixelSize: CGSize(width: 800, height: 600),
+                                 screenFrame: CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+                                 selectionOrder: 0)
+    ]
+    let duplicatePlan = CrossScreenCombine.plan(pieces: duplicatePieces, order: .selectionOrder)
+    tb.expect(duplicatePlan?.placed.count == 2, "重复 imageIndex 的拼接方案仍能算出（不 trap）")
+    tb.expectEqual(duplicatePlan?.placed.first?.imageIndex, 0, "按选择顺序排在第一的是 selectionOrder 更小的那块")
+
     // ============================================================
     // MARK: - AnnotationGeometry（箭头头部 / 手柄 / 命中 / 取色）
     // ============================================================
