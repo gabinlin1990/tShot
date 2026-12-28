@@ -67,7 +67,7 @@ extension SelectionView {
                                                     saturation: picker.saturation,
                                                     value: picker.value)
             items += AccessibilityItems.pickerRecentItems(layout: layout,
-                                                          recentColors: styleStore.recentColors)
+                                                          recentColors: rankedPickerColors())
         }
 
         var children: [Any] = AccessibilityElementFactory.make(items, in: self) { [weak self] action, invocation in
@@ -114,7 +114,7 @@ extension SelectionView {
         let after = currentStyle().color
         if !ToolStyleStore.colorsEqual(before, after) {
             styleStore.rememberPreviousColor(before, for: styleKind())
-            styleStore.recordRecentColor(after)
+            styleStore.recordColorUse(after)
             scheduleStyleSave()
         }
         needsDisplay = true

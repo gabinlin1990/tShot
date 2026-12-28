@@ -495,7 +495,7 @@ extension SelectionView {
             pickerHue: picker.hue,
             pickerSaturation: picker.saturation,
             pickerValue: picker.value,
-            pickerRecentColors: styleStore.recentColors,
+            pickerRecentColors: rankedPickerColors(),
             hoveredToolbarItem: hoveredToolbarItem,
             canUndo: history.canUndo,
             canRedo: history.canRedo,
@@ -708,7 +708,7 @@ extension SelectionView {
             }
             if let layout = pickerLayout() {
                 SelectionToolbarPainter.drawPicker(layout, hue: picker.hue, saturation: picker.saturation,
-                                                   value: picker.value, recentColors: styleStore.recentColors)
+                                                   value: picker.value, recentColors: rankedPickerColors())
             }
             drawMagnifier()
             drawShortcutToast()

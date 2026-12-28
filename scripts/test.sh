@@ -175,6 +175,7 @@ swiftc -O \
   tShot/Domain/AutomationCommand.swift \
   tShot/Domain/ColorValueFormat.swift \
   tShot/Domain/ColorCopyFormatStore.swift \
+  tShot/Domain/ColorRankingPreferences.swift \
   tShot/Domain/RecentColorStore.swift \
   tShot/Domain/ColorPickerOverlayLayout.swift \
   tShot/Domain/OCRPanelLayout.swift \
