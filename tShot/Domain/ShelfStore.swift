@@ -1097,6 +1097,12 @@ struct ShelfStore {
         return CGImageSourceCreateImageAtIndex(source, 0, Self.decodeOptions)
     }
 
+    /// 条目的成品 PNG 在暂存目录里的 URL（不读文件）：
+    /// 贴图走 helper 子进程解码，主进程直接把路径传过去，不必先把整幅解进内存
+    func fileURL(for entry: ShelfEntry) -> URL? {
+        containedFileURL(entry.fileName)
+    }
+
     /// 按 id 读图片（菜单操作用）
     func image(id: String) -> CGImage? {
         guard let entry = entries().first(where: { $0.id == id }) else { return nil }

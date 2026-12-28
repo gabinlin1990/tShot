@@ -438,12 +438,15 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     }
 
     @objc private func pinSelected() {
-        guard let entry = selectedEntry, let image = store.image(for: entry) else {
+        // 直接把暂存文件路径交给贴图 helper 解码，主进程不再先把整幅解进内存
+        guard let entry = selectedEntry, let url = store.fileURL(for: entry) else {
             NSSound.beep()
             reload()
             return
         }
-        PinManager.shared.pin(image: image, pointSize: entry.pointSize)
+        PinManager.shared.pin(fileURL: url,
+                             pixelSize: CGSize(width: entry.pixelWidth, height: entry.pixelHeight),
+                             pointSize: entry.pointSize)
     }
 
     /// 右键菜单：在 Finder 中显示暂存文件
