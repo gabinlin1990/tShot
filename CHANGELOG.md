@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.73] - 2026-12-28
+
 ### 优化（标尺标签透明背景 + 速查浮层卡片化（按页面分组）+ 底部操作提示键帽）
 
 - **标尺（测量线）数值标签透明**：去掉标注色实心圆角底块，改标注色文字 + 反差色 8 向描边（halo），背景透明不挡画面；`MeasureAnnotation.labelOutlineWidth = 1.25`（halo 偏移半径）；`AnnotationPainter` 尺寸标签 / CTM 旋转仍照旧
