@@ -30,7 +30,7 @@ final class PinManager {
                 id: controller.id,
                 index: offset + 1,
                 pointSize: controller.pointSize,
-                pixelSize: CGSize(width: controller.image.width, height: controller.image.height),
+                pixelSize: controller.pixelSize,
                 frame: controller.frame,
                 isClickThrough: controller.isClickThrough,
                 opacity: controller.opacity
@@ -43,20 +43,22 @@ final class PinManager {
         controllers.contains { $0.isClickThrough }
     }
 
-    /// 把一张图贴到屏幕上。
+    /// 把一张图贴到屏幕上（贴图只留来源 + 窗口像素尺寸的显示图，不常驻解码后的整幅位图）。
     /// - Parameters:
-    ///   - image: 图像像素
-    ///   - pointSize: 100% 时的显示尺寸（点）；<= 0 时按 1/2 像素尺寸兜底
+    ///   - source: 原图来源（暂存文件 URL / 剪贴板 PNG 字节 / 临时未编码的图）
+    ///   - pixelSize: 原图像素尺寸（不能从 source 现解 —— 只读元数据，不整幅解码）
+    ///   - pointSize: 100% 时的显示尺寸（点）；<= 0 时按 `pixelSize / 屏倍率` 兜底
     ///   - screenRect: 贴在屏幕上的位置（全局屏幕坐标，左下原点）；nil 时居中在当前鼠标所在屏（多张会错开）
     @discardableResult
-    func pin(image: CGImage, pointSize: CGSize, near screenRect: CGRect? = nil) -> PinWindowController? {
-        guard image.width > 0, image.height > 0 else { return nil }
+    func pin(source: PinImageSource, pixelSize: CGSize, pointSize: CGSize,
+             near screenRect: CGRect? = nil) -> PinWindowController? {
+        guard pixelSize.width > 0, pixelSize.height > 0 else { return nil }
         // 目标屏先定出来：倍率跟着它走（以前用 NSScreen.main 会在鼠标所在屏 / 副屏 1x/2x 混用时算错点尺寸）
         let screenForPin = screen(containing: screenRect) ?? NSScreen.main ?? NSScreen.screens.first
         let scale = screenForPin?.backingScaleFactor ?? 2
         var size = pointSize
         if size.width <= 0 || size.height <= 0 {
-            size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+            size = CGSize(width: pixelSize.width / scale, height: pixelSize.height / scale)
         }
 
         // 比屏幕还大就等比缩到可见区域的 80%（作为 100% 基准，点「实际大小」也回到这个能放下的尺寸）
@@ -78,7 +80,8 @@ final class PinManager {
             frame = centered.offsetBy(dx: offset, dy: -offset)
         }
 
-        let controller = PinWindowController(image: image, pointSize: size, frame: frame)
+        let controller = PinWindowController(source: source, pixelSize: pixelSize, pointSize: size,
+                                             backingScale: scale, frame: frame)
         controller.id = nextID
         nextID += 1
         controller.onClose = { [weak self, weak controller] in
@@ -93,7 +96,29 @@ final class PinManager {
         // 新贴图沿用最后一张的不透明度（不写回 UserDefaults，值没变）
         controller.setOpacity(PinOpacity.load(), remember: false)
         controller.present()
-        pinManagerLogger.info("贴图 #\(controller.id)：\(image.width)×\(image.height)px → \(Int(size.width))×\(Int(size.height))pt @ (\(Int(frame.minX)), \(Int(frame.minY)))")
+        pinManagerLogger.info("贴图 #\(controller.id)：\(Int(pixelSize.width))×\(Int(pixelSize.height))px → \(Int(size.width))×\(Int(size.height))pt @ (\(Int(frame.minX)), \(Int(frame.minY)))")
+        return controller
+    }
+
+    /// 把一张已解码的图贴到屏幕上（截图 / 长截图 / 文档编辑等「刚生成一张图」的入口用）。
+    /// 内部走 `pin(source:pixelSize:pointSize:near:)`，来源先给 `.image`，随后在后台编码成 PNG 字节
+    /// 再 `replaceSource(.data)` —— 编码完那份整幅位图就没人持有了。
+    @discardableResult
+    func pin(image: CGImage, pointSize: CGSize, near screenRect: CGRect? = nil) -> PinWindowController? {
+        let pixelSize = CGSize(width: image.width, height: image.height)
+        guard let controller = pin(source: .image(image), pixelSize: pixelSize,
+                                   pointSize: pointSize, near: screenRect) else { return nil }
+        // 只在编码这一处引用 image：编码完就放，不再有别的强引用
+        DispatchQueue.global(qos: .utility).async { [weak controller] in
+            guard let data = ScreenshotOutput.pngData(image) else {
+                pinManagerLogger.error("贴图源编码失败，暂时继续持有未编码位图（\(Int(pixelSize.width))×\(Int(pixelSize.height))）")
+                return
+            }
+            DispatchQueue.main.async {
+                // 贴图已经关了就当没事发生（controller 释放，这份字节也跟着放掉）
+                controller?.replaceSource(.data(data))
+            }
+        }
         return controller
     }
 

@@ -1,5 +1,4 @@
 import Cocoa
-import ImageIO
 
 // 贴图（把截图钉在屏幕上）：贴图入口 + 状态栏「贴图」子菜单
 extension AppDelegate {
@@ -9,30 +8,30 @@ extension AppDelegate {
     /// 暂存为空时退回剪贴板里的图；都没有就响一声。
     func pinLatestScreenshot() {
         let store = ShelfStore()
-        if let entry = store.entries().first, let image = store.image(for: entry) {
-            PinManager.shared.pin(image: image, pointSize: entry.pointSize)
+        // 贴图直接引用暂存文件（不解码整幅原图），显示图由贴图窗口按窗口像素尺寸降采样
+        if let entry = store.entries().first, let url = store.fileURL(for: entry) {
+            PinManager.shared.pin(source: .file(url),
+                                  pixelSize: CGSize(width: entry.pixelWidth, height: entry.pixelHeight),
+                                  pointSize: entry.pointSize)
             return
         }
-        if let (image, size) = clipboardImage() {
-            PinManager.shared.pin(image: image, pointSize: size)
+        if let payload = clipboardImagePayload() {
+            PinManager.shared.pin(source: .data(payload.data),
+                                  pixelSize: payload.pixelSize,
+                                  pointSize: payload.pointSize)
         } else {
             NSSound.beep()
         }
     }
 
-    /// 剪贴板里的图（PNG / TIFF）→ CGImage + 显示点尺寸（按 1/2 像素估算）
-    private func clipboardImage() -> (CGImage, CGSize)? {
+    /// 剪贴板里的图（PNG 优先、其次 TIFF）→ 压缩字节 + 像素尺寸 + 显示点尺寸（按 1/2 像素估算）。
+    /// 这里**不解码** CGImage：贴图只拿字节当原图来源，显示图由贴图窗口按窗口像素尺寸降采样。
+    private func clipboardImagePayload() -> (data: Data, pixelSize: CGSize, pointSize: CGSize)? {
         let pasteboard = NSPasteboard.general
-        // 不把整屏解码位图留进 ImageIO 的 purgeable 缓存（贴图自己会持有需要的位图）
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        if let data = pasteboard.data(forType: .png),
-           let source = CGImageSourceCreateWithData(data as CFData, options),
-           let image = CGImageSourceCreateImageAtIndex(source, 0, options) {
-            return (image, CGSize(width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2))
-        }
-        if let data = pasteboard.data(forType: .tiff),
-           let rep = NSBitmapImageRep(data: data), let image = rep.cgImage {
-            return (image, CGSize(width: CGFloat(image.width) / 2, height: CGFloat(image.height) / 2))
+        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+            guard let data = pasteboard.data(forType: type),
+                  let pixelSize = PinImageSource.data(data).pixelSize() else { continue }
+            return (data, pixelSize, CGSize(width: pixelSize.width / 2, height: pixelSize.height / 2))
         }
         return nil
     }
