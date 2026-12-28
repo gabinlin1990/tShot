@@ -3,8 +3,7 @@ import Foundation
 
 private let tb = TestBed("LaunchGuideDiagnosticsTests.swift")
 
-// 发布向单测：FirstLaunchGuide（首次启动标记 + 引导文案）、LaunchAtLoginStore（支持判定 / 状态映射）、
-// DiagnosticsReport（诊断信息纯文本拼装）
+// 发布向单测：FirstLaunchGuide（首次启动标记 + 引导文案）、LaunchAtLoginStore（支持判定 / 状态映射）
 
 func runLaunchGuideDiagnosticsTests() -> Int {
     tb.failures = 0
@@ -137,111 +136,6 @@ func runLaunchGuideDiagnosticsTests() -> Int {
     tb.expectEqual(LaunchAtLoginStore.SystemStatus(rawValue: 2), .requiresApproval, "rawValue 2 → requiresApproval")
     tb.expectEqual(LaunchAtLoginStore.SystemStatus(rawValue: 3), .notFound, "rawValue 3 → notFound")
     tb.expect(LaunchAtLoginStore.SystemStatus(rawValue: 99) == nil, "未知 rawValue → nil（调用方回退）")
-
-    // ============================================================
-    // MARK: - 4) 诊断信息纯文本
-    // ============================================================
-
-    var input = DiagnosticsReport.Input()
-    input.appVersion = "2.3"
-    input.build = "45"
-    input.macOSVersion = "macOS 26.0"
-    input.language = "简体中文"
-    input.screenRecordingGranted = true
-    input.capture = .defaultValue
-    input.recording = .recordingDefaultValue
-    input.pin = .pinDefaultValue
-    input.ocrAccuracy = OCROptionsStore.title(for: .accurate)
-    input.colorFormat = ColorValueFormat.hsl.shortName
-    input.shelfCount = 3
-    input.shelfMaxCount = 12
-    input.pinCount = 2
-    input.confirmAction = .pin
-    input.autoSaveEnabled = true
-    input.autoSaveDirectory = "/Users/x/Desktop/private-project"
-    input.imageFormat = "JPEG"
-    input.imageQuality = "Low"
-    input.recordingSaveBehavior = "Folder"
-    input.recordingDirectory = "/Users/x/Movies/tShot"
-    input.recordingVideoFormat = "MP4"
-    input.launchAtLogin = .enabled
-
-    let text = DiagnosticsReport.text(input)
-    let lines = text.split(separator: "\n").map(String.init)
-
-    tb.expect(text.contains("tShot 2.3 (45)"), "含版本号与 build（实际首行 \(lines.first ?? "")）")
-    tb.expect(text.contains("macOS 26.0"), "含 macOS 版本")
-    tb.expect(text.contains("简体中文"), "含界面语言")
-    tb.expect(text.contains(L10n.t("已授权", "granted")), "含屏幕录制权限状态（已授权）")
-    tb.expect(text.contains(HotKeyConfig.defaultValue.displayString), "含截图热键")
-    tb.expect(text.contains(HotKeyConfig.fullScreenDefaultValue.displayString), "含全屏截图热键")
-    tb.expect(text.contains(HotKeyConfig.windowDefaultValue.displayString), "含窗口截图热键")
-    tb.expect(text.contains(HotKeyConfig.recordingDefaultValue.displayString), "含录屏热键")
-    tb.expect(text.contains(HotKeyConfig.fullScreenRecordingDefaultValue.displayString), "含全屏录屏热键")
-    tb.expect(text.contains(HotKeyConfig.windowRecordingDefaultValue.displayString), "含窗口录屏热键")
-    tb.expect(text.contains(HotKeyConfig.pinDefaultValue.displayString), "含贴图热键")
-    tb.expect(text.contains(HotKeyConfig.historyDefaultValue.displayString), "含历史截图热键")
-    tb.expect(text.contains(HotKeyConfig.ocrDefaultValue.displayString), "含文字识别热键")
-    tb.expect(text.contains(HotKeyConfig.colorPickerDefaultValue.displayString), "含取色热键")
-    tb.expect(text.contains("HSL"), "含取色格式")
-    tb.expect(text.contains(ConfirmAction.pin.shortTitle), "含确认动作")
-    tb.expect(text.contains(L10n.t("开", "on")), "含自动保存开关状态")
-    tb.expect(text.contains("~/…"), "家目录路径脱敏为 ~/…")
-    tb.expect(!text.contains("/Users/x"), "诊断信息不泄露用户名 / 家目录绝对路径")
-    tb.expect(!text.contains("Desktop") && !text.contains("private-project"), "诊断信息不泄露具体目录名")
-    tb.expect(!text.contains("/Users/x/Movies/tShot"), "录屏保存目录同样脱敏")
-    tb.expect(text.contains("JPEG"), "含图片格式")
-    tb.expect(text.contains("Low"), "含图片质量")
-    tb.expect(text.contains("MP4"), "含视频格式")
-    tb.expect(text.contains(input.ocrAccuracy), "含 OCR 精度")
-    tb.expect(text.contains("3 / 12"), "含暂存当前 / 上限")
-    tb.expect(text.contains("2"), "含贴图数量")
-    tb.expect(text.contains(DiagnosticsReport.launchAtLoginText(.enabled)), "含开机自启状态")
-    tb.expectEqual(lines.count, 14, "共 14 行（都是有标签的信息行）")
-
-    // 未授权 / 自动保存关 → 文案跟着变
-    var offInput = input
-    offInput.screenRecordingGranted = false
-    offInput.autoSaveEnabled = false
-    offInput.autoSaveDirectory = ""
-    offInput.launchAtLogin = .unsupported
-    let offText = DiagnosticsReport.text(offInput)
-    tb.expect(offText.contains(L10n.t("未授权", "not granted")), "未授权时显示未授权")
-    tb.expect(offText.contains(L10n.t("关", "off")), "自动保存关时显示关")
-    tb.expect(offText.contains("-"), "目录为空时用 - 占位")
-    tb.expect(offText.contains(DiagnosticsReport.launchAtLoginText(.unsupported)), "非 .app 环境标不可用")
-
-    // 路径脱敏纯逻辑：空 / 家目录 / 其它绝对路径 / 相对路径
-    tb.expectEqual(DiagnosticsReport.redactedPath(""), "-", "空路径 → -")
-    tb.expectEqual(DiagnosticsReport.redactedPath("   "), "-", "空白路径 → -")
-    tb.expectEqual(DiagnosticsReport.redactedPath("~/Pictures/tShot"), "~/…", "~ 开头路径脱敏")
-    tb.expectEqual(DiagnosticsReport.redactedPath("/Users/alice/Desktop"), "~/…", "/Users 路径脱敏")
-    tb.expectEqual(DiagnosticsReport.redactedPath("/home/bob/work"), "~/…", "/home 路径脱敏")
-    tb.expectEqual(DiagnosticsReport.redactedPath("/tmp/rec"), "…", "其它绝对路径脱敏为 …")
-    tb.expectEqual(DiagnosticsReport.redactedPath("/Volumes/Private Disk/out"), "…", "外置卷路径脱敏为 …")
-    tb.expectEqual(DiagnosticsReport.redactedPath("relative/path"), "…", "相对路径脱敏为 …")
-    // 非家目录路径在整段诊断信息里也不泄露细节
-    var otherDirInput = input
-    otherDirInput.autoSaveDirectory = "/tmp/secret-folder"
-    otherDirInput.recordingDirectory = "/Volumes/MyDisk/private"
-    let otherDirText = DiagnosticsReport.text(otherDirInput)
-    tb.expect(!otherDirText.contains("secret-folder") && !otherDirText.contains("MyDisk"),
-              "非家目录路径也不泄露目录名")
-    tb.expect(otherDirText.contains("(…)"), "非家目录路径显示 …")
-
-    // 四种开机自启状态都有文字，且互不相同
-    let states: [LaunchAtLoginStore.State] = [.unsupported, .disabled, .enabled, .requiresApproval]
-    let texts = states.map { DiagnosticsReport.launchAtLoginText($0) }
-    tb.expect(texts.allSatisfy { !$0.isEmpty }, "每种开机自启状态都有文字")
-    tb.expectEqual(Set(texts).count, 4, "四种状态文字互不相同")
-
-    // 空的可选字段（语言 / OCR 精度）不产生空行
-    var bare = DiagnosticsReport.Input()
-    bare.macOSVersion = "macOS 26.0"
-    let bareLines = DiagnosticsReport.text(bare).split(separator: "\n").map(String.init)
-    tb.expectEqual(bareLines.count, 9, "语言 / OCR 精度为空时少两行（不出现空标签行）")
-    tb.expect(bareLines.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).hasSuffix(":") },
-              "没有「标签: 」这种空值行")
 
     defaults.removePersistentDomain(forName: suiteName)
 

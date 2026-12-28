@@ -21,6 +21,21 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
     private var choice: Choice = .later
     private var continuation: CheckedContinuation<Choice, Never>?
     private var hasFinished = false
+    /// 当前还开着、等用户选的面板（同一时间只会有这一个）
+    private static var active: UpdateNotesPanelController?
+
+    /// 手动「检查更新…」时若面板还开着（只是被别的窗口压到后面）：把已有面板提到最前，不重复开
+    @discardableResult
+    static func bringActiveToFront() -> Bool {
+        guard let active, active.window != nil else { return false }
+        active.bringToFront()
+        return true
+    }
+
+    private func bringToFront() {
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        window?.makeKeyAndOrderFront(nil)
+    }
 
     /// 异步弹窗（非模态，不阻塞主 RunLoop），等用户选完返回选择
     /// - Parameter showsDisableReminders: 已经是「不再提醒」状态时不用再摆一次那个按钮（手动检查仍会弹本面板）
@@ -44,11 +59,17 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
                                   backing: .buffered, defer: false)
             window.title = L10n.t("发现新版本", "Update Available")
             window.isReleasedWhenClosed = false
+            // 浮窗层级 + 跟随所有 Space：点别处（设置窗口 / 别的 App）不会被压到后面「看不见」，
+            // 非模态 panel 必须自己保证始终在最前，用户没选完就不会消失
+            window.level = .floating
+            window.hidesOnDeactivate = false
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             window.delegate = self
             window.center()
             window.contentView = makeContentView(version: version, currentVersion: currentVersion,
                                                  entries: entries, showsDisableReminders: showsDisableReminders)
             self.window = window
+            Self.active = self
 
             window.makeKeyAndOrderFront(nil)
         }
@@ -231,6 +252,7 @@ final class UpdateNotesPanelController: NSObject, NSWindowDelegate {
         guard !hasFinished else { return }
         hasFinished = true
         choice = result
+        if Self.active === self { Self.active = nil }
         let w = window
         window = nil
         w?.orderOut(nil)

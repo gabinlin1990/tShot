@@ -173,7 +173,6 @@ swiftc -O \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
   tShot/Domain/MaskFocusPolicy.swift \
   tShot/Domain/PermissionResume.swift \
-  tShot/Domain/DiagnosticsReport.swift \
   Tests/Support/TestBed.swift \
   tShot/Domain/AutomationCommand.swift \
   tShot/Domain/ColorValueFormat.swift \
