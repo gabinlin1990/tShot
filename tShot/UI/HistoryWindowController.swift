@@ -388,7 +388,6 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         Task { @MainActor [weak self] in
             do {
                 _ = try await ScreenshotOutput.copyToPasteboardAsync(image)
-                self?.close()
             } catch {
                 self?.showError(error)
             }
@@ -439,7 +438,6 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
             return
         }
         PinManager.shared.pin(image: image, pointSize: entry.pointSize)
-        close()
     }
 
     /// 右键菜单：在 Finder 中显示暂存文件
@@ -509,7 +507,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     }
 
 
-    /// 双击缩略图：有可编辑文档 → 进编辑器；否则保持旧行为复制到剪贴板并关闭
+    /// 双击缩略图：有可编辑文档 → 进编辑器；否则复制到剪贴板（窗口不关）
     private func doubleClicked(_ indexPath: IndexPath) {
         guard entries.indices.contains(indexPath.item) else { return }
         collectionView.selectItems(at: [indexPath], scrollPosition: [])
