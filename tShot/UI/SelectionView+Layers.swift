@@ -83,6 +83,8 @@ struct ChromeLayerRenderKey: Equatable {
     let canRedo: Bool
     let isShortcutHelpVisible: Bool
     let shortcutToastText: String?
+    let operationHintText: String?
+    let operationHintFrame: CGRect?
     let sizeBadgeText: String?
     let sizeBadgeFrame: CGRect?
     let transformBadgeText: String?
@@ -412,6 +414,7 @@ extension SelectionView {
         let sizeBadge = sizeBadgePayload()
         let transformBadge = transformBadgePayload()
         let magnifier = magnifierRender()
+        let operationHint = operationHintPayload()
         let key = ChromeLayerRenderKey(
             box: box, scale: scale, bounds: bounds, selection: selection,
             hasHighlight: hasHighlight, recordingPicker: isRecordingPicker,
@@ -432,6 +435,8 @@ extension SelectionView {
             canRedo: history.canRedo,
             isShortcutHelpVisible: isShortcutHelpVisible,
             shortcutToastText: shortcutToastText,
+            operationHintText: operationHint?.attributed.string,
+            operationHintFrame: operationHint?.frame,
             sizeBadgeText: sizeBadge?.attributed.string,
             sizeBadgeFrame: sizeBadge?.frame,
             transformBadgeText: transformBadge?.attributed.string,
@@ -572,6 +577,7 @@ extension SelectionView {
         if !hasHighlight {
             add(magnifierRender()?.panel)
             add(shortcutToastPayload()?.frame)
+            add(operationHintPayload()?.frame)
             add(multiWindowModeControlLayout()?.frame)
             if isShortcutHelpVisible {
                 add(ShortcutHelpLayoutBuilder.layout(in: bounds).panel)
@@ -585,6 +591,7 @@ extension SelectionView {
             }
             add(multiWindowModeControlLayout()?.frame)
             add(magnifierRender()?.panel)
+            add(operationHintPayload()?.frame)
             // 悬停气泡不进这块包围盒：它单独走 tooltipLayer，否则换一个悬停按钮就会改变
             // 整块位图的 frame 尺寸，工具栏跟着一起被 resize
             add(shortcutToastPayload()?.frame)
@@ -602,12 +609,14 @@ extension SelectionView {
     func renderChromeBitmap(box: CGRect, scale: CGFloat, hasHighlight: Bool) -> CGImage? {
         renderBitmap(box: box, scale: scale) {
             if !hasHighlight {
+                drawOperationHint()
                 drawMultiWindowModeControl()
                 drawMagnifier()
                 drawShortcutToast()
                 if isShortcutHelpVisible { drawShortcutHelp() }
                 return
             }
+            drawOperationHint()
             drawSizeBadge()
             drawTransformBadge()
             drawMultiWindowModeControl()

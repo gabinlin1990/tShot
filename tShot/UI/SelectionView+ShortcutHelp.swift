@@ -66,6 +66,66 @@ extension SelectionView {
         showShortcutToast(AccessibilityLabels.shortcutBlockReason(reason))
     }
 
+    // MARK: - 常驻操作提示（底部悬浮小胶囊）
+
+    /// 当前状态下要不要显示操作提示、显示什么：
+    /// 文档编辑器 / 被动跨屏遮罩不显示；速查浮层、文字 / 数值编辑期间让位；
+    /// 录制选区框好后尺寸角标已带「↩ 开始录制 · ESC 取消」，不再重复。
+    func operationHintText() -> String? {
+        guard !isDocumentEditor, !isPassiveCrossScreen else { return nil }
+        guard !isShortcutHelpVisible, textEditor == nil, numericEditor == nil else { return nil }
+        let hasValidSelection = SelectionGeometry.isValid(selection)
+        if isRecordingPicker, hasValidSelection { return nil }
+        return SelectionShortcuts.operationHint(
+            isRecordingPicker: isRecordingPicker,
+            autoOCR: autoOCROnRelease,
+            isMultiWindowPicking: isMultiWindowPicking,
+            hasValidSelection: hasValidSelection
+        )
+    }
+
+    /// 常驻操作提示的排版与位置（绘制与叠加层包围盒共用）
+    func operationHintPayload() -> (attributed: NSAttributedString, frame: CGRect)? {
+        let text = operationHintText()
+        let key = ToastCacheKey(text: text, bounds: bounds, appearance: PanelStyle.appearanceKey)
+        if let cachedKey = operationHintCacheKey, cachedKey == key {
+            return operationHintCacheValue.map { ($0.attributed, $0.frame) }
+        }
+        let payload = computeOperationHintPayload(text: text)
+        operationHintCacheKey = key
+        operationHintCacheValue = payload
+        return payload.map { ($0.attributed, $0.frame) }
+    }
+
+    private func computeOperationHintPayload(text: String?) -> BadgePayload? {
+        guard let text, !text.isEmpty else { return nil }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
+            .foregroundColor: PanelStyle.currentPalette.textPrimary,
+            .paragraphStyle: paragraph
+        ])
+        let textSize = attributed.size()
+        let frame = SelectionOverlayLayout.operationHintFrame(textSize: textSize, bounds: bounds)
+        return BadgePayload(attributed: attributed, frame: frame)
+    }
+
+    /// 底部居中画常驻操作提示：统一面板底色 + 圆角，文字可读、不抢画面
+    func drawOperationHint() {
+        guard let payload = operationHintPayload() else { return }
+        let frame = payload.frame
+        PanelStyle.fillPanel(in: frame, cornerRadius: frame.height / 2)
+        let size = payload.attributed.size()
+        let availableWidth = max(frame.width - SelectionOverlayLayout.operationHintPaddingH * 2, 0)
+        let textRect = CGRect(x: frame.minX + SelectionOverlayLayout.operationHintPaddingH,
+                              y: frame.midY - size.height / 2,
+                              width: availableWidth,
+                              height: size.height)
+        payload.attributed.draw(with: textRect,
+                                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
     // MARK: - 绘制（遮罩自绘，层级最上）
 
     /// 工具栏悬停气泡的排版结果（绘制与叠加层包围盒共用）

@@ -359,6 +359,11 @@ enum SelectionShortcuts {
                     return command
                 }
             }
+            // 取消键（默认裸 Esc）带修饰键也认：按住 Shift 做多窗口点选 / 建正方形框时按 Esc 照样退出遮罩
+            let cancel = binding(for: .cancel)
+            if cancel.keyCode == canonical, cancel.modifiers.isEmpty {
+                return .cancel
+            }
             return nil
         }
 
@@ -709,6 +714,41 @@ enum SelectionShortcuts {
         case .cancel:
             return L10n.t("关闭遮罩并退出本次截图", "Close the overlay and cancel this capture")
         }
+    }
+
+    /// 遮罩上的常驻操作提示文案（悬停说明之外的另一层「一眼看懂」）。
+    /// - 普通截图还没框选：讲清怎么框 / 点窗口 / Shift 多窗口 / 速查 / 退出；
+    /// - 普通截图已经框好：讲清确认 / 速查 / 取消；
+    /// - Shift 多窗口点选：讲清点击切换 / 松开 Shift 完成 / 取消；
+    /// - 录制选区还没框：讲清拖拽框选 / 取消（框好后尺寸角标已带「↩ 开始录制 · ESC 取消」，不再重复）；
+    /// - 全局 OCR：讲清松手自动识别 / 取消。
+    /// 键位一律取当前生效配置（用户改键后提示跟着变），键位文字用 `displayString`。
+    static func operationHint(isRecordingPicker: Bool,
+                              autoOCR: Bool,
+                              isMultiWindowPicking: Bool,
+                              hasValidSelection: Bool) -> String {
+        let cancel = displayString(for: .cancel)
+        if isRecordingPicker {
+            return L10n.t("拖拽框选录制区域 · %@ 取消", "Drag to select recording area · %@ to cancel", cancel)
+        }
+        if isMultiWindowPicking {
+            return L10n.t("点击窗口 / 桌面切换选择 · 松开 Shift 完成 · %@ 取消",
+                          "Click windows / desktop to toggle · Release Shift to finish · %@ to cancel", cancel)
+        }
+        if autoOCR {
+            return L10n.t("框选要识别的区域 · 松手自动识别 · %@ 取消",
+                          "Drag over the text to recognize · Release to run OCR · %@ to cancel", cancel)
+        }
+        if hasValidSelection {
+            let confirm = displayString(for: .confirm)
+            let help = displayString(for: .help)
+            return L10n.t("%@ 确认 · %@ 快捷键 · %@ 取消",
+                          "%@ to confirm · %@ shortcuts · %@ to cancel", confirm, help, cancel)
+        }
+        let help = displayString(for: .help)
+        return L10n.t("拖拽框选区域 · 单击选窗口 · 按住 Shift 选多窗口 · %@ 快捷键 · %@ 取消",
+                      "Drag to select · Click a window · Hold Shift for multi-window · %@ shortcuts · %@ to cancel",
+                      help, cancel)
     }
 
     /// 简洁标签：「标题 (快捷键)」；确认按当前确认动作显示结果（无障碍标签 / 设置页用）

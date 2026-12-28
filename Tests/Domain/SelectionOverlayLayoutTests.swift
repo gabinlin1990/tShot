@@ -82,6 +82,22 @@ func runSelectionOverlayLayoutTests() -> Int {
     }
     tb.expect(numericLayout.item(for: .x)?.field == .x, "按字段取输入框")
 
+    // MARK: 4.7) 遮罩常驻操作提示：底部居中、不越界、超宽夹回屏幕内
+
+    let hint = SelectionOverlayLayout.operationHintFrame(textSize: CGSize(width: 300, height: 14), bounds: bounds)
+    tb.expectEqual(hint.width, 300 + SelectionOverlayLayout.operationHintPaddingH * 2,
+                   "操作提示宽度 = 文字宽 + 左右内边距")
+    tb.expectEqual(hint.height, SelectionOverlayLayout.operationHintHeight, "操作提示高度固定")
+    tb.expectEqual(hint.midX, bounds.midX, "操作提示水平居中")
+    tb.expectEqual(hint.minY, bounds.minY + SelectionOverlayLayout.operationHintBottomGap, "操作提示贴屏幕底部留间距")
+    let wideHint = SelectionOverlayLayout.operationHintFrame(textSize: CGSize(width: 2000, height: 14), bounds: bounds)
+    tb.expect(wideHint.minX >= bounds.minX + SelectionOverlayLayout.operationHintEdge - 0.001
+              && wideHint.maxX <= bounds.maxX - SelectionOverlayLayout.operationHintEdge + 0.001,
+              "超宽操作提示夹回屏幕内不越界")
+    let smallBounds = CGRect(x: 0, y: 0, width: 200, height: 120)
+    let smallHint = SelectionOverlayLayout.operationHintFrame(textSize: CGSize(width: 500, height: 14), bounds: smallBounds)
+    tb.expect(smallBounds.contains(smallHint), "小屏下操作提示仍完整落在屏幕内")
+
     // MARK: 5) 不可用轻提示 toast：顶部居中、宽度随文字、不越界
 
     let toast = SelectionOverlayLayout.toastFrame(textSize: CGSize(width: 160, height: 14), bounds: bounds)

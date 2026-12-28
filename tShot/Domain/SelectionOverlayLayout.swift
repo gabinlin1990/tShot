@@ -75,6 +75,25 @@ enum SelectionOverlayLayout {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    // MARK: - 遮罩常驻操作提示（底部居中小胶囊）
+
+    static let operationHintHeight: CGFloat = 26
+    static let operationHintPaddingH: CGFloat = 12
+    static let operationHintBottomGap: CGFloat = 20
+    static let operationHintEdge: CGFloat = 12
+
+    /// 常驻操作提示 frame：屏幕底部居中、距底边留 `operationHintBottomGap`，超宽夹回屏幕内
+    static func operationHintFrame(textSize: CGSize, bounds: CGRect) -> CGRect {
+        let maxWidth = max(bounds.width - operationHintEdge * 2, 0)
+        let width = min(textSize.width + operationHintPaddingH * 2, maxWidth)
+        let height = operationHintHeight
+        let x = min(max(bounds.midX - width / 2, bounds.minX + operationHintEdge),
+                    max(bounds.maxX - operationHintEdge - width, bounds.minX + operationHintEdge))
+        let y = min(max(bounds.minY + operationHintBottomGap, bounds.minY + badgeEdge),
+                    max(bounds.maxY - badgeEdge - height, bounds.minY + badgeEdge))
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     // MARK: - 快捷键不可用轻提示（顶部居中小胶囊）
 
     static let toastHeight: CGFloat = 28

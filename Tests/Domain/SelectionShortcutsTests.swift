@@ -139,6 +139,14 @@ func runSelectionShortcutsTests() -> Int {
                   "NSEvent ⇧/ → 速查")
     tb.expectEqual(SC.command(for: makeKeyEvent(keyCode: kVK_Escape, flags: [.function])), .cancel,
                   "NSEvent fn+Esc → 取消")
+    tb.expectEqual(SC.command(for: makeKeyEvent(keyCode: kVK_Escape, flags: [.shift])), .cancel,
+                  "Esc 带 Shift（多窗口点选 / 正方形框）→ 取消")
+    tb.expectEqual(SC.command(for: makeKeyEvent(keyCode: kVK_Escape, flags: [.option])), .cancel,
+                  "Esc 带 Option → 取消")
+    tb.expectEqual(SC.command(for: makeKeyEvent(keyCode: kVK_Escape, flags: [.command])), .cancel,
+                  "Esc 带 Command → 取消")
+    tb.expectEqual(SC.command(for: makeKeyEvent(keyCode: kVK_Escape, flags: [.control])), .cancel,
+                  "Esc 带 Control → 取消")
     tb.expect(SC.matches(.cancel, event: makeKeyEvent(keyCode: kVK_Escape, flags: [])), "matches(.cancel, Esc) = true")
     tb.expect(!SC.matches(.cancel, event: makeKeyEvent(keyCode: kVK_ANSI_1, flags: [])), "matches(.cancel, 1) = false")
     tb.expect(SC.command(for: makeKeyEvent(keyCode: kVK_ANSI_O, flags: [.command])) == nil,
@@ -320,6 +328,15 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.update(SC.Binding(kVK_LeftArrow), for: .ocr), .unsupportedKey,
                   "不支持的键位被拒绝")
     tb.expectEqual(SC.displayString(for: .ocr), "O", "拒绝不支持键位后原键不变")
+    // 取消改绑到 K 后：Esc 不再当取消（带不带修饰都不认），K（带修饰也认）才是取消
+    tb.expectEqual(SC.update(SC.Binding(kVK_ANSI_K), for: .cancel), .updated, "取消可改绑 K")
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_Escape), modifiers: []), nil,
+                  "取消改键后裸 Esc 不再取消")
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_Escape), modifiers: .shift), nil,
+                  "取消改键后 Shift+Esc 不再取消")
+    tb.expectEqual(SC.command(forKeyCode: UInt16(kVK_ANSI_K), modifiers: .shift), .cancel,
+                  "取消改键后 K 带 Shift 也取消")
+    SC.resetAll()
 
     // MARK: 8) 命令可用性（录制选区 / 无选区 / 无撤销）
 
@@ -422,6 +439,25 @@ func runSelectionShortcutsTests() -> Int {
     tb.expectEqual(SC.tip(for: .help), "快捷键速查 (?)\n打开快捷键速查", "中文：速查悬停说明")
     tb.expectEqual(SC.tip(for: .cancel), "取消 (ESC)\n关闭遮罩并退出本次截图", "中文：取消悬停说明")
 
+    // 遮罩常驻操作提示：随状态切换，键位取当前绑定
+    tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: false,
+                                    isMultiWindowPicking: false, hasValidSelection: false),
+                   "拖拽框选区域 · 单击选窗口 · 按住 Shift 选多窗口 · ? 快捷键 · ESC 取消",
+                   "中文：遮罩操作提示（未框选）")
+    tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: false,
+                                    isMultiWindowPicking: false, hasValidSelection: true),
+                   "↩ 确认 · ? 快捷键 · ESC 取消", "中文：遮罩操作提示（已框选）")
+    tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: false,
+                                    isMultiWindowPicking: true, hasValidSelection: false),
+                   "点击窗口 / 桌面切换选择 · 松开 Shift 完成 · ESC 取消",
+                   "中文：遮罩操作提示（Shift 多窗口点选）")
+    tb.expectEqual(SC.operationHint(isRecordingPicker: true, autoOCR: false,
+                                    isMultiWindowPicking: false, hasValidSelection: false),
+                   "拖拽框选录制区域 · ESC 取消", "中文：遮罩操作提示（录制选区）")
+    tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: true,
+                                    isMultiWindowPicking: false, hasValidSelection: false),
+                   "框选要识别的区域 · 松手自动识别 · ESC 取消", "中文：遮罩操作提示（全局 OCR）")
+
     L10n.language = .english
     for command in SC.allCommands {
         let title = SC.title(for: command)
@@ -457,6 +493,28 @@ func runSelectionShortcutsTests() -> Int {
                   "Scrolling capture (scroll & stitch) (S)\nScroll and stitch into a long screenshot",
                   "英文：长截图悬停说明带 S")
     tb.expectEqual(SC.tip(for: .pin), "Pin to screen (T)\nPin the selection on screen", "英文：贴图悬停说明带 T")
+
+    // 英文遮罩操作提示（无中文残留）
+    let hintIdleEN = SC.operationHint(isRecordingPicker: false, autoOCR: false,
+                                      isMultiWindowPicking: false, hasValidSelection: false)
+    tb.expectEqual(hintIdleEN,
+                   "Drag to select · Click a window · Hold Shift for multi-window · ? shortcuts · ESC to cancel",
+                   "英文：遮罩操作提示（未框选）")
+    tb.expect(!scContainsCJK(hintIdleEN), "英文：遮罩操作提示无中文残留")
+    tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: false,
+                                    isMultiWindowPicking: false, hasValidSelection: true),
+                   "↩ to confirm · ? shortcuts · ESC to cancel", "英文：遮罩操作提示（已框选）")
+    tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: false,
+                                    isMultiWindowPicking: true, hasValidSelection: false),
+                   "Click windows / desktop to toggle · Release Shift to finish · ESC to cancel",
+                   "英文：遮罩操作提示（Shift 多窗口点选）")
+    tb.expectEqual(SC.operationHint(isRecordingPicker: true, autoOCR: false,
+                                    isMultiWindowPicking: false, hasValidSelection: false),
+                   "Drag to select recording area · ESC to cancel", "英文：遮罩操作提示（录制选区）")
+    tb.expectEqual(SC.operationHint(isRecordingPicker: false, autoOCR: true,
+                                    isMultiWindowPicking: false, hasValidSelection: false),
+                   "Drag over the text to recognize · Release to run OCR · ESC to cancel",
+                   "英文：遮罩操作提示（全局 OCR）")
 
     for action in ConfirmAction.allCases {
         let title = SC.confirmTitle(for: action)

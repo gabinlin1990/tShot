@@ -239,6 +239,8 @@ class SelectionView: NSView {
     var transformBadgeCacheValue: BadgePayload?
     var toastCacheKey: ToastCacheKey?
     var toastCacheValue: BadgePayload?
+    var operationHintCacheKey: ToastCacheKey?
+    var operationHintCacheValue: BadgePayload?
     var tooltipPayloadCacheKey: TooltipPayloadCacheKey?
     var tooltipPayloadCacheValue: BadgePayload?
     var vectorLayerKeys: SelectionVectorKeys?
