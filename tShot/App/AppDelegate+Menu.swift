@@ -120,7 +120,10 @@ extension AppDelegate {
 
     func openHistoryWindow() {
         if historyController == nil {
-            historyController = HistoryWindowController()
+            let controller = HistoryWindowController()
+            // 关窗即放手：离屏窗口 + 视图树 + 缩略图缓存不再常驻，下次打开重新建
+            controller.onClose = { [weak self] in self?.historyController = nil }
+            historyController = controller
         }
         historyController?.present()
     }

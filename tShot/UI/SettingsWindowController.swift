@@ -54,6 +54,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// 录制开始/结束通知（AppDelegate 据此 suspend / 恢复全部全局热键）
     let onRecordingStateChange: (Bool) -> Void
     let onResetToolStyles: () -> Void
+    /// 窗口关闭后回调（AppDelegate 据此把强引用置 nil，下一次打开重新建一个控制器）
+    var onClose: (() -> Void)?
     var styleResetButton: NSButton?
     // 标注页：常用项排序 / 趋势统计窗口
     let usageRankingPopup = NSPopUpButton()
@@ -905,6 +907,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     func windowWillClose(_ notification: Notification) {
         cancelHotKeyRecording()
+        // 先摘掉录制态再放手：AppDelegate 收到回调会把本控制器置 nil（含窗口与全部表单控件的视图树一起释放）
+        // 异步回调，避免在 AppKit 正在收尾的调用栈里把 self 释放掉
+        let handler = onClose
+        onClose = nil
+        DispatchQueue.main.async {
+            handler?()
+        }
     }
 
     /// 录制中窗口失焦（点了别的 App / 别的窗口等）：取消录制，否则全局热键一直停在 suspend，

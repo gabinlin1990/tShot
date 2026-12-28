@@ -78,6 +78,8 @@ extension AppDelegate {
                     self?.resetToolStyles()
                 }
             )
+            // 关窗即放手（与首次引导窗一致）：窗口 + 全部表单控件的视图树不再常驻，下次打开重新建
+            controller.onClose = { [weak self] in self?.settingsController = nil }
             settingsController = controller
         }
         NSApp.activate(ignoringOtherApps: true)

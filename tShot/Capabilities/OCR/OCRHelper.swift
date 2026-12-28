@@ -361,8 +361,10 @@ enum OCRHelper {
             }
             return image
         }
-        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: request.inputPath) as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        // 不把解码结果留在 source 的 purgeable 缓存里：识别完这张图就没人要了（helper 是短线进程）
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: request.inputPath) as CFURL, options),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, options) else {
             throw OCRError.invalidImage
         }
         return image
@@ -378,8 +380,9 @@ enum OCRHelper {
     /// 一次调用识别文字 + 二维码/条码（条码检测失败不影响文字结果）
     static func recognizeAllDirectly(inputPath: String, options: OCROptions,
                                      detectBarcodes: Bool) throws -> Decoded {
-        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: inputPath) as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        let decodeOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: inputPath) as CFURL, decodeOptions),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions) else {
             throw OCRError.invalidImage
         }
         return try recognizeAll(image: image, options: options, detectBarcodes: detectBarcodes)

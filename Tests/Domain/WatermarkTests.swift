@@ -637,6 +637,52 @@ func runWatermarkTests() -> Int {
     tb.expectEqual(entry.watermark.text, "机密 {date}", "库条目是值类型")
 
     // ============================================================
+    // MARK: - 9b) 资产位图缓存：按像素字节预算 LRU 淘汰
+    // ============================================================
+
+    // 16×16 RGBA = 1024 字节/张；预算 2048 = 只装得下 2 张
+    let bitmapCache = WatermarkAssetCache(byteBudget: 2048)
+    let tile16 = wmMakeImage(width: 16, height: 16)
+    bitmapCache.store(tile16, forKey: "a")
+    bitmapCache.store(tile16, forKey: "b")
+    tb.expectEqual(bitmapCache.count, 2, "两张都在预算内")
+    tb.expectEqual(bitmapCache.currentBytes, 2048, "字节数按 宽×高×4 累计")
+    // 读一下 a：它变成最近使用，再存 c 时就该淘汰 b
+    tb.expect(bitmapCache.image(forKey: "a") != nil, "a 命中")
+    bitmapCache.store(tile16, forKey: "c")
+    tb.expect(bitmapCache.image(forKey: "b") == nil, "超预算时淘汰最久没用的 b")
+    tb.expect(bitmapCache.image(forKey: "a") != nil, "刚读过（最近使用）的 a 保留")
+    tb.expect(bitmapCache.image(forKey: "c") != nil, "新存进来的 c 保留")
+    tb.expectEqual(bitmapCache.count, 2, "淘汰后张数回到预算内")
+    tb.expectEqual(bitmapCache.currentBytes, 2048, "淘汰后字节数不超预算")
+    // 同 key 重复存：不重复计费、不涨张数
+    bitmapCache.store(tile16, forKey: "c")
+    tb.expectEqual(bitmapCache.count, 2, "重复存同一个 key 不涨张数")
+    tb.expectEqual(bitmapCache.currentBytes, 2048, "重复存同一个 key 不重复计费")
+    // 单张就超预算：仍然留着刚存的那张（否则同一张大图每次都要重解码）
+    let bigTile = wmMakeImage(width: 64, height: 64)
+    bitmapCache.store(bigTile, forKey: "big")
+    tb.expectEqual(bitmapCache.count, 1, "单张就超预算 → 其它全淘汰，只留刚存的那张")
+    tb.expect(bitmapCache.image(forKey: "big") != nil, "刚存的大图读得到")
+    tb.expectEqual(bitmapCache.currentBytes, 64 * 64 * 4, "字节数只算留下来的那张")
+    // remove / removeAll 同步扣掉字节数
+    bitmapCache.remove(forKey: "big")
+    tb.expectEqual(bitmapCache.count, 0, "remove 后没有了")
+    tb.expectEqual(bitmapCache.currentBytes, 0, "remove 后字节归零")
+    bitmapCache.store(tile16, forKey: "x")
+    tb.expect(bitmapCache.image(forKey: "x") != nil, "removeAll 之前能读到")
+    bitmapCache.removeAll()
+    tb.expect(bitmapCache.image(forKey: "x") == nil, "removeAll 后读不到")
+    tb.expectEqual(bitmapCache.currentBytes, 0, "removeAll 后字节归零")
+    // 共享缓存的接口与语义不变（默认 24MB 预算）
+    tb.expectEqual(WatermarkAssetCache.defaultByteBudget, 24 * 1024 * 1024, "共享缓存预算 24MB")
+    tb.expect(WatermarkAssetCache.shared.image(forKey: "没有这个 key") == nil, "共享缓存查不到 → nil")
+    WatermarkAssetCache.shared.store(tile16, forKey: "tshot-watermark-test")
+    tb.expect(WatermarkAssetCache.shared.image(forKey: "tshot-watermark-test") != nil, "共享缓存能存能读")
+    WatermarkAssetCache.shared.remove(forKey: "tshot-watermark-test")
+    tb.expect(WatermarkAssetCache.shared.image(forKey: "tshot-watermark-test") == nil, "共享缓存 remove 后读不到")
+
+    // ============================================================
     // MARK: - 10) 上次用过的水印参数（新图默认没有水印）
     // ============================================================
 

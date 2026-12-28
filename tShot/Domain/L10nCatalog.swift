@@ -20,29 +20,41 @@ enum L10nCatalog {
         "ru": L10nCatalogRu.json
     ]
 
-    private static let tables: [String: [String: String]] = {
-        var result: [String: [String: String]] = [:]
-        for (code, json) in rawTables {
-            if let data = json.data(using: .utf8),
-               let table = try? JSONDecoder().decode([String: String].self, from: data) {
-                result[code] = table
-            }
+    /// 已解码的译文表（按需懒解码：界面一次只用一种语言，9 张表全解出来常驻没意义）
+    private static let lock = NSLock()
+    private static var decoded: [String: [String: String]] = [:]
+
+    /// 取某语言的译文表：没有解码过就现解（`rawTables` 里的 JSON 字符串本身是编译期常量，不额外占堆）
+    private static func table(for language: String) -> [String: String]? {
+        lock.lock()
+        if let cached = decoded[language] {
+            lock.unlock()
+            return cached
         }
-        return result
-    }()
+        lock.unlock()
+        // 解码放在锁外：首次用到某语言可能要解上千条，不阻塞别的语言的查询
+        // （两个线程同时首次请求同一语言时各解一份，结果一致，后落缓存的覆盖先落的那份）
+        guard let json = rawTables[language],
+              let data = json.data(using: .utf8),
+              let table = try? JSONDecoder().decode([String: String].self, from: data) else { return nil }
+        lock.lock()
+        decoded[language] = table
+        lock.unlock()
+        return table
+    }
 
     /// 取某条文案在指定语言下的译文；没有该语言 / 该 key → nil（调用方回退英文）
     static func translation(for key: String, language: String) -> String? {
-        tables[language]?[key]
+        table(for: language)?[key]
     }
 
     /// 某语言已加载的译文条数（单测 / 诊断用）
     static func keyCount(for language: String) -> Int {
-        tables[language]?.count ?? 0
+        table(for: language)?.count ?? 0
     }
 
     /// 某语言全部 key（单测校验覆盖 / 占位符用）
     static func keys(for language: String) -> [String] {
-        Array(tables[language]?.keys ?? [:].keys)
+        Array((table(for: language) ?? [:]).keys)
     }
 }

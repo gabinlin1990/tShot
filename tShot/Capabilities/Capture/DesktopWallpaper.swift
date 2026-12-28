@@ -9,9 +9,11 @@ enum DesktopWallpaper {
     static func image(for screen: NSScreen, pixelSize: CGSize) -> CGImage? {
         let width = max(1, Int(pixelSize.width.rounded()))
         let height = max(1, Int(pixelSize.height.rounded()))
+        // 不把解码结果留进 source 的 purgeable 缓存：壁纸是整屏大图，画完就没用了
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let wallpaper = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let source = CGImageSourceCreateWithURL(url as CFURL, options),
+              let wallpaper = CGImageSourceCreateImageAtIndex(source, 0, options),
               wallpaper.width > 0, wallpaper.height > 0 else { return nil }
 
         guard let ctx = CGContext(

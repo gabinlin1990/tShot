@@ -1484,24 +1484,17 @@ private final class GIFPreviewPlayer {
         return timings.last(where: { time >= $0.start }) ?? timings.first
     }
 
-    /// 解一帧并缩到预览尺寸（原图帧在函数结束即释放，只留当前显示的小帧）
+    /// 解一帧并直接出缩略帧：让 ImageIO 在解码时就缩到预览尺寸，不解整帧原图再缩
+    /// （原先是 `CreateImageAtIndex` 整帧解码 + CGContext 再缩，一帧 4K 就多占 ~48MB 峰值；
+    /// 帧尺寸 ≤ maxPixelSize 时 ImageIO 不会放大，尺寸与原实现一致）
     private func frameImage(at index: Int) -> CGImage? {
-        guard let full = CGImageSourceCreateImageAtIndex(source, index, nil) else { return nil }
-        let width = full.width
-        let height = full.height
-        let maxSide = max(width, height)
-        guard maxSide > maxPixelSize, maxSide > 0 else { return full }
-        let scale = Double(maxPixelSize) / Double(maxSide)
-        let outW = max(1, Int((Double(width) * scale).rounded()))
-        let outH = max(1, Int((Double(height) * scale).rounded()))
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(data: nil, width: outW, height: outH,
-                                  bitsPerComponent: 8, bytesPerRow: outW * 4, space: space,
-                                  bitmapInfo: bitmapInfo) else { return full }
-        ctx.interpolationQuality = .medium
-        ctx.draw(full, in: CGRect(x: 0, y: 0, width: outW, height: outH))
-        return ctx.makeImage() ?? full
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCache: false
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
     }
 
     private static func frameDelay(of source: CGImageSource, index: Int) -> TimeInterval {

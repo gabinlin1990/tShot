@@ -342,7 +342,7 @@ final class AnimatedImageVideoWriter: VideoFrameWriting {
         let decodeOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         for frame in frames {
             guard let source = CGImageSourceCreateWithData(frame.data as CFData, decodeOptions),
-                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions) else { return false }
             let delay = Double(frame.delayTicks) * container.delayUnit
             let properties: [String: Any] = [
                 container.dictionaryKey: [

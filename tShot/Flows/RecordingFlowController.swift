@@ -666,8 +666,26 @@ final class RecordingFlowController {
     private func closeMaskWindows() {
         MaskFocusKeeper.shared.stop()
         for window in maskWindows {
+            // 断开视图上的全部回调，帮整屏快照（mmap 位图）尽快释放（与截图流程一致）
+            if let view = window.contentView as? SelectionView {
+                view.closeWatermarkPanel()
+                view.onConfirm = nil
+                view.onSave = nil
+                view.onLongCapture = nil
+                view.onPin = nil
+                view.onCopy = nil
+                view.onRecordingSelectionChanged = nil
+                view.onAutoOCRSelection = nil
+                view.onCancel = nil
+                view.onSelectionChanged = nil
+                view.onSelectionSettled = nil
+                view.onMultiWindowSelectionChanged = nil
+                view.onMultiWindowFinalized = nil
+                view.onMultiWindowOCR = nil
+            }
+            window.makeFirstResponder(nil)
             window.close()
-            // 立刻断开窗口对 SelectionView（快照）的引用，不等 AppKit 释放窗口（与截图流程一致）
+            // 立刻断开窗口对 SelectionView（快照）的引用，不等 AppKit 释放窗口
             window.contentView = nil
         }
         maskWindows.removeAll()
