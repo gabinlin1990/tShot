@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复（水印库弹窗被面板挡住）
+
+- **「存为水印库条目…」/「删除条目」/「选择图片」弹窗看不见**：水印面板本身在 `aboveMaskLevel`（`screenSaver + 1`），它弹出的 `NSAlert` / `NSOpenPanel` 也设了同一层级，被面板压在后面——弹窗看不见，但模态会话仍吞掉回车（摸黑按回车居然生效，像卡住）。现在这几个弹窗（含「保存失败」提示、导入失败提示）统一抬到 `AlertPresentation.overlayLevel`（`screenSaver + 2`），盖在水印面板之上
+
 ### 修复（暂存索引并发 / 遮罩抢系统弹窗焦点 / 共享翻译宿主 / 快照尾部垃圾字节）
 
 - **暂存索引不再被并发覆盖**：`ShelfStore` 的 `add` / `finalizeAdd` / `attachDocument` / `updateDocument` / `remove` /

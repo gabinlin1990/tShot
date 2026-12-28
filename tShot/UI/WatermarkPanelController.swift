@@ -692,14 +692,16 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowedContentTypes = [.image]
-        panel.level = FloatingPanel.aboveMaskLevel
+        // 水印面板本身在 aboveMaskLevel（screenSaver + 1）：它弹出的模态框必须再高一档（overlayLevel，
+        // screenSaver + 2），否则同层级被压在面板后面——用户看不见弹窗，但模态会话仍吞掉回车。
+        panel.level = AlertPresentation.overlayLevel
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let assetID = assetStore.importFile(at: url) else {
             let alert = NSAlert()
             alert.messageText = L10n.t("导入失败", "Import failed")
             alert.informativeText = L10n.t("这张图片无法读取，换一张试试。",
                                            "This image couldn't be read. Try another one.")
-            alert.window.level = FloatingPanel.aboveMaskLevel
+            alert.window.level = AlertPresentation.overlayLevel
             alert.runModal()
             return
         }
@@ -819,14 +821,14 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
         alert.accessoryView = field
         alert.addButton(withTitle: L10n.t("保存", "Save"))
         alert.addButton(withTitle: L10n.t("取消", "Cancel"))
-        alert.window.level = FloatingPanel.aboveMaskLevel
+        alert.window.level = AlertPresentation.overlayLevel
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         guard let entry = library.add(name: field.stringValue, watermark: composedDraft()) else {
             let failure = NSAlert()
             failure.messageText = L10n.t("保存失败", "Save failed")
             failure.informativeText = L10n.t("水印库写入失败，请稍后重试。",
                                              "The watermark library couldn't be written. Try again later.")
-            failure.window.level = FloatingPanel.aboveMaskLevel
+            failure.window.level = AlertPresentation.overlayLevel
             failure.runModal()
             return
         }
@@ -850,7 +852,7 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
                                        entry.name)
         alert.addButton(withTitle: L10n.t("删除", "Delete"))
         alert.addButton(withTitle: L10n.t("取消", "Cancel"))
-        alert.window.level = FloatingPanel.aboveMaskLevel
+        alert.window.level = AlertPresentation.overlayLevel
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let remaining = library.remove(id: entry.id)
         selectedEntryID = nil
