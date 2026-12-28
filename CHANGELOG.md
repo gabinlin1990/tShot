@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.64] - 2026-12-28
+
 ### 移除（长截图自动滚动）
 - **移除长截图自动滚动功能**：macOS 27 上自动滚动要往系统里发合成滚轮事件（`CGEvent.post`），会被 EventQuarantine 拒收——只有把辅助功能权限开到很大范围才生效，产品上决定整个功能直接砍掉（不是隐藏按钮）
 - 删除自动滚动专属实现：`Domain/AutoScrollPlan.swift`（滚动节奏 / 停止原因 / 起点权限判定 / 坐标换算）、`Domain/AutoScrollTicker.swift`、`Domain/AutoScrollFeature.swift`（调试开关）、`Capabilities/LongCapture/AutoScrollEventPoster.swift`（合成滚轮 + 光标 park）、`Capabilities/LongCapture/AutoScrollTrace.swift`（遥测）、`App/AccessibilityPermission.swift`（仅自动滚动用）；以及 `Tests/Domain/AutoScrollPlanTests.swift`、`Tests/Domain/AutoScrollTickerTests.swift`、`Tests/Domain/AutoScrollLoopTests.swift`、`Tests/Capabilities/LongCapture/PixelClosedLoopTests.swift` 与整个 `scripts/autoscroll-trace/` 遥测脚手架
