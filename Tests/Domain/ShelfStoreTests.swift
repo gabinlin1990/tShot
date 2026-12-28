@@ -1069,6 +1069,84 @@ func runShelfStoreTests() -> Int {
     tb.expectEqual(clearOkStore.clear(), true, "正常清空 → clear 返回 true")
 
     // ============================================================
+    // MARK: - 并发互斥（后台截图队列 vs 主线程直调：索引不能被旧列表覆盖）
+    // ============================================================
+
+    // 1) 多线程同时 add：一条都不能丢。
+    // 以前「整份读索引 → 改 → 整份写回」没有互斥，后写的会用自己读到的旧列表覆盖掉别人刚写的条目。
+    let concAddDir = root.appendingPathComponent("concurrent-add", isDirectory: true)
+    let concAddStore = ShelfStore(directory: concAddDir)
+    let concAddImage = shMakeImage(width: 16, height: 12, seed: 101)
+    let concAddLock = NSLock()
+    var concAddIDs: [String] = []
+    let concAddWorkers = 6
+    DispatchQueue.concurrentPerform(iterations: concAddWorkers) { worker in
+        for index in 0..<3 {
+            if let entry = concAddStore.add(image: concAddImage,
+                                            pointSize: CGSize(width: 8, height: 6),
+                                            createdAt: t0.addingTimeInterval(Double(worker * 3 + index)),
+                                            maxCount: 30) {
+                concAddLock.lock()
+                concAddIDs.append(entry.id)
+                concAddLock.unlock()
+            }
+        }
+    }
+    let concAddEntries = concAddStore.entries()
+    tb.expectEqual(concAddIDs.count, concAddWorkers * 3, "并发 add：每个 add 都返回条目")
+    tb.expectEqual(concAddEntries.count, concAddWorkers * 3, "并发 add：索引里一条不丢")
+    tb.expectEqual(Set(concAddEntries.map(\.id)), Set(concAddIDs), "并发 add：索引条目与返回的 id 完全一致")
+    tb.expect(concAddEntries.allSatisfy {
+                  fm.fileExists(atPath: concAddDir.appendingPathComponent($0.fileName).path)
+              }, "并发 add：索引里每条条目的 PNG 都在盘上")
+
+    // 2) add / remove / updateDocument 混跑：新条目不掉、revision 一次不多一次不少。
+    // 每个线程：add 两条（保留一条、删掉一条）→ 对同一条主条目做一次历史更新。
+    // 串行正确的话最终必然 = 主条目（revision 1 + 线程数）+ 每个线程保留的那一条。
+    let concMixDir = root.appendingPathComponent("concurrent-mix", isDirectory: true)
+    let concMixStore = ShelfStore(directory: concMixDir)
+    let mixImage = shMakeImage(width: 24, height: 16, seed: 102)
+    let mixBase = concMixStore.add(image: mixImage, pointSize: CGSize(width: 12, height: 8),
+                                   createdAt: t0, maxCount: 30)!
+    let mixDraft = CaptureDocumentDraft(canvasSize: CGSize(width: 24, height: 16),
+                                        selection: CGRect(x: 0, y: 0, width: 24, height: 16),
+                                        annotations: [], transform: .identity)
+    tb.expect(concMixStore.attachDocument(mixDraft, sourceImageData: nil, to: mixBase.id),
+              "并发混跑：主条目挂上可编辑文档")
+    let mixImages = (0..<concAddWorkers).map { shMakeImage(width: 24, height: 16, seed: 200 + $0) }
+    let mixLock = NSLock()
+    var mixKeptIDs: [String] = []
+    var mixUpdatedCount = 0
+    DispatchQueue.concurrentPerform(iterations: concAddWorkers) { worker in
+        let kept = concMixStore.add(image: mixImage, pointSize: CGSize(width: 12, height: 8),
+                                    createdAt: t0.addingTimeInterval(Double(100 + worker)), maxCount: 30)
+        let dropped = concMixStore.add(image: mixImage, pointSize: CGSize(width: 12, height: 8),
+                                       createdAt: t0.addingTimeInterval(Double(200 + worker)), maxCount: 30)
+        if let dropped { _ = concMixStore.remove(id: dropped.id) }
+        let updated = concMixStore.updateDocument(mixDraft, image: mixImages[worker],
+                                                  pointSize: CGSize(width: 12, height: 8),
+                                                  for: mixBase.id)
+        mixLock.lock()
+        if let kept { mixKeptIDs.append(kept.id) }
+        if updated != nil { mixUpdatedCount += 1 }
+        mixLock.unlock()
+    }
+    let mixEntries = concMixStore.entries()
+    tb.expectEqual(mixUpdatedCount, concAddWorkers, "并发混跑：每次 updateDocument 都成功")
+    tb.expectEqual(mixEntries.first(where: { $0.id == mixBase.id })?.revision ?? -1, 1 + concAddWorkers,
+                   "并发混跑：revision 恰好 = 1 + 线程数（不丢 +1 也不重复加）")
+    tb.expectEqual(mixEntries.count, 1 + mixKeptIDs.count,
+                   "并发混跑：最终索引 = 主条目 + 每个线程保留的那条")
+    tb.expect(Set(mixEntries.map(\.id)) == Set(mixKeptIDs + [mixBase.id]),
+              "并发混跑：最终索引的 id 集合正确（被删的没回来、保留的没丢）")
+    tb.expect(mixEntries.allSatisfy {
+                  fm.fileExists(atPath: concMixDir.appendingPathComponent($0.fileName).path)
+              }, "并发混跑：最终索引里每条条目的 PNG 都在盘上")
+    tb.expect(!fm.fileExists(atPath: concMixDir.appendingPathComponent("\(mixBase.id).doc.json").path)
+              || concMixStore.hasDocument(id: mixBase.id),
+              "并发混跑：主条目的文档与源图配套（没有半截更新）")
+
+    // ============================================================
     // MARK: - 结果
     // ============================================================
 
