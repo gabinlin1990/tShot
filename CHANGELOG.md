@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.78] - 2026-12-28
+
 ### 优化（内存清理：本该释放的位图 / 视图 / 控制台不再被长生命周期对象留住，下次用到再重新加载）
 
 - **ImageIO 读图一律带 `kCGImageSourceShouldCache: false`**（原来全项目 13 处读图只有 2 处设了）：暂存读图 / 读源图 / 读缩略图（`ShelfStore`）、水印资产解码与导入校验（`WatermarkAssetStore`）、桌面壁纸（`DesktopWallpaper`）、剪贴板贴图（`AppDelegate+Pins`）、动图逐帧裁剪（`RecordingTrimmer`）、OCR 输入解码（`OCRHelper`）都不再把解码结果留进 source 的 purgeable 解码缓存（默认会留一块整图位图，直到系统内存吃紧才回收）。缓存归属不变：水印资产仍走 `WatermarkAssetCache`，解码语义 / 输出像素尺寸全部不变
