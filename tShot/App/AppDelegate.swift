@@ -69,7 +69,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let pinsMenu = NSMenu()
     var settingsItem = NSMenuItem()
     var guideItem = NSMenuItem()
-    var diagnosticsItem = NSMenuItem()
     var updateItem = NSMenuItem()
     var quitItem = NSMenuItem()
     /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
@@ -173,10 +172,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guideItem = NSMenuItem(title: "", action: #selector(menuShowGuide), keyEquivalent: "")
         guideItem.target = self
         menu.addItem(guideItem)
-
-        diagnosticsItem = NSMenuItem(title: "", action: #selector(menuCopyDiagnostics), keyEquivalent: "")
-        diagnosticsItem.target = self
-        menu.addItem(diagnosticsItem)
 
         updateItem = NSMenuItem(title: "", action: #selector(menuCheckForUpdates), keyEquivalent: "")
         updateItem.target = self

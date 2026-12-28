@@ -828,27 +828,13 @@ func runOutputFormatTests() -> Int {
     }
 
     // ============================================================
-    // MARK: - 7) 通知 / 诊断信息
+    // MARK: - 7) 通知
     // ============================================================
 
     let directNotice = OutputNotice.make(action: .saveToDirectory, pixelWidth: 10, pixelHeight: 20,
                                          savedFileName: "tShot x.jpg")
     tb.expectEqual(directNotice.title, L10n.t("已保存", "Saved"), "直接存目录 → 标题已保存")
     tb.expect(directNotice.detail.contains("tShot x.jpg"), "通知带保存的文件名")
-
-    var diagnosticsInput = DiagnosticsReport.Input()
-    diagnosticsInput.macOSVersion = "macOS 26.0"
-    diagnosticsInput.imageFormat = "JPEG"
-    diagnosticsInput.imageQuality = "Low"
-    diagnosticsInput.recordingSaveBehavior = "Folder"
-    diagnosticsInput.recordingDirectory = "/tmp/rec"
-    diagnosticsInput.recordingVideoFormat = "GIF 15 fps"
-    let report = DiagnosticsReport.text(diagnosticsInput)
-    tb.expect(report.contains("JPEG"), "诊断信息含图片格式")
-    tb.expect(report.contains("Low"), "诊断信息含图片质量")
-    tb.expect(report.contains("(…)"), "诊断信息里的录屏目录脱敏为 …")
-    tb.expect(!report.contains("/tmp/rec"), "诊断信息不泄露录屏目录绝对路径")
-    tb.expect(report.contains("GIF 15 fps"), "诊断信息含视频格式与 GIF 采样率")
 
     defaults.removePersistentDomain(forName: suiteName)
 
