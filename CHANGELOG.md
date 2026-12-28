@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复（发现新版本面板被压到后面后「再也弹不出来」）
+
+- **「发现新版本」面板点了别处就「消失」、再点「检查更新…」没反应**：面板是非模态普通层级窗口，点设置窗口 / 别的 App 就会被压到后面看不见；而它等用户选择期间 `isChecking` 一直是 true（continuation 没返回，`defer` 还没跑到 `isChecking = false`），再点「检查更新…」在 `guard !isChecking` 就被静默吞掉。现在面板改成 `floating` 层级 + `canJoinAllSpaces` / `hidesOnDeactivate = false`（不被压到后面）；手动检查时若已有面板在等选择，`UpdateNotesPanelController.bringActiveToFront()` 把它重新提到最前（`NSApp.activate` + `makeKeyAndOrderFront`），不重复开也不静默丢
+
 ## [1.0.69] - 2026-12-28
 
 ### 修复（水印库弹窗被面板挡住）
