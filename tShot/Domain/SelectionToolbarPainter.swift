@@ -577,34 +577,30 @@ enum SelectionToolbarPainter {
             path.fill()
             return
         case .eraser:
-            // 斜放的橡皮块：圆角长条 + 中间分界 + 底边擦痕（经典橡皮擦外形，和「一支笔 / 一条线」区分开）
-            let eraserCenter = CGPoint(x: center.x, y: center.y + 1.2)
+            // 优先用系统 SF Symbol `eraser`（macOS 15+，和贴图 / OCR / 撤销同一套符号）；macOS 14 没有这个符号，退回手绘同款外形
+            if NSImage(systemSymbolName: "eraser", accessibilityDescription: nil) != nil {
+                drawSymbol("eraser", in: rect, color: color)
+                return
+            }
+            // 手绘兜底：斜放的橡皮块（左下 → 右上，和 SF Symbol 同方向），端部一道分界线
             if let ctx = NSGraphicsContext.current?.cgContext {
                 ctx.saveGState()
-                ctx.translateBy(x: eraserCenter.x, y: eraserCenter.y)
-                ctx.rotate(by: -40 * CGFloat.pi / 180)
-                let body = NSBezierPath(roundedRect: CGRect(x: -7.6, y: -4.1, width: 15.2, height: 8.2),
-                                        xRadius: 2.2, yRadius: 2.2)
-                body.lineWidth = 1.8
+                ctx.translateBy(x: center.x, y: center.y)
+                ctx.rotate(by: 45 * CGFloat.pi / 180)
+                let body = NSBezierPath(roundedRect: CGRect(x: -5.9, y: -3.2, width: 11.8, height: 6.4),
+                                        xRadius: 1.8, yRadius: 1.8)
+                body.lineWidth = 1.55
                 body.lineJoinStyle = .round
                 color.setStroke()
                 body.stroke()
                 let divider = NSBezierPath()
-                divider.lineWidth = 1.8
+                divider.lineWidth = 1.55
                 divider.lineCapStyle = .round
-                divider.move(to: CGPoint(x: 0.6, y: -4.1))
-                divider.line(to: CGPoint(x: 0.6, y: 4.1))
+                divider.move(to: CGPoint(x: -2.7, y: -3.2))
+                divider.line(to: CGPoint(x: -2.7, y: 3.2))
                 divider.stroke()
                 ctx.restoreGState()
             }
-            // 擦痕：底部一道浅色横线
-            let sweep = NSBezierPath()
-            sweep.lineWidth = 1.6
-            sweep.lineCapStyle = .round
-            sweep.move(to: CGPoint(x: center.x - 7, y: center.y - 8.8))
-            sweep.line(to: CGPoint(x: center.x + 7, y: center.y - 8.8))
-            color.withAlphaComponent(0.55).setStroke()
-            sweep.stroke()
             return
         }
         color.setStroke()
