@@ -1733,6 +1733,8 @@ final class CaptureFlowController {
             view.crossScreenSelectionBlocked = false
             view.allowsMultiWindowPicking = true
             view.closeWatermarkPanel()
+            // 关窗前摘掉各图层挂的位图（底图 = 整屏冻结图 / 标注 / 水印 / 叠加层），立刻少一份引用
+            view.releaseLayerContents()
             view.onConfirm = nil
             view.onSave = nil
             view.onLongCapture = nil

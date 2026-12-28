@@ -669,6 +669,8 @@ final class RecordingFlowController {
             // 断开视图上的全部回调，帮整屏快照（mmap 位图）尽快释放（与截图流程一致）
             if let view = window.contentView as? SelectionView {
                 view.closeWatermarkPanel()
+                // 关窗前摘掉各图层挂的位图（底图 = 整屏冻结图 / 标注 / 水印 / 叠加层），立刻少一份引用
+                view.releaseLayerContents()
                 view.onConfirm = nil
                 view.onSave = nil
                 view.onLongCapture = nil

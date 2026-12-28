@@ -1093,13 +1093,17 @@ final class LongCaptureController: @unchecked Sendable {
         setCapturer(nil)
         snapshot = CanvasSnapshot()
         workQueue.async { [self] in
-            self.resetFrameState(clearingPreview: true)
-            self.session = LongCaptureSession(config: self.config)
-            // 诊断：每会话只在结束打一条汇总（收帧 / 处理 / 拼入 / 失败分类 / 中间帧补回），不逐帧刷屏
-            let summary = self.stats
-            self.stats = LongCaptureStats()
-            if summary.received > 0 || summary.polled > 0 || summary.processed > 0 {
-                longCaptureLogger.info("\(summary.summary, privacy: .public)")
+            // autoreleasepool：配准 / 画图 / 打日志产生的临时 autorelease 对象随这一拍放掉，
+            // 不挂在 work 线程的自动释放池上等到下一拍（长截图结束时那一拍可能很久才来）
+            autoreleasepool {
+                self.resetFrameState(clearingPreview: true)
+                self.session = LongCaptureSession(config: self.config)
+                // 诊断：每会话只在结束打一条汇总（收帧 / 处理 / 拼入 / 失败分类 / 中间帧补回），不逐帧刷屏
+                let summary = self.stats
+                self.stats = LongCaptureStats()
+                if summary.received > 0 || summary.polled > 0 || summary.processed > 0 {
+                    longCaptureLogger.info("\(summary.summary, privacy: .public)")
+                }
             }
         }
         let callback = onFinish

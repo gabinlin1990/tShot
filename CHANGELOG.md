@@ -9,6 +9,11 @@
 - **关掉选区遮罩 / 历史窗 / 设置窗后立刻把空闲大块内存还给系统**：新增 `MemoryRelief.relieve()`（公开 API `malloc_zone_pressure_relief`），在 `CaptureFlowController.closeMaskWindows()` 与历史截图窗 / 设置窗的 `onClose` 里各调一次
   - 实测（1.0.78，独立实例 + `footprint` / `vmmap`）：选区遮罩每开一次，`SCScreenshotManager` 会按屏给一张整屏原始像素图（3840×2160×4 = 31.7MB、4096×2304×4 = 36.0MB），两块都分配在 libmalloc 的 purgeable zone（`Malloc Large … PURGE=V DefaultPurgeableMallocZone`）；关遮罩后引用已释放，但块还挂在 zone 的空闲链表上（`vmmap` 可见 `Malloc Large (empty) 31.7M`），`footprint` 仍按脏页统计 —— 关遮罩后仍占 71MB（其中 68MB reclaimable），再开一次遮罩变 139MB，只有等进程里发生别的内存活动（如打开历史窗）才被回收（71MB → 32MB）
   - 现在关遮罩 / 关窗即请求 libmalloc `madvise` 掉空闲页，只动没人引用的空闲页、不影响正确性
+- **关遮罩 / 关窗那一拍就把位图引用摘干净**（不等 AppKit 回收窗口）：
+  - `SelectionView.releaseLayerContents()`：关遮罩前把 `baseLayer`（整屏冻结图）/ 标注 / 水印 / 叠加层 / 气泡各图层的 `contents` 置空、矢量层 `path` 置空并清渲染键，再 `CATransaction.flush()`；截图与录屏两条 `closeMaskWindows()` 都调用（窗口紧接着关闭，不改变显示行为）
+  - 历史截图窗关窗：`windowWillClose` 里先把可见项（`HistoryThumbnailItem.clearThumbnail()`）的缩略图置空，再清缓存 / `reloadData()`，缩略图在关窗那一拍就放掉
+  - 长截图 `finish()` 的 workQueue 清理块加 `autoreleasepool`，配准 / 画图产生的临时对象随这一拍放掉，不留到下一拍
+- **`MemoryRelief.relieve()` 的实测说明如实标注**：普通 `malloc` 大块 free 后调用不降 `phys_footprint`（返回 0）；「关遮罩后那 71MB 立刻回落」**尚未实测确认**（本轮复测时机器锁屏、`SCScreenshotManager` 抓不到整屏图，遮罩打不开），注释里不再写成已证实的行为；函数改为返回 `Int`（本次请求回收到的字节数）便于后续实测
 
 ## [1.0.78] - 2026-12-28
 

@@ -598,6 +598,10 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     /// （下次打开重新建；离屏窗口 + 视图树不再常驻）
     func windowWillClose(_ notification: Notification) {
         closeQuickLookIfNeeded()
+        // 先摘掉可见项的缩略图：不等 AppKit 回收集合视图 / item，大图（整屏像素）这一刻就没人引用
+        for item in collectionView.visibleItems() {
+            (item as? HistoryThumbnailItem)?.clearThumbnail()
+        }
         thumbnailLoadToken &+= 1   // 丢弃还在路上的解码结果
         thumbnails.removeAll()
         thumbnailRevisions.removeAll()
@@ -794,6 +798,13 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
 
     override var isSelected: Bool {
         didSet { updateAppearance() }
+    }
+
+    /// 关窗前摘掉缩略图：立刻放掉大图，不等 AppKit 回收视图
+    func clearThumbnail() {
+        thumbView.image = nil
+        thumbView.isHidden = true
+        placeholderView.isHidden = false
     }
 
     func configure(entry: ShelfEntry, thumbnail: NSImage?) {

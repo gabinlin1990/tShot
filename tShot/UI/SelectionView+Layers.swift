@@ -783,4 +783,31 @@ extension SelectionView {
             }
         }
     }
+
+    // MARK: - 关窗前摘掉图层位图
+
+    /// 关遮罩前把各图层挂的位图内容摘掉（底图 = 整屏冻结图；标注 / 水印 / 叠加层 / 气泡各一块离屏位图）。
+    /// 窗口紧接着就关闭（`close()` + `contentView = nil`），不需要再显示；提前置空能让这些 CGImage
+    /// 在关窗那一拍就没人引用，不用等 AppKit 拆窗口。渲染键一并清掉，图层树若被复用会重新填充。
+    func releaseLayerContents() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        baseLayer.contents = nil
+        annotationLayer.contents = nil
+        watermarkLayer.contents = nil
+        overlayLayer.contents = nil
+        tooltipLayer.contents = nil
+        for shape in [dimLayer, windowHighlightLayer, multiBorderLayer, crosshairLayer, guidesLayer,
+                      selectionBorderLayer, handlesFillLayer, handlesStrokeLayer, passiveBorderLayer] {
+            shape.path = nil
+        }
+        vectorLayerKeys = nil
+        annotationLayerRenderKey = nil
+        watermarkLayerRenderKey = nil
+        chromeLayerRenderKey = nil
+        tooltipLayerRenderKey = nil
+        CATransaction.commit()
+        // 立即提交给渲染服务器：位图不留在待提交事务里
+        CATransaction.flush()
+    }
 }
