@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 优化（全局取色改用系统颜色采集器 `NSColorSampler`，删掉自绘取色遮罩）
+
+- **全局取色（⌥⌘C / 菜单「取色」）改调系统颜色采集器**：`ColorPickerFlowController` 只剩「弹 `NSColorSampler` → 拿到 `NSColor` → 按当前取色格式（HEX / RGB / HSL）写剪贴板 → 记进最近取色 → 顶部轻提示『已复制颜色 …』」；不冻结画面、天然跨屏（原来只抓光标所在单屏，跟截图遮罩的全屏/跨屏体验割裂），能吸 hover 态 / 动画中间色，也不再需要屏幕录制权限；Esc / 右键取消由系统采集器处理；取色期间 `isBusy` 照样挡住截图 / 录屏（互斥不变）
+- **删掉自绘取色遮罩**：`UI/ColorPickerOverlayView.swift`（`ColorPickerOverlayWindow` + `ColorPickerOverlayView`）与 `Domain/ColorPickerOverlayLayout.swift`、`scripts/test.sh` 编译项一并移除；`ColorMagnifier.sample(from: NSColor)` 新增（sRGB 8 位、四舍五入夹取）承接系统回调颜色
+- **多入口不变**：全局热键 ⌥⌘C、状态栏菜单「取色」、截图遮罩内 `C`（复制光标处颜色，走遮罩内置放大镜，不经过系统采集器）都保留
+- **文案**：新增 1 条「已复制颜色 %@」/「Color copied: %@」，9 份译文表 913 → 914 条
+- 测试：`ColorToolsTests` 120 → 102（删掉取色遮罩底栏色块行布局断言 18 项，改测 `ColorMagnifier.sample(from:)`：sRGB 四舍五入 / 黑 / 白 / 小数分量 / 灰度 / 接 HEX 格式）；`L10nTooltipTests` 142 项不变（新增 1 条译文校验）；全量 70 组 / 8865 项；`docs/FEATURES.md`、`docs/USAGE.md`、`docs/TESTING.md` 同步
+
 ## [1.0.75] - 2026-12-28
 
 ### 优化（「历史截图…」并入「最近截图」子菜单，状态栏主菜单少一行）

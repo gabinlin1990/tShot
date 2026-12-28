@@ -1,4 +1,5 @@
 import CoreGraphics
+import AppKit
 import Foundation
 
 // 取色类单测：色值格式化（HEX / RGB / HSL，含边界与四舍五入）、取色格式偏好持久化（版本化快照 + 损坏回退）、
@@ -191,63 +192,36 @@ func runColorToolsTests() -> Int {
     tb.expectEqual(RecentColorStore.load(defaults: defaults), [], "清掉持久化 → 空历史")
 
     // ============================================================
-    // MARK: - 4) 全局取色「最近取色」色块行布局
+    // MARK: - 4) 系统颜色采集器回调：NSColor → Sample（sRGB 8 位）
     // ============================================================
 
-    let screenBounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
-    tb.expect(ColorPickerOverlayLayout.swatchRow(count: 0, in: screenBounds) == nil, "没有历史 → 不画色块行")
-    tb.expect(ColorPickerOverlayLayout.swatchRow(count: 3, in: .zero) == nil, "视图无尺寸 → 不画")
-
-    if let row = ColorPickerOverlayLayout.swatchRow(count: 3, in: screenBounds) {
-        tb.expectEqual(row.swatches.count, 3, "3 条历史 → 3 个色块")
-        tb.expectEqual(row.panel.midX, screenBounds.midX, "面板水平居中（按整点取整误差 ≤ 0.5）")
-        tb.expect(screenBounds.contains(row.panel), "面板不越出屏幕")
-        tb.expectEqual(row.panel.minY, ColorPickerOverlayLayout.bottomMargin, "面板贴屏幕底部留白")
-        tb.expect(row.title.maxY <= row.panel.maxY && row.title.minY >= row.swatches[0].maxY,
-                 "标题在色块上方、面板内")
-        for (index, rect) in row.swatches.enumerated() {
-            tb.expectEqual(rect.size, CGSize(width: ColorPickerOverlayLayout.swatchSide,
-                                            height: ColorPickerOverlayLayout.swatchSide),
-                          "色块 \(index) 是正方形")
-            tb.expect(row.panel.contains(rect), "色块 \(index) 在面板内")
-            if index > 0 {
-                tb.expect(!rect.intersects(row.swatches[index - 1]), "色块 \(index) 与前一个不重叠")
-                tb.expectEqual(rect.minX - row.swatches[index - 1].maxX, ColorPickerOverlayLayout.swatchGap,
-                              "色块间距一致")
-            }
-        }
-        tb.expectEqual(row.index(at: CGPoint(x: row.swatches[1].midX, y: row.swatches[1].midY)), 1,
-                      "点中第二个色块 → 下标 1")
-        tb.expect(row.index(at: CGPoint(x: row.swatches[0].midX, y: row.panel.maxY - 1)) == nil,
-                 "点到标题区 → 不算色块")
-        tb.expect(row.index(at: CGPoint(x: row.panel.maxX + 20, y: row.panel.midY)) == nil, "点到面板外 → nil")
+    tb.expectEqual(ColorMagnifier.sample(from: NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1)),
+                   ColorMagnifier.Sample(red: 255, green: 128, blue: 0), "sRGB 1 / 0.5 / 0 → 255 / 128 / 0（四舍五入）")
+    tb.expectEqual(ColorMagnifier.sample(from: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)),
+                   ColorMagnifier.Sample(red: 0, green: 0, blue: 0), "纯黑 → 0 / 0 / 0")
+    tb.expectEqual(ColorMagnifier.sample(from: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)),
+                   ColorMagnifier.Sample(red: 255, green: 255, blue: 255), "纯白 → 255 / 255 / 255")
+    tb.expectEqual(ColorMagnifier.sample(from: NSColor(srgbRed: 1.0 / 255, green: 2.0 / 255, blue: 3.0 / 255, alpha: 1)),
+                   ColorMagnifier.Sample(red: 1, green: 2, blue: 3), "小数分量四舍五入回 8 位")
+    if let graySample = ColorMagnifier.sample(from: NSColor(white: 0.5, alpha: 1)) {
+        let expected: UInt8 = UInt8(min(max((0.5 * 255).rounded(), 0), 255))
+        tb.expectEqual(graySample, ColorMagnifier.Sample(red: expected, green: expected, blue: expected),
+                       "灰度 NSColor 也能转成 sRGB")
     } else {
-        tb.expect(false, "3 条历史应能算出色块行布局")
+        tb.expect(false, "灰度 NSColor 转换不应失败")
     }
-
-    // 超出上限的历史只画最多 maxSwatches 个
-    if let full = ColorPickerOverlayLayout.swatchRow(count: 50, in: screenBounds) {
-        tb.expectEqual(full.swatches.count, ColorPickerOverlayLayout.maxSwatches, "色块行最多画 \(ColorPickerOverlayLayout.maxSwatches) 个")
+    if let orange = ColorMagnifier.sample(from: NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1)) {
+        tb.expectEqual(ColorValueFormat.hex.string(for: orange), "#FF8000", "系统采集器颜色 → HEX 格式")
     } else {
-        tb.expect(false, "50 条历史也应能算出色块行布局（画前 N 个）")
-    }
-
-    // 很窄的屏幕：自动减少可见个数，面板不越界
-    let narrow = CGRect(x: 0, y: 0, width: 200, height: 300)
-    if let compact = ColorPickerOverlayLayout.swatchRow(count: 10, in: narrow) {
-        tb.expect(compact.swatches.count < 10, "窄屏自动少画几个色块（实际 \(compact.swatches.count)）")
-        tb.expect(compact.panel.minX >= narrow.minX && compact.panel.maxX <= narrow.maxX, "窄屏面板不越出屏幕")
-        tb.expect(compact.swatches.allSatisfy { compact.panel.contains($0) }, "窄屏色块都在面板内")
-    } else {
-        tb.expect(false, "窄屏也应能放下至少一个色块")
+        tb.expect(false, "取色格式衔接略过")
     }
 
     defaults.removePersistentDomain(forName: suiteName)
 
     if tb.failures == 0 {
-        print("✅ 取色格式 / 最近取色历史 / 色块行布局 \(tb.checks) 项断言全部通过")
+        print("✅ 取色格式 / 最近取色历史 / 系统采集器转换 \(tb.checks) 项断言全部通过")
     } else {
-        print("❌ 取色格式 / 最近取色历史 / 色块行布局 \(tb.failures)/\(tb.checks) 项断言失败")
+        print("❌ 取色格式 / 最近取色历史 / 系统采集器转换 \(tb.failures)/\(tb.checks) 项断言失败")
     }
     return tb.failures
 }
