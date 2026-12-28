@@ -25,7 +25,7 @@ class SelectionView: NSView {
     let isDocumentEditor: Bool
 
     // 分层渲染的图层（见 SelectionView+Layers.swift）：底图 / 暗化蒙层 / 选区与装饰 / 局部离屏叠加层
-    let baseLayer = CALayer()
+    let baseLayer = SnapshotLayer()
     let dimLayer = CAShapeLayer()
     let windowHighlightLayer = CAShapeLayer()
     /// 多窗口选区：选中窗口各自的蓝色边框（可多个矩形；几何锁定，不画八向手柄）

@@ -127,15 +127,34 @@ struct TooltipLayerRenderKey: Equatable {
     let bounds: CGRect
 }
 
+/// 遮罩底图图层：在 `draw(in:)` 里直接画冻结屏快照，而不是把 CGImage 赋给 `CALayer.contents`。
+///
+/// 为什么不用 `contents`：给 `contents` 赋整屏 CGImage 时，CoreAnimation 提交事务会在
+/// `CA::Render::copy_image` 里再复制一份整屏位图（4K 屏约 36 MB/屏），并且这份副本释放后
+/// 仍会以「空闲但常驻」的大块留在 malloc zone 里按脏页计入 footprint（实测两屏 68 MB），
+/// 要等系统内存紧张才回收。换成图层自绘：CA 直接在图层 backing 上绘制，不再产生整屏副本，
+/// 遮罩打开时少一份峰值、关掉后 footprint 直接回落。
+final class SnapshotLayer: CALayer {
+    var snapshotImage: CGImage?
+
+    override func draw(in ctx: CGContext) {
+        guard let image = snapshotImage else { return }
+        ctx.interpolationQuality = .none
+        ctx.draw(image, in: bounds)
+    }
+}
+
 extension SelectionView {
     // MARK: - 图层树
 
     func setupLayerTree() {
         guard let host = layer else { return }
         if !layerTreeReady {
-            baseLayer.contentsGravity = .resize
             baseLayer.masksToBounds = true
-            baseLayer.contents = snapshot.previewImage
+            baseLayer.isOpaque = true
+            baseLayer.needsDisplayOnBoundsChange = true
+            baseLayer.snapshotImage = snapshot.previewImage
+            baseLayer.setNeedsDisplay()
 
             dimLayer.fillColor = NSColor(white: 0, alpha: 0.45).cgColor
 
@@ -267,7 +286,8 @@ extension SelectionView {
         // 1) 矢量层（底图按原始分辨率 1:1 显示 / 暗化蒙层 / 光标跟随装饰 / 参考线 / 选区边框与手柄）：按状态键差量更新，
         //    不再每次同步都重建全部 path（带阴影的层重设 path 会重算阴影）
         if vectorLayerKeys == nil {
-            baseLayer.contents = snapshot.previewImage
+            baseLayer.snapshotImage = snapshot.previewImage
+            baseLayer.setNeedsDisplay()
         }
         let highlightedRect: CGRect? = {
             guard !passive, let frame = highlightedWindow, frame.width > 1, frame.height > 1 else { return nil }
@@ -792,7 +812,7 @@ extension SelectionView {
     func releaseLayerContents() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        baseLayer.contents = nil
+        baseLayer.snapshotImage = nil
         annotationLayer.contents = nil
         watermarkLayer.contents = nil
         overlayLayer.contents = nil

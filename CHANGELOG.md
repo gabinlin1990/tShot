@@ -6,6 +6,11 @@
 
 ### 优化（截图后那块 70MB 的抓屏位图不再常驻）
 
+- **冻结屏快照不再触发整屏解码缓存**：`ScreenSnapshot.init(image:)` 遇 8 位 32bpp RGB 源图（`SCScreenshotManager` 抓屏就是）时改为逐行 `memcpy`（保留源图 alpha / 字节序 / 行填充），不再走 `CGContextDrawImage`——后者会让 CoreGraphics 在 purgeable zone 额外分配一块整屏解码缓冲（4K 约 36MB/屏），且该缓冲不随快照释放、逐次累加（之前 25×6.8MB purgeable 块就是这么来的）；格式不匹配时仍回退原 CG 重绘路径
+- **遮罩底图改用图层自绘，不再让 CoreAnimation 复制整屏位图**：`baseLayer` 从 `CALayer` 换成 `SnapshotLayer`（在 `draw(in:)` 里直接画 `snapshot.previewImage`），不再给 `CALayer.contents` 赋整屏 `CGImage`——后者提交事务时会走 `CA::Render::copy_image` 再复制一份整屏位图，关遮罩后这份空闲块仍常驻 malloc zone 并计入 footprint（两屏实测 68MB，`malloc_zone_pressure_relief` 也放不掉）
+  - 隔离验证（同尺寸图层测试）：`contents = CGImage` 时开窗 118MB / 关窗残留 46MB；改 `draw(in:)` 后 51MB / 关窗 15MB，无整屏副本残留
+  - 真机选区截图回归待解锁后实测确认（本轮改完时机器处于锁屏）
+
 - **关掉选区遮罩 / 历史窗 / 设置窗后立刻把空闲大块内存还给系统**：新增 `MemoryRelief.relieve()`（公开 API `malloc_zone_pressure_relief`），在 `CaptureFlowController.closeMaskWindows()` 与历史截图窗 / 设置窗的 `onClose` 里各调一次
   - 实测（1.0.78，独立实例 + `footprint` / `vmmap`）：选区遮罩每开一次，`SCScreenshotManager` 会按屏给一张整屏原始像素图（3840×2160×4 = 31.7MB、4096×2304×4 = 36.0MB），两块都分配在 libmalloc 的 purgeable zone（`Malloc Large … PURGE=V DefaultPurgeableMallocZone`）；关遮罩后引用已释放，但块还挂在 zone 的空闲链表上（`vmmap` 可见 `Malloc Large (empty) 31.7M`），`footprint` 仍按脏页统计 —— 关遮罩后仍占 71MB（其中 68MB reclaimable），再开一次遮罩变 139MB，只有等进程里发生别的内存活动（如打开历史窗）才被回收（71MB → 32MB）
   - 现在关遮罩 / 关窗即请求 libmalloc `madvise` 掉空闲页，只动没人引用的空闲页、不影响正确性
