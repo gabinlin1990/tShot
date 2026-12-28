@@ -21,6 +21,45 @@ private final class UpFailingMoveFileManager: FileManager {
     }
 }
 
+/// 竞速测试结果收纳（跨线程读写，锁保护）
+private final class UpRaceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _returned: UpdateSourceOutcome?
+    private var _returnedAt: TimeInterval = .infinity
+    private var _late: [UpdateSourceOutcome] = []
+
+    func setReturned(_ outcome: UpdateSourceOutcome, at elapsed: TimeInterval) {
+        lock.lock()
+        _returned = outcome
+        _returnedAt = elapsed
+        lock.unlock()
+    }
+
+    var returned: UpdateSourceOutcome? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _returned
+    }
+
+    var returnedAt: TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        return _returnedAt
+    }
+
+    func addLate(_ outcome: UpdateSourceOutcome) {
+        lock.lock()
+        _late.append(outcome)
+        lock.unlock()
+    }
+
+    var late: [UpdateSourceOutcome] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _late
+    }
+}
+
 private func upFeedJSON(version: String = "1.0.1", zipURL: String = "https://example.com/tShot-1.0.1.zip",
                         sha: String = upSha, minOS: String? = "14.0", notes: String? = "修复问题",
                         history: String? = nil, zipMirrors: [String]? = nil,
@@ -509,6 +548,149 @@ func runUpdateTests() -> Int {
 
     tb.expect(UpdateError.signatureInvalid.errorDescription?.isEmpty == false, "签名失败有描述")
     tb.expect(UpdateError.sourceConflict.errorDescription?.isEmpty == false, "多源冲突有描述")
+
+    // ============================================================
+    // MARK: - 3.7) 多源竞速（首源即出 / 迟到源决策）
+    // ============================================================
+
+    // 迟到源决策（纯逻辑）：更高 → 补提示；同版本一致 → 合并镜像；同版本冲突 → 记录；更低 / 解析失败 → 忽略
+    let lateBase = UpdateFeed.parse(upFeedJSON(version: "1.0.50", zipURL: "https://github.com/x-1.0.50.zip"))!
+    let lateHigher = UpdateFeed.parse(upFeedJSON(version: "1.0.51", zipURL: "https://gitee.com/x-1.0.51.zip"))!
+    let lateLower = UpdateFeed.parse(upFeedJSON(version: "1.0.49", zipURL: "https://gitee.com/x-1.0.49.zip"))!
+    tb.expectEqual(UpdateFeedSelection.decideLate(adopted: lateBase, late: lateHigher), .upgrade(lateHigher),
+                   "迟到源版本更高 → 补提示")
+    tb.expectEqual(UpdateFeedSelection.decideLate(adopted: lateBase, late: lateLower), .ignore,
+                   "迟到源版本更低 → 忽略")
+    let lateSameNoMirror = UpdateFeed.parse(upFeedJSON(version: "1.0.50", zipURL: "https://github.com/x-1.0.50.zip"))!
+    tb.expectEqual(UpdateFeedSelection.decideLate(adopted: lateBase, late: lateSameNoMirror), .ignore,
+                   "同版本且没有新下载镜像 → 忽略")
+    let lateSameWithMirror = UpdateFeed.parse(upFeedJSON(version: "1.0.50", zipURL: "https://gitee.com/x-1.0.50.zip"))!
+    if case .merge(let merged) = UpdateFeedSelection.decideLate(adopted: lateBase, late: lateSameWithMirror) {
+        tb.expectEqual(merged.downloadURLs.map(\.absoluteString),
+                       ["https://github.com/x-1.0.50.zip", "https://gitee.com/x-1.0.50.zip"],
+                       "同版本迟到源带新镜像 → 合并下载地址")
+    } else {
+        tb.expect(false, "同版本迟到源带新镜像 → 应合并")
+    }
+    let lateConflictSha = UpdateFeed.parse(upFeedJSON(version: "1.0.50", zipURL: "https://gitee.com/x-1.0.50.zip",
+                                                      sha: String(repeating: "b2", count: 32)))!
+    tb.expectEqual(UpdateFeedSelection.decideLate(adopted: lateBase, late: lateConflictSha), .conflict,
+                   "同版本 sha256 不一致 → 冲突")
+    let lateConflictMinOS = UpdateFeed.parse(upFeedJSON(version: "1.0.50", zipURL: "https://gitee.com/x-1.0.50.zip",
+                                                        minOS: "15.0"))!
+    tb.expectEqual(UpdateFeedSelection.decideLate(adopted: lateBase, late: lateConflictMinOS), .conflict,
+                   "同版本 minOS 不一致 → 冲突")
+    let lateBadVersion = UpdateFeed.parse(upFeedJSON(version: "vX", zipURL: "https://gitee.com/x.zip"))
+    if let lateBadVersion {
+        tb.expectEqual(UpdateFeedSelection.decideLate(adopted: lateBase, late: lateBadVersion), .ignore,
+                       "迟到源版本号解析失败 → 忽略")
+    } else {
+        tb.expect(true, "vX 版本号解析失败（appcast 自身拒收）")
+    }
+
+    // 竞速：首个验签通过的 feed 立刻交付（慢源 0.3 秒后才成功也不挡）；慢源结果走 onLateOutcome 交回
+    let raceSources = UpdateSourceCatalog.productionSources
+    let raceFeedFast = UpdateFeed.parse(upFeedJSON(version: "1.0.50", zipURL: "https://gitee.com/fast.zip"))!
+    let raceFeedSlow = UpdateFeed.parse(upFeedJSON(version: "1.0.51", zipURL: "https://github.com/slow.zip"))!
+    let raceBox = UpRaceBox()
+    let raceDone = DispatchSemaphore(value: 0)
+    let raceLateSignal = DispatchSemaphore(value: 0)
+    let raceStart = Date()
+    Task {
+        let result = await UpdateSourceRace.firstAvailable(sources: raceSources, load: { source in
+            if source.kind == raceSources[0].kind {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: raceFeedSlow, failureError: nil)
+            }
+            return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: raceFeedFast, failureError: nil)
+        }, onLateOutcome: { outcome in
+            raceBox.addLate(outcome)
+            raceLateSignal.signal()
+        })
+        raceBox.setReturned(result, at: Date().timeIntervalSince(raceStart))
+        raceDone.signal()
+    }
+    let raceFinished = raceDone.wait(timeout: .now() + 3) == .success
+    tb.expect(raceFinished, "竞速：首个成功源 3 秒内返回")
+    tb.expectEqual(raceBox.returned?.feed?.version, "1.0.50", "竞速：返回先到（快）源的结果")
+    tb.expect(raceBox.returnedAt < 0.2, "竞速：不等慢源（\(String(format: "%.2f", raceBox.returnedAt))s 内返回）")
+    tb.expect(raceLateSignal.wait(timeout: .now() + 2) == .success, "竞速：慢源迟到结果会回调")
+    tb.expectEqual(raceBox.late.map { $0.feed?.version }, ["1.0.51"], "竞速：迟到结果原样交回（更高版本可补提示）")
+    Thread.sleep(forTimeInterval: 0.05)
+    tb.expectEqual(raceBox.late.count, 1, "竞速：迟到回调只来一次")
+
+    // 竞速：全部失败才整体失败，错误优先 signatureInvalid；失败没有迟到回调
+    let failBox = UpRaceBox()
+    let failDone = DispatchSemaphore(value: 0)
+    Task {
+        let result = await UpdateSourceRace.firstAvailable(sources: raceSources, load: { source in
+            if source.kind == raceSources[0].kind {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: nil)
+            }
+            return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: .signatureInvalid)
+        }, onLateOutcome: { outcome in
+            failBox.addLate(outcome)
+        })
+        failBox.setReturned(result, at: 0)
+        failDone.signal()
+    }
+    tb.expect(failDone.wait(timeout: .now() + 3) == .success, "竞速：全部失败时 3 秒内返回")
+    tb.expect(failBox.returned?.feed == nil, "竞速：全部失败 → 无 feed")
+    tb.expectEqual(failBox.returned?.failureError, .signatureInvalid, "竞速：全部失败错误优先签名失败")
+    tb.expect(failBox.late.isEmpty, "竞速：整体失败时没有迟到回调")
+
+    // 竞速：一个源先失败不提前判死，慢的成功源仍能胜出
+    let mixBox = UpRaceBox()
+    let mixDone = DispatchSemaphore(value: 0)
+    let mixStart = Date()
+    Task {
+        let result = await UpdateSourceRace.firstAvailable(sources: raceSources, load: { source in
+            if source.kind == raceSources[0].kind {
+                return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: .signatureInvalid)
+            }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: raceFeedFast, failureError: nil)
+        }, onLateOutcome: { _ in })
+        mixBox.setReturned(result, at: Date().timeIntervalSince(mixStart))
+        mixDone.signal()
+    }
+    tb.expect(mixDone.wait(timeout: .now() + 3) == .success, "竞速：先失败一源 + 后成功一源 3 秒内返回")
+    tb.expectEqual(mixBox.returned?.feed?.version, "1.0.50", "竞速：先失败不判死，慢的成功源仍胜出")
+    tb.expect(mixBox.returnedAt >= 0.15, "竞速：确实等到慢的成功源（\(String(format: "%.2f", mixBox.returnedAt))s）")
+
+    // 竞速：迟到的失败也经 onLateOutcome 交回（调用方忽略即可）；空源列表 → 立即失败
+    let lateFailDone = DispatchSemaphore(value: 0)
+    let lateFailLate = DispatchSemaphore(value: 0)
+    let lateFailBox = UpRaceBox()
+    let emptyDone = DispatchSemaphore(value: 0)
+    let emptyBox = UpRaceBox()
+    Task {
+        let result = await UpdateSourceRace.firstAvailable(sources: raceSources, load: { source in
+            if source.kind == raceSources[0].kind {
+                return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: raceFeedFast, failureError: nil)
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            return UpdateSourceOutcome(releasesPageURL: source.releasesPageURL, feed: nil, failureError: nil)
+        }, onLateOutcome: { outcome in
+            lateFailBox.addLate(outcome)
+            lateFailLate.signal()
+        })
+        lateFailBox.setReturned(result, at: 0)
+        lateFailDone.signal()
+        let empty = await UpdateSourceRace.firstAvailable(sources: [], load: { _ in
+            UpdateSourceOutcome(releasesPageURL: raceSources[0].releasesPageURL, feed: nil, failureError: nil)
+        }, onLateOutcome: { _ in })
+        emptyBox.setReturned(empty, at: 0)
+        emptyDone.signal()
+    }
+    tb.expect(lateFailDone.wait(timeout: .now() + 3) == .success, "竞速：首源成功 3 秒内返回")
+    tb.expect(lateFailLate.wait(timeout: .now() + 2) == .success, "竞速：迟到源失败也回调")
+    tb.expect(lateFailBox.late.first?.feed == nil && lateFailBox.late.first?.failureError == nil,
+              "竞速：迟到失败结果原样交回（无 feed / 无错误类型）")
+    tb.expect(emptyDone.wait(timeout: .now() + 3) == .success, "竞速：空源列表立即返回")
+    tb.expect(emptyBox.returned?.feed == nil && emptyBox.returned?.failureError == nil,
+              "竞速：空源列表 → 无 feed 无错误（调用方兜底 URLError）")
 
     // ============================================================
     // MARK: - 4) minOS 兼容判断

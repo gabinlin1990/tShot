@@ -145,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 660 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 661 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 660, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 661, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -229,6 +229,17 @@ func runL10nTooltipTests() -> Int {
         }
     }
     tb.expect(allHintKeysTranslated, "新增文案（遮罩操作提示 5 条 / 长截图面板说明 3 条）9 种语言均有译文")
+    // 手动「检查更新…」轻提示文案：9 种语言都有译文（不是回退英文）
+    let updateCheckingKey = "正在检查更新…\u{1F}Checking for Updates…"
+    var allUpdateCheckingTranslated = true
+    for lang in L10nCatalog.languages {
+        guard let value = L10nCatalog.translation(for: updateCheckingKey, language: lang),
+              !value.isEmpty, value != "Checking for Updates…" else {
+            allUpdateCheckingTranslated = false
+            break
+        }
+    }
+    tb.expect(allUpdateCheckingTranslated, "新增文案（检查更新轻提示）9 种语言均有译文")
     tb.expectEqual(L10nCatalog.translation(for: "重试\u{1F}Retry", language: "ja"), "再試行", "日文：重试 → 再試行")
     tb.expectEqual(L10nCatalog.translation(for: "截图\u{1F}Capture", language: "ja"), "キャプチャ", "日文：截图 → キャプチャ")
     tb.expectEqual(L10nCatalog.translation(for: "已保存 %@\u{1F}Saved %@", language: "ru")?.contains("%@"), true, "俄文保留占位符")

@@ -111,10 +111,10 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 - 更新源（唯一出处 `Domain/UpdateSources.swift`，每次检查并发拉两源）：
   - GitHub：`https://github.com/gabinlin1990/tShot/releases/latest/download/appcast.json`
   - Gitee：`https://gitee.com/api/v5/repos/gabinlin/tShop/releases/latest`（公开仓库免令牌，实测 HTTP 200）→ 从 `assets` 找 `appcast.json` 的 `browser_download_url`
-  - 每个 appcast 先用内置 Ed25519 公钥验签；任一源成功即可，都成功时取版本最高的一份；同版本 `sha256` / `minOS` 不一致则整次拒绝；全部失败才算检查失败
+  - 每个 appcast 先用内置 Ed25519 公钥验签；**首源即出**（`UpdateSourceRace`）：并发查两源，第一个验签通过的 feed 立即弹窗，不等慢源；其余源继续后台查，迟到结果再判——更高版本补提示、同版本合并下载镜像、同版本 `sha256` / `minOS` 不一致只记日志（已采用的那份验签通过，仍可用）；全部失败才算检查失败（错误优先 `signatureInvalid`）
   - 下载：并发尝试 `zipURL` + `zipMirrors`（GitHub / Gitee 同版本 zip），失败的候选自动剔除并切到其它源，第一个 SHA-256 校验通过的胜出；进度面板显示阶段 / 进度条 / 已下载字节 / 取消，左下角提示「下载源：GitHub / Gitee」（切源时同步刷新），日志（`Update` category）记录当前下载源、候选失败来源与校验通过来自哪个源；全部失败时提示已尝试的下载源
-  - 发布页跟随唯一成功的源（都成功默认 GitHub）；调试覆盖 `TSHOTReleasesPageURL` 可固定（仅 Debug 构建读取，Release 编译剔除）
-- 启动后延迟 5 秒自动检查（24 小时内只查一次、失败静默）；状态栏菜单「检查更新…」强制检查
+  - 发布页跟随先到的成功源；调试覆盖 `TSHOTReleasesPageURL` 可固定（仅 Debug 构建读取，Release 编译剔除）
+- 启动后延迟 1.5 秒自动检查（24 小时内只查一次、失败静默）；状态栏菜单「检查更新…」强制检查，检查期间居中显示「正在检查更新…」轻提示（延迟 0.15 秒再出，结果 / 报错即收起）
 - 发现新版：弹窗显示更新说明 →「下载并安装」→ 下载 zip → SHA-256 校验 → `ditto` 解压 → bundle id 校验 →
   **自动安装**（`UpdateInstall` 把新 App 换到当前 App 位置、旧 App 备份进临时目录）→ 重启新版本
   - 沙盒下写不了 App 所在目录：**第一次**更新会弹一次 `NSOpenPanel` 请用户选一下 App 所在文件夹（通常是「应用程序」），

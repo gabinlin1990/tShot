@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 优化（更新检查更快：首源即出 + 启动延迟 1.5 秒 + 手动检查轻提示）
+
+- **首源即出**：多源检查原来用 `withTaskGroup` 收齐 GitHub + Gitee 两源才选版本，耗时 = max(两源)；现在 `Domain/UpdateSources.swift` 新增 `UpdateSourceRace`——所有源并发查，**第一个验签通过的 feed 立即返回**（慢源卡满 5 秒超时也不再挡弹窗）；慢源继续后台查，迟到结果按 `UpdateFeedSelection.decideLate` 处理：更高版本 → 补提示（本轮弹窗结束后接着弹新版本；已开始下载则跳过）、同版本 → 合并下载镜像（弹窗期间合入的镜像在点「下载并安装」时直接生效）、同版本 `sha256` / `minOS` 不一致 → 只记日志（已采用的首源 appcast 验签通过，仍可用）、更低 / 版本号解析失败 → 忽略；全部失败才算检查失败，错误优先 `signatureInvalid`；发布页跟随先到的成功源
+- **启动延迟 5 秒 → 1.5 秒**：`AppDelegate` 启动后 1.5 秒即自动检查更新（24 小时内仍只查一次、失败静默）
+- **手动「检查更新…」轻提示**：菜单 / 设置点检查后居中显示「转圈 + 正在检查更新…」小浮窗（`Flows/UpdateCheckingHUD.swift`，非激活不拦鼠标；延迟 0.15 秒再出，结果 / 报错即收起；新增 1 条文案，9 份译文表 660 → 661 条）
+- 测试：`UpdateTests` 394 → 419（`decideLate` 全部决策分支、`UpdateSourceRace` 首源即出不等的计时、全部失败错误优先 `signatureInvalid`、先失败不判死、迟到失败回调、空源兜底）；`L10nTooltipTests` 141 → 142（新增轻提示文案 9 种语言译文）；全量 69 组 / 8313 项；`docs/RELEASE.md`、`docs/TESTING.md` 同步
+
 ### 修复（fuzz 抓到的 7 个边界问题 + 弹窗层级 / 安全按键 / 死参数）
 
 - **非有限坐标不再出假裁剪框**：`CaptureGeometry.pixelRect` 原来只挡了屏幕尺寸，`globalRect` / `imageSize` 里的 NaN / ±inf 经 `CGRect.integral` / `intersection` 会变成一个「看着合法」的满宽矩形；现在屏幕 / 选区 / 图像尺寸必须全部有限且图像尺寸为正，否则返回 nil。`capturePixelSize` 同样补上有限性校验并把单边像素夹到上限（之前 `Int((pointSize.width * scale).rounded())` 遇 NaN 直接 `SIGTRAP`）
