@@ -65,12 +65,14 @@ enum CrossScreenCompose {
     /// - Returns: 没有任何屏与选区相交（或选区为空、屏幕信息不全）时返回 nil
     static func plan(selection: CGRect, screens: [ScreenSpec]) -> Plan? {
         let wanted = selection.standardized
-        guard wanted.width > 0, wanted.height > 0 else { return nil }
+        guard wanted.width > 0, wanted.height > 0, isFiniteRect(wanted) else { return nil }
 
         var portions: [(index: Int, rect: CGRect, crop: CGRect, spec: ScreenSpec)] = []
         for (index, spec) in screens.enumerated() {
+            // 屏幕信息必须有限：`>= 1` 挡不住 inf（会给出 scale = inf 的假方案）
             guard spec.frame.width > 0, spec.frame.height > 0,
-                  spec.pixelSize.width >= 1, spec.pixelSize.height >= 1 else { continue }
+                  spec.pixelSize.width >= 1, spec.pixelSize.height >= 1,
+                  isFiniteRect(spec.frame), isFiniteSize(spec.pixelSize) else { continue }
             let portion = wanted.intersection(spec.frame)
             // 至少要有 1 点 × 1 点的交集：再小也裁不出像素（也避免只有一条边"擦过"屏幕就带进一块）
             guard !portion.isNull, portion.width >= 1, portion.height >= 1 else { continue }
@@ -95,7 +97,7 @@ enum CrossScreenCompose {
             let factorY = portion.spec.pixelSize.height / portion.spec.frame.height
             scale = max(scale, max(factorX, factorY))
         }
-        guard scale > 0 else { return nil }
+        guard scale > 0, scale.isFinite else { return nil }
 
         // 单屏：完全沿用旧的裁剪结果（尺寸 = 裁剪矩形 size，原点归零），不重采样、不二次取整，
         // 保证普通单屏截图和改跨屏之前逐像素一致。
@@ -136,6 +138,15 @@ enum CrossScreenCompose {
         let canvasSize = CGSize(width: max(1, bounds.maxX), height: max(1, bounds.maxY))
 
         return Plan(selection: effective, canvasSize: canvasSize, scale: scale, pieces: pieces)
+    }
+
+    /// 有限性判定（NaN / ±inf 都算不合法）
+    private static func isFiniteRect(_ rect: CGRect) -> Bool {
+        rect.origin.x.isFinite && rect.origin.y.isFinite && rect.size.width.isFinite && rect.size.height.isFinite
+    }
+
+    private static func isFiniteSize(_ size: CGSize) -> Bool {
+        size.width.isFinite && size.height.isFinite
     }
 
     /// 某块屏的「视图坐标（点，左下原点）→ 合成画布坐标（像素，左下原点、y 向上）」的仿射变换。

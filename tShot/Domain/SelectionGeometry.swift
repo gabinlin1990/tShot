@@ -155,8 +155,10 @@ enum SelectionGeometry {
             let sign = dx == 0 ? outward : (dx > 0 ? 1 : -1)
             var scale = abs(dx) / base.width
             if let bounds {
+                // 等比拉伸两个维度一起长：除了对称的垂直余量，被拖的那一维也要夹（否则选区会跑出本屏）
                 let verticalRoom = min(base.midY - bounds.minY, bounds.maxY - base.midY)
-                scale = min(scale, max(0, 2 * verticalRoom / base.height))
+                let horizontalRoom = sign > 0 ? bounds.maxX - anchorX : anchorX - bounds.minX
+                scale = min(scale, max(0, 2 * verticalRoom / base.height), max(0, horizontalRoom / base.width))
             }
             let width = base.width * scale
             let height = base.height * scale
@@ -171,8 +173,10 @@ enum SelectionGeometry {
             let sign = dy == 0 ? outward : (dy > 0 ? 1 : -1)
             var scale = abs(dy) / base.height
             if let bounds {
+                // 同上：左右对称的余量之外，被拖的那一维（上下）也要夹在本屏内
                 let horizontalRoom = min(base.midX - bounds.minX, bounds.maxX - base.midX)
-                scale = min(scale, max(0, 2 * horizontalRoom / base.width))
+                let verticalRoom = sign > 0 ? bounds.maxY - anchorY : anchorY - bounds.minY
+                scale = min(scale, max(0, 2 * horizontalRoom / base.width), max(0, verticalRoom / base.height))
             }
             let width = base.width * scale
             let height = base.height * scale

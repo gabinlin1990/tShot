@@ -8,7 +8,23 @@
 - **色盘底部从「最近用色」升级为「常用色」**：在色盘里调完松手才记一次使用（总次数 + 最近使用时间 + 时间戳；时间戳只留最近 90 天）；`ToolStyleStore` 快照新增 `colorUsages`（`count` / `lastUsedAt` / `uses`），最多跟踪 16 条（超出按 LRU 淘汰最久没用的）、色盘最多显示 6 个；旧 `recentColors` 只读迁移为 `count = 1` 并保留原顺序，新快照不再写旧字段；排序偏好独立存 `ColorRankingPreferencesStore`（避免样式写盘覆盖排序偏好）
 - **三种排序模式**（`ColorRankingMode`；设置 → 标注 →「色盘常用色排序」，默认「常用优先」）：**常用优先**（总次数降序 → 最近使用降序）、**最近使用**（最近使用降序 → 总次数降序）、**近期趋势**（统计窗口内次数降序 → 总次数降序 → 最近使用降序）；**趋势统计窗口**可配置 7 / 14 / 30 / 90 天（默认 30 天，仅「近期趋势」下可改）；`rankedRecentColors(now:preferences:)` 支持注入时钟单测（窗口边界 / 打平 / 三模式）
 - **无障碍与文案**：色盘底部色块 VoiceOver 标签改「常用色 N」，新增设置项 / 模式名 / 窗口格式 / 提示文案共 8 条，9 份 `L10nCatalog*` 640 → 648 条
-- 测试：`StylePersistence` 重写为使用记录 / 三模式 / 窗口边界 / LRU / 迁移 / 偏好快照断言（582 → 618）；全量 68 组 / 8062 → 8098 项；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
+- 测试：`StylePersistence` 重写为使用记录 / 三模式 / 窗口边界 / LRU / 迁移 / 偏好快照断言（582 → 618）；全量 68 组 / 8062 → 8098 项（并入下面的 fuzz 套件与边界修复后为 8133 项）；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
+
+### 修复（fuzz 抓到的 7 个边界问题 + 弹窗层级 / 安全按键 / 死参数）
+
+- **非有限坐标不再出假裁剪框**：`CaptureGeometry.pixelRect` 原来只挡了屏幕尺寸，`globalRect` / `imageSize` 里的 NaN / ±inf 经 `CGRect.integral` / `intersection` 会变成一个「看着合法」的满宽矩形；现在屏幕 / 选区 / 图像尺寸必须全部有限且图像尺寸为正，否则返回 nil。`capturePixelSize` 同样补上有限性校验并把单边像素夹到上限（之前 `Int((pointSize.width * scale).rounded())` 遇 NaN 直接 `SIGTRAP`）
+- **等比拉伸不再越出本屏**：`SelectionGeometry.resized(proportional:bounds:)` 的边中点手柄（`left/right/top/bottom`）只夹了「对称的那一维」，被拖的那一维能跑出 bounds；现在两个维度都夹
+- **跨屏方案对 inf 设防**：`CrossScreenCompose.plan` 的 `pixelSize >= 1` 判不出 ±inf（会给出 `scale = inf` 的方案），现在屏幕 frame / 像素尺寸 / 选区必须有限，脏屏直接跳过；`CrossScreenCombine.plan` 丢掉点尺寸 / 像素尺寸非正或非有限的脏块，并按选择顺序建索引时改用 `uniquingKeysWith`（重复 `imageIndex` 不再 `Fatal error: Duplicate values for key` trap）
+- **夹取函数补齐 `isFinite`**：`PinOpacity.clamped` 遇 NaN / ±inf 回退上限 100%（之前 `min/max` 直接透传 NaN，`title(for:)` 还会 `Int(NaN)` trap），`RecordingGeometry.evenPixelValue` 遇 NaN / ±inf 回退 2、极大值夹到上限（之前 trap）
+- **错误弹窗不再「看不见却抢输入」**：截图流程的 `showError` / `showOCRError` 与退出确认 / 结束录制确认的 `NSAlert` 抬到 `screenSaver + 2`（比全屏遮罩与录制红框高一档），统一走新增的 `UI/AlertPresentation.swift`
+- **回车真的落到安全项**：退出确认（`AppDelegate.applicationShouldTerminate`）与结束录制确认（`RecordingFlowController.requestStopWithConfirmation`）的注释写着「回车 / Esc 都走安全项」，但把 `buttons[0].keyEquivalent` 改成 `\u{1b}` 后没有任何按钮绑 `\r`；现在第一个按钮绑回回车、Esc 由本地键盘监听映射到同一个按钮（`AlertPresentation.runSafeConfirmation`）
+- **死参数清理**：`MaskFocusKeeper.start(onEscape:)` 的回调存了从未调用（三个遮罩流程传的取消闭包都是死代码），删掉这个参数与三个调用点，注释改成「只管焦点看门狗，Esc 仍由遮罩视图的本地键盘事件处理」
+- 测试：`GeometryTests` 补 NaN / ±inf / 负 imageSize → nil、`capturePixelSize` 脏输入、等比边中点手柄夹 bounds、跨屏脏屏与重复 `imageIndex`；`PinOpacityTests` 补 NaN / ±inf 夹取与 `title`；`RecordingTests` 补 `evenPixelValue` 的 NaN / ±inf / 极大值；`L10nTooltipTests` 补遮罩操作提示 5 条 + 长截图面板说明 3 条译文校验；`docs/TESTING.md` 的 fuzz「已知问题」清单清空（默认 seed 23 个案例全过）
+
+### 修复（补齐 8 条缺失译文）
+
+- 9 份 `L10nCatalog*.swift` 补上 8 条（分支内 591 → 599 条；与 main 的 648 条取并集后为 648 → 656 条）：选区遮罩常驻操作提示 5 条（录制选区 / Shift 多窗口 / 全局 OCR / 已框选 / 未框选）与长截图预览面板说明 3 条（无障碍 help、滚动即可自动拼接、退出请点「取消」· Esc 不生效）。之前这 8 条没有 key，9 种语言一律回退英文
+- 全仓另有约 181 条 `L10n.t` 调用在译文表里没有 key（`Update*` / `Recording*` / 设置页说明等历史文案），**这批不动**，留给后续单独批量补
 
 ### 修复 / 优化（防返工 + 颜色手感）
 - **整图旋转 / 翻转可撤销**：`R` / `H` / `V` 每一步进撤销栈，误按可 ⌘Z 恢复；撤销快照 `AnnotationDocument` 补上整图变换（`outputTransform`，老调用点缺省为恒等），撤销 / 重做 / 重新框选恢复时选区 + 标注 + 变换一起还原
@@ -16,6 +32,23 @@
 - **最近用色**：色盘调出来的颜色自动记入最近用色（去重置顶、最多 6 条、`ToolStyleStore` 快照持久化、跨重启保留；老快照缺字段 / 坏类型回退空且不影响样式载入）；色盘面板底部多一行色块，点一下即套用并收起色盘（VoiceOver 作为按钮暴露，标签「最近取色 N」+ HEX 值）
 - **点当前色换回上一色**：每个工具记着自己的上一色（色盘拖动中间帧不记，松手记拖动前的颜色），再点当前预设色点在两种颜色间快速切换（按工具独立、内存态不持久化）
 - 测试：`StylePersistence` 新增最近用色 / 上一色断言、`ToolbarLayout` 新增色盘最近用色色块行布局、`AccessibilityItems` 新增最近用色色块无障碍项、`DocumentModel` 新增整图变换快照与重新框选撤销断言；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
+
+### 测试
+- **纯逻辑层随机 fuzz / 属性测试套件**（`Tests/Fuzz/` + `scripts/fuzz.sh`）：固定 seed（默认 `4028768292` = 0xF0222024）
+  的伪随机输入跑 23 个案例，`bash scripts/fuzz.sh` 几秒跑完；`--seed` / `--iterations` / `--case` / `--list` /
+  `--fail-fast` / `--trace` / `--exclude` 可选。每个案例单独起进程，崩溃（trap）只丢那一个案例并汇报 seed、案例名与
+  退出码；第 i 次迭代用 `(seed, 案例名, i)` 派生独立子流，失败打印「断言位置 + 迭代号 + 输入值 + 复现命令」。
+  被测源码列表从 `scripts/test.sh` 解析（不进 `test.sh` 编译列表，测试组 / 断言计数不变）。覆盖：坐标换算与跨屏拼接
+  （8 个案例：脏坐标 / 非有限值 / 嵌套单调 / 手柄命中 / 等比拉伸 / 跨屏放置不重叠）、版本化快照编解码
+  （5 个：随机字节 / 前缀截断 / 未知版本 / 15 个 store 读脏数据回退默认 / 合法快照逐字段改坏后仍在合法值域）、
+  布局几何（4 个：角标与提示条夹在屏幕内且不压选区、按钮不重叠、译文浮窗三级定位、预览等比、行 / 分区槽位不重叠）、
+  数值夹取（3 个：NaN / ±inf 之后仍在承诺值域、帧率与采样率归一化、像素取偶、GIF 帧延迟一秒凑满）与本地化
+  （3 个：随机模板与文档口径参考实现对拍、随机抽查 9 份译文表的占位符数量、首选语言解析）
+- fuzz 首跑即在 `docs/TESTING.md` 的「已知问题」里记下 7 个真实问题（**未改业务代码**，留给后续单独修）：
+  `CaptureGeometry.pixelRect` 非有限输入返回假矩形而不是 nil、`SelectionGeometry.resized` 的 Shift 等比边手柄
+  不夹 bounds、`CrossScreenCompose.plan` 对 `pixelSize = inf` 不设防、`PinOpacity.clamped` 缺 `isFinite` 守卫
+  （NaN 透传、`title` 还会 trap）、`CaptureGeometry.capturePixelSize` / `RecordingGeometry.evenPixelValue` 遇 NaN trap、
+  `CrossScreenCombine.plan` 重复 `imageIndex` 时 `Dictionary(uniqueKeysWithValues:)` trap；每条都带一行复现命令
 
 ### 优化
 - **长截图预览面板常驻操作说明**：按钮上方新增两行说明「在选区内滚动页面即可自动拼接」/「退出请点「取消」· Esc 在此模式不生效」——长截图把焦点还给原 App 后收不到 Esc，明确告诉用户退出走面板「取消」按钮；面板高度 392 → 428（预览视口仍 240），无障碍 help 同步；`LongCapturePreviewLayoutTests` 88 → 93（新增操作说明区域在面板内、两行高 28、宽 240、位于状态与按钮行之间）；`docs/FEATURES.md` / `docs/USAGE.md` 同步

@@ -125,10 +125,16 @@ enum RecordingGeometry {
     }
 
     /// 四舍五入到最近的偶数，最小 2（H.264 要求宽高偶数）
+    /// 脏输入（NaN / ±inf / 负值 / 极大值）回退或夹取，`Int(_:)` 不能 trap
     static func evenPixelValue(_ value: CGFloat) -> Int {
-        let rounded = max(2, Int(value.rounded()))
+        guard value.isFinite else { return 2 }
+        let clamped = min(max(value, 2), maximumPixelSide)
+        let rounded = max(2, Int(clamped.rounded()))
         return rounded - (rounded % 2)
     }
+
+    /// 单边输出像素上限：极大点尺寸不能让 `Int(_:)` 溢出（真实录屏最多也就几万像素）
+    private static let maximumPixelSide: CGFloat = 1_000_000
 
     /// 帧间隔（秒）
     static func frameInterval(forFrameRate frameRate: Int) -> Double {

@@ -28,6 +28,12 @@ func runPinOpacityTests() -> Int {
     tb.expectClose(PinOpacity.clamped(0.05), 0.2, "低于 20% 夹到 20%")
     tb.expectClose(PinOpacity.clamped(-3), 0.2, "负数夹到 20%")
     tb.expectClose(PinOpacity.clamped(0.6666), 0.67, "只保留两位小数（抹掉浮点误差）")
+    // 非有限值（NaN / ±inf）：夹到上限 100%，长时间不 trap（title 里还要 Int(...)）
+    tb.expectClose(PinOpacity.clamped(.nan), 1.0, "NaN → 上限 100%")
+    tb.expectClose(PinOpacity.clamped(.infinity), 1.0, "+inf → 上限 100%")
+    tb.expectClose(PinOpacity.clamped(-CGFloat.infinity), 1.0, "-inf → 上限 100%")
+    tb.expectClose(PinOpacity.stepped(from: CGFloat.nan, levels: -1), 0.9, "NaN 起手按 [ → 90%")
+    tb.expectEqual(PinOpacity.title(for: .nan), "100%", "NaN 的百分比文案不 trap")
 
     // ============================================================
     // MARK: - [ / ] 逐级步进（10% 一档，夹在 20%~100%）

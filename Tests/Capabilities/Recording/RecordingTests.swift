@@ -423,6 +423,10 @@ func runRecordingTests() -> Int {
     tb.expectEqual(RecordingGeometry.evenPixelValue(3), 2, "3 取偶 → 2")
     tb.expectEqual(RecordingGeometry.evenPixelValue(4.4), 4, "4.4 → 4")
     tb.expectEqual(RecordingGeometry.evenPixelValue(0.1), 2, "最小 2")
+    tb.expectEqual(RecordingGeometry.evenPixelValue(.nan), 2, "NaN → 2（不 trap）")
+    tb.expectEqual(RecordingGeometry.evenPixelValue(CGFloat.infinity), 2, "+inf → 2（不 trap）")
+    tb.expectEqual(RecordingGeometry.evenPixelValue(-CGFloat.infinity), 2, "-inf → 2（不 trap）")
+    tb.expectEqual(RecordingGeometry.evenPixelValue(1e18), 1_000_000, "极大值被夹到上限（不 trap）")
     tb.expectEqual(RecordingQuality.hd.displayName, L10n.t("高清 1080p", "HD 1080p"), "高清显示名")
     tb.expectEqual(RecordingQuality.sd.maxPixelHeight, 720, "标清上限 720")
 
