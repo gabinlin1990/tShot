@@ -28,6 +28,34 @@ private func snMakePatternImage(width: Int, height: Int) -> CGImage {
     )!
 }
 
+/// BGRA（premultipliedFirst + little endian）源图；`padding` 模拟行末填充字节（bytesPerRow > width*4）
+private func snMakePatternImageBGRA(width: Int, height: Int, padding: Int) -> CGImage {
+    let bytesPerRow = width * 4 + padding
+    var bytes = [UInt8](repeating: 0, count: bytesPerRow * height)
+    for y in 0..<height {
+        for x in 0..<width {
+            let i = y * bytesPerRow + x * 4
+            bytes[i] = UInt8((x * 3 + 17) % 256)       // B
+            bytes[i + 1] = UInt8((y * 5 + 29) % 256)   // G
+            bytes[i + 2] = UInt8(((x + y) * 7 + 11) % 256) // R
+            bytes[i + 3] = 255                          // A
+        }
+        for p in (width * 4)..<bytesPerRow {           // 行末留白：非零脏数据，拷错行宽就会串色
+            bytes[y * bytesPerRow + p] = 0xEE
+        }
+    }
+    let provider = CGDataProvider(data: Data(bytes) as CFData)!
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue
+                            | CGBitmapInfo.byteOrder32Little.rawValue)
+    return CGImage(
+        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: bytesPerRow, space: space,
+        bitmapInfo: info,
+        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+    )!
+}
+
 func runScreenSnapshotTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -167,6 +195,36 @@ func runScreenSnapshotTests() -> Int {
     tb.expect(ScreenSnapshot.pixelByteCount(width: Int.max, height: 2) == nil, "width*4*height 溢出 → nil")
     tb.expect(ScreenSnapshot.pixelByteCount(width: 1, height: Int.max) == nil, "rowBytes*height 溢出 → nil")
     tb.expect(ScreenSnapshot.pixelByteCount(width: -1, height: 1) == nil, "负尺寸 → nil")
+
+    // MARK: 6) 直拷快路径兼容 BGRA + 行末留白（字节序 / bytesPerRow 填充都不错位）
+
+    let bgraOriginal = snMakePatternImageBGRA(width: 17, height: 9, padding: 12)
+    if let bgraSnapshot = ScreenSnapshot(image: bgraOriginal) {
+        tb.expectEqual(bgraSnapshot.previewImage.width, 17, "BGRA 源图快照宽一致")
+        tb.expectEqual(bgraSnapshot.previewImage.height, 9, "BGRA 源图快照高一致")
+        for (x, y) in [(0, 0), (16, 0), (0, 8), (16, 8), (8, 4)] {
+            let expected = ColorMagnifier.sample(from: bgraOriginal, pixel: (x, y))
+            let actual = bgraSnapshot.sample(atPixel: (x, y))
+            tb.expect(expected != nil && actual == expected,
+                      "BGRA 源图直拷后 (\\(x),\\(y)) 取色一致（期望 \\(String(describing: expected))，实际 \\(String(describing: actual))）")
+        }
+        // 裁剪也不因字节序出错
+        if let crop = bgraSnapshot.croppedImage(pixelRect: CGRect(x: 3, y: 2, width: 5, height: 4)) {
+            for (cx, cy, ox, oy) in [(0, 0, 3, 2), (4, 3, 7, 5)] {
+                let expected = ColorMagnifier.sample(from: bgraOriginal, pixel: (ox, oy))
+                let actual = ColorMagnifier.sample(from: crop, pixel: (cx, cy))
+                tb.expect(expected != nil && actual == expected,
+                          "BGRA 源图裁剪 (\\(cx),\\(cy)) ↔ 原图 (\\(ox),\\(oy)) 一致")
+            }
+        } else {
+            tb.expect(false, "BGRA 源图裁剪应成功")
+        }
+        // 快照仍保留源图 alpha / 字节序位图信息（没被转格式）
+        tb.expect(bgraSnapshot.previewImage.bitmapInfo == bgraOriginal.bitmapInfo,
+                  "直拷快照保留源图 bitmapInfo")
+    } else {
+        tb.expect(false, "BGRA 源图应能生成快照")
+    }
 
     if tb.failures == 0 {
         print("✅ ScreenSnapshot \(tb.checks) 项断言全部通过")

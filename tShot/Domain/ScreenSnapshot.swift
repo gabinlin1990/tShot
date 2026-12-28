@@ -53,8 +53,21 @@ final class ScreenSnapshot {
             space = CGColorSpaceCreateDeviceRGB()
         }
 
-        guard let map = MappedMemory.allocate(size: byteCount),
-              let ctx = CGContext(
+        guard let map = MappedMemory.allocate(size: byteCount) else { return nil }
+
+        // 快路径：源图本身就是 8 位 32bpp RGB 时直接逐行拷字节（不经过 CG 绘制）。
+        // 为什么：`CGContextDrawImage` 会为「解码 + 转格式」在 CoreGraphics 的 purgeable zone
+        // 再分配一份整屏位图（4K 约 36 MB/屏），而且这份解码缓存不会随源图释放立刻归还，
+        // 关遮罩后仍会以 volatile 块挂到内存紧张才被内核回收。直接拷字节不触发这次解码，
+        // 保留原图位图信息（alpha / 字节序）也无需格式转换，颜色与方向与原图逐像素一致。
+        let bitmapInfo: CGBitmapInfo
+        if let direct = Self.copyPixelsDirectly(from: image, into: map.raw,
+                                                width: width, height: height, rowBytes: rowBytes) {
+            bitmapInfo = direct
+        } else {
+            // 慢路径：格式不合适（如 16 位 / 非 RGB / 无 CFData 支撑的 provider）时仍走 CG 重绘，
+            // 统一落盘成 premultipliedLast。
+            guard let ctx = CGContext(
                 data: map.raw,
                 width: width,
                 height: height,
@@ -63,10 +76,13 @@ final class ScreenSnapshot {
                 space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ) else { return nil }
-        ctx.interpolationQuality = .none
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.interpolationQuality = .none
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        }
         map.flush()
-        guard let frozen = map.makeCGImage(width: width, height: height, colorSpace: space) else {
+        guard let frozen = map.makeCGImage(width: width, height: height, colorSpace: space,
+                                          bitmapInfo: bitmapInfo) else {
             return nil
         }
 
@@ -74,6 +90,32 @@ final class ScreenSnapshot {
         self.pixelHeight = height
         self.previewImage = frozen
         self.mapping = map
+    }
+
+    /// 把 8 位 32bpp RGB 源图的原始像素逐行拷进映射区；保留源图 alpha / 字节序位图信息。
+    /// 不满足条件（位深 / 像素格式 / provider 没有可直接读的连续字节）→ nil，调用方回退 CG 重绘。
+    private static func copyPixelsDirectly(from image: CGImage, into raw: UnsafeMutableRawPointer,
+                                           width: Int, height: Int,
+                                           rowBytes: Int) -> CGBitmapInfo? {
+        guard image.bitsPerComponent == 8, image.bitsPerPixel == 32,
+              let colorSpace = image.colorSpace, colorSpace.model == .rgb else { return nil }
+        let info = image.bitmapInfo
+        // 只接受 premultipliedFirst / premultipliedLast：截图是 32bpp 预乘 RGBA（或 BGRA），
+        // 其它 alpha 布局（如 noneSkip）不保证下游按预乘理解，走重绘更稳。
+        let alpha = info.intersection(.alphaInfoMask).rawValue
+        guard alpha == CGImageAlphaInfo.premultipliedFirst.rawValue
+                || alpha == CGImageAlphaInfo.premultipliedLast.rawValue else { return nil }
+        let sourceRowBytes = image.bytesPerRow
+        guard sourceRowBytes >= rowBytes,
+              let data = image.dataProvider?.data as Data?,
+              data.count >= (height - 1) * sourceRowBytes + rowBytes else { return nil }
+        data.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            for y in 0..<height {
+                memcpy(raw + y * rowBytes, base + y * sourceRowBytes, rowBytes)
+            }
+        }
+        return info
     }
 
     // MARK: - 像素访问（直接读原始像素）
@@ -143,7 +185,8 @@ private final class MappedMemory {
     }
 
     /// 零拷贝 CGImage：provider 借映射内存并 retain 自己，直到图像释放才 munmap
-    func makeCGImage(width: Int, height: Int, colorSpace: CGColorSpace) -> CGImage? {
+    func makeCGImage(width: Int, height: Int, colorSpace: CGColorSpace,
+                     bitmapInfo: CGBitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)) -> CGImage? {
         guard width > 0, height > 0,
               let rowBytes = ScreenSnapshot.rowByteCount(width: width),
               let count = ScreenSnapshot.pixelByteCount(width: width, height: height),
@@ -168,7 +211,7 @@ private final class MappedMemory {
             bitsPerPixel: 32,
             bytesPerRow: rowBytes,
             space: colorSpace,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            bitmapInfo: bitmapInfo,
             provider: provider,
             decode: nil,
             shouldInterpolate: false,
