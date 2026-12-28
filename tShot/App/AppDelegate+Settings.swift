@@ -171,6 +171,7 @@ extension AppDelegate {
     /// 恢复默认工具样式：清掉持久化，并让当前还开着的截图遮罩立即用回默认样式
     func resetToolStyles() {
         ToolStyleStore.clearPersistence()
+        UsageHistoryStore.clearPersistence()
         captureFlow.resetToolStyles()
     }
 

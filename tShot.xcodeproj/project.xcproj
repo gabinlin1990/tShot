@@ -131,6 +131,7 @@
     { "path": "Tests/Domain/PermissionResumeTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/LongCapture/StitchTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/StylePersistenceTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/UsageRankingTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/ThumbnailNotificationTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/ToolbarLayoutTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/OutputTransformTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

@@ -56,28 +56,6 @@ struct ToolStyleStore: Equatable {
     private(set) var lastTool: AnnotationTool
     /// 打码工具当前选的样式（马赛克 / 高斯模糊 / 纯色色块），持久化到样式快照
     private(set) var redactionStyle: RedactionStyle
-    /// 一个颜色的使用记录（色盘常用色排行用）
-    struct ColorUsage: Equatable {
-        var color: NSColor
-        /// 总使用次数（「常用优先」主排序键；超出时间窗口后仍保留）
-        var totalCount: Int
-        /// 最近一次使用时间
-        var lastUsedAt: Date
-        /// 近 `maxUsageWindowDays` 天内的使用时间点（「近期趋势」窗口次数由它现算）
-        var useTimestamps: [Date]
-    }
-
-    /// 色盘底部最多显示几个常用色
-    static let maxRecentColors = 6
-    /// 内部最多跟踪几条颜色使用记录（超出按 LRU 淘汰最久没用的）
-    static let maxTrackedColors = 16
-    /// 使用时间戳最多保留多少天（= 最大统计窗口 90 天）
-    static let maxUsageWindowDays = 90
-    /// 单个颜色最多留多少个时间戳（防止异常高频把快照撑大）
-    static let maxUseTimestampsPerColor = 400
-
-    /// 颜色使用记录（最新在前无关，按插入/首次使用顺序存；排行时现排）
-    private(set) var colorUsages: [ColorUsage]
     /// 每种工具上一次的颜色（内存态）：点当前色点再点一次 → 换回上一色
     private(set) var previousColors: [AnnotationTool: NSColor]
 
@@ -85,13 +63,11 @@ struct ToolStyleStore: Equatable {
          textFontFamily: String = ToolStyleStore.defaultFontFamily,
          lastTool: AnnotationTool = .rectangle,
          redactionStyle: RedactionStyle = .mosaic,
-         colorUsages: [ColorUsage] = [],
          previousColors: [AnnotationTool: NSColor] = [:]) {
         self.styles = styles
         self.textFontFamily = textFontFamily
         self.lastTool = lastTool
         self.redactionStyle = redactionStyle
-        self.colorUsages = Self.normalizedColorUsages(colorUsages)
         self.previousColors = previousColors
     }
 
@@ -115,51 +91,6 @@ struct ToolStyleStore: Equatable {
             && abs(a.greenComponent - b.greenComponent) < 0.0005
             && abs(a.blueComponent - b.blueComponent) < 0.0005
             && abs(a.alphaComponent - b.alphaComponent) < 0.0005
-    }
-
-    /// 规整颜色使用记录：丢弃非正次数、同色合并（次数相加、时间戳合并排序、最近使用取较新）、
-    /// 时间戳限制 / 去重、按最近使用时间保留最多 `maxTrackedColors` 条；输入顺序作为打平时的稳定兜底。
-    static func normalizedColorUsages(_ usages: [ColorUsage]) -> [ColorUsage] {
-        var result: [ColorUsage] = []
-        for usage in usages where usage.totalCount > 0 {
-            var copy = usage
-            copy.color = usage.color.usingColorSpace(.sRGB) ?? usage.color
-            copy.useTimestamps = usage.useTimestamps
-                .filter { $0.timeIntervalSince1970.isFinite }
-                .sorted()
-            if copy.useTimestamps.count > maxUseTimestampsPerColor {
-                copy.useTimestamps.removeFirst(copy.useTimestamps.count - maxUseTimestampsPerColor)
-            }
-            if let index = result.firstIndex(where: { colorsEqual($0.color, copy.color) }) {
-                result[index].totalCount += copy.totalCount
-                result[index].lastUsedAt = max(result[index].lastUsedAt, copy.lastUsedAt)
-                result[index].useTimestamps = Array((result[index].useTimestamps + copy.useTimestamps).sorted().suffix(maxUseTimestampsPerColor))
-            } else {
-                result.append(copy)
-            }
-        }
-        if result.count > maxTrackedColors {
-            let keep = result.enumerated().sorted { lhs, rhs in
-                if lhs.element.lastUsedAt != rhs.element.lastUsedAt {
-                    return lhs.element.lastUsedAt > rhs.element.lastUsedAt
-                }
-                return lhs.offset < rhs.offset
-            }.prefix(maxTrackedColors)
-            let keepOffsets = Set(keep.map(\.offset))
-            result = result.enumerated().compactMap { keepOffsets.contains($0.offset) ? $0.element : nil }
-        }
-        return result
-    }
-
-    /// 旧快照的 `recentColors`（最新在前）迁移成使用记录：每条 count = 1、保留原顺序
-    /// （时间戳用一个固定递减基准，不依赖当前时钟；窗口次数为 0，三张排序下先后顺序都按原顺序）。
-    static func migratedColorUsages(fromRecentColors colors: [NSColor]) -> [ColorUsage] {
-        let normalized = colors.enumerated().compactMap { index, color -> ColorUsage? in
-            let srgb = color.usingColorSpace(.sRGB) ?? color
-            let stamp = Date(timeIntervalSince1970: Double(colors.count - index))
-            return ColorUsage(color: srgb, totalCount: 1, lastUsedAt: stamp, useTimestamps: [])
-        }
-        return normalizedColorUsages(normalized)
     }
 
     /// 该工具滑块的取值范围：方框/椭圆/箭头/直线/画笔 1–20（线宽），文本 8–72（字号），打码 4–40（格子大小 / 模糊半径），橡皮 8–48（直径）
@@ -285,79 +216,6 @@ struct ToolStyleStore: Equatable {
         styles[tool] = style
     }
 
-    /// 记一次颜色使用（色盘调完松手时调用）：对应颜色总次数 +1、写时间戳、按 LRU 控制跟踪条数
-    mutating func recordColorUse(_ color: NSColor, at now: Date = Date()) {
-        let normalized = color.usingColorSpace(.sRGB) ?? color
-        let horizon = now.addingTimeInterval(-Double(Self.maxUsageWindowDays) * 86400)
-        var list = colorUsages.map { usage -> ColorUsage in
-            var copy = usage
-            copy.useTimestamps = copy.useTimestamps.filter { $0 >= horizon }
-            return copy
-        }
-        if let index = list.firstIndex(where: { Self.colorsEqual($0.color, normalized) }) {
-            list[index].totalCount += 1
-            list[index].lastUsedAt = max(list[index].lastUsedAt, now)
-            list[index].useTimestamps.append(now)
-            if list[index].useTimestamps.count > Self.maxUseTimestampsPerColor {
-                list[index].useTimestamps.removeFirst(list[index].useTimestamps.count - Self.maxUseTimestampsPerColor)
-            }
-        } else {
-            list.append(ColorUsage(color: normalized, totalCount: 1, lastUsedAt: now, useTimestamps: [now]))
-        }
-        // 超出跟踪容量 → 按 LRU 淘汰最久没用的（最近使用时间最早的）
-        if list.count > Self.maxTrackedColors {
-            let overflow = list.count - Self.maxTrackedColors
-            let evictOrder = list.indices.sorted { lhs, rhs in
-                if list[lhs].lastUsedAt != list[rhs].lastUsedAt {
-                    return list[lhs].lastUsedAt < list[rhs].lastUsedAt
-                }
-                return lhs < rhs
-            }
-            let evicted = Set(evictOrder.prefix(overflow))
-            list = list.enumerated().compactMap { evicted.contains($0.offset) ? nil : $0.element }
-        }
-        colorUsages = list
-    }
-
-    /// 按排序偏好排出色盘底部要显示的常用色（最多 `maxRecentColors` 个）
-    /// - frequent：总次数降序 → 最近使用降序
-    /// - recent：最近使用降序 → 总次数降序
-    /// - trend：窗口内次数降序 → 总次数降序 → 最近使用降序
-    /// 打平再按记录插入顺序（稳定，不抖）。`now` 可注入，便于单测窗口边界。
-    func rankedRecentColors(now: Date = Date(),
-                            preferences: ColorRankingPreferences = .default) -> [NSColor] {
-        let windowStart = now.addingTimeInterval(-Double(preferences.trendWindowDays) * 86400)
-        let entries: [(usage: ColorUsage, index: Int, windowCount: Int)] = colorUsages.enumerated().map { index, usage in
-            let windowCount = usage.useTimestamps.reduce(0) { count, stamp in
-                count + ((stamp >= windowStart && stamp <= now) ? 1 : 0)
-            }
-            return (usage, index, windowCount)
-        }
-        let sorted: [(usage: ColorUsage, index: Int, windowCount: Int)]
-        switch preferences.mode {
-        case .frequent:
-            sorted = entries.sorted { lhs, rhs in
-                if lhs.usage.totalCount != rhs.usage.totalCount { return lhs.usage.totalCount > rhs.usage.totalCount }
-                if lhs.usage.lastUsedAt != rhs.usage.lastUsedAt { return lhs.usage.lastUsedAt > rhs.usage.lastUsedAt }
-                return lhs.index < rhs.index
-            }
-        case .recent:
-            sorted = entries.sorted { lhs, rhs in
-                if lhs.usage.lastUsedAt != rhs.usage.lastUsedAt { return lhs.usage.lastUsedAt > rhs.usage.lastUsedAt }
-                if lhs.usage.totalCount != rhs.usage.totalCount { return lhs.usage.totalCount > rhs.usage.totalCount }
-                return lhs.index < rhs.index
-            }
-        case .trend:
-            sorted = entries.sorted { lhs, rhs in
-                if lhs.windowCount != rhs.windowCount { return lhs.windowCount > rhs.windowCount }
-                if lhs.usage.totalCount != rhs.usage.totalCount { return lhs.usage.totalCount > rhs.usage.totalCount }
-                if lhs.usage.lastUsedAt != rhs.usage.lastUsedAt { return lhs.usage.lastUsedAt > rhs.usage.lastUsedAt }
-                return lhs.index < rhs.index
-            }
-        }
-        return sorted.prefix(Self.maxRecentColors).map(\.usage.color)
-    }
-
     /// 记下某工具的「上一色」（与当前色相同时不覆盖）
     mutating func rememberPreviousColor(_ color: NSColor, for tool: AnnotationTool) {
         guard !Self.colorsEqual(style(for: tool).color, color) else { return }
@@ -446,25 +304,6 @@ extension ToolStyleStore {
         var isMeasure: Bool?
     }
 
-    /// 只存颜色的记录（旧版「最近用色」字段兼容读取用）：r/g/b/a 四个 sRGB 分量
-    private struct ColorRecord: Codable {
-        var r: Double
-        var g: Double
-        var b: Double
-        var a: Double
-    }
-
-    /// 色盘常用色使用记录（v1 快照的 colorUsages 字段）
-    private struct ColorUsageRecord: Codable {
-        var r: Double
-        var g: Double
-        var b: Double
-        var a: Double
-        var count: Int
-        var lastUsedAt: Double
-        var uses: [Double]?
-    }
-
     /// 整份持久化快照（version = 1）
     private struct Snapshot: Codable, VersionedSnapshot {
         static let currentVersion = ToolStyleStore.currentSnapshotVersion
@@ -474,25 +313,18 @@ extension ToolStyleStore {
         var lastTool: String
         /// 打码样式（老快照没有这个字段 → 回退 .mosaic；不认识的字符串同样回退）
         var redactionStyle: String?
-        /// 色盘常用色使用记录（当前格式；缺失时尝试从 legacy recentColors 迁移）
-        var colorUsages: [ColorUsageRecord]?
-        /// 旧版「最近用色」（只读兼容迁移，新快照不再写）
-        var recentColors: [ColorRecord]?
 
         private enum CodingKeys: String, CodingKey {
-            case version, styles, textFontFamily, lastTool, redactionStyle, colorUsages, recentColors
+            case version, styles, textFontFamily, lastTool, redactionStyle
         }
 
         init(version: Int, styles: [String: StyleRecord], textFontFamily: String,
-             lastTool: String, redactionStyle: String?,
-             colorUsages: [ColorUsageRecord]? = nil, recentColors: [ColorRecord]? = nil) {
+             lastTool: String, redactionStyle: String?) {
             self.version = version
             self.styles = styles
             self.textFontFamily = textFontFamily
             self.lastTool = lastTool
             self.redactionStyle = redactionStyle
-            self.colorUsages = colorUsages
-            self.recentColors = recentColors
         }
 
         /// 动态工具键（styles 的 key 是工具持久化键，不能预先枚举）
@@ -516,8 +348,6 @@ extension ToolStyleStore {
             } else {
                 redactionStyle = nil
             }
-            colorUsages = (try? container.decodeIfPresent([ColorUsageRecord].self, forKey: .colorUsages)) ?? nil
-            recentColors = (try? container.decodeIfPresent([ColorRecord].self, forKey: .recentColors)) ?? nil
             let stylesContainer = try container.nestedContainer(keyedBy: ToolKey.self, forKey: .styles)
             var decodedStyles: [String: StyleRecord] = [:]
             for key in stylesContainer.allKeys {
@@ -553,24 +383,12 @@ extension ToolStyleStore {
             guard let record = Self.record(for: style) else { continue }
             records[tool.persistenceKey] = record
         }
-        let usageRecords: [ColorUsageRecord] = colorUsages.compactMap { usage in
-            guard let record = Self.colorRecord(for: usage.color), usage.totalCount > 0 else { return nil }
-            let last = usage.lastUsedAt.timeIntervalSince1970
-            guard last.isFinite else { return nil }
-            return ColorUsageRecord(
-                r: record.r, g: record.g, b: record.b, a: record.a,
-                count: usage.totalCount,
-                lastUsedAt: last,
-                uses: usage.useTimestamps.map(\.timeIntervalSince1970).filter(\.isFinite)
-            )
-        }
         return Snapshot(
             version: Self.currentSnapshotVersion,
             styles: records,
             textFontFamily: textFontFamily,
             lastTool: lastTool.persistenceKey,
-            redactionStyle: redactionStyle.rawValue,
-            colorUsages: usageRecords
+            redactionStyle: redactionStyle.rawValue
         )
     }
 
@@ -588,38 +406,6 @@ extension ToolStyleStore {
     }
 
     // MARK: 私有编解码
-
-    /// 颜色 → sRGB 分量记录（无法转换 / 非有限值 → nil，该条跳过）
-    private static func colorRecord(for color: NSColor) -> ColorRecord? {
-        guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
-        let r = Double(srgb.redComponent), g = Double(srgb.greenComponent)
-        let b = Double(srgb.blueComponent), a = Double(srgb.alphaComponent)
-        guard r.isFinite, g.isFinite, b.isFinite, a.isFinite else { return nil }
-        return ColorRecord(r: r, g: g, b: b, a: a)
-    }
-
-    private static func color(from record: ColorRecord) -> NSColor? {
-        guard record.r.isFinite, record.g.isFinite, record.b.isFinite, record.a.isFinite else { return nil }
-        return NSColor(
-            srgbRed: CGFloat(min(max(record.r, 0), 1)),
-            green: CGFloat(min(max(record.g, 0), 1)),
-            blue: CGFloat(min(max(record.b, 0), 1)),
-            alpha: CGFloat(min(max(record.a, 0), 1))
-        )
-    }
-
-    /// 快照记录 → 使用记录：颜色/时间非法、次数非正 → nil（该条跳过）
-    private static func usage(from record: ColorUsageRecord) -> ColorUsage? {
-        guard record.count > 0, record.count < Int.max,
-              record.lastUsedAt.isFinite,
-              let color = color(from: ColorRecord(r: record.r, g: record.g, b: record.b, a: record.a)) else {
-            return nil
-        }
-        let stamps = (record.uses ?? []).filter(\.isFinite).map { Date(timeIntervalSince1970: $0) }
-        return ColorUsage(color: color, totalCount: record.count,
-                          lastUsedAt: Date(timeIntervalSince1970: record.lastUsedAt),
-                          useTimestamps: stamps)
-    }
 
     private static func record(for style: ToolStyle) -> StyleRecord? {
         guard let srgb = style.color.usingColorSpace(.sRGB) else { return nil }
@@ -686,17 +472,7 @@ extension ToolStyleStore {
             ? ToolStyleStore.defaultFontFamily
             : snapshot.textFontFamily
         let redactionStyle = snapshot.redactionStyle.flatMap(RedactionStyle.init(rawValue:)) ?? .mosaic
-        // 色盘常用色：优先读新格式 colorUsages（坏条目跳过）；没有该字段时从旧 recentColors 迁移
-        let usages: [ColorUsage]
-        if let decoded = snapshot.colorUsages {
-            usages = decoded.compactMap { usage(from: $0) }
-        } else if let legacy = snapshot.recentColors {
-            usages = ToolStyleStore.migratedColorUsages(fromRecentColors: legacy.compactMap { color(from: $0) })
-        } else {
-            usages = []
-        }
         return ToolStyleStore(styles: styles, textFontFamily: family, lastTool: lastTool,
-                              redactionStyle: redactionStyle,
-                              colorUsages: ToolStyleStore.normalizedColorUsages(usages))
+                              redactionStyle: redactionStyle)
     }
 }

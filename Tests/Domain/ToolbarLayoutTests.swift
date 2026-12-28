@@ -1,4 +1,4 @@
-import CoreGraphics
+import Cocoa
 
 private let tb = TestBed("ToolbarLayoutTests.swift")
 
@@ -263,13 +263,49 @@ func runToolbarLayoutTests() -> Int {
                    "3 个色块整行居中")
     let pickerClamped = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40),
                                                    bounds: bounds, recentCount: 99)
-    tb.expectEqual(pickerClamped.recentSwatchRects.count, ToolStyleStore.maxRecentColors,
-                   "最近用色色块最多 6 个")
+    tb.expectEqual(pickerClamped.recentSwatchRects.count, UsageRankingLimits.maxVisible,
+                   "常用色色块最多 6 个")
     let pickerNoRecent = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40),
                                                     bounds: bounds, recentCount: 0)
     tb.expectEqual(pickerNoRecent.recentSwatchRects.count, 0, "没有最近用色时不摆色块行")
     tb.expectEqual(pickerNoRecent.frame.size, CGSize(width: 144, height: 120),
                    "没有最近用色时面板仍是 144×120")
+
+    // MARK: 6.6) 色盘里的本工具常用样式胶囊行
+
+    let pickerCombos = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40),
+                                                  bounds: bounds, recentCount: 0, comboCount: 2)
+    tb.expectEqual(pickerCombos.frame.size, CGSize(width: 144, height: 144),
+                   "只有常用样式：色盘面板 144×144")
+    tb.expectEqual(pickerCombos.styleComboRects.count, 2, "2 个常用样式 → 2 个胶囊")
+    tb.expect(pickerCombos.recentSwatchRects.isEmpty, "没有常用色时不摆色块行")
+    tb.expect(pickerCombos.styleComboRects.allSatisfy {
+        $0.size == CGSize(width: SelectionPickerLayout.styleComboWidth, height: SelectionPickerLayout.styleComboHeight)
+    }, "胶囊尺寸 = 38×18")
+    tb.expect(pickerCombos.styleComboRects.allSatisfy { pickerCombos.frame.contains($0) }, "胶囊都在面板内")
+    tb.expect(pickerCombos.styleComboRects.allSatisfy { $0.maxY < pickerCombos.wheelRect.minY },
+              "胶囊在色轮下方")
+    tb.expectClose(pickerCombos.styleComboRects[0].midX,
+                   pickerCombos.frame.midX - (SelectionPickerLayout.styleComboWidth
+                                              + SelectionPickerLayout.styleComboSpacing) / 2,
+                   "2 个胶囊整行居中")
+    let pickerBoth = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40),
+                                                bounds: bounds, recentCount: 2, comboCount: 3)
+    tb.expectEqual(pickerBoth.frame.size, CGSize(width: 144, height: 166),
+                   "常用色 + 常用样式两行：色盘面板 144×166")
+    tb.expect(pickerBoth.recentSwatchRects.allSatisfy { $0.maxY < pickerBoth.styleComboRects[0].minY },
+              "常用色行在常用样式胶囊下方")
+    tb.expect(pickerBoth.styleComboRects.allSatisfy { $0.maxY < pickerBoth.wheelRect.minY },
+              "常用样式胶囊在色轮下方")
+    tb.expect(pickerBoth.styleComboRects.allSatisfy { pickerBoth.frame.contains($0) },
+              "两行内容都在面板内")
+    let pickerComboClamp = SelectionPickerLayout.make(toolbarFrame: CGRect(x: 100, y: 100, width: 400, height: 40),
+                                                      bounds: bounds, recentCount: 0, comboCount: 99)
+    tb.expectEqual(pickerComboClamp.styleComboRects.count, UsageHistory.maxDisplayedStyleCombos,
+                   "常用样式胶囊最多 3 个")
+    tb.expectEqual(PickerComboSwatch(key: StyleComboKey(color: NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1),
+                                                        lineWidth: 4)).size, 4,
+                   "PickerComboSwatch 从组合 key 取大小")
 
     // MARK: 7) 9 个工具（椭圆 / 直线加入）：整行宽度 + 窄屏不溢出屏幕
 
