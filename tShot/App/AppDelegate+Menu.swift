@@ -164,6 +164,7 @@ extension AppDelegate {
             let empty = NSMenuItem(title: L10n.t("暂无截图", "No screenshots yet"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             recentMenu.addItem(empty)
+            appendHistoryItemToRecentMenu()
             return
         }
 
@@ -218,6 +219,13 @@ extension AppDelegate {
         let clear = NSMenuItem(title: L10n.t("清空暂存", "Clear All"), action: #selector(shelfClear), keyEquivalent: "")
         clear.target = self
         recentMenu.addItem(clear)
+        appendHistoryItemToRecentMenu()
+    }
+
+    /// 「历史截图…」收进「最近截图」子菜单底部（紧跟「清空暂存」），状态栏主菜单少一项
+    private func appendHistoryItemToRecentMenu() {
+        recentMenu.addItem(.separator())
+        recentMenu.addItem(historyItem)
     }
 
     /// 重新编辑一条历史截图（打开文档编辑器）

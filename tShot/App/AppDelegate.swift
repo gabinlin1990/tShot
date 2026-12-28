@@ -148,9 +148,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pinItem.target = self
         menu.addItem(pinItem)
 
+        // 「历史截图…」不占状态栏主菜单的一行，由 rebuildRecentMenu 挂到「最近截图」子菜单底部（清空暂存后面）
         historyItem = NSMenuItem(title: "", action: #selector(menuHistory), keyEquivalent: "")
         historyItem.target = self
-        menu.addItem(historyItem)
 
         recentMenu.delegate = self
         recentItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
