@@ -108,6 +108,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runStylePersistenceTests(), 0, "工具样式持久化断言有失败")
     }
 
+    func testUsageRanking() {
+        XCTAssertEqual(runUsageRankingTests(), 0, "使用习惯排行断言有失败")
+    }
+
     func testSelectionInteraction() {
         XCTAssertEqual(runSelectionInteractionTests(), 0, "选区交互判定断言有失败")
     }

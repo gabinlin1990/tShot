@@ -68,6 +68,7 @@ extension SelectionView {
             session.didAddAnnotation(id: finalDraft.id)
             syncStyleFromSelectedAnnotation()
         }
+        recordStyleUsage(finalDraft)
     }
 
     func isAnnotationUsable(_ annotation: Annotation) -> Bool {

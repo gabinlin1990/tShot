@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 重构（通用使用习惯排行框架：泛型引擎 + 颜色 × 大小样式组合）
+- **通用泛型引擎**（`Domain/UsageRanking.swift`）：`UsageRanking<Key: Hashable>` / `UsageEntry<Key>` 管记录（总次数 + 最近使用时间 + 90 天时间戳）、去重合并、每桶 16 条 LRU 容量、三种排序模式（常用优先 / 最近使用 / 近期趋势）与窗口次数；`aggregated(by:)` / `merge` 可把 key 投影到另一维度（如样式组合 → 颜色）；`UsageRankingPreferencesStore` 改名为通用偏好（新键 `tShot.usageRankingPreferences.v1`，兼容读旧 `tShot.colorRankingPreferences.v1`）
+- **样式组合按工具分桶**（`Domain/StyleUsage.swift`）：`StyleComboKey = (RGBAColor 1/1000 量化颜色, sizeHalfSteps 0.5 步长大小)`，`UsageHistory` 每个标注工具一个 `style.<tool>` 桶；颜色排行由所有桶按颜色聚合投影得出（单一数据源）；`UsageHistoryStore` 独立版本化快照 `tShot.usageHistory.v1`，旧 `ToolStyleStore` 的 `colorUsages` / `recentColors` 迁移进 `legacy.colors` 占位桶（只参与颜色聚合）；`ToolStyleStore` 只保留工具样式与上一色
+- **记录时机 = 新标注落成**：拖完松手 / 序号点放 / 文本落字时记一次（工具 + 颜色 + 大小）；调色盘松手、拖滑块不计数；「恢复默认工具样式」同时清空使用历史
+- **色盘面板 UI**：底部新增本工具常用样式胶囊（色点 + 大小，最多 3 个，点一下同时套颜色 + 大小，进撤销栈），常用色色块行由组合聚合（最多 6 个）；颜色 / 组合变化进渲染缓存键；VoiceOver 暴露「常用样式 N」（HEX · 大小）按钮项；宽度 144 不变，面板按行数加高（只有样式 144×144 / 两者 144×166）
+- **设置与文案**：设置 → 标注改为「常用项排序」+ 新提示；新增「常用样式」文案、替换两条旧文案，9 份译文表仍 653 条（净 +1）
+- 测试：新增 `UsageRankingTests.swift`（103 项：泛型引擎三模式 / 窗口边界 / LRU / 合并 / 投影 + key 量化 + 分桶 / 聚合 + 快照与迁移 + 偏好与旧键兼容）；`StylePersistence` 精简为只测样式与上一色（631 → 577）；`ToolbarLayout` 新增样式胶囊行断言（158 → 171）；`AccessibilityItems` 新增样式胶囊按钮项（265 → 273）；全量 70 组 / 8252 → 8322 项；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
+
+
 ## [1.0.66] - 2026-12-28
 
 ### 新增

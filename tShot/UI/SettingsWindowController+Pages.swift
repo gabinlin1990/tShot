@@ -54,7 +54,7 @@ extension SettingsWindowController {
         cancelHotKeyRecording()
         documentView.subviews.forEach { $0.removeFromSuperview() }
         styleResetButton = nil
-        colorRankingWindowLabel = nil
+        usageRankingWindowLabel = nil
         autoSavePathLabel = nil
         autoSaveResetButton = nil
         imageFormatHelpButton = nil
@@ -734,24 +734,24 @@ extension SettingsWindowController {
                     "Line width / font size / redaction size and type (mosaic / Gaussian blur / solid fill) are remembered too; adjust in the tool options."
                 ))
 
-                let ranking = ColorRankingPreferencesStore.load()
-                self.addPopupRow(to: b, label: L10n.t("色盘常用色排序", "Color picker ranking"),
-                                 popup: self.colorRankingPopup, popupWidth: 170,
-                                 titles: ColorRankingMode.allCases.map(\.title),
-                                 selectedIndex: ColorRankingMode.allCases.firstIndex(of: ranking.mode),
-                                 action: #selector(self.colorRankingChanged))
+                let ranking = UsageRankingPreferencesStore.load()
+                self.addPopupRow(to: b, label: L10n.t("常用项排序", "Usage ranking"),
+                                 popup: self.usageRankingPopup, popupWidth: 170,
+                                 titles: UsageRankingMode.allCases.map(\.title),
+                                 selectedIndex: UsageRankingMode.allCases.firstIndex(of: ranking.mode),
+                                 action: #selector(self.usageRankingChanged))
                 let windowRow = self.addPopupRow(
                     to: b, label: L10n.t("趋势统计窗口", "Trend window"),
-                    popup: self.colorRankingWindowPopup, popupWidth: 110,
-                    titles: ColorRankingPreferences.trendWindowOptions.map { ColorRankingPreferences.windowTitle(days: $0) },
-                    selectedIndex: ColorRankingPreferences.trendWindowOptions.firstIndex(of: ranking.trendWindowDays),
-                    action: #selector(self.colorRankingWindowChanged)
+                    popup: self.usageRankingWindowPopup, popupWidth: 110,
+                    titles: UsageRankingPreferences.trendWindowOptions.map { UsageRankingPreferences.windowTitle(days: $0) },
+                    selectedIndex: UsageRankingPreferences.trendWindowOptions.firstIndex(of: ranking.trendWindowDays),
+                    action: #selector(self.usageRankingWindowChanged)
                 )
-                self.colorRankingWindowLabel = windowRow.label
-                self.refreshColorRankingControls()
+                self.usageRankingWindowLabel = windowRow.label
+                self.refreshUsageRankingControls()
                 self.addHint(to: b, L10n.t(
-                    "色盘底部最多列出 6 个常用颜色（按在色盘里调出来并落定的颜色统计）。「常用优先」按总使用次数排，次数相同按最近使用时间排；「近期趋势」按统计窗口内的使用次数排，再按总次数和最近使用时间排。",
-                    "The color picker lists up to 6 frequently used colors (counted from colors tuned in the picker). “Frequent first” sorts by total uses, then most recent; “Recent trend” sorts by uses inside the trend window, then total uses and most recent."
+                    "色盘会显示本工具的常用样式（颜色 + 大小，点一下同时套用）和常用颜色（最多 6 个），都在新标注落成时计数。「常用优先」按总使用次数排，次数相同按最近使用时间排；「近期趋势」按统计窗口内的使用次数排，再按总次数和最近使用时间排。",
+                    "The color picker shows this tool's frequent styles (color + size; click to apply both) and frequent colors (up to 6), both counted when a new annotation is created. “Frequent first” sorts by total uses, then most recent; “Recent trend” sorts by uses inside the stats window, then total uses and most recent."
                 ))
 
                 self.styleResetButton = self.addButtonRow(

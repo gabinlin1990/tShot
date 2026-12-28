@@ -69,8 +69,10 @@ struct AccessibilityItem: Equatable {
         case sliderAdjust
         /// 色盘通道（色相 / 饱和度 / 明度）：增减一档
         case pickerAdjust(PickerChannel)
-        /// 色盘底部的最近用色色块：点一下套用该颜色
+        /// 色盘底部的常用色色块：点一下套用该颜色
         case pickerPickRecentColor(Int)
+        /// 色盘里的本工具常用样式胶囊（颜色 + 大小）：点一下同时套用
+        case pickerPickStyleCombo(Int)
         /// 长截图预览面板按钮
         case preview(PreviewButton)
         /// 录制控制条按钮 / 开关
@@ -994,6 +996,24 @@ enum AccessibilityItems {
                 action: .pickerAdjust(channel)
             )
         }
+    }
+
+    /// 色盘里的本工具常用样式胶囊（颜色 + 大小；点一下同时套用并收起色盘）
+    static func pickerStyleComboItems(layout: SelectionPickerLayout, combos: [PickerComboSwatch]) -> [AccessibilityItem] {
+        var items: [AccessibilityItem] = []
+        for (index, rect) in layout.styleComboRects.enumerated() where combos.indices.contains(index) {
+            let combo = combos[index]
+            let sizeLabel = SelectionToolbarPainter.formatLineWidth(combo.size)
+            items.append(AccessibilityItem(
+                id: "picker.styleCombo.\(index)",
+                role: .button,
+                label: "\(L10n.t("常用样式", "Frequent styles")) \(index + 1)",
+                value: "\(hexString(combo.color)) · \(sizeLabel)",
+                frame: rect,
+                action: .pickerPickStyleCombo(index)
+            ))
+        }
+        return items
     }
 
     /// 色盘底部的常用色色块（点一下套用该颜色并收起色盘）

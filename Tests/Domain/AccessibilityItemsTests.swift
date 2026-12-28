@@ -536,6 +536,28 @@ func runAccessibilityItemsTests() -> Int {
     tb.expect(AccessibilityItems.pickerRecentItems(layout: picker, recentColors: []).isEmpty,
               "没有最近用色 → 没有色块项")
 
+    // 色盘里的本工具常用样式胶囊：按钮项 + 颜色 HEX · 大小 + 套用动作
+    let pickerWithCombos = SelectionPickerLayout.make(toolbarFrame: expanded.frame, bounds: bounds,
+                                                      recentCount: 1, comboCount: 2)
+    let comboItems = AccessibilityItems.pickerStyleComboItems(
+        layout: pickerWithCombos,
+        combos: [PickerComboSwatch(color: recentRed, size: 4),
+                 PickerComboSwatch(color: recentBlue, size: 6.5)]
+    )
+    tb.expectEqual(comboItems.count, 2, "色盘常用样式：2 个胶囊项")
+    tb.expectEqual(comboItems.map(\.role), [.button, .button], "常用样式胶囊都是按钮")
+    tb.expectEqual(aItem(comboItems, id: "picker.styleCombo.0")?.label, "常用样式 1", "中文：常用样式标签")
+    tb.expectEqual(aItem(comboItems, id: "picker.styleCombo.0")?.value, "#FF0000 · 4",
+                   "常用样式 value = 颜色 HEX · 大小")
+    tb.expectEqual(aItem(comboItems, id: "picker.styleCombo.1")?.value, "#0000FF · 6.5",
+                   "常用样式大小 6.5 保留一位小数")
+    tb.expectEqual(aItem(comboItems, id: "picker.styleCombo.1")?.frame, pickerWithCombos.styleComboRects[1],
+                   "常用样式胶囊 frame = 布局矩形")
+    tb.expectEqual(aItem(comboItems, id: "picker.styleCombo.1")?.action, .pickerPickStyleCombo(1),
+                   "常用样式胶囊带同时套用动作")
+    tb.expect(AccessibilityItems.pickerStyleComboItems(layout: picker, combos: []).isEmpty,
+              "没有常用样式 → 没有胶囊项")
+
     tb.expectEqual(AccessibilityLabels.hueDegrees(0), 0, "色相 0 → 0°")
     tb.expectEqual(AccessibilityLabels.hueDegrees(1), 360, "色相 1 → 360°")
     tb.expectEqual(AccessibilityLabels.percent(0.855), 86, "0.855 → 86%")

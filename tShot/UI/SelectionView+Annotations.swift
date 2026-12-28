@@ -272,6 +272,7 @@ extension SelectionView {
             session.didAddAnnotation(id: annotation.id)
             syncStyleFromSelectedAnnotation()
         }
+        recordStyleUsage(annotation)
     }
 
     /// 文字编辑框按 Esc：收下文字结束编辑（不是取消整个截图）

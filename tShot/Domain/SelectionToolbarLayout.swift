@@ -422,25 +422,40 @@ struct SelectionToolbarLayout {
 
 /// 色盘面板布局（挂在工具栏上方或下方，夹在视图内）
 struct SelectionPickerLayout {
-    /// 常用色色块的边长 / 间距（色盘底部一行，最多 `ToolStyleStore.maxRecentColors` 个）
+    /// 常用色色块的边长 / 间距（色盘底部一行，最多 `UsageRankingLimits.maxVisible` 个）
     static let recentSwatchSize: CGFloat = 16
     static let recentSwatchSpacing: CGFloat = 4
+    /// 常用样式胶囊的尺寸 / 间距（色盘里最多 `UsageHistory.maxDisplayedStyleCombos` 个）
+    static let styleComboWidth: CGFloat = 38
+    static let styleComboHeight: CGFloat = 18
+    static let styleComboSpacing: CGFloat = 4
 
     let frame: CGRect
     let wheelRect: CGRect
     let valueRect: CGRect
-    /// 最近用色色块（空 = 还没记录过 / 不显示那一行）
+    /// 常用色色块（色盘底部一行；空 = 不显示那一行）
     let recentSwatchRects: [CGRect]
+    /// 本工具常用样式胶囊（在色块行上方、色轮下方；空 = 不显示那一行）
+    let styleComboRects: [CGRect]
 
     var wheelCenter: CGPoint { CGPoint(x: wheelRect.midX, y: wheelRect.midY) }
     var wheelRadius: CGFloat { wheelRect.width / 2 }
 
-    static func make(toolbarFrame: CGRect, bounds: CGRect, recentCount: Int = 0) -> SelectionPickerLayout {
+    static func make(toolbarFrame: CGRect, bounds: CGRect, recentCount: Int = 0,
+                     comboCount: Int = 0) -> SelectionPickerLayout {
         let baseSize = SelectionToolbarMetrics.pickerSize
         let edge = SelectionToolbarMetrics.edge
-        let swatchCount = min(max(recentCount, 0), ToolStyleStore.maxRecentColors)
-        // 有最近用色时底部多一行：底部留 8 + 色块 16 + 与色轮间距 8（原底边距 10 → 净增 22）
-        let extraHeight: CGFloat = swatchCount > 0 ? 8 + recentSwatchSize + 8 - 10 : 0
+        let swatchCount = min(max(recentCount, 0), UsageRankingLimits.maxVisible)
+        let combosCount = min(max(comboCount, 0), UsageHistory.maxDisplayedStyleCombos)
+        // 底部附加行（从下往上：常用色一行、间距 6、常用样式一行）；与色轮间距 8，底边留 8
+        // 原底边距是 10 → 净增高 = 行高合计 - 10 + 8 + 8
+        var rowsHeight: CGFloat = 0
+        if swatchCount > 0 { rowsHeight += recentSwatchSize }
+        if combosCount > 0 {
+            if swatchCount > 0 { rowsHeight += 6 }
+            rowsHeight += styleComboHeight
+        }
+        let extraHeight: CGFloat = rowsHeight > 0 ? rowsHeight + 8 + 8 - 10 : 0
         let size = CGSize(width: baseSize.width, height: baseSize.height + extraHeight)
 
         var x = toolbarFrame.minX
@@ -452,24 +467,40 @@ struct SelectionPickerLayout {
         if y < edge { y = edge }
 
         let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
-        // 色轮 + 明度条贴面板顶部（与无最近用色时原地不动）
+        // 色轮 + 明度条贴面板顶部（没有附加行时就是原来的 10pt 内边距位置）
         let wheelRect = CGRect(x: frame.minX + 10, y: frame.maxY - 10 - 100, width: 100, height: 100)
         let valueRect = CGRect(x: wheelRect.maxX + 10, y: wheelRect.minY, width: 14, height: 100)
-        // 最近用色色块行：面板底部居中
+
+        // 常用色色块行（最底下一行）
         var recentSwatchRects: [CGRect] = []
+        var cursorY = frame.minY + 8
         if swatchCount > 0 {
             let totalWidth = CGFloat(swatchCount) * recentSwatchSize
                 + CGFloat(swatchCount - 1) * recentSwatchSpacing
             let startX = frame.midX - totalWidth / 2
-            let swatchY = frame.minY + 8
             for index in 0..<swatchCount {
                 recentSwatchRects.append(CGRect(
                     x: startX + CGFloat(index) * (recentSwatchSize + recentSwatchSpacing),
-                    y: swatchY, width: recentSwatchSize, height: recentSwatchSize
+                    y: cursorY, width: recentSwatchSize, height: recentSwatchSize
+                ))
+            }
+            cursorY += recentSwatchSize + 6
+        }
+        // 常用样式胶囊行（色块行上方）
+        var styleComboRects: [CGRect] = []
+        if combosCount > 0 {
+            let totalWidth = CGFloat(combosCount) * styleComboWidth
+                + CGFloat(combosCount - 1) * styleComboSpacing
+            let startX = frame.midX - totalWidth / 2
+            for index in 0..<combosCount {
+                styleComboRects.append(CGRect(
+                    x: startX + CGFloat(index) * (styleComboWidth + styleComboSpacing),
+                    y: cursorY, width: styleComboWidth, height: styleComboHeight
                 ))
             }
         }
         return SelectionPickerLayout(frame: frame, wheelRect: wheelRect, valueRect: valueRect,
-                                     recentSwatchRects: recentSwatchRects)
+                                     recentSwatchRects: recentSwatchRects,
+                                     styleComboRects: styleComboRects)
     }
 }

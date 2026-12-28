@@ -51,7 +51,13 @@ extension SelectionView {
 
         // ⓪ 色盘优先（录制选区模式没有色盘/工具栏）
         if !isRecordingPicker, session.isPickerOpen, let picker = pickerLayout() {
-            // 最近用色色块：点一下套用并收起色盘（与点预设色一致）
+            // 本工具常用样式胶囊：点一下同时套颜色 + 大小并收起色盘
+            for (index, rect) in picker.styleComboRects.enumerated()
+            where rect.insetBy(dx: -1, dy: -1).contains(point) {
+                pickStyleCombo(at: index)
+                return
+            }
+            // 常用色色块：点一下套用并收起色盘（与点预设色一致）
             for (index, rect) in picker.recentSwatchRects.enumerated()
             where rect.insetBy(dx: -2, dy: -2).contains(point) {
                 pickRecentColor(at: index)
@@ -191,6 +197,7 @@ extension SelectionView {
                     annotations.append(step)
                     session.didAddAnnotation(id: step.id)
                 }
+                recordStyleUsage(step)
                 needsDisplay = true
                 return
             }
