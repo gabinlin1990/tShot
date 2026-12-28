@@ -176,7 +176,8 @@ swiftc -O \
   tShot/Domain/AutomationCommand.swift \
   tShot/Domain/ColorValueFormat.swift \
   tShot/Domain/ColorCopyFormatStore.swift \
-  tShot/Domain/ColorRankingPreferences.swift \
+  tShot/Domain/UsageRanking.swift \
+  tShot/Domain/StyleUsage.swift \
   tShot/Domain/RecentColorStore.swift \
   tShot/Domain/ColorPickerOverlayLayout.swift \
   tShot/Domain/OCRPanelLayout.swift \
@@ -201,6 +202,7 @@ swiftc -O \
   Tests/Domain/ToolbarLayoutTests.swift \
   Tests/Domain/OutputTests.swift \
   Tests/Domain/StylePersistenceTests.swift \
+  Tests/Domain/UsageRankingTests.swift \
   Tests/Domain/SelectionInteractionTests.swift \
   Tests/Domain/SelectionDragStateTests.swift \
   Tests/Domain/SelectionTooltipStateTests.swift \

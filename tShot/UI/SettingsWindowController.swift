@@ -55,10 +55,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let onRecordingStateChange: (Bool) -> Void
     let onResetToolStyles: () -> Void
     var styleResetButton: NSButton?
-    // 标注页：色盘常用色排序 / 趋势统计窗口
-    let colorRankingPopup = NSPopUpButton()
-    let colorRankingWindowPopup = NSPopUpButton()
-    var colorRankingWindowLabel: NSTextField?
+    // 标注页：常用项排序 / 趋势统计窗口
+    let usageRankingPopup = NSPopUpButton()
+    let usageRankingWindowPopup = NSPopUpButton()
+    var usageRankingWindowLabel: NSTextField?
     let ocrLevelPopup = NSPopUpButton()
     let languagePopup = NSPopUpButton()
     let shelfMaxPopup = NSPopUpButton()
@@ -869,30 +869,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
     }
 
-    // MARK: - 色盘常用色排序偏好
+    // MARK: - 常用项排序偏好
 
-    @objc func colorRankingChanged() {
-        let index = colorRankingPopup.indexOfSelectedItem
-        guard ColorRankingMode.allCases.indices.contains(index) else { return }
-        var preferences = ColorRankingPreferencesStore.load()
-        preferences.mode = ColorRankingMode.allCases[index]
-        ColorRankingPreferencesStore.save(preferences)
-        refreshColorRankingControls()
+    @objc func usageRankingChanged() {
+        let index = usageRankingPopup.indexOfSelectedItem
+        guard UsageRankingMode.allCases.indices.contains(index) else { return }
+        var preferences = UsageRankingPreferencesStore.load()
+        preferences.mode = UsageRankingMode.allCases[index]
+        UsageRankingPreferencesStore.save(preferences)
+        refreshUsageRankingControls()
     }
 
-    @objc func colorRankingWindowChanged() {
-        let index = colorRankingWindowPopup.indexOfSelectedItem
-        guard ColorRankingPreferences.trendWindowOptions.indices.contains(index) else { return }
-        var preferences = ColorRankingPreferencesStore.load()
-        preferences.trendWindowDays = ColorRankingPreferences.trendWindowOptions[index]
-        ColorRankingPreferencesStore.save(preferences)
+    @objc func usageRankingWindowChanged() {
+        let index = usageRankingWindowPopup.indexOfSelectedItem
+        guard UsageRankingPreferences.trendWindowOptions.indices.contains(index) else { return }
+        var preferences = UsageRankingPreferencesStore.load()
+        preferences.trendWindowDays = UsageRankingPreferences.trendWindowOptions[index]
+        UsageRankingPreferencesStore.save(preferences)
     }
 
     /// 「趋势统计窗口」只在「近期趋势」模式下可改
-    func refreshColorRankingControls() {
-        let isTrend = ColorRankingPreferencesStore.load().mode == .trend
-        colorRankingWindowPopup.isEnabled = isTrend
-        colorRankingWindowLabel?.textColor = isTrend ? .labelColor : .disabledControlTextColor
+    func refreshUsageRankingControls() {
+        let isTrend = UsageRankingPreferencesStore.load().mode == .trend
+        usageRankingWindowPopup.isEnabled = isTrend
+        usageRankingWindowLabel?.textColor = isTrend ? .labelColor : .disabledControlTextColor
     }
 
     /// 切换语言：写入设置（发通知刷菜单）→ 重建设置窗口文案

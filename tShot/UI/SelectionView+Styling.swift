@@ -54,16 +54,25 @@ extension SelectionView {
 
     // MARK: - 色盘
 
-    /// 色盘底部要显示的常用色（按当前排序偏好 + 注入时钟现排，最多 6 个）
+    /// 色盘底部要显示的常用色（由使用习惯历史里所有样式组合按颜色聚合得出；最多 6 个）
     func rankedPickerColors(now: Date = Date(),
-                            preferences: ColorRankingPreferences = ColorRankingPreferencesStore.load()) -> [NSColor] {
-        styleStore.rankedRecentColors(now: now, preferences: preferences)
+                            preferences: UsageRankingPreferences = UsageRankingPreferencesStore.load()) -> [NSColor] {
+        UsageHistoryStore.load().rankedColors(now: now, preferences: preferences)
+    }
+
+    /// 色盘里要显示的本工具常用样式胶囊（颜色 + 大小；最多 3 个）
+    func rankedPickerStyleCombos(now: Date = Date(),
+                                 preferences: UsageRankingPreferences = UsageRankingPreferencesStore.load()) -> [PickerComboSwatch] {
+        UsageHistoryStore.load()
+            .rankedStyleCombos(for: styleKind(), now: now, preferences: preferences)
+            .map(PickerComboSwatch.init(key:))
     }
 
     func pickerLayout() -> SelectionPickerLayout? {
         guard session.isPickerOpen, let toolbar = toolbarLayout() else { return nil }
         return SelectionPickerLayout.make(toolbarFrame: toolbar.frame, bounds: bounds,
-                                          recentCount: rankedPickerColors().count)
+                                          recentCount: rankedPickerColors().count,
+                                          comboCount: rankedPickerStyleCombos().count)
     }
 
     func openPicker() {
@@ -92,7 +101,7 @@ extension SelectionView {
     func applyPickerColor() {
         let rgb = picker.rgb
         let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
-        // 拖动中间帧不记「上一色」/ 颜色使用次数，松手（或无障碍步进结束）再记
+        // 拖动中间帧不记「上一色」，松手（或无障碍步进结束）再记
         applyColor(color, recordPreviousColor: false)
     }
 
@@ -149,17 +158,37 @@ extension SelectionView {
         postAccessibilityLayoutChanged()
     }
 
-    /// 色盘拖完松手：记下「上一色」（拖动开始前那色）+ 把调出来的颜色记一次使用，立刻落盘
+    /// 点色盘里的常用样式胶囊：同时套用颜色 + 大小并收起色盘（进撤销栈）
+    func pickStyleCombo(at index: Int) {
+        let combos = rankedPickerStyleCombos()
+        guard combos.indices.contains(index) else { return }
+        let combo = combos[index]
+        performEdit {
+            applyLineWidth(combo.size)
+            applyColor(combo.color)
+            session.didPickPreset()
+        }
+        needsDisplay = true
+        postAccessibilityLayoutChanged()
+    }
+
+    /// 色盘拖完松手：记下「上一色」（拖动开始前那色），立刻落盘
+    /// （颜色 / 样式使用次数统一在新标注落成时记，调色盘本身不算一次使用）
     func finishPickerDrag() {
         let kind = styleKind()
         let color = currentStyle().color
         if let start = pickerDragStartColor, !ToolStyleStore.colorsEqual(start, color) {
             styleStore.rememberPreviousColor(start, for: kind)
-            // 只有真的调出了新颜色才算一次「使用」（打开色盘没动就松手不算）
-            styleStore.recordColorUse(color)
         }
         pickerDragStartColor = nil
         scheduleStyleSave()
+    }
+
+    /// 新标注落成时记一次样式使用（工具 + 颜色 + 大小组合）
+    func recordStyleUsage(_ annotation: Annotation) {
+        let tool = ToolStyleStore.kind(of: annotation.shape)
+        UsageHistoryStore.recordStyleUse(tool: tool, color: annotation.color,
+                                         lineWidth: annotation.lineWidth)
     }
 
     /// 改整体不透明度（0.2–1）：选中标注时改所有选中的非打码标注，否则改当前工具默认
@@ -311,6 +340,7 @@ extension SelectionView {
         styleSavePending = false
         styleStore = ToolStyleStore()
         ToolStyleStore.clearPersistence()
+        UsageHistoryStore.clearPersistence()
         needsDisplay = true
     }
 

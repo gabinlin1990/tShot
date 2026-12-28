@@ -1,5 +1,21 @@
 import Cocoa
 
+/// 色盘里的一个「本工具常用样式」胶囊（颜色 + 大小）：点一下同时套颜色和大小
+struct PickerComboSwatch: Equatable {
+    let color: NSColor
+    let size: CGFloat
+
+    init(color: NSColor, size: CGFloat) {
+        self.color = color
+        self.size = size
+    }
+
+    init(key: StyleComboKey) {
+        self.color = key.nsColor
+        self.size = key.size
+    }
+}
+
 /// 工具栏/色盘绘制所需的只读状态快照（SelectionView 在 draw 时组装）
 struct SelectionToolbarRenderState {
     let activeTool: AnnotationTool?
@@ -302,12 +318,29 @@ enum SelectionToolbarPainter {
     // MARK: - 色盘面板
 
     static func drawPicker(_ layout: SelectionPickerLayout, hue: CGFloat, saturation: CGFloat, value: CGFloat,
-                           recentColors: [NSColor] = []) {
+                           recentColors: [NSColor] = [], styleCombos: [PickerComboSwatch] = []) {
         // 底板：与工具栏 / 通知统一的面板外观
         let palette = PanelStyle.currentPalette
         PanelStyle.fillPanel(in: layout.frame, palette: palette)
 
-        // 最近用色色块：面板底部一行，点一下套用
+        // 本工具常用样式胶囊：色点 + 大小文字，点一下同时套颜色和大小
+        for (index, rect) in layout.styleComboRects.enumerated() where styleCombos.indices.contains(index) {
+            let combo = styleCombos[index]
+            drawIconButtonBackground(rect, isHovered: false, cornerRadius: 5, palette: palette)
+            let dotSide: CGFloat = 10
+            let dotRect = CGRect(x: rect.minX + 4, y: rect.midY - dotSide / 2, width: dotSide, height: dotSide)
+            combo.color.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+            let ring = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.5, dy: 0.5))
+            ring.lineWidth = 1
+            palette.borderColor.withAlphaComponent(0.5).setStroke()
+            ring.stroke()
+            let textRect = CGRect(x: dotRect.maxX + 2, y: rect.minY,
+                                  width: rect.maxX - dotRect.maxX - 2 - 3, height: rect.height)
+            drawCenteredText(formatLineWidth(combo.size), in: textRect, color: palette.textSecondary, size: 10)
+        }
+
+        // 常用色色块：面板底部一行，点一下套用
         for (index, rect) in layout.recentSwatchRects.enumerated() where recentColors.indices.contains(index) {
             let color = recentColors[index]
             let dot = NSBezierPath(ovalIn: rect)

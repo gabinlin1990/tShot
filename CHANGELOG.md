@@ -8,8 +8,16 @@
 
 - **首源即出**：多源检查原来用 `withTaskGroup` 收齐 GitHub + Gitee 两源才选版本，耗时 = max(两源)；现在 `Domain/UpdateSources.swift` 新增 `UpdateSourceRace`——所有源并发查，**第一个验签通过的 feed 立即返回**（慢源卡满 5 秒超时也不再挡弹窗）；慢源继续后台查，迟到结果按 `UpdateFeedSelection.decideLate` 处理：更高版本 → 补提示（本轮弹窗结束后接着弹新版本；已开始下载则跳过）、同版本 → 合并下载镜像（弹窗期间合入的镜像在点「下载并安装」时直接生效）、同版本 `sha256` / `minOS` 不一致 → 只记日志（已采用的首源 appcast 验签通过，仍可用）、更低 / 版本号解析失败 → 忽略；全部失败才算检查失败，错误优先 `signatureInvalid`；发布页跟随先到的成功源
 - **启动延迟 5 秒 → 1.5 秒**：`AppDelegate` 启动后 1.5 秒即自动检查更新（24 小时内仍只查一次、失败静默）
-- **手动「检查更新…」轻提示**：菜单 / 设置点检查后居中显示「转圈 + 正在检查更新…」小浮窗（`Flows/UpdateCheckingHUD.swift`，非激活不拦鼠标；延迟 0.15 秒再出，结果 / 报错即收起；新增 1 条文案，9 份译文表 660 → 661 条）
-- 测试：`UpdateTests` 394 → 419（`decideLate` 全部决策分支、`UpdateSourceRace` 首源即出不等的计时、全部失败错误优先 `signatureInvalid`、先失败不判死、迟到失败回调、空源兜底）；`L10nTooltipTests` 141 → 142（新增轻提示文案 9 种语言译文）；全量 69 组 / 8313 项；`docs/RELEASE.md`、`docs/TESTING.md` 同步
+- **手动「检查更新…」轻提示**：菜单 / 设置点检查后居中显示「转圈 + 正在检查更新…」小浮窗（`Flows/UpdateCheckingHUD.swift`，非激活不拦鼠标；延迟 0.15 秒再出，结果 / 报错即收起；新增 1 条文案，9 份译文表 661 → 662 条）
+- 测试：`UpdateTests` 394 → 419（`decideLate` 全部决策分支、`UpdateSourceRace` 首源即出不等的计时、全部失败错误优先 `signatureInvalid`、先失败不判死、迟到失败回调、空源兜底）；`L10nTooltipTests` 141 → 142（新增轻提示文案 9 种语言译文）；全量 70 组 / 8383 项；`docs/RELEASE.md`、`docs/TESTING.md` 同步
+
+### 重构（通用使用习惯排行框架：泛型引擎 + 颜色 × 大小样式组合）
+- **通用泛型引擎**（`Domain/UsageRanking.swift`）：`UsageRanking<Key: Hashable>` / `UsageEntry<Key>` 管记录（总次数 + 最近使用时间 + 90 天时间戳）、去重合并、每桶 16 条 LRU 容量、三种排序模式（常用优先 / 最近使用 / 近期趋势）与窗口次数；`aggregated(by:)` / `merge` 可把 key 投影到另一维度（如样式组合 → 颜色）；`UsageRankingPreferencesStore` 改名为通用偏好（新键 `tShot.usageRankingPreferences.v1`，兼容读旧 `tShot.colorRankingPreferences.v1`）
+- **样式组合按工具分桶**（`Domain/StyleUsage.swift`）：`StyleComboKey = (RGBAColor 1/1000 量化颜色, sizeHalfSteps 0.5 步长大小)`，`UsageHistory` 每个标注工具一个 `style.<tool>` 桶；颜色排行由所有桶按颜色聚合投影得出（单一数据源）；`UsageHistoryStore` 独立版本化快照 `tShot.usageHistory.v1`，旧 `ToolStyleStore` 的 `colorUsages` / `recentColors` 迁移进 `legacy.colors` 占位桶（只参与颜色聚合）；`ToolStyleStore` 只保留工具样式与上一色
+- **记录时机 = 新标注落成**：拖完松手 / 序号点放 / 文本落字时记一次（工具 + 颜色 + 大小）；调色盘松手、拖滑块不计数；「恢复默认工具样式」同时清空使用历史
+- **色盘面板 UI**：底部新增本工具常用样式胶囊（色点 + 大小，最多 3 个，点一下同时套颜色 + 大小，进撤销栈），常用色色块行由组合聚合（最多 6 个）；颜色 / 组合变化进渲染缓存键（仅色盘打开时计算）；VoiceOver 暴露「常用样式 N」（HEX · 大小）按钮项；宽度 144 不变，面板按行数加高（只有样式 144×144 / 两者 144×166）
+- **设置与文案**：设置 → 标注改为「常用项排序」+ 新提示；新增「常用样式」并替换 2 条旧文案，9 份译文表 660 → 661 条
+- 测试：新增 `UsageRankingTests.swift`（103 项：泛型引擎三模式 / 窗口边界 / LRU / 合并 / 投影 + key 量化 + 分桶 / 聚合 + 快照与迁移 + 偏好与旧键兼容）；`StylePersistence` 精简为只测样式与上一色（631 → 577）；`ToolbarLayout` 新增样式胶囊行断言（158 → 171）；`AccessibilityItems` 新增样式胶囊按钮项（265 → 273）；全量 70 组 / 8287 → 8357 项；`docs/FEATURES.md` / `docs/USAGE.md` / `docs/TESTING.md` 同步
 
 ### 修复（fuzz 抓到的 7 个边界问题 + 弹窗层级 / 安全按键 / 死参数）
 
