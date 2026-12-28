@@ -403,7 +403,7 @@ struct SelectionToolbarLayout {
 
 /// 色盘面板布局（挂在工具栏上方或下方，夹在视图内）
 struct SelectionPickerLayout {
-    /// 最近用色色块的边长 / 间距（色盘底部一行，最多 `ToolStyleStore.maxRecentColors` 个）
+    /// 常用色色块的边长 / 间距（色盘底部一行，最多 `ToolStyleStore.maxRecentColors` 个）
     static let recentSwatchSize: CGFloat = 16
     static let recentSwatchSpacing: CGFloat = 4
 

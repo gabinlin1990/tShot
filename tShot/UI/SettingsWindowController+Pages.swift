@@ -54,6 +54,7 @@ extension SettingsWindowController {
         cancelHotKeyRecording()
         documentView.subviews.forEach { $0.removeFromSuperview() }
         styleResetButton = nil
+        colorRankingWindowLabel = nil
         autoSavePathLabel = nil
         autoSaveResetButton = nil
         imageFormatHelpButton = nil
@@ -731,6 +732,26 @@ extension SettingsWindowController {
                 self.addHint(to: b, L10n.t(
                     "线宽 / 字号 / 打码大小同样自动记住，在工具属性区拖滑块调整；打码类型（马赛克 / 高斯模糊 / 纯色色块）也会记住。",
                     "Line width / font size / redaction size and type (mosaic / Gaussian blur / solid fill) are remembered too; adjust in the tool options."
+                ))
+
+                let ranking = ColorRankingPreferencesStore.load()
+                self.addPopupRow(to: b, label: L10n.t("色盘常用色排序", "Color picker ranking"),
+                                 popup: self.colorRankingPopup, popupWidth: 170,
+                                 titles: ColorRankingMode.allCases.map(\.title),
+                                 selectedIndex: ColorRankingMode.allCases.firstIndex(of: ranking.mode),
+                                 action: #selector(self.colorRankingChanged))
+                let windowRow = self.addPopupRow(
+                    to: b, label: L10n.t("趋势统计窗口", "Trend window"),
+                    popup: self.colorRankingWindowPopup, popupWidth: 110,
+                    titles: ColorRankingPreferences.trendWindowOptions.map { ColorRankingPreferences.windowTitle(days: $0) },
+                    selectedIndex: ColorRankingPreferences.trendWindowOptions.firstIndex(of: ranking.trendWindowDays),
+                    action: #selector(self.colorRankingWindowChanged)
+                )
+                self.colorRankingWindowLabel = windowRow.label
+                self.refreshColorRankingControls()
+                self.addHint(to: b, L10n.t(
+                    "色盘底部最多列出 6 个常用颜色（按在色盘里调出来并落定的颜色统计）。「常用优先」按总使用次数排，次数相同按最近使用时间排；「近期趋势」按统计窗口内的使用次数排，再按总次数和最近使用时间排。",
+                    "The color picker lists up to 6 frequently used colors (counted from colors tuned in the picker). “Frequent first” sorts by total uses, then most recent; “Recent trend” sorts by uses inside the trend window, then total uses and most recent."
                 ))
 
                 self.styleResetButton = self.addButtonRow(

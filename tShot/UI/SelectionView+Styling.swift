@@ -54,10 +54,16 @@ extension SelectionView {
 
     // MARK: - 色盘
 
+    /// 色盘底部要显示的常用色（按当前排序偏好 + 注入时钟现排，最多 6 个）
+    func rankedPickerColors(now: Date = Date(),
+                            preferences: ColorRankingPreferences = ColorRankingPreferencesStore.load()) -> [NSColor] {
+        styleStore.rankedRecentColors(now: now, preferences: preferences)
+    }
+
     func pickerLayout() -> SelectionPickerLayout? {
         guard session.isPickerOpen, let toolbar = toolbarLayout() else { return nil }
         return SelectionPickerLayout.make(toolbarFrame: toolbar.frame, bounds: bounds,
-                                          recentCount: styleStore.recentColors.count)
+                                          recentCount: rankedPickerColors().count)
     }
 
     func openPicker() {
@@ -86,7 +92,7 @@ extension SelectionView {
     func applyPickerColor() {
         let rgb = picker.rgb
         let color = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
-        // 拖动中间帧不记「上一色」/ 最近用色，松手（或无障碍步进结束）再记
+        // 拖动中间帧不记「上一色」/ 颜色使用次数，松手（或无障碍步进结束）再记
         applyColor(color, recordPreviousColor: false)
     }
 
@@ -130,10 +136,11 @@ extension SelectionView {
         needsDisplay = true
     }
 
-    /// 点色盘里的最近用色色块：套用该颜色并收起色盘（与点预设色一致，进撤销栈）
+    /// 点色盘里的常用色色块：套用该颜色并收起色盘（与点预设色一致，进撤销栈）
     func pickRecentColor(at index: Int) {
-        guard styleStore.recentColors.indices.contains(index) else { return }
-        let color = styleStore.recentColors[index]
+        let colors = rankedPickerColors()
+        guard colors.indices.contains(index) else { return }
+        let color = colors[index]
         performEdit {
             applyColor(color)
             session.didPickPreset()
@@ -142,17 +149,16 @@ extension SelectionView {
         postAccessibilityLayoutChanged()
     }
 
-    /// 色盘拖完松手：记下「上一色」（拖动开始前那色）+ 把调出来的颜色记进最近用色，立刻落盘
+    /// 色盘拖完松手：记下「上一色」（拖动开始前那色）+ 把调出来的颜色记一次使用，立刻落盘
     func finishPickerDrag() {
         let kind = styleKind()
         let color = currentStyle().color
         if let start = pickerDragStartColor, !ToolStyleStore.colorsEqual(start, color) {
             styleStore.rememberPreviousColor(start, for: kind)
+            // 只有真的调出了新颜色才算一次「使用」（打开色盘没动就松手不算）
+            styleStore.recordColorUse(color)
         }
         pickerDragStartColor = nil
-        if styleStore.recentColors.first.map({ !ToolStyleStore.colorsEqual($0, color) }) ?? true {
-            styleStore.recordRecentColor(color)
-        }
         scheduleStyleSave()
     }
 
