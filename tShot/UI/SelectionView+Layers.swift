@@ -2,7 +2,8 @@ import Cocoa
 import QuartzCore
 
 // 选区视图的分层渲染（低内存核心，底图按原始分辨率 1:1 显示）：
-// - 底图（冻结屏原始像素）直接进 CALayer.contents，不占整屏窗口位图 backing；
+// - 底图（冻结屏原始像素）由 `SnapshotLayer.draw(in:)` 自绘（`Domain/SnapshotLayer.swift`），
+//   不给 `CALayer.contents` 赋整屏 CGImage（那样 CA 会再复制一份整屏位图，见该类注释）；
 // - 暗化蒙层 / 选区边框 / 手柄 / 十字线 / 窗口高亮 / 参考线 / 被动跨屏边框 全部是矢量 CAShapeLayer（WindowServer 直接合成，无位图）；
 // - 只有标注、工具栏、色盘、放大镜、角标、toast、速查面板这些「局部内容」画进离屏 2x 位图：
 //   annotationLayer：标注 / 草稿 / 选中手柄（按内容键跳过重画；选区移动、工具栏悬停都不动它）
@@ -125,23 +126,6 @@ struct TooltipLayerRenderKey: Equatable {
     let text: String
     let frame: CGRect
     let bounds: CGRect
-}
-
-/// 遮罩底图图层：在 `draw(in:)` 里直接画冻结屏快照，而不是把 CGImage 赋给 `CALayer.contents`。
-///
-/// 为什么不用 `contents`：给 `contents` 赋整屏 CGImage 时，CoreAnimation 提交事务会在
-/// `CA::Render::copy_image` 里再复制一份整屏位图（4K 屏约 36 MB/屏），并且这份副本释放后
-/// 仍会以「空闲但常驻」的大块留在 malloc zone 里按脏页计入 footprint（实测两屏 68 MB），
-/// 要等系统内存紧张才回收。换成图层自绘：CA 直接在图层 backing 上绘制，不再产生整屏副本，
-/// 遮罩打开时少一份峰值、关掉后 footprint 直接回落。
-final class SnapshotLayer: CALayer {
-    var snapshotImage: CGImage?
-
-    override func draw(in ctx: CGContext) {
-        guard let image = snapshotImage else { return }
-        ctx.interpolationQuality = .none
-        ctx.draw(image, in: bounds)
-    }
 }
 
 extension SelectionView {

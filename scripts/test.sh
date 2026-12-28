@@ -94,6 +94,7 @@ swiftc -O \
   tShot/Domain/WindowCapturePicker.swift \
   tShot/Domain/ColorMagnifier.swift \
   tShot/Domain/ScreenSnapshot.swift \
+  tShot/Domain/SnapshotLayer.swift \
   tShot/Domain/SelectionCursor.swift \
   tShot/Domain/SelectionOverlayLayout.swift \
   tShot/Domain/ShortcutHelpCatalog.swift \
@@ -216,6 +217,7 @@ swiftc -O \
   Tests/Domain/SelectionCursorTests.swift \
   Tests/Domain/SelectionOverlayLayoutTests.swift \
   Tests/Domain/ScreenSnapshotTests.swift \
+  Tests/Domain/SnapshotLayerTests.swift \
   Tests/Domain/L10nTooltipTests.swift \
   Tests/Domain/AccessibilityItemsTests.swift \
   Tests/Domain/AccessibilityAuditTests.swift \

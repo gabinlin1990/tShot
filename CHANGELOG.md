@@ -9,6 +9,8 @@
 - **冻结屏快照不再触发整屏解码缓存**：`ScreenSnapshot.init(image:)` 遇 8 位 32bpp RGB 源图（`SCScreenshotManager` 抓屏就是）时改为逐行 `memcpy`（保留源图 alpha / 字节序 / 行填充），不再走 `CGContextDrawImage`——后者会让 CoreGraphics 在 purgeable zone 额外分配一块整屏解码缓冲（4K 约 36MB/屏），且该缓冲不随快照释放、逐次累加（之前 25×6.8MB purgeable 块就是这么来的）；格式不匹配时仍回退原 CG 重绘路径
 - **遮罩底图改用图层自绘，不再让 CoreAnimation 复制整屏位图**：`baseLayer` 从 `CALayer` 换成 `SnapshotLayer`（在 `draw(in:)` 里直接画 `snapshot.previewImage`），不再给 `CALayer.contents` 赋整屏 `CGImage`——后者提交事务时会走 `CA::Render::copy_image` 再复制一份整屏位图，关遮罩后这份空闲块仍常驻 malloc zone 并计入 footprint（两屏实测 68MB，`malloc_zone_pressure_relief` 也放不掉）
   - 隔离验证（同尺寸图层测试）：`contents = CGImage` 时开窗 118MB / 关窗残留 46MB；改 `draw(in:)` 后 51MB / 关窗 15MB，无整屏副本残留
+  - **朝向兜底**：`draw(in:)` 按 `ctx.ctm.d` 判断 context 的 y 轴方向——macOS 非翻转图层是 y 轴向上（CTM `d > 0`）直接画就正；翻转图层 / UIKit 那种 y 轴向下的 context 直接画会上下颠倒，所以先 `translateBy` + `scaleBy` 把坐标系翻回来再画。`SnapshotLayer` 挪到 `tShot/Domain/SnapshotLayer.swift`（可离屏单测），`SelectionView+Layers.swift` 只留用法
+  - 离屏单测（`Tests/Domain/SnapshotLayerTests.swift`，56 项）：四角四色测试图（左上红 / 右上绿 / 左下蓝 / 右下白）渲染进 CGBitmapContext 逐像素核对——y 轴向上与 y 轴向下的 context 都不颠倒、不镜像；`CALayer.render(in:)` 离屏入口朝向也正确；`contentsScale = 2`（2x 位图）仍是原始像素 1:1；底图铺满 bounds（等价原 `contentsGravity = .resize`）、没图时不画、换图立即生效
   - 真机选区截图回归待解锁后实测确认（本轮改完时机器处于锁屏）
 
 - **关掉选区遮罩 / 历史窗 / 设置窗后立刻把空闲大块内存还给系统**：新增 `MemoryRelief.relieve()`（公开 API `malloc_zone_pressure_relief`），在 `CaptureFlowController.closeMaskWindows()` 与历史截图窗 / 设置窗的 `onClose` 里各调一次
