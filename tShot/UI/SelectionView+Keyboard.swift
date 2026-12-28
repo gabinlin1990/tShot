@@ -222,13 +222,13 @@ extension SelectionView {
 
     func confirm() {
         guard SelectionGeometry.isValid(selection) else { return }
-        onConfirm?(selection, annotations, outputTransform)
+        onConfirm?(selection, annotations, outputTransform, watermark)
     }
 
     /// 点「保存」：把选区 + 标注 + 变换交出去（控制器负责落盘）
     func save() {
         guard SelectionGeometry.isValid(selection) else { return }
-        onSave?(selection, annotations, outputTransform)
+        onSave?(selection, annotations, outputTransform, watermark)
     }
 
     /// 按 `O`（或点工具栏 OCR 按钮）：识别选区内的文字 → 结果浮窗（只读可选中，「复制」写剪贴板）
@@ -302,12 +302,12 @@ extension SelectionView {
     /// 点「贴图」：把选区 + 标注 + 变换交出去（控制器合成后钉在屏幕上，关遮罩）
     func pinToScreen() {
         guard SelectionGeometry.isValid(selection) else { return }
-        onPin?(selection, annotations, outputTransform)
+        onPin?(selection, annotations, outputTransform, watermark)
     }
 
     /// 按 `⌘C`：强制复制到剪贴板（不受「确认动作」设置影响）
     func copyToClipboard() {
         guard SelectionGeometry.isValid(selection) else { return }
-        onCopy?(selection, annotations, outputTransform)
+        onCopy?(selection, annotations, outputTransform, watermark)
     }
 }

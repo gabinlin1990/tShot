@@ -12,6 +12,8 @@ struct SelectionToolbarRenderState {
     /// 打码工具当前样式（类型按钮文字 / 纯色色块是否展示颜色圆点）
     let redactionStyle: RedactionStyle
     let isPickerOpen: Bool
+    /// 水印配置面板是否开着（开着时水印按钮高亮）
+    var isWatermarkPanelOpen: Bool = false
     let textFontFamily: String
     /// 鼠标当前悬停的按钮（只影响底色高亮，不影响点击命中 / tooltip）
     var hoveredItem: SelectionToolbarItem?
@@ -62,6 +64,18 @@ enum SelectionToolbarPainter {
             drawIconButtonBackground(rect, isHovered: state.hoveredItem == item, isEnabled: enabled, palette: palette)
             drawSymbol(symbolName, in: rect, color: enabled ? palette.textPrimary : palette.textDisabled)
         }
+
+        // 右侧：水印按钮（图标 drop，打开水印配置面板；面板开着时反色高亮，和色盘按钮同一口径）
+        if state.isWatermarkPanelOpen {
+            let active = NSBezierPath(roundedRect: layout.watermarkRect, xRadius: PanelStyle.buttonCornerRadius,
+                                      yRadius: PanelStyle.buttonCornerRadius)
+            palette.textPrimary.setFill()
+            active.fill()
+        } else {
+            drawIconButtonBackground(layout.watermarkRect, isHovered: state.hoveredItem == .watermark, palette: palette)
+        }
+        drawWatermarkIcon(in: layout.watermarkRect,
+                          color: state.isWatermarkPanelOpen ? .black : palette.textPrimary)
 
         // 右侧：贴图按钮（图标 pin，把选区钉在屏幕上）
         drawIconButtonBackground(layout.pinRect, isHovered: state.hoveredItem == .pin, palette: palette)
@@ -526,6 +540,33 @@ enum SelectionToolbarPainter {
         path.line(to: CGPoint(x: cx + 7, y: cy - 3.5))
         color.setStroke()
         path.stroke()
+    }
+
+    /// 水印图标：水滴（SF Symbol `drop`；系统没有该符号时退回手绘一颗水滴，保证按钮不空白）
+    private static func drawWatermarkIcon(in rect: CGRect, color: NSColor) {
+        if NSImage(systemSymbolName: "drop", accessibilityDescription: nil) != nil {
+            drawSymbol("drop", in: rect, color: color)
+            return
+        }
+        let cx = rect.midX
+        let cy = rect.midY
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: cx, y: cy + 7))
+        path.curve(to: CGPoint(x: cx - 5.5, y: cy - 2),
+                   controlPoint1: CGPoint(x: cx - 1.5, y: cy + 3),
+                   controlPoint2: CGPoint(x: cx - 5.5, y: cy + 1))
+        path.curve(to: CGPoint(x: cx, y: cy - 7.5),
+                   controlPoint1: CGPoint(x: cx - 5.5, y: cy - 5.5),
+                   controlPoint2: CGPoint(x: cx - 3, y: cy - 7.5))
+        path.curve(to: CGPoint(x: cx + 5.5, y: cy - 2),
+                   controlPoint1: CGPoint(x: cx + 3, y: cy - 7.5),
+                   controlPoint2: CGPoint(x: cx + 5.5, y: cy - 5.5))
+        path.curve(to: CGPoint(x: cx, y: cy + 7),
+                   controlPoint1: CGPoint(x: cx + 5.5, y: cy + 1),
+                   controlPoint2: CGPoint(x: cx + 1.5, y: cy + 3))
+        path.close()
+        color.setFill()
+        path.fill()
     }
 
     /// 用 SF Symbols 画符号图标并染色（撤销 / 重做）

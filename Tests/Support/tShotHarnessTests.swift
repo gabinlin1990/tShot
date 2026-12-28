@@ -279,4 +279,8 @@ final class tShotHarnessTests: XCTestCase {
     func testOCRPanelLayout() {
         XCTAssertEqual(runOCRPanelLayoutTests(), 0, "OCR 按钮条 / 译文浮窗定位断言有失败")
     }
+
+    func testWatermark() {
+        XCTAssertEqual(runWatermarkTests(), 0, "水印断言有失败")
+    }
 }

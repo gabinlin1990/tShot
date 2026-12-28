@@ -285,7 +285,8 @@ extension SelectionView {
     // MARK: - 撤销 / 重做（PS 式历史）
 
     func currentHistoryState() -> AnnotationDocument {
-        AnnotationDocument(selection: selection, annotations: annotations, outputTransform: outputTransform)
+        AnnotationDocument(selection: selection, annotations: annotations,
+                           outputTransform: outputTransform, watermark: watermark)
     }
 
     /// 手势/拖动开始：记下操作前的文档快照，结束时用 `endEdit()` 提交（没变化会被历史栈忽略）
@@ -318,6 +319,9 @@ extension SelectionView {
         selection = state.selection
         annotations = state.annotations
         outputTransform = state.outputTransform
+        // 水印是文档内容的一部分：撤销 / 重做会跟着恢复（面板开着时同步刷新它的控件）
+        watermark = state.watermark
+        watermarkPanel?.refresh(with: state.watermark)
         // 唯一例外：选中的标注被撤没了 → 从选中集合移除（按稳定 id 判断，不受数组顺序影响）
         session.retainSelection(in: Set(annotations.map(\.id)))
         drag.draftAnnotation = nil
@@ -396,6 +400,8 @@ extension SelectionView {
             } else {
                 openPicker()
             }
+        case .watermark:
+            toggleWatermarkPanel()
         case .undo:
             undo()
         case .redo:

@@ -15,13 +15,13 @@ final class DocumentEditorWindowController: NSWindowController, NSWindowDelegate
     private let scrollView = NSScrollView()
 
     /// 回车 / ✓：更新历史条目后按「确认动作」输出并关窗
-    var onConfirm: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    var onConfirm: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
     /// 工具栏保存：保存到用户选的位置（取消则留在编辑器继续改）
-    var onSave: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    var onSave: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
     /// 工具栏贴图
-    var onPin: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    var onPin: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
     /// ⌘C 强制复制
-    var onCopy: ((CGRect, [Annotation], OutputTransform) -> Void)?
+    var onCopy: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
     /// ESC / 右键：关窗放弃本次未保存改动
     var onCancel: (() -> Void)?
     /// 窗口关闭后通知流程层清掉强引用
@@ -82,22 +82,23 @@ final class DocumentEditorWindowController: NSWindowController, NSWindowDelegate
         selectionView.selection = captureDocument.selection
         selectionView.annotations = captureDocument.annotations
         selectionView.outputTransform = captureDocument.transform
+        selectionView.watermark = captureDocument.watermark
         selectionView.history.reset()
         selectionView.session.setSelectedAnnotation(nil)
         selectionView.session.setPickerOpen(false)
         selectionView.needsDisplay = true
 
-        selectionView.onConfirm = { [weak self] selection, annotations, transform in
-            self?.onConfirm?(selection, annotations, transform)
+        selectionView.onConfirm = { [weak self] selection, annotations, transform, watermark in
+            self?.onConfirm?(selection, annotations, transform, watermark)
         }
-        selectionView.onSave = { [weak self] selection, annotations, transform in
-            self?.onSave?(selection, annotations, transform)
+        selectionView.onSave = { [weak self] selection, annotations, transform, watermark in
+            self?.onSave?(selection, annotations, transform, watermark)
         }
-        selectionView.onPin = { [weak self] selection, annotations, transform in
-            self?.onPin?(selection, annotations, transform)
+        selectionView.onPin = { [weak self] selection, annotations, transform, watermark in
+            self?.onPin?(selection, annotations, transform, watermark)
         }
-        selectionView.onCopy = { [weak self] selection, annotations, transform in
-            self?.onCopy?(selection, annotations, transform)
+        selectionView.onCopy = { [weak self] selection, annotations, transform, watermark in
+            self?.onCopy?(selection, annotations, transform, watermark)
         }
         selectionView.onCancel = { [weak self] in
             self?.onCancel?()

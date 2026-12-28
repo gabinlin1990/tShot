@@ -1,6 +1,6 @@
 import Cocoa
 
-/// 一张截图编辑中的「文档内容」：选区 + 标注 + 整图变换。
+/// 一张截图编辑中的「文档内容」：选区 + 标注 + 整图变换 + 水印（按图独立）。
 /// 也是撤销/重做快照（`HistoryStack<AnnotationDocument>`）的记录单元——
 /// 只含文档，不含工具栏 / 选中 / 色盘 / 工具样式等交互状态。
 struct AnnotationDocument: Equatable {
@@ -8,6 +8,8 @@ struct AnnotationDocument: Equatable {
     var annotations: [Annotation]
     /// 整图旋转 / 翻转（导出时作用在最终合成图上）；老调用点不传即恒等变换
     var outputTransform: OutputTransform = .identity
+    /// 这张图的水印（默认 nil = 没有水印；新图不自动加水印）
+    var watermark: Watermark? = nil
 
     /// 按稳定 id 找标注所在下标（不依赖数组顺序，增删/撤销都不会错位）
     func index(of id: Annotation.ID) -> Int? {

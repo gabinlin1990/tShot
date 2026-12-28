@@ -577,27 +577,27 @@ final class CaptureFlowController {
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.performMultiWindowOCR(ownerIndex: index)
             }
-            view.onConfirm = { [weak self, weak view] viewRect, annotations, transform in
+            view.onConfirm = { [weak self, weak view] viewRect, annotations, transform, watermark in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.performConfirm(ownerIndex: index, viewRect: viewRect, annotations: annotations,
-                                    transform: transform)
+                                    transform: transform, watermark: watermark)
             }
-            view.onPin = { [weak self, weak view] viewRect, annotations, transform in
+            view.onPin = { [weak self, weak view] viewRect, annotations, transform, watermark in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.performPin(ownerIndex: index, viewRect: viewRect, annotations: annotations,
-                                transform: transform)
+                                transform: transform, watermark: watermark)
             }
             // ⌘C：强制复制到剪贴板（不受「确认动作」设置影响），复制后关遮罩
-            view.onCopy = { [weak self, weak view] viewRect, annotations, transform in
+            view.onCopy = { [weak self, weak view] viewRect, annotations, transform, watermark in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.performCopy(ownerIndex: index, viewRect: viewRect, annotations: annotations,
-                                 transform: transform)
+                                 transform: transform, watermark: watermark)
             }
             // 保存：保存面板要能在取消后回到遮罩继续编辑，所以只合成、不关遮罩
-            view.onSave = { [weak self, weak view] viewRect, annotations, transform in
+            view.onSave = { [weak self, weak view] viewRect, annotations, transform, watermark in
                 guard let self, let view, let index = self.maskIndex(of: view) else { return }
                 self.performSave(ownerIndex: index, viewRect: viewRect, annotations: annotations,
-                                 transform: transform)
+                                 transform: transform, watermark: watermark)
             }
             // 注意：这里只弱引用 window，不要捕获整屏冻结图（item / image）；
             // 否则 MaskWindow → contentView(SelectionView) → 闭包 → MaskWindow 形成环，
@@ -760,6 +760,8 @@ final class CaptureFlowController {
         let sourceImage: CGImage
         let canvasSize: CGSize
         let annotations: [Annotation]
+        /// 这块屏上这张图的水印（「分别当两次截图」时各存各的）
+        let watermark: Watermark?
     }
 
     private struct CrossScreenResult {
@@ -773,7 +775,8 @@ final class CaptureFlowController {
     /// - 分别当两次截图 → 每块屏各 1 张（按选择顺序，各自用自己视图的整图变换）。
     /// 不足两块屏 / 都不在跨屏会话 → nil（走原单屏链路，行为不变）。
     private func crossScreenResults(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                                    transform: OutputTransform) throws -> CrossScreenResult? {
+                                    transform: OutputTransform,
+                                    watermark: Watermark?) throws -> CrossScreenResult? {
         guard maskTargets.indices.contains(ownerIndex) else { return nil }
         var pieces: [CrossScreenPiece] = []
         for (index, target) in maskTargets.enumerated() {
@@ -783,14 +786,17 @@ final class CaptureFlowController {
             let viewRectForView: CGRect
             let annotationsForView: [Annotation]
             let transformForView: OutputTransform
+            let watermarkForView: Watermark?
             if index == ownerIndex {
                 viewRectForView = viewRect
                 annotationsForView = annotations
                 transformForView = transform
+                watermarkForView = watermark
             } else {
                 viewRectForView = view.selection
                 annotationsForView = view.annotations
                 transformForView = view.outputTransform
+                watermarkForView = view.watermark
             }
             guard SelectionGeometry.isValid(viewRectForView) else { continue }
             guard let globalRect = globalRect(ownerIndex: index, viewRect: viewRectForView) else {
@@ -803,7 +809,8 @@ final class CaptureFlowController {
                 throw CaptureError.cropFailed
             }
             let rendered = AnnotationRenderer.render(on: cropped, selection: viewRectForView,
-                                                     annotations: annotationsForView)
+                                                     annotations: annotationsForView,
+                                                     watermark: watermarkForView)
             pieces.append(CrossScreenPiece(index: index, screenDisplayID: target.screen.displayID,
                                            screenFrame: target.screen.frame,
                                            viewRect: viewRectForView, globalRect: globalRect,
@@ -811,7 +818,8 @@ final class CaptureFlowController {
                                            unannotatedImage: cropped,
                                            sourceImage: target.snapshot.previewImage,
                                            canvasSize: target.view.bounds.size,
-                                           annotations: annotationsForView))
+                                           annotations: annotationsForView,
+                                           watermark: watermarkForView))
         }
         guard pieces.count >= 2 else { return nil }
 
@@ -846,7 +854,8 @@ final class CaptureFlowController {
                 let draft = CaptureDocumentDraft(canvasSize: piece.canvasSize,
                                                  selection: piece.viewRect,
                                                  annotations: piece.annotations,
-                                                 transform: piece.transform)
+                                                 transform: piece.transform,
+                                                 watermark: piece.watermark)
                 return finishedComposition(image: piece.image, selection: piece.globalRect,
                                            transform: piece.transform,
                                            document: draft, sourceImage: piece.sourceImage)
@@ -895,7 +904,8 @@ final class CaptureFlowController {
                 combinedDraft = CaptureDocumentDraft(canvasSize: canvasPoints,
                                                      selection: CGRect(origin: .zero, size: canvasPoints),
                                                      annotations: canvasAnnotations,
-                                                     transform: transform)
+                                                     transform: transform,
+                                                     watermark: watermark)
                 combinedSource = base
             }
         }
@@ -939,27 +949,28 @@ final class CaptureFlowController {
     /// - 跨屏截图（两块屏各一个选区）：拼成一张 / 分别当两次，走同一套确认动作
     /// 入口同步占住 `isFinalizing`，异步编码 / 写盘 / 保存面板期间连按都会被挡住，完成后复位。
     private func performConfirm(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                                transform: OutputTransform) {
+                                transform: OutputTransform, watermark: Watermark?) {
         guard !isFinalizing else { return }
         isFinalizing = true
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.isFinalizing = false }
             await self.confirmNow(ownerIndex: ownerIndex, viewRect: viewRect,
-                                  annotations: annotations, transform: transform)
+                                  annotations: annotations, transform: transform, watermark: watermark)
         }
     }
 
     @MainActor
     private func confirmNow(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                            transform: OutputTransform) async {
+                            transform: OutputTransform, watermark: Watermark?) async {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
             do {
                 let preferences = OutputPreferencesStore.load()
                 let result = try await composeMultiWindowFinalImage(ownerIndex: ownerIndex,
                                                                      viewRect: viewRect,
                                                                      annotations: annotations,
-                                                                     transform: transform)
+                                                                     transform: transform,
+                                                                     watermark: watermark)
                 if preferences.confirmAction == .save {
                     captureLogger.info("确认截图（多窗口 / 保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                     _ = await promptSave(result.image, pointSize: result.pointSize,
@@ -978,7 +989,8 @@ final class CaptureFlowController {
         }
         do {
             if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
-                                                  annotations: annotations, transform: transform) {
+                                                  annotations: annotations, transform: transform,
+                                                  watermark: watermark) {
                 let preferences = OutputPreferencesStore.load()
                 if preferences.confirmAction == .save {
                     await promptSaveCrossScreen(cross.images, record: cross.lastSelection)
@@ -1006,7 +1018,8 @@ final class CaptureFlowController {
                 }
                 let result = try composeFinalImage(targets: maskTargets, ownerIndex: ownerIndex,
                                                    globalRect: globalRect, viewRect: viewRect,
-                                                   annotations: annotations, transform: transform)
+                                                   annotations: annotations, transform: transform,
+                                                   watermark: watermark)
                 captureLogger.info("确认截图（保存）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                 // 保存成功后才记「上次选区」（取消保存面板不该把没确认过的选区记进去）
                 let record = maskTargets.indices.contains(ownerIndex)
@@ -1016,7 +1029,8 @@ final class CaptureFlowController {
                                      document: result.document, sourceImage: result.sourceImage)
             } else {
                 let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
-                                                 annotations: annotations, transform: transform)
+                                                 annotations: annotations, transform: transform,
+                                                 watermark: watermark)
                 captureLogger.info("确认截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                 await performConfirmAction(image: result.image, pointSize: result.pointSize,
                                            screenRect: result.globalRect,
@@ -1029,26 +1043,27 @@ final class CaptureFlowController {
 
     /// ⌘C 强制复制：合成后关遮罩，固定走「复制到剪贴板」（其余自动保存 / 暂存 / 通知照旧）
     private func performCopy(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                             transform: OutputTransform) {
+                             transform: OutputTransform, watermark: Watermark?) {
         guard !isFinalizing else { return }
         isFinalizing = true
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.isFinalizing = false }
             await self.copyNow(ownerIndex: ownerIndex, viewRect: viewRect,
-                               annotations: annotations, transform: transform)
+                               annotations: annotations, transform: transform, watermark: watermark)
         }
     }
 
     @MainActor
     private func copyNow(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                         transform: OutputTransform) async {
+                         transform: OutputTransform, watermark: Watermark?) async {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
             do {
                 let result = try await composeMultiWindowFinalImage(ownerIndex: ownerIndex,
                                                                      viewRect: viewRect,
                                                                      annotations: annotations,
-                                                                     transform: transform)
+                                                                     transform: transform,
+                                                                     watermark: watermark)
                 closeMaskWindows()
                 captureLogger.info("复制截图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
                 await performConfirmAction(image: result.image, pointSize: result.pointSize,
@@ -1061,7 +1076,8 @@ final class CaptureFlowController {
         }
         do {
             if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
-                                                  annotations: annotations, transform: transform) {
+                                                  annotations: annotations, transform: transform,
+                                                  watermark: watermark) {
                 closeMaskWindows()
                 if let record = cross.lastSelection { saveLastSelection(record) }
                 for result in cross.images {
@@ -1078,7 +1094,8 @@ final class CaptureFlowController {
         }
         do {
             let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
-                                             annotations: annotations, transform: transform)
+                                             annotations: annotations, transform: transform,
+                                             watermark: watermark)
             captureLogger.info("复制截图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
             await performConfirmAction(image: result.image, pointSize: result.pointSize,
                                        screenRect: result.globalRect, forcedAction: .copy,
@@ -1090,26 +1107,27 @@ final class CaptureFlowController {
 
     /// 工具栏贴图：合成完立刻关遮罩，把图钉在屏幕上（多窗口走异步合成）
     private func performPin(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                            transform: OutputTransform) {
+                            transform: OutputTransform, watermark: Watermark?) {
         guard !isFinalizing else { return }
         isFinalizing = true
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.isFinalizing = false }
             await self.pinNow(ownerIndex: ownerIndex, viewRect: viewRect,
-                              annotations: annotations, transform: transform)
+                              annotations: annotations, transform: transform, watermark: watermark)
         }
     }
 
     @MainActor
     private func pinNow(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                        transform: OutputTransform) async {
+                        transform: OutputTransform, watermark: Watermark?) async {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
             do {
                 let result = try await composeMultiWindowFinalImage(ownerIndex: ownerIndex,
                                                                      viewRect: viewRect,
                                                                      annotations: annotations,
-                                                                     transform: transform)
+                                                                     transform: transform,
+                                                                     watermark: watermark)
                 closeMaskWindows()
                 PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
                 captureLogger.info("已贴图（多窗口）: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
@@ -1124,7 +1142,8 @@ final class CaptureFlowController {
         }
         do {
             if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
-                                                  annotations: annotations, transform: transform) {
+                                                  annotations: annotations, transform: transform,
+                                                  watermark: watermark) {
                 closeMaskWindows()
                 if let record = cross.lastSelection { saveLastSelection(record) }
                 for result in cross.images {
@@ -1144,7 +1163,8 @@ final class CaptureFlowController {
         }
         do {
             let result = try composeAndClose(ownerIndex: ownerIndex, viewRect: viewRect,
-                                             annotations: annotations, transform: transform)
+                                             annotations: annotations, transform: transform,
+                                             watermark: watermark)
             PinManager.shared.pin(image: result.image, pointSize: result.pointSize, near: result.globalRect)
             captureLogger.info("已贴图: \(result.image.width)×\(result.image.height)（标注 \(annotations.count) 个）")
             let entryID = await addToShelf(image: result.image, pointSize: result.pointSize,
@@ -1158,26 +1178,27 @@ final class CaptureFlowController {
 
     /// 工具栏保存：只合成、不关遮罩（保存面板取消后回来继续编辑；多窗口走异步合成）
     private func performSave(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                             transform: OutputTransform) {
+                             transform: OutputTransform, watermark: Watermark?) {
         guard !isFinalizing else { return }
         isFinalizing = true
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.isFinalizing = false }
             await self.saveNow(ownerIndex: ownerIndex, viewRect: viewRect,
-                               annotations: annotations, transform: transform)
+                               annotations: annotations, transform: transform, watermark: watermark)
         }
     }
 
     @MainActor
     private func saveNow(ownerIndex: Int, viewRect: CGRect, annotations: [Annotation],
-                         transform: OutputTransform) async {
+                         transform: OutputTransform, watermark: Watermark?) async {
         if isMultiWindowOwner(ownerIndex: ownerIndex) {
             do {
                 let result = try await composeMultiWindowFinalImage(ownerIndex: ownerIndex,
                                                                      viewRect: viewRect,
                                                                      annotations: annotations,
-                                                                     transform: transform)
+                                                                     transform: transform,
+                                                                     watermark: watermark)
                 _ = await promptSave(result.image, pointSize: result.pointSize,
                                      document: result.document, sourceImage: result.sourceImage)
             } catch {
@@ -1187,7 +1208,8 @@ final class CaptureFlowController {
         }
         do {
             if let cross = try crossScreenResults(ownerIndex: ownerIndex, viewRect: viewRect,
-                                                  annotations: annotations, transform: transform) {
+                                                  annotations: annotations, transform: transform,
+                                                  watermark: watermark) {
                 await promptSaveCrossScreen(cross.images, record: cross.lastSelection)
                 return
             }
@@ -1199,7 +1221,8 @@ final class CaptureFlowController {
         do {
             let result = try composeFinalImage(targets: maskTargets, ownerIndex: ownerIndex,
                                                globalRect: globalRect, viewRect: viewRect,
-                                               annotations: annotations, transform: transform)
+                                               annotations: annotations, transform: transform,
+                                               watermark: watermark)
             _ = await promptSave(result.image, pointSize: result.pointSize,
                                  document: result.document, sourceImage: result.sourceImage)
         } catch {
@@ -1407,12 +1430,14 @@ final class CaptureFlowController {
     @MainActor
     private func composeMultiWindowFinalImage(ownerIndex: Int, viewRect: CGRect,
                                               annotations: [Annotation],
-                                              transform: OutputTransform) async throws -> ComposedImage {
+                                              transform: OutputTransform,
+                                              watermark: Watermark? = nil) async throws -> ComposedImage {
         guard maskTargets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
         let owner = maskTargets[ownerIndex]
         if owner.view.multiWindowOutputMode == .masked {
             let base = try composeMultiWindowMaskedBase(ownerIndex: ownerIndex)
-            let rendered = AnnotationRenderer.render(on: base.image, selection: viewRect, annotations: annotations)
+            let rendered = AnnotationRenderer.render(on: base.image, selection: viewRect,
+                                                     annotations: annotations, watermark: watermark)
             // 按实际遮罩出图：未标注底图（冻结屏按选中窗口遮罩出的画布）作源图；
             // 标注从遮罩视图坐标平移到画布点坐标（canvas 原点 = 视图里选区左下角），之后可历史回编辑
             var draft: CaptureDocumentDraft?
@@ -1423,7 +1448,8 @@ final class CaptureFlowController {
                     canvasSize: canvasSize,
                     selection: CGRect(origin: .zero, size: canvasSize),
                     annotations: annotations.map { $0.mapped(by: translation) },
-                    transform: transform
+                    transform: transform,
+                    watermark: watermark
                 )
             }
             return finishedComposition(image: rendered, selection: base.globalRect, transform: transform,
@@ -1448,7 +1474,8 @@ final class CaptureFlowController {
                 // 画在窗口内的标注落在窗口图对应位置（窗口外的标注被裁掉，不会串到别的窗口）
                 annotated[target.windowID] = AnnotationRenderer.render(on: image,
                                                                        selection: fullViewRect,
-                                                                       annotations: annotations)
+                                                                       annotations: annotations,
+                                                                       watermark: watermark)
             } else {
                 annotated[target.windowID] = image
             }
@@ -1480,7 +1507,8 @@ final class CaptureFlowController {
                     canvasSize: canvasPoints,
                     selection: CGRect(origin: .zero, size: canvasPoints),
                     annotations: canvasAnnotations,
-                    transform: transform
+                    transform: transform,
+                    watermark: watermark
                 )
                 documentDraft = draft
                 // 全画布无标注无变换：源图就是成品本身，不重复存一张平铺底图
@@ -1705,6 +1733,7 @@ final class CaptureFlowController {
             let view = target.view
             view.crossScreenSelectionBlocked = false
             view.allowsMultiWindowPicking = true
+            view.closeWatermarkPanel()
             view.onConfirm = nil
             view.onSave = nil
             view.onLongCapture = nil
@@ -1742,7 +1771,8 @@ final class CaptureFlowController {
     /// 用户看到的效果还是"一确认遮罩就消失"（跟以前一样）。
     private func composeAndClose(ownerIndex: Int, viewRect: CGRect,
                                  annotations: [Annotation],
-                                 transform: OutputTransform = .identity) throws -> ComposedImage {
+                                 transform: OutputTransform = .identity,
+                                 watermark: Watermark? = nil) throws -> ComposedImage {
         guard let globalRect = globalRect(ownerIndex: ownerIndex, viewRect: viewRect) else {
             throw CaptureError.cropFailed
         }
@@ -1752,7 +1782,8 @@ final class CaptureFlowController {
         }
         closeMaskWindows()
         return try composeFinalImage(targets: targets, ownerIndex: ownerIndex, globalRect: globalRect,
-                                     viewRect: viewRect, annotations: annotations, transform: transform)
+                                     viewRect: viewRect, annotations: annotations, transform: transform,
+                                     watermark: watermark)
     }
 
     /// 视图坐标（某块屏的遮罩视图）→ 窗口坐标 → 屏幕（全局）坐标
@@ -1773,7 +1804,8 @@ final class CaptureFlowController {
     ///   - transform: 导出前的整图变换（旋转 / 翻转）——只在最后一步作用在合成图上
     private func composeFinalImage(targets: [MaskTarget], ownerIndex: Int, globalRect: CGRect,
                                    viewRect: CGRect, annotations: [Annotation],
-                                   transform: OutputTransform = .identity) throws -> ComposedImage {
+                                   transform: OutputTransform = .identity,
+                                   watermark: Watermark? = nil) throws -> ComposedImage {
         guard targets.indices.contains(ownerIndex) else { throw CaptureError.cropFailed }
         let owner = targets[ownerIndex]
 
@@ -1797,8 +1829,9 @@ final class CaptureFlowController {
             ), let cropped = owner.snapshot.croppedImage(pixelRect: cropRect) else {
                 throw CaptureError.cropFailed
             }
-            let image = AnnotationRenderer.render(on: cropped, selection: viewRect, annotations: annotations)
-            // 单屏普通截图：存「整屏冻结源图 + 选区 + 矢量标注 + 变换」的可编辑文档
+            let image = AnnotationRenderer.render(on: cropped, selection: viewRect,
+                                                  annotations: annotations, watermark: watermark)
+            // 单屏普通截图：存「整屏冻结源图 + 选区 + 矢量标注 + 变换 + 水印」的可编辑文档
             let canvasSize = owner.view.bounds.size
             let canvasRect = CGRect(origin: .zero, size: canvasSize)
             var draft: CaptureDocumentDraft?
@@ -1808,7 +1841,8 @@ final class CaptureFlowController {
                 let documentDraft = CaptureDocumentDraft(canvasSize: canvasSize,
                                                           selection: viewRect,
                                                           annotations: annotations,
-                                                          transform: transform)
+                                                          transform: transform,
+                                                          watermark: watermark)
                 draft = documentDraft
                 // 全画布 + 无标注 + 无变换：源图就是成品，不重复存一张整屏源图
                 sourceImage = documentDraft.isPristineFullCanvas ? nil : owner.snapshot.previewImage
@@ -1832,7 +1866,7 @@ final class CaptureFlowController {
         // 标注只有起始屏那一份（坐标是起始屏视图的局部坐标）：乘上跨屏方案的仿射变换烧进画布
         let annotationTransform = CrossScreenCompose.annotationTransform(plan: plan, screenFrame: owner.screen.frame)
         let image = AnnotationRenderer.render(on: stitched, transform: annotationTransform,
-                                              annotations: annotations)
+                                              annotations: annotations, watermark: watermark)
         captureLogger.info("跨屏合成: \(plan.pieces.count) 块屏 → \(image.width)×\(image.height)px")
         return finishedComposition(image: image, selection: plan.selection, transform: transform)
     }
