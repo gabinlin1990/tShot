@@ -458,6 +458,29 @@ func runSelectionShortcutsTests() -> Int {
                                     isMultiWindowPicking: false, hasValidSelection: false),
                    "框选要识别的区域 · 松手自动识别 · ESC 取消", "中文：遮罩操作提示（全局 OCR）")
 
+    // 操作提示分段（键帽）：键名单独成段、拼起来与纯文本完全一致
+    tb.expectEqual(SC.operationHintSegments(isRecordingPicker: false, autoOCR: false,
+                                            isMultiWindowPicking: false, hasValidSelection: true),
+                   [.key("↩"), .text(" 确认 · "), .key("?"), .text(" 快捷键 · "), .key("ESC"), .text(" 取消")],
+                   "操作提示分段：已框选 = 键帽 / 文字交替")
+    tb.expectEqual(SC.operationHintSegments(isRecordingPicker: false, autoOCR: false,
+                                            isMultiWindowPicking: false, hasValidSelection: false),
+                   [.text("拖拽框选区域 · 单击选窗口 · 按住 Shift 选多窗口 · "),
+                    .key("?"), .text(" 快捷键 · "), .key("ESC"), .text(" 取消")],
+                   "操作提示分段：未框选（Shift 只是说明文字，不画键帽）")
+    tb.expectEqual(SC.operationHintSegments(isRecordingPicker: true, autoOCR: false,
+                                            isMultiWindowPicking: false, hasValidSelection: false),
+                   [.text("拖拽框选录制区域 · "), .key("ESC"), .text(" 取消")],
+                   "操作提示分段：录制选区")
+    tb.expectEqual(SC.operationHintSegments(isRecordingPicker: false, autoOCR: false,
+                                            isMultiWindowPicking: true, hasValidSelection: false),
+                   [.text("点击窗口 / 桌面切换选择 · 松开 Shift 完成 · "), .key("ESC"), .text(" 取消")],
+                   "操作提示分段：Shift 多窗口点选")
+    tb.expectEqual(SC.operationHintSegments(isRecordingPicker: false, autoOCR: true,
+                                            isMultiWindowPicking: false, hasValidSelection: false),
+                   [.text("框选要识别的区域 · 松手自动识别 · "), .key("ESC"), .text(" 取消")],
+                   "操作提示分段：全局 OCR")
+
     L10n.language = .english
     for command in SC.allCommands {
         let title = SC.title(for: command)

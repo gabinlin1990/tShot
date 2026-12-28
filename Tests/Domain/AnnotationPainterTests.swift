@@ -376,23 +376,28 @@ func runAnnotationPainterTests() -> Int {
               "测量线：终点处有竖向刻度（在线身下方 2 点）")
     tb.expect(paintIsWhite(paintPixel(shapePixels, width: 48, height: 48, x: 28, y: 18)),
               "对照：普通直线同样位置没有刻度")
-    // 数值标签（默认位置在线身上方）：底块是标注色实心块，数字用反差色（白）
+    // 数值标签（默认位置在线身上方）：背景透明（不铺实心底块），标注色文字（带反差描边）
     let measureLayout = MeasureAnnotation.labelLayout(from: measureFrom, to: measureTo, lineWidth: 2,
                                                       pixelScale: 1, placement: nil)
     tb.expectEqual(measureLayout.metrics.text, "36 px", "48 画布下的 36 点横线 → 标签 36 px")
     let labelRect = measureLayout.rect
     let labelLeftProbe = paintPixel(measurePixels, width: 48, height: 48,
-                                    x: Int(labelRect.minX.rounded()) + 2,
+                                    x: Int(labelRect.minX.rounded()) + 1,
                                     y: Int(labelRect.midY.rounded()))
-    tb.expect(paintIsRed(labelLeftProbe),
-              "测量标签有可读性底块（标注色实心，左侧内边距处为红）")
+    tb.expect(paintIsWhite(labelLeftProbe),
+              "测量标签背景透明（左侧内边距处透出画布底色，不再是实心块）")
     tb.expect(labelRect.minY > 20 + 1, "默认标签整块落在线身上方（不压线）")
-    var labelHasContrastText = false
+    var labelHasRedText = false
     for x in Int(labelRect.minX.rounded())..<Int(labelRect.maxX.rounded()) {
-        let probe = paintPixel(measurePixels, width: 48, height: 48, x: x, y: Int(labelRect.midY.rounded()) + 3)
-        if paintIsWhite(probe) { labelHasContrastText = true; break }
+        for y in Int(labelRect.minY.rounded())..<Int(labelRect.maxY.rounded()) {
+            if paintIsRed(paintPixel(measurePixels, width: 48, height: 48, x: x, y: y)) {
+                labelHasRedText = true
+                break
+            }
+        }
+        if labelHasRedText { break }
     }
-    tb.expect(labelHasContrastText, "标签里有反差色（白）数字笔画")
+    tb.expect(labelHasRedText, "标签用标注色（红）写字")
 
     // 每点像素数来自「视图坐标 → 源图像素」映射：2x 口径下同一个 36 点 → 72 px（标签按现算的口径变宽）
     let retinaLayout = MeasureAnnotation.labelLayout(from: measureFrom, to: measureTo, lineWidth: 2,
@@ -425,14 +430,32 @@ func runAnnotationPainterTests() -> Int {
                                                       pixelScale: 1, placement: MeasureLabelPlacement(along: 0.5, offset: -10))
     let rotatedPixels = drawMeasure(placement: MeasureLabelPlacement(along: 0.5, offset: -10), rotate90: true)
     let deviceCenter = CGPoint(x: 48 - draggedLayout.center.y, y: draggedLayout.center.x)
-    tb.expect(paintIsRed(paintPixel(rotatedPixels, width: 48, height: 48,
-                                    x: Int(deviceCenter.x - draggedLayout.rect.width / 2) + 2,
-                                    y: Int(deviceCenter.y))),
-              "旋转 90° 导出：标签底块仍是水平长条（没被 CTM 带歪）")
-    tb.expect(paintIsWhite(paintPixel(rotatedPixels, width: 48, height: 48,
-                                      x: Int(deviceCenter.x),
-                                      y: Int(deviceCenter.y - draggedLayout.rect.width / 2) + 2)),
-              "旋转 90° 导出：标签没有跟着转成竖条")
+    let rotatedLabelRect = CGRect(x: deviceCenter.x - draggedLayout.rect.width / 2,
+                                  y: deviceCenter.y - draggedLayout.rect.height / 2,
+                                  width: draggedLayout.rect.width,
+                                  height: draggedLayout.rect.height)
+    var rotatedHasRedText = false
+    for x in Int(rotatedLabelRect.minX.rounded())..<Int(rotatedLabelRect.maxX.rounded()) {
+        for y in Int(rotatedLabelRect.minY.rounded())..<Int(rotatedLabelRect.maxY.rounded()) {
+            if paintIsRed(paintPixel(rotatedPixels, width: 48, height: 48, x: x, y: y)) {
+                rotatedHasRedText = true
+                break
+            }
+        }
+        if rotatedHasRedText { break }
+    }
+    tb.expect(rotatedHasRedText, "旋转 90° 导出：标签文字仍落在水平长条范围内（没被 CTM 带歪）")
+    var rotatedVerticalHasRed = false
+    for x in Int(deviceCenter.x.rounded() - 2)...Int(deviceCenter.x.rounded() + 2) {
+        for y in Int(deviceCenter.y.rounded() + draggedLayout.rect.width / 2 - 3)...Int(deviceCenter.y.rounded() + draggedLayout.rect.width / 2) {
+            if paintIsRed(paintPixel(rotatedPixels, width: 48, height: 48, x: x, y: y)) {
+                rotatedVerticalHasRed = true
+                break
+            }
+        }
+        if rotatedVerticalHasRed { break }
+    }
+    tb.expect(!rotatedVerticalHasRed, "旋转 90° 导出：标签没有跟着转成竖条（水平标签之外没有红字）")
 
     // 导出路径（AnnotationRenderer）：测量线的刻度与数值标签照样烧进图里
     let exportBase = paintMakeImage(width: 48, height: 48) { _ in }
@@ -445,10 +468,17 @@ func runAnnotationPainterTests() -> Int {
     let exportedPixels = paintPixels(of: exportedMeasure)
     tb.expect(paintIsBlue(paintPixel(exportedPixels, width: 48, height: 48, x: 6, y: 22)),
               "导出：测量线两端刻度也烧进图里")
-    tb.expect(paintIsBlue(paintPixel(exportedPixels, width: 48, height: 48,
-                                     x: Int(labelRect.minX.rounded()) + 2,
-                                     y: Int(labelRect.midY.rounded()))),
-              "导出：数值标签底块也烧进图里（与预览同一份实现）")
+    var exportedHasBlueText = false
+    for x in Int(labelRect.minX.rounded())..<Int(labelRect.maxX.rounded()) {
+        for y in Int(labelRect.minY.rounded())..<Int(labelRect.maxY.rounded()) {
+            if paintIsBlue(paintPixel(exportedPixels, width: 48, height: 48, x: x, y: y)) {
+                exportedHasBlueText = true
+                break
+            }
+        }
+        if exportedHasBlueText { break }
+    }
+    tb.expect(exportedHasBlueText, "导出：数值标签文字也烧进图里（与预览同一份实现）")
 
     if tb.failures == 0 {
         print("✅ AnnotationPainter \(tb.checks) 项断言全部通过")

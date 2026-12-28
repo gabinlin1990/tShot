@@ -148,7 +148,7 @@ func runL10nTooltipTests() -> Int {
     // MARK: 5) 新增界面语言译文表（每个语言 854 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 854, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 896, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -240,6 +240,37 @@ func runL10nTooltipTests() -> Int {
         }
     }
     tb.expect(allUpdateCheckingTranslated, "新增文案（检查更新轻提示）9 种语言均有译文")
+    // 快捷键速查浮层（卡片标题 + 各页面条目）新增 42 条文案：9 种语言都有译文（不是回退英文）
+    let shortcutHelpPairs: [(String, String)] = [
+        ("选区工具", "Selection tools"), ("选区操作", "Selection actions"), ("遮罩微调", "Nudge & edit"),
+        ("移动选区或标注", "Move selection or annotation"), ("大步移动（10 点）", "Move by 10 pt"),
+        ("复制选中标注", "Duplicate selected annotation"), ("删除选中标注", "Delete selected annotation"),
+        ("数值输入选区", "Edit selection numerically"), ("数值输入", "Numeric input"),
+        ("切换字段", "Switch field"), ("应用", "Apply"), ("文字编辑", "Text editing"),
+        ("结束编辑并保留文字", "Finish editing and keep text"), ("换行", "New line"),
+        ("贴图窗口", "Pinned image"), ("不透明度 ±10%", "Opacity ±10%"), ("移动 1 点", "Move 1 pt"),
+        ("移动 10 点", "Move 10 pt"), ("关闭贴图", "Close pinned image"), ("历史截图窗口", "History window"),
+        ("移动选择", "Move selection"), ("跳到开头 / 结尾", "Jump to first / last"), ("翻页", "Page up / down"),
+        ("预览原图", "Quick Look preview"), ("编辑截图", "Edit screenshot"), ("识别文字", "Recognize text"),
+        ("删除选中", "Delete selected"), ("切换焦点", "Move focus"), ("切换控件", "Switch control"),
+        ("按下当前控件", "Activate current control"), ("取消录制选区", "Cancel recording selection"),
+        ("录屏预览与裁剪", "Recording preview & trim"), ("播放 / 暂停", "Play / pause"),
+        ("切换把手或控件", "Switch handle or control"), ("切换裁剪把手", "Switch trim handle"),
+        ("微调裁剪边界", "Nudge trim boundary"), ("粗调裁剪边界", "Coarse nudge trim boundary"),
+        ("丢弃录屏", "Discard recording"), ("OCR 结果与译文", "OCR & translation"), ("复制全部", "Copy all"),
+        ("关闭浮窗", "Close panel"), ("取消取色", "Cancel color picking")
+    ]
+    var allShortcutHelpTranslated = true
+    for lang in L10nCatalog.languages {
+        for (zh, en) in shortcutHelpPairs {
+            guard let value = L10nCatalog.translation(for: zh + "\u{1F}" + en, language: lang),
+                  !value.isEmpty, value != en else {
+                allShortcutHelpTranslated = false
+                break
+            }
+        }
+    }
+    tb.expect(allShortcutHelpTranslated, "新增文案（快捷键速查 42 条）9 种语言均有译文")
     tb.expectEqual(L10nCatalog.translation(for: "重试\u{1F}Retry", language: "ja"), "再試行", "日文：重试 → 再試行")
     tb.expectEqual(L10nCatalog.translation(for: "截图\u{1F}Capture", language: "ja"), "キャプチャ", "日文：截图 → キャプチャ")
     tb.expectEqual(L10nCatalog.translation(for: "已保存 %@\u{1F}Saved %@", language: "ru")?.contains("%@"), true, "俄文保留占位符")

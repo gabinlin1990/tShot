@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 优化（标尺标签透明背景 + 速查浮层卡片化（按页面分组）+ 底部操作提示键帽）
+
+- **标尺（测量线）数值标签透明**：去掉标注色实心圆角底块，改标注色文字 + 反差色 8 向描边（halo），背景透明不挡画面；`MeasureAnnotation.labelOutlineWidth = 1.25`（halo 偏移半径）；`AnnotationPainter` 尺寸标签 / CTM 旋转仍照旧
+- **快捷键速查浮层重做**（对齐 iShot 的卡片分组思路，但不照抄）：新增 `Domain/ShortcutHelpCatalog.swift` 内容目录，**11 张卡片覆盖所有页面**——选区工具 / 选区操作 / 遮罩微调 / 数值输入 / 文字编辑 / 贴图窗口 / 历史截图窗口 / 录制控制条 / 录屏预览与裁剪 / OCR 结果与译文 / 取色（遮罩两条键位实时取 `SelectionShortcuts` 当前绑定，其余为各窗口固定按键）；`ShortcutHelpLayoutBuilder` 改为两列等高卡片（面板最宽 840 / 圆角 16），卡片标题带 SF Symbol 图标、卡片内两列「白色键帽 + 说明」条目
+- **底部常驻操作提示升级**：13pt 文字 + 键名画成白色圆角键帽（`SelectionShortcuts.operationHintSegments` 分「键帽 / 文字」两段，`operationHint` 纯文本保持不变），面板高 26 → 32、内边距 12 → 16、距底 20 → 24；小屏超宽退化回整条截断文字
+- **文案**：速查新增 42 条文案，9 份译文表 854 → 896 条（卡片标题 + 各页面条目）
+- 测试：`SelectionOverlayLayoutTests` 182 → 626（速查卡片式布局：卡片互不重叠 / 图标标题条目键帽都在面板内 / 11 个页面分组齐全 / 工具与操作 26 条命令不重不漏）、`SelectionShortcutsTests` 509 → 514（操作提示分段键帽）、`L10nTooltipTests` 140 → 141（速查 42 条 9 种语言译文）、`AnnotationPainterTests` 62 项不变（标尺标签改断言透明背景 + 描边文字）；全量 70 组 / 8837 项；`docs/FEATURES.md`、`docs/USAGE.md`、`docs/TESTING.md` 同步
+
 ## [1.0.72] - 2026-12-28
 
 ### 修复（标尺改成开关，不再像个「直线」按钮）

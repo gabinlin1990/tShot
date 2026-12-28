@@ -166,7 +166,7 @@ enum AnnotationPainter {
         return scale.isFinite && scale > 0 ? scale : 1
     }
 
-    /// 测量线：线身（线型照生效）+ 两端短竖刻度 + 水平数值标签（带可读性底块）。
+    /// 测量线：线身（线型照生效）+ 两端短竖刻度 + 水平数值标签（无底块，标注色文字 + 反差色描边）。
     /// 数值 = 两端视图坐标距离 × 每点像素数，四舍五入取整；永远现算，不存进文档。
     private static func drawMeasureLine(from start: CGPoint, to end: CGPoint, annotation: Annotation,
                                         pixelScale: CGFloat, bounds: CGRect, in context: CGContext) {
@@ -197,7 +197,7 @@ enum AnnotationPainter {
         drawMeasureLabel(layout, color: color, in: context)
     }
 
-    /// 测量数值标签：标注色圆角底块 + 反差文字（跟文本标注的背景 / 边框装饰同一套思路）。
+    /// 测量数值标签：**背景透明**（不铺底块），标注色文字 + 反差色描边（halo）保证深浅底图都能读。
     /// **文字始终水平**：先把当前 CTM 的旋转 / 翻转 / 非等比缩放抵掉（只留一个统一缩放，
     /// 所以导出放大与画布旋转 / 翻转都不会把数字带歪）。
     private static func drawMeasureLabel(_ layout: MeasureAnnotation.LabelLayout, color: NSColor,
@@ -212,9 +212,6 @@ enum AnnotationPainter {
         let center = layout.center.applying(ctm)
         guard deviceScale.isFinite, deviceScale > 0, center.x.isFinite, center.y.isFinite else { return }
 
-        let rect = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
-        let textColor = TextBoxRenderer.contrastColor(for: color)
-
         context.saveGState()
         defer { context.restoreGState() }
         // 换到设备空间（抵消 CTM 的旋转 / 翻转 / 非等比缩放），再按统一缩放在标签中心作画
@@ -222,27 +219,30 @@ enum AnnotationPainter {
         context.translateBy(x: center.x, y: center.y)
         context.scaleBy(x: deviceScale, y: deviceScale)
 
-        // 可读性底块：标注色实心底 + 反差色细描边（深浅底图都看得清数字）
-        let path = TextBoxRenderer.decorationPath(for: rect, size: metrics.fontSize)
-        context.addPath(path)
-        context.setFillColor(color.cgColor)
-        context.fillPath()
-        context.addPath(path)
-        context.setStrokeColor(textColor.withAlphaComponent(0.4).cgColor)
-        context.setLineWidth(1)
-        context.strokePath()
-
-        // 文字（等宽数字，数值变化时不抖）
-        let attributed = NSAttributedString(string: metrics.text, attributes: [
+        // 文字（等宽数字，数值变化时不抖）：标注色字 + 反差色描边（halo）。
+        // halo 用 8 向偏移画反差色文字垫底，再叠标注色文字——比 CoreText strokeWidth 更可控、深浅底图都看得清。
+        let outlined = NSAttributedString(string: metrics.text, attributes: [
             .font: MeasureAnnotation.labelFont(size: metrics.fontSize),
-            .foregroundColor: textColor
+            .foregroundColor: color
         ])
-        let line = CTLineCreateWithAttributedString(attributed as CFAttributedString)
+        let halo = NSAttributedString(string: metrics.text, attributes: [
+            .font: MeasureAnnotation.labelFont(size: metrics.fontSize),
+            .foregroundColor: TextBoxRenderer.contrastColor(for: color)
+        ])
+        let haloLine = CTLineCreateWithAttributedString(halo as CFAttributedString)
+        let line = CTLineCreateWithAttributedString(outlined as CFAttributedString)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+        let origin = CGPoint(x: -width / 2, y: -(ascent - descent) / 2)
+        let haloRadius = MeasureAnnotation.labelOutlineWidth
         context.textMatrix = .identity
-        context.textPosition = CGPoint(x: -width / 2, y: -(ascent - descent) / 2)
+        for angle in stride(from: 0.0, to: Double.pi * 2, by: Double.pi / 4) {
+            context.textPosition = CGPoint(x: origin.x + haloRadius * CGFloat(cos(angle)),
+                                           y: origin.y + haloRadius * CGFloat(sin(angle)))
+            CTLineDraw(haloLine, context)
+        }
+        context.textPosition = origin
         CTLineDraw(line, context)
     }
 

@@ -1,4 +1,4 @@
-import CoreGraphics
+import Cocoa
 
 /// 遮罩上的小挂件布局（纯几何，可单测）：实时尺寸角标的位置。
 enum SelectionOverlayLayout {
@@ -77,10 +77,14 @@ enum SelectionOverlayLayout {
 
     // MARK: - 遮罩常驻操作提示（底部居中小胶囊）
 
-    static let operationHintHeight: CGFloat = 26
-    static let operationHintPaddingH: CGFloat = 12
-    static let operationHintBottomGap: CGFloat = 20
+    static let operationHintHeight: CGFloat = 32
+    static let operationHintPaddingH: CGFloat = 16
+    static let operationHintBottomGap: CGFloat = 24
     static let operationHintEdge: CGFloat = 12
+    /// 键帽内边距 / 圆角（键名画成小圆角块，比纯文字更显眼）
+    static let operationHintKeyPaddingH: CGFloat = 5
+    static let operationHintKeyPaddingV: CGFloat = 3
+    static let operationHintKeyCornerRadius: CGFloat = 5
 
     /// 常驻操作提示 frame：屏幕底部居中、距底边留 `operationHintBottomGap`，超宽夹回屏幕内
     static func operationHintFrame(textSize: CGSize, bounds: CGRect) -> CGRect {
@@ -202,78 +206,128 @@ enum SelectionToolbarHoverLayout {
     }
 }
 
-/// 快捷键速查浮层布局（纯几何，可单测）：居中两列（左工具 / 右操作）+ 标题 + 底部关闭提示。
+/// 快捷键速查浮层布局（纯几何，可单测）：卡片式分组（每个「页面 / 场景」一张圆角卡片，
+/// 卡片内两列「键帽 + 说明」条目），两列等高排布 + 顶部标题 + 底部关闭提示。
 struct ShortcutHelpLayout {
-    struct Row {
-        let command: SelectionShortcuts.Command
-        let titleRect: CGRect
+    struct Item {
+        let entry: ShortcutHelpEntry
+        /// 整个条目（键帽 + 说明）可占的格子
+        let chipRect: CGRect
+        /// 键帽（白色圆角块）
         let keyRect: CGRect
+        /// 说明文字
+        let titleRect: CGRect
+    }
+
+    struct Card {
+        let card: ShortcutHelpCard
+        let frame: CGRect
+        let iconRect: CGRect
+        let titleRect: CGRect
+        let items: [Item]
     }
 
     let panel: CGRect
     let titleRect: CGRect
-    let leftHeaderRect: CGRect
-    let rightHeaderRect: CGRect
-    let rows: [Row]
+    let cards: [Card]
     let footerRect: CGRect
 }
 
 enum ShortcutHelpLayoutBuilder {
-    static let panelWidth: CGFloat = 620
-    static let padding: CGFloat = 20
+    static let panelWidth: CGFloat = 840
+    static let padding: CGFloat = 18
     static let titleHeight: CGFloat = 24
-    static let headerHeight: CGFloat = 18
-    static let rowHeight: CGFloat = 24
-    static let columnGap: CGFloat = 28
-    static let footerHeight: CGFloat = 18
+    static let footerHeight: CGFloat = 16
     static let edge: CGFloat = 24
-    static let keyColumnWidth: CGFloat = 86
-    static let titleKeyGap: CGFloat = 8
+    static let columnGap: CGFloat = 12
+    static let cardGap: CGFloat = 10
+    static let cardPadding: CGFloat = 10
+    static let cardTitleHeight: CGFloat = 18
+    static let cardTitleGap: CGFloat = 4
+    static let rowHeight: CGFloat = 22
+    static let chipGap: CGFloat = 8
+    static let entriesPerRow = 2
+    static let keyHeight: CGFloat = 18
+    static let keyPaddingH: CGFloat = 6
+    static let keyMinWidth: CGFloat = 22
+    static let keyTitleGap: CGFloat = 6
+    static let iconSize: CGFloat = 13
+    static let iconTitleGap: CGFloat = 5
 
-    static let leftCommands: [SelectionShortcuts.Command] = SelectionShortcuts.toolCommands
-    static let rightCommands: [SelectionShortcuts.Command] = SelectionShortcuts.actionCommands
+    static let keyFont = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold)
+    static let entryFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+    static let cardTitleFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    static let helpTitleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    static let helpFooterFont = NSFont.systemFont(ofSize: 11, weight: .regular)
 
-    static func layout(in bounds: CGRect) -> ShortcutHelpLayout {
-        let maxRows = max(leftCommands.count, rightCommands.count)
-        let contentHeight = titleHeight + 6 + headerHeight + 4 + CGFloat(maxRows) * rowHeight + 12 + footerHeight
-        let desiredHeight = padding * 2 + contentHeight
+    /// 一张卡片的高度：上下内边距 + 标题行 + 间距 + 条目行数（每行两个）× 行高
+    static func cardHeight(entriesCount: Int) -> CGFloat {
+        let rows = (entriesCount + entriesPerRow - 1) / entriesPerRow
+        return cardPadding * 2 + cardTitleHeight + cardTitleGap + CGFloat(rows) * rowHeight
+    }
+
+    static func layout(in bounds: CGRect,
+                       cards: [ShortcutHelpCard] = ShortcutHelpCatalog.cards()) -> ShortcutHelpLayout {
         let width = min(panelWidth, max(bounds.width - edge * 2, 240))
+        let contentWidth = max(width - padding * 2, 0)
+        let cardWidth = max((contentWidth - columnGap) / 2, 0)
+
+        // 两列等高排布：每张卡放进当前较矮的那一列（保持目录顺序）
+        var columnHeights: [CGFloat] = [0, 0]
+        var assignments: [(index: Int, column: Int, offset: CGFloat)] = []
+        for (index, card) in cards.enumerated() {
+            let column = columnHeights[0] <= columnHeights[1] ? 0 : 1
+            assignments.append((index, column, columnHeights[column]))
+            columnHeights[column] += cardHeight(entriesCount: card.entries.count) + cardGap
+        }
+        let cardsHeight = max((columnHeights.max() ?? 0) - (cards.isEmpty ? 0 : cardGap), 0)
+        let desiredHeight = padding * 2 + titleHeight + 8 + cardsHeight + 10 + footerHeight
         let height = min(desiredHeight, max(bounds.height - edge * 2, 120))
         let panel = CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
                            width: width, height: height)
 
         let contentX = panel.minX + padding
-        let contentWidth = max(panel.width - padding * 2, 0)
-        let columnWidth = max((contentWidth - columnGap) / 2, 0)
         let top = panel.maxY - padding
         let titleRect = CGRect(x: contentX, y: top - titleHeight, width: contentWidth, height: titleHeight)
-        let headerY = titleRect.minY - 6 - headerHeight
-        let leftHeaderRect = CGRect(x: contentX, y: headerY, width: columnWidth, height: headerHeight)
-        let rightX = contentX + columnWidth + columnGap
-        let rightHeaderRect = CGRect(x: rightX, y: headerY, width: columnWidth, height: headerHeight)
-
-        let rowsTop = headerY - 4
-        var rows: [ShortcutHelpLayout.Row] = []
-        func appendRows(_ commands: [SelectionShortcuts.Command], columnX: CGFloat) {
-            for (index, command) in commands.enumerated() {
-                let rowRect = CGRect(x: columnX,
-                                     y: rowsTop - CGFloat(index + 1) * rowHeight,
-                                     width: columnWidth, height: rowHeight)
-                let keyWidth = min(keyColumnWidth, columnWidth)
-                let keyRect = CGRect(x: rowRect.maxX - keyWidth, y: rowRect.minY,
-                                     width: keyWidth, height: rowRect.height)
-                let titleWidth = max(columnWidth - keyWidth - titleKeyGap, 0)
-                let titleRect = CGRect(x: rowRect.minX, y: rowRect.minY, width: titleWidth, height: rowRect.height)
-                rows.append(ShortcutHelpLayout.Row(command: command, titleRect: titleRect, keyRect: keyRect))
-            }
-        }
-        appendRows(leftCommands, columnX: contentX)
-        appendRows(rightCommands, columnX: rightX)
-
+        let cardsTop = titleRect.minY - 8
         let footerRect = CGRect(x: contentX, y: panel.minY + padding,
                                 width: contentWidth, height: footerHeight)
-        return ShortcutHelpLayout(panel: panel, titleRect: titleRect,
-                                  leftHeaderRect: leftHeaderRect, rightHeaderRect: rightHeaderRect,
-                                  rows: rows, footerRect: footerRect)
+
+        var outCards: [ShortcutHelpLayout.Card] = []
+        for assignment in assignments {
+            let card = cards[assignment.index]
+            let cardX = contentX + CGFloat(assignment.column) * (cardWidth + columnGap)
+            let cardHeight = Self.cardHeight(entriesCount: card.entries.count)
+            let frame = CGRect(x: cardX, y: cardsTop - assignment.offset - cardHeight,
+                               width: cardWidth, height: cardHeight)
+            let titleTop = frame.maxY - cardPadding - cardTitleHeight
+            let iconRect = CGRect(x: frame.minX + cardPadding,
+                                  y: titleTop + (cardTitleHeight - iconSize) / 2,
+                                  width: iconSize, height: iconSize)
+            let titleRect = CGRect(x: iconRect.maxX + iconTitleGap, y: titleTop,
+                                   width: max(frame.width - cardPadding * 2 - iconSize - iconTitleGap, 0),
+                                   height: cardTitleHeight)
+            let chipWidth = max((frame.width - cardPadding * 2 - chipGap) / CGFloat(entriesPerRow), 0)
+            var items: [ShortcutHelpLayout.Item] = []
+            for (i, entry) in card.entries.enumerated() {
+                let row = i / entriesPerRow
+                let column = i % entriesPerRow
+                let chipX = frame.minX + cardPadding + CGFloat(column) * (chipWidth + chipGap)
+                let chipTop = titleRect.minY - cardTitleGap - CGFloat(row) * rowHeight
+                let chipRect = CGRect(x: chipX, y: chipTop - rowHeight, width: chipWidth, height: rowHeight)
+                let keySize = (entry.keys as NSString).size(withAttributes: [.font: keyFont])
+                let keyWidth = min(max(ceil(keySize.width) + keyPaddingH * 2, keyMinWidth), chipWidth)
+                let keyRect = CGRect(x: chipRect.minX, y: chipRect.midY - keyHeight / 2,
+                                     width: keyWidth, height: keyHeight)
+                let titleX = keyRect.maxX + keyTitleGap
+                let titleRect = CGRect(x: titleX, y: chipRect.minY,
+                                       width: max(chipRect.maxX - titleX, 0), height: chipRect.height)
+                items.append(ShortcutHelpLayout.Item(entry: entry, chipRect: chipRect,
+                                                     keyRect: keyRect, titleRect: titleRect))
+            }
+            outCards.append(ShortcutHelpLayout.Card(card: card, frame: frame, iconRect: iconRect,
+                                                    titleRect: titleRect, items: items))
+        }
+        return ShortcutHelpLayout(panel: panel, titleRect: titleRect, cards: outCards, footerRect: footerRect)
     }
 }

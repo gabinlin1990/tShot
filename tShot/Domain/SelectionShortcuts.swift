@@ -723,32 +723,69 @@ enum SelectionShortcuts {
     /// - 录制选区还没框：讲清拖拽框选 / 取消（框好后尺寸角标已带「↩ 开始录制 · ESC 取消」，不再重复）；
     /// - 全局 OCR：讲清松手自动识别 / 取消。
     /// 键位一律取当前生效配置（用户改键后提示跟着变），键位文字用 `displayString`。
-    static func operationHint(isRecordingPicker: Bool,
-                              autoOCR: Bool,
-                              isMultiWindowPicking: Bool,
-                              hasValidSelection: Bool) -> String {
+    /// 常驻操作提示的一段：普通文字 / 键名键帽（绘制时键帽画成小圆角块）
+    enum OperationHintSegment: Equatable {
+        case text(String)
+        case key(String)
+    }
+
+    /// 常驻操作提示的分段（普通文字 + 键名键帽）；`operationHint` 的纯文本 = 各段直接拼接。
+    static func operationHintSegments(isRecordingPicker: Bool,
+                                      autoOCR: Bool,
+                                      isMultiWindowPicking: Bool,
+                                      hasValidSelection: Bool) -> [OperationHintSegment] {
         let cancel = displayString(for: .cancel)
         if isRecordingPicker {
-            return L10n.t("拖拽框选录制区域 · %@ 取消", "Drag to select recording area · %@ to cancel", cancel)
+            return segmentedHint(L10n.t("拖拽框选录制区域 · %@ 取消", "Drag to select recording area · %@ to cancel"),
+                                 keys: [cancel])
         }
         if isMultiWindowPicking {
-            return L10n.t("点击窗口 / 桌面切换选择 · 松开 Shift 完成 · %@ 取消",
-                          "Click windows / desktop to toggle · Release Shift to finish · %@ to cancel", cancel)
+            return segmentedHint(L10n.t("点击窗口 / 桌面切换选择 · 松开 Shift 完成 · %@ 取消",
+                                        "Click windows / desktop to toggle · Release Shift to finish · %@ to cancel"),
+                                 keys: [cancel])
         }
         if autoOCR {
-            return L10n.t("框选要识别的区域 · 松手自动识别 · %@ 取消",
-                          "Drag over the text to recognize · Release to run OCR · %@ to cancel", cancel)
+            return segmentedHint(L10n.t("框选要识别的区域 · 松手自动识别 · %@ 取消",
+                                        "Drag over the text to recognize · Release to run OCR · %@ to cancel"),
+                                 keys: [cancel])
         }
         if hasValidSelection {
             let confirm = displayString(for: .confirm)
             let help = displayString(for: .help)
-            return L10n.t("%@ 确认 · %@ 快捷键 · %@ 取消",
-                          "%@ to confirm · %@ shortcuts · %@ to cancel", confirm, help, cancel)
+            return segmentedHint(L10n.t("%@ 确认 · %@ 快捷键 · %@ 取消",
+                                        "%@ to confirm · %@ shortcuts · %@ to cancel"),
+                                 keys: [confirm, help, cancel])
         }
         let help = displayString(for: .help)
-        return L10n.t("拖拽框选区域 · 单击选窗口 · 按住 Shift 选多窗口 · %@ 快捷键 · %@ 取消",
-                      "Drag to select · Click a window · Hold Shift for multi-window · %@ shortcuts · %@ to cancel",
-                      help, cancel)
+        return segmentedHint(L10n.t("拖拽框选区域 · 单击选窗口 · 按住 Shift 选多窗口 · %@ 快捷键 · %@ 取消",
+                                    "Drag to select · Click a window · Hold Shift for multi-window · %@ shortcuts · %@ to cancel"),
+                             keys: [help, cancel])
+    }
+
+    /// 常驻操作提示纯文本（无障碍 / 测试用；绘制用 `operationHintSegments` 画键帽）
+    static func operationHint(isRecordingPicker: Bool,
+                              autoOCR: Bool,
+                              isMultiWindowPicking: Bool,
+                              hasValidSelection: Bool) -> String {
+        operationHintSegments(isRecordingPicker: isRecordingPicker, autoOCR: autoOCR,
+                              isMultiWindowPicking: isMultiWindowPicking, hasValidSelection: hasValidSelection)
+            .map { segment in
+                switch segment {
+                case .text(let text), .key(let text): return text
+                }
+            }
+            .joined()
+    }
+
+    /// 把带 `%@` 占位符的模板按占位符切成「文字 / 键帽」段（译文占位符与英文同序、都是顺序 `%@`）
+    private static func segmentedHint(_ format: String, keys: [String]) -> [OperationHintSegment] {
+        let parts = format.components(separatedBy: "%@")
+        var segments: [OperationHintSegment] = []
+        for (index, part) in parts.enumerated() {
+            if !part.isEmpty { segments.append(.text(part)) }
+            if index < keys.count { segments.append(.key(keys[index])) }
+        }
+        return segments
     }
 
     /// 简洁标签：「标题 (快捷键)」；确认按当前确认动作显示结果（无障碍标签 / 设置页用）

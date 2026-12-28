@@ -6,6 +6,19 @@ struct BadgePayload {
     let frame: CGRect
 }
 
+/// 底部常驻操作提示的渲染载荷：整条 attributed（`.string` = 纯文本，画布缓存键 / 无障碍用）+ 面板 frame +
+/// 分段（普通文字 / 键帽；键帽单独画圆角块）。整条宽度超屏时 `runs` 为空，退化回整条截断文字。
+struct OperationHintPayload {
+    struct Run {
+        let attributed: NSAttributedString
+        let rect: CGRect
+        let isKey: Bool
+    }
+    let attributed: NSAttributedString
+    let frame: CGRect
+    let runs: [Run]
+}
+
 /// 放大镜渲染缓存键：这些输入不变时 `magnifierRender()` 结果不变（一次同步里包围盒 / 绘制只算一次）
 struct MagnifierRenderCacheKey: Equatable {
     let cursorPoint: CGPoint?
