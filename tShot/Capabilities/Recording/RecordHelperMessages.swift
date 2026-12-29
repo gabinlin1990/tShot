@@ -18,19 +18,40 @@ enum RecordHelperProtocol {
 
 /// 录屏 helper 的 IPC 消息（主进程 ↔ 子进程共用，纯 Codable）。
 ///
-/// 录屏主体（`ScreenRecorder`：SCStream + AVAssetWriter + 音频混合 + 摄像头）跑在 helper 子进程里
-/// （见 `RecordHelper`），主进程只保留控制条 / 状态栏 / 录后预览：
-/// - 主进程 → 子进程：`command`（start / stop / cancel / pause / resume / overlay / shutdown）
-/// - 子进程 → 主进程：`event`（startResult / stopResult / cancelDone / streamFailure / audioLevel）
+/// 录屏主体（`ScreenRecorder`：SCStream + AVAssetWriter + 音频混合 + 摄像头）和录屏相关 UI 窗口
+/// （控制条 / 红框 / 点击光圈 / 实时标注 / 音量表 / 按键监听 / 录后预览裁剪）都跑在 helper 子进程里
+/// （见 `RecordHelper`），主进程只留状态机、状态栏与保存面板：
+/// - 主进程 → 子进程：
+///   - 会话：`start` / `stop` / `cancel` / `pause` / `resume` / `overlay` / `shutdown`
+///   - UI 窗口：`controlReady` / `controlCountdown` / `controlCountdownUpdate` / `controlClose`
+///     / `frameSteady` / `frameFlashing` / `frameClose` / `clickHighlightStart` / `clickHighlightStop`
+///     / `annotationStart` / `annotationStop` / `audioMeterStart` / `audioMeterStop`
+///     / `keystrokeMonitorStart` / `keystrokeMonitorStop`
+///     / `previewShow` / `previewSetTrimming` / `previewClose`
+/// - 子进程 → 主进程：
+///   - 会话：`startResult` / `stopResult` / `cancelDone` / `streamFailure` / `audioLevel`
+///   - UI 回执：`controlStart` / `controlStop` / `controlCancel` / `controlOptions`
+///     / `previewSave` / `previewDiscard`
 ///
 /// 同一条消息里只填 `command` 或 `event` 之一，其余字段按需填（JSON Lines 线协议）。
 struct RecordHelperMessage: Codable, Equatable {
     enum Command: String, Codable {
         case start, stop, cancel, pause, resume, overlay, shutdown
+        // 录屏 UI 窗口（helper 进程里建 / 更新 / 关）
+        case controlReady, controlCountdown, controlCountdownUpdate, controlClose
+        case frameSteady, frameFlashing, frameClose
+        case clickHighlightStart, clickHighlightStop
+        case annotationStart, annotationStop
+        case audioMeterStart, audioMeterStop
+        case keystrokeMonitorStart, keystrokeMonitorStop
+        case previewShow, previewSetTrimming, previewClose
     }
 
     enum Event: String, Codable {
         case startResult, stopResult, cancelDone, streamFailure, audioLevel
+        // UI 回执（用户在 helper 窗口上的操作 / 面板选项变化）
+        case controlStart, controlStop, controlCancel, controlOptions
+        case previewSave, previewDiscard
     }
 
     var command: Command? = nil
@@ -73,6 +94,85 @@ struct RecordHelperMessage: Codable, Equatable {
     // MARK: audioLevel 事件
     /// 输入音量峰值（0...1）
     var audioLevel: Float? = nil
+
+    // MARK: UI 命令 / UI 回执
+    /// 录屏区 / 选区（全局屏幕坐标，Cocoa 左下原点；红框 / 点击光圈 / 实时标注 / 音量表 / 控制条倒计时定位）
+    var selection: CGRect? = nil
+    /// 选区所在屏幕的可见区域（控制条贴放用；helper 里不必按 NSScreen 回查）
+    var visibleFrame: CGRect? = nil
+    /// 倒计时秒数（controlCountdown / controlCountdownUpdate）
+    var seconds: Int? = nil
+    /// 录后预览：临时录像的文件大小（字节）
+    var fileSize: Int64? = nil
+    /// previewSetTrimming：正在裁剪导出（禁用预览窗按钮 + 显示「正在裁剪…」）
+    var trimming: Bool? = nil
+    /// previewSave 事件：用户在预览窗里当前选中的裁剪区间
+    var trim: RecordingTrim? = nil
+}
+
+/// 主进程侧录屏 UI 会话状态（纯逻辑，可单测）：记下哪些 UI 命令已经发给 helper。
+/// helper 能不能退 = 录制会话空闲（`RecordHelperSessionState`）且这里没有任何 UI 还挂着
+/// （`isActive == false`）——预览窗 / 选区控制条 / 倒计时红框 / 录制叠加层都算「挂着」。
+struct RecordHelperUIState: Equatable {
+    enum Control: Equatable {
+        /// 选区就绪态控制条
+        case ready
+        /// 倒计时控制条（N 秒后开始录制 / ✕）
+        case countdown
+    }
+
+    /// 控制条当前形态（nil = 没有控制条）
+    private(set) var control: Control?
+    /// 红框（倒计时常驻 / 录制中闪烁）
+    private(set) var frame = false
+    /// 点击光圈
+    private(set) var clickHighlight = false
+    /// 实时标注画布 + 工具条
+    private(set) var annotation = false
+    /// 输入音量表
+    private(set) var audioMeter = false
+    /// 键盘按键监听（写进 helper 侧的叠加层状态柜）
+    private(set) var keystrokeMonitor = false
+    /// 录后预览窗（AVPlayer / GIF 预览 / 裁剪条）
+    private(set) var preview = false
+
+    /// 还有任何 helper 侧的窗口 / 叠加层在显示（helper 不能退出）
+    var isActive: Bool {
+        control != nil || frame || clickHighlight || annotation || audioMeter || keystrokeMonitor || preview
+    }
+
+    mutating func showControlReady() { control = .ready }
+    mutating func showControlCountdown() { control = .countdown }
+    mutating func closeControl() { control = nil }
+
+    mutating func showFrame() { frame = true }
+    mutating func closeFrame() { frame = false }
+
+    mutating func startClickHighlight() { clickHighlight = true }
+    mutating func stopClickHighlight() { clickHighlight = false }
+
+    mutating func startAnnotation() { annotation = true }
+    mutating func stopAnnotation() { annotation = false }
+
+    mutating func startAudioMeter() { audioMeter = true }
+    mutating func stopAudioMeter() { audioMeter = false }
+
+    mutating func startKeystrokeMonitor() { keystrokeMonitor = true }
+    mutating func stopKeystrokeMonitor() { keystrokeMonitor = false }
+
+    mutating func showPreview() { preview = true }
+    mutating func closePreview() { preview = false }
+
+    /// helper 意外退出：清掉全部 UI 记账
+    mutating func reset() {
+        control = nil
+        frame = false
+        clickHighlight = false
+        annotation = false
+        audioMeter = false
+        keystrokeMonitor = false
+        preview = false
+    }
 }
 
 /// JSON Lines 线协议：一条消息一行（UTF-8 JSON + `\n`），两边共用同一套编解码。
