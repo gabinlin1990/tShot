@@ -99,6 +99,7 @@ swiftc -O \
   tShot/Domain/SelectionSnap.swift \
   tShot/Domain/WindowCapturePicker.swift \
   tShot/Domain/WindowCandidateLoadScheduler.swift \
+  tShot/Domain/OwnAppWindowFilter.swift \
   tShot/Domain/ColorMagnifier.swift \
   tShot/Domain/ScreenSnapshot.swift \
   tShot/Domain/SelectionCursor.swift \
@@ -237,6 +238,7 @@ swiftc -O \
   Tests/Domain/SelectionNumericEditTests.swift \
   Tests/Domain/WindowCapturePickerTests.swift \
   Tests/Domain/WindowCandidateLoadSchedulerTests.swift \
+  Tests/Domain/OwnAppWindowFilterTests.swift \
   Tests/Domain/ColorMagnifierTests.swift \
   Tests/Domain/SelectionCursorTests.swift \
   Tests/Domain/SelectionOverlayLayoutTests.swift \

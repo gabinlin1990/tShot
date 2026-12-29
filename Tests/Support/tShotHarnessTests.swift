@@ -344,4 +344,8 @@ final class tShotHarnessTests: XCTestCase {
     func testMicrophoneDevicePicker() {
         XCTAssertEqual(runMicrophoneDevicePickerTests(), 0, "设置页麦克风设备异步加载状态机断言有失败")
     }
+
+    func testOwnAppWindowFilter() {
+        XCTAssertEqual(runOwnAppWindowFilterTests(), 0, "自家窗口排除（helper 子进程）断言有失败")
+    }
 }
