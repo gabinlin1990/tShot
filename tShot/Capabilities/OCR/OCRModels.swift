@@ -180,15 +180,15 @@ enum OCRError: LocalizedError, Equatable {
     }
 }
 
-/// 首次响应降级策略（纯逻辑）：
-/// 精确档第一次调用可能要等系统一次性的模型编译（实测几十秒，且按 App 代码签名重新触发），
-/// 超时后先出快速档结果并提示用户，精确档任务继续在后台跑，用户可点「精确识别」换成更准的结果。
-enum OCRFirstResponsePolicy {
-    /// 精确档最多等多少秒：超时还没出结果 → 先用快速档出结果
-    static let fallbackDelay: TimeInterval = 3.0
+/// 两段式识别的一个阶段结果（先 `.fast` 后 `.accurate` 各一条）：
+/// `result` 有值 = 这一阶段成功；`result == nil` = 失败，原因在 `failureMessage`。
+struct OCRStageUpdate: Equatable, Sendable {
+    /// 阶段（用精度档位表示：`.fast` = 第一段快速档，`.accurate` = 第二段精确档）
+    var stage: OCRRecognitionLevel
+    /// 这一阶段的结果（失败为 nil）
+    var result: OCRResult?
+    /// 失败原因（成功为 nil）
+    var failureMessage: String?
 
-    /// 只有精确档需要降级；快速档本身就是快的，不用再降
-    static func shouldDegradeOnTimeout(configuredLevel: OCRRecognitionLevel) -> Bool {
-        configuredLevel == .accurate
-    }
+    var isFailure: Bool { result == nil }
 }

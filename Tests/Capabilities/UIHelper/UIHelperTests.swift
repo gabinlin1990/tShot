@@ -46,17 +46,20 @@ func runUIHelperTests() -> Int {
                    "shelfDidChange 往返")
 
     let showOCR = UIHelperMessage(command: .showOCRResult, session: 7, text: "第一行\n第二行", level: "fast",
-                                  canRefine: true, linkURL: "https://example.com/a?b=1", isBarcode: true,
+                                  accuratePending: true, linkURL: "https://example.com/a?b=1", isBarcode: true,
                                   barcodeNotice: "识别到二维码（QR）", displayID: 5,
                                   frame: [0, 0, 1920, 1080])
     let decodedShowOCR = UIHelperWire.decode(line: UIHelperWire.encode(showOCR).dropLast())
-    tb.expectEqual(decodedShowOCR, showOCR, "showOCRResult 全字段往返（含换行文本 / 链接 / displayID / 屏幕 frame）")
+    tb.expectEqual(decodedShowOCR, showOCR, "showOCRResult 全字段往返（含换行文本 / 精确识别中 / 链接 / displayID / 屏幕 frame）")
     tb.expectEqual(decodedShowOCR?.displayID, 5, "displayID 往返")
     tb.expectEqual(decodedShowOCR?.frame, [0, 0, 1920, 1080], "屏幕 frame 往返")
+    tb.expectEqual(decodedShowOCR?.accuratePending, true, "accuratePending（两段式等精确档）往返")
 
     let showOCRBare = UIHelperMessage(command: .showOCRResult, session: 1, text: "", level: "accurate")
     tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(showOCRBare).dropLast()), showOCRBare,
-                   "showOCRResult 只带必填字段往返（其余 nil）")
+                   "showOCRResult 只带必填字段往返（其余 nil，accuratePending 为 nil）")
+    tb.expect(UIHelperWire.decode(line: UIHelperWire.encode(showOCRBare).dropLast())?.accuratePending == nil,
+              "非两段式 showOCRResult 不带 accuratePending")
 
     let refineBegin = UIHelperMessage(command: .ocrRefineState, session: 3, refineState: .begin)
     tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(refineBegin).dropLast()), refineBegin,
@@ -125,6 +128,11 @@ func runUIHelperTests() -> Int {
     tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(revealEntry).dropLast()), revealEntry, "revealShelfEntry 往返")
     let refineEvent = UIHelperMessage(event: .ocrRefine, session: 9)
     tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(refineEvent).dropLast()), refineEvent, "ocrRefine 往返")
+    let cancelEvent = UIHelperMessage(event: .ocrCancel, session: 9)
+    tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(cancelEvent).dropLast()), cancelEvent,
+                   "ocrCancel 往返（面板点取消 → 主进程停精确档 / 杀 helper）")
+    tb.expectEqual(UIHelperWire.decode(line: Data("{\"event\":\"ocrCancel\",\"session\":9}".utf8))?.event, .ocrCancel,
+                   "ocrCancel 线上名固定")
     let panelClosed = UIHelperMessage(event: .ocrPanelClosed, session: 9)
     tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(panelClosed).dropLast()), panelClosed, "ocrPanelClosed 往返")
     let requestQuit = UIHelperMessage(event: .requestQuit)

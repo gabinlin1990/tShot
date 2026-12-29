@@ -452,6 +452,7 @@ final class UIHelperServer: NSObject {
         // 又一个结果来了（上一条没关）：摘掉回调直接收掉旧面板，状态由新会话接管
         if let previous = ocrController {
             previous.onRefine = nil
+            previous.onCancel = nil
             previous.onClose = nil
             previous.close()
             ocrController = nil
@@ -463,7 +464,7 @@ final class UIHelperServer: NSObject {
             text: message.text ?? "",
             screen: Self.screen(displayID: message.displayID, frame: UIHelperMessage.rect(from: message.frame)),
             level: UIHelperOCRLevel.parse(message.level),
-            canRefine: message.canRefine ?? false,
+            accuratePending: message.accuratePending ?? false,
             linkURL: message.linkURL.flatMap { URL(string: $0) },
             isBarcode: message.isBarcode ?? false,
             barcodeNotice: message.barcodeNotice,
@@ -471,6 +472,9 @@ final class UIHelperServer: NSObject {
         )
         controller.onRefine = { [weak self] in
             self?.send(UIHelperMessage(event: .ocrRefine, session: session))
+        }
+        controller.onCancel = { [weak self] in
+            self?.send(UIHelperMessage(event: .ocrCancel, session: session))
         }
         controller.onClose = { [weak self] in
             guard let self, self.ocrController === controller else { return }

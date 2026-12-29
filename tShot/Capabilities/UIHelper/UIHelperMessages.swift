@@ -110,6 +110,8 @@ struct UIHelperMessage: Codable, Equatable {
         case revealShelfEntry
         /// 结果面板：点了「精确识别」（`session` 配对）
         case ocrRefine
+        /// 结果面板：点了「取消」（`session` 配对）——主进程停止精确档并尽快结束 OCR helper
+        case ocrCancel
         /// 结果面板：已关闭（`session` 配对）
         case ocrPanelClosed
         /// helper 窗口里按了「退出 tShot ⌘Q」：主进程走正常的退出确认 / 清理
@@ -142,14 +144,15 @@ struct UIHelperMessage: Codable, Equatable {
     /// setLaunchAtLogin 回应：当前系统登录项状态
     var launchState: String? = nil
 
-    /// OCR 会话编号（showOCRResult / ocrRefineState / ocrRefine / ocrPanelClosed 配对）
+    /// OCR 会话编号（showOCRResult / ocrRefineState / ocrRefine / ocrCancel / ocrPanelClosed 配对）
     var session: Int? = nil
     /// showOCRResult：结果全文 / `ocrRefineState(done)`：精确结果全文
     var text: String? = nil
     /// showOCRResult：识别档位 "fast" / "accurate"
     var level: String? = nil
-    /// showOCRResult：是否显示「精确识别」按钮（降级窗口）
-    var canRefine: Bool? = nil
+    /// showOCRResult：两段式——快速结果先上屏、精确结果稍后经 `ocrRefineState(done)` 送来；
+    /// 面板显示「正在精确识别…」+「取消」按钮
+    var accuratePending: Bool? = nil
     /// 二维码 / 条码里可打开的链接
     var linkURL: String? = nil
     /// 是否识别到二维码 / 条码（决定标题）

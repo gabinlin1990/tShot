@@ -22,13 +22,15 @@ enum OCRPanelButtonBar {
             + CGFloat(buttonCount - 1) * buttonGap
     }
 
-    /// 主面板按钮条最小宽度：「关闭」「复制」常驻，翻译开关 / 精确识别 / 打开链接按需显示
+    /// 主面板按钮条最小宽度：「关闭」「复制」常驻，翻译开关 / 精确识别 / 取消（两段式等精确档时可点）/ 打开链接按需显示
     static func mainPanelMinimumWidth(showsTranslateToggle: Bool,
                                       showsRefine: Bool,
-                                      showsOpenLink: Bool) -> CGFloat {
+                                      showsOpenLink: Bool,
+                                      showsCancel: Bool = false) -> CGFloat {
         var count = 2
         if showsTranslateToggle { count += 1 }
         if showsRefine { count += 1 }
+        if showsCancel { count += 1 }
         if showsOpenLink { count += 1 }
         return minimumWidth(buttonCount: count)
     }

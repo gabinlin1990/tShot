@@ -32,4 +32,18 @@ struct OCRService: Sendable {
         }
         return try await recognizer.recognizeText(in: image, options: options)
     }
+
+    /// 两段式识别（先快速档 `.fast`、再精确档 `.accurate`；两段结果都从同一个流里来）。
+    /// 与 `recognizeText` 同样的前置校验（取消 / 依赖 / 图不合法 / 引擎不可用），校验不过直接抛错、不开流。
+    func recognizeStages(in image: CGImage, options: OCROptions = .default) async throws -> AsyncThrowingStream<OCRStageUpdate, Error> {
+        guard !Task.isCancelled else { throw CancellationError() }
+        if let message = dependencyFailure() {
+            throw OCRError.dependencyRequirementUnmet(message)
+        }
+        guard image.width > 0, image.height > 0 else { throw OCRError.invalidImage }
+        guard recognizer.isAvailable else {
+            throw OCRError.engineUnavailable(recognizer.name)
+        }
+        return try await recognizer.recognizeStages(in: image, options: options)
+    }
 }

@@ -398,16 +398,9 @@ func runOCRTests() -> Int {
     defaults.removePersistentDomain(forName: suiteName)
 
     // ============================================================
-    // MARK: - 首次响应降级策略（精确档超时 → 先出快速结果）
-    // ============================================================
-
-    tb.expect(OCRFirstResponsePolicy.shouldDegradeOnTimeout(configuredLevel: .accurate), "精确档超时 → 降级先出快速结果")
-    tb.expect(!OCRFirstResponsePolicy.shouldDegradeOnTimeout(configuredLevel: .fast), "快速档不降级")
-    tb.expectEqual(OCRFirstResponsePolicy.fallbackDelay, 3.0, "降级等待时间默认 3 秒")
-
-    // ============================================================
     // MARK: - OCR 子进程隔离（OCRHelper）：入口判定 + 请求/响应编解码
     // ============================================================
+
 
     tb.expect(OCRHelper.shouldRun(arguments: ["tShot", "--ocr-helper", "/tmp/req.json"]), "带 --ocr-helper 走子进程入口")
     tb.expect(!OCRHelper.shouldRun(arguments: ["tShot"]), "普通启动不走子进程入口")
