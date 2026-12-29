@@ -1,21 +1,97 @@
 import Foundation
 
-/// 长截图块级配准内核（纯逻辑，可单测）。
+// 长截图块级配准内核（纯逻辑，可单测）。
+//
+// 思路：从画布与下一帧的重叠带里生成纹理块 → 在下一帧里做 ZNCC 匹配 → 按接缝位置投票。
+// 预检只在下一帧顶部（滚动方向前缘）的窄带里搜；票数不足 / 离散 / 双峰时，再用整帧兜底搜索。
+// 灰度降采样只负责快速定位，真正落地前由 `ScrollStitch` 在全分辨率做逐行色差 + 坏行占比复核，
+// 避免降采样 1 像素误差把接缝拼重或吞行。
+
+/// 匿名 mmap 的可复用大缓冲（`BlockRegistration` 的场 / 积分图 scratch 用）。
 ///
-/// 思路：从画布与下一帧的重叠带里生成纹理块 → 在下一帧里做 ZNCC 匹配 → 按接缝位置投票。
-/// 预检只在下一帧顶部（滚动方向前缘）的窄带里搜；票数不足 / 离散 / 双峰时，再用整帧兜底搜索。
-/// 灰度降采样只负责快速定位，真正落地前由 `ScrollStitch` 在全分辨率做逐行色差 + 坏行占比复核，
-/// 避免降采样 1 像素误差把接缝拼重或吞行。
+/// 为什么不用 Swift `Array` 或 `[Double](repeating:count:)`：
+/// - 这些缓冲有 2~4MB，属于 malloc 的 large allocation；`free` 之后块留在 `Malloc Large (empty)`
+///   里（页仍是 dirty、照样算进 footprint，系统不回收），长截图取消后就是十几 MB 的残留。
+///   mmap 的页在 `munmap`（会话结束 scratch 释放）时立即还给系统。
+/// - 容量只增不减：方向未定时一帧会轮试纵向 / 横向（转置）两种形状，固定底栏检测也会让帧高小幅
+///   抖动；按精确大小重建会每帧重新分配。这里只在容量不够时重新 mmap，形状变小只覆写前缀。
+///
+/// 有效内容永远是前 `n` 项（由调用方按 `rows × cols` / `(rows+1) × (cols+1)` 算，`n <= capacity`）。
+/// 借用方式与 `Array` 一致（`withUnsafeBufferPointer` / `withUnsafeMutableBufferPointer`），
+/// 指针只在闭包内有效。新映射的页是零页（积分图第 0 行 / 第 0 列初始为 0 的前提）。
+final class ScratchBuffer<T> {
+    private var base: UnsafeMutablePointer<T>?
+    private var mappedBytes: Int = 0
+    /// 元素容量（按页向上取整后的字节数 / 元素步长，>= 申请的元素数）
+    private(set) var capacity: Int = 0
+
+    init(capacity: Int = 0) {
+        if capacity > 0 { ensureCapacity(capacity) }
+    }
+
+    deinit {
+        release()
+    }
+
+    /// 容量不足时重新映射（旧映射先 munmap）；容量够就什么也不做
+    func ensureCapacity(_ needed: Int) {
+        guard needed > capacity else { return }
+        release()
+        let stride = MemoryLayout<T>.stride
+        let page = Int(getpagesize())
+        let bytes = ((needed * stride) + page - 1) / page * page
+        let mapped = mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+        precondition(mapped != MAP_FAILED, "ScratchBuffer mmap 失败")
+        base = mapped!.assumingMemoryBound(to: T.self)
+        mappedBytes = bytes
+        capacity = bytes / stride
+    }
+
+    /// 立刻把页还给系统（会话结束 / `deinit` 时）；之后仍可继续 `ensureCapacity` 复用
+    func release() {
+        if let base {
+            munmap(UnsafeMutableRawPointer(base), mappedBytes)
+        }
+        base = nil
+        mappedBytes = 0
+        capacity = 0
+    }
+
+    func withUnsafeBufferPointer<R>(_ body: (UnsafeBufferPointer<T>) -> R) -> R {
+        guard let base else { return body(UnsafeBufferPointer(start: nil, count: 0)) }
+        return body(UnsafeBufferPointer(start: base, count: capacity))
+    }
+
+    func withUnsafeMutableBufferPointer<R>(_ body: (UnsafeMutableBufferPointer<T>) -> R) -> R {
+        guard let base else { return body(UnsafeMutableBufferPointer(start: nil, count: 0)) }
+        return body(UnsafeMutableBufferPointer(start: base, count: capacity))
+    }
+
+    /// 仅在容量范围内使用（调用方保证 `index < capacity`）
+    subscript(index: Int) -> T {
+        get { base![index] }
+        set { base![index] = newValue }
+    }
+}
+
 /// 可复用的 Context 大数组（baseField / frameField 各 ~1MB + 两个积分图各 ~2MB）：
-/// 长截图每帧都会建一次 Context，复用后不再每帧 malloc/free ~6MB（减少分配抖动与内存碎片）。
+/// 长截图每帧都会建一次 Context，复用后不再每帧分配/释放 ~6MB（减少分配抖动与内存碎片）。
+///
+/// 容量只增不减（有效内容是前 `rows × cols` / `(rows+1) × (cols+1)` 项）：方向未定时一帧会轮试
+/// 纵向 / 横向（转置）两种形状，固定底栏检测也会让帧高小幅抖动——容量按最大需求分配一次后，形状再变
+/// 只覆写不重分配；形状与上次不一致时 `cachedGridLines/cachedGridCols` 不匹配，baseField 回退到整段
+/// 降采样（不会读错行）。底层是 `ScratchBuffer`（mmap），会话结束释放时页立即还给系统。
+///
+/// 传入 scratch 构建的 `Context` 只是**借用**这些缓冲（引用同一份 mmap，不再有数组写时复制）：
+/// 下一次用同一份 scratch 建 Context 会覆写内容，所以 Context 只在该次 `align` 调用里用、不要存起来跨帧。
 final class RegistrationScratch {
-    var baseField: [Float] = []
-    var frameField: [Float] = []
-    var integral: [Double] = []
-    var integralSq: [Double] = []
+    let baseField = ScratchBuffer<Float>()
+    let frameField = ScratchBuffer<Float>()
+    let integral = ScratchBuffer<Double>()
+    let integralSq = ScratchBuffer<Double>()
     /// 候选块纹理筛选用（baseField 的横向 / 纵向梯度积分图）
-    var textureH: [Double] = []
-    var textureV: [Double] = []
+    let textureH = ScratchBuffer<Double>()
+    let textureV = ScratchBuffer<Double>()
     /// 上一帧成功追加的行数（-1 = 没有可用缓存；0 = 画布没变；>0 = 画布尾部追加了这么多行）
     var pendingAppend: Int = -1
     /// 上一帧成功在头部前插的行数（-1 = 没有可用缓存；0 = 画布没变；>0 = 画布头部插入了这么多行）
@@ -24,6 +100,9 @@ final class RegistrationScratch {
     var cachedCanvasLines: Int = -1
     /// 缓存 baseField 对应的滚动方向（向下取画布尾 / 向上取画布头；方向不同不能复用）
     var cachedDirection: ScrollDirection?
+    /// 缓存 baseField / frameField / 积分图对应的网格形状（行 × 列）：容量复用时形状变了必须重算 baseField
+    var cachedGridLines: Int = 0
+    var cachedGridCols: Int = 0
 
     /// 会话在「成功追加 n 行」后调用（下一次 Context 构建据此增量平移 baseField）
     func noteAppended(_ newLines: Int) {
@@ -59,6 +138,8 @@ final class RegistrationScratch {
         pendingPrepend = -1
         cachedCanvasLines = -1
         cachedDirection = nil
+        cachedGridLines = 0
+        cachedGridCols = 0
     }
 
     private func resetPending() {
@@ -112,6 +193,8 @@ enum BlockRegistration {
         case none
     }
 
+    /// 一次配准用的只读上下文。字段 `baseField` / `frameField` / `frameIntegral` / `frameIntegralSq`
+    /// 在传了 `scratch` 时是 scratch 缓冲的借用（同一份 mmap），只在该次 `align` 调用内有效。
     struct Context {
         let config: StitchConfig
         let direction: ScrollDirection
@@ -120,10 +203,10 @@ enum BlockRegistration {
         let ds: Int
         let gridLines: Int
         let gridCols: Int
-        let baseField: [Float]
-        let frameField: [Float]
-        let frameIntegral: [Double]
-        let frameIntegralSq: [Double]
+        let baseField: ScratchBuffer<Float>
+        let frameField: ScratchBuffer<Float>
+        let frameIntegral: ScratchBuffer<Double>
+        let frameIntegralSq: ScratchBuffer<Double>
         let blocks: [CandidateBlock]
 
         struct CandidateBlock {
@@ -190,31 +273,31 @@ enum BlockRegistration {
             self.gridLines = gridLines
             self.gridCols = gridCols
 
-            let baseField: [Float]
-            let frameField: [Float]
-            let integral: [Double]
-            let integralSq: [Double]
+            let baseField: ScratchBuffer<Float>
+            let frameField: ScratchBuffer<Float>
+            let integral: ScratchBuffer<Double>
+            let integralSq: ScratchBuffer<Double>
             if let scratch {
-                // 复用大数组：不再每帧分配/释放 ~6MB（调用方保证上一次 Context 已用完）。
-                // baseField 还能跨帧增量维护：
+                // 复用大缓冲：不再每帧分配/释放 ~6MB（调用方保证上一次 Context 已用完）。
+                // 缓冲按容量复用（只增不减）：形状变了不重建，靠 cachedGridLines/Cols 判断 baseField 能否增量续用；
+                // 形状一致时 baseField 还能跨帧增量维护：
                 // - 向下：新 baseField = 旧 baseField 上移 n 行 + 上一帧 frameField 的末 n 行
                 // - 向上：吸顶栏不动，新 baseField = 吸顶栏 + 上一帧 frameField 的顶部 n 行 + 旧内容下移 n 行
                 let expectedCount = gridLines * gridCols
                 let pendingShift = direction == .down ? scratch.pendingAppend : scratch.pendingPrepend
                 let band = self.band
+                let sameGrid = scratch.cachedGridLines == gridLines && scratch.cachedGridCols == gridCols
+                    && scratch.baseField.capacity >= expectedCount
+                    && scratch.frameField.capacity >= expectedCount
                 let canReuseBase: Bool
                 if direction == .down {
-                    canReuseBase = pendingShift >= 0 && pendingShift < frameLines
+                    canReuseBase = sameGrid && pendingShift >= 0 && pendingShift < frameLines
                         && scratch.cachedDirection == direction
                         && scratch.cachedCanvasLines + pendingShift == canvasLines
-                        && scratch.baseField.count == expectedCount
-                        && scratch.frameField.count == expectedCount
                 } else {
-                    canReuseBase = pendingShift >= 0 && pendingShift < frameLines - band
+                    canReuseBase = sameGrid && pendingShift >= 0 && pendingShift < frameLines - band
                         && scratch.cachedDirection == direction
                         && scratch.cachedCanvasLines + pendingShift == canvasLines
-                        && scratch.baseField.count == expectedCount
-                        && scratch.frameField.count == expectedCount
                 }
                 if canReuseBase {
                     if pendingShift > 0 {
@@ -246,7 +329,7 @@ enum BlockRegistration {
                     }
                 } else {
                     canvas.withPixelBase { p in
-                        Self.fillDownsampleGray(into: &scratch.baseField, width: canvasWidth, pixels: p,
+                        Self.fillDownsampleGray(into: scratch.baseField, width: canvasWidth, pixels: p,
                                                 lineStart: baseBandStart, lines: frameLines,
                                                 lineLength: frameLineLength, ds: ds,
                                                 gridLines: gridLines, gridCols: gridCols)
@@ -256,14 +339,16 @@ enum BlockRegistration {
                 scratch.pendingPrepend = -1
                 scratch.cachedCanvasLines = canvasLines
                 scratch.cachedDirection = direction
+                scratch.cachedGridLines = gridLines
+                scratch.cachedGridCols = gridCols
                 frame.withPixelBase { p in
-                    Self.fillDownsampleGray(into: &scratch.frameField, width: frame.pixelWidth, pixels: p,
+                    Self.fillDownsampleGray(into: scratch.frameField, width: frame.pixelWidth, pixels: p,
                                             lineStart: 0, lines: frameLines,
                                             lineLength: frameLineLength, ds: ds,
                                             gridLines: gridLines, gridCols: gridCols)
                 }
                 Self.fillIntegrals(scratch.frameField, rows: gridLines, cols: gridCols,
-                                   integral: &scratch.integral, integralSq: &scratch.integralSq)
+                                   integral: scratch.integral, integralSq: scratch.integralSq)
                 baseField = scratch.baseField
                 frameField = scratch.frameField
                 integral = scratch.integral
@@ -324,16 +409,18 @@ enum BlockRegistration {
 
             // 候选块纹理：先建 baseField 的梯度积分图（横 |f[x+1]-f[x]| / 纵 |f[y+1]-f[y]|），
             // 每块纹理分 O(1) 查出来（原来 1700+ 个候选块 × 512 格逐格扫 ≈ 90 万次）
-            var textureH: [Double] = []
-            var textureV: [Double] = []
+            let textureH: ScratchBuffer<Double>
+            let textureV: ScratchBuffer<Double>
             if let scratch {
                 Self.fillTextureIntegrals(baseField, rows: gridLines, cols: gridCols,
-                                          hInt: &scratch.textureH, vInt: &scratch.textureV)
+                                          hInt: scratch.textureH, vInt: scratch.textureV)
                 textureH = scratch.textureH
                 textureV = scratch.textureV
             } else {
+                textureH = ScratchBuffer<Double>()
+                textureV = ScratchBuffer<Double>()
                 Self.fillTextureIntegrals(baseField, rows: gridLines, cols: gridCols,
-                                          hInt: &textureH, vInt: &textureV)
+                                          hInt: textureH, vInt: textureV)
             }
             var textured: [(line: Int, cross: Int, texture: Double)] = []
             textured.reserveCapacity(linePositions.count * crossPositions.count)
@@ -622,29 +709,28 @@ enum BlockRegistration {
 
         // MARK: 灰度降采样 / 积分图
 
-        private static func makeIntegrals(_ field: [Float], rows: Int, cols: Int) -> ([Double], [Double]) {
-            var integral: [Double] = []
-            var integralSq: [Double] = []
-            fillIntegrals(field, rows: rows, cols: cols, integral: &integral, integralSq: &integralSq)
+        private static func makeIntegrals(_ field: ScratchBuffer<Float>, rows: Int, cols: Int)
+            -> (ScratchBuffer<Double>, ScratchBuffer<Double>) {
+            let integral = ScratchBuffer<Double>()
+            let integralSq = ScratchBuffer<Double>()
+            fillIntegrals(field, rows: rows, cols: cols, integral: integral, integralSq: integralSq)
             return (integral, integralSq)
         }
 
-        /// 写积分图到可复用数组（第 0 行/第 0 列必须保持 0：首次分配时已是 0，之后只覆写内部，不再清）
-        private static func fillIntegrals(_ field: [Float], rows: Int, cols: Int,
-                                          integral: inout [Double], integralSq: inout [Double]) {
+        /// 写积分图到可复用缓冲：容量够就原地覆写前 `(rows+1)×(cols+1)` 项，形状变化不重新分配
+        private static func fillIntegrals(_ field: ScratchBuffer<Float>, rows: Int, cols: Int,
+                                          integral: ScratchBuffer<Double>, integralSq: ScratchBuffer<Double>) {
             let stride = cols + 1
             let count = (rows + 1) * stride
-            if integral.count != count || integralSq.count != count {
-                integral = [Double](repeating: 0, count: count)
-                integralSq = [Double](repeating: 0, count: count)
-            }
+            integral.ensureCapacity(count)
+            integralSq.ensureCapacity(count)
             field.withUnsafeBufferPointer { f in
                 integral.withUnsafeMutableBufferPointer { ip in
                     integralSq.withUnsafeMutableBufferPointer { sp in
                         let fb = f.baseAddress!
                         let ib = ip.baseAddress!
                         let sb = sp.baseAddress!
-                        // 复用数组可能换了行/列形状：先清第 0 行 / 第 0 列（积分图公式依赖它们为 0）
+                        // 复用缓冲可能换了行/列形状（或映射的是新页）：先清第 0 行 / 第 0 列（积分图公式依赖它们为 0）
                         for x in 0...cols {
                             ib[x] = 0
                             sb[x] = 0
@@ -675,21 +761,19 @@ enum BlockRegistration {
         /// 建 baseField 的梯度积分图：
         /// - hInt / vInt 各是 (rows+1)×(cols+1) 的积分图；hInt 累计横向差 |f[x+1]-f[x]|，vInt 累计纵向差 |f[y+1]-f[y]|。
         /// - 越界的边按 0 处理（和原 textureScore 的 `if x+1 < maxCross` 条件等价）。
-        private static func fillTextureIntegrals(_ field: [Float], rows: Int, cols: Int,
-                                                 hInt: inout [Double], vInt: inout [Double]) {
+        private static func fillTextureIntegrals(_ field: ScratchBuffer<Float>, rows: Int, cols: Int,
+                                                 hInt: ScratchBuffer<Double>, vInt: ScratchBuffer<Double>) {
             let stride = cols + 1
             let count = (rows + 1) * stride
-            if hInt.count != count || vInt.count != count {
-                hInt = [Double](repeating: 0, count: count)
-                vInt = [Double](repeating: 0, count: count)
-            }
+            hInt.ensureCapacity(count)
+            vInt.ensureCapacity(count)
             field.withUnsafeBufferPointer { f in
                 hInt.withUnsafeMutableBufferPointer { hp in
                     vInt.withUnsafeMutableBufferPointer { vp in
                         let fb = f.baseAddress!
                         let hb = hp.baseAddress!
                         let vb = vp.baseAddress!
-                        // 复用数组换了行列形状时清第 0 行 / 第 0 列（积分图公式依赖）
+                        // 复用缓冲换了行列形状（或映射的是新页）时清第 0 行 / 第 0 列（积分图公式依赖）
                         for x in 0...cols {
                             hb[x] = 0
                             vb[x] = 0
@@ -722,7 +806,7 @@ enum BlockRegistration {
         }
 
         /// 用积分图 O(1) 算一块的纹理分（= `textureScore` 的解析等价版；候选块保证不越界）
-        private static func textureFromIntegrals(h: [Double], v: [Double], cols: Int,
+        private static func textureFromIntegrals(h: ScratchBuffer<Double>, v: ScratchBuffer<Double>, cols: Int,
                                                  line: Int, cross: Int, height: Int, width: Int) -> Double {
             let stride = cols + 1
             let hColsEnd = cross + width - 1      // 横向差只有 width-1 列
@@ -745,20 +829,20 @@ enum BlockRegistration {
         private static func downsampleGray(width: Int, pixels p: UnsafePointer<UInt8>,
                                           lineStart: Int, lines: Int,
                                           lineLength: Int, ds: Int,
-                                          gridLines: Int, gridCols: Int) -> [Float] {
-            var out: [Float] = []
-            fillDownsampleGray(into: &out, width: width, pixels: p, lineStart: lineStart, lines: lines,
+                                          gridLines: Int, gridCols: Int) -> ScratchBuffer<Float> {
+            let out = ScratchBuffer<Float>()
+            fillDownsampleGray(into: out, width: width, pixels: p, lineStart: lineStart, lines: lines,
                                lineLength: lineLength, ds: ds, gridLines: gridLines, gridCols: gridCols)
             return out
         }
 
-        /// 同 `downsampleGray`，但写进可复用的数组（容量/尺寸一致时原地覆写，0 分配）
-        private static func fillDownsampleGray(into out: inout [Float], width: Int, pixels p: UnsafePointer<UInt8>,
+        /// 同 `downsampleGray`，但写进可复用缓冲（容量够就原地覆写前 `gridLines×gridCols` 项，0 分配）
+        private static func fillDownsampleGray(into out: ScratchBuffer<Float>, width: Int, pixels p: UnsafePointer<UInt8>,
                                               lineStart: Int, lines: Int,
                                               lineLength: Int, ds: Int,
                                               gridLines: Int, gridCols: Int) {
             let count = gridLines * gridCols
-            if out.count != count { out = [Float](repeating: 0, count: count) }
+            out.ensureCapacity(count)
             out.withUnsafeMutableBufferPointer { dst in
                 let outBase = dst.baseAddress!
                 let rowBytes = width * 4

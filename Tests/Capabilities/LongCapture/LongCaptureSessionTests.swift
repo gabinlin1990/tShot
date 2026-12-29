@@ -318,6 +318,88 @@ func runLongCaptureSessionTests() -> Int {
     }
 
     // ============================================================
+    // MARK: - scratch 容量复用（mmap 缓冲：换形状不重分配、结果与无 scratch 逐值一致）
+    // ============================================================
+
+    func scratchAddresses(_ s: RegistrationScratch) -> [UInt] {
+        func address<T>(_ buffer: ScratchBuffer<T>) -> UInt {
+            buffer.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress ?? nil) }
+        }
+        return [address(s.baseField), address(s.frameField), address(s.integral),
+                address(s.integralSq), address(s.textureH), address(s.textureV)]
+    }
+    func alignSummary(frame: PixelBuffer, canvas: PixelBuffer, direction: ScrollDirection,
+                      scratch: RegistrationScratch?) -> String {
+        switch ScrollStitch.align(frame: frame, canvas: canvas, direction: direction,
+                                  scratch: scratch, hintNewLines: 48) {
+        case .success(let alignment): return "ok \(alignment.newLines) \(alignment.crossShift)"
+        case .failure(let failure): return "fail \(failure)"
+        }
+    }
+
+    // ScratchBuffer 本身：容量只增不减、容量够不重映射（不清数据）、扩容是新零页、release 后容量归零可再申请
+    let buffer = ScratchBuffer<Double>()
+    tb.expectEqual(buffer.capacity, 0, "ScratchBuffer 初始容量 0")
+    buffer.ensureCapacity(10)
+    tb.expect(buffer.capacity >= 10, "ensureCapacity(10) 后容量 ≥ 10")
+    buffer[0] = 42
+    let initialAddress: UInt = buffer.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress ?? nil) }
+    buffer.ensureCapacity(5)
+    let sameAddress: UInt = buffer.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress ?? nil) }
+    tb.expectEqual(sameAddress, initialAddress, "容量够时不重映射（地址不变）")
+    tb.expectEqual(buffer[0], 42.0, "容量够时不清数据")
+    buffer.ensureCapacity(100_000)
+    tb.expect(buffer.capacity >= 100_000, "扩到 100000 后容量 ≥ 100000")
+    tb.expectEqual(buffer[0], 0.0, "重新映射后是新零页")
+    buffer.release()
+    tb.expectEqual(buffer.capacity, 0, "release 后容量归零（页还给系统）")
+    buffer.ensureCapacity(7)
+    tb.expect(buffer.capacity >= 7, "release 后可再次申请")
+
+    // 同一份 scratch：先纵向，再切到转置形状（更大，容量增长），最后回到纵向（不重新分配、结果一致）
+    let reusedScratch = RegistrationScratch()
+    let verticalReference = alignSummary(frame: frame(y: 48), canvas: frame(y: 0), direction: .down, scratch: nil)
+    tb.expectEqual(alignSummary(frame: frame(y: 48), canvas: frame(y: 0), direction: .down,
+                                scratch: reusedScratch), verticalReference,
+                   "scratch 首次纵向结果与无 scratch 一致")
+    let verticalAddresses = scratchAddresses(reusedScratch)
+    // 转置形状：帧 / 画布都换成 140 宽 × 96 高（行数 120→96、列数 96→140，积分图 / 场容量需求更大）
+    let transposedContent = lcContent(width: 140, height: 200, seed: 7)
+    let transposedFrame = lcCrop(transposedContent, x: 0, y: 24, width: 140, height: 96)
+    let transposedCanvas = lcContent(width: 140, height: 96, seed: 7)
+    _ = alignSummary(frame: transposedFrame, canvas: transposedCanvas, direction: .down,
+                     scratch: reusedScratch)
+    tb.expect(reusedScratch.integral.capacity >= (96 + 1) * (140 + 1),
+              "转置形状：积分图容量抬到 ≥ (96+1)×(140+1)")
+    tb.expect(reusedScratch.baseField.capacity >= 96 * 140, "转置形状：baseField 容量抬到 ≥ 96×140")
+    tb.expect(scratchAddresses(reusedScratch) != verticalAddresses, "容量变大时重新映射")
+    let transposedAddresses = scratchAddresses(reusedScratch)
+    tb.expectEqual(alignSummary(frame: frame(y: 48), canvas: frame(y: 0), direction: .down,
+                                scratch: reusedScratch), verticalReference,
+                   "切回纵向：结果仍与无 scratch 一致（不读转置形状残留）")
+    tb.expectEqual(scratchAddresses(reusedScratch), transposedAddresses, "切回较小形状：容量够 → 不重新分配")
+
+    // baseField 跨帧增量复用（noteAppended）+ invalidate 丢弃缓存：结果都与无 scratch 一致
+    let growContent = lcContent(width: 96, height: 420, seed: 5)
+    let canvas120 = lcCrop(growContent, x: 0, y: 0, width: 96, height: 120)
+    let frame48 = lcCrop(growContent, x: 0, y: 48, width: 96, height: 120)
+    let canvas168 = lcCrop(growContent, x: 0, y: 0, width: 96, height: 168)
+    let frame96 = lcCrop(growContent, x: 0, y: 96, width: 96, height: 120)
+    let incremental = RegistrationScratch()
+    let firstAligned = alignSummary(frame: frame48, canvas: canvas120, direction: .down, scratch: incremental)
+    tb.expectEqual(firstAligned, alignSummary(frame: frame48, canvas: canvas120, direction: .down, scratch: nil),
+                   "增量复用第 1 帧与无 scratch 一致")
+    tb.expect(firstAligned.hasPrefix("ok 48"), "增量复用第 1 帧对齐 48（实际 \(firstAligned)）")
+    incremental.noteAppended(48)
+    tb.expectEqual(alignSummary(frame: frame96, canvas: canvas168, direction: .down, scratch: incremental),
+                   alignSummary(frame: frame96, canvas: canvas168, direction: .down, scratch: nil),
+                   "noteAppended(48) 后下一帧增量平移 baseField：与无 scratch 一致")
+    incremental.invalidate()
+    tb.expectEqual(alignSummary(frame: frame96, canvas: canvas168, direction: .down, scratch: incremental),
+                   alignSummary(frame: frame96, canvas: canvas168, direction: .down, scratch: nil),
+                   "invalidate() 后丢弃 baseField 缓存：仍与无 scratch 一致")
+
+    // ============================================================
     // MARK: - 滚轮事件方向提示（只排候选 / 面板先显示，不锁方向）
     // ============================================================
 

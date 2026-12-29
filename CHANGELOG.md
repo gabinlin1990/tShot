@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 优化（长截图配准的场 / 积分图 scratch 改 mmap 缓冲：取消后不再留十几 MB 大块）
+
+- **`BlockRegistration` 的 Context 大数组改成匿名 mmap 的 `ScratchBuffer<T>`**（容量只增不减，会话结束 `release()` / `deinit` 时 `munmap` 立即把页还给系统）：原先这些场 / 积分图是 Swift `Array`（`[Double](repeating:count:)`，单块 2~4MB，属于 malloc large allocation）。每帧建 Context 时 `fillIntegrals` / `fillTextureIntegrals` / `fillDownsampleGray` 按 `count != 需要` 精确重建：方向未定的一帧会轮试纵向 + 横向（转置）两种形状、固定底栏检测又会让帧高小幅抖动 → 同一份 scratch 在 2~4MB 的两种尺寸之间每帧反复重分配（隔离探针同一 scratch 跑 16 帧：24 次重分配）。而 freed 的 large 块留在 `Malloc Large (empty)` 里页仍是 dirty、照样算 footprint，系统不回收（`malloc_zone_pressure_relief` 返回 0）——长截图取消后就是 2.5~4.2MB × 3~4 块、约 10~25MB 的残留
+  - 改法：`RegistrationScratch` 的 6 个数组（baseField / frameField / integral / integralSq / textureH / textureV）换成 `ScratchBuffer<Float>` / `ScratchBuffer<Double>`；容量只在不够时重新 mmap（旧映射先 munmap），形状变小只覆写前缀、不重分配；三个填充函数改成 `ensureCapacity` + 前缀覆写（第 0 行 / 第 0 列仍显式清零，不依赖新页是零页）。`Context` 持有这些缓冲的引用（与原来共享数组同一生命周期：`ScrollStitch.align` 内用完即放）
+  - `baseField` 跨帧增量续用的形状判定从「`count == gridLines × gridCols`」改成显式的 `cachedGridLines / cachedGridCols`（容量复用后 `count` 不再等于需要大小）；形状变了（纵 ↔ 转置、帧高抖动）就回退整段降采样，不会读错行。`invalidate()` 一并清掉这两个缓存
+  - 隔离实测（探针进程，region 2000×1300：纵向形状 integral 326551 项 / 转置形状 436218 项；同一 workload = 方向未定轮试 8 帧 + 帧高抖动 8 帧，各跑 2 次）：旧实现 24 次重分配，workload 结束、scratch 释放后 `phys_footprint` +34.1 / +36.6MB（`vmmap`：8 块 `Malloc Large (empty)` 共 23.3MB resident）；新实现 2 次映射（先纵向容量、再长到转置容量），结束后 +0.81 / +0.81MB、无 `Malloc Large` 残留
+  - 结果一致性：旧实现（d1df81d）与新实现差分对拍 11 个场景（向下 / hint 快路径 / 不等步长 / 顶底固定条带 / 宽帧 / 向上 / 向右 / 向左 / 帧高抖动 ×2）逐帧结果与最终画布像素摘要完全一致
+  - 未做：积分图没从 `[Double]` 换成 `[Float]`（平方和量级 ~1e10，Float 24 位尾数不够，窗口方差做差会丢精度）；真机长截图取消后的端到端内存复测未做（本机锁屏 + 虚拟屏测量留待集成后统一跑）
+- 测试：`LongCaptureSessionTests` 98 → 116 项（`ScratchBuffer` 容量 / 不重映射不清数据 / 扩容零页 / `release` 归零可再申请；同一份 scratch 纵向 → 转置 → 切回纵向不重分配且结果与无 scratch 一致；`noteAppended` 增量平移、`invalidate()` 丢缓存后结果一致）；全量 72 组 / 9036 项；`docs/TESTING.md` 已同步计数与说明
+
 ### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
 
 - **截图 PNG / TIFF 编码改走「临时文件 + mmap」，编码缓冲不再落进进程堆**：`ScreenshotOutput.encode` / `pngData` / `tiffData` 原先用 `CGImageDestinationCreateWithData` + `NSMutableData` 在进程里编码（单份 4K PNG ~12.2MB / TIFF ~11.5MB），再 `as Data` 桥接整幅拷一份；写剪贴板时 NSPasteboard 会按引用 retain 这份 Data（系统行为，直到剪贴板内容被替换），但替换后释放的 ~12MB 级大块留在 `Malloc Large (empty)` 里既不还系统也不被下一张复用（`malloc_zone_pressure_relief` 返回 0、`leaks` 0）——**每张 4K 截图进程 footprint 永久 +~24.5MB**（实测 6 连拍：19.0 → 63.5 → 88.2 → 112.6 → 137.6 → 141.7 → 166.0MB）
