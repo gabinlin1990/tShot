@@ -5,90 +5,9 @@ extension AppDelegate {
     // MARK: - 设置 / 快捷键
 
     @objc func openSettings() {
-        if settingsController == nil {
-            let controller = SettingsWindowController(
-                currentCaptureConfig: { [weak self] in self?.hotKeyCenter.config ?? .defaultValue },
-                currentFullScreenConfig: { [weak self] in self?.fullScreenHotKeyCenter.config ?? .fullScreenDefaultValue },
-                currentWindowConfig: { [weak self] in self?.windowHotKeyCenter.config ?? .windowDefaultValue },
-                currentRecordingConfig: { [weak self] in self?.recordingHotKeyCenter.config ?? .recordingDefaultValue },
-                currentFullScreenRecordingConfig: { [weak self] in self?.fullScreenRecordingHotKeyCenter.config ?? .fullScreenRecordingDefaultValue },
-                currentWindowRecordingConfig: { [weak self] in self?.windowRecordingHotKeyCenter.config ?? .windowRecordingDefaultValue },
-                currentPinConfig: { [weak self] in self?.pinHotKeyCenter.config ?? .pinDefaultValue },
-                currentHistoryConfig: { [weak self] in self?.historyHotKeyCenter.config ?? .historyDefaultValue },
-                currentOCRConfig: { [weak self] in self?.ocrHotKeyCenter.config ?? .ocrDefaultValue },
-                currentColorPickerConfig: { [weak self] in self?.colorPickerHotKeyCenter.config ?? .colorPickerDefaultValue },
-                onRecordingStateChange: { [weak self] recording in
-                    guard let self else { return }
-                    if recording {
-                        // 录新快捷键时所有热键都先停用，避免按到旧组合直接触发截图/全屏/窗口/录屏/贴图/历史/OCR
-                        self.hotKeyCenter.suspend()
-                        self.fullScreenHotKeyCenter.suspend()
-                        self.windowHotKeyCenter.suspend()
-                        self.recordingHotKeyCenter.suspend()
-                        self.fullScreenRecordingHotKeyCenter.suspend()
-                        self.windowRecordingHotKeyCenter.suspend()
-                        self.pinHotKeyCenter.suspend()
-                        self.historyHotKeyCenter.suspend()
-                        self.ocrHotKeyCenter.suspend()
-                        self.colorPickerHotKeyCenter.suspend()
-                    } else {
-                        self.hotKeyCenter.register()
-                        self.fullScreenHotKeyCenter.register()
-                        self.windowHotKeyCenter.register()
-                        self.recordingHotKeyCenter.register()
-                        self.fullScreenRecordingHotKeyCenter.register()
-                        self.windowRecordingHotKeyCenter.register()
-                        self.pinHotKeyCenter.register()
-                        self.historyHotKeyCenter.register()
-                        self.ocrHotKeyCenter.register()
-                        self.colorPickerHotKeyCenter.register()
-                    }
-                },
-                onCaptureConfigChange: { [weak self] config in
-                    self?.applyHotKey(config)
-                },
-                onFullScreenConfigChange: { [weak self] config in
-                    self?.applyFullScreenHotKey(config)
-                },
-                onWindowConfigChange: { [weak self] config in
-                    self?.applyWindowHotKey(config)
-                },
-                onRecordingConfigChange: { [weak self] config in
-                    self?.applyRecordingHotKey(config)
-                },
-                onFullScreenRecordingConfigChange: { [weak self] config in
-                    self?.applyFullScreenRecordingHotKey(config)
-                },
-                onWindowRecordingConfigChange: { [weak self] config in
-                    self?.applyWindowRecordingHotKey(config)
-                },
-                onPinConfigChange: { [weak self] config in
-                    self?.applyPinHotKey(config)
-                },
-                onHistoryConfigChange: { [weak self] config in
-                    self?.applyHistoryHotKey(config)
-                },
-                onOCRConfigChange: { [weak self] config in
-                    self?.applyOCRHotKey(config)
-                },
-                onColorPickerConfigChange: { [weak self] config in
-                    self?.applyColorPickerHotKey(config)
-                },
-                onResetToolStyles: { [weak self] in
-                    self?.resetToolStyles()
-                }
-            )
-            // 关窗即放手（与首次引导窗一致）：窗口 + 全部表单控件的视图树不再常驻，下次打开重新建
-            controller.onClose = { [weak self] in
-                self?.settingsController = nil
-                // 关窗后把空闲大块（含抓屏留下的 purgeable 位图）还给系统
-                MemoryRelief.relieve()
-            }
-            settingsController = controller
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        settingsController?.showWindow(nil)
-        settingsController?.window?.makeKeyAndOrderFront(nil)
+        // 设置窗跑在按需拉起的 ui-helper 子进程里（主进程不付 AppKit 首窗缓存）；
+        // 热键 / 状态栏 / 语言等副作用由 helper 发事件回来执行（见 AppDelegate+UIHelper）
+        UIHelperClient.shared.openSettings()
     }
 
     /// 应用新全局热键：注册成功才落盘 + 刷新菜单；失败（被别的 App 占用等）由 HotKeyCenter 回滚到旧配置，
@@ -184,31 +103,9 @@ extension AppDelegate {
     // MARK: - 首次启动引导 / 诊断信息
 
     /// 弹欢迎引导窗（首次启动自动弹；菜单「显示引导」手动弹）
+    /// 窗口跑在 ui-helper 子进程里（同设置窗）；引导里的「打开设置…」也在 helper 内直接切到「通用」页
     func showFirstLaunchGuide() {
-        if guideController == nil {
-            let controller = FirstLaunchGuideWindowController(
-                capture: hotKeyCenter.config,
-                fullScreen: fullScreenHotKeyCenter.config,
-                window: windowHotKeyCenter.config,
-                recording: recordingHotKeyCenter.config,
-                fullScreenRecording: fullScreenRecordingHotKeyCenter.config,
-                windowRecording: windowRecordingHotKeyCenter.config,
-                pin: pinHotKeyCenter.config,
-                history: historyHotKeyCenter.config,
-                ocr: ocrHotKeyCenter.config,
-                colorPicker: colorPickerHotKeyCenter.config,
-                onOpenSettings: { [weak self] in self?.openSettingsFromGuide() },
-                onClose: { [weak self] in self?.guideController = nil }
-            )
-            guideController = controller
-        }
-        guideController?.present()
-    }
-
-    /// 首次引导里的「打开设置…」：打开设置窗口并定位到「通用」（状态栏图标开关所在页）
-    func openSettingsFromGuide() {
-        openSettings()
-        settingsController?.switchPage(to: .general)
+        UIHelperClient.shared.openGuide()
     }
 
     @objc func menuShowGuide() {

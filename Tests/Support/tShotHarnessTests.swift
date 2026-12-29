@@ -201,6 +201,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runRecordHelperTests(), 0, "录屏 helper 断言有失败")
     }
 
+    func testUIHelper() {
+        XCTAssertEqual(runUIHelperTests(), 0, "界面 helper 断言有失败")
+    }
+
     func testRecordingTrim() {
         XCTAssertEqual(runRecordingTrimTests(), 0, "录屏裁剪区间断言有失败")
     }

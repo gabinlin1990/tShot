@@ -34,7 +34,7 @@ enum HotKeySlot: String, CaseIterable {
     }
 }
 
-struct HotKeyConfig: Equatable {
+struct HotKeyConfig: Equatable, Codable {
     var keyCode: UInt32
     var modifiers: UInt32
 

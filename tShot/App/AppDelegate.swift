@@ -73,15 +73,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var quitItem = NSMenuItem()
     /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
     var mainMenuQuitItem: NSMenuItem?
-    var settingsController: SettingsWindowController?
-    var historyController: HistoryWindowController?
-    var guideController: FirstLaunchGuideWindowController?
+    /// 设置窗 / 历史窗 / 首次引导 / OCR 结果面板跑在 `--ui-helper` 子进程里（见 `AppDelegate+UIHelper`）；
+    /// 这里只留一份「哪些窗口开着」的镜像（helper 的 windowOpened / windowClosed 事件维护）
+    var uiHelperWindowState = UIHelperWindowState()
     /// 录制中的红色停止按钮：独立状态栏项（不挂在主状态栏图标上）
     let recordingStatusItem = RecordingStatusItemController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         terminateOtherInstances()
         setupMainMenu()
+        setupUIHelper()
 
         if let button = statusItem.button {
             button.image = StatusBarIcon.image   // logo 的单色（灰色）版：取景角 + 圆点，template 自适应菜单栏深浅色
@@ -413,6 +414,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 贴图 helper 子进程也在这里收掉（关掉它的 stdin 读到 EOF 即退）+ 删掉贴图临时文件。
     func applicationWillTerminate(_ notification: Notification) {
         PinManager.shared.shutdown()
+        // 界面 helper 子进程（设置 / 历史 / 引导 / OCR 面板）：关掉它的 stdin 即退
+        UIHelperClient.shared.shutdown()
         // 录屏 helper 子进程：关掉它的 stdin 即退（正在录的也直接收掉，临时录像下面统一清）
         recordingFlow.shutdownHelper()
         let removed = RecordingOutput.cleanupStaleTemporaryFiles(olderThan: 0)

@@ -30,6 +30,13 @@ if RecordHelper.shouldRun() {
     RecordHelper.runAsHelperAndExit()
 }
 
+// 界面 helper 子进程入口：必须在主进程的 NSApplication 初始化之前
+// （helper 只跑设置窗 / 历史窗 / 首次引导 / OCR 结果面板这四个标准 AppKit 控件窗口：
+// 自己起一个 accessory 的 NSApplication，不建 AppDelegate / 状态栏 / 热键）
+if UIHelper.shouldRun() {
+    UIHelper.runAsHelperAndExit()
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

@@ -376,7 +376,20 @@ final class FirstLaunchGuideWindowController: NSWindowController, NSWindowDelega
         syncStatusBarCheckbox()
     }
 
-    /// 用户去系统设置勾完权限切回来：状态卡片 / 按钮文案立即跟着变（没变不重画）
+    /// 界面语言变了（设置里切换）：按新语言重建引导窗文案（高度按新文案重新量，窗口以顶边为轴微调）
+    func refreshForLanguage() {
+        guard let window else { return }
+        window.title = FirstLaunchGuide.title()
+        let contentSize = Self.preferredWindowSize()
+        let currentFrame = window.frame
+        var newFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: contentSize))
+        newFrame.origin.x = currentFrame.origin.x + (currentFrame.width - newFrame.width) / 2
+        newFrame.origin.y = currentFrame.origin.y + currentFrame.height - newFrame.height
+        window.setFrame(newFrame, display: true)
+        buildContent()
+    }
+
+    /// 用户去系统设置勾完权限切回来：状态卡片 / 按钮文案立刻跟着变（没变不重画）
     private func refreshPermissionIfNeeded() {
         guard window?.isVisible == true, renderedPermissionGranted != ScreenPermission.isGranted else { return }
         buildContent()
