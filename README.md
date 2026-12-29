@@ -118,6 +118,8 @@ bash scripts/test.sh    # 或者不打开 Xcode，命令行跑测试
 | [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | 变更 / 贡献 / 安全 |
 | [Issues](https://github.com/gabinlin1990/tShot/issues/new/choose) | 反馈问题 / 功能建议（有模板） |
 
+> 问题反馈统一走 [GitHub Issues](https://github.com/gabinlin1990/tShot/issues)；[Gitee 仓库](https://gitee.com/gabinlin/tShop) 只做镜像（代码、tag 与 Release 同步），Gitee 上的 issue / PR 不保证被看到。
+
 ## 许可证
 
 [Apache License 2.0](LICENSE) © 2026 linjiabin

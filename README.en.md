@@ -114,6 +114,9 @@ bash scripts/test.sh    # or run typecheck + unit tests from the CLI
 | [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox notes |
 | [docs/RELEASE.md](docs/RELEASE.md) | Packaging, release, auto-update |
 | [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | Changes / contributing / security |
+| [Issues](https://github.com/gabinlin1990/tShot/issues/new/choose) | Bug reports / feature requests (templates available) |
+
+> Please file issues on [GitHub Issues](https://github.com/gabinlin1990/tShot/issues). The [Gitee repository](https://gitee.com/gabinlin/tShop) is a mirror only (code, tags and releases are synced); issues / PRs opened on Gitee are not guaranteed to be seen.
 
 > Project documentation under `docs/` is currently in Chinese only.
 
