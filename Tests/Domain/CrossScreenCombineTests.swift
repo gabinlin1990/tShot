@@ -26,6 +26,20 @@ private func xscIsRed(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.r > 200
 private func xscIsBlue(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.b > 200 && p.r < 60 && p.g < 60 && p.a > 200 }
 private func xscIsClear(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.a == 0 }
 
+/// 画进统一 RGBA8（显式 bytesPerRow = width*4）逐字节取像素：跨布局 / 行对齐比较输出
+private func xscNormalizedRGBA(_ image: CGImage) -> [UInt8] {
+    var out = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    out.withUnsafeMutableBytes { raw in
+        guard let ctx = CGContext(data: raw.baseAddress, width: image.width, height: image.height,
+                                  bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.interpolationQuality = .none
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return out
+}
+
 func runCrossScreenCombineTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -125,6 +139,31 @@ func runCrossScreenCombineTests() -> Int {
         tb.expect(xscIsClear(xscPixel(composed, col: 50, row: 220)), "左屏块较矮，下方空白透明")
     } else {
         tb.expect(false, "水平拼图应成功")
+    }
+
+    // mmap 输出等值：与旧堆上 CGContext 写法逐字节一致（输出不变）
+    if let plan = byPosition,
+       let composed = CrossScreenCombine.compose(plan: plan, images: [blue, red]),
+       let reference = CGContext(data: nil, width: 700, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: CGColorSpaceCreateDeviceRGB(),
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+        let sourceImages = [blue, red]
+        reference.interpolationQuality = .high
+        reference.clear(CGRect(x: 0, y: 0, width: 700, height: 240))
+        for item in plan.placed {
+            guard sourceImages.indices.contains(item.imageIndex) else { continue }
+            reference.draw(sourceImages[item.imageIndex],
+                           in: CGRect(x: item.placement.minX, y: 240 - item.placement.maxY,
+                                      width: item.placement.width, height: item.placement.height))
+        }
+        if let referenceImage = reference.makeImage() {
+            tb.expectEqual(xscNormalizedRGBA(composed), xscNormalizedRGBA(referenceImage),
+                           "CrossScreenCombine.compose 输出与旧堆上 context 逐字节一致")
+        } else {
+            tb.expect(false, "参照拼图应能导出")
+        }
+    } else {
+        tb.expect(false, "CrossScreenCombine.compose 参照对比应成功")
     }
 
     let redTop = xscImage(width: 600, height: 200, red: 255, green: 0, blue: 0)

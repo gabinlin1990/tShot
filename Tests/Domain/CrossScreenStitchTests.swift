@@ -33,6 +33,20 @@ private func stIsBlue(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.b > 200
 private func stIsGreen(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.g > 200 && p.r < 60 && p.b < 60 && p.a > 200 }
 private func stIsClear(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.a == 0 }
 
+/// 画进统一 RGBA8（显式 bytesPerRow = width*4）逐字节取像素：跨布局 / 行对齐比较输出
+private func stNormalizedRGBA(_ image: CGImage) -> [UInt8] {
+    var out = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    out.withUnsafeMutableBytes { raw in
+        guard let ctx = CGContext(data: raw.baseAddress, width: image.width, height: image.height,
+                                  bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.interpolationQuality = .none
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return out
+}
+
 func runCrossScreenStitchTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -58,6 +72,28 @@ func runCrossScreenStitchTests() -> Int {
         if let image = stitched {
             tb.expectEqual(image.width, 400, "水平跨屏：画布宽 400px")
             tb.expectEqual(image.height, 600, "水平跨屏：画布高 600px")
+            // mmap 输出等值：与旧堆上 CGContext 写法逐字节一致（输出不变）
+            if let reference = CGContext(data: nil, width: 400, height: 600,
+                                         bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                reference.interpolationQuality = .high
+                let sourceImages = [left, right]
+                for (index, piece) in plan.pieces.enumerated() {
+                    let placement = piece.placement
+                    reference.draw(sourceImages[index],
+                                   in: CGRect(x: placement.minX, y: 600 - placement.maxY,
+                                              width: placement.width, height: placement.height))
+                }
+                if let referenceImage = reference.makeImage() {
+                    tb.expectEqual(stNormalizedRGBA(image), stNormalizedRGBA(referenceImage),
+                                   "ScreenCapturer.stitch 输出与旧堆上 context 逐字节一致")
+                } else {
+                    tb.expect(false, "参照拼接应能导出")
+                }
+            } else {
+                tb.expect(false, "参照拼接上下文应能建立")
+            }
             tb.expect(stIsRed(stPixel(image, col: 10, row: 10)), "水平跨屏：左上角是主屏那块（红）")
             tb.expect(stIsRed(stPixel(image, col: 10, row: 590)), "水平跨屏：左下角仍是红（没有上下颠倒）")
             tb.expect(stIsBlue(stPixel(image, col: 390, row: 10)), "水平跨屏：右上角是右屏那块（蓝）")

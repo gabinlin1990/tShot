@@ -103,6 +103,12 @@ final class CanvasBuffer {
     /// 画布像素的色彩空间（`replace(with:)` 的绘制上下文与 `makeCGImage()` 导出的色域都用它）。
     /// 默认 `DeviceRGB`（旧行为）；长截图 / 帧缓冲传入源图的 RGB 色彩空间（P3 屏保持 P3）。
     let colorSpace: CGColorSpace
+    /// 位图布局（`makeRenderContext()` 的像素布局与 `makeCGImage()` 导出的 `CGImage.bitmapInfo`）。
+    /// 默认 RGBA8 预乘（与画布 / 旧 `CGContext(data: nil, ..., bitmapInfo: premultipliedLast)` 一致）；
+    /// 非默认布局只用于一次性渲染输出（如 `CGImageCompactCopy` 的 BGRA 预乘拷贝），
+    /// 不要用它走按 RGBA 解释像素的追加 / 算法接口。
+    let bitmapInfo: CGBitmapInfo
+    static let defaultBitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
     private(set) var height: Int = 0
     /// 活动画布在底层映射里的起始行（占位/预留头部用）：默认 0（向下滚动尾部追加），
     /// 向上滚动准备后放到映射末尾留出头部的预备空间（`prepareUpward`），之后从前端插入
@@ -133,11 +139,13 @@ final class CanvasBuffer {
     }
 
     init(width: Int, maxRows: Int, forceMemory: Bool = CanvasBuffer.forceMemoryBackend,
-         colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) {
+         colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB(),
+         bitmapInfo: CGBitmapInfo = CanvasBuffer.defaultBitmapInfo) {
         self.width = max(0, width)
         self.rowBytes = self.width * 4
         self.maxRows = max(0, maxRows)
         self.colorSpace = colorSpace
+        self.bitmapInfo = bitmapInfo
         if !forceMemory, let map = Self.makeMapping(rowBytes: rowBytes, maxRows: self.maxRows) {
             self.storage = CanvasStorage(pointer: map.pointer, byteCapacity: map.size,
                                          rowCapacity: self.maxRows, isMapped: true)
@@ -503,8 +511,41 @@ final class CanvasBuffer {
             bitsPerComponent: 8,
             bytesPerRow: rowBytes,
             space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: bitmapInfo.rawValue
         )
+    }
+
+    /// 一次性整幅渲染输出（合成 / 裁剪遮罩 / 拼接 / 壁纸底板 / 紧致拷贝用）：
+    /// 像素放进 mmap 画布，`makeRenderContext()` 建画布上的 `CGContext` 交给 `draw` 画，
+    /// `finishRender()` 后 `makeCGImage()` 零拷贝导出 —— 4K 一张约 31.7MB 不进堆 / phys_footprint，
+    /// 图释放后也不留 Malloc Large 块。
+    /// 建不出映射（极端尺寸）时退回旧做法：堆上 `CGContext(data: nil, bytesPerRow: 0)`（行为一致）。
+    /// - Parameters:
+    ///   - colorSpace: 输出位图色域（调用方沿用源图 / 屏色域，非 RGB 先回退）
+    ///   - bitmapInfo: 位图布局，默认 RGBA8 预乘；BGRA 预乘拷贝传 `premultipliedFirst + byteOrder32Little`
+    static func renderImage(width: Int, height: Int, colorSpace: CGColorSpace,
+                            bitmapInfo: CGBitmapInfo = CanvasBuffer.defaultBitmapInfo,
+                            draw: (CGContext) -> Void) -> CGImage? {
+        guard width > 0, height > 0 else { return nil }
+        let canvas = CanvasBuffer(width: width, maxRows: height, colorSpace: colorSpace,
+                                  bitmapInfo: bitmapInfo)
+        if let context = canvas.makeRenderContext() {
+            draw(context)
+            canvas.finishRender()
+            if let image = canvas.makeCGImage() { return image }
+        }
+        // 兜底：与旧实现完全相同的堆上上下文（bytesPerRow: 0 让 CG 自己选对齐）
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo.rawValue
+        ) else { return nil }
+        draw(context)
+        return context.makeImage()
     }
 
     /// 一次性输出位图画完：整幅（0 行起 `maxRows` 行）标为有效内容并异步回写（mmap 文件页变干净页）。
@@ -531,7 +572,7 @@ final class CanvasBuffer {
             bitsPerComponent: 8,
             bytesPerRow: rowBytes,
             space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: bitmapInfo.rawValue
         ) else { return false }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: image.height))
         flushActive()
@@ -602,7 +643,7 @@ final class CanvasBuffer {
             bitsPerPixel: 32,
             bytesPerRow: rowBytes,
             space: colorSpace,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            bitmapInfo: bitmapInfo,
             provider: provider,
             decode: nil,
             shouldInterpolate: false,

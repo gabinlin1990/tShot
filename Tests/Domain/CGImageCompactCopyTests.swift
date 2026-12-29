@@ -108,6 +108,32 @@ func runCGImageCompactCopyTests() -> Int {
     let compactBytes = cccRenderedRGBA(compact)
     tb.expect(compactBytes != nil, "紧致拷贝能取到渲染像素")
     tb.expect(compactBytes == referenceBytes, "紧致拷贝像素与裁剪图逐字节一致（没画歪 / 没换色）")
+    // 紧致拷贝的像素进了 mmap 画布：位图布局 / 色域不变，原始字节与旧堆上 CGContext 写法逐字节一致
+    tb.expectEqual(compact.bitmapInfo.rawValue,
+                   CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue,
+                   "紧致拷贝位图布局仍是 BGRA8 预乘")
+    tb.expect(compact.colorSpace == CGColorSpace(name: CGColorSpace.sRGB),
+              "紧致拷贝沿用源图 RGB 色彩空间（sRGB）")
+    if let providerData = compact.dataProvider?.data {
+        let compactRaw = [UInt8](providerData as Data)
+        tb.expectEqual(compactRaw.count, 12 * 10 * 4, "紧致拷贝 provider 字节数 = 宽 × 高 × 4")
+        if let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+           let refContext = CGContext(data: nil, width: 12, height: 10, bitsPerComponent: 8,
+                                      bytesPerRow: 12 * 4, space: sRGB,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                          | CGBitmapInfo.byteOrder32Little.rawValue),
+           let refBase = refContext.data, let croppedSource = cropped {
+            refContext.interpolationQuality = .none
+            refContext.draw(croppedSource, in: CGRect(x: 0, y: 0, width: 12, height: 10))
+            let refRaw = [UInt8](UnsafeBufferPointer(start: refBase.assumingMemoryBound(to: UInt8.self),
+                                                     count: 12 * 10 * 4))
+            tb.expectEqual(compactRaw, refRaw, "紧致拷贝原始字节与旧堆上 context 逐字节一致")
+        } else {
+            tb.expect(false, "参照堆上下文应能建立")
+        }
+    } else {
+        tb.expect(false, "紧致拷贝 provider 应能取到原始字节")
+    }
 
     // 关键断言：把裁剪图与整屏源图都放掉，整屏 provider 立刻释放——只剩紧致图活着
     cropped = nil

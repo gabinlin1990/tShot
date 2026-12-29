@@ -34,6 +34,20 @@ private func mwIsBlue(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.b > 200
 private func mwIsGreen(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.g > 200 && p.r < 60 && p.b < 60 && p.a > 200 }
 private func mwIsClear(_ p: (r: Int, g: Int, b: Int, a: Int)) -> Bool { p.a == 0 }
 
+/// 画进统一 RGBA8（显式 bytesPerRow = width*4）逐字节取像素：跨布局 / 行对齐比较输出
+private func mwNormalizedRGBA(_ image: CGImage) -> [UInt8] {
+    var out = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    out.withUnsafeMutableBytes { raw in
+        guard let ctx = CGContext(data: raw.baseAddress, width: image.width, height: image.height,
+                                  bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.interpolationQuality = .none
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return out
+}
+
 func runMultiWindowCaptureTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -207,6 +221,30 @@ func runMultiWindowCaptureTests() -> Int {
         tb.expect(false, "小画布：应该拼出图")
     }
 
+    // mmap 输出等值：compose / maskedImage 输出与旧堆上 CGContext 写法逐字节一致（输出不变）
+    let smallImages: [CGWindowID: CGImage] = [11: blueImage, 12: redImage]
+    if let plan = smallPlan,
+       let composed = MultiWindowCompose.compose(plan: plan, windowImages: smallImages, background: nil),
+       let reference = CGContext(data: nil, width: 90, height: 50, bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: CGColorSpaceCreateDeviceRGB(),
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+        reference.interpolationQuality = .high
+        reference.clear(CGRect(x: 0, y: 0, width: 90, height: 50))
+        for piece in plan.pieces {
+            guard let image = smallImages[piece.windowID] else { continue }
+            reference.draw(image, in: CGRect(x: piece.placement.minX, y: 50 - piece.placement.maxY,
+                                             width: piece.placement.width, height: piece.placement.height))
+        }
+        if let referenceImage = reference.makeImage() {
+            tb.expectEqual(mwNormalizedRGBA(composed), mwNormalizedRGBA(referenceImage),
+                           "compose 输出与旧堆上 context 逐字节一致")
+        } else {
+            tb.expect(false, "compose 参照图应能导出")
+        }
+    } else {
+        tb.expect(false, "compose 参照对比应成功")
+    }
+
     // 选了桌面：画布 = 整屏 100×100，窗口仍平铺在左上，空白处露壁纸
     var desktopSmall = smallSelection
     desktopSmall.toggleDesktop()
@@ -271,6 +309,38 @@ func runMultiWindowCaptureTests() -> Int {
         tb.expect(mwIsClear(mwPixel(masked, col: 0, row: 0)), "画布角落窗口外透明")
     } else {
         tb.expect(false, "按实际遮罩出图：应成功")
+    }
+
+    // 按遮罩出图的等值参照：同一裁剪 / 裁切几何用旧堆上 CGContext 画一遍，逐字节比较
+    if let masked = MultiWindowCompose.maskedImage(selection: smallSelection, croppedCanvas: greenCanvas),
+       let canvasRect = smallSelection.canvasRect,
+       let reference = CGContext(data: nil, width: 60, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: CGColorSpaceCreateDeviceRGB(),
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+        let scaleX = 60 / canvasRect.width
+        let scaleY = 60 / canvasRect.height
+        reference.clear(CGRect(x: 0, y: 0, width: 60, height: 60))
+        let clipPath = CGMutablePath()
+        for target in smallSelection.windows {
+            let frame = target.frame
+            let left = ((frame.minX - canvasRect.minX) * scaleX).rounded()
+            let right = ((frame.maxX - canvasRect.minX) * scaleX).rounded()
+            let top = ((canvasRect.maxY - frame.maxY) * scaleY).rounded()
+            let bottom = ((canvasRect.maxY - frame.minY) * scaleY).rounded()
+            clipPath.addRect(CGRect(x: left, y: 60 - bottom,
+                                    width: max(1, right - left), height: max(1, bottom - top)))
+        }
+        reference.addPath(clipPath)
+        reference.clip()
+        reference.draw(greenCanvas, in: CGRect(x: 0, y: 0, width: 60, height: 60))
+        if let referenceImage = reference.makeImage() {
+            tb.expectEqual(mwNormalizedRGBA(masked), mwNormalizedRGBA(referenceImage),
+                           "maskedImage 输出与旧堆上 context 逐字节一致")
+        } else {
+            tb.expect(false, "maskedImage 参照图应能导出")
+        }
+    } else {
+        tb.expect(false, "maskedImage 参照对比应成功")
     }
 
     // 选了桌面壁纸底板：整屏都在遮罩内 → 整屏冻结画面原样保留（不按窗口矩形透明）
