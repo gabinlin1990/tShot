@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 修复（长截图取消后残留的内存少一块 11MB 大块）
+
+- **首帧边框自检不再整帧拷贝选区画面**：`ScreenRegionCapturer.hasOwnBorderEdge` 原先把整幅选区帧 `PixelBuffer(cgImage:)` 重绘成 RGBA 数组，再沿四边各抽 24 点看最外 2 像素层颜色——2304×1296 一次就 malloc 11.4MB（`malloc_history` 11,993,088B 栈 = `capture()` → `hasOwnBorderEdge` → `PixelBuffer(cgImage:)` → `swift_slowAllocTyped`），释放后留在 `Malloc Large (empty)` dirty 里不还给系统，长截图取消后内存因此不回落
+  - 新增 `Capabilities/Capture/BorderEdgeProbe.swift`：只把四条极薄的 2px 边带（上 / 下 `w×2`、左 / 右 `2×h`）`cropping(to:)` 出来重绘成 RGBA 采样，2304×1296 合计约 58KB；判定规则原样保留（沿四边各均匀抽 24 点、看最外 2 像素层、单层单边 ≥60% 命中、边框蓝 (64,158,255) 容差 R/G ±40、B ±36），像素格式 / 行填充 / 预乘布局仍由 `PixelBuffer(cgImage:)` 里的 `CGContext` 统一转换
+  - `ScreenRegionCapturer.hasOwnBorderEdge` 变一行转调 `BorderEdgeProbe.hasOwnBorderEdge`，调用方（轮询抓帧 + 流式首帧 `StreamFrameImage.hasOwnBorder`）不变；`PixelBuffer(cgImage:)` 本身别处还在用，没动
+  - 行为对拍：4000 张合成图（8–140px 各种尺寸、四条边 / 三层 / 0–100% 覆盖、RGBA / BGRA 小端 / RGBX / BGRX、DeviceRGB / sRGB、bytesPerRow padding 0–64 字节）新旧实现判定 0 差异（不透明像素；屏幕抓帧就是不透明）
+  - 收益预期：长截图取消后残留约 +24~28MB → +13~17MB（只省这一个 11.4MB 块，别的大块不动）；真机 / 虚拟屏内存复测待做
+- 测试：`LongCaptureCaptureTests` 149 → 196 项（新增首帧边框自检边带采样 47 项），全量 71 组 / 9009 项；`docs/TESTING.md` 已同步计数与说明
+
 ### 优化（每次截图后不再多留一块整屏 purgeable 缓冲）
 
 - **遮罩底图直接写图层 backing，不再让 CoreGraphics 另建整屏解码 / 转换缓冲**：`SnapshotLayer.draw(in:)` 新增直写路径（`writePixels(of:into:)`）——把快照 mmap 里的原始像素按「整块 backing、1:1 像素、8 位 32bpp、`bitmapInfo` 完全一致」逐行 `memcpy` 进 `ctx.data`；抓屏带显示器 ICC 描述、图层 backing 是 sRGB 时改用 Accelerate（`vImageConverter_CreateWithCGImageFormat` + `vImageConvert_AnyToAny`）就地转换后写进同一块内存。有平移 / 缩放 / 裁剪 / 格式不一致 / 转换失败时一律回退原来的 `CGContext.draw(image:)`，行为不变

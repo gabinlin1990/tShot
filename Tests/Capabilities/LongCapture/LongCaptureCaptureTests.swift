@@ -632,19 +632,31 @@ func runLongCaptureCaptureTests() -> Int {
     tb.expectBufferEqual(darkJump.canvas, darkFrame(y: 0), "暗色页跳屏失败 → 画布保持基准，不重复拼接")
 
     // ============================================================
-    // MARK: - 首帧边框自检（ScreenRegionCapturer.hasOwnBorderEdge）
+    // MARK: - 首帧边框自检（ScreenRegionCapturer.hasOwnBorderEdge / BorderEdgeProbe）
     // ============================================================
 
+    // 说明：判定只看最外 2 像素层、沿四边各均匀抽 24 点、单层单边 ≥60% 命中即算命中；
+    // 现在只裁四条 2px 边带重绘采样（不再整帧拷贝成 RGBA 数组），这里覆盖边带采样与原规则的等价性。
+    typealias CapRGBA = (r: UInt8, g: UInt8, b: UInt8, a: UInt8)
+    let capBorderBlue: CapRGBA = (64, 158, 255, 255)
+    let capDarkPixel: CapRGBA = (26, 26, 30, 255)
+
+    func capBorderBuffer(width: Int = 40, height: Int = 30) -> PixelBuffer {
+        PixelBuffer(width: width, height: height, rgba: capDarkPixel)!
+    }
+    func capSetPixel(_ buffer: inout PixelBuffer, x: Int, y: Int, _ rgba: CapRGBA) {
+        let i = (y * buffer.width + x) * 4
+        buffer.pixels[i] = rgba.r
+        buffer.pixels[i + 1] = rgba.g
+        buffer.pixels[i + 2] = rgba.b
+        buffer.pixels[i + 3] = rgba.a
+    }
+
     func capBorderImage(paintBlueEdge: Bool) -> CGImage {
-        var buf = PixelBuffer(width: 40, height: 30, rgba: (26, 26, 30, 255))!
+        var buf = capBorderBuffer()
         if paintBlueEdge {
-            for x in 0..<40 {
-                for k in 0..<2 {
-                    let i = (k * 40 + x) * 4
-                    buf.pixels[i] = 64
-                    buf.pixels[i + 1] = 158
-                    buf.pixels[i + 2] = 255
-                }
+            for x in 0..<buf.width {
+                for k in 0..<2 { capSetPixel(&buf, x: x, y: k, capBorderBlue) }
             }
         }
         return buf.makeCGImage()!
@@ -653,6 +665,151 @@ func runLongCaptureCaptureTests() -> Int {
               "纯深色画面不误判边框")
     tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(capBorderImage(paintBlueEdge: true)),
               "顶边出现自家边框蓝线 → 判命中（触发重抓）")
+
+    // 四边任意一条带蓝线都判命中（每条边单独造一张图）
+    for edge in ["top", "bottom", "left", "right"] {
+        var buf = capBorderBuffer()
+        switch edge {
+        case "top": for x in 0..<buf.width { capSetPixel(&buf, x: x, y: 0, capBorderBlue) }
+        case "bottom": for x in 0..<buf.width { capSetPixel(&buf, x: x, y: buf.height - 1, capBorderBlue) }
+        case "left": for y in 0..<buf.height { capSetPixel(&buf, x: 0, y: y, capBorderBlue) }
+        default: for y in 0..<buf.height { capSetPixel(&buf, x: buf.width - 1, y: y, capBorderBlue) }
+        }
+        tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(buf.makeCGImage()!),
+                  "仅 \(edge) 边最外 1px 是边框蓝 → 判命中")
+    }
+
+    // 最外 2 像素层都算：只涂第 2 层（row 1）也命中；涂到第 3 层（row 2）不算
+    var capLayer1 = capBorderBuffer()
+    for x in 0..<capLayer1.width { capSetPixel(&capLayer1, x: x, y: 1, capBorderBlue) }
+    tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(capLayer1.makeCGImage()!),
+              "蓝线落在第 2 像素层（row 1）→ 仍判命中")
+    var capLayer2 = capBorderBuffer()
+    for x in 0..<capLayer2.width { capSetPixel(&capLayer2, x: x, y: 2, capBorderBlue) }
+    tb.expect(!ScreenRegionCapturer.hasOwnBorderEdge(capLayer2.makeCGImage()!),
+              "蓝线落在第 3 像素层（row 2）→ 不算边框")
+    // 底边 / 左边 / 右边的第 2 层同理
+    var capBottomLayer1 = capBorderBuffer()
+    for x in 0..<capBottomLayer1.width { capSetPixel(&capBottomLayer1, x: x, y: capBottomLayer1.height - 2, capBorderBlue) }
+    tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(capBottomLayer1.makeCGImage()!),
+              "底边倒数第 2 行是边框蓝 → 判命中")
+    var capRightLayer1 = capBorderBuffer()
+    for y in 0..<capRightLayer1.height { capSetPixel(&capRightLayer1, x: capRightLayer1.width - 2, y: y, capBorderBlue) }
+    tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(capRightLayer1.makeCGImage()!),
+              "右边倒数第 2 列是边框蓝 → 判命中")
+
+    // 60% 阈值：40 宽时采样列是 s*39/23；只涂前 N 个采样点
+    let capSampleCols = (0..<24).map { $0 * 39 / 23 }
+    var capAlmost = capBorderBuffer()
+    for s in 0..<14 { capSetPixel(&capAlmost, x: capSampleCols[s], y: 0, capBorderBlue) }
+    tb.expect(!ScreenRegionCapturer.hasOwnBorderEdge(capAlmost.makeCGImage()!),
+              "顶边 24 点命中 14 点（58.3%）→ 不到 60%，不判命中")
+    var capEnough = capBorderBuffer()
+    for s in 0..<15 { capSetPixel(&capEnough, x: capSampleCols[s], y: 0, capBorderBlue) }
+    tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(capEnough.makeCGImage()!),
+              "顶边 24 点命中 15 点（62.5%）→ 命中")
+
+    // 颜色容差边界：R/G ±40、B ±36
+    for (label, rgba, expectHit) in [
+        ("R 104（容差内）", (104, 158, 255, 255), true),
+        ("R 105（容差外）", (105, 158, 255, 255), false),
+        ("G 198（容差内）", (64, 198, 255, 255), true),
+        ("G 199（容差外）", (64, 199, 255, 255), false),
+        ("B 219（容差内）", (64, 158, 219, 255), true),
+        ("B 218（容差外）", (64, 158, 218, 255), false),
+    ] as [(String, CapRGBA, Bool)] {
+        var buf = capBorderBuffer()
+        for x in 0..<buf.width { capSetPixel(&buf, x: x, y: 0, rgba) }
+        tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(buf.makeCGImage()!) == expectHit,
+                  "边框蓝容差边界：\(label) → \(expectHit ? "命中" : "不命中")")
+    }
+
+    // 各种像素布局（BGRA 小端预乘 / RGBX / BGRX）与行尾填充（bytesPerRow 带 padding）
+    func capRawImage(_ buf: PixelBuffer, format: String, bytesPerRow: Int) -> CGImage {
+        let w = buf.width, h = buf.height
+        var bytes = [UInt8](repeating: 0xAB, count: bytesPerRow * h) // 行尾填充区填脏字节
+        for y in 0..<h {
+            for x in 0..<w {
+                let s = (y * w + x) * 4, d = y * bytesPerRow + x * 4
+                let r = buf.pixels[s], g = buf.pixels[s + 1], b = buf.pixels[s + 2], a = buf.pixels[s + 3]
+                switch format {
+                case "bgra":
+                    bytes[d] = b; bytes[d + 1] = g; bytes[d + 2] = r; bytes[d + 3] = a
+                case "rgbx":
+                    bytes[d] = r; bytes[d + 1] = g; bytes[d + 2] = b; bytes[d + 3] = 255
+                default: // bgrx
+                    bytes[d] = b; bytes[d + 1] = g; bytes[d + 2] = r; bytes[d + 3] = 255
+                }
+            }
+        }
+        var info: CGBitmapInfo
+        switch format {
+        case "bgra": info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue).union(.byteOrder32Little)
+        case "rgbx": info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
+        default: info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue).union(.byteOrder32Little)
+        }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info,
+                       provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil,
+                       shouldInterpolate: false, intent: .defaultIntent)!
+    }
+    for format in ["bgra", "rgbx", "bgrx"] {
+        for padding in [0, 16] {
+            var blue = capBorderBuffer()
+            for x in 0..<blue.width { capSetPixel(&blue, x: x, y: 0, capBorderBlue) }
+            tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(capRawImage(blue, format: format, bytesPerRow: 40 * 4 + padding)),
+                      "\(format) 布局 + 行尾填充 \(padding) 字节：顶边蓝线仍判命中")
+            let dark = capBorderBuffer()
+            tb.expect(!ScreenRegionCapturer.hasOwnBorderEdge(capRawImage(dark, format: format, bytesPerRow: 40 * 4 + padding)),
+                      "\(format) 布局 + 行尾填充 \(padding) 字节：纯深色不误判")
+        }
+    }
+
+    // 小图边界：宽或高 <8 直接不判命中；8×8 仍正常判
+    var capTiny = PixelBuffer(width: 7, height: 8, rgba: capBorderBlue)!
+    tb.expect(!ScreenRegionCapturer.hasOwnBorderEdge(capTiny.makeCGImage()!), "7×8 小图不判命中")
+    capTiny = PixelBuffer(width: 8, height: 7, rgba: capBorderBlue)!
+    tb.expect(!ScreenRegionCapturer.hasOwnBorderEdge(capTiny.makeCGImage()!), "8×7 小图不判命中")
+    var capEight = capBorderBuffer(width: 8, height: 8)
+    for x in 0..<8 { capSetPixel(&capEight, x: x, y: 0, capBorderBlue) }
+    tb.expect(ScreenRegionCapturer.hasOwnBorderEdge(capEight.makeCGImage()!), "8×8 顶边蓝线判命中")
+
+    // 边带提取：只裁 2px 边带（不拷整帧），尺寸与像素内容正确
+    var capBandsSource = capBorderBuffer()
+    for x in 0..<40 { capSetPixel(&capBandsSource, x: x, y: 0, (90, 10, 20, 255)) }             // top 行 0
+    for x in 0..<40 { capSetPixel(&capBandsSource, x: x, y: 29, (10, 90, 20, 255)) }            // bottom 行 29
+    for y in 0..<30 { capSetPixel(&capBandsSource, x: 0, y: y, (10, 20, 90, 255)) }             // left 列 0
+    for y in 0..<30 { capSetPixel(&capBandsSource, x: 39, y: y, (90, 20, 10, 255)) }            // right 列 39
+    if let bands = BorderEdgeProbe.bands(from: capBandsSource.makeCGImage()!) {
+        tb.expectEqual(bands.top.width, 40, "边带 top 宽 = 整幅宽")
+        tb.expectEqual(bands.top.height, 2, "边带 top 高 = 2px")
+        tb.expectEqual(bands.bottom.width, 40, "边带 bottom 宽 = 整幅宽")
+        tb.expectEqual(bands.bottom.height, 2, "边带 bottom 高 = 2px")
+        tb.expectEqual(bands.left.width, 2, "边带 left 宽 = 2px")
+        tb.expectEqual(bands.left.height, 30, "边带 left 高 = 整幅高")
+        tb.expectEqual(bands.right.width, 2, "边带 right 宽 = 2px")
+        tb.expectEqual(bands.right.height, 30, "边带 right 高 = 整幅高")
+        tb.expectEqual(bands.top.pixels.count, 40 * 2 * 4, "top 边带只有 2 行像素（整帧是 40×30）")
+        tb.expectEqual(bands.left.pixels.count, 2 * 30 * 4, "left 边带只有 2 列像素")
+        let topNear = bands.top.byteOffset(x: 1, y: 0)
+        tb.expectEqual([bands.top.pixels[topNear], bands.top.pixels[topNear + 1], bands.top.pixels[topNear + 2]],
+                       [90, 10, 20], "top 边带 (1,0) 像素 = 原图 (1,0) 顶边色")
+        let bottomNear = bands.bottom.byteOffset(x: 38, y: 1)
+        tb.expectEqual([bands.bottom.pixels[bottomNear], bands.bottom.pixels[bottomNear + 1], bands.bottom.pixels[bottomNear + 2]],
+                       [10, 90, 20], "bottom 边带 (38,1) 像素 = 原图 (38,29) 底边色")
+        let leftBottom = bands.left.byteOffset(x: 0, y: 29)
+        tb.expectEqual([bands.left.pixels[leftBottom], bands.left.pixels[leftBottom + 1], bands.left.pixels[leftBottom + 2]],
+                       [10, 20, 90], "left 边带左下角像素 = 原图 (0,29)")
+        let rightTop = bands.right.byteOffset(x: 1, y: 0)
+        tb.expectEqual([bands.right.pixels[rightTop], bands.right.pixels[rightTop + 1], bands.right.pixels[rightTop + 2]],
+                       [90, 20, 10], "right 边带右上角像素 = 原图 (39,0)")
+    } else {
+        tb.expect(false, "40×30 图应能取出四条边带")
+    }
+    var capSmall = PixelBuffer(width: 7, height: 8, rgba: capBorderBlue)!
+    tb.expect(BorderEdgeProbe.bands(from: capSmall.makeCGImage()!) == nil, "7×8 小图取不出边带（nil）")
+    capSmall = PixelBuffer(width: 8, height: 7, rgba: capBorderBlue)!
+    tb.expect(BorderEdgeProbe.bands(from: capSmall.makeCGImage()!) == nil, "8×7 小图取不出边带（nil）")
 
     if tb.failures == 0 {
         print("✅ 长截图抓帧 \(tb.checks) 项断言全部通过")
