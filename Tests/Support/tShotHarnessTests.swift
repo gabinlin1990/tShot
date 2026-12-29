@@ -92,6 +92,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runLongCaptureHelperTests(), 0, "长截图 helper 协议断言有失败")
     }
 
+    func testLongCaptureEscape() {
+        XCTAssertEqual(runLongCaptureEscapeTests(), 0, "长截图 Esc 取消断言有失败")
+    }
+
     func testOCRCrop() {
         XCTAssertEqual(runOCRCropTests(), 0, "OCR 裁剪断言有失败")
     }

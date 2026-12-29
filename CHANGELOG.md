@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 修复（长截图任意阶段按 Esc 都能取消，不再留下遮罩 / 预览面板退不出去）
+
+- **根因**：进入长截图后 `LongCaptureController.start()` 先关掉选区遮罩（`closeMaskWindows`）并把键盘焦点还给原 App（`restorePreviousApp`），两个浮窗（`LongCaptureOverlayWindow` / `LongCapturePreviewPanel`）都 `canBecomeKey = false`、不挂 `keyDown` / `cancelOperation`，会话里只装了滚轮监听（`ScrollWheelDirectionMonitor`），没有任何地方收 Esc（旧面板文案还写着「Esc 在此模式不生效」）；helper 首帧没回 / 卡住时也没有退路。按下 Esc 时事件落到原 App（tShot 变成无 key window 的激活 App 时直接被丢），长截图永远不会 `finish()`。
+- **Esc 取消（所有阶段）**：新增纯逻辑 `Domain/LongCaptureEscapePolicy.swift`（Esc 键码 53；阶段映射 `stage(hasCanvas:isExporting:isPaused:isFinished:)`：等首帧 `waitingForFirstFrame` / 滚动拼接 `capturing` / 导出画布 `exporting` → `cancelSession`，保存面板 `savePanel` / 已收尾 `finished` → `ignore`）与 `Capabilities/LongCapture/LongCaptureEscapeMonitor.swift`（**只在会话存活期间注册**，`finish()` / 保存面板暂停 / 模态弹窗时立刻移除）：① 本地 `keyDown` 监听（tShot 窗口为 key 时消费 Esc 并取消）；② 输入监控 / 辅助功能已授权时挂全局「旁听」`keyDown`（**只旁听不吞键**，Esc 照常传给原 App）；③ 未授权时会话级 Carbon `RegisterEventHotKey` Esc 热键兜底（会话结束 / 取消 / 保存面板打开即注销，不吞保存面板自己的 Esc）。`LongCaptureController` 在 `start()` 起监听、`finish()` 摘监听、`pauseCaptureForSavePanel` 停 / `resumeAfterSavePanel` 恢复、`showError` 模态弹窗期间暂挂；导出中（完成 / 贴图 / 保存… 取图期间）按 Esc 也取消：`finish()` 停 helper → 挂起导出请求以 nil 结束，任务既不写剪贴板也不贴图 / 保存，浮窗 / helper / 工作目录走既有 `finish()` 收尾；helper 无响应 / 卡在等首帧同样可取消
+- **预览面板 Esc + 提示**：`LongCapturePreviewPanel` 允许成为 key（仍是不激活 App 的 nonactivating panel），成为 key 后把第一响应者交给 `LongCapturePreviewView`，`keyDown` / `cancelOperation` 里 Esc 按 `LongCaptureEscapePolicy.previewKeyAction` 走 `onCancel`（与「取消」按钮同一出口 → `finish()`）；面板常驻提示与无障碍 help 文案改为「退出请点「取消」或按 Esc」/「click Cancel or press Esc to exit」（新增 2 条文案补齐 9 份 `L10nCatalog*`，每语言 944 → 946 条）
+- **不做「无输入无帧自动取消」**：静止画面等用户滚动是长截图的正常状态（首帧前 / 已有画布停着都正常），自动取消会误杀正在拼的会话并丢掉未保存画布；helper 异常退出 / 致命错误已有 `onExit` / `fatal` 收尾弹错，helper 卡住的新退路就是 Esc 取消
+- 测试：新增 `Tests/Capabilities/LongCapture/LongCaptureEscapeTests.swift` 177 项（Esc 键码 / 阶段映射 16 组合与优先级 / 各阶段动作 / 预览面板按键路由 / 监听生命周期：已授权被动路线与未授权热键路线、幂等 start·stop、迟到回调、deinit 清理、全局 / 热键 / 本地监听失败降级与 route、授权切换 / 全阶段状态机两条路线逐阶段 Esc 取消与保存面板 / 已收尾不取消）；`L10nTooltipTests` / `ExportDecorationTests` 译文条数同步 946；全量 89 组 / 10979 项，`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过
+- 未验证（本轮按要求不做真机）：长截图各阶段真机按 Esc 的收尾（含焦点在原 App、输入监控已授权 / 未授权两条路）、保存面板打开时 Esc 只关保存面板、点过预览面板后 Esc 生效、全局监听 / 会话级热键在真机上的注册与注销、导出中 Esc 取消剪贴板 / 贴图 / 保存的真实时序、helper 卡死（不 fatal 也不退出）时 Esc 后 helper 靠 stdin EOF 退出是否干净
+
 ### 功能（设置 → 通用 → 外观：跟随系统 / 浅色 / 深色；浮层面板支持浅色）
 
 - **外观三态设置**（新增 `Domain/AppearanceMode.swift`）：`AppearanceMode`（`system` / `light` / `dark`，默认跟随系统）+ `AppearancePreferencesStore`（版本化 JSON 快照 `tShot.appearance.preferences.v1`；缺失 / 损坏 / 未知版本 / 未知模式一律回退跟随系统）+ `AppearanceSetting.mode`（写入并仅在值变化时发 `tShot.appearanceDidChange`）+ `AppearanceResolver` 纯函数解析生效深浅（强制模式直接决定；跟随系统优先 `NSApp.effectiveAppearance` 的 `.darkAqua / .aqua`，无 NSApp 的 helper 回退 `AppleInterfaceStyle`）。设置 → 通用 → 外观 下拉三态（带无障碍标签与说明），改完即时生效并持久化

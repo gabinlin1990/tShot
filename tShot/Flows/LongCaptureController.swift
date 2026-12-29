@@ -39,6 +39,8 @@ final class LongCaptureController: @unchecked Sendable {
     private var overlayWindowNumbers: Set<CGWindowID> = []
     /// 选区内滚轮监听的 token；结束 / 取消时关掉
     private var scrollWheelMonitor: ScrollWheelDirectionMonitor?
+    /// 会话期间的 Esc 取消监听（本地 + 全局旁听 / 会话级热键兜底）；结束 / 取消 / 保存面板暂停时关掉
+    private var escapeMonitor: LongCaptureEscapeMonitor?
     /// 选区内滚轮事件判出来的方向提示：会话还没锁定方向时面板先显示它
     private var scrollDirectionHint: ScrollDirection?
     /// 最近一次 helper 快照（预览缩略图 + 状态字段，主线程读写）
@@ -47,6 +49,8 @@ final class LongCaptureController: @unchecked Sendable {
     private var isExporting = false
     /// 保存面板打开期间暂停（挡住滚轮提示 / 重复触发）
     private var isPaused = false
+    /// 模态错误弹窗（NSAlert）正在显示：期间暂挂 Esc 监听（别把弹窗的 Esc 抢成取消会话）
+    private var isAlertPresented = false
     /// 会话是否已收尾（幂等）
     private var isFinished = false
     /// 主进程侧 helper 生命周期判定（区分正常收尾 / 意外退出）
@@ -85,6 +89,7 @@ final class LongCaptureController: @unchecked Sendable {
     func start() {
         presentOverlays()
         startScrollWheelMonitoring()
+        startEscapeMonitoring()
         restorePreviousApp()
         startHelper()
     }
@@ -318,6 +323,41 @@ final class LongCaptureController: @unchecked Sendable {
             ?? screen.frame.height
     }
 
+    // MARK: - Esc 取消（等首帧 / 滚动拼接 / 导出 / 保存面板 / helper 卡住都要能用）
+
+    /// 起会话级 Esc 监听（幂等）：覆盖「等首帧 / 滚动拼接 / 导出画布」全部阶段。
+    /// 长截图把焦点还给原 App，浮窗收不到本地键盘事件 → 监听器按授权情况选：本地监听 +
+    /// 输入监控已授权时全局旁听（不吞键）/ 未授权时会话级 Esc 热键兜底；保存面板 / 模态弹窗期间由调用方 `stop()` 暂挂。
+    private func startEscapeMonitoring() {
+        guard !isFinished, !isPaused, !isAlertPresented else { return }
+        if let escapeMonitor {
+            escapeMonitor.start()
+            return
+        }
+        let monitor = LongCaptureEscapeMonitor(
+            shouldHandle: { [weak self] in self?.escapeShouldCancel ?? false },
+            onEscape: { [weak self] in self?.cancel() }
+        )
+        escapeMonitor = monitor
+        monitor.start()
+    }
+
+    /// 当前长截图阶段（等首帧 / 捕获中 / 导出中 / 保存面板 / 已收尾）：由控制器状态映射，Escape 策略按阶段判定
+    private var escapeStage: LongCaptureEscapePolicy.Stage {
+        LongCaptureEscapePolicy.stage(
+            hasCanvas: snapshot.preview != nil,
+            isExporting: isExporting,
+            isPaused: isPaused,
+            isFinished: isFinished
+        )
+    }
+
+    /// 一下 Esc 是否应取消整个长截图会话（导出中取消、保存面板 / 弹窗 / 已收尾不取消）
+    private var escapeShouldCancel: Bool {
+        guard !isAlertPresented else { return false }
+        return LongCaptureEscapePolicy.action(for: escapeStage) == .cancelSession
+    }
+
     /// 起「选区内滚轮监听」：用户在选区里一滚就给方向提示（面板立刻显示方向、helper 的会话把它排候选最前）。
     /// 只是提示：拖滚动条 / 键盘翻页没有滚轮事件，仍由帧配准识别方向；监听不可用也不影响原有流程。
     private func startScrollWheelMonitoring() {
@@ -493,9 +533,11 @@ final class LongCaptureController: @unchecked Sendable {
         }
     }
 
-    /// 保存面板打开前暂停：撤浮窗 + 让 helper 暂停并放掉「上一帧」与预览缩略图（画布留着，取消后还得继续拼）
+    /// 保存面板打开前暂停：撤浮窗 + 让 helper 暂停并放掉「上一帧」与预览缩略图（画布留着，取消后还得继续拼）。
+    /// 同时摘掉会话级 Esc 监听（含热键兜底）：保存面板开着时 Esc 归面板自己（取消保存、回到长截图）。
     private func pauseCaptureForSavePanel() {
         isPaused = true
+        escapeMonitor?.stop()
         overlayWindow?.orderOut(nil)
         previewPanel?.orderOut(nil)
         helperClient?.send(LongCaptureHelperMessage(command: .pause, clearingPreview: true))
@@ -550,6 +592,7 @@ final class LongCaptureController: @unchecked Sendable {
             _ = await self.waitUntilOverlaysOnScreen(ids)
             guard !self.isFinished else { return }
             self.isPaused = false
+            self.startEscapeMonitoring()   // 保存面板关掉后恢复 Esc 取消长截图
             self.helperClient?.send(LongCaptureHelperMessage(command: .resume))
         }
     }
@@ -561,6 +604,9 @@ final class LongCaptureController: @unchecked Sendable {
     private func finish() {
         guard !isFinished else { return }
         isFinished = true
+        // Esc 监听 / 热键随会话结束立刻摘掉（正常完成、取消、出错都走这里）
+        escapeMonitor?.stop()
+        escapeMonitor = nil
         helperLifecycle.markFinished()
         // 滚轮监听和方向提示随会话结束一起收掉
         scrollWheelMonitor?.stop()
@@ -597,7 +643,14 @@ final class LongCaptureController: @unchecked Sendable {
         let alert = NSAlert()
         alert.messageText = L10n.t("长截图失败", "Long screenshot failed")
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        // 弹窗是模态：期间暂挂 Esc 监听（别把弹窗自己的 Esc 抢成「取消长截图」）；弹窗关掉后仍要继续拼就恢复
+        isAlertPresented = true
+        escapeMonitor?.stop()
         alert.runModal()
+        isAlertPresented = false
+        if !isFinished, !isPaused {
+            startEscapeMonitoring()
+        }
     }
 
     /// 长截图出口错误（贴图 / helper 子进程）
