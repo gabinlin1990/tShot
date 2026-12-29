@@ -205,6 +205,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runUIHelperTests(), 0, "界面 helper 断言有失败")
     }
 
+    func testWindowCandidateLoadScheduler() {
+        XCTAssertEqual(runWindowCandidateLoadSchedulerTests(), 0, "遮罩候选窗口延后加载状态机断言有失败")
+    }
+
     func testRecordingTrim() {
         XCTAssertEqual(runRecordingTrimTests(), 0, "录屏裁剪区间断言有失败")
     }

@@ -106,8 +106,10 @@ class SelectionView: NSView {
     var windowFrames: [CGRect] = []
     /// 候选窗口（带窗口号 + 完整全局 frame；多窗口点选 / 抓取用）——与 `windowFrames` 同源同顺序
     var windowCandidates: [WindowCandidateProvider.WindowCandidate] = []
-    /// 候选窗口是否已经抓过（进遮罩时抓一次，避免每次鼠标移动都查窗口列表）
-    var windowCandidatesLoaded = false
+    /// 候选窗口是否已经抓过（遮罩上屏后延后一拍抓一次；结果缓存，避免每次鼠标移动都查窗口列表）
+    var windowCandidatesLoaded: Bool { windowCandidatesLoad.isLoaded }
+    /// 候选窗口延后加载状态机（排期 / 同步兜底 / 只查一次 / 取消时丢弃迟到回调）
+    var windowCandidatesLoad = WindowCandidateLoadScheduler()
     /// 光标下正在高亮的候选窗口
     var highlightedWindow: CGRect?
     /// 拖动时命中的吸附参考线（贴住窗口边 / 屏幕边的那条候选边）
@@ -269,11 +271,16 @@ class SelectionView: NSView {
         rebuildHoverTrackingArea(&hoverTrackingArea, mouseMoved: true, alwaysActive: true)
     }
 
-    /// 遮罩上屏：抓一次屏幕上的候选窗口（吸附 + 悬停高亮的来源）
+    /// 遮罩上屏：排期抓一次屏幕上的候选窗口（吸附 + 悬停高亮的来源）。
+    /// 不在进窗口时同步查（首次 `CGWindowListCopyWindowInfo` 冷调 ~20ms 会推迟遮罩首帧），
+    /// 上屏后下一拍异步抓；离窗时作废还没跑的回调。
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { return }
-        refreshWindowCandidates()
+        guard window != nil else {
+            cancelWindowCandidatesLoad()
+            return
+        }
+        scheduleWindowCandidatesLoad()
     }
 
     /// 换屏（1x / 2x 不同缩放的显示器）时按新的 backingScaleFactor 重设图层内容缩放并重画
