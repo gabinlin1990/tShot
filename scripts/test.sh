@@ -111,6 +111,7 @@ swiftc -O \
   tShot/Domain/StatusBarIcon.swift \
   tShot/Domain/TextBoxRenderer.swift \
   tShot/Domain/FontCatalog.swift \
+  tShot/Domain/FontCatalogCache.swift \
   tShot/Capabilities/OCR/OCRModels.swift \
   tShot/Capabilities/OCR/OCRLanguage.swift \
   tShot/Capabilities/OCR/OCRGeometry.swift \
