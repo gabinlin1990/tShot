@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 优化（设置 / 历史窗按需加载 + 字体选择按需精简：不再一开窗就把别的页的控件和全量字体表建好）
+
+- **设置窗控件按需创建**：`SettingsWindowController` 里 17 个 `NSPopUpButton` / 7 个 checkbox / 文件名输入框 / 10 个 `HotKeyRecorderView` 从构造期全部 new 改为懒建——属性名不变（改成首次访问才创建的存储属性，`stored` / `recorder(_:)`）；首次打开仍是默认「截图」页，外观与交互不变，只是不再预建其它页的控件。配套：`windowDidBecomeKey` 只同步已建出的通用页复选框；快捷键冲突校验在录制框没建时走 config provider 读当前配置；`cancelHotKeyRecording` 只取消已创建出来的录制框（不强行懒建）；快捷键页的录制框行数组提到闭包外（避免类型检查器在 `shortcutSections` 上爆诊断）。按 #19 克隆实测预计首次开窗 −0.64MB（「构造期预建未用控件」那一项；默认页仍按任务要求保持「截图」页，换轻页会改默认选中页所以没动）
+- **字体选择按需 + 精简**：新增 `Domain/FontCatalog.swift`——字体菜单 / 下拉默认只列 21 个常用家族（当前字体不在常用表且系统有则补在最前；按 `localizedName` 显示），完整系统字体列表放进「更多字体…」子菜单、**子菜单第一次展开（`menuNeedsUpdate`）才调 `NSFontManager.availableFontFamilies`** 枚举；选区工具栏字体菜单（`SelectionView.showFontMenu`）与遮罩水印面板字体下拉（`WatermarkPanelController`）共用一份实现。水印面板打开时下拉框只显示当前字体一行（不再一开面板就枚举全量字体）；点击展开时铺常用字体（「更多字体…」子菜单鼠标悬停才填）。独立实测（本进程 footprint）：全量枚举 `availableFontFamilies` +10.0MB、再逐个取 `localizedName` +3.1MB、307 项 `NSPopUpButton` 合计 +15.4MB（空下拉本身 1.6MB，即旧 `fillFontPopUp` 约 +13.8MB 且常驻）；常用 21 项过滤+本地化 ≈ +1.0MB → 首次开面板预计省 ≈13.6MB，首次点开字体菜单 / 下拉省 ≈12MB（只要不展开「更多字体…」全量列表就不会付这笔钱）
+- **历史窗空态不再预建网格**：`HistoryWindowController` 的 `NSCollectionView` + `NSScrollView` 改成第一次真有截图要显示时才建（`installGridIfNeeded()`），空历史开窗只显示空态（按 #19 克隆实测 −0.47MB）；有截图时首次 `reload()` 现建并选中最新一张，窗口开着时新截图入库 / 右键 / 键盘 / 拖拽 / 关窗清理都改走可选网格（未建时跳过）
+- **文案**：新增「更多字体… / More Fonts…」9 种语言译文（`L10nCatalog*` 每语言 917 → 918 条）
+- 测试：新增 `FontCatalogTests` 24 项（常用表 / 当前字体补齐 / 菜单只铺常用项 + 子菜单展开前为空 / 展开后才填完整列表并排除常用项）；`L10nTooltipTests` 译文条数 918 + 新增「更多字体…」9 语言译文断言（+1 项）；全量 75 组 / 9362 项；`docs/TESTING.md` 已同步计数与说明
+- 未验证 / 不做：设置窗改动沿用 #19 克隆法估算（未在真机 App 里重测首开 footprint）；水印面板字体下拉与选区字体菜单的真实鼠标弹出交互（菜单结构 / 内容有单测和独立内存实测，鼠标点击路径未在解锁桌面回归）；首次引导窗未改（#19 实测把热键卡合并自绘只省 0.49MB、结构改动大，不做）
+
 ### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）
 
 - **遮罩叠加层的离屏位图改按所在窗口的色域渲染**：`SelectionView.renderBitmap` 原来写死 sRGB 画叠加层位图（标注 / 水印 / 工具栏等 chrome / 悬停气泡四层），而 `fe6cff4` 起 `MaskWindow.colorSpace` 跟随所在屏的显示器 ICC 色域；窗口色域与位图色域不一致时 CoreAnimation 在 `Layer::prepare_contents` 里做一次整幅色域转换复制（`CA::Render::copy_image` → `CGContextDrawImage`）——遮罩里一拖出选区，chrome 层位图（约 2240×1296@2x）就多复制一份，`Malloc Large (empty)` 多一块 11.1MiB（11,616,256B），拖选时峰值多 ~33MB、Esc 后残留多 ~11MB

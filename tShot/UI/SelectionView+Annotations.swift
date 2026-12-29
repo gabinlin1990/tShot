@@ -4,22 +4,17 @@ import Cocoa
 extension SelectionView {
     // MARK: - 字体 / 打码类型 / 文本编辑
 
-    /// 弹系统字体家族菜单：按系统语言显示本地化家族名（中文系统下如「苹方-简」「宋体-简」）；
+    /// 弹系统字体家族菜单：默认只列常用字体（按系统语言显示本地化家族名，如「苹方-简」「宋体-简」），
+    /// 完整列表在「更多字体…」子菜单里第一次展开时才枚举（`NSFontManager.availableFontFamilies`
+    /// 会把全系统 300+ 字体的描述一次性拉进进程，常驻 ~10MB+）。
     /// 选中后改文本标注（或文本工具）的字体（存内部家族名，渲染按家族名取字体）
     func showFontMenu(from rect: CGRect) {
         session.didPickPreset()
         let menu = NSMenu()
-        let current = styleStore.textFontFamily
-        let families = NSFontManager.shared.availableFontFamilies
-            .map { (family: $0, display: TextBoxRenderer.localizedFamilyName($0)) }
-            .sorted { $0.display.localizedCaseInsensitiveCompare($1.display) == .orderedAscending }
-        for entry in families {
-            let item = NSMenuItem(title: entry.display, action: #selector(selectFontFromMenu(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = entry.family
-            item.state = (entry.family == current) ? .on : .off
-            menu.addItem(item)
-        }
+        FontCatalog.populateMenu(menu,
+                                 currentFamily: styleStore.textFontFamily,
+                                 target: self,
+                                 action: #selector(selectFontFromMenu(_:)))
         menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.minY - 4), in: self)
     }
 

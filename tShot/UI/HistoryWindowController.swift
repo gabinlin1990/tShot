@@ -38,8 +38,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     /// Increase Contrast / Reduce Transparency 等辅助功能显示选项变化 → 刷新卡片描边与配色
     private var displayOptionsObserver: NSObjectProtocol?
 
-    private let collectionView = HistoryCollectionView()
-    private let scrollView = NSScrollView()
+    /// 网格（collection + scroll）延后到第一次真有截图要显示时才建：
+    /// 空历史开窗只显示空态，不必先为看不见的网格创建 NSCollectionView / NSScrollView
+    /// （#19 克隆实测空态省 ≈0.47MB）
+    private var collectionView: HistoryCollectionView?
+    private var scrollView: NSScrollView?
     private let emptyContainer = NSView()
     private let emptyIcon = NSImageView()
     private let emptyTitle = NSTextField(labelWithString: "")
@@ -70,7 +73,6 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
         super.init(window: window)
         window.delegate = self
-        window.initialFirstResponder = collectionView
         buildContent()
         localize()
         shelfObserver = NotificationCenter.default.addObserver(
@@ -104,47 +106,9 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         guard let content = window?.contentView else { return }
         let bounds = content.bounds
 
-        // 网格：3 列缩略图（每项 220×150），可单选
-        let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = CGSize(width: 220, height: 150)
-        layout.minimumInteritemSpacing = 12
-        layout.minimumLineSpacing = 12
-        layout.sectionInset = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-        collectionView.collectionViewLayout = layout
-        collectionView.isSelectable = true
-        collectionView.allowsMultipleSelection = false
-        collectionView.backgroundColors = [.clear]
-        collectionView.register(HistoryThumbnailItem.self, forItemWithIdentifier: Self.itemIdentifier)
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        // 可把缩略图拖到 Finder / 其它 App（拖出的是暂存里的原 PNG 文件）
-        collectionView.setDraggingSourceOperationMask(.copy, forLocal: false)
-        collectionView.setAccessibilityLabel(AccessibilityLabels.historyGrid())
-        collectionView.setAccessibilityHelp(AccessibilityLabels.historyGridHelp())
-        collectionView.onMenuForEvent = { [weak self] event in self?.contextMenu(for: event) }
-        collectionView.onDoubleClick = { [weak self] indexPath in self?.doubleClicked(indexPath) }
-        collectionView.onMove = { [weak self] move in self?.moveSelection(move) }
-        collectionView.onDeleteSelection = { [weak self] in self?.deleteSelected() }
-        collectionView.onQuickLook = { [weak self] in self?.toggleQuickLook() }
-        collectionView.onEditSelection = { [weak self] in self?.editSelected() }
-        collectionView.onOCRSelection = { [weak self] in self?.recognizeSelected() }
-
-        scrollView.frame = NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width,
-                                  height: bounds.height - Self.bottomBarHeight)
-        scrollView.autoresizingMask = [.width, .height]
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.scrollerStyle = .overlay
-        collectionView.frame = scrollView.bounds
-        collectionView.autoresizingMask = [.width]
-        scrollView.documentView = collectionView
-        content.addSubview(scrollView)
-
         // 空态：暂无历史截图（图标 + 标题 + 提示）
-        emptyContainer.frame = scrollView.frame
+        emptyContainer.frame = NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width,
+                                      height: bounds.height - Self.bottomBarHeight)
         emptyContainer.autoresizingMask = [.width, .height]
         emptyContainer.isHidden = true
         emptyIcon.image = NSImage(systemSymbolName: "photo.on.rectangle.angled", accessibilityDescription: nil)
@@ -206,13 +170,67 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         closeButton.keyEquivalent = "\u{1b}"
         content.addSubview(closeButton)
 
-        // 显式键盘焦点顺序：网格 → 复制 → 贴图 → 关闭 → 回到网格（Tab / Shift+Tab）
-        collectionView.nextKeyView = copyButton
+        // 显式键盘焦点顺序：底栏按钮 → 关闭 → 回到网格（网格建出来时再接上首尾）
         copyButton.nextKeyView = pinButton
         pinButton.nextKeyView = closeButton
-        closeButton.nextKeyView = collectionView
 
         layoutChrome(in: content.bounds)
+    }
+
+    /// 首次要显示网格时才创建 collection + scroll（空历史不开窗只走空态，这两样就不建）。
+    @discardableResult
+    private func installGridIfNeeded() -> HistoryCollectionView? {
+        if let existing = collectionView { return existing }
+        guard let content = window?.contentView else { return nil }
+        let bounds = content.bounds
+        let grid = HistoryCollectionView()
+        // 网格：3 列缩略图（每项 220×150），可单选
+        let layout = NSCollectionViewFlowLayout()
+        layout.itemSize = CGSize(width: 220, height: 150)
+        layout.minimumInteritemSpacing = 12
+        layout.minimumLineSpacing = 12
+        layout.sectionInset = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        grid.collectionViewLayout = layout
+        grid.isSelectable = true
+        grid.allowsMultipleSelection = false
+        grid.backgroundColors = [.clear]
+        grid.register(HistoryThumbnailItem.self, forItemWithIdentifier: Self.itemIdentifier)
+        grid.dataSource = self
+        grid.delegate = self
+        // 可把缩略图拖到 Finder / 其它 App（拖出的是暂存里的原 PNG 文件）
+        grid.setDraggingSourceOperationMask(.copy, forLocal: false)
+        grid.setAccessibilityLabel(AccessibilityLabels.historyGrid())
+        grid.setAccessibilityHelp(AccessibilityLabels.historyGridHelp())
+        grid.onMenuForEvent = { [weak self] event in self?.contextMenu(for: event) }
+        grid.onDoubleClick = { [weak self] indexPath in self?.doubleClicked(indexPath) }
+        grid.onMove = { [weak self] move in self?.moveSelection(move) }
+        grid.onDeleteSelection = { [weak self] in self?.deleteSelected() }
+        grid.onQuickLook = { [weak self] in self?.toggleQuickLook() }
+        grid.onEditSelection = { [weak self] in self?.editSelected() }
+        grid.onOCRSelection = { [weak self] in self?.recognizeSelected() }
+
+        let scroll = NSScrollView()
+        scroll.frame = NSRect(x: 0, y: Self.bottomBarHeight, width: bounds.width,
+                              height: bounds.height - Self.bottomBarHeight)
+        scroll.autoresizingMask = [.width, .height]
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.scrollerStyle = .overlay
+        grid.frame = scroll.bounds
+        grid.autoresizingMask = [.width]
+        scroll.documentView = grid
+        // 放在最底层（空态容器在上面；有截图时空态隐藏）；底栏按钮始终在滚动区之上
+        content.addSubview(scroll, positioned: .below, relativeTo: nil)
+
+        // 显式键盘焦点顺序：网格 → 复制 → 贴图 → 关闭 → 回到网格（Tab / Shift+Tab）
+        grid.nextKeyView = copyButton
+        closeButton.nextKeyView = grid
+        collectionView = grid
+        scrollView = scroll
+        return grid
     }
 
     /// 底栏按钮 / 空态文案布局（窗口尺寸变化时重算）
@@ -276,14 +294,22 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         thumbnailLoadToken &+= 1
         let token = thumbnailLoadToken
 
-        collectionView.reloadData()
-        collectionView.layoutSubtreeIfNeeded()
+        // 空历史且网格还没建过：只更新空态，不为了空列表创建 collection / scroll
+        if all.isEmpty && collectionView == nil {
+            selectedID = nil
+            updateEmptyState()
+            updateActionButtons()
+            return
+        }
+        let grid = installGridIfNeeded()
+        grid?.reloadData()
+        grid?.layoutSubtreeIfNeeded()
         let targetID = previousID.flatMap { id in
             entries.contains(where: { $0.id == id }) ? id : nil
         } ?? entries.first?.id
-        collectionView.selectionIndexPaths = []
+        grid?.selectionIndexPaths = []
         if let targetID, let index = entries.firstIndex(where: { $0.id == targetID }) {
-            collectionView.selectItems(at: [IndexPath(item: index, section: 0)], scrollPosition: [])
+            grid?.selectItems(at: [IndexPath(item: index, section: 0)], scrollPosition: [])
         }
         selectedID = targetID
         updateEmptyState()
@@ -305,7 +331,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
                           self.entries[index].revision == revision else { return }
                     self.thumbnails[entry.id] = image
                     self.thumbnailRevisions[entry.id] = revision
-                    if let item = self.collectionView.item(at: IndexPath(item: index, section: 0)) as? HistoryThumbnailItem {
+                    if let item = self.collectionView?.item(at: IndexPath(item: index, section: 0)) as? HistoryThumbnailItem {
                         item.configure(entry: entry, thumbnail: image)
                     }
                 }
@@ -320,7 +346,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     private func updateEmptyState() {
         let isEmpty = entries.isEmpty
-        scrollView.isHidden = isEmpty
+        scrollView?.isHidden = isEmpty
         emptyContainer.isHidden = !isEmpty
         summaryLabel.stringValue = isEmpty
             ? ""
@@ -356,7 +382,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         reload()
-        window?.makeFirstResponder(collectionView)
+        if let grid = collectionView { window?.makeFirstResponder(grid) }
     }
 
     /// 打开时空网格也要让 VoiceOver 读到「暂无历史截图」而不是一个空列表
@@ -376,11 +402,13 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     /// Increase Contrast / Reduce Transparency 变化：重画网格卡片与空态
     private func refreshForDisplayOptionsChange() {
-        for indexPath in collectionView.indexPathsForVisibleItems() {
-            (collectionView.item(at: indexPath) as? HistoryThumbnailItem)?.refreshAppearance()
+        if let grid = collectionView {
+            for indexPath in grid.indexPathsForVisibleItems() {
+                (grid.item(at: indexPath) as? HistoryThumbnailItem)?.refreshAppearance()
+            }
+            grid.needsDisplay = true
         }
         window?.contentView?.needsDisplay = true
-        collectionView.needsDisplay = true
     }
 
     // MARK: - 操作
@@ -468,11 +496,12 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
 
     /// 右键点到某张缩略图：先选中它再弹菜单（菜单动作作用于选中项）
     private func contextMenu(for event: NSEvent) -> NSMenu? {
-        let point = collectionView.convert(event.locationInWindow, from: nil)
-        guard let indexPath = collectionView.indexPathForItem(at: point),
+        guard let grid = collectionView else { return nil }
+        let point = grid.convert(event.locationInWindow, from: nil)
+        guard let indexPath = grid.indexPathForItem(at: point),
               entries.indices.contains(indexPath.item) else { return nil }
-        if !collectionView.selectionIndexPaths.contains(indexPath) {
-            collectionView.selectItems(at: [indexPath], scrollPosition: [])
+        if !grid.selectionIndexPaths.contains(indexPath) {
+            grid.selectItems(at: [indexPath], scrollPosition: [])
             selectedID = entries[indexPath.item].id
             updateActionButtons()
         }
@@ -509,7 +538,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         let current = selectedID.flatMap { id in entries.firstIndex(where: { $0.id == id }) } ?? 0
         guard let next = HistoryGridNavigation.destination(from: current, count: entries.count, move: move) else { return }
         let indexPath = IndexPath(item: next, section: 0)
-        collectionView.selectItems(at: [indexPath], scrollPosition: [.nearestHorizontalEdge, .nearestVerticalEdge])
+        collectionView?.selectItems(at: [indexPath], scrollPosition: [.nearestHorizontalEdge, .nearestVerticalEdge])
         selectedID = entries[next].id
         updateActionButtons()
         refreshQuickLookIfVisible()
@@ -519,7 +548,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     /// 双击缩略图：有可编辑文档 → 进编辑器；否则复制到剪贴板（窗口不关）
     private func doubleClicked(_ indexPath: IndexPath) {
         guard entries.indices.contains(indexPath.item) else { return }
-        collectionView.selectItems(at: [indexPath], scrollPosition: [])
+        collectionView?.selectItems(at: [indexPath], scrollPosition: [])
         selectedID = entries[indexPath.item].id
         updateActionButtons()
         if store.canEditDocument(id: entries[indexPath.item].id) {
@@ -602,15 +631,17 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     func windowWillClose(_ notification: Notification) {
         closeQuickLookIfNeeded()
         // 先摘掉可见项的缩略图：不等 AppKit 回收集合视图 / item，大图（整屏像素）这一刻就没人引用
-        for item in collectionView.visibleItems() {
-            (item as? HistoryThumbnailItem)?.clearThumbnail()
+        if let grid = collectionView {
+            for item in grid.visibleItems() {
+                (item as? HistoryThumbnailItem)?.clearThumbnail()
+            }
+            grid.reloadData()
         }
         thumbnailLoadToken &+= 1   // 丢弃还在路上的解码结果
         thumbnails.removeAll()
         thumbnailRevisions.removeAll()
         entries.removeAll()
         selectedID = nil
-        collectionView.reloadData()
         // 自己的状态清完再放手；异步回调，避免在 AppKit 正在收尾的调用栈里把 self（含窗口）释放掉
         let handler = onClose
         onClose = nil

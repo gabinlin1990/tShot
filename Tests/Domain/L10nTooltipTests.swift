@@ -148,7 +148,7 @@ func runL10nTooltipTests() -> Int {
     // MARK: 5) 新增界面语言译文表（每个语言 854 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 917, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 918, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -167,6 +167,16 @@ func runL10nTooltipTests() -> Int {
         }
         tb.expect(allHavePlaceholders, "\(lang) 译文全部非空且占位符数量与英文一致")
     }
+    // 字体菜单「更多字体…」新增文案：9 种语言都有译文（不是回退英文）
+    var allMoreFontsTranslated = true
+    for lang in L10nCatalog.languages {
+        guard let value = L10nCatalog.translation(for: "更多字体…\u{1F}More Fonts…", language: lang),
+              !value.isEmpty, value != "More Fonts…" else {
+            allMoreFontsTranslated = false
+            break
+        }
+    }
+    tb.expect(allMoreFontsTranslated, "新增文案（更多字体…）9 种语言均有译文")
     // 退出确认 / 暂存失败提示新增文案：9 种语言都有译文（不是回退英文）
     let quitAndShelfKeys = [
         "录屏进行中，仍要退出？\u{1F}Recording in progress — quit anyway?",

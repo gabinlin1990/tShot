@@ -305,6 +305,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runWatermarkTests(), 0, "水印断言有失败")
     }
 
+    func testFontCatalog() {
+        XCTAssertEqual(runFontCatalogTests(), 0, "字体目录断言有失败")
+    }
+
     func testExportHelper() {
         XCTAssertEqual(runExportHelperTests(), 0, "导出 helper（--export-helper 协议 / 生命周期 / 导出任务）断言有失败")
     }
