@@ -9,7 +9,7 @@
 - **修掉 `LongCaptureHelperClient` 发送 / 关闭 stdin 的竞态**：`finish()` 先 `send(stop)`（异步排在写队列上），紧接着 `stop()` 在调用线程直接 `close()` 同一个 `NSFileHandle` —— 写队列轮到写时命中已关句柄，`NSFileHandle` 直接抛 `NSFileHandleOperationException`（Swift 的 `try` 拦不住 ObjC 异常）→ SIGABRT。真机端到端复现：7 次干净收尾崩 2 次（取消 / 完成，~29%），崩溃栈在 `LongCaptureHelperClient.send` 的写闭包；取消 / 完成 / 保存 / helper 掉线收尾都走这条路径
   - 改法：新增 `LongCaptureHelperWriteChannel`（`Capabilities/LongCapture/LongCaptureHelperMessages.swift`，纯 POSIX fd 不碰 `NSFileHandle`）—— `client.run()` 起来后把 stdin 写端 `dup` 一份交给它（`CLOEXEC` 避免 helper 继承写端导致收不到 EOF，`NOSIGPIPE` 让对端没了时写只是失败），`Pipe` 自带的写端立刻关掉；**所有写和关闭都排在同一条串行队列上按 FIFO 执行**：`send(stop)` 一定先写完、`close()` 才关管道；关掉之后再来的 `send` 直接丢弃；对端已退出（EPIPE / 坏 fd）写失败静默丢弃，不会抛 NSException、不触发 SIGPIPE
   - `LongCaptureHelperClient.stop()` 幂等（`stopped` 标记，重复 stop/finish 只关一次管道），`deinit` 兜底关写端；helper 已经死了 / dup 失败 / stop 早于 run 都安全（消息丢弃，靠 `onExit` 收尾）
-  - 测试：`LongCaptureHelperTests` 115 → 132 项（新增写通道 17 项：真实管道上 `send(stop)` 紧跟 `close()` 不丢、关管道后对端立刻 EOF、多条消息 FIFO、`close` 后再 `send` 丢弃、重复 `close` 幂等、对端已关 EPIPE 不崩、deinit 关写端、多线程并发 `send`+`close` 每行完整、100 轮 `send(stop)+close` 全部完整收到）；全量 74 组 / 9310 项；`docs/TESTING.md` 已同步
+  - 测试：`LongCaptureHelperTests` 115 → 132 项（新增写通道 17 项：真实管道上 `send(stop)` 紧跟 `close()` 不丢、关管道后对端立刻 EOF、多条消息 FIFO、`close` 后再 `send` 丢弃、重复 `close` 幂等、对端已关 EPIPE 不崩、deinit 关写端、多线程并发 `send`+`close` 每行完整、100 轮 `send(stop)+close` 全部完整收到）；全量 75 组 / 9470 项；`docs/TESTING.md` 已同步
 
 ### 优化（长截图的抓帧 / 配准 / 画布搬进 helper 子进程）
 
@@ -20,8 +20,10 @@
   - **失败兜底**：helper 意外退出（崩溃 / 被杀 / 起不来）→ 客户端把所有挂起导出请求以 nil 结束（不卡导出 Task），主进程关浮窗、删工作目录、弹「长截图拼接进程意外退出，请重试。」并回调结束；helper 报 `fatal` 同样收尾弹错；主进程退出 / `finish()` 发 `stop` 并关 stdin，helper 读 EOF 立刻退出（不留孤儿进程）
   - **行为不变**：开始 / 滚动自动拼接 / 完成后写剪贴板 / 贴图 / 保存（取消后恢复继续拼）/ 取消、流式抓帧失败自动回退轮询、流停摆看门狗、首帧边框自检、多屏（按 `displayID` 在 helper 里找对应 `NSScreen`）、四方向滚动、停住不动不误拼、暂停 / 恢复帧状态清理，逻辑与阈值原样搬进 `LongCaptureEngine`（`Capabilities/LongCapture/LongCaptureEngine.swift`）
   - **新增文案**（9 种语言译文齐全）：长截图拼接进程意外退出、无法启动长截图拼接进程
-  - 测试：新增 `LongCaptureHelperTests` 115 项（入口判定 / 文件名与工作目录路径校验 / 方向映射 / 全命令与事件 JSON Lines 往返 / 行缓冲 / 矩形换算 / `StitchConfig` 宽容解码 / 导出请求表 / 生命周期判定），修复收尾竞态后再加写通道 17 项（132 项）；`L10nTooltipTests` 142 → 143 项（每语言 916 → 918 条，含导出 helper 与长截图 helper 新增文案）；全量 74 组 / 9310 项；`docs/TESTING.md` 已同步计数与说明
+  - 测试：新增 `LongCaptureHelperTests` 115 项（入口判定 / 文件名与工作目录路径校验 / 方向映射 / 全命令与事件 JSON Lines 往返 / 行缓冲 / 矩形换算 / `StitchConfig` 宽容解码 / 导出请求表 / 生命周期判定），修复收尾竞态后再加写通道 17 项（132 项）；`L10nTooltipTests` 142 → 143 项（每语言 916 → 918 条，含导出 helper 与长截图 helper 新增文案）；全量 75 组 / 9470 项；`docs/TESTING.md` 已同步计数与说明
   - 未验证：真机端到端与内存收益未实测（本轮只跑了类型检查 + 纯逻辑断言）
+
+## [1.0.80] - 2026-12-29
 
 ### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）
 
@@ -43,6 +45,16 @@
   - 新增 2 条文案（`导出子进程出错。` / `导出请求无效。`）并补齐 9 份译文表（914 → 916 条）
   - 测试：新增 `ExportHelperTests` 159 项（协议编解码 / 切行 / 校验 / 任务与进程内同口径 / 假 helper 脚本的各失败与取消路径 / `scripts/test.sh` 里测试可执行文件自己当真 helper 的进程级端到端），全量 73 组 / 9177 项；`docs/TESTING.md` 已同步
   - 未验证：沙盒内 App 走完整录屏 → 预览 → 裁剪的 GUI 流程（只跑了 headless harness 与 CLI 端到端，App 内 helper 子进程的沙盒继承未实测）；`xcodebuild test`（本组进程级 e2e 在 XCTest 宿主下自动跳过）；录制期的 `AnimatedImageVideoWriter`（`GIFVideoWriter.swift`，实时帧流不是文件→文件）仍在主进程，不在本次 helper 范围
+
+### 优化（录屏主体搬进 helper 子进程，停止录制后内存全还给系统）
+
+- **`ScreenRecorder`（SCStream + AVAssetWriter + 音频混合 + 摄像头画中画）整体搬到 helper 子进程**：新增 `Capabilities/Recording/RecordHelper.swift`（`--record-helper` + `TSHOT_RECORD_HELPER=1`，照 `--pin-helper` / `--ocr-helper` 的做法：同一个可执行文件在 `main.swift` 里起 accessory 的 `NSApplication`）；每段录制由主进程拉起一个 helper，停止 / 取消收尾完成后主进程关掉它的 stdin（helper 读到 EOF 即退；会话结束 1.5s 后也会自行退出，防主进程漏关留孤儿）。主进程只保留控制条 / 状态栏计时 / 录屏区红框 / 点击光圈 / 实时标注工具条 / 按键监听 / 音量表 / 录后预览与保存面板，`RecordingFlowController` 把 `ScreenRecorder.live(overlay:)` 换成 `RecordHelperClient.live(overlay:)`（属性 / 方法同名同语义：`start` / `stop` / `cancel` / `pause` / `resume` / `isRecording` / `isPaused` / `onAudioLevel` / `onStreamFailure` / 麦克风·摄像头降级原因）
+- **IPC**：新增 `Capabilities/Recording/RecordHelperMessages.swift`（纯逻辑可单测）——`RecordHelperMessage`（command：start / stop / cancel / pause / resume / overlay / shutdown；event：startResult / stopResult / cancelDone / streamFailure / audioLevel）+ JSON Lines `RecordHelperWire` + 增量切行 `RecordHelperLineBuffer`；`RecordHelperErrorPayload` 把 `RecordingError` / 启动取消 / 未知错误跨进程往返（取消单列 kind，`ScreenRecorder.isCancellation` 照旧认）；`RecordingError` 新增 `.helperUnavailable`（文案「录屏进程意外退出：%@」+ 9 份译文表 914 → 915 条）；`RecordingRegion` / `RecordingOptions` / `RecordingResult` / `RecordingPixelSize` / `RecordingQuality` / `KeystrokeEntry` 补 Codable；`ScreenRecorder` 的启动取消错误提成两边共用的 `RecordingCancelledError`
+- **失败兜底**：`RecordHelperSessionState`（主进程侧会话状态机，纯逻辑可单测）镜像 ScreenRecorder 生命周期（idle / starting / recording / stopping）、按请求 id 配对回应、支持启动中并发 stop / cancel；helper 崩溃 / 被 kill 时在途 start / stop 以 `.helperUnavailable` 失败，录制中额外回调 `onStreamFailure` → 流程照旧走停止收尾 → 删临时文件 → 弹一次「录屏失败：录屏进程意外退出…」；主进程退出（`applicationWillTerminate` → `RecordingFlowController.shutdownHelper()`）关 stdin + terminate，绝不留在录屏的孤儿进程
+- **叠加层同步**：实时标注 / 键盘按键仍由主进程 UI 产生，`RecordingOverlayState` 新增 `onChange` / `exportedContent()` / `applyRemoteContent(...)`，主进程变化即用 `overlay` 命令同步给 helper（`start` 命令也带一份当前快照，防先于 start 的变化丢失）；摄像头画面由 helper 自己的 `AVCaptureCameraCapture` 采集写进 helper 的 overlay、不过管道（不传像素），`applyRemoteContent` 保留本进程摄像头帧
+- **留在主进程的（说明）**：录后预览窗（`AVPlayer` + 裁剪 UI）没搬——录制已结束、临时文件已在磁盘上，留在主进程少一套跨进程文件 / 播放控制；控制条 / 状态栏 / 红框 / 点击光圈 / 实时标注工具条 / 按键监听 / 音量表都是纯 UI，本来就不在 `ScreenRecorder` 里
+- **测试**：新增 `Tests/Capabilities/Recording/RecordHelperTests.swift` 160 项（消息往返、增量切行、错误载荷、会话状态机、overlay 导出 / 应用与 onChange 回调）；全量 74 组 / 9337 项（并入 main 后与 export-helper 的 159 项相加）；`docs/TESTING.md` 已同步计数与说明
+- **真机端到端（解锁单屏 4K）**：全屏 4K 录制（4096×2304 / 88 帧，解帧正常）、选区录制 + 暂停 / 恢复（11.10s / 155 帧，暂停 2s 正确扣除）、取消（无成品文件、不残留录制状态）、录制中 `kill -9` helper（弹错误窗，关掉后可恢复再录）均通过；`phys_footprint`：全屏 4K 主进程录制中 156 → 96MB、helper 峰值 80 / 稳态 68MB、停后 1s 23.7MB（进程内基线 27.5MB）；选区 1920×1080 主进程 68 → 60MB、helper 25MB、停后 1s 残留 42.2MB vs 进程内基线 35.9MB（单次样本，偏高约 6MB）；**未覆盖**：麦克风 / 摄像头 TCC 授权在 helper 里的表现（端到端用 safe options 关掉了）、锁屏与多屏场景
 
 ### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
 

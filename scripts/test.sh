@@ -135,6 +135,7 @@ swiftc -O \
   tShot/Capabilities/Recording/RecordingAudioPCM.swift \
   tShot/Capabilities/Recording/RecordingAudioMixer.swift \
   tShot/Capabilities/Recording/ScreenRecorder.swift \
+  tShot/Capabilities/Recording/RecordHelperMessages.swift \
   tShot/Capabilities/LongCapture/LongCaptureModels.swift \
   tShot/Capabilities/LongCapture/LongCaptureHelperMessages.swift \
   tShot/Capabilities/LongCapture/PixelBuffer.swift \
@@ -232,6 +233,7 @@ swiftc -O \
   Tests/Capabilities/Recording/RecordingTests.swift \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \
   Tests/Capabilities/Recording/RecordingTimelineTests.swift \
+  Tests/Capabilities/Recording/RecordHelperTests.swift \
   Tests/Capabilities/Recording/RecordingTrimExportTests.swift \
   Tests/Capabilities/Recording/ExportHelperTests.swift \
   Tests/Domain/RecordingTrimTests.swift \

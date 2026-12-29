@@ -6,7 +6,8 @@ import Foundation
 
 /// 一块要录制的屏幕区域。
 /// 坐标约定：selection 和 screenFrame 都在 Cocoa 全局屏幕坐标系（点，左下原点）。
-struct RecordingRegion: Equatable, Sendable {
+/// Codable：主进程把录制参数经 JSON Lines 发给录屏 helper（见 `RecordHelperMessages`）。
+struct RecordingRegion: Codable, Equatable, Sendable {
     /// 要录的那块屏幕（CGDirectDisplayID）
     var displayID: CGDirectDisplayID
     /// 选区矩形（Cocoa 屏幕坐标，左下原点）
@@ -18,7 +19,7 @@ struct RecordingRegion: Equatable, Sendable {
 }
 
 /// 录制清晰度：按「输出高度上限」压像素（小区域不放大，原样保留）
-enum RecordingQuality: String, CaseIterable, Equatable, Sendable {
+enum RecordingQuality: String, CaseIterable, Codable, Equatable, Sendable {
     case ultra   // 原画：选区点数 × scale（Retina 2x），不设上限
     case hd      // 高清：最高 1080p
     case sd      // 标清：最高 720p
@@ -51,7 +52,7 @@ enum RecordingQuality: String, CaseIterable, Equatable, Sendable {
 }
 
 /// 录制参数
-struct RecordingOptions: Equatable, Sendable {
+struct RecordingOptions: Codable, Equatable, Sendable {
     /// 帧率（最终会被 RecordingGeometry.normalizedFrameRate 夹到 1...60；默认 15：UI 演示够用、体积小）
     var frameRate: Int = 15
     /// 是否把鼠标光标录进去
@@ -83,13 +84,13 @@ struct RecordingOptions: Equatable, Sendable {
 }
 
 /// 视频像素尺寸（H.264 要求宽高为偶数，几何层负责取偶）
-struct RecordingPixelSize: Equatable, Sendable {
+struct RecordingPixelSize: Codable, Equatable, Sendable {
     var width: Int
     var height: Int
 }
 
 /// 一次录制的结果
-struct RecordingResult: Equatable, Sendable {
+struct RecordingResult: Codable, Equatable, Sendable {
     /// 视频文件路径（按当前视频格式，默认 .mp4）
     var url: URL
     /// 实际时长（秒）
@@ -100,6 +101,12 @@ struct RecordingResult: Equatable, Sendable {
     var pixelSize: RecordingPixelSize
     /// 写入的音频帧数（0 = 无音轨）
     var audioFrameCount: Int = 0
+}
+
+/// 启动阶段的正常取消（不是失败）：上层不该为它弹错误框。
+/// `ScreenRecorder` 里启动被 stop/cancel 打断时抛它；录屏 helper 也用它把同一种取消跨进程传回主进程。
+struct RecordingCancelledError: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? { L10n.t("录制已取消", "Recording canceled") }
 }
 
 /// 录屏能力层错误（面向用户的中文描述）
@@ -128,6 +135,8 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
     case cameraFailed(String)
     /// 录后裁剪失败（导出新文件 / 重写 GIF 出错）
     case trimFailed(String)
+    /// 录屏辅助进程（RecordHelper）意外退出 / 起不来
+    case helperUnavailable(String)
 
     var errorDescription: String? {
         switch self {
@@ -155,6 +164,8 @@ enum RecordingError: LocalizedError, Equatable, Sendable {
             return L10n.t("摄像头采集失败：%@", "Camera capture failed: %@", String(describing: (message)))
         case .trimFailed(let message):
             return L10n.t("裁剪失败：%@", "Trim failed: %@", String(describing: (message)))
+        case .helperUnavailable(let message):
+            return L10n.t("录屏进程意外退出：%@", "Recording process exited unexpectedly: %@", String(describing: (message)))
         }
     }
 }
