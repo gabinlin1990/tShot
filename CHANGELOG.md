@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（OCR 失败提示期间不再攥住整屏快照）
+
+- **OCR 失败弹窗不再阻塞在仍持有选区图的栈帧里**：`OCRSelectionService` 识别结束（没识别到文字 / 引擎报错 / 精确档失败 / 超时降级后快速档也失败 / 选区为空）时，先经 `OCRImageBox`（`Domain/OCRImageBox.swift`）显式放掉选区图，再把错误文案延后到下一轮主循环交付（`DispatchQueue.main.async`），等发起识别的 Task 栈帧退出后才回调上层弹模态 `NSAlert`。此前选区裁剪图对整屏冻结快照是共享 provider（4K 约 32MB），`runModal` 阻塞主线程期间选区图随 Task 栈帧一直活到弹窗关闭；成功路径（结果浮窗、复制 / 翻译、超时降级的「精确识别」重试）行为与回调顺序不变；超时降级后快速档也失败时顺带取消已无人等待的后台精确档任务
+- 测试：新增 `OCRImageBoxTests` 16 项，全量 72 组 / 8978 项；`docs/TESTING.md` 已同步计数与说明
+
 ### 优化（截图遮罩窗口色域跟随所在屏，不再写死 sRGB）
 
 - **`MaskWindow.colorSpace` 从 `.sRGB` 改为 `screen.colorSpace`**：`baseLayer` 现在是 `contents = snapshot.surface`（无图层 backing），原先「宽色域窗口 backing 8 位 → 16 位半浮点、4K 屏 32MB → 63MB，所以写死 sRGB」的折中不再需要。`NSScreen.colorSpace` 是该屏显示器的 ICC 色域；`NSWindow.colorSpace` 不设置时默认就是窗口所在屏的色域、赋 `nil` 也回退到这个默认值（实测）；屏色域为 nil 时随 nil 回退默认，不退回 `.sRGB`

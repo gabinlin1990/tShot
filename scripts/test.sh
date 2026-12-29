@@ -184,6 +184,7 @@ swiftc -O \
   tShot/Domain/StyleUsage.swift \
   tShot/Domain/RecentColorStore.swift \
   tShot/Domain/OCRPanelLayout.swift \
+  tShot/Domain/OCRImageBox.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \
   Tests/Domain/HistoryTests.swift \
@@ -192,6 +193,7 @@ swiftc -O \
   Tests/Domain/AnnotationToolsTests.swift \
   Tests/Capabilities/OCR/OCRTests.swift \
   Tests/Capabilities/OCR/OCRCropTests.swift \
+  Tests/Domain/OCRImageBoxTests.swift \
   Tests/Capabilities/LongCapture/StitchTests.swift \
   Tests/Capabilities/LongCapture/BlockRegistrationTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift \

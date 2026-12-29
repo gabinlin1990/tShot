@@ -88,6 +88,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runOCRCropTests(), 0, "OCR 裁剪断言有失败")
     }
 
+    func testOCRImageBox() {
+        XCTAssertEqual(runOCRImageBoxTests(), 0, "OCR 选区图保管盒断言有失败")
+    }
+
     func testAnnotationPainter() {
         XCTAssertEqual(runAnnotationPainterTests(), 0, "AnnotationPainter 断言有失败")
     }
