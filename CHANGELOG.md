@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.81] - 2026-12-29
+
 ### 修复（三个 helper 客户端的「异步写 stdin + 直接关管道」竞态换成串行写通道）
 
 - **贴图 / 导出 / 录屏 helper 客户端统一改用裸 POSIX fd 的串行写通道**（同长截图分支 `a2bfb1d` 的 `LongCaptureHelperWriteChannel` 方案）：`send` 把 JSON 行排到写队列异步写，另一处直接 `close()` 关 stdin 的 `FileHandle` 时，排队的写命中已关句柄会抛 `NSFileHandleOperationException`（ObjC 异常，Swift 的 `try` 拦不住）→ SIGABRT。新增 `Domain/HelperWriteChannel.swift`：`HelperWriteChannel` 把写与关排进同一条串行队列严格 FIFO（`send` 一定先写完、`close` 才关管道）、关后 `send` 直接丢弃、`F_SETNOSIGPIPE` + 写失败丢弃绝不抛异常、`close` 幂等、`deinit` 兜底关 fd；`HelperStdinChannel` 负责把 `Pipe` 的写端 dup 一份（`CLOEXEC` 防被 helper 继承）交给写通道并立刻关掉 `Pipe` 自带的写端（`attach` 前 `close` 会立刻关、`attach` 幂等）
