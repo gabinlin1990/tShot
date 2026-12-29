@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
+
+- **截图 PNG / TIFF 编码改走「临时文件 + mmap」，编码缓冲不再落进进程堆**：`ScreenshotOutput.encode` / `pngData` / `tiffData` 原先用 `CGImageDestinationCreateWithData` + `NSMutableData` 在进程里编码（单份 4K PNG ~12.2MB / TIFF ~11.5MB），再 `as Data` 桥接整幅拷一份；写剪贴板时 NSPasteboard 会按引用 retain 这份 Data（系统行为，直到剪贴板内容被替换），但替换后释放的 ~12MB 级大块留在 `Malloc Large (empty)` 里既不还系统也不被下一张复用（`malloc_zone_pressure_relief` 返回 0、`leaks` 0）——**每张 4K 截图进程 footprint 永久 +~24.5MB**（实测 6 连拍：19.0 → 63.5 → 88.2 → 112.6 → 137.6 → 141.7 → 166.0MB）
+  - 改法：ImageIO 直接 `CGImageDestinationCreateWithURL` 写到临时文件（编码缓冲不经过我们的堆）→ `NSData(contentsOf:options:.mappedIfSafe)` mmap 成只读映射 → 立刻 unlink 临时文件（映射靠 inode 继续有效）→ 交给 `NSPasteboard` 时用 `@objc` 协议 `PasteboardDataSetter` 直调 ObjC 选择器 `setData:forType:`，传 `NSData` 原对象零拷贝（Swift 版 `NSPasteboard.setData(_ data: Data, ...)` 会把映射 Data 桥接时整幅拷一份，实测这一步也是 +26MB 级的来源）
+  - 同一条编码路径也覆盖 `pngData` 的其它调用点（源图存文档、贴图临时 PNG 编码），不再在进程堆里留 12MB 级空闲大块；剪贴板行为完全不变：仍同时写 PNG + TIFF（LZW，给只认 TIFF 的 App），粘贴到其它 App / 退出后剪贴板内容照常可用（实测进程退出后另一进程仍能读出完整 PNG + TIFF）
+  - 隔离实测（3840×2160 随机噪点图，单份 PNG 26.0MB / TIFF 43.3MB，每轮「编码 → setData → clear」）：旧路径 3 轮 footprint 2.2 → 144.9 → 216.9 → 286.5MB（清掉剪贴板也不回落）；新路径 12 轮 2.2 → 4.1 → 5.2 → 5.3 … → 5.7MB（平稳，无大块残留）
+  - 未做：TIFF 没改成惰性 provider（两种格式照旧都写，兼容性零变化）；编码没搬到 helper 子进程（本进程的堆占用消掉就够了，且少一套跨进程生命周期）
+- 测试：新增 `ClipboardEncodingTests` 22 项；全量 72 组 / 8984 项；`docs/TESTING.md` 已同步计数与说明
+
 ### 优化（每次截图后不再多留一块整屏 purgeable 缓冲）
 
 - **遮罩底图直接写图层 backing，不再让 CoreGraphics 另建整屏解码 / 转换缓冲**：`SnapshotLayer.draw(in:)` 新增直写路径（`writePixels(of:into:)`）——把快照 mmap 里的原始像素按「整块 backing、1:1 像素、8 位 32bpp、`bitmapInfo` 完全一致」逐行 `memcpy` 进 `ctx.data`；抓屏带显示器 ICC 描述、图层 backing 是 sRGB 时改用 Accelerate（`vImageConverter_CreateWithCGImageFormat` + `vImageConvert_AnyToAny`）就地转换后写进同一块内存。有平移 / 缩放 / 裁剪 / 格式不一致 / 转换失败时一律回退原来的 `CGContext.draw(image:)`，行为不变

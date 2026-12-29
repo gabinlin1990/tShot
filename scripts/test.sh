@@ -203,6 +203,7 @@ swiftc -O \
   Tests/Domain/DocumentModelTests.swift \
   Tests/Domain/ToolbarLayoutTests.swift \
   Tests/Domain/OutputTests.swift \
+  Tests/Domain/ClipboardEncodingTests.swift \
   Tests/Domain/StylePersistenceTests.swift \
   Tests/Domain/UsageRankingTests.swift \
   Tests/Domain/SelectionInteractionTests.swift \
