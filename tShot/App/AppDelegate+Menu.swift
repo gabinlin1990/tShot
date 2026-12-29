@@ -35,7 +35,6 @@ extension AppDelegate {
         mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")
         rebuildRecentMenu()
         rebuildPinMenu()
-        historyController?.refreshForLanguage()
     }
 
     // MARK: - 菜单里显示的快捷键
@@ -119,17 +118,8 @@ extension AppDelegate {
     }
 
     func openHistoryWindow() {
-        if historyController == nil {
-            let controller = HistoryWindowController()
-            // 关窗即放手：离屏窗口 + 视图树 + 缩略图缓存不再常驻，下次打开重新建
-            controller.onClose = { [weak self] in
-                self?.historyController = nil
-                // 关窗后把空闲大块（含抓屏留下的 purgeable 位图）还给系统
-                MemoryRelief.relieve()
-            }
-            historyController = controller
-        }
-        historyController?.present()
+        // 历史窗跑在按需拉起的 ui-helper 子进程里（主进程不付 AppKit 首窗缓存）
+        UIHelperClient.shared.openHistory()
     }
 
     // MARK: - 菜单子项刷新

@@ -8,8 +8,13 @@ final class OCRSelectionService {
     static let shared = OCRSelectionService()
 
     private var isRunning = false
-    /// 结果浮窗的强引用（AppKit 不会替你持有 controller，浮窗关掉才放手）
-    private var panelController: OCRResultPanelController?
+    /// 当前结果浮窗的会话编号（浮窗在 ui-helper 子进程里显示，这里只记状态；nil = 没有浮窗）
+    private var presentedSession: Int?
+    /// 会话编号递增器（每弹一次结果浮窗 +1，helper 的 refine / closed 事件按它配对）
+    private var nextSession = 0
+    /// 浮窗弹出前主进程这边哪个窗口拿着键盘（浮窗关掉后还给它，比如截图遮罩 / 编辑器）
+    private weak var presentedMaskWindow: NSWindow?
+    private weak var presentedResponder: NSView?
     /// 精确档超时降级后，还在后台跑的精确档任务（点「精确识别」时复用它；失败后清掉，下次重试重新发起）
     private var pendingAccurateTask: Task<OCRResult, Error>?
     /// 降级窗口重试精确识别要用的选区图和选项
@@ -183,18 +188,20 @@ final class OCRSelectionService {
         DispatchQueue.main.async { onError(message) }
     }
 
-    /// 用户点「精确识别」：复用后台还在跑的精确任务；上次已经失败/没有任务就重新发起一次
-    private func refine(controller: OCRResultPanelController) {
-        guard panelController === controller else { return }
-        controller.beginRefining()
+    /// 用户点「精确识别」（helper 转回的 `ocrRefine` 事件）：复用后台还在跑的精确任务；
+    /// 上次已经失败 / 没有任务就重新发起一次。进度与结果都以 `ocrRefineState` 命令回给 helper 显示
+    func handleRefineRequest(session: Int) {
+        guard presentedSession == session else { return }
+        sendRefineState(.begin, session: session)
 
         let task: Task<OCRResult, Error>
         if let pending = pendingAccurateTask {
             task = pending
         } else {
             guard let cropped = fallbackCropped, let options = fallbackOptions else {
-                controller.failRefining(message: L10n.t("精确识别已不可用，请重新框选识别。",
-                                                         "Accurate OCR is no longer available; please capture again."))
+                sendRefineState(.failed, session: session,
+                                message: L10n.t("精确识别已不可用，请重新框选识别。",
+                                                "Accurate OCR is no longer available; please capture again."))
                 return
             }
             task = Task { try await OCRService.live.recognizeText(in: cropped, options: options) }
@@ -204,28 +211,51 @@ final class OCRSelectionService {
         Task { @MainActor in
             do {
                 let result = try await task.value
-                guard self.panelController === controller else { return }
+                guard self.presentedSession == session else { return }
                 self.pendingAccurateTask = nil
                 if result.displayText.isEmpty {
                     // 清掉这次的空结果任务，按钮已恢复可点 → 再点「精确识别」能重新发起（否则永远 await 同一个空结果）
                     self.pendingAccurateTask = nil
-                    controller.failRefining(message: L10n.t("精确识别没有识别到文字，仍显示快速结果",
-                                                            "Accurate OCR found no text; keeping the fast result"))
+                    self.sendRefineState(.failed, session: session,
+                                         message: L10n.t("精确识别没有识别到文字，仍显示快速结果",
+                                                         "Accurate OCR found no text; keeping the fast result"))
                 } else {
-                    controller.applyAccurateResult(result.displayText,
-                                                   linkURL: result.openableURL,
-                                                   isBarcode: !result.barcodes.isEmpty,
-                                                   barcodeNotice: result.barcodeNotice)
+                    self.sendRefineState(.done, session: session,
+                                         text: result.displayText,
+                                         linkURL: result.openableURL,
+                                         isBarcode: !result.barcodes.isEmpty,
+                                         barcodeNotice: result.barcodeNotice)
                     // 精确结果已上屏：降级留下的整幅选区图不再需要
                     self.discardFallbackState()
                 }
             } catch {
-                guard self.panelController === controller else { return }
+                guard self.presentedSession == session else { return }
                 self.pendingAccurateTask = nil
                 let message = Self.errorMessage(error)
-                controller.failRefining(message: L10n.t("精确识别失败：%@", "Accurate OCR failed: %@", String(describing: (message))))
+                self.sendRefineState(.failed, session: session,
+                                     message: L10n.t("精确识别失败：%@", "Accurate OCR failed: %@", String(describing: (message))))
             }
         }
+    }
+
+    /// 结果浮窗已在 helper 里关掉（`ocrPanelClosed` 事件）：放掉降级状态、把键盘还给原来的主进程窗口
+    func handlePanelClosed(session: Int) {
+        guard presentedSession == session else { return }
+        presentedSession = nil
+        Self.restoreKeyWindow(presentedMaskWindow, firstResponder: presentedResponder)
+        presentedMaskWindow = nil
+        presentedResponder = nil
+        discardFallbackState()
+    }
+
+    private func sendRefineState(_ state: UIHelperRefineState, session: Int,
+                                 text: String? = nil, linkURL: URL? = nil,
+                                 isBarcode: Bool? = nil, barcodeNotice: String? = nil,
+                                 message: String? = nil) {
+        UIHelperClient.shared.send(UIHelperMessage(command: .ocrRefineState, session: session,
+                                                   text: text, linkURL: linkURL?.absoluteString,
+                                                   isBarcode: isBarcode, barcodeNotice: barcodeNotice,
+                                                   refineState: state, message: message))
     }
 
     // MARK: - 首次响应等待
@@ -290,37 +320,29 @@ final class OCRSelectionService {
     private func present(text: String, level: OCRRecognitionLevel, screen: NSScreen?,
                          canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false,
                          barcodeNotice: String? = nil) {
-        // 上一个结果浮窗还开着（用户没关就又发起了一次识别）：先收掉它，别留一个没人管的孤儿浮窗
-        // （先摘掉它的回调：状态由本次识别接管，关窗也不用再把焦点还给上一轮的遮罩）
-        if let previous = panelController {
-            panelController = nil
-            previous.onRefine = nil
-            previous.onClose = nil
-            previous.close()
-        }
-        // 记住遮罩 / 编辑窗口：浮窗关掉后要把键盘焦点还给它（Esc / 回车 / 再按 O 才能继续用）
+        // 记住遮罩 / 编辑窗口：浮窗关掉后要把键盘焦点还给它们（Esc / 回车 / 再按 O 才能继续用）。
+        // 浮窗本身在 ui-helper 子进程里显示：新的 showOCRResult 到了 helper 会先把上一个结果面板收掉
+        // （不回调 onClose，状态由本次会话接管）。
         let maskWindow = NSApp.keyWindow
-        let previousResponder = maskWindow?.firstResponder as? NSView
-        let controller = OCRResultPanelController(text: text,
-                                                  screen: screen ?? maskWindow?.screen ?? NSScreen.main,
-                                                  level: level,
-                                                  canRefine: canRefine,
-                                                  linkURL: linkURL,
-                                                  isBarcode: isBarcode,
-                                                  barcodeNotice: barcodeNotice,
-                                                  translator: TranslationService.makeTranslator())
-        controller.onRefine = { [weak self, weak controller] in
-            guard let self, let controller else { return }
-            self.refine(controller: controller)
-        }
-        controller.onClose = { [weak self, weak maskWindow, weak controller] in
-            Self.restoreKeyWindow(maskWindow, firstResponder: previousResponder ?? nil)
-            guard let self, let controller, self.panelController === controller else { return }
-            self.panelController = nil
-            self.discardFallbackState()
-        }
-        panelController = controller
-        controller.present()
+        nextSession += 1
+        let session = nextSession
+        presentedSession = session
+        presentedMaskWindow = maskWindow
+        presentedResponder = maskWindow?.firstResponder as? NSView
+        let displayID = (screen ?? maskWindow?.screen ?? NSScreen.main)?.displayID
+        let screenFrame = (screen ?? maskWindow?.screen ?? NSScreen.main)?.frame
+        UIHelperClient.shared.send(UIHelperMessage(
+            command: .showOCRResult,
+            session: session,
+            text: text,
+            level: UIHelperOCRLevel.wire(level),
+            canRefine: canRefine,
+            linkURL: linkURL?.absoluteString,
+            isBarcode: isBarcode,
+            barcodeNotice: barcodeNotice,
+            displayID: displayID,
+            frame: screenFrame.map { UIHelperMessage.array(from: $0) }
+        ))
     }
 
     /// 把键盘焦点还给打开结果浮窗前的窗口（截图遮罩的 SelectionView / 历史编辑窗口的画布）

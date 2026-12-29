@@ -7,7 +7,7 @@ import Cocoa
 /// 侧栏顺序与状态栏菜单分组对齐：按使用频次从功能页排到全局设置（截图 → 录屏 → 标注 → OCR → 快捷键 → 通用）。
 /// 默认选中的页不是第一项，而是控件最少、最轻的「通用」页（`selectedPage` 默认 `.general`）：
 /// 首次开设置窗不必先建「截图」页那串下拉 / 复选框，首开内存更低；其它页照样点侧栏进去。
-enum SettingsPage: CaseIterable {
+enum SettingsPage: String, CaseIterable {
     case capture
     case recording
     case annotate
@@ -25,6 +25,14 @@ enum SettingsPage: CaseIterable {
         case .general: return L10n.t("通用", "General")
         }
     }
+}
+
+/// 设置窗「开机自启」开关的读写接线：默认直接用本进程的 `LaunchAtLoginService`；
+/// 设置窗跑在 ui-helper 子进程里时由 `UIHelperServer` 换成经主进程转发的实现
+/// （`SMAppService` 交给主进程那一个实例去登记 / 取消）。
+struct LaunchAtLoginActions {
+    var setEnabled: (Bool) -> Bool
+    var state: () -> LaunchAtLoginStore.State
 }
 
 /// 「tShot 设置」窗口：左侧分区导航 + 右侧表单，程序员简洁风（无图标 / 无卡片装饰）。
@@ -48,6 +56,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let onResetToolStyles: () -> Void
     /// 窗口关闭后回调（AppDelegate 据此把强引用置 nil，下一次打开重新建一个控制器）
     var onClose: (() -> Void)?
+    /// 开机自启开关的读写接线（设置窗跑在 ui-helper 里时由 `UIHelperServer` 注入：经主进程转发
+    /// `SMAppService`；nil = 直接读本进程的 `LaunchAtLoginService`）
+    var launchAtLoginActions: LaunchAtLoginActions?
+    /// 「检查更新…」按钮（helper 里转发给主进程的 `UpdateController`；nil = 本进程的更新器）
+    var onCheckForUpdates: (() -> Void)?
+    /// 关掉「授权后自动继续」时取消等待中的恢复（helper 里转发给主进程；nil = 本进程的 `PermissionResumeCenter`）
+    var onCancelPermissionResume: (() -> Void)?
+    /// 调低源图容量上限后立即按预算清理（helper 里转发给主进程做暂存写入；nil = 本进程直接清）
+    var onEnforceSourceBudget: (() -> Void)?
     var styleResetButton: NSButton?
 
     // MARK: - 按需创建的控件
@@ -200,6 +217,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let documentView = NSView()
     /// 默认打开「通用」页（控件最少的轻页；「截图」页有 9 个下拉 + 3 个复选框，首开窗多 ~2.8MB）
     var selectedPage: SettingsPage = .general
+    /// 正在配侧栏选中项（`reloadData` 会因 allowsEmptySelection=false 自动选中第 0 行并回调
+    /// `tableViewSelectionDidChange`，那一下会把 `selectedPage` 从默认的「通用」改成「截图」页；
+    /// 配选中项期间忽略这个回调，真正的页由 `buildPage(selectedPage)` / `switchPage(to:)` 负责）
+    private var isConfiguringSidebar = false
     // 标注页：选区快捷键录制控件与单条重置按钮（切页 / 重建时清空）
     var shortcutRecorders: [SelectionShortcutRecorderView] = []
     var shortcutResetButtons: [(command: SelectionShortcuts.Command, button: NSButton)] = []
@@ -231,7 +252,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
          onHistoryConfigChange: @escaping (HotKeyConfig) -> String?,
          onOCRConfigChange: @escaping (HotKeyConfig) -> String?,
          onColorPickerConfigChange: @escaping (HotKeyConfig) -> String?,
-         onResetToolStyles: @escaping () -> Void) {
+         onResetToolStyles: @escaping () -> Void,
+         launchAtLoginActions: LaunchAtLoginActions? = nil) {
+        // 开机自启的读写接线：必须在建首屏（「通用」页要读登录项状态）之前就位，
+        // 否则首屏会退回本进程的 LaunchAtLoginService（helper 里读数不可靠）
+        self.launchAtLoginActions = launchAtLoginActions
         // 快捷键录制框不在这里创建（拖到「快捷键」页才建）：只先记下各槽位配置的取法
         self.configProviders = [
             .capture: currentCaptureConfig,
@@ -394,10 +419,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let rows = SettingsPage.allCases.count
         sidebarTable.frame = NSRect(x: 0, y: 0, width: width,
                                     height: max(CGFloat(rows) * 34, height))
+        isConfiguringSidebar = true
         sidebarTable.reloadData()
         if let index = SettingsPage.allCases.firstIndex(of: selectedPage) {
             sidebarTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         }
+        isConfiguringSidebar = false
     }
 
     // MARK: - 分区切换
@@ -446,6 +473,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        // 配侧栏选中项时 reloadData 的自动选中不是用户点页：别把默认页改掉
+        guard !isConfiguringSidebar else { return }
         let row = sidebarTable.selectedRow
         guard SettingsPage.allCases.indices.contains(row) else { return }
         switchPage(to: SettingsPage.allCases[row])
@@ -697,7 +726,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc func launchAtLoginToggled() {
         let desired = (launchAtLoginCheckbox.state == .on)
-        if !LaunchAtLoginService.setEnabled(desired) {
+        let succeeded = launchAtLoginActions?.setEnabled(desired) ?? LaunchAtLoginService.setEnabled(desired)
+        if !succeeded {
             NSSound.beep()
         }
         refreshLaunchAtLogin()
@@ -705,7 +735,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     /// 开关状态 / 可用性 / 说明文字按系统登录项现状刷新
     func refreshLaunchAtLogin() {
-        let state = LaunchAtLoginService.state
+        let state = launchAtLoginActions?.state() ?? LaunchAtLoginService.state
         launchAtLoginCheckbox.state = state.isOn ? .on : .off
         launchAtLoginCheckbox.isEnabled = state != .unsupported
         launchAtLoginHint?.stringValue = LaunchAtLoginStore.hintText(for: state)
@@ -721,7 +751,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         preferences.autoContinueAfterGrant = (permissionResumeCheckbox.state == .on)
         PermissionResumePreferencesStore.save(preferences)
         if !preferences.autoContinueAfterGrant {
-            PermissionResumeCenter.shared.cancel()
+            if let onCancelPermissionResume {
+                onCancelPermissionResume()
+            } else {
+                PermissionResumeCenter.shared.cancel()
+            }
         }
     }
 
@@ -750,8 +784,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     /// 设置 → 通用 → 更新 → 「检查更新…」：与状态栏菜单同一入口（强制检查：已是最新 / 失败都会提示）
     @objc func checkForUpdatesFromSettings() {
-        DispatchQueue.main.async {
-            UpdateController.shared.check(force: true)
+        DispatchQueue.main.async { [weak self] in
+            if let onCheckForUpdates = self?.onCheckForUpdates {
+                onCheckForUpdates()
+            } else {
+                UpdateController.shared.check(force: true)
+            }
         }
     }
 
@@ -787,7 +825,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         guard ShelfStore.sourceBudgetOptionsBytes.indices.contains(index) else { return }
         ShelfStore.saveSourceBudgetBytes(ShelfStore.sourceBudgetOptionsBytes[index])
         // 调低上限立即按预算清理最旧源图（成品保留、对应条目降级只读）
-        _ = ShelfStore().enforceSourceBudget()
+        if let onEnforceSourceBudget {
+            onEnforceSourceBudget()
+        } else {
+            _ = ShelfStore().enforceSourceBudget()
+        }
     }
 
     /// 恢复某个槽位到默认值：注册成功（回调返回 nil）才算生效；

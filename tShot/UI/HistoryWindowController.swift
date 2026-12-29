@@ -27,8 +27,6 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     /// 缩略图对应的条目修订号（历史重编辑原地更新同 id 后据此失效缓存）
     private var thumbnailRevisions: [String: Int] = [:]
     private var selectedID: String?
-    /// 历史重编辑流程（同一时间只开一个编辑窗口）
-    private let editFlow = DocumentEditFlowController.shared
     /// 缩略图后台解码队列（串行，避免打开窗口时主线程一次性解码几十张卡住）
     private let thumbnailQueue = DispatchQueue(label: "tShot.history.thumbnails", qos: .userInitiated)
     /// 每次 reload / 关窗递增：旧的异步解码结果回来时直接丢弃
@@ -429,6 +427,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
     }
 
     /// 编辑选中的历史截图：打开文档编辑器（只有带可编辑文档 / 源图的条目可点）
+    /// 编辑器窗口留在主进程（`DocumentEditFlowController`），这里只把条目编号发回去
     @objc private func editSelected() {
         guard let entry = selectedEntry else { NSSound.beep(); return }
         guard store.canEditDocument(id: entry.id) else {
@@ -436,59 +435,41 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
             updateActionButtons()
             return
         }
-        _ = editFlow.openEditor(for: entry)
+        guard let server = UIHelperServer.shared else { return }
+        server.requestEdit(entryID: entry.id)
     }
 
     /// 直接识别选中历史截图里的文字（不需要进编辑器；结果浮窗复用 OCR 那一套）
+    /// 识别在主进程跑（`OCRSelectionService` 在主进程持有降级选区图 / 精确任务），结果面板回 helper 显示
     @objc private func recognizeSelected() {
-        guard let entry = selectedEntry, let image = store.image(for: entry) else {
+        guard let entry = selectedEntry, store.image(for: entry) != nil else {
             NSSound.beep()
             reload()
             return
         }
-        let screen = window?.screen ?? NSScreen.main
-        OCRSelectionService.shared.recognize(
-            croppedImage: image,
-            screenRect: window?.frame,
-            screen: screen,
-            onSuccess: nil,
-            onError: { [weak self] message in
-                self?.showOCRError(message)
-            }
-        )
-    }
-
-    private func showOCRError(_ message: String) {
-        let alert = NSAlert()
-        alert.messageText = L10n.t("文字识别失败", "Text recognition failed")
-        alert.informativeText = message
-        alert.runModal()
+        guard let server = UIHelperServer.shared else { return }
+        server.requestOCR(entryID: entry.id, windowFrame: window?.frame)
     }
 
     @objc private func pinSelected() {
-        // 直接把暂存文件路径交给贴图 helper 解码，主进程不再先把整幅解进内存
-        guard let entry = selectedEntry, let url = store.fileURL(for: entry) else {
-            NSSound.beep()
-            reload()
-            return
-        }
-        PinManager.shared.pin(fileURL: url,
-                             pixelSize: CGSize(width: entry.pixelWidth, height: entry.pixelHeight),
-                             pointSize: entry.pointSize)
+        // 贴图归主进程（PinManager 拉起贴图 helper）；helper 只把条目编号发回去
+        guard let entry = selectedEntry else { NSSound.beep(); return }
+        guard let server = UIHelperServer.shared else { return }
+        server.requestPin(entryID: entry.id)
     }
 
     /// 右键菜单：在 Finder 中显示暂存文件
     @objc private func revealSelected() {
         guard let entry = selectedEntry else { NSSound.beep(); return }
-        let url = store.directory.appendingPathComponent(entry.fileName)
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        guard let server = UIHelperServer.shared else { return }
+        server.requestReveal(entryID: entry.id)
     }
 
-    /// 右键菜单：删除选中的暂存（`ShelfStore.remove` 会发变更通知刷新列表）；
+    /// 右键菜单：删除选中的暂存（归主进程 `ShelfStore.remove`，它发变更通知 → 主进程转发回 helper 刷新列表）；
     /// 索引写失败 / 文件删不掉时不再静默丢弃返回值，弹错误提示
     @objc private func deleteSelected() {
         guard let entry = selectedEntry else { NSSound.beep(); return }
-        guard store.remove(id: entry.id) else {
+        guard let server = UIHelperServer.shared, server.requestDelete(entryID: entry.id) else {
             showError(ShelfDeleteError.failed)
             return
         }

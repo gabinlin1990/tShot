@@ -50,6 +50,7 @@ swiftc -O \
   tShot/Domain/PinSummary.swift \
   tShot/Domain/HelperWriteChannel.swift \
   tShot/Capabilities/Pin/PinHelperMessages.swift \
+  tShot/Capabilities/UIHelper/UIHelperMessages.swift \
   tShot/Domain/NSScreen+Display.swift \
   tShot/Capabilities/Capture/ScreenCapturer.swift \
   tShot/Capabilities/Capture/BorderEdgeProbe.swift \
@@ -243,6 +244,7 @@ swiftc -O \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \
   Tests/Capabilities/Recording/RecordingTimelineTests.swift \
   Tests/Capabilities/Recording/RecordHelperTests.swift \
+  Tests/Capabilities/UIHelper/UIHelperTests.swift \
   Tests/Capabilities/Recording/RecordingTrimExportTests.swift \
   Tests/Capabilities/Recording/ExportHelperTests.swift \
   Tests/Domain/RecordingTrimTests.swift \
