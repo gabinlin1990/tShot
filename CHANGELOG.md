@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（长截图收尾时偶发崩溃：`send(stop)` 与关管道抢跑）
+
+- **修掉 `LongCaptureHelperClient` 发送 / 关闭 stdin 的竞态**：`finish()` 先 `send(stop)`（异步排在写队列上），紧接着 `stop()` 在调用线程直接 `close()` 同一个 `NSFileHandle` —— 写队列轮到写时命中已关句柄，`NSFileHandle` 直接抛 `NSFileHandleOperationException`（Swift 的 `try` 拦不住 ObjC 异常）→ SIGABRT。真机端到端复现：7 次干净收尾崩 2 次（取消 / 完成，~29%），崩溃栈在 `LongCaptureHelperClient.send` 的写闭包；取消 / 完成 / 保存 / helper 掉线收尾都走这条路径
+  - 改法：新增 `LongCaptureHelperWriteChannel`（`Capabilities/LongCapture/LongCaptureHelperMessages.swift`，纯 POSIX fd 不碰 `NSFileHandle`）—— `client.run()` 起来后把 stdin 写端 `dup` 一份交给它（`CLOEXEC` 避免 helper 继承写端导致收不到 EOF，`NOSIGPIPE` 让对端没了时写只是失败），`Pipe` 自带的写端立刻关掉；**所有写和关闭都排在同一条串行队列上按 FIFO 执行**：`send(stop)` 一定先写完、`close()` 才关管道；关掉之后再来的 `send` 直接丢弃；对端已退出（EPIPE / 坏 fd）写失败静默丢弃，不会抛 NSException、不触发 SIGPIPE
+  - `LongCaptureHelperClient.stop()` 幂等（`stopped` 标记，重复 stop/finish 只关一次管道），`deinit` 兜底关写端；helper 已经死了 / dup 失败 / stop 早于 run 都安全（消息丢弃，靠 `onExit` 收尾）
+  - 测试：`LongCaptureHelperTests` 115 → 132 项（新增写通道 17 项：真实管道上 `send(stop)` 紧跟 `close()` 不丢、关管道后对端立刻 EOF、多条消息 FIFO、`close` 后再 `send` 丢弃、重复 `close` 幂等、对端已关 EPIPE 不崩、deinit 关写端、多线程并发 `send`+`close` 每行完整、100 轮 `send(stop)+close` 全部完整收到）；全量 74 组 / 9310 项；`docs/TESTING.md` 已同步
+
 ### 优化（长截图的抓帧 / 配准 / 画布搬进 helper 子进程）
 
 - **长截图会话整体搬进 helper 子进程**：SCStream 连续抓帧 / 轮询抓帧、PTS 帧环（`CVPixelBuffer`）、mmap 帧缓冲、`CanvasBuffer` 画布、重配准中间缓冲、预览缩略图生成全部挪进 `--longcapture-helper` 子进程（同 `--ocr-helper` / `--pin-helper` 范式：同可执行文件 + 隐藏参数 + `TSHOT_LONGCAPTURE_HELPER=1`），主进程只留选区边框遮罩、左侧预览面板、滚轮方向提示与导出。会话结束 helper 退出，这些内存全部归还系统
@@ -13,7 +20,7 @@
   - **失败兜底**：helper 意外退出（崩溃 / 被杀 / 起不来）→ 客户端把所有挂起导出请求以 nil 结束（不卡导出 Task），主进程关浮窗、删工作目录、弹「长截图拼接进程意外退出，请重试。」并回调结束；helper 报 `fatal` 同样收尾弹错；主进程退出 / `finish()` 发 `stop` 并关 stdin，helper 读 EOF 立刻退出（不留孤儿进程）
   - **行为不变**：开始 / 滚动自动拼接 / 完成后写剪贴板 / 贴图 / 保存（取消后恢复继续拼）/ 取消、流式抓帧失败自动回退轮询、流停摆看门狗、首帧边框自检、多屏（按 `displayID` 在 helper 里找对应 `NSScreen`）、四方向滚动、停住不动不误拼、暂停 / 恢复帧状态清理，逻辑与阈值原样搬进 `LongCaptureEngine`（`Capabilities/LongCapture/LongCaptureEngine.swift`）
   - **新增文案**（9 种语言译文齐全）：长截图拼接进程意外退出、无法启动长截图拼接进程
-  - 测试：新增 `LongCaptureHelperTests` 115 项（入口判定 / 文件名与工作目录路径校验 / 方向映射 / 全命令与事件 JSON Lines 往返 / 行缓冲 / 矩形换算 / `StitchConfig` 宽容解码 / 导出请求表 / 生命周期判定）；`L10nTooltipTests` 142 → 143 项（每语言 916 条）；全量 73 组 / 9134 项；`docs/TESTING.md` 已同步计数与说明
+  - 测试：新增 `LongCaptureHelperTests` 115 项（入口判定 / 文件名与工作目录路径校验 / 方向映射 / 全命令与事件 JSON Lines 往返 / 行缓冲 / 矩形换算 / `StitchConfig` 宽容解码 / 导出请求表 / 生命周期判定），修复收尾竞态后再加写通道 17 项（132 项）；`L10nTooltipTests` 142 → 143 项（每语言 916 → 918 条，含导出 helper 与长截图 helper 新增文案）；全量 74 组 / 9310 项；`docs/TESTING.md` 已同步计数与说明
   - 未验证：真机端到端与内存收益未实测（本轮只跑了类型检查 + 纯逻辑断言）
 
 ### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）

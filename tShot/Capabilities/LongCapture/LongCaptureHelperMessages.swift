@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 
 /// 长截图 helper 的入口约定（纯逻辑，可单测；`LongCaptureHelper` 与主进程客户端共用同一份常量）。
@@ -253,6 +254,69 @@ struct LongCaptureHelperLifecycle: Equatable {
         guard !isFinished, !didReportUnexpectedExit else { return false }
         didReportUnexpectedExit = true
         return true
+    }
+}
+
+// MARK: - 主进程 → helper 的命令写端
+
+/// 主进程 → helper 的有序命令写端（裸 POSIX fd，不经过 `NSFileHandle`）。
+///
+/// 解决的是「`finish()` 里刚 `send(stop)` 就 `stop()` 关管道」的竞态：`NSFileHandle` 的写是
+/// 异步排在队列上的，紧接着在别的线程上 `close()` 之后，排队的写命中已关句柄会直接抛
+/// `NSFileHandleOperationException`（Swift 的 `try` 拦不住 ObjC 异常）→ SIGABRT。
+///
+/// 这里把「写」和「关」都排进同一条串行队列，严格按调用顺序执行：`send(stop)` 一定先写完、
+/// `close()` 才关管道；关掉之后再来的 `send` 直接丢弃；对端已经退出（EPIPE / 坏 fd）也只
+/// 是写失败丢弃（写端置了 `F_SETNOSIGPIPE`，不会触发 SIGPIPE），绝不抛异常。
+final class LongCaptureHelperWriteChannel: @unchecked Sendable {
+    private let queue: DispatchQueue
+    /// 写端 fd；只在 `queue` 上读写，`-1` = 已关闭
+    private var fd: Int32
+
+    /// - Parameter fd: 归本对象所有的写端 fd（调用方不要再 close）
+    init(fd: Int32, queue: DispatchQueue = DispatchQueue(label: "tShot.LongCaptureHelperClient.write")) {
+        self.fd = fd
+        self.queue = queue
+        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+    }
+
+    /// 已关闭（关闭后 `send` 一律丢弃）。会等队列里排在前面的写 / 关跑完；不要在 `queue` 上调用
+    var isClosed: Bool { queue.sync { fd < 0 } }
+
+    /// 排一条消息（FIFO）；已关闭之后来的直接丢弃
+    func send(_ data: Data) {
+        queue.async { [self] in
+            guard fd >= 0 else { return }
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var offset = 0
+                while offset < raw.count {
+                    let written = Darwin.write(fd, base + offset, raw.count - offset)
+                    if written > 0 {
+                        offset += written
+                    } else if written < 0, errno == EINTR {
+                        continue
+                    } else {
+                        // helper 已经没了（EPIPE）或 fd 坏了：这条丢掉即可，后面的写也只会失败
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    /// 排一次关闭（幂等）：之前排队的 `send` 都写完之后才关 fd，之后 `send` 丢弃
+    func close() {
+        queue.async { [self] in
+            guard fd >= 0 else { return }
+            Darwin.close(fd)
+            fd = -1
+        }
+    }
+
+    deinit {
+        // 队列里排着的闭包强引用 self，走到 deinit 时已没有排队的写；兜底关掉没关过的 fd
+        if fd >= 0 { Darwin.close(fd) }
     }
 }
 

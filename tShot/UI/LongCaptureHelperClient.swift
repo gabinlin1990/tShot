@@ -23,8 +23,10 @@ final class LongCaptureHelperClient {
     private let process = Process()
     private let inputPipe = Pipe()
     private let outputPipe = Pipe()
-    /// 串行写 stdin（命令按顺序落进管道）
-    private let writeQueue = DispatchQueue(label: "tShot.LongCaptureHelperClient.write")
+    /// 有序写 stdin（写与关闭同队列串行，关掉之后来的消息丢弃）；进程起来后建立
+    private var writeChannel: LongCaptureHelperWriteChannel?
+    /// `stop()` 只在主线程调用，重复调用幂等
+    private var stopped = false
     /// 串行切行（增量解析的缓冲区只在这条队列上动）
     private let readQueue = DispatchQueue(label: "tShot.LongCaptureHelperClient.read")
     private var lineBuffer = LongCaptureHelperLineBuffer()
@@ -56,6 +58,8 @@ final class LongCaptureHelperClient {
             return
         }
 
+        installWriteChannel()
+
         outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else {
@@ -67,17 +71,28 @@ final class LongCaptureHelperClient {
         }
     }
 
-    /// 发一条命令给 helper（主线程调用；写失败忽略 —— helper 已经没了就交给 `onExit` 清理）
+    /// 把 stdin 写端交给 `LongCaptureHelperWriteChannel`：dup 一份自己管（`CLOEXEC` 别让 helper
+    /// 继承写端，否则关了管道它也看不到 EOF；`NOSIGPIPE` 让对端没了时写只是失败），
+    /// `Pipe` 自带的写端立刻关掉 —— 之后写 / 关都只走 writeChannel，不再碰 `NSFileHandle`。
+    private func installWriteChannel() {
+        // `stop()` 已经关过管道（极端时序）：没东西可装，消息也不会再发
+        guard !stopped else { return }
+        let duplicate = dup(inputPipe.fileHandleForWriting.fileDescriptor)
+        guard duplicate >= 0 else {
+            // 复制失败：保留 Pipe 自带的写端，stop() / deinit 走 `else` 分支把它关掉（消息丢弃）
+            longCaptureHelperClientLogger.error("复制 stdin 写端失败（errno \(errno, privacy: .public)）")
+            return
+        }
+        _ = fcntl(duplicate, F_SETFD, FD_CLOEXEC)
+        try? inputPipe.fileHandleForWriting.close()
+        writeChannel = LongCaptureHelperWriteChannel(fd: duplicate)
+        if stopped { writeChannel?.close() }
+    }
+
+    /// 发一条命令给 helper（主线程调用；写失败 / 已关闭 / helper 已经没了都静默忽略，交给 `onExit` 清理）
     func send(_ message: LongCaptureHelperMessage) {
         let data = LongCaptureHelperWire.encode(message)
-        writeQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.inputPipe.fileHandleForWriting.write(contentsOf: data)
-            } catch {
-                longCaptureHelperClientLogger.error("写 helper stdin 失败: \(error.localizedDescription, privacy: .public)")
-            }
-        }
+        writeChannel?.send(data)
     }
 
     /// 请求 helper 把当前画布导出成 PNG 到 `url`；成功返回文件 URL，失败 / helper 退出返回 nil。
@@ -90,16 +105,28 @@ final class LongCaptureHelperClient {
         }
     }
 
-    /// 关掉 helper 的 stdin（它读到 EOF 自己退出），停止读事件；还在等回包的导出请求全部以 nil 结束
+    /// 关掉 helper 的 stdin（它读到 EOF 自己退出），停止读事件；还在等回包的导出请求全部以 nil 结束。
+    /// 关闭排进写通道队列：之前 `send(...)` 的消息（包括 `finish()` 里的 `stop`）一定先写完才关管道；
+    /// 重复调用幂等。
     func stop() {
+        guard !stopped else { return }
+        stopped = true
         outputPipe.fileHandleForReading.readabilityHandler = nil
-        try? inputPipe.fileHandleForWriting.close()
+        if let writeChannel {
+            writeChannel.close()
+        } else {
+            try? inputPipe.fileHandleForWriting.close()
+        }
         failPendingExports()
     }
 
     deinit {
         outputPipe.fileHandleForReading.readabilityHandler = nil
-        try? inputPipe.fileHandleForWriting.close()
+        if let writeChannel {
+            writeChannel.close()
+        } else if !stopped {
+            try? inputPipe.fileHandleForWriting.close()
+        }
         failPendingExports()
         // 兜底：还没退的 helper 直接收掉（正常路径靠 stdin EOF 自退）
         if process.isRunning {

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 
 private let tb = TestBed("LongCaptureHelperTests.swift")
@@ -286,6 +287,146 @@ func runLongCaptureHelperTests() -> Int {
     exitThenFinish.markFinished()
     tb.expect(!exitThenFinish.helperDidExit(), "收尾后再来的退出事件不报错")
 
+    // MARK: 10) 命令写端（写 / 关同队列串行：send(stop) 后立刻 close 不丢不崩）
+
+    let stopLine = LongCaptureHelperWire.encode(stop)
+
+    // 10.1 原始崩溃时序：send(stop) 紧接着 close（同一个调用线程，不留间隔）→ stop 仍先写出，再关管道
+    if let (rfd, wfd) = lchMakePipe() {
+        let channel = LongCaptureHelperWriteChannel(fd: wfd)
+        tb.expect(!channel.isClosed, "新建通道未关闭")
+        channel.send(stopLine)
+        channel.close()
+        tb.expectEqual(lchReadToEOF(rfd), stopLine, "send(stop) 紧跟 close：stop 一定先写出（不丢）")
+        tb.expect(channel.isClosed, "close 之后通道标记已关闭")
+        Darwin.close(rfd)
+    } else {
+        tb.expect(false, "建管道失败（pipe(2)）")
+    }
+
+    // 10.2 关管道后对端立刻读到 EOF（helper 靠它自退）
+    if let (rfd, wfd) = lchMakePipe() {
+        let channel = LongCaptureHelperWriteChannel(fd: wfd)
+        channel.close()
+        tb.expect(channel.isClosed, "close 后已关闭")
+        let data = lchReadToEOF(rfd)
+        tb.expect(data.isEmpty, "没写过任何消息：关管道后读端直接 EOF")
+        Darwin.close(rfd)
+    } else {
+        tb.expect(false, "建管道失败（pipe(2)）")
+    }
+
+    // 10.3 多条消息顺序写 + close：字节顺序与发送顺序一致，末尾不丢
+    if let (rfd, wfd) = lchMakePipe() {
+        let channel = LongCaptureHelperWriteChannel(fd: wfd)
+        let msgs: [LongCaptureHelperMessage] = [
+            LongCaptureHelperMessage(command: .pause, clearingPreview: true),
+            LongCaptureHelperMessage(command: .resume),
+            LongCaptureHelperMessage(command: .hintDirection, direction: .up),
+            stop
+        ]
+        for m in msgs { channel.send(LongCaptureHelperWire.encode(m)) }
+        channel.close()
+        let expected = msgs.reduce(into: Data()) { $0.append(LongCaptureHelperWire.encode($1)) }
+        let got = lchReadToEOF(rfd)
+        tb.expectEqual(got, expected, "多条消息 + close 按 FIFO 全部写出，顺序不变")
+        tb.expectEqual(LongCaptureHelperWire.encode(stop), stopLine, "stop 行编码稳定")
+        Darwin.close(rfd)
+    } else {
+        tb.expect(false, "建管道失败（pipe(2)）")
+    }
+
+    // 10.4 close 之后再 send：直接丢弃，不写、不崩（等队列排空后再读，仍是 EOF）
+    if let (rfd, wfd) = lchMakePipe() {
+        let channel = LongCaptureHelperWriteChannel(fd: wfd)
+        channel.close()
+        _ = channel.isClosed
+        channel.send(stopLine)
+        _ = channel.isClosed // 等排队的 send 跑完（已被丢弃）
+        tb.expect(lchReadToEOF(rfd).isEmpty, "close 之后的 send 不写管道")
+        Darwin.close(rfd)
+    } else {
+        tb.expect(false, "建管道失败（pipe(2)）")
+    }
+
+    // 10.5 close 幂等 + 重复 stop/finish 不会写坏 / 二次关 fd
+    if let (rfd, wfd) = lchMakePipe() {
+        let channel = LongCaptureHelperWriteChannel(fd: wfd)
+        channel.send(stopLine)
+        channel.close()
+        channel.close()
+        channel.close()
+        channel.send(stopLine)
+        channel.close()
+        _ = channel.isClosed
+        tb.expectEqual(lchReadToEOF(rfd), stopLine, "重复 close / close 后再 send：只写出第一次的 stop")
+        Darwin.close(rfd)
+    } else {
+        tb.expect(false, "建管道失败（pipe(2)）")
+    }
+
+    // 10.6 对端已经关了（helper 死了）：写 EPIPE 丢弃，不触发 SIGPIPE、不崩，之后 close 照常
+    if let (rfd, wfd) = lchMakePipe() {
+        Darwin.close(rfd) // 读端先关：对端没了
+        let channel = LongCaptureHelperWriteChannel(fd: wfd)
+        channel.send(stopLine)
+        channel.send(stopLine)
+        channel.close()
+        tb.expect(channel.isClosed, "对端已关（EPIPE）时写被丢弃，通道照常关闭、进程不崩")
+    } else {
+        tb.expect(false, "建管道失败（pipe(2)）")
+    }
+
+    // 10.7 没调 close 直接释放：deinit 兜底关写端，对端读到 EOF（不留悬空 fd）
+    if let (rfd, wfd) = lchMakePipe() {
+        var channel: LongCaptureHelperWriteChannel? = LongCaptureHelperWriteChannel(fd: wfd)
+        tb.expect(channel != nil, "通道已建")
+        channel = nil
+        tb.expect(lchReadToEOF(rfd).isEmpty, "释放通道后对端读到 EOF（写端已关）")
+        Darwin.close(rfd)
+    } else {
+        tb.expect(false, "建管道失败（pipe(2)）")
+    }
+
+    // 10.8 多队列并发 send + close（close 与写来自不同线程）：不崩、每行都是完整消息
+    if let (rfd, wfd) = lchMakePipe() {
+        let channel = LongCaptureHelperWriteChannel(fd: wfd)
+        let iterations = 8
+        let lineBytes = LongCaptureHelperWire.encode(LongCaptureHelperMessage(command: .resume))
+        DispatchQueue.concurrentPerform(iterations: iterations) { _ in
+            for _ in 0..<16 { channel.send(lineBytes) }
+        }
+        channel.close()
+        let got = lchReadToEOF(rfd)
+        tb.expectEqual(got.count, iterations * 16 * lineBytes.count, "并发写不丢字节、不交错破坏内容")
+        var decoded = 0
+        var buffer = LongCaptureHelperLineBuffer()
+        buffer.append(got)
+        while buffer.nextMessage() != nil { decoded += 1 }
+        tb.expectEqual(decoded, iterations * 16, "并发写的每条消息都能完整解出")
+        tb.expect(channel.isClosed, "并发写之后 close 生效")
+        Darwin.close(rfd)
+    } else {
+        tb.expect(false, "建管道失败（pipe(2)）")
+    }
+
+    // 10.9 连续 100 轮「send(stop) + close」（原崩溃路径高频复现）：每轮都收到完整 stop、无异常
+    do {
+        var okRounds = 0
+        var round = 0
+        while round < 100 {
+            round += 1
+            guard let (rfd, wfd) = lchMakePipe() else { break }
+            let channel = LongCaptureHelperWriteChannel(fd: wfd)
+            channel.send(stopLine)
+            channel.close()
+            if lchReadToEOF(rfd) == stopLine { okRounds += 1 }
+            Darwin.close(rfd)
+        }
+        tb.expectEqual(round, 100, "100 轮管道都建起来了")
+        tb.expectEqual(okRounds, 100, "100 轮 send(stop)+close 每轮都完整收到 stop（无异常/无丢失）")
+    }
+
     // MARK: - 结果
 
     if tb.failures == 0 {
@@ -299,4 +440,30 @@ func runLongCaptureHelperTests() -> Int {
 /// 去掉 wire 编码末尾的换行（`decode(line:)` 收的是不含换行的单行数据）
 private func stripNewline(_ data: Data) -> Data {
     data.last == 0x0A ? data.dropLast() : data
+}
+
+/// 建一条匿名管道，返回（读端, 写端）；失败返回 nil
+private func lchMakePipe() -> (Int32, Int32)? {
+    var fds: [Int32] = [-1, -1]
+    guard pipe(&fds) == 0 else { return nil }
+    return (fds[0], fds[1])
+}
+
+/// 从读端一直读到 EOF（全部写端关闭后返回）
+private func lchReadToEOF(_ fd: Int32) -> Data {
+    var out = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while true {
+        let count = buffer.withUnsafeMutableBytes { raw in
+            Darwin.read(fd, raw.baseAddress, raw.count)
+        }
+        if count > 0 {
+            out.append(contentsOf: buffer[0..<count])
+        } else if count < 0, errno == EINTR {
+            continue
+        } else {
+            break
+        }
+    }
+    return out
 }
