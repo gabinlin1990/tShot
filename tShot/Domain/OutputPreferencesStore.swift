@@ -78,6 +78,8 @@ struct OutputPreferences: Equatable {
     var crossScreenOutputMode: CrossScreenOutputMode = .combined
     /// 跨屏截图拼成一张图时的顺序（默认按屏幕位置）
     var crossScreenOrderMode: CrossScreenOrderMode = .screenPosition
+    /// 导出装饰模板（默认 `.none` = 保持旧版导出；只影响保存 / 自动保存到文件的图，不影响剪贴板 / 贴图 / 暂存）
+    var exportDecoration: ExportDecorationStyle = .none
 
     static let `default` = OutputPreferences()
 }
@@ -111,6 +113,8 @@ enum OutputPreferencesStore {
         var crossScreenOutputMode: String?
         /// 跨屏截图拼接顺序（老快照没有 / 未知 → 按屏幕位置）
         var crossScreenOrderMode: String?
+        /// 导出装饰模板（老快照没有 / 未知 → 无装饰）
+        var exportDecorationStyle: String?
     }
 
     // MARK: - 读 / 写
@@ -149,7 +153,8 @@ enum OutputPreferencesStore {
             fileNameTemplate: FileNameTemplate.normalized(preferences.fileNameTemplate),
             crossScreenCaptureEnabled: preferences.crossScreenCaptureEnabled,
             crossScreenOutputMode: preferences.crossScreenOutputMode.rawValue,
-            crossScreenOrderMode: preferences.crossScreenOrderMode.rawValue
+            crossScreenOrderMode: preferences.crossScreenOrderMode.rawValue,
+            exportDecorationStyle: preferences.exportDecoration.rawValue
         )
     }
 
@@ -182,6 +187,9 @@ enum OutputPreferencesStore {
             .flatMap(CrossScreenOutputMode.init(rawValue:)) ?? .combined
         preferences.crossScreenOrderMode = snapshot.crossScreenOrderMode
             .flatMap(CrossScreenOrderMode.init(rawValue:)) ?? .screenPosition
+        // 导出装饰（老快照没有 → 无装饰；未知枚举也回退无装饰，保持旧行为）
+        preferences.exportDecoration = snapshot.exportDecorationStyle
+            .flatMap(ExportDecorationStyle.init(rawValue:)) ?? .none
         return preferences
     }
 

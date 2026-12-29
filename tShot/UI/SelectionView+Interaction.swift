@@ -51,6 +51,11 @@ extension SelectionView {
 
         // ⓪ 色盘优先（录制选区模式没有色盘/工具栏）
         if !isRecordingPicker, session.isPickerOpen, let picker = pickerLayout() {
+            // 多彩预设色块：点一下套用并收起色盘（命中区外扩 2pt，12pt 色块也好点）
+            if let presetIndex = picker.presetIndex(at: point) {
+                pickPresetColor(at: presetIndex)
+                return
+            }
             // 本工具常用样式胶囊：点一下同时套颜色 + 大小并收起色盘
             for (index, rect) in picker.styleComboRects.enumerated()
             where rect.insetBy(dx: -1, dy: -1).contains(point) {

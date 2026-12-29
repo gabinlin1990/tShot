@@ -98,6 +98,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private var _crossScreenEnabledCheckbox: NSButton?
     private var _crossScreenOutputModePopup: NSPopUpButton?
     private var _crossScreenOrderPopup: NSPopUpButton?
+    private var _exportDecorationPopup: NSPopUpButton?
     private var _colorFormatPopup: NSPopUpButton?
     private var _recordingSaveBehaviorPopup: NSPopUpButton?
     private var _videoFormatPopup: NSPopUpButton?
@@ -133,6 +134,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     var crossScreenEnabledCheckbox: NSButton { stored(&_crossScreenEnabledCheckbox) { Self.makeCheckbox() } }
     var crossScreenOutputModePopup: NSPopUpButton { stored(&_crossScreenOutputModePopup) { NSPopUpButton() } }
     var crossScreenOrderPopup: NSPopUpButton { stored(&_crossScreenOrderPopup) { NSPopUpButton() } }
+    // 导出装饰分区（截图页）
+    var exportDecorationPopup: NSPopUpButton { stored(&_exportDecorationPopup) { NSPopUpButton() } }
+    var exportDecorationPreview: ExportDecorationPreviewView?
     /// 取色格式（HEX / RGB / HSL）：选区按 C 复制、放大镜与全局取色都用它
     var colorFormatPopup: NSPopUpButton { stored(&_colorFormatPopup) { NSPopUpButton() } }
     var imageFormatHelpButton: HelpButton?
@@ -558,6 +562,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         var preferences = OutputPreferencesStore.load()
         preferences.crossScreenOrderMode = CrossScreenOrderMode.allCases[index]
         OutputPreferencesStore.save(preferences)
+    }
+
+    /// 导出装饰：无 / 纸感（只影响保存 / 自动保存到文件的图；预览小图跟着换）
+    @objc func exportDecorationChanged() {
+        let index = exportDecorationPopup.indexOfSelectedItem
+        guard ExportDecorationStyle.allCases.indices.contains(index) else { return }
+        var preferences = OutputPreferencesStore.load()
+        preferences.exportDecoration = ExportDecorationStyle.allCases[index]
+        OutputPreferencesStore.save(preferences)
+        exportDecorationPreview?.style = preferences.exportDecoration
     }
 
     /// 文件名模板落盘（结束编辑时存；空 / 纯空白 → 回退默认模板）

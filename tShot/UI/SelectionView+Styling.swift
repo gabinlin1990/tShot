@@ -72,7 +72,8 @@ extension SelectionView {
         guard session.isPickerOpen, let toolbar = toolbarLayout() else { return nil }
         return SelectionPickerLayout.make(toolbarFrame: toolbar.frame, bounds: bounds,
                                           recentCount: rankedPickerColors().count,
-                                          comboCount: rankedPickerStyleCombos().count)
+                                          comboCount: rankedPickerStyleCombos().count,
+                                          presetCount: PickerPresetPalette.count)
     }
 
     func openPicker() {
@@ -150,6 +151,18 @@ extension SelectionView {
         let colors = rankedPickerColors()
         guard colors.indices.contains(index) else { return }
         let color = colors[index]
+        performEdit {
+            applyColor(color)
+            session.didPickPreset()
+        }
+        needsDisplay = true
+        postAccessibilityLayoutChanged()
+    }
+
+    /// 点色盘里的多彩预设色块：套用该颜色并收起色盘（进撤销栈；`applyColor` 记下「上一色」，
+    /// 与常用色色块 / 工具栏色点走同一条规则，新标注落成时照常计入使用历史）
+    func pickPresetColor(at index: Int) {
+        guard let color = PickerPresetPalette.color(at: index) else { return }
         performEdit {
             applyColor(color)
             session.didPickPreset()

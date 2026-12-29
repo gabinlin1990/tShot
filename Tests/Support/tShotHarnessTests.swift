@@ -356,4 +356,12 @@ final class tShotHarnessTests: XCTestCase {
     func testOwnAppWindowFilter() {
         XCTAssertEqual(runOwnAppWindowFilterTests(), 0, "自家窗口排除（helper 子进程）断言有失败")
     }
+
+    func testExportDecoration() {
+        XCTAssertEqual(runExportDecorationTests(), 0, "导出装饰（纸感版面 / 绘制 / 色域 / 持久化）断言有失败")
+    }
+
+    func testPickerPresets() {
+        XCTAssertEqual(runPickerPresetsTests(), 0, "色盘预设色块 / 彩虹环 / 强调色 / 布局 / 无障碍断言有失败")
+    }
 }

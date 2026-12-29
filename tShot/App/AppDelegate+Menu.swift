@@ -283,7 +283,8 @@ extension AppDelegate {
         panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try ScreenshotOutput.writePNG(image, to: url)
+                let output = ExportDecorator.decorate(image, preferences: OutputPreferencesStore.load())
+                try ScreenshotOutput.writePNG(output, to: url)
             } catch {
                 showShelfError(title: L10n.t("保存失败", "Save failed"), error: error)
             }

@@ -13,6 +13,23 @@
 - 测试：新增 `Tests/Domain/AppearanceThemeTests.swift`（157 项：三态 / 深浅解析 / 快照持久化与损坏回退 / 深浅两套含辅助功能组合 / 8 种缓存 key / 译文表新文案）；`L10nTooltipTests` 译文表条数校准为 928；全量 86 组 / 10590 项，`bash scripts/test.sh --check-docs` 通过；`docs/TESTING.md` 已同步
 - 未验证：真机观感（浅色压在真实截图上的可读性、各浮层浅色绘制细节）；切系统深浅色时已打开窗口的实时刷新；各 helper 窗口（贴图 / 录屏控制条 / 设置 / 历史）实时同步；本轮未装 /Applications、未做真机验证
 
+### 新增（导出装饰：纸感模板；默认关闭，只影响保存成图）
+
+- **「纸感」导出装饰（`Domain/ExportDecoration.swift` 新增）**：保存 / 自动保存成图片时可选给导出的图套一层纸感模板——暖白→米色竖向渐变底、程序画的轻点阵底纹（不打包位图）、白色相框圆角卡片 + 柔和向下投影、截图像素 1:1 贴合（圆角裁剪、不缩放 / 不重采样）、右下角 `tShot` 署名（CoreText 排版，底边距内右对齐）。版面按短边比例推导（`PaperDecorationLayout`：16:9 / 4:3 / 1:1 等自适应；极小图 / 单边超 32768 / 输出超 6400 万像素回退不装饰）。输出沿用源图 RGB 色彩空间（`PixelColorSpace.output`，P3 源图保持 P3、截图像素逐字节不变），整幅输出画在 `CanvasBuffer.renderImage` 的 mmap 画布上、零拷贝导出（不新开整幅堆位图；建不出映射时回退堆上下文）
+- **触发点与默认行为**：`OutputPreferences.exportDecoration` 默认 `.none`（`ExportDecorator.decorate` 直接返回同一张图对象，与旧版逐字节一致、零成本）。只在「保存成图片」路径套装饰：保存面板（`CaptureOutputWork.writeImage`，含普通截图 / 长截图）、存到默认目录 / 自动保存（`CaptureOutputWork.autoSave`）、历史编辑器的保存 / 存目录 / 自动保存、暂存右键「保存」、贴图窗口「保存为…」。**复制到剪贴板、贴图、暂存库都不套装饰**（仍存 / 贴原图）；录屏剪裁导出（GIF / HEIC）不走这套装饰。装饰在后台写盘队列里渲染，不占主线程（历史编辑器「存到目录」仍沿用原先的主线程同步写盘路径）
+- **设置 UI**：设置 → 截图 → 新增「导出装饰」分区：下拉选「无 / 纸感」+ 示意小预览（`UI/ExportDecorationPreviewView.swift`，用同一 `ExportDecorator` 给程序画的示意截图套模板，浅 / 深色页面都靠半透明底衬显示范围）+ 说明文案；偏好存进 `OutputPreferencesStore` 版本化快照（老快照缺字段 / 未知值回退「无」）。新增 16 条文案补齐 9 份 `L10nCatalog*`（每语言 924 → 940 条）
+- 测试：新增 `Tests/Domain/ExportDecorationTests.swift` 105 项（版面几何 / 各比例 / 限额回退 / `.none` 返回同一对象 / P3·sRGB·DeviceRGB 色域与截图像素逐字节保留 / 渐变底 · 白框 · 点阵 · 投影 · 署名像素断言 / 预览图 / 偏好往返与回退 / 9 语言译文）；全量 87 组 / 10645 项，`bash scripts/test.sh --check-docs` 通过
+- 未验证：真机保存导出观感与耗时（4K 图纸感渲染多一段 mmap 画布 + CG 绘制）、纸感在真实截图上的效果、超长长截图（输出超 6400 万像素会回退不装饰）、各图片格式（JPEG / HEIC / TIFF）下带装饰导出、设置页里预览的实际视觉
+
+### 改进（色盘小装饰：颜色按钮彩虹环、12 个多彩预设色块、强调色选中圈）
+
+- **工具栏颜色按钮彩虹环**：`SelectionToolbarPainter` 的自定义颜色（色盘）按钮改为「彩虹环（48 段色相，用现有 `AnnotationGeometry.rgbFromHSV` 画、不引新框架）+ 中间当前颜色圆点 + 自适应深浅的『＋』」；色盘打开时环加粗并外加一圈主题强调色
+- **色盘一排 12 个多彩预设色块（`Domain/PickerPresets.swift` 新增纯常量表）**：红 / 橙 / 黄 / 绿 / 青 / 天蓝 / 蓝 / 靛蓝 / 紫 / 粉 / 棕 / 灰（固定 sRGB 常量，半透明中性描边托底，浅 / 深色面板上都看得清）。点一下套用该色并收起色盘、进撤销栈（与常用色色块同一路径 `applyColor` + `didPickPreset`：`ToolStyleStore` 记「上一色」，新标注落成时照常计入使用历史）；`SelectionPickerLayout` 增加预设色行（12×12 色块、间距 3、整行居中、与色轮间距 8；面板按需撑宽到 197，`presetCount` 默认 0 保持旧 144×120 布局）、`presetIndex(at:)` 命中（外扩 2pt，重叠区归左）；`SelectionView+Interaction` 命中先于常用样式 / 常用色；`ChromeLayerRenderKey` 无需新增状态（选中圈由已在键里的 `style.color` 与 `isPickerOpen` 决定，预设表是静态常量）
+- **选中圈 / 焦点圈用主题强调色**：`SelectionAccentColor.accent`（局部常量，不改 `PanelStyle` 深浅逻辑）统一用于工具栏预设色点选中圈、色盘预设色 / 常用色当前色圈、色轮当前位置标记外圈（内圈白环保证任意色相上可读）；`contrastTint` 让色块上的「＋」按亮度自动取深墨 / 白
+- **无障碍**：`AccessibilityItems` 新增 `pickerPresetItems`（按钮项、标签「预设色：<颜色名>」/ 英文「Preset color: …」、HEX 值、frame）与 `Action.pickerPickPresetColor(i)`；`SelectionView` 报出并响应（走与鼠标点击相同的 `pickPresetColor(at:)`）
+- 测试：新增 `Tests/Domain/PickerPresetsTests.swift` 107 项（预设色表唯一性 / 名字本地化 / 彩虹环闭环与色相顺序 / 强调色与自适应前景 / 布局撑宽与三行共存 / 命中区 / 无障碍元素 / 上一色 · 撤销栈 · 常用色计入 / 9 语言译文）；全量 87 组 / 10645 项，`bash scripts/test.sh --check-docs` 通过
+- 未验证：真机色盘 / 工具栏观感与命中手感（含浅 / 深色面板两种外观下的可读性，与 #60 外观分支合并后需联合复测）；未做真机；`#60` 正改 `PanelStyle` / 工具栏绘制 / 设置页，本分支只加自己的节与局部常量，合并时按提示解冲突
+
 ### 优化（水印 / 工具栏「更多字体…」缓存：展开 322ms → 命中 ~1ms）
 
 - **完整字体列表磁盘 + 进程内缓存（`Domain/FontCatalogCache.swift` 新增，`FontCatalog` 接入）**：按系统字体环境指纹缓存「已按显示名排序的 `[family, display]` 全表」到 `Application Support/tShot/font-cache.json`（版本化快照信封）；指纹 = 系统版本 + 系统首选语言（前 3 个）+ 字体目录（`/System/Library/Fonts`、`…/Supplemental`、`/System/Library/AssetsV2`、`/Library/Fonts`、`~/Library/Fonts`）mtime（目录不存在 / 读不到记 `-`，不崩）。装 / 卸 / 改名字体、切系统语言、升级系统 → 指纹变化自动失效重新枚举；缓存文件损坏 / 未知版本 / 指纹不匹配 / 清洗后为空 → 当没有缓存回退枚举
@@ -59,7 +76,6 @@
 - **判定（纯逻辑 `OwnAppWindowFilter.isOwnAppWindow`，可单测）**：本进程 PID；owner 进程可执行文件路径 == 本进程可执行文件路径（本 App 全部 helper：`--ui-helper` / `--pin-helper` / `--record-helper` / `--longcapture-helper` …，同一可执行文件，路径经标准化比较）；owner 进程 bundle id == 本进程 bundle id（同 App 的另一个副本）；三条都拿不到 owner 身份时才按 ownerName == 本 App 应用名兜底。查到的是别的进程身份（路径 / bundle id 都不同）直接判非自家——别的 App（含同名）不误排除。生产实现按 PID 用 `proc_pidpath` + `NSRunningApplication.bundleIdentifier` 查身份（同一次扫描带缓存）
 - **`includeOwnWindows == true`（截图遮罩 / 窗口截图）行为不变**：自家普通窗口照常保留为候选（折叠 / 高亮 / 多窗口点选 / 截自家窗口），只把非普通层（状态栏 / 浮窗等 layer ≠ 0）照旧过滤
 - **测试**：新增 `Tests/Domain/OwnAppWindowFilterTests.swift` 33 项（本进程 / helper 子 PID / 只查到路径或只查到 bundle id / 路径 `/../` 标准化 / 同 bundle 其它实例 / 别的 App 与同名 App 不误排除 / 空 bundle id 不算同 bundle / 身份查不到时应用名兜底 / 条目缺 PID；`filteredWindowList` 的 layer 过滤、`includeOwnWindows` true/false、顺序、身份全查不到时 helper 靠名字剔除、空列表；`ownAppPIDs`；与 `WindowCapturePicker.candidates` 接线）；全量 81 组 / 9912 项，`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过；未做真机验证
-=======
 ### 优化（OCR 两段式：快速结果先出、精确结果后到；条码与文字合并一次 perform）
 
 - **文字 + 二维码/条码合并到同一次 Vision `perform`**（`OCRHelper.recognizeAll`）：要检测条码时 `handler.perform([textRequest, barcodeRequest])` 共用一次调度（报告实测 282–298 → 200–233ms，省 ~50–65ms），文字 / 条码各从自己 `results` 读；**合并 perform 抛错回退到原分步写法**（文字单独跑失败照旧抛出、条码单独跑失败只丢条码），映射 / 顺序 / 去重抽成纯函数 `OCRHelper.barcodes(fromRaw:)`，与旧实现逐条等价（`recognitionKind` / `combinedFallbackSteps` 纯逻辑可单测）。

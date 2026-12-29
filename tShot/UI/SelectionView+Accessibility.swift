@@ -61,12 +61,14 @@ extension SelectionView {
             )
         }
 
-        // 色盘（属性区「自定义颜色」打开时）：色相 / 饱和度 / 明度三个可调滑块 + 常用样式胶囊 + 底部常用色色块
+        // 色盘（属性区「自定义颜色」打开时）：色相 / 饱和度 / 明度三个可调滑块 + 一排多彩预设色块 + 常用样式胶囊 + 底部常用色色块
         if !isRecordingPicker, let layout = pickerLayout() {
             items += AccessibilityItems.pickerItems(layout: layout,
                                                     hue: picker.hue,
                                                     saturation: picker.saturation,
                                                     value: picker.value)
+            items += AccessibilityItems.pickerPresetItems(layout: layout,
+                                                          presets: PickerPresetPalette.colors)
             items += AccessibilityItems.pickerStyleComboItems(layout: layout,
                                                              combos: rankedPickerStyleCombos())
             items += AccessibilityItems.pickerRecentItems(layout: layout,
@@ -102,6 +104,8 @@ extension SelectionView {
             adjustPickerChannel(channel, bySteps: invocation == .increment ? 1 : -1)
         case .pickerPickRecentColor(let index):
             pickRecentColor(at: index)
+        case .pickerPickPresetColor(let index):
+            pickPresetColor(at: index)
         case .pickerPickStyleCombo(let index):
             pickStyleCombo(at: index)
         case .preview, .recording, .recordingTrim, .pin:
