@@ -170,26 +170,14 @@ extension SelectionView {
     func drawMultiWindowModeControl() {
         guard let layout = multiWindowModeControlLayout() else { return }
         let palette = PanelStyle.currentPalette
-        let pill = PanelStyle.panelPath(in: layout.frame, cornerRadius: 8, borderWidth: palette.borderWidth)
-        palette.fillColor.setFill()
-        pill.fill()
-        palette.borderColor.setStroke()
-        pill.lineWidth = palette.borderWidth
-        pill.stroke()
+        PanelStyle.fillPanel(in: layout.frame, cornerRadius: 8, palette: palette)
 
         for button in layout.buttons {
             let selected = button.mode == multiWindowOutputMode
             if selected {
-                let fill = NSBezierPath(roundedRect: button.rect.insetBy(dx: 0.5, dy: 0.5),
-                                        xRadius: 6, yRadius: 6)
-                let opaque = palette.options.reduceTransparency || palette.options.increaseContrast
-                NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: opaque ? 1.0 : 0.95).setFill()
-                fill.fill()
-                if palette.options.increaseContrast {
-                    palette.textOnAccentColor.setStroke()
-                    fill.lineWidth = 1
-                    fill.stroke()
-                }
+                // 选中段：主题强调色胶囊（轻微竖向渐变；HC / RT 实底）
+                PanelStyle.fillAccent(in: button.rect.insetBy(dx: 0.5, dy: 0.5),
+                                      cornerRadius: 6, palette: palette)
             }
             let text = NSAttributedString(string: button.mode.title, attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: selected ? .semibold : .regular),

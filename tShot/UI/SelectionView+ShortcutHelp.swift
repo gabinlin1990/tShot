@@ -253,12 +253,7 @@ extension SelectionView {
         guard let payload = hoverTooltipPayload() else { return }
         let palette = PanelStyle.currentPalette
         let frame = payload.frame
-        let path = NSBezierPath(roundedRect: frame, xRadius: 7, yRadius: 7)
-        palette.fillColor.setFill()
-        path.fill()
-        palette.borderColor.setStroke()
-        path.lineWidth = palette.borderWidth
-        path.stroke()
+        PanelStyle.fillPanel(in: frame, cornerRadius: 7, palette: palette)
         let textRect = CGRect(
             x: frame.minX + SelectionToolbarHoverLayout.paddingH,
             y: frame.minY + SelectionToolbarHoverLayout.paddingV,
@@ -296,12 +291,7 @@ extension SelectionView {
         let palette = PanelStyle.currentPalette
         let frame = payload.frame
         let textSize = payload.attributed.size()
-        let path = NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8)
-        palette.fillColor.setFill()
-        path.fill()
-        palette.borderColor.setStroke()
-        path.lineWidth = palette.borderWidth
-        path.stroke()
+        PanelStyle.fillPanel(in: frame, cornerRadius: 8, palette: palette)
         payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
                                             y: frame.midY - textSize.height / 2))
     }
@@ -311,18 +301,12 @@ extension SelectionView {
         let palette = PanelStyle.currentPalette
 
         // 面板：统一面板配色（Increase Contrast / Reduce Transparency 自动适配）
-        let panelPath = PanelStyle.panelPath(in: layout.panel, cornerRadius: 16,
-                                             borderWidth: palette.borderWidth)
-        palette.fillColor.setFill()
-        panelPath.fill()
-        palette.borderColor.setStroke()
-        panelPath.lineWidth = palette.borderWidth
-        panelPath.stroke()
+        PanelStyle.fillPanel(in: layout.panel, cornerRadius: 16, palette: palette)
 
         drawCentered(SelectionShortcuts.title(for: .help), in: layout.titleRect,
                      font: ShortcutHelpLayoutBuilder.helpTitleFont, color: palette.textPrimary)
 
-        let keyTextColor = TextBoxRenderer.contrastColor(for: palette.activeFillColor)
+        let keyTextColor = TextBoxRenderer.contrastColor(for: palette.textPrimary)
         for card in layout.cards {
             // 卡片底：比面板略亮一档的圆角块 + 细描边
             let cardPath = NSBezierPath(roundedRect: card.frame, xRadius: 10, yRadius: 10)
@@ -343,9 +327,9 @@ extension SelectionView {
                             font: ShortcutHelpLayoutBuilder.cardTitleFont, color: palette.textPrimary)
 
             for item in card.items {
-                // 键帽：白底圆角小块 + 深色等宽键名
+                // 键帽：反色圆角小块（浅色=暖深灰墨底+白字，深色=白底+深字）+ 等宽键名
                 let keyPath = NSBezierPath(roundedRect: item.keyRect, xRadius: 5, yRadius: 5)
-                palette.activeFillColor.setFill()
+                palette.textPrimary.setFill()
                 keyPath.fill()
                 let key = NSAttributedString(string: item.entry.keys, attributes: [
                     .font: ShortcutHelpLayoutBuilder.keyFont,

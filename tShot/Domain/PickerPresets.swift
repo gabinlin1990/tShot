@@ -55,11 +55,12 @@ enum PickerPresetPalette {
 }
 
 /// 选区浮层（工具栏 / 色盘）的强调色与自适应描边常量。
-/// 选中圈 / 焦点环统一用 `accent`（与 `annotationColors` 里的蓝一致）：不依赖 `PanelStyle` 深 / 浅两套配色，
-/// 浅色面板与深色面板上都是同一支蓝，旁边再用半透明中性描边托底，保证白 / 浅色块在浅色底上也有边界。
+/// 选中圈 / 焦点环统一用面板主题强调色（墨青，与 `PanelStyle` 同一支色）：绘制侧按深 / 浅取
+/// `palette.accentInkColor`（浅色深墨青 #0B6E65、深色薄荷青 #5FDCCC），旁边再用半透明中性描边托底，
+/// 保证白 / 浅色块在浅色底上也有边界。
 enum SelectionAccentColor {
-    /// 主题强调色（固定蓝，不随深浅色切换）
-    static let accent = NSColor(srgbRed: 0.04, green: 0.52, blue: 1.00, alpha: 1)
+    /// 主题强调色实底（= 浅色面板的墨青强调色 `PanelStyle.themeAccentColor`，不随深浅色切换）
+    static let accent = PanelStyle.themeAccentColor
     /// 选中圈线宽（Increase Contrast 时用 `contrastRingWidth`）
     static let ringWidth: CGFloat = 2
     static let contrastRingWidth: CGFloat = 2.5

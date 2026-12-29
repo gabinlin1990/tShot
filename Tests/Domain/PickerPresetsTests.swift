@@ -84,8 +84,13 @@ func runPickerPresetsTests() -> Int {
         SelectionAccentColor.rainbowColor(at: segments - 1)), "负下标按环绕取最后一段")
 
     tb.expect(ToolStyleStore.colorsEqual(SelectionAccentColor.accent,
-                                         NSColor(srgbRed: 0.04, green: 0.52, blue: 1.00, alpha: 1)),
-              "主题强调色 = 应用蓝 #0A84FF")
+                                         NSColor(srgbRed: 0x0E / 255.0, green: 0x7A / 255.0, blue: 0x70 / 255.0, alpha: 1)),
+              "主题强调色 = 墨青 #0E7A70")
+    tb.expect(ToolStyleStore.colorsEqual(SelectionAccentColor.accent, PanelStyle.themeAccentColor),
+              "选区强调色与面板主题强调色同一支")
+    tb.expect(!ToolStyleStore.colorsEqual(SelectionAccentColor.accent,
+                                          NSColor(srgbRed: 0.04, green: 0.52, blue: 1.00, alpha: 1)),
+              "主题强调色不再是旧应用蓝 #0A84FF")
     tb.expect(SelectionAccentColor.ringWidth > 0 && SelectionAccentColor.contrastRingWidth > SelectionAccentColor.ringWidth,
               "选中圈 / 高对比圈宽度递增")
 

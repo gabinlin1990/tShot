@@ -34,51 +34,63 @@ func runAccessibilityAuditTests() -> Int {
     let reduceTransparency = PanelStyle.palette(increaseContrast: false, reduceTransparency: true)
     let increaseContrast = PanelStyle.palette(increaseContrast: true, reduceTransparency: false)
     let both = PanelStyle.palette(increaseContrast: true, reduceTransparency: true)
+    let srgb = { (color: NSColor) -> (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) in
+        let converted = color.usingColorSpace(.sRGB) ?? color
+        return (converted.redComponent, converted.greenComponent, converted.blueComponent, converted.alphaComponent)
+    }
 
-    let normalFill = gray(normal.fillColor)
-    tb.expectClose(normalFill.white, 0.11, "常态底色 white 0.11")
-    tb.expectClose(normalFill.alpha, 0.94, "常态底色 alpha 0.94（略透）")
-    let normalBorder = gray(normal.borderColor)
-    tb.expectClose(normalBorder.alpha, 0.18, "常态边框 alpha 0.18")
+    let normalFill = srgb(normal.fillColor)
+    tb.expectClose(normalFill.r, 0x17 / 255.0, "常态底色冷灰蓝 R #17", tolerance: 0.002)
+    tb.expectClose(normalFill.g, 0x1C / 255.0, "常态底色冷灰蓝 G #1C", tolerance: 0.002)
+    tb.expectClose(normalFill.b, 0x24 / 255.0, "常态底色冷灰蓝 B #24", tolerance: 0.002)
+    tb.expectClose(normalFill.a, 0.94, "常态底色 alpha 0.94（略透）")
+    tb.expectClose(srgb(normal.borderColor).a, 0.20, "常态边框 alpha 0.20")
     tb.expectEqual(normal.borderWidth, 1, "常态边框 1pt")
     tb.expect(normal.highlightColor != nil, "常态保留顶部轻微高光渐变")
-    tb.expectClose(gray(normal.buttonFillColor).alpha, 0.15, "常态按钮底色 0.15")
-    tb.expectClose(gray(normal.buttonHoverFillColor).alpha, 0.32, "常态按钮悬停 0.32")
-    tb.expectClose(gray(normal.textSecondary).alpha, 0.62, "常态次要文字 0.62")
+    tb.expectClose(srgb(normal.buttonFillColor).a, 0.13, "常态按钮底色 0.13")
+    tb.expectClose(srgb(normal.buttonHoverFillColor).a, 0.26, "常态按钮悬停 0.26")
+    tb.expectClose(srgb(normal.textSecondary).a, 0.66, "常态次要文字 0.66")
     tb.expectClose(normal.focusRingWidth, 2, "常态焦点环 2pt")
+    tb.expect(normal.focusRingColor.isEqual(normal.accentInkColor), "常态焦点环用主题强调墨色")
 
-    // Reduce Transparency：底色 / 按钮全部不透明，去掉顶部半透明高光
-    tb.expectClose(gray(reduceTransparency.fillColor).alpha, 1.0, "降低透明度：面板底色完全不透明")
+    // Reduce Transparency：底色 / 按钮全部不透明，去掉顶部半透明高光与内阴影
+    tb.expectClose(srgb(reduceTransparency.fillColor).a, 1.0, "降低透明度：面板底色完全不透明")
     tb.expect(reduceTransparency.highlightColor == nil, "降低透明度：去掉顶部半透明高光渐变")
-    tb.expectClose(gray(reduceTransparency.borderColor).alpha, 0.30, "降低透明度：边框提高到 0.30")
-    tb.expectClose(gray(reduceTransparency.buttonFillColor).alpha, 0.20, "降低透明度：按钮底色更实")
-    tb.expectClose(gray(reduceTransparency.buttonHoverFillColor).alpha, 0.44, "降低透明度：按钮悬停更实")
-    tb.expectClose(gray(reduceTransparency.textSecondary).alpha, 0.72, "降低透明度：次要文字提高到 0.72")
+    tb.expect(reduceTransparency.shadeColor == nil, "降低透明度：去掉底部内阴影")
+    tb.expectClose(srgb(reduceTransparency.borderColor).a, 0.34, "降低透明度：边框提高到 0.34")
+    tb.expectClose(srgb(reduceTransparency.buttonFillColor).a, 0.18, "降低透明度：按钮底色更实")
+    tb.expectClose(srgb(reduceTransparency.buttonHoverFillColor).a, 0.36, "降低透明度：按钮悬停更实")
+    tb.expectClose(srgb(reduceTransparency.textSecondary).a, 0.78, "降低透明度：次要文字提高到 0.78")
     tb.expectEqual(reduceTransparency.borderWidth, 1, "降低透明度：边框仍 1pt")
 
-    // Increase Contrast：不透明深底 + 粗亮边框 + 文字 / 禁用态 / 焦点环全部增强
-    let icFill = gray(increaseContrast.fillColor)
-    tb.expectClose(icFill.white, 0.05, "增强对比度：底色更深（white 0.05）")
-    tb.expectClose(icFill.alpha, 1.0, "增强对比度：底色完全不透明")
-    tb.expectClose(gray(increaseContrast.borderColor).alpha, 0.90, "增强对比度：边框 alpha 0.90")
+    // Increase Contrast：不透明更深底 + 粗亮边框 + 文字 / 禁用态 / 焦点环全部增强 + 去阴影装饰
+    let icFill = srgb(increaseContrast.fillColor)
+    tb.expectClose(icFill.r, 0x0C / 255.0, "增强对比度：底色更深 R #0C", tolerance: 0.002)
+    tb.expectClose(icFill.g, 0x10 / 255.0, "增强对比度：底色更深 G #10", tolerance: 0.002)
+    tb.expectClose(icFill.b, 0x16 / 255.0, "增强对比度：底色更深 B #16", tolerance: 0.002)
+    tb.expectClose(icFill.a, 1.0, "增强对比度：底色完全不透明")
+    tb.expectClose(srgb(increaseContrast.borderColor).a, 0.88, "增强对比度：边框 alpha 0.88")
     tb.expectClose(increaseContrast.borderWidth, 2, "增强对比度：边框加粗到 2pt")
     tb.expect(increaseContrast.highlightColor == nil, "增强对比度：去掉顶部渐变")
-    tb.expectClose(gray(increaseContrast.buttonFillColor).alpha, 0.26, "增强对比度：按钮底色 0.26")
-    tb.expectClose(gray(increaseContrast.buttonHoverFillColor).alpha, 0.60, "增强对比度：按钮悬停 0.60")
-    tb.expectClose(gray(increaseContrast.textSecondary).alpha, 0.95, "增强对比度：次要文字 0.95")
-    tb.expectClose(gray(increaseContrast.textMuted).alpha, 0.85, "增强对比度：弱文字 0.85")
-    tb.expectClose(gray(increaseContrast.textDisabled).alpha, 0.68, "增强对比度：禁用文字 0.68")
-    tb.expectClose(gray(increaseContrast.trackFillColor).alpha, 0.48, "增强对比度：滑轨底色 0.48")
+    tb.expect(increaseContrast.shadeColor == nil, "增强对比度：去掉底部内阴影")
+    tb.expect(increaseContrast.shadowColor == nil, "增强对比度：去掉外柔影装饰")
+    tb.expectClose(srgb(increaseContrast.buttonFillColor).a, 0.28, "增强对比度：按钮底色 0.28")
+    tb.expectClose(srgb(increaseContrast.buttonHoverFillColor).a, 0.58, "增强对比度：按钮悬停 0.58")
+    tb.expectClose(srgb(increaseContrast.textSecondary).a, 0.96, "增强对比度：次要文字 0.96")
+    tb.expectClose(srgb(increaseContrast.textMuted).a, 0.86, "增强对比度：弱文字 0.86")
+    tb.expectClose(srgb(increaseContrast.textDisabled).a, 0.66, "增强对比度：禁用文字 0.66")
+    tb.expectClose(srgb(increaseContrast.trackFillColor).a, 0.48, "增强对比度：滑轨底色 0.48")
     tb.expectClose(increaseContrast.focusRingWidth, 3, "增强对比度：焦点环加粗到 3pt")
-    tb.expect(gray(increaseContrast.textSecondary).alpha > gray(normal.textSecondary).alpha,
+    tb.expect(srgb(increaseContrast.textSecondary).a > srgb(normal.textSecondary).a,
              "增强对比度：次要文字对比度高于常态")
-    tb.expect(gray(increaseContrast.borderColor).alpha > gray(normal.borderColor).alpha,
+    tb.expect(srgb(increaseContrast.borderColor).a > srgb(normal.borderColor).a,
              "增强对比度：边框对比度高于常态")
 
     // 两个选项同时开：沿用增强对比度的高对比配色，且保持不透明
-    tb.expectClose(gray(both.fillColor).alpha, 1.0, "同时开启：保持不透明")
+    tb.expectClose(srgb(both.fillColor).a, 1.0, "同时开启：保持不透明")
     tb.expectClose(both.borderWidth, 2, "同时开启：边框仍 2pt")
     tb.expect(both.highlightColor == nil, "同时开启：无高光渐变")
+    tb.expect(both.shadowColor == nil, "同时开启：无外柔影")
 
     // 绘制缓存 key 必须能区分选项，缓存才会及时失效
     tb.expectEqual(PanelStyle.DisplayOptions.standard.key, "n-op", "默认显示选项 key")

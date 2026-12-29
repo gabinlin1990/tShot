@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 改进（外观配色打磨：浅色暖白纸感 + 深色冷灰蓝、主题强调色墨青、面板柔影 / 渐变胶囊）
+
+- **浅色 / 深色调色重做**（`Domain/PanelStyle.swift`）：浅色不再是反相白底——暖米白半透底 `#FBF8F3` @ 0.95（HC 暖白实底 `#FFFDF9`）、暖棕 `#4A3B2E` 1px 描边 + 顶部暖白高光 + 底部极淡内阴影 + 暖深灰 `#2B2622` 文字、控件底色带暖棕；深色改为冷灰蓝黑底 `#171C24` @ 0.94（HC `#0C1016`）+ 冷白蓝描边 / 顶部高光 + `#F0F3F7` 文字、控件底色带冷蓝。`Palette` 新增 `accentColor` / `accentHoverColor` / `accentGradientTopColor` / `accentGradientBottomColor` / `accentInkColor` / `shadeColor` / `shadowColor`
+- **主题强调色「墨青」**（两套同色相）：实底浅色 `#0E7A70`（白字 5.2:1）/ 深色 `#137F74`（4.8:1），渐变上端 `#16897E` / `#1F9B8E`、下端 `#0C6B62` / `#0F7168`；强调墨色（焦点环 / 选中圈 / 进度 / 滑块活动段）浅色 `#0B6E65`、深色薄荷青 `#5FDCCC`（10.3:1）。用于主按钮（工具栏 ✓、长截图保存等）/ 选中工具 / 打开的水印 / 文本装饰开关 / 开关轨道 / 滑块活动段与圆钮 / 选区选中圈与色轮标记 / 多窗口选中段 / 变换角标
+- **纯矢量层次**（不引位图 / 毛玻璃 / 新框架）：`PanelStyle.fillPanel` 先画两层偏移描边模拟外柔影 + 底部内阴影渐变；新增 `PanelStyle.fillAccent` 画轻微竖向渐变胶囊 + 顶部内高光细线；Increase Contrast 去装饰（无阴影 / 高光 / 内阴影、强调色改实底 + 内描边），Reduce Transparency 面板与强调色改实底、去掉渐变
+- **联动**：`SelectionAccentColor.accent` 改为 `PanelStyle.themeAccentColor`（墨青）；快捷键速查面板键帽改反色墨块 + 对比文字；放大镜 / 尺寸角标 / 悬停气泡 / 轻提示 / 多窗口切换条统一走 `fillPanel`；放大镜成功色与提示色改从调色板取；`docs/TESTING.md` 计数 88 组 / 10978 项（外观主题 319 / 无障碍 217 / 通知 89 / 色盘 109）
+- 未验证：真机观感（浅色压真实截图的可读性，工具栏 / 色盘 / 通知 / 长截图预览 / 放大镜等浮层，HC / RT 用系统开关时的实际效果）；本轮未做真机、未装 /Applications
+
 ### 功能（设置 → 通用 → 外观：跟随系统 / 浅色 / 深色；浮层面板支持浅色）
 
 - **外观三态设置**（新增 `Domain/AppearanceMode.swift`）：`AppearanceMode`（`system` / `light` / `dark`，默认跟随系统）+ `AppearancePreferencesStore`（版本化 JSON 快照 `tShot.appearance.preferences.v1`；缺失 / 损坏 / 未知版本 / 未知模式一律回退跟随系统）+ `AppearanceSetting.mode`（写入并仅在值变化时发 `tShot.appearanceDidChange`）+ `AppearanceResolver` 纯函数解析生效深浅（强制模式直接决定；跟随系统优先 `NSApp.effectiveAppearance` 的 `.darkAqua / .aqua`，无 NSApp 的 helper 回退 `AppleInterfaceStyle`）。设置 → 通用 → 外观 下拉三态（带无障碍标签与说明），改完即时生效并持久化
