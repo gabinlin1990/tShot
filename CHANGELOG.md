@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（录屏选区 / 窗口录屏的候选窗口不再列出自家 helper 的窗口）
+
+- **候选窗口排除自家 helper 子进程的窗口（`Domain/OwnAppWindowFilter.swift` + `UI/WindowCandidateProvider.swift`）**：`includeOwnWindows == false` 的两个入口——录屏选区的吸附 / 悬停高亮候选（`SelectionView.refreshWindowCandidates` 在 `isRecordingPicker` 时）与窗口录屏直达（`RecordingFlowController.startWindowRecording` 的 `topmostWindow(includeOwnWindows: false)`）——原来只按「PID == 本进程」或「`kCGWindowOwnerName` == `Bundle.main.bundleIdentifier`」排除自家窗口。后者永远不成立（`kCGWindowOwnerName` 是应用名 `tShot`，不是 bundle id），而设置窗 / 历史窗 / 首次引导 / OCR 结果面板在 `--ui-helper` 子进程里（PID 与主进程不同），录屏时会把这些自家窗口当成候选列出来（冻结图 / 录屏流按 bundle id 已排除它们，选中只会录到背后内容，或吸到一个看不见的窗口边）
+- **判定（纯逻辑 `OwnAppWindowFilter.isOwnAppWindow`，可单测）**：本进程 PID；owner 进程可执行文件路径 == 本进程可执行文件路径（本 App 全部 helper：`--ui-helper` / `--pin-helper` / `--record-helper` / `--longcapture-helper` …，同一可执行文件，路径经标准化比较）；owner 进程 bundle id == 本进程 bundle id（同 App 的另一个副本）；三条都拿不到 owner 身份时才按 ownerName == 本 App 应用名兜底。查到的是别的进程身份（路径 / bundle id 都不同）直接判非自家——别的 App（含同名）不误排除。生产实现按 PID 用 `proc_pidpath` + `NSRunningApplication.bundleIdentifier` 查身份（同一次扫描带缓存）
+- **`includeOwnWindows == true`（截图遮罩 / 窗口截图）行为不变**：自家普通窗口照常保留为候选（折叠 / 高亮 / 多窗口点选 / 截自家窗口），只把非普通层（状态栏 / 浮窗等 layer ≠ 0）照旧过滤
+- **测试**：新增 `Tests/Domain/OwnAppWindowFilterTests.swift` 33 项（本进程 / helper 子 PID / 只查到路径或只查到 bundle id / 路径 `/../` 标准化 / 同 bundle 其它实例 / 别的 App 与同名 App 不误排除 / 空 bundle id 不算同 bundle / 身份查不到时应用名兜底 / 条目缺 PID；`filteredWindowList` 的 layer 过滤、`includeOwnWindows` true/false、顺序、身份全查不到时 helper 靠名字剔除、空列表；`ownAppPIDs`；与 `WindowCapturePicker.candidates` 接线）；全量 81 组 / 9912 项，`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过；未做真机验证
+
 ### 优化（设置窗 / 历史窗 / 首次引导 / OCR 结果面板搬进按需拉起的 `--ui-helper` 子进程）
 
 - **新增 `--ui-helper` 子进程（`Capabilities/UIHelper/UIHelperMessages.swift` + `UIHelper.swift`，主进程侧 `UI/UIHelperClient.swift` + `App/AppDelegate+UIHelper.swift`）**：四个「标准 AppKit 控件窗口」——设置窗（`SettingsWindowController`）、历史窗（`HistoryWindowController`）、首次引导（`FirstLaunchGuideWindowController`）、OCR 结果面板（`OCRResultPanelController`）——整体搬到同一个按需拉起的子进程里（同可执行文件 + 隐藏参数 `--ui-helper` + 环境标记 `TSHOT_UI_HELPER=1`，`main.swift` 在 `NSApplication` 之前分发，照 pin / longcapture / export / record helper 的做法）。主进程不再创建这些窗口，也就不再付 AppKit / CoreText 的首次窗口缓存（`docs/MEMORY.md` 里的首窗后地板 ~35–40MB，冷启 14–18MB）

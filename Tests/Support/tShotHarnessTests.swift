@@ -332,4 +332,8 @@ final class tShotHarnessTests: XCTestCase {
     func testExportColorSpace() {
         XCTAssertEqual(runExportColorSpaceTests(), 0, "导出 / 合成色域透传断言有失败")
     }
+
+    func testOwnAppWindowFilter() {
+        XCTAssertEqual(runOwnAppWindowFilterTests(), 0, "自家窗口排除（helper 子进程）断言有失败")
+    }
 }
