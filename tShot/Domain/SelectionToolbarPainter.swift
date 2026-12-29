@@ -65,12 +65,12 @@ enum SelectionToolbarPainter {
             if isActive {
                 let toolBackground = NSBezierPath(roundedRect: rect, xRadius: PanelStyle.buttonCornerRadius,
                                                   yRadius: PanelStyle.buttonCornerRadius)
-                palette.textPrimary.setFill()
+                palette.activeFillColor.setFill()
                 toolBackground.fill()
             } else {
                 drawIconButtonBackground(rect, isHovered: isHovered, isEnabled: true, palette: palette)
             }
-            drawToolIcon(tools[index], in: rect, color: isActive ? .black : palette.textPrimary)
+            drawToolIcon(tools[index], in: rect, color: isActive ? palette.textOnActive : palette.textPrimary)
         }
 
         // 右侧最左两个：↶ 撤销 / ↷ 重做（不可用时变暗）
@@ -87,13 +87,13 @@ enum SelectionToolbarPainter {
         if state.isWatermarkPanelOpen {
             let active = NSBezierPath(roundedRect: layout.watermarkRect, xRadius: PanelStyle.buttonCornerRadius,
                                       yRadius: PanelStyle.buttonCornerRadius)
-            palette.textPrimary.setFill()
+            palette.activeFillColor.setFill()
             active.fill()
         } else {
             drawIconButtonBackground(layout.watermarkRect, isHovered: state.hoveredItem == .watermark, palette: palette)
         }
         drawWatermarkIcon(in: layout.watermarkRect,
-                          color: state.isWatermarkPanelOpen ? .black : palette.textPrimary)
+                          color: state.isWatermarkPanelOpen ? palette.textOnActive : palette.textPrimary)
 
         // 右侧：贴图按钮（图标 pin，把选区钉在屏幕上）
         drawIconButtonBackground(layout.pinRect, isHovered: state.hoveredItem == .pin, palette: palette)
@@ -122,7 +122,7 @@ enum SelectionToolbarPainter {
         check.lineWidth = 2.2
         check.lineCapStyle = .round
         check.lineJoinStyle = .round
-        NSColor.black.setStroke()
+        palette.textOnPrimary.setStroke()
         check.stroke()
 
         let style = state.style
@@ -192,12 +192,12 @@ enum SelectionToolbarPainter {
             guard let rect else { continue }
             if isOn {
                 let active = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-                palette.textPrimary.setFill()
+                palette.activeFillColor.setFill()
                 active.fill()
             } else {
                 drawIconButtonBackground(rect, isHovered: state.hoveredItem == item, cornerRadius: 5, palette: palette)
             }
-            drawTextDecorationIcon(item, in: rect, color: isOn ? .black : palette.textPrimary)
+            drawTextDecorationIcon(item, in: rect, color: isOn ? palette.textOnActive : palette.textPrimary)
         }
 
         // 线型按钮（箭头 / 直线）：显示当前线型，点击弹实线 / 虚线 / 点线菜单
@@ -238,7 +238,8 @@ enum SelectionToolbarPainter {
             }
 
             let knob = NSBezierPath(ovalIn: CGRect(x: knobX - 7, y: track.midY - 7, width: 14, height: 14))
-            palette.textPrimary.setFill()
+            // 圆钮统一白底 + 深描边：深浅两套面板上都立得住
+            NSColor.white.setFill()
             knob.fill()
             NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
             knob.lineWidth = palette.options.increaseContrast ? 1.5 : 1
@@ -274,7 +275,7 @@ enum SelectionToolbarPainter {
                                width: trackWidth, height: trackHeight)
         let track = NSBezierPath(roundedRect: trackRect, xRadius: trackHeight / 2, yRadius: trackHeight / 2)
         if isOn {
-            palette.textPrimary.setFill()
+            palette.activeFillColor.setFill()
             track.fill()
         } else {
             palette.trackFillColor.setFill()
@@ -291,7 +292,7 @@ enum SelectionToolbarPainter {
         let knobRect = CGRect(x: knobX, y: trackRect.midY - knobDiameter / 2,
                               width: knobDiameter, height: knobDiameter)
         let knob = NSBezierPath(ovalIn: knobRect)
-        (isOn ? NSColor.black : palette.textSecondary).setFill()
+        (isOn ? palette.textOnActive : palette.textSecondary).setFill()
         knob.fill()
     }
 

@@ -83,6 +83,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private var _usageRankingWindowPopup: NSPopUpButton?
     private var _ocrLevelPopup: NSPopUpButton?
     private var _languagePopup: NSPopUpButton?
+    private var _appearancePopup: NSPopUpButton?
     private var _shelfMaxPopup: NSPopUpButton?
     private var _sourceBudgetPopup: NSPopUpButton?
     private var _statusBarCheckbox: NSButton?
@@ -111,6 +112,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     var usageRankingWindowLabel: NSTextField?
     var ocrLevelPopup: NSPopUpButton { stored(&_ocrLevelPopup) { NSPopUpButton() } }
     var languagePopup: NSPopUpButton { stored(&_languagePopup) { NSPopUpButton() } }
+    /// 外观（跟随系统 / 浅色 / 深色）：设置 → 通用 → 外观
+    var appearancePopup: NSPopUpButton { stored(&_appearancePopup) { NSPopUpButton() } }
     var shelfMaxPopup: NSPopUpButton { stored(&_shelfMaxPopup) { NSPopUpButton() } }
     var sourceBudgetPopup: NSPopUpButton { stored(&_sourceBudgetPopup) { NSPopUpButton() } }
     var statusBarCheckbox: NSButton { stored(&_statusBarCheckbox) { Self.makeCheckbox() } }
@@ -781,6 +784,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     func windowDidBecomeKey(_ notification: Notification) {
         // 只同步已经建出来的控件（通用页没打开过就不为它耸肩创建；下次建页时按最新值初始化）
         _statusBarCheckbox?.state = StatusBarVisibility.showsIcon ? .on : .off
+        if let index = AppearanceMode.allCases.firstIndex(of: AppearanceSetting.mode) {
+            _appearancePopup?.selectItem(at: index)
+        }
         _permissionResumeCheckbox?.state = PermissionResumePreferencesStore.load().autoContinueAfterGrant ? .on : .off
         _updateReminderCheckbox?.state = UpdatePreferencesStore.load().autoRemindersDisabled ? .off : .on
     }
@@ -969,6 +975,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let isTrend = UsageRankingPreferencesStore.load().mode == .trend
         usageRankingWindowPopup.isEnabled = isTrend
         usageRankingWindowLabel?.textColor = isTrend ? .labelColor : .disabledControlTextColor
+    }
+
+    /// 设置 → 通用 → 外观：写入设置（发通知 → ui-helper 应用并回传主进程同步各浮层）
+    @objc func appearanceChanged() {
+        let index = appearancePopup.indexOfSelectedItem
+        guard AppearanceMode.allCases.indices.contains(index) else { return }
+        AppearanceSetting.mode = AppearanceMode.allCases[index]
     }
 
     /// 切换语言：写入设置（发通知刷菜单）→ 重建设置窗口文案

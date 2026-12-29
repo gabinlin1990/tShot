@@ -322,7 +322,7 @@ extension SelectionView {
         drawCentered(SelectionShortcuts.title(for: .help), in: layout.titleRect,
                      font: ShortcutHelpLayoutBuilder.helpTitleFont, color: palette.textPrimary)
 
-        let keyTextColor = TextBoxRenderer.contrastColor(for: palette.textPrimary)
+        let keyTextColor = TextBoxRenderer.contrastColor(for: palette.activeFillColor)
         for card in layout.cards {
             // 卡片底：比面板略亮一档的圆角块 + 细描边
             let cardPath = NSBezierPath(roundedRect: card.frame, xRadius: 10, yRadius: 10)
@@ -345,7 +345,7 @@ extension SelectionView {
             for item in card.items {
                 // 键帽：白底圆角小块 + 深色等宽键名
                 let keyPath = NSBezierPath(roundedRect: item.keyRect, xRadius: 5, yRadius: 5)
-                palette.textPrimary.setFill()
+                palette.activeFillColor.setFill()
                 keyPath.fill()
                 let key = NSAttributedString(string: item.entry.keys, attributes: [
                     .font: ShortcutHelpLayoutBuilder.keyFont,

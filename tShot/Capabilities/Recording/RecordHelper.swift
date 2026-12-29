@@ -45,6 +45,7 @@ enum RecordHelper {
     static func runAsHelperAndExit() -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        AppearanceSync.start()
         let server = RecordHelperServer()
         // 强引用保活到 app.run() 返回（ARC 可能提前放掉只用过一次的局部变量）
         withExtendedLifetime(server) {
@@ -189,6 +190,7 @@ final class RecordHelperServer {
         case .previewShow: handlePreviewShow(message)
         case .previewSetTrimming: previewController?.setTrimming(message.trimming ?? false)
         case .previewClose: closePreviewPanel()
+        case .appearanceChanged: AppearanceSync.applyAndRedraw()
         }
     }
 

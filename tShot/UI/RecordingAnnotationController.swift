@@ -420,13 +420,13 @@ private final class ToolbarView: NSView, NSViewToolTipOwner {
             }
             path.fill()
             if hovered && !isActive {
-                NSColor.white.withAlphaComponent(palette.options.increaseContrast ? 0.9 : 0.35).setStroke()
+                palette.hoverBorderColor.setStroke()
                 path.lineWidth = palette.options.increaseContrast ? 1.5 : 1
                 path.stroke()
             }
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: palette.textPrimary
+                .foregroundColor: isActive ? palette.textOnAccentColor : palette.textPrimary
             ]
             let text = NSAttributedString(string: title, attributes: attributes)
             let size = text.size()

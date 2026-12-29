@@ -112,7 +112,7 @@ final class LongCapturePreviewView: NSView {
 
         // 预览视口
         let viewportPath = NSBezierPath(roundedRect: rects.preview, xRadius: 6, yRadius: 6)
-        NSColor(calibratedWhite: 0, alpha: palette.options.reduceTransparency ? 0.55 : 0.35).setFill()
+        palette.wellFillColor.setFill()
         viewportPath.fill()
 
         if let canvas = state.canvas {
@@ -267,7 +267,7 @@ final class LongCapturePreviewView: NSView {
             path.stroke()
         }
 
-        let baseColor: NSColor = primary ? .black : palette.textPrimary
+        let baseColor: NSColor = primary ? palette.textOnPrimary : palette.textPrimary
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: baseColor.withAlphaComponent(enabled ? 1 : palette.options.increaseContrast ? 0.55 : 0.4)

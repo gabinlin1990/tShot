@@ -398,6 +398,19 @@ extension SettingsWindowController {
                                  selectedIndex: AppLanguage.allCases.firstIndex(of: L10n.language),
                                  action: #selector(self.languageChanged))
             },
+            makeSection(L10n.t("外观", "Appearance"), width: width) { b in
+                let label = L10n.t("外观", "Appearance")
+                self.addPopupRow(to: b, label: label,
+                                 popup: self.appearancePopup, popupWidth: 160,
+                                 titles: AppearanceMode.allCases.map(\.displayName),
+                                 selectedIndex: AppearanceMode.allCases.firstIndex(of: AppearanceSetting.mode),
+                                 action: #selector(self.appearanceChanged))
+                self.appearancePopup.setAccessibilityLabel(label)
+                self.addHint(to: b, L10n.t(
+                    "浮层面板（工具栏 / 色盘 / 长截图预览 / 贴图 / 通知等）按这里选择的外观显示；「跟随系统」随 macOS 深浅色自动切换。",
+                    "Floating panels (toolbar, color picker, long-screenshot preview, pins, notifications, etc.) use this appearance. \"Follow System\" tracks the macOS light or dark mode automatically."
+                ))
+            },
             makeSection(L10n.t("状态栏", "Menu Bar"), width: width) { b in
                 self.addCheckboxRow(to: b, checkbox: self.statusBarCheckbox,
                                     title: StatusBarVisibility.checkboxTitle(),

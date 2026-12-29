@@ -38,6 +38,7 @@ private let testRunners: [() -> Int] = [
     runVersionedSnapshotStoreTests, runSettingsFormLayoutTests, runMicrophoneDevicePickerTests, runTranslationTests,
     runAutomationCommandTests,
     runAccessibilityAuditTests,
+    runAppearanceThemeTests,
     runPermissionResumeTests,
     runOCRPanelLayoutTests,
     runMeasureAnnotationTests,

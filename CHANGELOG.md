@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 功能（设置 → 通用 → 外观：跟随系统 / 浅色 / 深色；浮层面板支持浅色）
+
+- **外观三态设置**（新增 `Domain/AppearanceMode.swift`）：`AppearanceMode`（`system` / `light` / `dark`，默认跟随系统）+ `AppearancePreferencesStore`（版本化 JSON 快照 `tShot.appearance.preferences.v1`；缺失 / 损坏 / 未知版本 / 未知模式一律回退跟随系统）+ `AppearanceSetting.mode`（写入并仅在值变化时发 `tShot.appearanceDidChange`）+ `AppearanceResolver` 纯函数解析生效深浅（强制模式直接决定；跟随系统优先 `NSApp.effectiveAppearance` 的 `.darkAqua / .aqua`，无 NSApp 的 helper 回退 `AppleInterfaceStyle`）。设置 → 通用 → 外观 下拉三态（带无障碍标签与说明），改完即时生效并持久化
+- **PanelStyle 深 / 浅两套**（`Domain/PanelStyle.swift`）：保留原深色一套（数值 / 行为不变，`palette(options:)` 默认仍深色）；新增浅色一套（半透明白 0.96 @ 0.94 面板 + 深墨文字 + 深色描边 / 按钮 / 轨道 / 焦点环；Reduce Transparency 与 Increase Contrast 在浅色下同样生效：不透明 / 纯白实底 / 2pt 粗边框 / 文字与控件对比增强）。`Palette` 新增 `isDark` 与成对语义色（`textOnPrimary` / `activeFillColor` / `textOnActive` / `hoverOverlayColor` / `hoverBorderColor` / `wellFillColor` / `outerStrokeColor` / `textOnAccentColor` / `successColor`），各绘制处原本写死的 `.black` / 白色叠加 / 黑底（工具栏选中项与确认勾、水印与文本装饰高亮、标尺开关、长截图主按钮与预览视口、通知悬停与编辑按钮、多窗口选中、录制标注选中、录制控制条开始按钮、贴图外描边、放大镜信息行、数值输入框）改从调色板取色；`appearanceKey` 改为「深/浅 + 辅助功能选项」，并把生效外观并进选区角标 / 放大镜 / 变换角标 / 操作提示 / 悬停气泡 / 轻提示的绘制缓存键（切换后缓存失效重画）
+- **跟随系统 + 跨 helper 同步**（新增 `UI/AppearanceSync.swift`）：主进程与 ui-helper / pin-helper / record-helper 启动时应用持久化外观（强制浅 / 深设 `NSApp.appearance`，跟随系统设 nil），并监听系统深浅色切换（distributed `AppleInterfaceThemeChangedNotification` + `NSApp.effectiveAppearance` KVO）与辅助功能显示选项变化 → `PanelStyle.refreshAppearance()` 重画所有打开的面板 / 窗口；ui-helper 设置窗改外观后发 `UIHelperMessage.Event.appearanceChanged` 事件，主进程应用 + 重画并转告贴图 / 录屏 helper（`PinHelperMessage.Command.appearanceChanged` / `RecordHelperMessage.Command.appearanceChanged`）；无窗口的 longcap / OCR / 导出 helper 不接窗口同步，PanelStyle 仍按同一份共享设置解析深浅
+- 本地化：新增 4 条文案（外观 / 浅色 / 深色 / 说明），9 份译文表 924 → 928 条
+- 测试：新增 `Tests/Domain/AppearanceThemeTests.swift`（157 项：三态 / 深浅解析 / 快照持久化与损坏回退 / 深浅两套含辅助功能组合 / 8 种缓存 key / 译文表新文案）；`L10nTooltipTests` 译文表条数校准为 928；全量 86 组 / 10590 项，`bash scripts/test.sh --check-docs` 通过；`docs/TESTING.md` 已同步
+- 未验证：真机观感（浅色压在真实截图上的可读性、各浮层浅色绘制细节）；切系统深浅色时已打开窗口的实时刷新；各 helper 窗口（贴图 / 录屏控制条 / 设置 / 历史）实时同步；本轮未装 /Applications、未做真机验证
+
 ### 优化（水印 / 工具栏「更多字体…」缓存：展开 322ms → 命中 ~1ms）
 
 - **完整字体列表磁盘 + 进程内缓存（`Domain/FontCatalogCache.swift` 新增，`FontCatalog` 接入）**：按系统字体环境指纹缓存「已按显示名排序的 `[family, display]` 全表」到 `Application Support/tShot/font-cache.json`（版本化快照信封）；指纹 = 系统版本 + 系统首选语言（前 3 个）+ 字体目录（`/System/Library/Fonts`、`…/Supplemental`、`/System/Library/AssetsV2`、`/Library/Fonts`、`~/Library/Fonts`）mtime（目录不存在 / 读不到记 `-`，不崩）。装 / 卸 / 改名字体、切系统语言、升级系统 → 指纹变化自动失效重新枚举；缓存文件损坏 / 未知版本 / 指纹不匹配 / 清洗后为空 → 当没有缓存回退枚举

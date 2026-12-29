@@ -45,6 +45,8 @@ struct RecordHelperMessage: Codable, Equatable {
         case audioMeterStart, audioMeterStop
         case keystrokeMonitorStart, keystrokeMonitorStop
         case previewShow, previewSetTrimming, previewClose
+        /// 外观设置变化：helper 重新应用 NSApp 外观并重画控制条 / 预览等窗口
+        case appearanceChanged
     }
 
     enum Event: String, Codable {

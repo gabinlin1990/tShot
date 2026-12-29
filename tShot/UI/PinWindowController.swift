@@ -334,7 +334,7 @@ private final class PinView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         // 细边框：白底截图贴在白页面上也能看出边界（外深 + 统一面板亮边）
-        NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
+        palette.outerStrokeColor.setStroke()
         let outer = PanelStyle.panelPath(in: bounds, cornerRadius: PanelStyle.cornerRadius + 1,
                                          borderWidth: palette.borderWidth)
         outer.lineWidth = 1

@@ -25,7 +25,7 @@ enum PinHelperProtocol {
 /// 同一条消息里只填 `command` 或 `event` 之一，其余字段按需填。
 struct PinHelperMessage: Codable, Equatable {
     enum Command: String, Codable {
-        case create, close, closeAll, setClickThrough, clearClickThrough, clampToScreens
+        case create, close, closeAll, setClickThrough, clearClickThrough, clampToScreens, appearanceChanged
     }
 
     enum Event: String, Codable {

@@ -434,11 +434,12 @@ final class RecordingControlPanel {
                 button.stroke()
             }
             let dot = NSBezierPath(ovalIn: CGRect(x: startRect.minX + 9, y: startRect.midY - 4, width: 8, height: 8))
-            palette.textPrimary.setFill()
+            // 红底按钮上的圆点 / 文字固定白色（深浅主题都在红底上读得清）
+            NSColor.white.setFill()
             dot.fill()
             drawText(L10n.t("开始录制", "Start Recording"),
                      in: CGRect(x: startRect.minX + 24, y: startRect.minY, width: startRect.width - 28, height: startRect.height),
-                     color: palette.textPrimary, size: 13, weight: .medium, align: .left)
+                     color: NSColor.white, size: 13, weight: .medium, align: .left)
 
             // [15 fps ▾]
             let fpsPill = NSBezierPath(roundedRect: frameRateRect, xRadius: 6, yRadius: 6)

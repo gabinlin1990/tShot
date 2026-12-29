@@ -30,6 +30,8 @@ struct MagnifierRenderCacheKey: Equatable {
     let pickerFrame: CGRect?
     let isSelectionSettled: Bool
     let copiedFlashActive: Bool
+    /// 生效深浅 + 辅助功能显示选项（换外观后信息行配色要重算）
+    let appearance: String
 }
 
 struct SizeBadgeCacheKey: Equatable {
@@ -45,6 +47,8 @@ struct SizeBadgeCacheKey: Equatable {
     let showsResolutionBadge: Bool
     /// 复制分辨率的当前快捷键显示串（改键后角标上的提示跟着变）
     let copyResolutionShortcut: String?
+    /// 生效深浅 + 辅助功能显示选项（换外观后文字配色要重算）
+    let appearance: String
 }
 
 struct TransformBadgeCacheKey: Equatable {
@@ -53,6 +57,8 @@ struct TransformBadgeCacheKey: Equatable {
     let outputTransform: OutputTransform
     let recordingPicker: Bool
     let passive: Bool
+    /// 生效深浅 + 辅助功能显示选项（换外观后文字配色要重算）
+    let appearance: String
 }
 
 // 选区体验打磨（AppKit 侧）：窗口吸附与高亮 / 十字线 / 实时尺寸角标 / 放大镜取色 / 光标形状。
@@ -294,9 +300,11 @@ extension SelectionView {
     }
 
     func magnifierInfoText(pixelX: Int, pixelY: Int, colorText: String, copied: Bool) -> NSAttributedString {
+        let palette = PanelStyle.currentPalette
         let color: NSColor = copied
-            ? NSColor(srgbRed: 0.35, green: 0.92, blue: 0.52, alpha: 1)
-            : NSColor(white: 1, alpha: 0.92)
+            ? (palette.isDark ? NSColor(srgbRed: 0.35, green: 0.92, blue: 0.52, alpha: 1)
+                              : NSColor(srgbRed: 0.08, green: 0.52, blue: 0.24, alpha: 1))
+            : palette.textPrimary.withAlphaComponent(0.92)
         let text = copied
             ? L10n.t("已复制 %@", "Copied %@", String(describing: (colorText)))
             : "\(pixelX), \(pixelY)   \(colorText)"
@@ -310,7 +318,8 @@ extension SelectionView {
             result.append(NSAttributedString(string: "   " + L10n.t("按 %@ 复制", "Press %@ to copy", String(describing: (key))),
                                              attributes: [
                 .font: SelectionView.magnifierInfoFont,
-                .foregroundColor: NSColor(white: 1, alpha: 0.55)
+                .foregroundColor: palette.isDark ? NSColor(white: 1, alpha: 0.55)
+                                                 : NSColor(calibratedWhite: 0, alpha: 0.60)
             ]))
         }
         return result
@@ -326,7 +335,8 @@ extension SelectionView {
             toolbarFrame: toolbarLayout()?.frame,
             pickerFrame: pickerLayout()?.frame,
             isSelectionSettled: hidesMeasuringChrome,
-            copiedFlashActive: isCopiedFlashActive
+            copiedFlashActive: isCopiedFlashActive,
+            appearance: PanelStyle.appearanceKey
         )
         if let cachedKey = magnifierCacheKey, cachedKey == key {
             return magnifierCacheValue
@@ -416,7 +426,8 @@ extension SelectionView {
             toolbarFrame: toolbarLayout()?.frame,
             crossScreenHint: sizeBadgeCrossScreenHint(),
             showsResolutionBadge: badgeVisible,
-            copyResolutionShortcut: badgeVisible ? SelectionShortcuts.displayString(for: .copyResolution) : nil
+            copyResolutionShortcut: badgeVisible ? SelectionShortcuts.displayString(for: .copyResolution) : nil,
+            appearance: PanelStyle.appearanceKey
         )
         if let cachedKey = sizeBadgeCacheKey, cachedKey == key {
             return sizeBadgeCacheValue.map { ($0.attributed, $0.frame) }
@@ -472,7 +483,7 @@ extension SelectionView {
         }
         let attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.white
+            .foregroundColor: PanelStyle.currentPalette.textPrimary
         ])
         let textSize = attributed.size()
         let avoiding = isRecordingPicker ? nil : toolbarLayout()?.frame
@@ -526,7 +537,8 @@ extension SelectionView {
             bounds: bounds,
             outputTransform: outputTransform,
             recordingPicker: isRecordingPicker,
-            passive: isPassiveCrossScreen
+            passive: isPassiveCrossScreen,
+            appearance: PanelStyle.appearanceKey
         )
         if let cachedKey = transformBadgeCacheKey, cachedKey == key {
             return transformBadgeCacheValue.map { ($0.attributed, $0.frame) }
@@ -543,7 +555,7 @@ extension SelectionView {
               let text = outputTransform.badgeText else { return nil }
         let attributed = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-            .foregroundColor: NSColor.white
+            .foregroundColor: PanelStyle.currentPalette.textOnAccentColor
         ])
         let frame = SelectionOverlayLayout.transformBadgeFrame(textSize: attributed.size(),
                                                               selection: selection, bounds: bounds)
@@ -578,7 +590,7 @@ extension SelectionView {
         palette.fillColor.setFill()
         panelPath.fill()
         let borderColor = render.copied
-            ? NSColor(srgbRed: 0.20, green: 0.85, blue: 0.48, alpha: 1)
+            ? palette.successColor
             : palette.borderColor
         borderColor.setStroke()
         panelPath.lineWidth = max(render.copied ? 1.5 : 1, palette.borderWidth)
