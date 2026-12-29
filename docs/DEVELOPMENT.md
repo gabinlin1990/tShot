@@ -1,6 +1,6 @@
 # 开发指南
 
-> 返回 [README](../README.md) · 其他文档：[架构设计](ARCHITECTURE.md) · [测试](TESTING.md)
+> 返回 [README](../README.md) · 其他文档：[架构设计](ARCHITECTURE.md) · [内存预算与可释放性](MEMORY.md) · [测试](TESTING.md)
 
 ## 环境与构建
 
@@ -20,10 +20,11 @@
 - **持久化**：UserDefaults 用带 `version` 的 Codable 快照，编解码 / 版本信封 / 读写统一走 `Domain/VersionedSnapshotStore`（各 store 只声明自己的 `private struct Snapshot: Codable, VersionedSnapshot` 与字段映射，字段默认回退 / 越界夹取 / legacy key 迁移留在各自文件；参考 `OutputPreferencesStore`（含沙盒 security-scoped bookmark）/ `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
 - **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
 - **不要引入第三方依赖**（保持零依赖；除「检查更新 / 下载更新」访问 GitHub / Gitee Releases 外不主动发任何网络请求，不上传任何数据；OCR 翻译语言包由 macOS 系统按需下载）
+- **内存 / 可释放性**：大块像素缓冲一律 mmap（`CanvasBuffer` / `ScratchBuffer`）或固定复用池，别在堆上持整幅 `Data` / 数组 / `CGContext(data: nil)`；整屏图别跨窗口或异步闭包持有（要留先 `CGImageCompactCopy` 或写文件）；读大文件用 `mappedIfSafe`；helper 只搬大块 / 一次性 / 可崩的活；内存地板线与测量口径见 [MEMORY.md](MEMORY.md)
 
 ## 加一个设置项 / 设置分区
 
-设置窗口是「左侧分区导航 + 右侧表单」：`SettingsPage`（`UI/SettingsWindowController.swift`）决定侧栏分区，`UI/SettingsWindowController+Pages.swift` 里每页由 `SettingsSectionSpec`（标题 + 若干行）拼装；样式是平铺分区标题 + 细线，不做卡片。分区高度与 y 坐标**不手填**：行高由 AppKit cell 按当前字体 / 文案宽度实测，`Domain/SettingsFormLayout` 自上而下算槽位（文案换行自动撑高分区，后续行 / 分区整体下移，中英文都不会截断或重叠）。
+设置窗口是「左侧分区导航 + 右侧表单」：`SettingsPage`（`UI/SettingsWindowController.swift`）决定侧栏分区，`UI/SettingsWindowController+Pages.swift` 里每页由 `SettingsSectionSpec`（标题 + 若干行）拼装；样式是平铺分区标题 + 细线，不做卡片。分区高度与 y 坐标**不手填**：行高由 AppKit cell 按当前字体 / 文案宽度实测，`Domain/SettingsFormLayout` 自上而下算槽位（文案换行自动撑高分区，后续行 / 分区整体下移，中英文都不会截断或重叠）。侧栏顺序按功能页排到全局设置（截图 → 录屏 → 标注 → OCR → 快捷键 → 通用），但**默认选中控件最少的「通用」页**（`selectedPage` 默认 `.general`，首次开窗不必先建「截图」页那串下拉 / 复选框，首开内存更低）；打开设置窗的入口想直达某一页就调 `switchPage(to:)`。
 
 - **给已有分区加一项**：在对应 `xxxSections(width:)` 的 `makeSection` 闭包里追加一行——`addPopupRow` / `addCheckboxRow` / `addCheckboxGridRow` / `addHint` / `addLabelRow` / `addButtonRow` / `addPairRow` / `addDirectoryControls`（标签列 110pt、控件列 118pt 起；需要新行型就在 helper 区加一个 `builder.add(height: 实测高度)` 的行方法，不要在页面里写死 y / 高度）；持久化走 `Domain/` 的版本化存储，文案用 `L10n.t`
 - **新增独立分区**（如后续录屏 / 翻译 / 二维码）：`SettingsPage` 加 case 与各语言标题 → `buildPage` 的 `switch` 接一页 → 侧栏自动生成，不用动布局代码

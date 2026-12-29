@@ -108,6 +108,7 @@ bash scripts/test.sh    # or run typecheck + unit tests from the CLI
 | [docs/USAGE.md](docs/USAGE.md) | Full operation table, first-time permissions |
 | [docs/FEATURES.md](docs/FEATURES.md) | Feature details and known limitations |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture and capture flow |
+| [docs/MEMORY.md](docs/MEMORY.md) | Memory floor, measurement method, releasability conventions (Chinese) |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Coding conventions, extension guide, development & release |
 | [docs/TESTING.md](docs/TESTING.md) | Testing approach |
 | [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox notes |

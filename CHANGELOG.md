@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 优化（设置窗口默认打开「通用」页）
+
+- **设置窗口默认页从「截图」改为「通用」**：`SettingsWindowController.selectedPage` 默认值改成 `.general`（`UI/SettingsWindowController.swift`）；侧栏顺序不变（截图 → 录屏 → 标注 → OCR → 快捷键 → 通用），其它页照常点侧栏进入；首次打开设置窗先建控件最少的一页（「截图」页有 9 个 `NSPopUpButton` + 3 个复选框，首开多 ~2.8MB），后续切页仍按需构建。首次引导里的「打开设置…」仍定位到「通用」（`switchPage(to: .general)` 此时为空操作）；无测试 / 文档断言过旧默认页
+- 文档：新增 `docs/MEMORY.md`（内存地板线与测量口径 + 可释放性编码规范，数字口径为 main `026394a` / v1.0.81 在 4K 2x 主屏的 `phys_footprint` 实测），并在 `README.md` / `README.en.md` / `AGENTS.md` / `docs/DEVELOPMENT.md` 加索引与约定引用
+
 ## [1.0.81] - 2026-12-29
 
 ### 修复（三个 helper 客户端的「异步写 stdin + 直接关管道」竞态换成串行写通道）

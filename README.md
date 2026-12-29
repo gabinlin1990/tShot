@@ -110,6 +110,7 @@ bash scripts/test.sh    # 或者不打开 Xcode，命令行跑测试
 | [docs/USAGE.md](docs/USAGE.md) | 完整操作表、首次授权 |
 | [docs/FEATURES.md](docs/FEATURES.md) | 功能细节与已知限制 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构与截图流程 |
+| [docs/MEMORY.md](docs/MEMORY.md) | 内存地板线、测量口径、可释放性编码规范 |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 代码约定、扩展指南、开发与发布 |
 | [docs/TESTING.md](docs/TESTING.md) | 测试方式 |
 | [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox 适配 |

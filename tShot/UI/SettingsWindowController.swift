@@ -5,6 +5,8 @@ import Cocoa
 /// 2. 在 `SettingsWindowController+Pages.swift` 的 `buildPage` 里接一页表单。
 /// 侧栏由 `SettingsPage.allCases` 自动生成，不用改布局代码。
 /// 侧栏顺序与状态栏菜单分组对齐：按使用频次从功能页排到全局设置（截图 → 录屏 → 标注 → OCR → 快捷键 → 通用）。
+/// 默认选中的页不是第一项，而是控件最少、最轻的「通用」页（`selectedPage` 默认 `.general`）：
+/// 首次开设置窗不必先建「截图」页那串下拉 / 复选框，首开内存更低；其它页照样点侧栏进去。
 enum SettingsPage: CaseIterable {
     case capture
     case recording
@@ -196,7 +198,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let sidebarScrollView = NSScrollView()
     let scrollView = NSScrollView()
     let documentView = NSView()
-    var selectedPage: SettingsPage = .capture
+    /// 默认打开「通用」页（控件最少的轻页；「截图」页有 9 个下拉 + 3 个复选框，首开窗多 ~2.8MB）
+    var selectedPage: SettingsPage = .general
     // 标注页：选区快捷键录制控件与单条重置按钮（切页 / 重建时清空）
     var shortcutRecorders: [SelectionShortcutRecorderView] = []
     var shortcutResetButtons: [(command: SelectionShortcuts.Command, button: NSButton)] = []

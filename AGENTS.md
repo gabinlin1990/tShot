@@ -49,6 +49,7 @@ docs/                 项目文档
 - **快捷键**：键位唯一事实源是 `Domain/SelectionShortcuts`，别再另起一套。
 - **注释/文档**：中文为主；引号、命名跟现有文件保持一致。
 - 需要新设置项或新设置分区，按 `docs/DEVELOPMENT.md` 里的步骤做。
+- **内存**：大块像素缓冲一律 mmap / 复用池，整屏图不要跨窗口或异步闭包持有，helper 只搬大块 / 一次性的活；写法和实测数字见 `docs/MEMORY.md`。
 
 ## 加代码 / 加测试
 
@@ -68,6 +69,7 @@ docs/                 项目文档
 | `docs/FEATURES.md` | 功能细节与已知限制 |
 | `docs/USAGE.md` | 完整操作表 |
 | `docs/ARCHITECTURE.md` | 分层、能力层、截图流程 |
+| `docs/MEMORY.md` | 内存地板线 / 测量口径、可释放性编码规范（大块缓冲、helper 边界） |
 | `docs/DEVELOPMENT.md` | 开发约定、扩展指南、上架待办 |
 | `docs/TESTING.md` | 测试方式、断言分组 |
 | `docs/SANDBOX.md` | 沙盒适配与验证清单 |
