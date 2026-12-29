@@ -81,6 +81,7 @@ swiftc -O \
   tShot/Domain/MeasureAnnotation.swift \
   tShot/Domain/AnnotationPainter.swift \
   tShot/Domain/AnnotationRenderer.swift \
+  tShot/Domain/PixelColorSpace.swift \
   tShot/Domain/Watermark.swift \
   tShot/Domain/WatermarkLayout.swift \
   tShot/Domain/WatermarkPainter.swift \
@@ -206,6 +207,7 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
   Tests/Capabilities/LongCapture/CanvasBufferTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
+  Tests/Domain/ExportColorSpaceTests.swift \
   Tests/Domain/MeasureAnnotationTests.swift \
   Tests/Domain/DocumentModelTests.swift \
   Tests/Domain/ToolbarLayoutTests.swift \

@@ -13,6 +13,8 @@ struct CanvasView {
     let base: UnsafePointer<UInt8>
     let width: Int
     let height: Int
+    /// 像素色彩空间（画布 / 帧缓冲自带的色域；单测直接构造的借用视图不关心时 nil = 未知 / 按 DeviceRGB 处理）
+    let colorSpace: CGColorSpace?
 
     /// 与 `PixelBuffer.pixels` 同形的只读接口：`withUnsafeBufferPointer` 直接把整个像素区包成指针，不拷贝。
     var pixels: Bytes { Bytes(base: base, count: width * height * 4) }
@@ -33,10 +35,11 @@ struct CanvasView {
         return UnsafePointer(p)
     }()
 
-    init(base: UnsafePointer<UInt8>, width: Int, height: Int) {
+    init(base: UnsafePointer<UInt8>, width: Int, height: Int, colorSpace: CGColorSpace? = nil) {
         self.base = base
         self.width = width
         self.height = height
+        self.colorSpace = colorSpace
     }
 
     /// 从内存里的 `PixelBuffer` 借指针（旧 API / 单测用；借用期间 `PixelBuffer` 只读、地址稳定）。
@@ -45,6 +48,7 @@ struct CanvasView {
     init(pixelBuffer: PixelBuffer) {
         self.width = pixelBuffer.width
         self.height = pixelBuffer.height
+        self.colorSpace = pixelBuffer.colorSpace
         if !pixelBuffer.pixels.isEmpty,
            let base = pixelBuffer.pixels.withUnsafeBufferPointer({ $0.baseAddress }) {
             self.base = base
@@ -96,6 +100,9 @@ final class CanvasBuffer {
     let width: Int
     let rowBytes: Int
     let maxRows: Int
+    /// 画布像素的色彩空间（`replace(with:)` 的绘制上下文与 `makeCGImage()` 导出的色域都用它）。
+    /// 默认 `DeviceRGB`（旧行为）；长截图 / 帧缓冲传入源图的 RGB 色彩空间（P3 屏保持 P3）。
+    let colorSpace: CGColorSpace
     private(set) var height: Int = 0
     /// 活动画布在底层映射里的起始行（占位/预留头部用）：默认 0（向下滚动尾部追加），
     /// 向上滚动准备后放到映射末尾留出头部的预备空间（`prepareUpward`），之后从前端插入
@@ -125,10 +132,12 @@ final class CanvasBuffer {
 #endif
     }
 
-    init(width: Int, maxRows: Int, forceMemory: Bool = CanvasBuffer.forceMemoryBackend) {
+    init(width: Int, maxRows: Int, forceMemory: Bool = CanvasBuffer.forceMemoryBackend,
+         colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) {
         self.width = max(0, width)
         self.rowBytes = self.width * 4
         self.maxRows = max(0, maxRows)
+        self.colorSpace = colorSpace
         if !forceMemory, let map = Self.makeMapping(rowBytes: rowBytes, maxRows: self.maxRows) {
             self.storage = CanvasStorage(pointer: map.pointer, byteCapacity: map.size,
                                          rowCapacity: self.maxRows, isMapped: true)
@@ -246,7 +255,7 @@ final class CanvasBuffer {
     /// 算法层读的只读视图（不拷贝；从活动首行 `startRow` 开始）
     var view: CanvasView {
         CanvasView(base: activeBase.map { UnsafePointer($0) } ?? CanvasView.emptyPointer,
-                   width: width, height: height)
+                   width: width, height: height, colorSpace: colorSpace)
     }
 
     // MARK: - 追加
@@ -459,7 +468,7 @@ final class CanvasBuffer {
         let (outBytes, byteOverflow) = outRowBytes.multipliedReportingOverflow(by: outH)
         guard !rowOverflow, !byteOverflow, outBytes > 0 else { return nil }
         // 输出走同款 CanvasBuffer 后端（mmap 临时文件；环境变量强制内存后端时退化 malloc）
-        let output = CanvasBuffer(width: outW, maxRows: outH)
+        let output = CanvasBuffer(width: outW, maxRows: outH, colorSpace: colorSpace)
         guard output.width == outW, output.rowBytes == outRowBytes,
               output.ensureWritable(rows: outH), let dstBase = output.writableBase else { return nil }
         for row in 0..<height {
@@ -479,6 +488,32 @@ final class CanvasBuffer {
         return output.makeCGImage()
     }
 
+    /// 一次性输出位图（导出渲染用）：把整块画布（0 行起、`maxRows` 行高）当作一张 RGBA8 预乘位图的画布，
+    /// 返回建在画布存储上的 `CGContext`（像素布局与 `PixelBuffer` / `makeCGImage` 一致，色域 = `colorSpace`）。
+    /// 画完调 `finishRender()` 再 `makeCGImage()` 零拷贝导出。mmap 后端下像素是文件映射页：不走堆分配，
+    /// 渲染 4K 导出图不再在 phys_footprint 里多出 31.7MB，释放后也不留 Malloc Large 块。
+    /// 空画布（还没写入任何内容）才可调用；否则返回 nil。调用方之后就不要再往这块画布写别的。
+    func makeRenderContext() -> CGContext? {
+        guard rowBytes > 0, maxRows > 0, height == 0, startRow == 0 else { return nil }
+        guard ensureWritable(rows: maxRows), let base = writableBase else { return nil }
+        return CGContext(
+            data: base,
+            width: width,
+            height: maxRows,
+            bitsPerComponent: 8,
+            bytesPerRow: rowBytes,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+    }
+
+    /// 一次性输出位图画完：整幅（0 行起 `maxRows` 行）标为有效内容并异步回写（mmap 文件页变干净页）。
+    func finishRender() {
+        guard height == 0, maxRows > 0, rowBytes > 0 else { return }
+        height = maxRows
+        flushActive()
+    }
+
     /// 覆盖写入一张 CGImage（长截图抓帧用：把新帧画进复用的 mmap 帧缓冲，不再每帧 malloc 10MB）。
     /// 尺寸必须与缓冲一致（宽 == width、高 <= maxRows）；写完重置 height = 图像高（写从映射首行开始）。
     @discardableResult
@@ -488,13 +523,14 @@ final class CanvasBuffer {
         guard ensureWritable(rows: image.height), let base = writableBase else { return false }
         startRow = 0
         height = image.height
+        // 画布色彩空间（默认 DeviceRGB = 旧行为；帧缓冲按源图色域建，P3 帧不转换）
         guard let ctx = CGContext(
             data: base,
             width: width,
             height: image.height,
             bitsPerComponent: 8,
             bytesPerRow: rowBytes,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return false }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: image.height))
@@ -520,7 +556,7 @@ final class CanvasBuffer {
         if count > 0, let base = activeBase {
             pixels.withUnsafeMutableBytes { _ = memcpy($0.baseAddress!, base, count) }
         }
-        return PixelBuffer(width: width, height: height, pixels: pixels)
+        return PixelBuffer(width: width, height: height, pixels: pixels, colorSpace: colorSpace)
     }
 
     /// 与一张 `PixelBuffer` 逐字节比较（单测 / 等值断言用）
@@ -565,7 +601,7 @@ final class CanvasBuffer {
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: rowBytes,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: colorSpace,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider,
             decode: nil,
@@ -614,7 +650,7 @@ final class CanvasBuffer {
                 }
             }
         }
-        return PixelBuffer(width: outW, height: outH, pixels: out).makeCGImage()
+        return PixelBuffer(width: outW, height: outH, pixels: out, colorSpace: colorSpace).makeCGImage()
     }
 }
 
@@ -651,7 +687,9 @@ enum ImageTranspose {
                 }
             }
         }
-        return PixelBuffer(width: outW, height: outH, pixels: pixels)
+        // 转置不改色彩空间：跟随源视图的色域（不知道就 DeviceRGB = 旧行为）
+        return PixelBuffer(width: outW, height: outH, pixels: pixels,
+                           colorSpace: source.colorSpace ?? CGColorSpaceCreateDeviceRGB())
     }
 
     /// CGImage 转置（小预览图换向用）：解码 → 转置 → 编码
@@ -660,7 +698,8 @@ enum ImageTranspose {
         let pixels = buffer.pixels
         return pixels.withUnsafeBufferPointer { buf -> CGImage? in
             let base = buf.baseAddress ?? CanvasView.emptyPointer
-            let view = CanvasView(base: base, width: buffer.width, height: buffer.height)
+            let view = CanvasView(base: base, width: buffer.width, height: buffer.height,
+                                  colorSpace: buffer.colorSpace)
             return transposed(view).makeCGImage()
         }
     }

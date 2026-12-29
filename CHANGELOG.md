@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+### 修复（导出 / 合成位图不再写死 DeviceRGB：P3 屏截图导出不再丢色域）
+
+- **导出 / 合成的输出上下文改用源图色彩空间**：抓屏源图（`ScreenSnapshot.previewImage`、选区裁剪图、窗口抓图、长截图流帧）带的是屏幕真实色域（Display P3 / 显示器 ICC），此前导出 / 合成的 `CGContext` 一律写死 `CGColorSpaceCreateDeviceRGB()`，CG 会按「源色域 → DeviceRGB」把像素转换一遍——输出色域变窄、像素值被改写，P3 屏截图导出后鲜艳颜色变淡。新增 `Domain/PixelColorSpace.swift`：源图有 RGB 色彩空间就原样透传（上下文与源图同色域 → CG 不做色彩转换，像素逐字节不变；输出 `CGImage.colorSpace` 带源色域，PNG / HEIC / TIFF / 剪贴板按 ICC 写出去），源图非 RGB / 拿不到时回退 `DeviceRGB`（与改动前完全一致）；多源合成按摆放顺序取第一张可透传的 RGB 色域，其它来源由 CG 转换到它（合成图只能有一个色域）
+  - 改动位置：`AnnotationRenderer.render`（烧标注 / 水印）；`AnnotationPainter` 马赛克取样小 context（跟随父上下文色域，父上下文没色域时跟随源图）；`MultiWindowCompose.compose` / `maskedImage`（窗口图优先于壁纸底板）；`CrossScreenCombine.compose`（按放置顺序取首张）；`ScreenCapturer.stitch`；`DesktopWallpaper`（壁纸底板沿用壁纸图色域）；`OutputTransform` + `PixelBuffer`（`init(cgImage:)` / `makeCGImage` / 旋转翻转 / 转置，整图旋转 / 翻转导出不再掉色域）；`CanvasBuffer`（新增 `colorSpace`，`replace(with:)` 的绘制上下文与 `makeCGImage` / `makePreviewCGImage` / `makeTransposedCGImage` / `toPixelBuffer` / `view` 都按画布色域）；`LongCaptureSession` / `LongCaptureController`（帧缓冲与画布沿用源帧色域，scratch 复用要求色域一致）；`ScreenRegionStreamCapturer`（流帧 CGImage 带 `CVPixelBuffer` 的色域）；`RecordingCompositor`（合成 context 跟随原帧色域，叠加层按原帧色域换算颜色、原帧像素原样保留）；`ThumbnailNotificationController`（缩略图沿用原图色域）。遮罩叠加层的 `overlayBitmapColorSpace`（窗口色域）是另一套，未动
+  - 行为变化：P3 / ICC 源图的以上路径输出 `CGImage.colorSpace` 由 `DeviceRGB` 变为源图色域、未绘制像素不再被转换；sRGB / DeviceRGB 源图输出色域与旧行为一致（`AnnotationPainterTests` 等原有逐像素断言未改动、全部通过）
+  - 测试：新增 `Tests/Domain/ExportColorSpaceTests.swift` 72 项（透传 / 回退规则、各渲染入口输出色域与 P3 像素逐字节不变、sRGB / DeviceRGB 回退、`CVPixelBuffer` 色彩附件、录制合成按帧色域绘制标注），全量 75 组 / 9409 项；`docs/TESTING.md` 已同步
+  - 未验证：真机 P3 / 自定义 ICC 屏端到端抓图导出（本次没跑真实抓屏，色域链路由构造的 P3 / ICC 测试图验证）；录制视频的编码色域（`AVAssetWriter` 输出设置 / 目标像素缓冲未加色彩标签，原帧没带色彩信息时仍按 DeviceRGB）；`AnnotationPainter` 高斯模糊的 CoreImage 中间色域未单独处理
+
+### 优化（导出渲染输出改用 mmap 画布：4K 一张 31.7MB 不再进堆 / footprint）
+
+- **`AnnotationRenderer` 的全幅输出从堆上 `CGContext(data: nil)` 改为 `CanvasBuffer`（mmap 临时文件）承载**：`CanvasBuffer` 新增 `makeRenderContext()`（在画布存储上建 RGBA8 预乘 `CGContext`，色域 = 画布色域）/ `finishRender()`（整幅标有效 + 异步回写），画完 `makeCGImage()` 零拷贝导出（导出图与画布共享映射存储，画布释放后图像照常可用）；建不出映射（极端尺寸）时退回原堆上 context / `ctx.makeImage()`，行为不变
+  - 实测（独立进程，3840×2160 Display P3 premultipliedLast 位图填满后读像素，`proc_pid_rusage` phys_footprint）：堆路径持图 +32.3MB（释放后回落）；临时文件 mmap 路径持图 +0.8MB（文件页不计 footprint）；两种路径导出像素一致
+  - 测试：`ExportColorSpaceTests` 覆盖 `makeRenderContext` / `finishRender`（画入与导出像素逐字节一致、带画布色域、非空画布拒绝再建）
+
 ## [1.0.80] - 2026-12-29
 
 ### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）

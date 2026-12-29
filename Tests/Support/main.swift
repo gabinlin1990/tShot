@@ -42,6 +42,7 @@ private let testRunners: [() -> Int] = [
     runOCRPanelLayoutTests,
     runMeasureAnnotationTests,
     runWatermarkTests,
+    runExportColorSpaceTests,
 ]
 var failedCount = 0
 for runner in testRunners {

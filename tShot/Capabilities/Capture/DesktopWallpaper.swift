@@ -16,13 +16,14 @@ enum DesktopWallpaper {
               let wallpaper = CGImageSourceCreateImageAtIndex(source, 0, options),
               wallpaper.width > 0, wallpaper.height > 0 else { return nil }
 
+        // 壁纸底板沿用壁纸图的 RGB 色彩空间（P3 / ICC 壁纸不被压到 DeviceRGB）；非 RGB → DeviceRGB（旧行为）
         guard let ctx = CGContext(
             data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: PixelColorSpace.output(for: wallpaper),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         ctx.interpolationQuality = .high

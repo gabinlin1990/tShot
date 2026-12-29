@@ -59,14 +59,16 @@ final class RecordingCompositor {
                    rowBytes)
         }
 
-        // 2. 在目标缓冲上建 CGContext，并翻成「左上原点、y 向下」的像素坐标
+        // 2. 在目标缓冲上建 CGContext，并翻成「左上原点、y 向下」的像素坐标。
+        //    色彩空间跟随原帧（帧自带 RGB 色域时，叠加的标注 / 按键颜色转换到这个色域；
+        //    第 1 步已把原帧像素原样拷进目标缓冲，这里不做画面转换）；帧没带色域 → DeviceRGB（旧行为）
         guard let context = CGContext(
             data: destinationBase,
             width: width,
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: destinationStride,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: PixelColorSpace.output(for: sourceBuffer),
             bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         ) else { return nil }
         context.translateBy(x: 0, y: CGFloat(height))

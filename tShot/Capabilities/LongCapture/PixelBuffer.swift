@@ -9,6 +9,9 @@ struct PixelBuffer: Equatable, Sendable {
     var height: Int
     /// 长度 = width * height * 4，顺序 R,G,B,A（A 预乘）
     var pixels: [UInt8]
+    /// 像素的色彩空间（RGBA 字节按它解释；导出成 CGImage 时挂到 `CGImage.colorSpace`）。
+    /// 默认 `DeviceRGB`（旧行为）；从 CGImage 解出的带源图 RGB 色彩空间（见 `PixelColorSpace`）。
+    var colorSpace: CGColorSpace
 
     /// 每行字节数（width * 4）；负数 / 溢出返回 nil（避免算术溢出 trap）
     static func rowByteCount(width: Int) -> Int? {
@@ -25,7 +28,8 @@ struct PixelBuffer: Equatable, Sendable {
         return overflow ? nil : bytes
     }
 
-    init(width: Int, height: Int, pixels: [UInt8]) {
+    init(width: Int, height: Int, pixels: [UInt8],
+         colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) {
         precondition(width >= 0 && height >= 0, "尺寸不能为负")
         guard let expected = Self.pixelByteCount(width: width, height: height) else {
             preconditionFailure("尺寸过大：width*height*4 溢出")
@@ -34,10 +38,12 @@ struct PixelBuffer: Equatable, Sendable {
         self.width = width
         self.height = height
         self.pixels = pixels
+        self.colorSpace = colorSpace
     }
 
     /// 用同一个颜色铺满；尺寸乘积溢出 / 非法返回 nil
-    init?(width: Int, height: Int, rgba: (r: UInt8, g: UInt8, b: UInt8, a: UInt8) = (255, 255, 255, 255)) {
+    init?(width: Int, height: Int, rgba: (r: UInt8, g: UInt8, b: UInt8, a: UInt8) = (255, 255, 255, 255),
+          colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) {
         guard let count = Self.pixelByteCount(width: width, height: height) else { return nil }
         var data = [UInt8](repeating: 0, count: count)
         var index = 0
@@ -48,7 +54,7 @@ struct PixelBuffer: Equatable, Sendable {
             data[index + 3] = rgba.a
             index += 4
         }
-        self.init(width: width, height: height, pixels: data)
+        self.init(width: width, height: height, pixels: data, colorSpace: colorSpace)
     }
 
     /// 某个像素在 pixels 数组里的字节下标（x 向右、y 向下，左上角为 0,0）。
@@ -73,13 +79,15 @@ struct PixelBuffer: Equatable, Sendable {
 // MARK: - 与 CGImage 互转
 
 extension PixelBuffer {
-    /// CGImage → 像素缓冲（左上原点、行优先；统一重绘成 sRGB 8 位 RGBA，别管源图什么格式）
+    /// CGImage → 像素缓冲（左上原点、行优先；统一重绘成 8 位 RGBA，别管源图什么格式）
+    /// 色彩空间沿用源图的 RGB 色彩空间（P3 源图不转换、像素值不变）；非 RGB → DeviceRGB（旧行为）
     init?(cgImage: CGImage) {
         let w = cgImage.width
         let h = cgImage.height
         guard w > 0, h > 0,
               let count = Self.pixelByteCount(width: w, height: h), count > 0,
               let rowBytes = Self.rowByteCount(width: w) else { return nil }
+        let space = PixelColorSpace.output(for: cgImage)
 
         // 不先补零再覆盖：直接拿未初始化的缓冲让 CGContext 画满（每帧省一次 8MB 的清零写）
         var drawn = false
@@ -91,7 +99,7 @@ extension PixelBuffer {
                       height: h,
                       bitsPerComponent: 8,
                       bytesPerRow: rowBytes,
-                      space: CGColorSpaceCreateDeviceRGB(),
+                      space: space,
                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                   ) else { return }
             // CGContext 坐标 y 向上：画进去之后内存第 0 行仍是图像顶部
@@ -100,7 +108,7 @@ extension PixelBuffer {
             drawn = true
         }
         guard drawn else { return nil }
-        self.init(width: w, height: h, pixels: data)
+        self.init(width: w, height: h, pixels: data, colorSpace: space)
     }
 
     /// 像素缓冲 → CGImage（最终产出长图时用）。**不复制像素**：
@@ -138,7 +146,7 @@ extension PixelBuffer {
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: rowBytes,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: colorSpace,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider,
             decode: nil,

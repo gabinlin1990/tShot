@@ -375,13 +375,15 @@ enum AnnotationPainter {
         let blockPx = max(2, blockSize * scale)
         let smallWidth = max(1, Int((clipped.width / blockPx).rounded(.up)))
         let smallHeight = max(1, Int((clipped.height / blockPx).rounded(.up)))
+        // 取样小图用父上下文的色彩空间（没有就跟随源图；都拿不到才回退 DeviceRGB）：
+        // 与父上下文同色域时画回去不做色彩转换，马赛克色块与周围像素色值一致
         guard let smallContext = CGContext(
             data: nil,
             width: smallWidth,
             height: smallHeight,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: context.colorSpace ?? PixelColorSpace.output(for: image),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return }
 
