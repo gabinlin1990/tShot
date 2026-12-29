@@ -12,13 +12,18 @@ import UniformTypeIdentifiers
 /// - 只在临时目录写文件；失败时删掉半成品再抛错，原文件保持可用
 enum RecordingTrimmer {
     /// 按各保留段裁剪 / 拼接：返回指向新临时文件的结果（全程未裁剪时原样返回）
+    /// - Parameters:
+    ///   - destination: 输出路径（默认在原文件同目录生成 `tShot-trim-<UUID>.<ext>`；导出 helper 传自己指定的路径）
+    ///   - onProgress: 进度回调（0...1，目前只在 GIF / HEIC 动图逐帧写出时上报；可空）
     static func trimmed(_ result: RecordingResult,
                         trim: RecordingTrim,
-                        format: VideoFormat) async throws -> RecordingResult {
+                        format: VideoFormat,
+                        destination: URL? = nil,
+                        onProgress: (@Sendable (Double) -> Void)? = nil) async throws -> RecordingResult {
         let clamped = trim.clamped(to: result.duration)
         guard !clamped.isFull(duration: result.duration) else { return result }
 
-        let destination = result.url
+        let destination = destination ?? result.url
             .deletingLastPathComponent()
             .appendingPathComponent("tShot-trim-\(UUID().uuidString).\(format.fileExtension)")
         do {
@@ -28,7 +33,7 @@ enum RecordingTrimmer {
                                   segments: clamped.segments, format: format)
             case .gif, .heics:
                 try trimAnimatedImage(source: result.url, destination: destination,
-                                      segments: clamped.segments, format: format)
+                                      segments: clamped.segments, format: format, onProgress: onProgress)
             }
         } catch {
             try? FileManager.default.removeItem(at: destination)
@@ -133,7 +138,9 @@ enum RecordingTrimmer {
 
     /// 按保留段重写动图（GIF / HEIC 图像序列）：读原帧 + 每帧延迟，只保留与各段重叠的部分（边界帧按重叠时长截断），
     /// 各段按时间顺序接在一起；累计时长按容器精度量化（GIF 1/100 秒；HEIC 序列 0.1 秒），循环次数沿用原动图。
-    private static func trimAnimatedImage(source: URL, destination: URL, segments: [RecordingTrimSegment], format: VideoFormat) throws {
+    private static func trimAnimatedImage(source: URL, destination: URL, segments: [RecordingTrimSegment],
+                                          format: VideoFormat,
+                                          onProgress: (@Sendable (Double) -> Void)? = nil) throws {
         guard let container = AnimatedImageContainer.resolve(format) else {
             throw RecordingError.trimFailed(L10n.t("裁剪不支持 %@ 格式的动图", "Trimming does not support %@ animations", String(describing: format.displayName)))
         }
@@ -192,7 +199,7 @@ enum RecordingTrimmer {
         CGImageDestinationSetProperties(imageDestination, [
             container.dictionaryKey: [container.loopKey: loopCount] as [String: Any]
         ] as CFDictionary)
-        for frame in framePlan {
+        for (position, frame) in framePlan.enumerated() {
             // destination 已按 framePlan.count 预声明帧数（HEICS 要求精确帧数）：解码失败必须显式抛错，
             // 不能默默少写一帧导致 finalize 失败或帧数对不上
             let added: Bool = autoreleasepool {
@@ -214,6 +221,7 @@ enum RecordingTrimmer {
                     String(describing: frame.index)
                 ))
             }
+            onProgress?(Double(position + 1) / Double(framePlan.count))
         }
         guard CGImageDestinationFinalize(imageDestination) else {
             throw RecordingError.trimFailed(L10n.t("动图收尾失败", "Failed to finish the animation"))

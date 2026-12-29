@@ -260,6 +260,8 @@ class SelectionView: NSView {
     var watermarkLayerRenderKey: WatermarkLayerRenderKey?
     var chromeLayerRenderKey: ChromeLayerRenderKey?
     var tooltipLayerRenderKey: TooltipLayerRenderKey?
+    /// 上一帧离屏叠加层位图用的色域：窗色域变了（换屏 / 视图晚于首次渲染才进窗口）要清掉渲染键按新色域重画
+    var overlayBitmapColorSpace: CGColorSpace?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

@@ -304,4 +304,8 @@ final class tShotHarnessTests: XCTestCase {
     func testWatermark() {
         XCTAssertEqual(runWatermarkTests(), 0, "水印断言有失败")
     }
+
+    func testExportHelper() {
+        XCTAssertEqual(runExportHelperTests(), 0, "导出 helper（--export-helper 协议 / 生命周期 / 导出任务）断言有失败")
+    }
 }

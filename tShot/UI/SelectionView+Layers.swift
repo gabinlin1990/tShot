@@ -262,6 +262,16 @@ extension SelectionView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        // 窗色域变了（换屏 / 首次渲染时视图还没进窗口）→ 之前画的叠加层位图色域不匹配，
+        // 清掉渲染键让下面按新色域重画，否则 CA 又要对旧位图做整幅色域转换复制
+        let bitmapSpace = Self.overlayBitmapColorSpace(for: window)
+        if overlayBitmapColorSpace != bitmapSpace {
+            overlayBitmapColorSpace = bitmapSpace
+            annotationLayerRenderKey = nil
+            watermarkLayerRenderKey = nil
+            chromeLayerRenderKey = nil
+            tooltipLayerRenderKey = nil
+        }
         let boundsRect = bounds
         let highlight = crossScreenHighlight ?? selection
         let hasHighlight = !highlight.isNull && !highlight.isEmpty
@@ -739,20 +749,51 @@ extension SelectionView {
         }
     }
 
-    /// 把局部内容画进一块按 box 裁剪的离屏位图（box 为视图坐标，scale 为 backing scale）
-    func renderBitmap(box: CGRect, scale: CGFloat, draw: () -> Void) -> CGImage? {
-        let pixelWidth = max(Int((box.width * scale).rounded(.up)), 1)
-        let pixelHeight = max(Int((box.height * scale).rounded(.up)), 1)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
+    /// 离屏叠加层位图该用的色域：跟随视图所在窗口的色域（= CA 合成这块窗口内容时解释图层内容的色域）。
+    ///
+    /// 为什么不能写死 sRGB（`fe6cff4` 之后的回归）：遮罩窗口的色域现在跟随所在屏的显示器 ICC 色域
+    /// （`MaskWindow.colorSpace = screen.colorSpace`）。窗口色域 ≠ 位图色域时，CoreAnimation 在
+    /// `Layer::prepare_contents` 里会为色域转换把整幅位图复制一份（`CA::Render::copy_image` →
+    /// `CGContextDrawImage`，见 malloc_history）——遮罩里一拖出选区就有 chrome 层位图（工具栏那块
+    /// 约 2240×1296@2x），于是 `Malloc Large (empty)` 多 11.6MB、拖选峰值多 ~33MB、Esc 后残留多 ~11MB。
+    /// 直接按窗口色域画，CA 拿到的位图与窗口同色域 → 不做转换、零拷贝合成；颜色由 CG 的色彩管理
+    /// 从 sRGB 换算到窗口色域，观感与「sRGB 位图 → CA 转换」等价。历史编辑窗口（普通 NSWindow，
+    /// 默认色域 = 所在屏色域）也按同一口径走，不受影响。
+    /// 取不到窗色域（视图还没进窗口等）、色域不是 RGB、或建不出 8 位 RGBA context 时回退 sRGB。
+    static func overlayBitmapColorSpace(for window: NSWindow?) -> CGColorSpace {
+        let windowSpace = window?.colorSpace?.cgColorSpace ?? window?.screen?.colorSpace?.cgColorSpace
+        if let windowSpace, windowSpace.model == .rgb, windowSpace.numberOfComponents == 3 {
+            return windowSpace
+        }
+        return CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    }
+
+    /// 按给定色域建一块 8 位预乘 RGBA 离屏位图 context；非常规色域建不出来时回退 sRGB
+    static func makeOverlayBitmapContext(width: Int, height: Int, colorSpace: CGColorSpace) -> CGContext? {
+        func make(_ space: CGColorSpace) -> CGContext? {
+            CGContext(
                 data: nil,
-                width: pixelWidth,
-                height: pixelHeight,
+                width: width,
+                height: height,
                 bitsPerComponent: 8,
                 bytesPerRow: 0,
                 space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else { return nil }
+            )
+        }
+        if let ctx = make(colorSpace) { return ctx }
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return make(sRGB)
+    }
+
+    /// 把局部内容画进一块按 box 裁剪的离屏位图（box 为视图坐标，scale 为 backing scale）
+    func renderBitmap(box: CGRect, scale: CGFloat, draw: () -> Void) -> CGImage? {
+        let pixelWidth = max(Int((box.width * scale).rounded(.up)), 1)
+        let pixelHeight = max(Int((box.height * scale).rounded(.up)), 1)
+        let space = Self.overlayBitmapColorSpace(for: window)
+        guard let ctx = Self.makeOverlayBitmapContext(width: pixelWidth, height: pixelHeight, colorSpace: space) else {
+            return nil
+        }
         ctx.clear(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: -box.minX, y: -box.minY)
