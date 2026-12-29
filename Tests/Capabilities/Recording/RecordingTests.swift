@@ -73,6 +73,14 @@ private final class MockWriter: VideoFrameWriting {
     var cancelled = false
     var onCancel: (() -> Void)?
     var finishResult: RecordingResult?
+    /// start 成功跑完后 signal（写入器与抓屏流并发起步：流进入 start 时写入器可能还在后台任务里，
+    /// 测试要查「启动中」的写入器状态先等这一下）
+    private let startedSemaphore = DispatchSemaphore(value: 0)
+
+    /// 等写入器 start 成功跑完（最多 5 秒）
+    func waitUntilStarted() -> Bool {
+        startedSemaphore.wait(timeout: .now() + 5) == .success
+    }
 
     func start(writingTo url: URL, pixelSize: RecordingPixelSize, frameRate: Int, includesAudio: Bool, format: VideoFormat) throws {
         if let startError { throw startError }
@@ -81,6 +89,7 @@ private final class MockWriter: VideoFrameWriting {
         startedFrameRate = frameRate
         startedIncludesAudio = includesAudio
         startedFormat = format
+        startedSemaphore.signal()
     }
 
     func append(_ sampleBuffer: CMSampleBuffer) {
@@ -547,7 +556,7 @@ func runRecordingTests() -> Int {
     tb.expect(invalidWriter.startedURL == nil, "无效 region 不启动写入器")
     tb.expect(!invalidRecorder.isRecording, "无效 region 后仍未录制")
 
-    // 3) 写入器启动失败 → 原样抛出，状态保持未录制、流不启动
+    // 3) 写入器启动失败 → 原样抛出，状态保持未录制；流与写入器并发起步，已起的流要回滚停掉
     let wFailWriter = MockWriter()
     wFailWriter.startError = RecordingError.writerFailed("磁盘满了")
     let wFailStream = MockStream()
@@ -557,7 +566,8 @@ func runRecordingTests() -> Int {
     } else {
         tb.expect(false, "写入器失败应该抛错")
     }
-    tb.expectEqual(wFailStream.startCount, 0, "写入器失败不启动流")
+    tb.expect(wFailStream.startCount <= 1, "写入器失败时流最多并发起步一次")
+    tb.expectEqual(wFailStream.stopCount, wFailStream.startCount, "写入器失败：已并发启动的流回滚停掉（start/stop 配对）")
     tb.expect(!wFailRecorder.isRecording, "写入器失败后仍未录制")
 
     // 4) 流启动失败 → 写入器被 cancel，状态回到未录制
@@ -760,6 +770,7 @@ func runRecordingTests() -> Int {
         tb.expect(gatedStream.waitUntilStartEntered(), "启动中：start 卡在 await stream.start")
         tb.expect(gatedMic.startCount == 1, "启动中：麦克风已启动")
         tb.expect(gatedCamera.startCount == 1, "启动中：摄像头已启动")
+        tb.expect(gatedWriter.waitUntilStarted(), "启动中：写入器并发起步已完成（与卡住的流同时在飞）")
         tb.expect(gatedWriter.startedURL == outputURL, "启动中：写入器已启动")
         tb.expect(!gatedRecorder.isRecording, "启动中：isRecording 仍为 false")
 

@@ -185,6 +185,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runRecordingTests(), 0, "录屏断言有失败")
     }
 
+    func testRecordingStartConcurrency() {
+        XCTAssertEqual(runRecordingStartConcurrencyTests(), 0, "录屏起步并发断言有失败")
+    }
+
     func testRecordingAudio() {
         XCTAssertEqual(runRecordingAudioTests(), 0, "录音混音断言有失败")
     }

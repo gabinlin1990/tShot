@@ -241,6 +241,7 @@ swiftc -O \
   Tests/Domain/AccessibilityItemsTests.swift \
   Tests/Domain/AccessibilityAuditTests.swift \
   Tests/Capabilities/Recording/RecordingTests.swift \
+  Tests/Capabilities/Recording/RecordingStartConcurrencyTests.swift \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \
   Tests/Capabilities/Recording/RecordingTimelineTests.swift \
   Tests/Capabilities/Recording/RecordHelperTests.swift \
