@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（OCR 失败提示期间不再攥住整屏快照）
+
+- **OCR 失败弹窗不再阻塞在仍持有选区图的栈帧里**：`OCRSelectionService` 识别结束（没识别到文字 / 引擎报错 / 精确档失败 / 超时降级后快速档也失败 / 选区为空）时，先经 `OCRImageBox`（`Domain/OCRImageBox.swift`）显式放掉选区图，再把错误文案延后到下一轮主循环交付（`DispatchQueue.main.async`），等发起识别的 Task 栈帧退出后才回调上层弹模态 `NSAlert`。此前选区裁剪图对整屏冻结快照是共享 provider（4K 约 32MB），`runModal` 阻塞主线程期间选区图随 Task 栈帧一直活到弹窗关闭；成功路径（结果浮窗、复制 / 翻译、超时降级的「精确识别」重试）行为与回调顺序不变；超时降级后快速档也失败时顺带取消已无人等待的后台精确档任务
+- 测试：新增 `OCRImageBoxTests` 16 项，全量 72 组 / 8978 项；`docs/TESTING.md` 已同步计数与说明
+
 ### 优化（每次截图后不再多留一块整屏 purgeable 缓冲）
 
 - **遮罩底图直接写图层 backing，不再让 CoreGraphics 另建整屏解码 / 转换缓冲**：`SnapshotLayer.draw(in:)` 新增直写路径（`writePixels(of:into:)`）——把快照 mmap 里的原始像素按「整块 backing、1:1 像素、8 位 32bpp、`bitmapInfo` 完全一致」逐行 `memcpy` 进 `ctx.data`；抓屏带显示器 ICC 描述、图层 backing 是 sRGB 时改用 Accelerate（`vImageConverter_CreateWithCGImageFormat` + `vImageConvert_AnyToAny`）就地转换后写进同一块内存。有平移 / 缩放 / 裁剪 / 格式不一致 / 转换失败时一律回退原来的 `CGContext.draw(image:)`，行为不变

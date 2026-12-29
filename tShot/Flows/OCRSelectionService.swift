@@ -46,7 +46,8 @@ final class OCRSelectionService {
                    onError: @escaping (String) -> Void) {
         guard !isRunning else { return }
         guard let cropped = croppedImage else {
-            onError(L10n.t("选区里没有可识别的画面（选区太小或超出屏幕）。", "The selection has nothing recognizable (too small or off-screen)."))
+            Self.deliverError(L10n.t("选区里没有可识别的画面（选区太小或超出屏幕）。", "The selection has nothing recognizable (too small or off-screen)."),
+                              to: onError)
             return
         }
 
@@ -73,14 +74,24 @@ final class OCRSelectionService {
                                    screen: NSScreen?,
                                    onSuccess: (() -> Void)?,
                                    onError: @escaping (String) -> Void) {
+        let box = OCRImageBox(cropped)
         Task { @MainActor in
             defer { self.isRunning = false }
+            let outcome: Result<OCRResult, Error>
             do {
-                let result = try await OCRService.live.recognizeText(in: cropped, options: options)
-                OCRProgressHUD.shared.hide()
+                outcome = .success(try await Self.recognize(box, options: options))
+            } catch {
+                outcome = .failure(error)
+            }
+            // 识别已结束：先把选区图放掉再往下走——下面可能弹模态错误框（runModal 阻塞主线程），
+            // 不能让它攥着整屏快照的 provider（见 OCRImageBox 注释）
+            box.release()
+            OCRProgressHUD.shared.hide()
+            switch outcome {
+            case .success(let result):
                 let shown = result.displayText
                 if shown.isEmpty {
-                    onError(Self.noTextMessage)
+                    Self.deliverError(Self.noTextMessage, to: onError)
                 } else {
                     self.present(text: shown, level: options.level, screen: screen,
                                  linkURL: result.openableURL,
@@ -88,9 +99,8 @@ final class OCRSelectionService {
                                  barcodeNotice: result.barcodeNotice)
                     onSuccess?()
                 }
-            } catch {
-                OCRProgressHUD.shared.hide()
-                onError(Self.errorMessage(error))
+            case .failure(let error):
+                Self.deliverError(Self.errorMessage(error), to: onError)
             }
         }
     }
@@ -101,17 +111,20 @@ final class OCRSelectionService {
                                        screen: NSScreen?,
                                        onSuccess: (() -> Void)?,
                                        onError: @escaping (String) -> Void) {
-        let accurateTask = Task { try await OCRService.live.recognizeText(in: cropped, options: options) }
+        let box = OCRImageBox(cropped)
+        let accurateTask = Task { try await Self.recognize(box, options: options) }
         Task { @MainActor in
             defer { self.isRunning = false }
             let first = await Self.waitForFirstResponse(of: accurateTask,
                                                          timeout: OCRFirstResponsePolicy.fallbackDelay)
             switch first {
             case .completed(let result):
+                // 精确档已出结果：选区图不再需要（后面可能弹模态错误框，别攥着整屏快照）
+                box.release()
                 OCRProgressHUD.shared.hide()
                 let shown = result.displayText
                 if shown.isEmpty {
-                    onError(Self.noTextMessage)
+                    Self.deliverError(Self.noTextMessage, to: onError)
                 } else {
                     self.present(text: shown, level: .accurate, screen: screen,
                                  linkURL: result.openableURL,
@@ -120,17 +133,18 @@ final class OCRSelectionService {
                     onSuccess?()
                 }
             case .failed(let message):
+                box.release()
                 OCRProgressHUD.shared.hide()
-                onError(message)
+                Self.deliverError(message, to: onError)
             case .timedOut:
                 // 降级：先用快速档出结果（约 0.1 秒）；精确档任务留着，点「精确识别」直接用
                 var fastOptions = options
                 fastOptions.level = .fast
                 do {
-                    let fastResult = try await OCRService.live.recognizeText(in: cropped, options: fastOptions)
+                    let fastResult = try await Self.recognize(box, options: fastOptions)
                     OCRProgressHUD.shared.hide()
                     self.pendingAccurateTask = accurateTask
-                    self.fallbackCropped = cropped
+                    self.fallbackCropped = box.current
                     self.fallbackOptions = options
                     self.present(text: fastResult.displayText, level: .fast, screen: screen,
                                  canRefine: true, linkURL: fastResult.openableURL,
@@ -138,11 +152,31 @@ final class OCRSelectionService {
                                  barcodeNotice: fastResult.barcodeNotice)
                     onSuccess?()
                 } catch {
+                    // 快速档也失败：后台精确档已没人要它的结果了 → 取消；
+                    // 选区图先放掉再交付错误（错误提示是模态，别让它攥着整屏快照）
+                    accurateTask.cancel()
+                    box.release()
                     OCRProgressHUD.shared.hide()
-                    onError(Self.errorMessage(error))
+                    Self.deliverError(Self.errorMessage(error), to: onError)
                 }
             }
         }
+    }
+
+    /// 用盒里的选区图跑一次识别：图只在这次调用的栈帧里拿个强引用（调用返回即释放），
+    /// 盒子本身不在这里放——降级路径还要靠它留住图给「精确识别」重试。
+    private static func recognize(_ box: OCRImageBox, options: OCROptions) async throws -> OCRResult {
+        guard let image = box.current else { throw CancellationError() }
+        return try await OCRService.live.recognizeText(in: image, options: options)
+    }
+
+    /// 错误文案一律延后到下一轮主循环再交给上层：让发起识别的 Task 栈帧先退出、选区图已放掉。
+    ///
+    /// 为什么不能直接回调：失败时上层会弹模态 `NSAlert`（`runModal` 长时间阻塞主线程，锁屏下甚至关不掉）。
+    /// 若在识别 Task 里直接 `onError`，阻塞的栈帧还攥着选区图（引用整屏冻结快照的 mmap，4K 约 32MB），
+    /// 弹窗期间这 32MB 一直释放不掉。
+    private static func deliverError(_ message: String, to onError: @escaping (String) -> Void) {
+        DispatchQueue.main.async { onError(message) }
     }
 
     /// 用户点「精确识别」：复用后台还在跑的精确任务；上次已经失败/没有任务就重新发起一次

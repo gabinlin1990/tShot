@@ -9,7 +9,7 @@ private let testRunners: [() -> Int] = [
     runStitchTests, runBlockRegistrationTests, runLongCaptureSessionTests,
     runLongCaptureCaptureTests, runLongCaptureStreamTests, runLongCapturePreviewLayoutTests,
     runCanvasBufferTests,
-    runOCRCropTests, runAnnotationPainterTests, runDocumentModelTests,
+    runOCRCropTests, runOCRImageBoxTests, runAnnotationPainterTests, runDocumentModelTests,
     runToolbarLayoutTests, runScreenshotOutputTests, runStylePersistenceTests,
     runUsageRankingTests,
     runSelectionInteractionTests, runSelectionDragStateTests, runSelectionTooltipStateTests,
