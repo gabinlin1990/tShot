@@ -127,30 +127,33 @@ enum SelectionToolbarPainter {
 
         let style = state.style
 
-        // 预设颜色圆点
+        // 预设颜色圆点（半透明中性描边托底：浅 / 深色面板上白点、浅色点都有边界；选中圈用主题强调色）
         for (index, rect) in layout.colorRects.enumerated() where colors.indices.contains(index) {
             let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
             colors[index].setFill()
             dot.fill()
+            let outline = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
+            outline.lineWidth = SelectionAccentColor.neutralOutlineWidth
+            SelectionAccentColor.neutralOutline.setStroke()
+            outline.stroke()
             if colors[index].isEqual(style.color) {
-                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-                ring.lineWidth = palette.options.increaseContrast ? 2.5 : 1.5
-                palette.textPrimary.setStroke()
-                ring.stroke()
+                drawSelectionRing(in: rect, palette: palette)
             }
         }
 
-        // 自定义颜色（色盘）按钮：显示当前颜色
+        // 自定义颜色（色盘）按钮：彩虹环 + 中间当前颜色圆点 + 「＋」
+        // （彩虹环按色相分段用 `rgbFromHSV` 画，不引新框架；当前颜色上的「＋」按亮度自适应深 / 白）
         if let rect = layout.customColorRect {
-            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
+            drawRainbowRing(in: rect, active: state.isPickerOpen, palette: palette)
+            let innerRect = rect.insetBy(dx: 5.5, dy: 5.5)
+            let dot = NSBezierPath(ovalIn: innerRect)
             style.color.setFill()
             dot.fill()
-            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-            ring.lineWidth = state.isPickerOpen ? 2.5 : 1.2
-            (state.isPickerOpen ? palette.textPrimary : palette.textSecondary).setStroke()
-            ring.stroke()
-            // 中间一个小「＋」，区别于纯色点
-            drawCenteredText("+", in: rect, color: NSColor(calibratedWhite: 0, alpha: 0.65))
+            let edge = NSBezierPath(ovalIn: innerRect)
+            edge.lineWidth = state.isPickerOpen ? 1.4 : 0.9
+            (state.isPickerOpen ? SelectionAccentColor.accent : SelectionAccentColor.neutralOutline).setStroke()
+            edge.stroke()
+            drawCenteredText("+", in: rect, color: SelectionAccentColor.contrastTint(for: style.color))
         }
 
         // 字体按钮（文本工具）：显示当前字体家族，点了弹系统字体菜单
@@ -353,13 +356,74 @@ enum SelectionToolbarPainter {
         }
     }
 
+    // MARK: - 选中圈 / 彩虹环（主题强调色，不依赖深 / 浅色面板）
+
+    /// 选中圈：主题强调色、半透明深色垫底（浅 / 深面板上都立得住；Increase Contrast 加粗）
+    private static func drawSelectionRing(in rect: CGRect, palette: PanelStyle.Palette) {
+        // 垫底：先把深色半透明圈描在下面，浅色面板上强调色边也有对比
+        let underlay = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+        underlay.lineWidth = (palette.options.increaseContrast ? SelectionAccentColor.contrastRingWidth
+            : SelectionAccentColor.ringWidth) + 1.6
+        NSColor(calibratedWhite: 0, alpha: 0.38).setStroke()
+        underlay.stroke()
+        let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+        ring.lineWidth = palette.options.increaseContrast ? SelectionAccentColor.contrastRingWidth
+            : SelectionAccentColor.ringWidth
+        SelectionAccentColor.accent.setStroke()
+        ring.stroke()
+    }
+
+    /// 工具栏自定义颜色按钮的彩虹环：按色相分段用 `rgbFromHSV` 画（48 段），不引入新框架。
+    /// 色盘打开时环更粗并外加一圈主题强调色。
+    private static func drawRainbowRing(in rect: CGRect, active: Bool, palette: PanelStyle.Palette) {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let outerRadius = min(rect.width, rect.height) / 2 - 0.5
+        let thickness: CGFloat = palette.options.increaseContrast ? 2.6 : (active ? 2.6 : 1.9)
+        let ringRadius = outerRadius - thickness / 2
+        let segments = SelectionAccentColor.rainbowSegmentCount
+        let step = 360.0 / CGFloat(segments)
+        for index in 0..<segments {
+            let start = CGFloat(index) * step - 90
+            let end = start + step + 1.2   // 段间轻微重叠，避免接缝露底
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: center, radius: ringRadius, startAngle: start, endAngle: end)
+            arc.lineWidth = thickness
+            arc.lineCapStyle = .butt
+            SelectionAccentColor.rainbowColor(at: index).setStroke()
+            arc.stroke()
+        }
+        if active {
+            let halo = NSBezierPath(ovalIn: rect.insetBy(dx: 0.3, dy: 0.3))
+            halo.lineWidth = 1.4
+            SelectionAccentColor.accent.setStroke()
+            halo.stroke()
+        }
+    }
+
     // MARK: - 色盘面板
 
     static func drawPicker(_ layout: SelectionPickerLayout, hue: CGFloat, saturation: CGFloat, value: CGFloat,
-                           recentColors: [NSColor] = [], styleCombos: [PickerComboSwatch] = []) {
+                           recentColors: [NSColor] = [], styleCombos: [PickerComboSwatch] = [],
+                           presets: [NSColor] = PickerPresetPalette.colors,
+                           currentColor: NSColor? = nil) {
         // 底板：与工具栏 / 通知统一的面板外观
         let palette = PanelStyle.currentPalette
         PanelStyle.fillPanel(in: layout.frame, palette: palette)
+
+        // 多彩预设色块（一排 12 个）：点一下套用并收起色盘；当前色对应块用主题强调色圈出
+        for (index, rect) in layout.presetSwatchRects.enumerated() where presets.indices.contains(index) {
+            let color = presets[index]
+            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            color.setFill()
+            dot.fill()
+            let outline = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            outline.lineWidth = SelectionAccentColor.neutralOutlineWidth
+            SelectionAccentColor.neutralOutline.setStroke()
+            outline.stroke()
+            if let currentColor, ToolStyleStore.colorsEqual(color, currentColor) {
+                drawSelectionRing(in: rect, palette: palette)
+            }
+        }
 
         // 本工具常用样式胶囊：色点 + 大小文字，点一下同时套颜色和大小
         for (index, rect) in layout.styleComboRects.enumerated() where styleCombos.indices.contains(index) {
@@ -378,7 +442,7 @@ enum SelectionToolbarPainter {
             drawCenteredText(formatLineWidth(combo.size), in: textRect, color: palette.textSecondary, size: 10)
         }
 
-        // 常用色色块：面板底部一行，点一下套用
+        // 常用色色块：面板底部一行，点一下套用；当前色对应块用主题强调色圈出
         for (index, rect) in layout.recentSwatchRects.enumerated() where recentColors.indices.contains(index) {
             let color = recentColors[index]
             let dot = NSBezierPath(ovalIn: rect)
@@ -386,8 +450,11 @@ enum SelectionToolbarPainter {
             dot.fill()
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
             ring.lineWidth = 1
-            palette.textSecondary.setStroke()
+            SelectionAccentColor.neutralOutline.setStroke()
             ring.stroke()
+            if let currentColor, ToolStyleStore.colorsEqual(color, currentColor) {
+                drawSelectionRing(in: rect, palette: palette)
+            }
         }
 
         // 色相-饱和度圆盘
@@ -395,7 +462,7 @@ enum SelectionToolbarPainter {
             image.draw(in: layout.wheelRect)
         }
 
-        // 圆盘上的当前位置圈
+        // 圆盘上的当前位置圈：主题强调色外圈 + 白圈（任意色相上都看得清）
         let center = layout.wheelCenter
         let radius = layout.wheelRadius
         let angle = hue * 2 * .pi
@@ -403,13 +470,16 @@ enum SelectionToolbarPainter {
             x: center.x + cos(angle) * saturation * radius,
             y: center.y + sin(angle) * saturation * radius
         )
-        let marker = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 5, y: markerPoint.y - 5, width: 10, height: 10))
-        marker.lineWidth = 2
-        NSColor.white.setStroke()
+        let marker = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 6.5, y: markerPoint.y - 6.5,
+                                                 width: 13, height: 13))
+        marker.lineWidth = palette.options.increaseContrast ? SelectionAccentColor.contrastRingWidth
+            : SelectionAccentColor.ringWidth
+        SelectionAccentColor.accent.setStroke()
         marker.stroke()
-        let markerInner = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 3, y: markerPoint.y - 3, width: 6, height: 6))
-        markerInner.lineWidth = 1
-        NSColor(calibratedWhite: 0, alpha: 0.6).setStroke()
+        let markerInner = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 4.5, y: markerPoint.y - 4.5,
+                                                      width: 9, height: 9))
+        markerInner.lineWidth = 1.5
+        NSColor.white.setStroke()
         markerInner.stroke()
 
         // 明度条（上亮下暗）

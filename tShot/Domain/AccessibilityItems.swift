@@ -71,6 +71,8 @@ struct AccessibilityItem: Equatable {
         case pickerAdjust(PickerChannel)
         /// 色盘底部的常用色色块：点一下套用该颜色
         case pickerPickRecentColor(Int)
+        /// 色盘里的多彩预设色块：点一下套用该颜色并收起色盘
+        case pickerPickPresetColor(Int)
         /// 色盘里的本工具常用样式胶囊（颜色 + 大小）：点一下同时套用
         case pickerPickStyleCombo(Int)
         /// 长截图预览面板按钮
@@ -1027,6 +1029,25 @@ enum AccessibilityItems {
                 value: "\(hexString(combo.color)) · \(sizeLabel)",
                 frame: rect,
                 action: .pickerPickStyleCombo(index)
+            ))
+        }
+        return items
+    }
+
+    /// 色盘里的一排多彩预设色块（点一下套用该颜色并收起色盘）：标签「预设色：<颜色名>」/ HEX 值 / 套用动作
+    static func pickerPresetItems(layout: SelectionPickerLayout,
+                                  presets: [NSColor] = PickerPresetPalette.colors) -> [AccessibilityItem] {
+        var items: [AccessibilityItem] = []
+        for (index, rect) in layout.presetSwatchRects.enumerated() where presets.indices.contains(index) {
+            let name = PickerPresetPalette.name(at: index)
+                ?? L10n.t("预设色", "Preset color") + " \(index + 1)"
+            items.append(AccessibilityItem(
+                id: "picker.preset.\(index)",
+                role: .button,
+                label: L10n.t("预设色：%@", "Preset color: %@", name),
+                value: hexString(presets[index]),
+                frame: rect,
+                action: .pickerPickPresetColor(index)
             ))
         }
         return items

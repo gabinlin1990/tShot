@@ -10,13 +10,15 @@ enum CaptureOutputWork {
     /// 暂存库写盘串行队列（CaptureFlowController 与 LongCaptureController 共用）
     static let shelfQueue = DispatchQueue(label: "tShot.capture.shelf.write", qos: .utility)
 
-    /// 后台编码并原子写入文件（`ScreenshotOutput.write` 内部 ImageIO 编码 + 临时文件替换）
+    /// 后台编码并原子写入文件（`ScreenshotOutput.write` 内部 ImageIO 编码 + 临时文件替换）。
+    /// 写盘前按当前「导出装饰」设置套装饰（默认 `.none` 直接返回原图；只影响写文件，剪贴板 / 贴图 / 暂存不变）。
     static func writeImage(_ image: CGImage, to url: URL,
                            format: ImageFormat, quality: ImageQuality) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    try ScreenshotOutput.write(image, to: url, format: format, quality: quality)
+                    let output = ExportDecorator.decorate(image, preferences: OutputPreferencesStore.load())
+                    try ScreenshotOutput.write(output, to: url, format: format, quality: quality)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -25,7 +27,8 @@ enum CaptureOutputWork {
         }
     }
 
-    /// 后台自动保存到默认目录（重名自动 -2/-3；security-scoped 访问与编码 / 写盘一起在后台）
+    /// 后台自动保存到默认目录（重名自动 -2/-3；security-scoped 访问与编码 / 写盘一起在后台）。
+    /// 写盘前按当前「导出装饰」设置套装饰（只影响这次写文件；调用方手里的原图不变）。
     static func autoSave(_ image: CGImage, in directory: URL,
                          format: ImageFormat, quality: ImageQuality,
                          template: String?, context: FileNameContext) async throws -> URL {
@@ -34,7 +37,8 @@ enum CaptureOutputWork {
                 let didAccess = directory.startAccessingSecurityScopedResource()
                 defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
                 do {
-                    let url = try ScreenshotOutput.autoSave(image, in: directory,
+                    let output = ExportDecorator.decorate(image, preferences: OutputPreferencesStore.load())
+                    let url = try ScreenshotOutput.autoSave(output, in: directory,
                                                             format: format, quality: quality,
                                                             template: template, context: context)
                     continuation.resume(returning: url)

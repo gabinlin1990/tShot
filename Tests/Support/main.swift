@@ -44,6 +44,8 @@ private let testRunners: [() -> Int] = [
     runWatermarkTests,
     runFontCatalogTests,
     runExportColorSpaceTests,
+    runExportDecorationTests,
+    runPickerPresetsTests,
     runOwnAppWindowFilterTests,
     runUIHelperTests,
     runWindowCandidateLoadSchedulerTests,

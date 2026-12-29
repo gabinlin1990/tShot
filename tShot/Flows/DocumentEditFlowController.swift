@@ -247,7 +247,8 @@ final class DocumentEditFlowController {
             return
         }
         do {
-            try ScreenshotOutput.write(composed.image, to: url,
+            let output = ExportDecorator.decorate(composed.image, preferences: preferences)
+            try ScreenshotOutput.write(output, to: url,
                                        format: preferences.imageFormat,
                                        quality: preferences.imageQuality)
         } catch {
@@ -288,7 +289,8 @@ final class DocumentEditFlowController {
         let didAccess = directory.startAccessingSecurityScopedResource()
         defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
         do {
-            let url = try ScreenshotOutput.autoSave(composed.image, in: directory,
+            let output = ExportDecorator.decorate(composed.image, preferences: current)
+            let url = try ScreenshotOutput.autoSave(output, in: directory,
                                                     format: current.imageFormat,
                                                     quality: current.imageQuality,
                                                     template: current.fileNameTemplate,
@@ -309,7 +311,8 @@ final class DocumentEditFlowController {
         let didAccess = directory.startAccessingSecurityScopedResource()
         defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
         do {
-            return try ScreenshotOutput.autoSave(image, in: directory,
+            let output = ExportDecorator.decorate(image, preferences: current)
+            return try ScreenshotOutput.autoSave(output, in: directory,
                                                  format: current.imageFormat,
                                                  quality: current.imageQuality,
                                                  template: current.fileNameTemplate,

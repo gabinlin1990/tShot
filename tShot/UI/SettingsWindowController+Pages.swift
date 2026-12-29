@@ -59,6 +59,7 @@ extension SettingsWindowController {
         usageRankingWindowLabel = nil
         autoSavePathLabel = nil
         autoSaveResetButton = nil
+        exportDecorationPreview = nil
         imageFormatHelpButton = nil
         recordingPathLabel = nil
         recordingResetButton = nil
@@ -612,6 +613,26 @@ extension SettingsWindowController {
                 self.addHint(to: b, L10n.t(
                     "PNG / TIFF 固定为无损，不需要质量档位；JPEG / HEIC 使用质量档位。",
                     "PNG / TIFF are always lossless and ignore quality; JPEG / HEIC use the quality level."
+                ))
+            },
+            makeSection(L10n.t("导出装饰", "Export Decoration"), width: width) { b in
+                let current = OutputPreferencesStore.load()
+                self.addPopupRow(to: b, label: L10n.t("样式", "Style"),
+                                 popup: self.exportDecorationPopup, popupWidth: 160,
+                                 titles: ExportDecorationStyle.allCases.map(\.title),
+                                 selectedIndex: ExportDecorationStyle.allCases.firstIndex(of: current.exportDecoration),
+                                 action: #selector(self.exportDecorationChanged))
+                let preview = ExportDecorationPreviewView(style: current.exportDecoration)
+                self.exportDecorationPreview = preview
+                let previewSize = ExportDecorationPreviewView.preferredSize
+                b.add(height: previewSize.height) { section, rect in
+                    preview.frame = NSRect(x: rect.minX, y: rect.midY - previewSize.height / 2,
+                                           width: previewSize.width, height: previewSize.height)
+                    section.addSubview(preview)
+                }
+                self.addHint(to: b, L10n.t(
+                    "只作用于保存 / 自动保存成图片的文件（复制到剪贴板、贴图、暂存库保持原图）。「纸感」：暖白点阵底、白色相框、柔和投影与右下角署名。",
+                    "Applies only to files saved or auto-saved (clipboard copy, pin and the shelf keep the untouched image). Paper: warm dotted backdrop, white frame, soft shadow and a bottom-right signature."
                 ))
             },
             makeSection(L10n.t("延时截图", "Capture Delay"), width: width) { b in

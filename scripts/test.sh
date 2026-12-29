@@ -90,6 +90,8 @@ swiftc -O \
   tShot/Domain/WatermarkLayout.swift \
   tShot/Domain/WatermarkPainter.swift \
   tShot/Domain/WatermarkLibrary.swift \
+  tShot/Domain/ExportDecoration.swift \
+  tShot/Domain/PickerPresets.swift \
   tShot/Domain/AnnotationSession.swift \
   tShot/Domain/SelectionInteraction.swift \
   tShot/Domain/SelectionDragState.swift \
@@ -225,6 +227,8 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCaptureHelperTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/ExportColorSpaceTests.swift \
+  Tests/Domain/ExportDecorationTests.swift \
+  Tests/Domain/PickerPresetsTests.swift \
   Tests/Domain/MeasureAnnotationTests.swift \
   Tests/Domain/DocumentModelTests.swift \
   Tests/Domain/ToolbarLayoutTests.swift \

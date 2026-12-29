@@ -741,7 +741,9 @@ extension SelectionView {
                 SelectionToolbarPainter.drawPicker(layout, hue: picker.hue, saturation: picker.saturation,
                                                    value: picker.value,
                                                    recentColors: rankedPickerColors(),
-                                                   styleCombos: rankedPickerStyleCombos())
+                                                   styleCombos: rankedPickerStyleCombos(),
+                                                   presets: PickerPresetPalette.colors,
+                                                   currentColor: currentStyle().color)
             }
             drawMagnifier()
             drawShortcutToast()
