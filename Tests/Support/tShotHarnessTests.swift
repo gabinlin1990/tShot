@@ -189,6 +189,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runAccessibilityItemsTests(), 0, "无障碍元素断言有失败")
     }
 
+    func testAccessibilityElementCache() {
+        XCTAssertEqual(runAccessibilityElementCacheTests(), 0, "虚拟无障碍元素缓存断言有失败")
+    }
+
     func testRecording() {
         XCTAssertEqual(runRecordingTests(), 0, "录屏断言有失败")
     }

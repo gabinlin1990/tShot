@@ -70,6 +70,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/L10nCatalogRu.swift \
   tShot/Domain/SelectionToolbarTooltip.swift \
   tShot/Domain/AccessibilityItems.swift \
+  tShot/UI/AccessibilitySupport.swift \
   tShot/Domain/RecordingControlLayout.swift \
   tShot/Domain/SelectionToolbarPainter.swift \
   tShot/Domain/ScreenshotOutput.swift \
@@ -256,6 +257,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/ScreenSnapshotTests.swift \
   Tests/Domain/L10nTooltipTests.swift \
   Tests/Domain/AccessibilityItemsTests.swift \
+  Tests/Domain/AccessibilityElementCacheTests.swift \
   Tests/Domain/AccessibilityAuditTests.swift \
   Tests/Domain/AppearanceThemeTests.swift \
   Tests/Capabilities/Recording/RecordingTests.swift \
