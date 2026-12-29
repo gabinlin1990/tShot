@@ -10,6 +10,8 @@ extension SelectionView {
     /// 选中后改文本标注（或文本工具）的字体（存内部家族名，渲染按家族名取字体）
     func showFontMenu(from rect: CGRect) {
         session.didPickPreset()
+        // 打开字体菜单时后台预热完整列表（缓存失效时 ~60–120ms 完成；用户移到「更多字体…」时已就绪）
+        FontCatalog.prewarmFullList()
         let menu = NSMenu()
         FontCatalog.populateMenu(menu,
                                  currentFamily: styleStore.textFontFamily,

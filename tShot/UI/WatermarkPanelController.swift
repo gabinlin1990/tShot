@@ -434,6 +434,8 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === fontPopUp.menu else { return }
+        // 打开字体下拉时后台预热完整列表（缓存失效时 ~60–120ms 完成；用户移到「更多字体…」时已就绪）
+        FontCatalog.prewarmFullList()
         FontCatalog.populateMenu(menu,
                                  currentFamily: draft.fontFamily,
                                  target: self,

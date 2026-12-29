@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 优化（水印 / 工具栏「更多字体…」缓存：展开 322ms → 命中 ~1ms）
+
+- **完整字体列表磁盘 + 进程内缓存（`Domain/FontCatalogCache.swift` 新增，`FontCatalog` 接入）**：按系统字体环境指纹缓存「已按显示名排序的 `[family, display]` 全表」到 `Application Support/tShot/font-cache.json`（版本化快照信封）；指纹 = 系统版本 + 系统首选语言（前 3 个）+ 字体目录（`/System/Library/Fonts`、`…/Supplemental`、`/System/Library/AssetsV2`、`/Library/Fonts`、`~/Library/Fonts`）mtime（目录不存在 / 读不到记 `-`，不崩）。装 / 卸 / 改名字体、切系统语言、升级系统 → 指纹变化自动失效重新枚举；缓存文件损坏 / 未知版本 / 指纹不匹配 / 清洗后为空 → 当没有缓存回退枚举
+- **冷路径提速**：字体家族列表改用 CoreText `CTFontManagerCopyAvailableFontFamilyNames`（~20ms，与 `NSFontManager.availableFontFamilies` 307 家族集合实测一致），本地化名用 `CTFontDescriptorCopyLocalizedAttribute` 并发取（~40ms；与旧 `localizedName(forFamily:)` 在 zh-Hans / zh-Hant / en / ja / ko 逐项对比 diff=0），不再逐项走 `NSFontManager`。冷枚举从 ~322ms 降到 ~58–63ms
+- **后台预热**：打开字体下拉 / 选区字体菜单时（`WatermarkPanelController.menuNeedsUpdate` / `SelectionView.showFontMenu`）调 `FontCatalog.prewarmFullList()`，缓存失效时后台 ~60–120ms 完成（不提前在面板打开 / 启动时枚举，保持 #27 懒加载）；同时 `TextBoxRenderer.localizedFamilyName` 进程内记忆（工具栏绘制 / 常用字体反复查询不再每次 ~0.5ms）
+- **显示名不变**：显示沿用原本地化名（空则回退家族原名）；缓存只存枚举结果，不改变中文 / 其它语言下的菜单显示；`更多字体…` 子菜单仍排除顶部常用项、不重复、只填一次
+- 测试：`FontCatalogTests` 24 → 72 项（新增名称回退、目录 mtime 戳与不存在的 `-`、指纹对系统版本 / 语言 / 目录变化的失效、编码→解码往返与中文显示名保留、坏数据 / 未知版本 / 指纹不匹配 / 空列表 → nil、空 family / 重复 family / 空 display 清洗、文件读写 / 覆盖 / 损坏回退、展开后内存 + 磁盘缓存与完整列表一致）；全量 80 组 / 9927 项，`bash scripts/test.sh --check-docs` 通过
+- 基准（同机 307 家族 / 286 个菜单项，`~/alma/scratch/font-cache-probe/`）：旧路径总 ~322–335ms（list 150–160 + 本地化循环 171–174 + 排序 + 建菜单 ~1）；新冷路径 ~57–63ms（list 20 + 并发本地化+排序 36–39 + 建菜单 ~1）；缓存命中 ~1.2–1.4ms（读盘+解码 0.5 + 过滤+建 286 菜单项 0.8）
+- 未验证：真机 app 内挂菜单计时（bench 用相同调用链复现，未改 /Applications）；沙盒下字体目录 stat（读不到时记 `-`，失效判断会退化但功能不受影响）；真机「更多字体…」首次展开的后台预热是否总能在用户 hover 前完成（未完成时同步冷枚举 ~60ms，仍然显示正确本地化名）；字体在目录内被原地替换（不新增 / 删除文件）时 mtime 不变 → 需下次目录变化或删缓存生效
 ### 优化（设置窗 / 历史窗 / 首次引导 / OCR 结果面板搬进按需拉起的 `--ui-helper` 子进程）
 
 - **新增 `--ui-helper` 子进程（`Capabilities/UIHelper/UIHelperMessages.swift` + `UIHelper.swift`，主进程侧 `UI/UIHelperClient.swift` + `App/AppDelegate+UIHelper.swift`）**：四个「标准 AppKit 控件窗口」——设置窗（`SettingsWindowController`）、历史窗（`HistoryWindowController`）、首次引导（`FirstLaunchGuideWindowController`）、OCR 结果面板（`OCRResultPanelController`）——整体搬到同一个按需拉起的子进程里（同可执行文件 + 隐藏参数 `--ui-helper` + 环境标记 `TSHOT_UI_HELPER=1`，`main.swift` 在 `NSApplication` 之前分发，照 pin / longcapture / export / record helper 的做法）。主进程不再创建这些窗口，也就不再付 AppKit / CoreText 的首次窗口缓存（`docs/MEMORY.md` 里的首窗后地板 ~35–40MB，冷启 14–18MB）

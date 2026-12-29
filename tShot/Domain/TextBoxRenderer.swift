@@ -19,11 +19,25 @@ enum TextBoxRenderer {
         return NSFont.systemFont(ofSize: size)
     }
 
-    /// 字体家族的本地化显示名（跟随系统语言：中文系统下「PingFang SC」显示为「苹方-简」）
+    /// 字体家族的本地化显示名（跟随系统语言：中文系统下「PingFang SC」显示为「苹方-简」）。
+    /// 首次查询要 ~0.5–2ms（NSFontManager 逐族取本地化名），结果进程内记忆（工具栏绘制会反复取）。
     static func localizedFamilyName(_ family: String) -> String {
+        localizedNameLock.lock()
+        if let cached = localizedNameMemo[family] {
+            localizedNameLock.unlock()
+            return cached
+        }
+        localizedNameLock.unlock()
         let localized = NSFontManager.shared.localizedName(forFamily: family, face: nil)
-        return localized.isEmpty ? family : localized
+        let result = FontCatalogCache.displayName(localized: localized, family: family)
+        localizedNameLock.lock()
+        localizedNameMemo[family] = result
+        localizedNameLock.unlock()
+        return result
     }
+
+    private static let localizedNameLock = NSLock()
+    private static var localizedNameMemo: [String: String] = [:]
 
     /// 单行 attributed（不设自动换行；显式换行由调用方拆行）
     static func attributed(text: String, family: String, size: CGFloat, color: NSColor) -> NSAttributedString {
