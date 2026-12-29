@@ -50,6 +50,7 @@ swiftc -O \
   tShot/Domain/PinSummary.swift \
   tShot/Domain/NSScreen+Display.swift \
   tShot/Capabilities/Capture/ScreenCapturer.swift \
+  tShot/Capabilities/Capture/BorderEdgeProbe.swift \
   tShot/Domain/Annotation.swift \
   tShot/Domain/AnnotationDocument.swift \
   tShot/Domain/ToolStyleStore.swift \
