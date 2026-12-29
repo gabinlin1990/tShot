@@ -171,6 +171,8 @@ swiftc -O \
   tShot/UI/RecordHelperClient.swift \
   tShot/Domain/RecordingTrim.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
+  tShot/Domain/LongCaptureEscapePolicy.swift \
+  tShot/Capabilities/LongCapture/LongCaptureEscapeMonitor.swift \
   tShot/Domain/BoundedFrameQueue.swift \
   tShot/Domain/LongCaptureStreamFeature.swift \
   tShot/Domain/OutputPreferencesStore.swift \
@@ -226,6 +228,7 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
   Tests/Capabilities/LongCapture/CanvasBufferTests.swift \
   Tests/Capabilities/LongCapture/LongCaptureHelperTests.swift \
+  Tests/Capabilities/LongCapture/LongCaptureEscapeTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/ExportColorSpaceTests.swift \
   Tests/Domain/ExportDecorationTests.swift \

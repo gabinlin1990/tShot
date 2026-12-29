@@ -148,7 +148,7 @@ func runL10nTooltipTests() -> Int {
     // MARK: 5) 新增界面语言译文表（每个语言 854 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 944, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 946, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -240,9 +240,9 @@ func runL10nTooltipTests() -> Int {
         "框选要识别的区域 · 松手自动识别 · %@ 取消\u{1F}Drag over the text to recognize · Release to run OCR · %@ to cancel",
         "%@ 确认 · %@ 快捷键 · %@ 取消\u{1F}%@ to confirm · %@ shortcuts · %@ to cancel",
         "拖拽框选区域 · 单击选窗口 · 按住 Shift 选多窗口 · %@ 快捷键 · %@ 取消\u{1F}Drag to select · Click a window · Hold Shift for multi-window · %@ shortcuts · %@ to cancel",
-        "在选区内滚动页面自动拼接；退出请点「取消」（Esc 在此模式不生效）；完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作\u{1F}Scroll inside the selection to stitch; click Cancel to exit (Esc doesn't work here); Done, Pin, Save, and Cancel are available to VoiceOver",
+        "在选区内滚动页面自动拼接；退出请点「取消」或按 Esc；完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作\u{1F}Scroll inside the selection to stitch; click Cancel or press Esc to exit; Done, Pin, Save, and Cancel are available to VoiceOver",
         "在选区内滚动页面即可自动拼接\u{1F}Scroll inside the selection to stitch",
-        "退出请点「取消」 · Esc 在此模式不生效\u{1F}Click Cancel to exit · Esc doesn't work here"
+        "退出请点「取消」或按 Esc\u{1F}Click Cancel or press Esc to exit"
     ]
     var allHintKeysTranslated = true
     for lang in L10nCatalog.languages {

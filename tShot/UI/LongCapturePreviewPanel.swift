@@ -1,8 +1,10 @@
 import Cocoa
 
-/// 长截图模式的左侧悬浮预览面板（非激活面板：点上面的按钮不会抢走底层 App 的焦点）
+/// 长截图模式的左侧悬浮预览面板（非激活面板：点上面的按钮不会抢走底层 App 的焦点）。
+/// 允许成为 key（不激活 App）：用户点过面板后键盘焦点落在面板上，Esc 走 `LongCapturePreviewView`
+/// 的 `keyDown` / `cancelOperation` 取消长截图；正常滚动时焦点仍在原 App，由 `LongCaptureEscapeMonitor` 收 Esc。
 final class LongCapturePreviewPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     init(frame: CGRect, view: LongCapturePreviewView) {
@@ -12,6 +14,14 @@ final class LongCapturePreviewPanel: NSPanel {
         // 兜底：预览面板（选区铺满屏幕时可能压在选区上）不进入采样的画面
         sharingType = .none
         contentView = view
+    }
+
+    /// 面板成为 key（用户点了面板）时把第一响应者交给内容视图，Esc / 取消走它的键盘处理
+    override func becomeKey() {
+        super.becomeKey()
+        if let view = contentView {
+            _ = makeFirstResponder(view)
+        }
     }
 }
 
@@ -75,8 +85,24 @@ final class LongCapturePreviewView: NSView {
     override func accessibilityLabel() -> String? { AccessibilityLabels.previewTitle() }
 
     override func accessibilityHelp() -> String? {
-        L10n.t("在选区内滚动页面自动拼接；退出请点「取消」（Esc 在此模式不生效）；完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作",
-               "Scroll inside the selection to stitch; click Cancel to exit (Esc doesn't work here); Done, Pin, Save, and Cancel are available to VoiceOver")
+        L10n.t("在选区内滚动页面自动拼接；退出请点「取消」或按 Esc；完成 / 贴图 / 保存 / 取消按钮可由 VoiceOver 操作",
+               "Scroll inside the selection to stitch; click Cancel or press Esc to exit; Done, Pin, Save, and Cancel are available to VoiceOver")
+    }
+
+    // MARK: - 键盘（面板成为 key 时）
+
+    /// Esc = 取消长截图（与「取消」按钮 / Esc 监听同一出口 `onCancel` → `cancel()` → `finish()`）
+    override func keyDown(with event: NSEvent) {
+        guard LongCaptureEscapePolicy.previewKeyAction(keyCode: event.keyCode) == .cancelSession else {
+            super.keyDown(with: event)
+            return
+        }
+        onCancel?()
+    }
+
+    /// Esc 走 responder 链（`cancelOperation:`）时同样取消
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
     }
 
     override func accessibilityChildren() -> [Any]? {
@@ -132,14 +158,14 @@ final class LongCapturePreviewView: NSView {
         viewportPath.lineWidth = 1
         viewportPath.stroke()
 
-        // 常驻操作说明（两行）：在选区内滚动拼接 + 明确退出路径（长截图模式 Esc 不生效）
+        // 常驻操作说明（两行）：在选区内滚动拼接 + 明确退出路径（点取消 / 按 Esc 都可退出）
         let hintLineHeight: CGFloat = 14
         drawText(L10n.t("在选区内滚动页面即可自动拼接", "Scroll inside the selection to stitch"),
                  in: CGRect(x: rects.hint.minX, y: rects.hint.maxY - hintLineHeight,
                             width: rects.hint.width, height: hintLineHeight),
                  font: .systemFont(ofSize: 10.5, weight: .medium),
                  color: palette.textSecondary)
-        drawText(L10n.t("退出请点「取消」 · Esc 在此模式不生效", "Click Cancel to exit · Esc doesn't work here"),
+        drawText(L10n.t("退出请点「取消」或按 Esc", "Click Cancel or press Esc to exit"),
                  in: CGRect(x: rects.hint.minX, y: rects.hint.minY,
                             width: rects.hint.width, height: hintLineHeight),
                  font: .systemFont(ofSize: 10.5, weight: .regular),
