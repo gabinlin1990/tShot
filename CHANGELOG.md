@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.80] - 2026-12-29
+
 ### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）
 
 - **遮罩叠加层的离屏位图改按所在窗口的色域渲染**：`SelectionView.renderBitmap` 原来写死 sRGB 画叠加层位图（标注 / 水印 / 工具栏等 chrome / 悬停气泡四层），而 `fe6cff4` 起 `MaskWindow.colorSpace` 跟随所在屏的显示器 ICC 色域；窗口色域与位图色域不一致时 CoreAnimation 在 `Layer::prepare_contents` 里做一次整幅色域转换复制（`CA::Render::copy_image` → `CGContextDrawImage`）——遮罩里一拖出选区，chrome 层位图（约 2240×1296@2x）就多复制一份，`Malloc Large (empty)` 多一块 11.1MiB（11,616,256B），拖选时峰值多 ~33MB、Esc 后残留多 ~11MB
