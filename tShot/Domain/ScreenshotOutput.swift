@@ -43,24 +43,61 @@ enum ScreenshotOutput {
     }
 
     /// 按指定格式与质量编码（PNG / TIFF 无损，忽略质量；JPEG / HEIC 使用质量档位）
+    ///
+    /// 编码缓冲不留在进程堆里：走 `encodeFileBacked(_:type:properties:)`（临时文件 + mmap），
+    /// 不在进程里分配整幅 `NSMutableData` 编码缓冲，也没有 `NSMutableData`→`Data` 的桥接拷贝。
     static func encode(_ image: CGImage, format: ImageFormat, quality: ImageQuality = .high) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data, format.contentType.identifier as CFString, 1, nil
-        ) else {
-            return nil
-        }
         var properties: [CFString: Any] = [:]
         if format.supportsQuality {
             properties[kCGImageDestinationLossyCompressionQuality] = quality.compressionQuality
         }
-        CGImageDestinationAddImage(destination, image, properties.isEmpty ? nil : properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
+        guard let data = encodeFileBacked(image, type: format.contentType.identifier as CFString,
+                                          properties: properties.isEmpty ? nil : properties as CFDictionary) else {
+            return nil
+        }
         return data as Data
     }
 
+    /// 编码到「临时文件 + mmap」的 `NSData`（写完立刻 unlink 临时文件，Data 靠映射继续有效）。
+    ///
+    /// 为什么不用 `CGImageDestinationCreateWithData` + `NSMutableData`：
+    /// - 4K 截图单份 PNG / TIFF 编码出来 ~12MB，用完 free 掉后留在 `Malloc Large (empty)` 里
+    ///   既不还系统也不被后面的截图复用（`malloc_zone_pressure_relief` 返回 0），
+    ///   每张 4K 截图进程 footprint 永久 +~24.5MB（PNG + TIFF 两份，实测确认）；
+    /// - `NSMutableData` 逐次增长（`mach_vm_reallocate`）还会多留一份碎片，`as Data` 再整幅桥接拷贝一次。
+    ///
+    /// 改成 ImageIO 直接写文件（编码缓冲不经过我们的堆）、再 mmap 成只读 `NSData`：
+    /// 映射页是 clean 的文件页，不计入 `phys_footprint`，释放后也不留 malloc 大块。
+    /// 临时文件在 mmap 之后立刻删掉，不会留在磁盘上；最后一个引用释放前 inode 仍在，映射一直有效。
+    private static func encodeFileBacked(_ image: CGImage,
+                                         type: CFString,
+                                         properties: CFDictionary?) -> NSData? {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tshot-encode-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, image, properties)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        // mappedIfSafe：普通小文件可能整体读入（量级可忽略），大文件走 mmap
+        return try? NSData(contentsOf: url, options: .mappedIfSafe)
+    }
+
+    /// 编码 PNG 为 `NSData`（剪贴板路径要拿 NSData 原对象交给 AppKit，见 `setPasteboardData`）
+    private static func pngDataNS(_ image: CGImage) -> NSData? {
+        encodeFileBacked(image, type: UTType.png.identifier as CFString, properties: nil)
+    }
+
+    /// 编码 LZW TIFF 为 `NSData`
+    private static func tiffDataNS(_ image: CGImage) -> NSData? {
+        let properties: [CFString: Any] = [kCGImagePropertyTIFFCompression: 5] // 5 = LZW
+        return encodeFileBacked(image, type: UTType.tiff.identifier as CFString,
+                                properties: properties as CFDictionary)
+    }
+
     static func pngData(_ image: CGImage) -> Data? {
-        encode(image, format: .png)
+        pngDataNS(image).map { $0 as Data }
     }
 
     // MARK: - 不重名的文件名（自动保存用）
@@ -175,14 +212,15 @@ enum ScreenshotOutput {
     }
 
     /// PNG + TIFF 并行编码的结果收集盒（编码在全局并发队列，完成后由调用方合并结果）
+    /// 存 `NSData`（不是 Swift `Data`）：写剪贴板要原样零拷贝交过去，见 `setPasteboardData`。
     private final class EncodeBox: @unchecked Sendable {
         private let lock = NSLock()
-        private var png: Data?
-        private var tiff: Data?
+        private var png: NSData?
+        private var tiff: NSData?
 
-        func setPNG(_ data: Data?) { lock.lock(); png = data; lock.unlock() }
-        func setTIFF(_ data: Data?) { lock.lock(); tiff = data; lock.unlock() }
-        func result() -> (png: Data?, tiff: Data?) {
+        func setPNG(_ data: NSData?) { lock.lock(); png = data; lock.unlock() }
+        func setTIFF(_ data: NSData?) { lock.lock(); tiff = data; lock.unlock() }
+        func result() -> (png: NSData?, tiff: NSData?) {
             lock.lock(); defer { lock.unlock() }
             return (png, tiff)
         }
@@ -205,7 +243,7 @@ enum ScreenshotOutput {
         await MainActor.run {
             writeToPasteboard(box.pasteboard, png: png, tiff: encoded.tiff)
         }
-        return png
+        return png as Data
     }
 
     /// 把 NSPasteboard 跨到主线程闭包里的 Sendable 包装（只在主线程读写）
@@ -215,15 +253,15 @@ enum ScreenshotOutput {
     }
 
     /// 后台并行编码 PNG + TIFF（用 DispatchGroup 通知而不是 wait，不阻塞调用线程）
-    private static func encodeClipboardPayloads(_ image: CGImage) async -> (png: Data?, tiff: Data?) {
+    private static func encodeClipboardPayloads(_ image: CGImage) async -> (png: NSData?, tiff: NSData?) {
         await withCheckedContinuation { continuation in
             let box = EncodeBox()
             let group = DispatchGroup()
             DispatchQueue.global(qos: .userInitiated).async(group: group) {
-                box.setPNG(Self.pngData(image))
+                box.setPNG(Self.pngDataNS(image))
             }
             DispatchQueue.global(qos: .userInitiated).async(group: group) {
-                box.setTIFF(Self.tiffData(image))
+                box.setTIFF(Self.tiffDataNS(image))
             }
             group.notify(queue: .global(qos: .userInitiated)) {
                 continuation.resume(returning: box.result())
@@ -232,15 +270,26 @@ enum ScreenshotOutput {
     }
 
     /// 把编码结果写进剪贴板（主线程调用）
-    private static func writeToPasteboard(_ pasteboard: NSPasteboard, png: Data, tiff: Data?) {
+    private static func writeToPasteboard(_ pasteboard: NSPasteboard, png: NSData, tiff: NSData?) {
         pasteboard.clearContents()
-        pasteboard.setData(png, forType: .png)
+        setPasteboardData(png, forType: .png, on: pasteboard)
         // 注意：不要用 `NSImage.tiffRepresentation`——它编码的是未压缩 TIFF（4K 屏 ~33MB/张），
         // 且实测每张会在 ImageIO 里泄漏约 33MB（每截图一次常驻内存就涨一截）。
         // 改用 ImageIO + LZW 压缩的 TIFF：体积小一个量级，也没有这个泄漏。
         if let tiff {
-            pasteboard.setData(tiff, forType: .tiff)
+            setPasteboardData(tiff, forType: .tiff, on: pasteboard)
         }
+    }
+
+    /// 把文件映射的 `NSData` 零拷贝交给剪贴板：NSPasteboard 会按引用 retain 这份数据
+    /// （直到剪贴板内容被替换），所以这里绝不能让它再拷一份。
+    /// Swift 的 `NSPasteboard.setData(_ data: Data, ...)` 形参是 Swift `Data`，传映射 Data 进
+    /// 去时桥接会做整幅拷贝（4K 截图 ~12MB，释放后掉进 malloc large 不还给系统 —— 就是
+    /// 每张截图 +24.5MB 不回落的那块）。这里用 `@objc` 协议直调同一个 ObjC 选择器，保留 NSData 原对象。
+    private static func setPasteboardData(_ data: NSData, forType type: NSPasteboard.PasteboardType,
+                                          on pasteboard: NSPasteboard) {
+        let setter = unsafeBitCast(pasteboard, to: PasteboardDataSetter.self)
+        _ = setter.setData(data, forType: type)
     }
 
     /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）。
@@ -258,29 +307,26 @@ enum ScreenshotOutput {
         let box = EncodeBox()
         let group = DispatchGroup()
         DispatchQueue.global(qos: .userInitiated).async(group: group) {
-            box.setPNG(Self.pngData(image))
+            box.setPNG(Self.pngDataNS(image))
         }
         DispatchQueue.global(qos: .userInitiated).async(group: group) {
-            box.setTIFF(Self.tiffData(image))
+            box.setTIFF(Self.tiffDataNS(image))
         }
         group.wait()
         let (maybePNG, maybeTIFF) = box.result()
         guard let png = maybePNG else { throw OutputError.encodeFailed }
         writeToPasteboard(pasteboard, png: png, tiff: maybeTIFF)
-        return png
+        return png as Data
     }
 
     /// LZW 压缩的 TIFF（给只认 TIFF 的 App 用；ImageIO 直接产出，不走 NSImage）
     static func tiffData(_ image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data, UTType.tiff.identifier as CFString, 1, nil
-        ) else {
-            return nil
-        }
-        let properties: [CFString: Any] = [kCGImagePropertyTIFFCompression: 5] // 5 = LZW
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
+        tiffDataNS(image).map { $0 as Data }
     }
+}
+
+/// `NSPasteboard` 的 ObjC 数据写入选择器（`setData:forType:`）的窄协议声明：
+/// 用 `unsafeBitCast` 到它直调 ObjC，就能把 `NSData` 原样交过去（零拷贝，见 `setPasteboardData`）。
+@objc fileprivate protocol PasteboardDataSetter {
+    func setData(_ data: NSData?, forType type: NSPasteboard.PasteboardType) -> Bool
 }

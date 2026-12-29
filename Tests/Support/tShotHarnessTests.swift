@@ -108,6 +108,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runScreenshotOutputTests(), 0, "截图输出断言有失败")
     }
 
+    func testClipboardEncoding() {
+        XCTAssertEqual(runClipboardEncodingTests(), 0, "剪贴板编码断言有失败")
+    }
+
     func testStylePersistence() {
         XCTAssertEqual(runStylePersistenceTests(), 0, "工具样式持久化断言有失败")
     }

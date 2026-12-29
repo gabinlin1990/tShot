@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
+
+- **截图 PNG / TIFF 编码改走「临时文件 + mmap」，编码缓冲不再落进进程堆**：`ScreenshotOutput.encode` / `pngData` / `tiffData` 原先用 `CGImageDestinationCreateWithData` + `NSMutableData` 在进程里编码（单份 4K PNG ~12.2MB / TIFF ~11.5MB），再 `as Data` 桥接整幅拷一份；写剪贴板时 NSPasteboard 会按引用 retain 这份 Data（系统行为，直到剪贴板内容被替换），但替换后释放的 ~12MB 级大块留在 `Malloc Large (empty)` 里既不还系统也不被下一张复用（`malloc_zone_pressure_relief` 返回 0、`leaks` 0）——**每张 4K 截图进程 footprint 永久 +~24.5MB**（实测 6 连拍：19.0 → 63.5 → 88.2 → 112.6 → 137.6 → 141.7 → 166.0MB）
+  - 改法：ImageIO 直接 `CGImageDestinationCreateWithURL` 写到临时文件（编码缓冲不经过我们的堆）→ `NSData(contentsOf:options:.mappedIfSafe)` mmap 成只读映射 → 立刻 unlink 临时文件（映射靠 inode 继续有效）→ 交给 `NSPasteboard` 时用 `@objc` 协议 `PasteboardDataSetter` 直调 ObjC 选择器 `setData:forType:`，传 `NSData` 原对象零拷贝（Swift 版 `NSPasteboard.setData(_ data: Data, ...)` 会把映射 Data 桥接时整幅拷一份，实测这一步也是 +26MB 级的来源）
+  - 同一条编码路径也覆盖 `pngData` 的其它调用点（源图存文档、贴图临时 PNG 编码），不再在进程堆里留 12MB 级空闲大块；剪贴板行为完全不变：仍同时写 PNG + TIFF（LZW，给只认 TIFF 的 App），粘贴到其它 App / 退出后剪贴板内容照常可用（实测进程退出后另一进程仍能读出完整 PNG + TIFF）
+  - 隔离实测（3840×2160 随机噪点图，单份 PNG 26.0MB / TIFF 43.3MB，每轮「编码 → setData → clear」）：旧路径 3 轮 footprint 2.2 → 144.9 → 216.9 → 286.5MB（清掉剪贴板也不回落）；新路径 12 轮 2.2 → 4.1 → 5.2 → 5.3 … → 5.7MB（平稳，无大块残留）
+  - 未做：TIFF 没改成惰性 provider（两种格式照旧都写，兼容性零变化）；编码没搬到 helper 子进程（本进程的堆占用消掉就够了，且少一套跨进程生命周期）
+- 测试：新增 `ClipboardEncodingTests` 22 项；全量 72 组 / 8984 项；`docs/TESTING.md` 已同步计数与说明
+
 ### 修复（OCR 失败提示期间不再攥住整屏快照）
 
 - **OCR 失败弹窗不再阻塞在仍持有选区图的栈帧里**：`OCRSelectionService` 识别结束（没识别到文字 / 引擎报错 / 精确档失败 / 超时降级后快速档也失败 / 选区为空）时，先经 `OCRImageBox`（`Domain/OCRImageBox.swift`）显式放掉选区图，再把错误文案延后到下一轮主循环交付（`DispatchQueue.main.async`），等发起识别的 Task 栈帧退出后才回调上层弹模态 `NSAlert`。此前选区裁剪图对整屏冻结快照是共享 provider（4K 约 32MB），`runModal` 阻塞主线程期间选区图随 Task 栈帧一直活到弹窗关闭；成功路径（结果浮窗、复制 / 翻译、超时降级的「精确识别」重试）行为与回调顺序不变；超时降级后快速档也失败时顺带取消已无人等待的后台精确档任务
