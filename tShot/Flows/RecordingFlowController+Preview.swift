@@ -2,10 +2,20 @@ import Cocoa
 import UniformTypeIdentifiers
 import os
 
+/// 录后预览上下文：预览窗开着时非 nil（保存 / 丢弃都要用这份原始结果与本次固定的输出偏好）
+struct PreviewContext {
+    let result: RecordingResult
+    let preferences: RecordingOutputPreferences
+}
+
 // 录后预览 + 默认保存行为（直接存目录 / 剪贴板 / 保存面板）
+//
+// 预览窗（AVPlayer / GIF 逐帧 / 裁剪条）在录屏 helper 子进程里（`RecordingPreviewWindowController`）：
+// 主进程只留流程状态（`previewContext`）与保存逻辑（保存面板 / 裁剪导出 / 落盘），
+// 经 `previewShow` / `previewSetTrimming` / `previewClose` 命令与 `previewSave` / `previewDiscard` 事件往返。
 extension RecordingFlowController {
     /// 录制停止后的出口：按录屏默认保存行为分流
-    /// - 自行选择保存路径：先弹预览小窗（可看可丢弃），点「保存…」再弹 NSSavePanel
+    /// - 自行选择保存路径：在 helper 里弹预览小窗（可看可丢弃），点「保存…」再弹 NSSavePanel
     /// - 直接保存到目录：按视频格式直接存到默认保存目录（重名自动 -2/-3）
     /// - 复制到剪贴板：按视频格式写入剪贴板并删掉临时文件
     func showPreview(_ result: RecordingResult, preferences: RecordingOutputPreferences? = nil) {
@@ -21,59 +31,44 @@ extension RecordingFlowController {
     }
 
     /// 录后预览：先让你看一眼（临时文件 + 时长 / 尺寸 / 文件大小），可拖裁剪条去头去尾，
-    /// 再决定「保存…」还是「丢弃」
+    /// 再决定「保存…」还是「丢弃」。预览窗由 helper 建，用户操作经事件回主进程。
     private func presentPreviewWindow(_ result: RecordingResult, preferences: RecordingOutputPreferences) {
-        // 防御性兜底：正常路径由 isBusy 挡住重入，万一仍残留旧预览，先收掉旧预览并删除旧临时文件，避免泄漏。
-        discardExistingPreviewIfNeeded()
+        // 防御性兜底：正常路径由 isBusy 挡住重入，万一仍残留旧预览（不会出现第二个预览上下文）就保留旧片不动
+        guard previewContext == nil else {
+            recordingFlowLogger.error("已有录屏预览在显示，忽略新的预览请求")
+            return
+        }
         let attributes = try? FileManager.default.attributesOfItem(atPath: result.url.path)
         let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-
-        if !NSApp.isActive {
-            NSApp.activate(ignoringOtherApps: true)
+        guard let client = recorder ?? helper else { return }
+        previewContext = PreviewContext(result: result, preferences: preferences)
+        if !client.showPreview(result: result, fileSize: fileSize, format: preferences.videoFormat) {
+            previewContext = nil
+            reportRecordingErrorOnce(RecordingError.helperUnavailable(
+                L10n.t("无法启动录屏子进程", "Could not start the recording process")))
         }
-        let controller = RecordingPreviewWindowController(result: result, fileSize: fileSize,
-                                                          format: preferences.videoFormat)
-        controller.onSave = { [weak self, weak controller] trim in
-            guard let self, let controller else { return }
-            self.savePreviewedRecording(result, trim: trim, preferences: preferences, controller: controller)
-        }
-        controller.onDiscard = { [weak self] in
-            self?.previewController = nil
-            try? FileManager.default.removeItem(at: result.url)
-            recordingFlowLogger.info("录屏已丢弃")
-        }
-        previewController = controller
-        controller.showWindow(nil)
     }
 
-    /// 收掉还开着的旧预览并删掉它的临时录像（新预览顶替旧预览前调用）
-    private func discardExistingPreviewIfNeeded() {
-        guard let stale = previewController else { return }
-        previewController = nil
-        // preview 的丢弃回调里记着旧 result.url：先摘掉回调再调用，避免动到稍后要建的新预览
-        stale.onSave = nil
-        let discard = stale.onDiscard
-        stale.onDiscard = nil
-        stale.dismiss()
-        discard?()
-        recordingFlowLogger.info("替换旧录屏预览：已关闭旧预览并清理其临时文件")
-    }
-
-    /// 预览窗点「保存…」：
+    /// 预览窗点了「保存…」（helper 的 `previewSave` 事件）：
     /// - 没裁剪（区间 = 全程）→ 弹保存面板；只有真正落盘成功才收窗，取消 / 失败都保留原片与预览窗
     /// - 裁剪了 → 先按区间导出新临时文件（期间预览窗禁用按钮、显示「正在裁剪…」），
     ///   导出成功后再弹保存面板；裁剪产物成功落盘后才删原片并收窗；
     ///   取消 / 失败则删掉裁剪副本、保留原片并恢复预览可重试或丢弃
+    func handlePreviewSave(_ trim: RecordingTrim) {
+        guard let context = previewContext, let client = helper ?? recorder else { return }
+        savePreviewedRecording(context.result, trim: trim, preferences: context.preferences, client: client)
+    }
+
     private func savePreviewedRecording(_ result: RecordingResult, trim: RecordingTrim,
                                         preferences: RecordingOutputPreferences,
-                                        controller: RecordingPreviewWindowController) {
+                                        client: RecordHelperClient) {
         guard !trim.isFull(duration: result.duration) else {
             if promptSave(result, preferences: preferences) {
-                closePreview(controller)
+                closePreview(client)
             }
             return
         }
-        controller.setTrimming(true)
+        client.setPreviewTrimming(true)
         let format = preferences.videoFormat
         Task { @MainActor in
             do {
@@ -81,28 +76,35 @@ extension RecordingFlowController {
                 let trimmed = try await RecordingExport.trimmed(result, trim: trim, format: format)
                 if self.promptSave(trimmed, preferences: preferences) {
                     // 裁剪产物已成功落盘：这时才删掉原临时文件并收窗（不留两份）
-                    self.closePreview(controller)
+                    self.closePreview(client)
                     try? FileManager.default.removeItem(at: result.url)
                     recordingFlowLogger.info("录屏已裁剪：\(trim.segmentCount) 段 / 共保留 \(trim.duration, format: .fixed(precision: 2))s（\(trim.rangeText(), privacy: .public)）")
                 } else {
                     // 保存面板取消 / 落盘失败：裁剪副本丢弃，原片保持不动，预览恢复可重试或明确丢弃
                     try? FileManager.default.removeItem(at: trimmed.url)
-                    controller.setTrimming(false)
+                    client.setPreviewTrimming(false)
                 }
             } catch {
-                controller.setTrimming(false)
+                client.setPreviewTrimming(false)
                 recordingFlowLogger.error("录屏裁剪失败：\(error.localizedDescription, privacy: .private)")
                 self.showError(error)
             }
         }
     }
 
-    /// 收掉预览窗（不再回调 onSave / onDiscard）
-    private func closePreview(_ controller: RecordingPreviewWindowController) {
-        if previewController === controller {
-            previewController = nil
-        }
-        controller.dismiss()
+    /// 预览窗「丢弃」/ Esc / 红叉（helper 的 `previewDiscard` 事件；helper 已经把窗口关了）：删临时文件
+    func handlePreviewDiscard() {
+        guard let context = previewContext else { return }
+        previewContext = nil
+        try? FileManager.default.removeItem(at: context.result.url)
+        recordingFlowLogger.info("录屏已丢弃")
+    }
+
+    /// 收掉预览窗（保存成功 / 流程收尾）：通知 helper 关窗，随后 helper 读到 EOF 退出（内存还给系统）
+    private func closePreview(_ client: RecordHelperClient) {
+        previewContext = nil
+        client.closePreview()
+        releaseHelperIfIdle(client)
     }
 
     /// 直接保存到默认保存目录（App Sandbox 下靠 security-scoped bookmark 授权读写）

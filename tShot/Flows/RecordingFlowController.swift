@@ -8,30 +8,27 @@ let recordingFlowLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tSh
 /// 选区录屏流程编排：
 /// 入口（录制快捷键 / 菜单）→ 屏幕录制权限检查 → 冻结整屏 + 遮罩选区（SelectionView 录制选区模式，复用截图那套选区交互）
 /// → 选区旁控制条（● 开始录制 / 回车）→ 麦克风权限（仅开了麦克风开关时检查，拒绝则剔除麦克风继续）
-/// → 录屏 helper 子进程（RecordHelperClient：ScreenRecorder 跑在子进程）录选区 → ■ 停止 → 录后预览 → 保存面板写 mp4。
-/// 录制中控制条不常驻：停止 / 暂停 / 继续都在状态栏（见 RecordingStatusItemController）。
+/// → 录屏 helper 子进程（RecordHelperClient：ScreenRecorder + 全部录屏 UI 窗口都跑在子进程）录选区 → ■ 停止
+/// → 录后预览（helper 里的预览窗）→ 保存面板写 mp4。录制中控制条不常驻：停止 / 暂停 / 继续都在状态栏（见 RecordingStatusItemController）。
+///
+/// UI 归属：选区就绪控制条 / 倒计时控制条 / 红框 / 点击光圈 / 实时标注画布 + 工具条 / 音量表 / 按键监听 /
+/// 录后预览窗（含裁剪条）都在 helper 子进程里（`RecordHelper`）；主进程只留本状态机、状态栏项（菜单栏）、
+/// 保存面板、系统弹窗与落盘 / 裁剪导出（裁剪导出另走一次性 `ExportHelper` 子进程）。
 ///
 /// 分文件：`RecordingFlowController+Preview.swift`（录后预览 / 保存面板）、
 /// `RecordingFlowController+Alerts.swift`（权限与失败提示）。
 final class RecordingFlowController {
     private var maskWindows: [MaskWindow] = []
     private var isPreparing = false
-    var panel: RecordingControlPanel?
-    private var framePanel: RecordingFramePanel?
-    /// 录制中的点击光圈（点击穿透、不录进视频）
-    private var clickHighlight: ClickHighlightController?
-    /// 录制中叠加层状态（实时标注 / 键盘按键 / 摄像头画中画），录制器与界面共用
-    private var overlay: RecordingOverlayState?
-    /// 实时标注工具条 + 画布
-    private var annotationController: RecordingAnnotationController?
-    /// 键盘按键监听
-    private var keystrokeMonitor: RecordingKeystrokeMonitor?
-    /// 输入音量表
-    private var audioMeter: RecordingAudioMeterController?
-    /// 录后预览小窗
-    var previewController: RecordingPreviewWindowController?
-    /// 录屏主体跑在 helper 子进程里（`RecordHelperClient`）；控制条 / 状态栏 / 录后预览留在主进程
-    private var recorder: RecordHelperClient?
+    /// 本次流程的录屏 helper 客户端（选区控制条 → 倒计时 → 录制 → 录后预览共用；流程收尾后置 nil）。
+    /// 预览窗还在 helper 里开着时也非 nil（`isBusy` 靠它挡住重入）。
+    var helper: RecordHelperClient?
+    /// 录后预览上下文（预览窗开着时非 nil；保存 / 丢弃都要用；`+Preview` 里读写）
+    var previewContext: PreviewContext?
+    /// 录屏主体 + UI 跑在 helper 子进程里（`RecordHelperClient`）；这里的 `recorder` 只在录制 / 收尾期间非 nil
+    /// （= `helper` 同一个实例；选区阶段 / 预览阶段为 nil，靠它区分「在录制」与「只是 helper 还开着」）
+    /// 非 private：`+Preview` 在停止收尾的同一拍里拿 `recorder ?? helper` 发 `previewShow`
+    var recorder: RecordHelperClient?
     private var pendingRegion: RecordingRegion?
     private var recordingURL: URL?
     /// 本次录屏开始时固定的输出偏好（格式 / 采样率 / 保存行为 / 目录），录制期间改设置不影响本次
@@ -60,14 +57,14 @@ final class RecordingFlowController {
     var isBusy: Bool {
         maskWindows.contains { $0.isVisible } || isPreparing || isFinishing
             || isResolvingMicrophone || isResolvingCamera
-            || recorder != nil || panel != nil || framePanel != nil || previewController != nil
+            || recorder != nil || helper != nil
     }
 
     /// 开始一次选区录屏（录制快捷键 / 菜单都走这里）；已有流程在进行时忽略
     func start() {
         maskWindows.removeAll { !$0.isVisible }
-        // 统一用 isBusy 守卫：previewController / framePanel / isResolvingCamera / isFinishing 都算占用中，
-        // 避免录后预览还开着时再起一次录屏把旧 controller 与临时文件覆盖丢掉。
+        // 统一用 isBusy 守卫：helper（选区控制条 / 倒计时 / 预览）/ isResolvingCamera / isFinishing 都算占用中，
+        // 避免录后预览还开着时再起一次录屏把旧的 helper / 临时文件覆盖丢掉。
         guard !isBusy else { return }
 
         // 没授权：统一权限引导（首次系统弹窗 / 之后打开系统设置）；点了「打开系统设置」时
@@ -215,7 +212,7 @@ final class RecordingFlowController {
         window.convertToScreen(view.convert(viewRect, to: nil))
     }
 
-    /// 选区变了：记下录制区域；首次出现选区时弹出控制条（就绪态）
+    /// 选区变了：记下录制区域；首次出现选区时在 helper 里弹出控制条（就绪态）
     private func updatePendingRegion(screenRect: CGRect, screen: NSScreen) {
         guard let displayID = screen.displayID else { return }
         let region = RecordingRegion(
@@ -227,34 +224,57 @@ final class RecordingFlowController {
         guard RecordingGeometry.isValid(region: region) else { return }
         pendingRegion = region
 
-        let control = controlPanel()
         if recorder == nil {
-            // 每次触发都在控制条上现选帧率 / 光标（默认读上次的选择）
-            control.showReady(near: screenRect, in: screen, options: RecordingOptionsStore.load()) { options in
-                RecordingOptionsStore.save(options)
-            }
+            // 每次触发都在控制条上现选帧率 / 光标（默认读上次的选择）；选项改动经 helper 事件回主进程存盘
+            helperClient().showControlReady(selection: region.selection, visibleFrame: screen.visibleFrame,
+                                            options: RecordingOptionsStore.load())
         }
     }
 
-    private func controlPanel() -> RecordingControlPanel {
-        if let panel { return panel }
-        let control = RecordingControlPanel()
-        control.onStart = { [weak self] in self?.startRecording() }
-        control.onStop = { [weak self] in self?.requestStopWithConfirmation() }
-        control.onCancel = { [weak self] in
-            if self?.recorder != nil {
-                self?.stopRecording()
+    /// 本次流程的 helper 客户端（一次流程一个）；回调（控制条操作 / 预览保存丢弃 / helper 意外退出）在这里接上
+    private func helperClient() -> RecordHelperClient {
+        if let helper { return helper }
+        let client = RecordHelperClient(overlay: RecordingOverlayState())
+        client.onControlStart = { [weak self] options in
+            guard let self, self.recorder == nil, !self.isFinishing else { return }
+            RecordingOptionsStore.save(options)
+            self.startRecording(options: options)
+        }
+        client.onControlStop = { [weak self] in
+            self?.requestStopWithConfirmation()
+        }
+        client.onControlCancel = { [weak self] in
+            guard let self else { return }
+            if self.recorder != nil {
+                self.stopRecording()
             } else {
-                self?.cancelAll()
+                self.cancelAll()
             }
         }
-        panel = control
-        return control
+        client.onControlOptionsChanged = { options in
+            RecordingOptionsStore.save(options)
+        }
+        client.onPreviewSave = { [weak self] trim in
+            self?.handlePreviewSave(trim)
+        }
+        client.onPreviewDiscard = { [weak self] in
+            self?.handlePreviewDiscard()
+        }
+        client.onUnexpectedUIExit = { [weak self] error in
+            self?.handleUIHelperExit(error)
+        }
+        client.onHelperClosed = { [weak self, weak client] in
+            guard let self, let client, self.helper === client else { return }
+            self.helper = nil
+        }
+        helper = client
+        return client
     }
 
     /// 开始录制当前选区：关掉遮罩 → 麦克风权限决策（仅开了麦克风开关时）
     /// → 有倒计时先倒数（红框常驻、控制条逐秒显示），否则直接开录
-    private func startRecording() {
+    /// - Parameter explicitOptions: 控制条「开始」事件带回来的选项（nil = 读设置里存的上次选择）
+    private func startRecording(options explicitOptions: RecordingOptions? = nil) {
         guard pendingRegion != nil, recorder == nil, !isFinishing,
               !isResolvingMicrophone, !isResolvingCamera else { return }
         closeMaskWindows()
@@ -262,15 +282,14 @@ final class RecordingFlowController {
         let outputPreferences = RecordingOutputPreferencesStore.load()
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("tShot-recording-\(UUID().uuidString).\(outputPreferences.videoFormat.fileExtension)")
-        let options = RecordingOptionsStore.load()
+        let options = explicitOptions ?? RecordingOptionsStore.load()
         recordingURL = url
         activeOutputPreferences = outputPreferences
         // 开了「按键显示」但还没拿到输入监控权限：开始录制前提示一次（整个 App 进程只提示一次），
         // 本次仍会继续录制（只记录 tShot 自己的窗口内按键）。
         if options.displaysKeystrokes, !RecordingKeystrokeMonitor.isInputMonitoringAuthorized {
-            // 控制条是 screenSaver+1 层级，会盖住普通弹窗：先收起，开录 / 倒计时会按需重建
-            panel?.close()
-            panel = nil
+            // 控制条在 helper 的 screenSaver+1 层级：先收起（开录 / 倒计时会在 helper 里按需重建）
+            helper?.closeControl()
             RecordingKeystrokeMonitor.presentAuthorizationNoticeOnce()
         }
 
@@ -280,13 +299,13 @@ final class RecordingFlowController {
                 guard let self, let region = self.pendingRegion, self.recorder == nil, !self.isFinishing else { return }
                 self.recordingURL = url
                 if finalOptions.countdownSeconds > 0 {
-                    // 倒计时阶段：录屏区红框常驻不闪 + 控制条「N 秒后开始录制 / ✕」
-                    let frame = self.framePanel ?? RecordingFramePanel()
-                    frame.showSteady(around: region.selection)
-                    self.framePanel = frame
+                    // 倒计时阶段：录屏区红框常驻不闪 + 控制条「N 秒后开始录制 / ✕」（都在 helper 里）
                     let hostScreen = NSScreen.screens.first { $0.displayID == region.displayID } ?? NSScreen.main
-                    self.controlPanel().showCountdown(seconds: finalOptions.countdownSeconds,
-                                                      near: region.selection, in: hostScreen)
+                    let client = self.helperClient()
+                    client.showFrameSteady(selection: region.selection)
+                    client.showControlCountdown(seconds: finalOptions.countdownSeconds,
+                                                selection: region.selection,
+                                                visibleFrame: hostScreen?.visibleFrame)
                     self.beginCountdown(remaining: finalOptions.countdownSeconds, region: region, url: url,
                                         options: finalOptions, preferences: outputPreferences)
                 } else {
@@ -389,7 +408,7 @@ final class RecordingFlowController {
             }
             guard let self, !Task.isCancelled, self.recorder == nil, !self.isFinishing else { return }
             if remaining - 1 > 0 {
-                self.controlPanel().updateCountdown(seconds: remaining - 1)
+                self.helper?.updateControlCountdown(seconds: remaining - 1)
                 self.beginCountdown(remaining: remaining - 1, region: region, url: url,
                                     options: options, preferences: preferences)
             } else {
@@ -399,16 +418,14 @@ final class RecordingFlowController {
         }
     }
 
-    /// 真正开录：ScreenRecorder 开录 + 红框每 5 秒闪一下 + 停止按钮交给状态栏
+    /// 真正开录：helper 里的 ScreenRecorder 开录 + 红框每 5 秒闪一下 + 停止按钮交给状态栏
     private func beginCapture(region: RecordingRegion, url: URL, options: RecordingOptions,
                               preferences: RecordingOutputPreferences) {
         guard recorder == nil, !isFinishing else { return }
         activeOutputPreferences = preferences
         didNotifyRecordingDidEnd = false
         didShowRecordingError = false
-        let overlayState = RecordingOverlayState()
-        overlay = overlayState
-        let screenRecorder = RecordHelperClient.live(overlay: overlayState)
+        let screenRecorder = helperClient()
         recorder = screenRecorder
         // 录制中抓屏流被系统停掉 / 停流失败：立刻收尾报错，不让计时和状态栏继续假装在录
         screenRecorder.onStreamFailure = { [weak self, weak screenRecorder] error in
@@ -420,15 +437,10 @@ final class RecordingFlowController {
 
         // 页面上不留控制条：停止按钮交给状态栏；只留录屏区边框每 5 秒闪一下（点击穿透、不录进视频）
         let beganAt = Date()
-        let frame = framePanel ?? RecordingFramePanel()
-        frame.startFlashing(around: region.selection)
-        framePanel = frame
+        screenRecorder.startFrameFlashing(selection: region.selection)
         // 点击光圈：点击处画一个扩散圆，方便看教程时知道点了哪里（点击穿透、自家窗口不入画）
-        let highlight = ClickHighlightController(around: region.selection)
-        highlight.start()
-        clickHighlight = highlight
-        panel?.close()
-        panel = nil
+        screenRecorder.startClickHighlight(selection: region.selection)
+        screenRecorder.closeControl()
         notifyRecordingDidStart(beganAt)
         recordingFlowLogger.info("开始录屏：\(region.selection.width, format: .fixed(precision: 0))×\(region.selection.height, format: .fixed(precision: 0)) @\(region.scale, format: .fixed(precision: 0))x fps=\(options.normalizedFrameRate) quality=\(options.quality.rawValue, privacy: .public) countdown=\(options.countdownSeconds) cursor=\(options.showsCursor) systemAudio=\(options.capturesSystemAudio) microphone=\(options.capturesMicrophone) format=\(preferences.videoFormat.rawValue, privacy: .public) output=\(preferences.formatSummary, privacy: .public)")
 
@@ -444,15 +456,13 @@ final class RecordingFlowController {
                 self.recorder = nil
                 self.recordingURL = nil
                 self.activeOutputPreferences = nil
-                self.stopAuxiliaryOverlays()
+                self.stopAuxiliaryOverlays(screenRecorder)
+                screenRecorder.closeControl()
+                screenRecorder.closeFrame()
+                screenRecorder.stopClickHighlight()
                 try? FileManager.default.removeItem(at: url)
-                self.panel?.close()
-                self.panel = nil
-                self.framePanel?.close()
-                self.framePanel = nil
-                self.clickHighlight?.stop()
-                self.clickHighlight = nil
                 self.notifyRecordingDidEndIfNeeded()
+                self.releaseHelper(screenRecorder)
                 // 开录途中被点停止（正常取消）：不弹错误框，停止那边也只按取消收尾
                 if !ScreenRecorder.isCancellation(error) {
                     self.reportRecordingErrorOnce(error)
@@ -477,7 +487,7 @@ final class RecordingFlowController {
     }
 
     /// 录制失败弹窗（每次录制只弹一次）：开录失败与停止收尾失败可能同时被 catch 到，避免双弹窗
-    private func reportRecordingErrorOnce(_ error: Error) {
+    func reportRecordingErrorOnce(_ error: Error) {
         guard !didShowRecordingError else { return }
         didShowRecordingError = true
         showError(error)
@@ -491,60 +501,52 @@ final class RecordingFlowController {
         stopRecording()
     }
 
-    // MARK: - 录制中叠加辅助（实时标注 / 按键显示 / 音量表）
+    /// helper 在没有在途请求时意外退出（预览窗开着 / 选区控制条开着时崩溃、或 helper 起不来）：
+    /// 收掉当前流程（遮罩 / 倒计时 / 预览）并弹一次错。录制中丢进程走 `onStreamFailure` 那条路，不在这里。
+    private func handleUIHelperExit(_ error: Error) {
+        recordingFlowLogger.error("录屏子进程在界面阶段意外退出：\(error.localizedDescription, privacy: .private)")
+        guard !isFinishing else { return }
+        cancelAll()
+        reportRecordingErrorOnce(error)
+    }
 
-    /// 录制真正开始后拉起叠加辅助：实时标注工具条、键盘按键监听、输入音量表
+    // MARK: - 录制中叠加辅助（实时标注 / 按键显示 / 音量表：都在 helper 里建）
+
+    /// 录制真正开始后拉起叠加辅助：实时标注工具条、键盘按键监听、输入音量表（命令发给 helper）
     private func startAuxiliaryOverlays(region: RecordingRegion, options: RecordingOptions,
                                         preferences: RecordingOutputPreferences, recorder: RecordHelperClient) {
         // 开录是异步的：启动期间用户可能已经点了停止 / 取消，这时别再拉起叠加层
-        guard let overlay, !isFinishing, self.recorder === recorder else { return }
+        guard !isFinishing, self.recorder === recorder else { return }
         if options.liveAnnotation {
-            let controller = RecordingAnnotationController(around: region.selection, overlay: overlay)
-            controller.start()
-            annotationController = controller
+            recorder.startAnnotation(selection: region.selection)
         }
         if options.displaysKeystrokes {
-            let monitor = RecordingKeystrokeMonitor(overlay: overlay)
-            monitor.start()
-            keystrokeMonitor = monitor
+            recorder.startKeystrokeMonitor()
         }
-        // 音量表：录制格式有声音且开了系统声音 / 麦克风任一路才显示
+        // 音量表：录制格式有声音且开了系统声音 / 麦克风任一路才显示（helper 里直接用本地峰值驱动）
         if preferences.videoFormat.supportsAudio,
            options.capturesSystemAudio || options.capturesMicrophone {
-            let meter = RecordingAudioMeterController(around: region.selection)
-            meter.start()
-            recorder.onAudioLevel = { [weak meter] peak in
-                meter?.update(peakAmplitude: peak)
-            }
-            audioMeter = meter
+            recorder.startAudioMeter(selection: region.selection)
         }
     }
 
-    /// 收起全部叠加辅助并清空叠加层状态（停止 / 取消 / 出错共用）
-    private func stopAuxiliaryOverlays() {
-        annotationController?.stop()
-        annotationController = nil
-        keystrokeMonitor?.stop()
-        keystrokeMonitor = nil
-        audioMeter?.stop()
-        audioMeter = nil
-        recorder?.onAudioLevel = nil
-        overlay?.reset()
-        overlay = nil
+    /// 收起录制中的叠加辅助（停止 / 取消 / 出错共用；命令发给 helper）
+    private func stopAuxiliaryOverlays(_ client: RecordHelperClient?) {
+        let target = client ?? recorder ?? helper
+        target?.stopAnnotation()
+        target?.stopKeystrokeMonitor()
+        target?.stopAudioMeter()
     }
 
-    /// 停止录制：ScreenRecorder 收尾写文件 → 录后预览 → 保存面板
+    /// 停止录制：helper 里的 ScreenRecorder 收尾写文件 → 录后预览（helper 预览窗）→ 保存面板
     private func stopRecording() {
         guard let screenRecorder = recorder, !isFinishing else { return }
         let preferences = activeOutputPreferences ?? RecordingOutputPreferencesStore.load()
         isFinishing = true
-        panel?.close()
-        panel = nil
-        framePanel?.close()
-        framePanel = nil
-        clickHighlight?.stop()
-        clickHighlight = nil
-        stopAuxiliaryOverlays()
+        screenRecorder.closeControl()
+        screenRecorder.closeFrame()
+        screenRecorder.stopClickHighlight()
+        stopAuxiliaryOverlays(screenRecorder)
         notifyRecordingDidEndIfNeeded()
 
         Task { @MainActor in
@@ -554,6 +556,8 @@ final class RecordingFlowController {
                 self.recorder = nil
                 self.recordingURL = nil
                 self.activeOutputPreferences = nil
+                // 录后预览还开着（helper 里的预览窗）就把 helper 留着；否则这里就把它放掉
+                self.releaseHelperIfIdle(screenRecorder)
             }
             do {
                 let result = try await screenRecorder.stop()
@@ -604,18 +608,22 @@ final class RecordingFlowController {
         closeMaskWindows()
         countdownTask?.cancel()
         countdownTask = nil
-        panel?.close()
-        panel = nil
-        framePanel?.close()
-        framePanel = nil
-        clickHighlight?.stop()
-        clickHighlight = nil
-        stopAuxiliaryOverlays()
-        previewController?.close()
-        previewController = nil
+        let client = helper ?? recorder
+        client?.closeControl()
+        client?.closeFrame()
+        client?.stopClickHighlight()
+        client?.stopAnnotation()
+        client?.stopKeystrokeMonitor()
+        client?.stopAudioMeter()
+        if previewContext != nil {
+            // 预览还开着时被取消（helper 崩溃兜底等）：临时文件保留，交给启动时的过期清理
+            previewContext = nil
+            recordingFlowLogger.info("取消录屏：录屏预览已收起（临时文件保留）")
+        }
         pendingRegion = nil
         activeOutputPreferences = nil
         if let screenRecorder = recorder {
+            helper = nil
             recorder = nil
             isFinishing = true
             screenRecorder.onStreamFailure = nil
@@ -627,18 +635,37 @@ final class RecordingFlowController {
                 if let url {
                     try? FileManager.default.removeItem(at: url)
                 }
+                screenRecorder.shutdown()
                 self.isFinishing = false
             }
         } else {
-            // 倒计时阶段取消：还没开始录，删掉预分配的临时路径占位
+            // 倒计时 / 选区阶段取消：还没开始录，删掉预分配的临时路径占位，收起 helper（控制条 / 红框 / 倒计时）
             recordingURL = nil
+            helper = nil
+            client?.shutdown()
         }
     }
 
-    /// 主进程退出收尾（`applicationWillTerminate`）：正在录的 helper 直接收掉（关 stdin → EOF 退），
+    /// 主进程退出收尾（`applicationWillTerminate`）：正在录的 / 还开着 UI 的 helper 直接收掉（关 stdin → EOF 退），
     /// 未 finalize 的临时录像由 `RecordingOutput.cleanupStaleTemporaryFiles` 一并清理
     func shutdownHelper() {
+        helper?.shutdown()
         recorder?.shutdown()
+    }
+
+    /// 放过 helper：只有在它没有别的 UI 挂着（预览窗 / 控制条）且会话结束后才关（关 stdin → helper 退出）
+    func releaseHelperIfIdle(_ client: RecordHelperClient) {
+        guard helper === client else { return }
+        if client.hasActiveUI { return }
+        helper = nil
+        client.closeIfIdle()
+    }
+
+    /// 直接放掉 helper（开录失败 / 收尾出错等，不再需要它）：关 stdin 并兜底 terminate
+    private func releaseHelper(_ client: RecordHelperClient) {
+        if helper === client { helper = nil }
+        if recorder === client { recorder = nil }
+        client.shutdown()
     }
 
     /// 状态栏红色停止按钮 / 菜单「停止录制」：先弹确认（防误点），确认后才收尾

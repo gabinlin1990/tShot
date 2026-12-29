@@ -24,7 +24,7 @@ struct RecordingTrimHandle: Equatable, Hashable, Sendable {
 }
 
 /// 一段要保留的区间 `[start, end)`（秒）
-struct RecordingTrimSegment: Equatable, Sendable {
+struct RecordingTrimSegment: Codable, Equatable, Sendable {
     var start: TimeInterval
     var end: TimeInterval
 
@@ -42,7 +42,7 @@ struct RecordingTrimSegment: Equatable, Sendable {
 /// 单段就是传统的「保留中段、去头去尾」；多段可剪掉中间几段，导出时按顺序拼接成一条。
 /// 纯逻辑（不碰 AVFoundation / ImageIO）：只描述区间、夹取、拆分 / 删除、换算与拖动结果；
 /// 真正按区间改写文件在 `Capabilities/Recording/RecordingTrimmer`。
-struct RecordingTrim: Equatable, Sendable {
+struct RecordingTrim: Equatable, Sendable, Codable {
     /// 要保留的各段（至少一段；两段端点相邻 = 切口还没拉开，仍算两段）
     var segments: [RecordingTrimSegment]
 
@@ -385,6 +385,25 @@ struct RecordingTrim: Equatable, Sendable {
     var durationText: String {
         let seconds = String(format: "%.1f", duration)
         return L10n.t("保留 %@ 秒", "%@s kept", String(describing: (seconds)))
+    }
+}
+
+// MARK: - Codable（录屏 helper 协议：预览保存事件带回裁剪区间）
+
+extension RecordingTrim {
+    private enum CodingKeys: String, CodingKey {
+        case segments
+    }
+
+    /// 解码也走 `init(segments:)`：空数组 / 缺段回退成单段占位（不让坏载荷破坏「至少一段」的不变量）
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(segments: try container.decode([RecordingTrimSegment].self, forKey: .segments))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(segments, forKey: .segments)
     }
 }
 
