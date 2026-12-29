@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 优化（OCR 两段式：快速结果先出、精确结果后到；条码与文字合并一次 perform）
+
+- **文字 + 二维码/条码合并到同一次 Vision `perform`**（`OCRHelper.recognizeAll`）：要检测条码时 `handler.perform([textRequest, barcodeRequest])` 共用一次调度（报告实测 282–298 → 200–233ms，省 ~50–65ms），文字 / 条码各从自己 `results` 读；**合并 perform 抛错回退到原分步写法**（文字单独跑失败照旧抛出、条码单独跑失败只丢条码），映射 / 顺序 / 去重抽成纯函数 `OCRHelper.barcodes(fromRaw:)`，与旧实现逐条等价（`recognitionKind` / `combinedFallbackSteps` 纯逻辑可单测）。
+- **两段式结果（精确档默认）**：同一个 `--ocr-helper` 先算快速档回一行 `stage=fast`，再算精确档回一行 `stage=accurate`，**两段都跑完（或收到取消）才退出**；主进程 `VisionOCRRecognizer.runStagedHelper` / `stagedUpdates` 按行（JSON Lines）读阶段响应，`OCRService.recognizeStages` / `OCRRecognizing.recognizeStages` 以流暴露（只实现一次性的引擎默认降级成单条 accurate）。
+- **主进程状态机 `OCRStagedFlow`**：快速结果到达立刻弹面板（快速结果 + 「正在精确识别…」+「取消」），精确结果到达交面板替换；快速档没认出内容不弹、精确档空保留快速结果 + 提示、两段都空报「没有识别到文字」；快速档失败不单独提示、精确档照常；**取消 / 关窗 / 被新一轮顶掉后终止 helper（取消控制行 + 关 stdin + terminate + 宽限 SIGKILL）并丢弃后到的阶段结果**；精确档失败 / 取消后保留紧致选区图可点「精确识别」重试。
+- **面板草稿保护 `OCRPanelStageState`**：等待精确结果期间用户已**选中文字 / 复制（按钮 / ⌘C）/ 打开翻译** → 后到的精确结果不覆盖文本，提示「精确识别已完成，点「精确识别」替换当前文本」，点了才换上屏；没有这些操作则直接替换。`showOCRResult` 新增 `accuratePending`（替换原 `canRefine`）、helper → 主进程新增 `ocrCancel` 事件（`AppDelegate+UIHelper` 转 `OCRSelectionService.handleCancelRequest(session:)`）。
+- 删除已被两段式取代的「精确档等 3 秒超时降级」策略（`OCRFirstResponsePolicy` + `OCRSelectionService` 里的等待 / 首响应竞态代码）。
+- 文案：新增 3 条（「正在精确识别…」/「已取消精确识别，显示快速结果」/「精确识别已完成，点「精确识别」替换当前文本」），9 份 `L10nCatalog*` 同步（每语言 923 条）；按钮条新增「取消」（`OCRPanelButtonBar.mainPanelMinimumWidth(showsCancel:)`）。
+- 测试：新增 `Tests/Capabilities/OCR/OCRStagedTests.swift` 212 项（状态机 / 草稿保护 / 两段协议 / 取消控制 / 合并 perform 纯逻辑 / `runTwoPhase` 注入假识别 / `/bin/sh` 假 helper 逐行流·取消·超时·提前退出·工作目录清理 / `OCRService.recognizeStages` 降级）；`OCRTests` 179 → 176（删 3 项旧降级策略断言）、`OCRPanelLayoutTests` 98 → 101、`UIHelperTests` 134 → 138；全量 81 组 / 10095 项，`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过；`docs/TESTING.md` / `ARCHITECTURE.md` / `FEATURES.md` 已同步（并修正 main 上 `docs/TESTING.md` 总计数滞留 9788 的问题）
+- 未验证：真机两段式的观感（「正在精确识别…」、取消 / 关窗后 helper 退出时序、草稿保护的实际点击、跨进程 `ocrCancel` 往返）、真实含二维码图片的合并 perform 结果一致性（离线 bench 另附）；本分支只跑了单测 + 类型检查 + Debug 构建
+
 ### 优化（设置窗 / 历史窗 / 首次引导 / OCR 结果面板搬进按需拉起的 `--ui-helper` 子进程）
 
 - **新增 `--ui-helper` 子进程（`Capabilities/UIHelper/UIHelperMessages.swift` + `UIHelper.swift`，主进程侧 `UI/UIHelperClient.swift` + `App/AppDelegate+UIHelper.swift`）**：四个「标准 AppKit 控件窗口」——设置窗（`SettingsWindowController`）、历史窗（`HistoryWindowController`）、首次引导（`FirstLaunchGuideWindowController`）、OCR 结果面板（`OCRResultPanelController`）——整体搬到同一个按需拉起的子进程里（同可执行文件 + 隐藏参数 `--ui-helper` + 环境标记 `TSHOT_UI_HELPER=1`，`main.swift` 在 `NSApplication` 之前分发，照 pin / longcapture / export / record helper 的做法）。主进程不再创建这些窗口，也就不再付 AppKit / CoreText 的首次窗口缓存（`docs/MEMORY.md` 里的首窗后地板 ~35–40MB，冷启 14–18MB）

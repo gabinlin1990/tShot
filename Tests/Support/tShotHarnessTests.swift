@@ -56,6 +56,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runOCRTests(), 0, "OCR 断言有失败")
     }
 
+    func testOCRStaged() {
+        XCTAssertEqual(runOCRStagedTests(), 0, "OCR 两段式断言有失败")
+    }
+
     func testStitch() {
         XCTAssertEqual(runStitchTests(), 0, "长截图拼接断言有失败")
     }

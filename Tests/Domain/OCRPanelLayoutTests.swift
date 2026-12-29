@@ -68,6 +68,22 @@ func runOCRPanelLayoutTests() -> Int {
     tb.expect(threeButtons > twoButtons, "翻译开关出现后按钮条最小宽度变大")
     tb.expectClose(threeButtons - twoButtons, w + gap, "差值 = 一个按钮宽 + 一个间距")
 
+    // 两段式等精确档时的「取消」按钮：每多一个可见按钮多一格按钮宽 + 一个间距；默认不显示
+    let withCancel = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false,
+                                                             showsRefine: false,
+                                                             showsOpenLink: false,
+                                                             showsCancel: true)
+    tb.expectClose(withCancel - twoButtons, w + gap, "多一个取消按钮 → 多一个按钮宽 + 一个间距")
+    tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true,
+                                                           showsRefine: true,
+                                                           showsOpenLink: true,
+                                                           showsCancel: true),
+                   m * 2 + w * 6 + gap * 5, "6 个按钮全显示（含取消）")
+    tb.expectEqual(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false,
+                                                           showsRefine: false,
+                                                           showsOpenLink: false),
+                   twoButtons, "showsCancel 默认 false（旧的调用签名结果不变）")
+
     // 译文浮窗：「复制」常驻，方向下拉 / 重试按需
     tb.expectClose(OCRPanelButtonBar.translationPanelMinimumWidth(showsDirectionPopUp: false, showsRetry: false),
                    m * 2 + w, "只有一个复制按钮")

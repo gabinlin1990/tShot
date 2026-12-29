@@ -3,25 +3,29 @@ import Cocoa
 /// 识别结果浮窗：只读、可选中复制的 OCR **原文** + 「关闭」/「翻译」开关/「复制」按钮。
 /// 层级比截图遮罩（NSWindow.Level.screenSaver = 1000）高一档，否则整块被遮罩盖住看不见。
 /// 只吃 String（不碰 Vision），方便以后换识别引擎。
-/// 精确档超时降级时（`canRefine`）：先展示快速档结果 + 提示行 + 复制按钮旁的「精确识别」按钮，
-/// 用户点它再换成精确档结果。
+/// 两段式（`accuratePending`）：先展示快速档结果 + 提示行「正在精确识别…」+「取消」按钮；精确档结果到了
+/// 直接替换（用户没动过）或先压着（用户已选中 / 复制 / 翻译了快速结果，点「精确识别」才替换，见 `OCRPanelStageState`）。
 /// 译文不在这里显示：底部「翻译」开关按下后弹旁边的译文浮窗（`OCRTranslationPanelController`）。
-final class OCRResultPanelController: NSWindowController {
+final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
     /// 窗口关闭时回调（服务层用它把 key window 还给截图遮罩）
     var onClose: (() -> Void)?
-    /// 点「精确识别」回调（降级窗口才有）
+    /// 点「精确识别」回调（服务层用精确档重跑；压着的精确结果直接用时不回调）
     var onRefine: (() -> Void)?
+    /// 点「取消」回调（服务层用：停止精确档并尽快结束 OCR helper）
+    var onCancel: (() -> Void)?
 
     private var text: String
     /// 这次识别用的精度档位（快速档会在标题里标出来）
     private let level: OCRRecognitionLevel?
-    private let canRefine: Bool
+    /// 两段式展示 / 草稿保护状态机（纯逻辑）
+    private var stage: OCRPanelStageState
     private let textView = OCRTextView()
     private let scrollView = NSScrollView()
     private let textCard = OCRTextCardView()
     private let copyButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "", target: nil, action: nil)
     private let refineButton = NSButton(title: "", target: nil, action: nil)
+    private let cancelButton = NSButton(title: "", target: nil, action: nil)
     private let openLinkButton = NSButton(title: "", target: nil, action: nil)
     private let hintLabel = NSTextField(labelWithString: "")
     /// 顶部条码提示行（识别到二维码 / 条形码时才显示）
@@ -49,8 +53,7 @@ final class OCRResultPanelController: NSWindowController {
         return paragraph
     }()
     /// 提示行：精确识别提示（含失败原因）
-    private var refineHint: (message: String, color: NSColor)?
-    private var isRefining = false
+    private var hint: (message: String, color: NSColor)?
 
     /// 浮窗默认尺寸（点）；屏幕装不下会自动缩小
     static let preferredSize = CGSize(width: 420, height: 320)
@@ -65,12 +68,12 @@ final class OCRResultPanelController: NSWindowController {
     }
 
     init(text: String, screen: NSScreen?, level: OCRRecognitionLevel? = nil,
-         canRefine: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false,
+         accuratePending: Bool = false, linkURL: URL? = nil, isBarcode: Bool = false,
          barcodeNotice: String? = nil,
          translator: (any TextTranslating)? = nil) {
         self.text = text
         self.level = level
-        self.canRefine = canRefine
+        self.stage = OCRPanelStageState(twoPhase: accuratePending)
         self.linkURL = linkURL
         self.isBarcode = isBarcode
         self.barcodeNotice = barcodeNotice
@@ -103,58 +106,106 @@ final class OCRResultPanelController: NSWindowController {
         probeTranslationAvailability()
     }
 
-    // MARK: - 降落态（快速结果 + 精确识别按钮）
+    // MARK: - 两段式（快速结果 + 正在精确识别… / 精确结果 / 取消 / 草稿保护）
 
-    /// 用户点了「精确识别」：按钮禁用、提示改成识别中
+    /// 主进程回了「开始精确识别」（`ocrRefineState(begin)`）：面板已由 `refineTapped` 进入等待态，这里只刷新
     func beginRefining() {
-        guard !isRefining else { return }
-        isRefining = true
-        refineButton.isEnabled = false
-        refineButton.title = L10n.t("识别中…", "Recognizing…")
-        refineHint = (L10n.t("正在精确识别，请稍候…", "Running accurate OCR, please wait…"), .secondaryLabelColor)
+        refreshStageUI()
+    }
+
+    /// 精确档识别成功（来自主进程 `ocrRefineState(done)`）：按草稿策略替换 / 先压着 / 忽略
+    func applyAccurateResult(_ newText: String, linkURL: URL? = nil, isBarcode: Bool = false,
+                             barcodeNotice: String? = nil) {
+        let payload = OCRPanelStageState.AccuratePayload(text: newText, linkURL: linkURL,
+                                                         isBarcode: isBarcode,
+                                                         barcodeNotice: barcodeNotice)
+        switch stage.accurateArrived(payload) {
+        case .apply(let accepted):
+            applyAccurateNow(accepted)
+        case .hold:
+            refreshStageUI()
+        case .showFastOnly(let message):
+            hint = (message, .systemOrange)
+            refreshStageUI()
+        case .ignore:
+            break
+        }
+    }
+
+    /// 精确档失败 / 没识别到文字：保留快速结果、按钮恢复可重试、提示里说明原因
+    func failRefining(message: String) {
+        switch stage.accurateFailed(message) {
+        case .showFastOnly(let notice):
+            hint = (notice, .systemOrange)
+            refreshStageUI()
+        case .apply, .hold, .ignore:
+            break
+        }
+    }
+
+    /// 把精确结果真正换上屏（标题去掉「快速档」、收起提示与按钮）
+    private func applyAccurateNow(_ payload: OCRPanelStageState.AccuratePayload) {
+        text = payload.text
+        linkURL = payload.linkURL
+        isBarcode = payload.isBarcode
+        applyBarcodeNotice(payload.barcodeNotice)
+        setDisplayedText(payload.text)
+        window?.title = Self.panelTitle(level: .accurate, isBarcode: isBarcode)
+        openLinkButton.isHidden = (payload.linkURL == nil)
+        hint = nil
+        refreshStageUI()
+        // 原文变了：重新探测可用翻译方向（开关开着就自动用新文本重译，没有可用方向就拨回 off 并收窗）
+        probeTranslationAvailability()
+    }
+
+    /// 按当前状态机模式刷新提示行 / 转圈 / 按钮显隐，再统一重排
+    private func refreshStageUI() {
+        refineButton.title = L10n.t("精确识别", "Accurate OCR")
+        refineButton.isEnabled = true
+        switch stage.mode {
+        case .awaitingAccurate:
+            hint = (L10n.t("正在精确识别…", "Running accurate OCR…"), .secondaryLabelColor)
+            refineButton.isHidden = true
+            cancelButton.isHidden = false
+            startSpinner()
+        case .finalResult:
+            hint = nil
+            refineButton.isHidden = true
+            cancelButton.isHidden = true
+            stopRefineSpinner()
+        case .heldAccurate:
+            hint = (L10n.t("精确识别已完成，点「精确识别」替换当前文本",
+                           "Accurate OCR is ready — click “Accurate OCR” to replace the text"),
+                    .secondaryLabelColor)
+            refineButton.isHidden = false
+            cancelButton.isHidden = true
+            stopRefineSpinner()
+        case .fastOnly:
+            refineButton.isHidden = false
+            cancelButton.isHidden = true
+            stopRefineSpinner()
+        }
         refreshHint()
-        refineSpinner.isHidden = false
-        refineSpinner.startAnimation(nil)
         layoutContent()
     }
 
-    /// 停下「识别中」转圈（成功 / 失败 / 关窗共用）
+    private func startSpinner() {
+        refineSpinner.isHidden = false
+        refineSpinner.startAnimation(nil)
+    }
+
+    /// 停下「识别中」转圈（成功 / 失败 / 取消 / 关窗共用）
     private func stopRefineSpinner() {
         refineSpinner.stopAnimation(nil)
         refineSpinner.isHidden = true
     }
 
-    /// 精确档识别成功：替换文本、标题去掉「快速档」、收起提示与按钮
-    func applyAccurateResult(_ newText: String, linkURL: URL? = nil, isBarcode: Bool = false,
-                             barcodeNotice: String? = nil) {
-        text = newText
-        self.linkURL = linkURL
-        self.isBarcode = isBarcode
-        applyBarcodeNotice(barcodeNotice)
-        setDisplayedText(newText)
-        window?.title = Self.panelTitle(level: .accurate, isBarcode: isBarcode)
-        isRefining = false
-        stopRefineSpinner()
-        refineButton.title = L10n.t("精确识别", "Accurate OCR")
-        refineButton.isEnabled = true
-        refineButton.isHidden = true
-        openLinkButton.isHidden = (linkURL == nil)
-        refineHint = nil
-        refreshHint()
-        layoutContent()
-        // 原文变了：重新探测可用翻译方向（开关开着就自动用新文本重译，没有可用方向就拨回 off 并收窗）
-        probeTranslationAvailability()
-    }
+    // MARK: - 草稿保护（用户动过快速结果）
 
-    /// 精确档失败：保留快速结果、按钮恢复可重试、提示里说明原因
-    func failRefining(message: String) {
-        isRefining = false
-        stopRefineSpinner()
-        refineButton.title = L10n.t("精确识别", "Accurate OCR")
-        refineButton.isEnabled = true
-        refineHint = (message, .systemOrange)
-        refreshHint()
-        layoutContent()
+    /// 文本区选中范围变化：选中了文字（长度 > 0）= 用户已经在用快速结果，后到的精确结果不再覆盖
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard textView.selectedRange().length > 0 else { return }
+        stage.userDidEngage(.selectionChanged)
     }
 
     // MARK: - 搭建
@@ -205,6 +256,8 @@ final class OCRResultPanelController: NSWindowController {
         textView.setAccessibilityLabel(AccessibilityLabels.ocrResultText())
         textView.setAccessibilityHelp(AccessibilityLabels.ocrResultTextHelp())
         textView.setAccessibilityIdentifier("ocr.result.text")
+        textView.delegate = self
+        textView.onUserCopy = { [weak self] in self?.stage.userDidEngage(.copied) }
         setDisplayedText(text)
 
         scrollView.autoresizingMask = [.width, .height]
@@ -231,12 +284,6 @@ final class OCRResultPanelController: NSWindowController {
         hintLabel.lineBreakMode = .byTruncatingTail
         hintLabel.maximumNumberOfLines = 1
         hintLabel.autoresizingMask = [.width]
-        if canRefine {
-            refineHint = (L10n.t("已使用快速识别；需要更精准可点「精确识别」",
-                                 "Fast result shown — click “Accurate OCR” for better accuracy"),
-                          .secondaryLabelColor)
-        }
-        refreshHint()
         content.addSubview(hintLabel)
 
         // 顶部条码提示行（识别到二维码 / 条形码时显示，带 qrcode 图标）
@@ -277,8 +324,18 @@ final class OCRResultPanelController: NSWindowController {
         refineButton.autoresizingMask = [.minXMargin, .maxYMargin]
         refineButton.target = self
         refineButton.action = #selector(refineTapped(_:))
-        refineButton.isHidden = !canRefine
+        refineButton.isHidden = true
         content.addSubview(refineButton)
+
+        // 「取消」：两段式等精确档期间显示（停止精确档、保留快速结果；关窗同样会取消）
+        cancelButton.bezelStyle = .rounded
+        cancelButton.autoresizingMask = [.minXMargin, .maxYMargin]
+        cancelButton.target = self
+        cancelButton.action = #selector(cancelTapped(_:))
+        cancelButton.title = L10n.t("取消", "Cancel")
+        cancelButton.isHidden = true
+        cancelButton.setAccessibilityIdentifier("ocr.result.cancel")
+        content.addSubview(cancelButton)
 
         openLinkButton.bezelStyle = .rounded
         openLinkButton.autoresizingMask = [.minXMargin, .maxYMargin]
@@ -300,7 +357,7 @@ final class OCRResultPanelController: NSWindowController {
         setTranslationToggle(on: false)
         content.addSubview(translationToggleButton)
 
-        layoutContent()
+        refreshStageUI()
 
         NotificationCenter.default.addObserver(
             self,
@@ -342,10 +399,11 @@ final class OCRResultPanelController: NSWindowController {
         textCard.frame = textFrame
         scrollView.frame = textFrame
 
-        // 从右往左排：复制（最右）→ 打开链接 → 精确识别 → 翻译开关 → 关闭（最左）
+        // 从右往左排：复制（最右）→ 打开链接 → 精确识别 → 取消 → 翻译开关 → 关闭（最左）
         var buttons: [NSButton] = [copyButton]
         if !openLinkButton.isHidden { buttons.append(openLinkButton) }
         if !refineButton.isHidden { buttons.append(refineButton) }
+        if !cancelButton.isHidden { buttons.append(cancelButton) }
         if !translationToggleButton.isHidden { buttons.append(translationToggleButton) }
         buttons.append(closeButton)
         let origins = OCRPanelButtonBar.originsFromRight(buttonCount: buttons.count,
@@ -363,7 +421,8 @@ final class OCRResultPanelController: NSWindowController {
                                OCRPanelButtonBar.mainPanelMinimumWidth(
                                    showsTranslateToggle: !translationToggleButton.isHidden,
                                    showsRefine: !refineButton.isHidden,
-                                   showsOpenLink: !openLinkButton.isHidden))
+                                   showsOpenLink: !openLinkButton.isHidden,
+                                   showsCancel: !cancelButton.isHidden))
         if panel.minSize.width != minimumWidth {
             panel.minSize = NSSize(width: minimumWidth, height: Metrics.minPanelHeight)
         }
@@ -374,10 +433,11 @@ final class OCRResultPanelController: NSWindowController {
         }
     }
 
-    /// 显式键盘焦点顺序（跳过隐藏控件）：文本区 → 关闭 → 复制 → 精确识别 → 打开链接 → 翻译开关 → 文本区
+    /// 显式键盘焦点顺序（跳过隐藏控件）：文本区 → 关闭 → 复制 → 精确识别 → 取消 → 打开链接 → 翻译开关 → 文本区
     private func updateKeyViewLoop() {
         var chain: [NSView] = [textView, closeButton, copyButton]
         if !refineButton.isHidden { chain.append(refineButton) }
+        if !cancelButton.isHidden { chain.append(cancelButton) }
         if !openLinkButton.isHidden { chain.append(openLinkButton) }
         if !translationToggleButton.isHidden { chain.append(translationToggleButton) }
         for (index, view) in chain.enumerated() {
@@ -408,6 +468,7 @@ final class OCRResultPanelController: NSWindowController {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(textView.string, forType: .string)
+        stage.userDidEngage(.copied)
 
         copyResetWork?.cancel()
         copyButton.title = L10n.t("已复制", "Copied")
@@ -418,10 +479,26 @@ final class OCRResultPanelController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
-    /// 「精确识别」：请求服务层用精确档重跑（或复用后台已经跑着的任务）
+    /// 「精确识别」：压着精确结果时直接换上屏；否则请服务层用精确档重跑（失败 / 取消后的重试）
     @objc private func refineTapped(_ sender: Any?) {
-        guard !isRefining else { return }
-        onRefine?()
+        switch stage.refineTapped() {
+        case .applyHeld(let payload):
+            applyAccurateNow(payload)
+        case .requestRetry:
+            refreshStageUI()
+            onRefine?()
+        case .none:
+            break
+        }
+    }
+
+    /// 「取消」：停止等精确档（保留快速结果 + 「精确识别」可重试），并通知主进程杀掉 OCR helper
+    @objc private func cancelTapped(_ sender: Any?) {
+        guard stage.userCancelled() else { return }
+        hint = (L10n.t("已取消精确识别，显示快速结果", "Accurate OCR cancelled; showing the fast result"),
+                .secondaryLabelColor)
+        refreshStageUI()
+        onCancel?()
     }
 
     /// 「打开链接」：二维码/条码内容是可打开的网址时，用默认浏览器打开
@@ -442,6 +519,8 @@ final class OCRResultPanelController: NSWindowController {
             showTranslationPanel()
         } else {
             hideTranslationPanel()
+            // 用户已经按了翻译（在翻快速结果）：后到的精确结果不再覆盖当前文本
+            stage.userDidEngage(.translationToggled)
         }
         setTranslationToggle(on: isTranslationOn)
     }
@@ -607,9 +686,9 @@ final class OCRResultPanelController: NSWindowController {
     /// 提示行内容 = 精确识别提示（含失败原因）；没有就隐藏
     private func refreshHint() {
         let previous = hintLabel.stringValue
-        if let refineHint {
-            hintLabel.stringValue = refineHint.message
-            hintLabel.textColor = refineHint.color
+        if let hint {
+            hintLabel.stringValue = hint.message
+            hintLabel.textColor = hint.color
             hintLabel.isHidden = false
         } else {
             hintLabel.stringValue = ""
@@ -639,6 +718,7 @@ final class OCRResultPanelController: NSWindowController {
         controller?.dismissWithoutNotifying()
         stopRefineSpinner()
         onRefine = nil
+        onCancel = nil
         textView.string = ""
         guard let handler = onClose else { return }
         onClose = nil
@@ -669,6 +749,14 @@ final class OCRTextCardView: NSView {
 
 /// 结果文本区：只读可选择；Tab / Shift+Tab 手动切到下一个 / 上一个控件（文本区不会把 Tab 吃成制表符）；主面板与译文浮窗共用
 final class OCRTextView: NSTextView {
+    /// 用户自己按了复制（⌘C / 右键复制）——草稿保护据此认定「用户在动这份快速结果了」
+    var onUserCopy: (() -> Void)?
+
+    override func copy(_ sender: Any?) {
+        super.copy(sender)
+        onUserCopy?()
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 48 {
             if event.modifierFlags.contains(.shift) {

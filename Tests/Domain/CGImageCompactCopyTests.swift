@@ -149,7 +149,7 @@ func runCGImageCompactCopyTests() -> Int {
     var fallbackCrop: CGImage? = fallbackFull!.cropping(to: CGRect(x: 10, y: 8, width: 20, height: 14))!
     let expectedFallback = fallbackCrop.flatMap(cccRenderedRGBA)
     let fallbackBox = OCRImageBox(fallbackCrop)
-    // 与 OCRSelectionService.recognizeWithFallback 超时降级处同一写法
+    // 与 OCRSelectionService.releaseStagedBox(keepingCompactCopyForRetry:) 留重试图的写法一致
     let fallbackKept: CGImage? = fallbackBox.current.map { CGImageCompactCopy.make(from: $0) ?? $0 }
     fallbackFull = nil
     fallbackCrop = nil

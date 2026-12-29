@@ -25,14 +25,55 @@ struct VisionOCRRecognizer: OCRRecognizing {
         let workDir = try Self.makePrivateWorkDirectory()
         defer { try? FileManager.default.removeItem(at: workDir) }
 
-        // 优先写原始 RGBA 字节：helper 直接按字节建 CGImage 给 Vision，省掉主进程 PNG 编码 + 子进程 PNG 解码
+        _ = try Self.writeRequest(image: image, options: options, into: workDir, twoPhase: false)
+        let requestURL = workDir.appendingPathComponent("request.json")
+
+        let data = try await Self.runHelper(requestPath: requestURL.path)
+        switch OCRHelper.decodePayload(data) {
+        case .success(let decoded):
+            return OCRResult(lines: decoded.lines, engine: name, barcodes: decoded.barcodes)
+        case .failure(let error):
+            throw error
+        }
+    }
+
+    /// 两段式识别：同一个 helper 子进程先算快速档（回一行 `stage=fast`）、接着算精确档（回一行
+    /// `stage=accurate`），两段都跑完（或收到取消）才退出。流的取消 / 任务取消会立刻终止 helper。
+    func recognizeStages(in image: CGImage, options: OCROptions) async throws -> AsyncThrowingStream<OCRStageUpdate, Error> {
+        try Task.checkCancellation()
+        guard image.width > 0, image.height > 0 else { throw OCRError.invalidImage }
+        let workDir = try Self.makePrivateWorkDirectory()
+        do {
+            _ = try Self.writeRequest(image: image, options: options, into: workDir, twoPhase: true)
+            let requestURL = workDir.appendingPathComponent("request.json")
+            guard let executable = Bundle.main.executableURL else {
+                throw OCRError.engineUnavailable("vision")
+            }
+            var environment = ProcessInfo.processInfo.environment
+            environment[OCRHelper.envKey] = "1"
+            return Self.stagedUpdates(executableURL: executable,
+                                      arguments: [OCRHelper.flag, requestURL.path],
+                                      environment: environment,
+                                      timeout: Self.helperTimeout,
+                                      workDir: workDir)
+        } catch {
+            try? FileManager.default.removeItem(at: workDir)
+            throw error
+        }
+    }
+
+    /// 把待识别图与请求写进 workDir，返回请求对象；`twoPhase` 时请求带 `twoPhase = true`。
+    /// - 优先写原始 RGBA 字节：helper 直接按字节建 CGImage 给 Vision，省掉主进程 PNG 编码 + 子进程 PNG 解码
+    /// - 兜底：位图上下文创建失败时退回原来的 PNG 路径
+    private static func writeRequest(image: CGImage, options: OCROptions, into workDir: URL,
+                                     twoPhase: Bool) throws -> OCRHelper.Request {
         let request: OCRHelper.Request
         if let raw = Self.writeRawInput(image, into: workDir) {
             request = OCRHelper.makeRawRequest(inputPath: raw.path, options: options,
                                                width: image.width, height: image.height,
-                                               bytesPerRow: image.width * 4)
+                                               bytesPerRow: image.width * 4,
+                                               twoPhase: twoPhase)
         } else {
-            // 兜底：位图上下文创建失败时退回原来的 PNG 路径
             let inputURL = workDir.appendingPathComponent("input.png")
             guard let destination = CGImageDestinationCreateWithURL(
                 inputURL as CFURL, UTType.png.identifier as CFString, 1, nil
@@ -49,19 +90,12 @@ struct VisionOCRRecognizer: OCRRecognizing {
             } catch {
                 throw OCRError.recognitionFailed(L10n.t("无法写入待识别的图像。", "Could not write the image for recognition."))
             }
-            request = OCRHelper.makeRequest(inputPath: inputURL.path, options: options)
+            request = OCRHelper.makeRequest(inputPath: inputURL.path, options: options,
+                                            twoPhase: twoPhase)
         }
-
         let requestURL = workDir.appendingPathComponent("request.json")
         try Self.writePrivateFile(JSONEncoder().encode(request), to: requestURL)
-
-        let data = try await Self.runHelper(requestPath: requestURL.path)
-        switch OCRHelper.decodePayload(data) {
-        case .success(let decoded):
-            return OCRResult(lines: decoded.lines, engine: name, barcodes: decoded.barcodes)
-        case .failure(let error):
-            throw error
-        }
+        return request
     }
 
     /// 把 CGImage 画成 sRGB RGBA8（预乘 last、32 位大端字节序）写进临时文件；
@@ -129,7 +163,7 @@ struct VisionOCRRecognizer: OCRRecognizing {
 
     /// helper 子进程超时（秒）：超时后先 terminate、宽限期后 SIGKILL，并报友好的文字识别失败。
     /// 精确档首次识别可能触发系统一次性模型编译（实测可达几十秒），因此给 60 秒；
-    /// 界面侧另有 3 秒降级快速档（`OCRFirstResponsePolicy`），不受这个超时影响。
+    /// 两段式下快速档结果通常 ~0.1–0.3 秒就先送到面板（用户可取消），不受这个超时影响。
     static let helperTimeout: TimeInterval = 60
 
     /// stop 信号发出后等多久仍未退出就升级 SIGKILL（防忽略/卡住 SIGTERM 的子进程泄漏）
@@ -146,6 +180,69 @@ struct VisionOCRRecognizer: OCRRecognizing {
                                           arguments: [OCRHelper.flag, requestPath],
                                           environment: environment,
                                           timeout: helperTimeout)
+    }
+
+    // MARK: - 两段式 helper（逐行阶段响应）
+
+    /// 把阶段消息流转成 `OCRStageUpdate` 流；流结束 / 取消 / 抛错时删掉 `workDir`（给了的话）
+    static func stagedUpdates(executableURL: URL, arguments: [String],
+                              environment: [String: String]? = nil,
+                              timeout: TimeInterval,
+                              workDir: URL? = nil) -> AsyncThrowingStream<OCRStageUpdate, Error> {
+        let messages = runStagedHelper(executableURL: executableURL, arguments: arguments,
+                                       environment: environment, timeout: timeout)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                defer {
+                    if let workDir { try? FileManager.default.removeItem(at: workDir) }
+                }
+                do {
+                    for try await message in messages {
+                        continuation.yield(Self.stageUpdate(from: message))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// 阶段消息 → 客户端阶段更新（纯映射）：缺 `stage` 的旧响应按精确档处理
+    static func stageUpdate(from message: OCRHelper.StageMessage) -> OCRStageUpdate {
+        let stage: OCRRecognitionLevel = message.stage == .fast ? .fast : .accurate
+        if message.ok {
+            let result = OCRResult(lines: message.lines, engine: "vision", barcodes: message.barcodes)
+            return OCRStageUpdate(stage: stage, result: result, failureMessage: nil)
+        }
+        return OCRStageUpdate(stage: stage, result: nil,
+                              failureMessage: message.error ?? L10n.t("未知错误", "Unknown error"))
+    }
+
+    /// 拉一个「按行吐阶段响应」的 OCR helper 子进程（两段式用）：
+    /// stdout 每解出一行响应就 `yield` 一条 `StageMessage`（顺序 = helper 写出顺序）；
+    /// 进程退出后流结束（或抛错：取消 / 超时 / 什么都没输出 / 没回准确档就退出）。
+    /// 消费任务取消（流的 termination = .cancelled）会立刻取消 helper（取消控制行 + 关 stdin + terminate + 宽限 SIGKILL）。
+    /// 单独抽出便于单测用 `/bin/sh` 假 helper 验证逐行流 / 取消 / 超时 / 提前退出（不依赖真实 Vision）。
+    static func runStagedHelper(executableURL: URL, arguments: [String],
+                                environment: [String: String]? = nil,
+                                timeout: TimeInterval) -> AsyncThrowingStream<OCRHelper.StageMessage, Error> {
+        AsyncThrowingStream { continuation in
+            let controller = StagedHelperController(executableURL: executableURL, arguments: arguments,
+                                                    environment: environment, timeout: timeout)
+            controller.onMessage = { message in continuation.yield(message) }
+            controller.onFinish = { result in
+                switch result {
+                case .success:
+                    continuation.finish()
+                case .failure(let error):
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in controller.cancel() }
+            controller.start()
+        }
     }
 
     /// 通用子进程运行：超时 / 取消 → terminate → 宽限期后 SIGKILL，保证 continuation 只 resume 一次；
@@ -360,5 +457,256 @@ private final class HelperProcessController: @unchecked Sendable {
         try? stdoutPipe.fileHandleForWriting.close()
         try? stdoutPipe.fileHandleForReading.close()
         continuation?.resume(with: result)
+    }
+}
+
+/// 管理一次两段式 OCR helper 子进程：stdin 控制管道（取消控制行）+ stdout 逐行解析阶段响应。
+/// - 取消：送 `{"cancel":true}` 控制行 → 关 stdin → terminate → 宽限期后 SIGKILL
+/// - 超时：同取消路径，失败原因是「文字识别子进程被终止」
+/// - 结束判定：取消 / 超时 → 失败；一条消息都没有 → 失败（沿用旧的「没有输出」文案）；
+///   只回了快速档就退出（缺精确档）→ 失败（终止文案）；两段都回了 → 正常结束（各段成败在消息里）
+/// - `onMessage` 在读取线程按顺序回调（取消之后不再回调）；`onFinish` 只回调一次
+private final class StagedHelperController: @unchecked Sendable {
+    enum StopReason {
+        case cancelled
+        case timedOut
+    }
+
+    private let executableURL: URL
+    private let arguments: [String]
+    private let environment: [String: String]?
+    private let timeout: TimeInterval
+    private let process = Process()
+    private let stdinChannel = HelperStdinChannel()
+    private let stdoutPipe = Pipe()
+    private let lock = NSLock()
+    private var lineBuffer = OCRHelper.LineBuffer()
+    private var stopReason: StopReason?
+    private var didFinish = false
+    private var killEscalationScheduled = false
+    private var messagesDelivered = 0
+    private var sawAccurateStage = false
+    private var timeoutWork: DispatchWorkItem?
+    private var killWork: DispatchWorkItem?
+
+    var onMessage: ((OCRHelper.StageMessage) -> Void)?
+    var onFinish: ((Result<Void, Error>) -> Void)?
+
+    init(executableURL: URL, arguments: [String], environment: [String: String]?, timeout: TimeInterval) {
+        self.executableURL = executableURL
+        self.arguments = arguments
+        self.environment = environment
+        self.timeout = timeout
+    }
+
+    func start() {
+        let timeoutWork = DispatchWorkItem { [weak self] in
+            self?.requestStop(.timedOut)
+        }
+        lock.lock()
+        self.timeoutWork = timeoutWork
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutWork)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            self.runWorker()
+        }
+    }
+
+    func cancel() {
+        requestStop(.cancelled)
+    }
+
+    private func runWorker() {
+        lock.lock()
+        let alreadyStopped = stopReason != nil
+        lock.unlock()
+        if alreadyStopped {
+            finish(.failure(stopFailure(currentStopReason() ?? .cancelled)))
+            return
+        }
+        process.executableURL = executableURL
+        process.arguments = arguments
+        if let environment {
+            process.environment = environment
+        }
+        process.standardInput = stdinChannel.inputPipe
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            finish(.failure(OCRError.recognitionFailed(error.localizedDescription)))
+            return
+        }
+        stdinChannel.attach(queueLabel: "tShot.OCRStagedHelper.write")
+        stopIfRequested()
+
+        let handle = stdoutPipe.fileHandleForReading
+        while true {
+            let data = handle.availableData
+            if data.isEmpty { break }
+            consume(data)
+        }
+        consumeFlush()
+        process.waitUntilExit()
+        finishAfterExit()
+    }
+
+    private func consume(_ data: Data) {
+        var lines: [Data] = []
+        lock.lock()
+        lineBuffer.append(data)
+        while let line = lineBuffer.nextLine() {
+            lines.append(line)
+        }
+        lock.unlock()
+        deliver(lines)
+    }
+
+    /// EOF：把最后没有换行结尾的残留也当一行响应
+    private func consumeFlush() {
+        lock.lock()
+        let rest = lineBuffer.flush()
+        lock.unlock()
+        if let rest {
+            deliver([rest])
+        }
+    }
+
+    private func deliver(_ lines: [Data]) {
+        for line in lines {
+            lock.lock()
+            let stopping = stopReason != nil || didFinish
+            lock.unlock()
+            if stopping { return }
+            guard let message = OCRHelper.decodeStageLine(line) else { continue }
+            lock.lock()
+            messagesDelivered += 1
+            if message.stage == .accurate { sawAccurateStage = true }
+            lock.unlock()
+            onMessage?(message)
+        }
+    }
+
+    private func finishAfterExit() {
+        lock.lock()
+        let reason = stopReason
+        let delivered = messagesDelivered
+        let accurate = sawAccurateStage
+        let terminatedBySignal = process.terminationReason == .uncaughtSignal
+        let status = process.terminationStatus
+        lock.unlock()
+        if let reason {
+            finish(.failure(stopFailure(reason)))
+            return
+        }
+        if delivered == 0 {
+            let message = terminatedBySignal
+                ? L10n.t("文字识别子进程被终止。", "The OCR helper was terminated.")
+                : L10n.t("文字识别子进程没有输出（状态 %@）。", "The OCR helper produced no output (status %@).", String(describing: status))
+            finish(.failure(OCRError.recognitionFailed(message)))
+            return
+        }
+        if !accurate {
+            // 只回了快速档就退出（崩溃 / 被杀）：精确阶段缺失按终止处理
+            finish(.failure(OCRError.recognitionFailed(L10n.t("文字识别子进程被终止。", "The OCR helper was terminated."))))
+            return
+        }
+        finish(.success(()))
+    }
+
+    private func currentStopReason() -> StopReason? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopReason
+    }
+
+    private func stopFailure(_ reason: StopReason) -> Error {
+        switch reason {
+        case .cancelled:
+            return CancellationError()
+        case .timedOut:
+            return OCRError.recognitionFailed(L10n.t("文字识别子进程被终止。", "The OCR helper was terminated."))
+        }
+    }
+
+    private func requestStop(_ reason: StopReason) {
+        var shouldStop = false
+        var scheduleKill = false
+        lock.lock()
+        if !didFinish {
+            if stopReason == nil { stopReason = reason }
+            if !killEscalationScheduled {
+                killEscalationScheduled = true
+                scheduleKill = true
+            }
+            shouldStop = true
+        }
+        lock.unlock()
+        if shouldStop { cancelChild() }
+        if scheduleKill { scheduleKillEscalation() }
+    }
+
+    /// 覆盖「attach 时未取消 → cancel 时进程还没 run → run 后已取消」的竞态
+    private func stopIfRequested() {
+        lock.lock()
+        let shouldStop = !didFinish && stopReason != nil
+        lock.unlock()
+        if shouldStop {
+            cancelChild()
+            scheduleKillEscalation()
+        }
+    }
+
+    /// 取消子进程：先送取消控制行（helper 的 stdin 监视读到立刻 `_exit`），再关 stdin，最后 SIGTERM
+    private func cancelChild() {
+        stdinChannel.send(OCRHelper.cancelControlLine)
+        stdinChannel.close()
+        if process.isRunning {
+            process.terminate()
+        }
+    }
+
+    private func scheduleKillEscalation() {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let shouldKill = !self.didFinish && self.process.isRunning
+            let pid = self.process.processIdentifier
+            self.lock.unlock()
+            if shouldKill {
+                _ = kill(pid, SIGKILL)
+            }
+        }
+        lock.lock()
+        let previous = killWork
+        killWork = work
+        lock.unlock()
+        previous?.cancel()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + VisionOCRRecognizer.helperKillGrace,
+                                                        execute: work)
+    }
+
+    private func finish(_ result: Result<Void, Error>) {
+        lock.lock()
+        if didFinish {
+            lock.unlock()
+            return
+        }
+        didFinish = true
+        let timeoutWork = self.timeoutWork
+        self.timeoutWork = nil
+        let killWork = self.killWork
+        self.killWork = nil
+        lock.unlock()
+        timeoutWork?.cancel()
+        killWork?.cancel()
+        stdinChannel.close()
+        try? stdoutPipe.fileHandleForReading.close()
+        try? stdoutPipe.fileHandleForWriting.close()
+        let handler = onFinish
+        onFinish = nil
+        onMessage = nil
+        handler?(result)
     }
 }

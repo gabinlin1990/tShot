@@ -120,6 +120,7 @@ swiftc -O \
   tShot/Capabilities/OCR/OCRService.swift \
   tShot/Capabilities/OCR/OCRCrop.swift \
   tShot/Capabilities/OCR/OCROptionsStore.swift \
+  tShot/Capabilities/OCR/OCRStagedFlow.swift \
   tShot/Capabilities/Translation/TranslationModels.swift \
   tShot/Capabilities/Translation/TranslationLanguageDetector.swift \
   tShot/Capabilities/Translation/TranslationHostView.swift \
@@ -196,6 +197,7 @@ swiftc -O \
   tShot/Domain/StyleUsage.swift \
   tShot/Domain/RecentColorStore.swift \
   tShot/Domain/OCRPanelLayout.swift \
+  tShot/Domain/OCRPanelStageState.swift \
   tShot/Domain/OCRImageBox.swift \
   tShot/Domain/CGImageCompactCopy.swift \
   Tests/Domain/GeometryTests.swift \
@@ -206,6 +208,7 @@ swiftc -O \
   Tests/Domain/AnnotationToolsTests.swift \
   Tests/Capabilities/OCR/OCRTests.swift \
   Tests/Capabilities/OCR/OCRCropTests.swift \
+  Tests/Capabilities/OCR/OCRStagedTests.swift \
   Tests/Domain/OCRImageBoxTests.swift \
   Tests/Domain/CGImageCompactCopyTests.swift \
   Tests/Capabilities/LongCapture/StitchTests.swift \

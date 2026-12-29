@@ -96,6 +96,11 @@ extension AppDelegate {
                 MainActor.assumeIsolated { OCRSelectionService.shared.handleRefineRequest(session: session) }
             }
             return nil
+        case .ocrCancel:
+            if let session = message.session {
+                MainActor.assumeIsolated { OCRSelectionService.shared.handleCancelRequest(session: session) }
+            }
+            return nil
         case .ocrPanelClosed:
             if let session = message.session {
                 MainActor.assumeIsolated { OCRSelectionService.shared.handlePanelClosed(session: session) }

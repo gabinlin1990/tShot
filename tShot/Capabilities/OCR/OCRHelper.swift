@@ -37,6 +37,10 @@ enum OCRHelper {
         var rawHeight: Int? = nil
         var rawBytesPerRow: Int? = nil
         var rawBitmapInfo: UInt32? = nil
+        /// 两段式：先把快速档结果回一行（`stage = "fast"`），再算精确档回一行（`stage = "accurate"`），
+        /// **两段都跑完（或收到取消）才退出**。nil / false = 旧的一次性请求（只回一条、无 `stage`）。
+        /// 两段式请求要求主进程给 helper 接 stdin 控制管道（`{"cancel":true}` 或 EOF 立刻收尾）。
+        var twoPhase: Bool? = nil
     }
 
     /// 主进程写原始 RGBA 图时用的位图格式（与 `VisionOCRRecognizer` 写入保持一致）
@@ -66,6 +70,23 @@ enum OCRHelper {
         var lines: [LinePayload]?
         var barcodes: [BarcodePayload]?
         var error: String?
+        /// 两段式响应的阶段标记："fast" / "accurate"；一次性响应为 nil（JSON 里不出现该键）
+        var stage: String? = nil
+    }
+
+    /// 两段式的阶段
+    enum Stage: String, Equatable {
+        case fast
+        case accurate
+    }
+
+    /// 一条阶段响应（文字 + 条码 + 成败）；`ok == false` 时 `error` 带原因
+    struct StageMessage: Equatable {
+        var stage: Stage
+        var ok: Bool
+        var lines: [OCRTextLine]
+        var barcodes: [OCRBarcode]
+        var error: String?
     }
 
     /// 解析后的完整识别结果（文字 + 条码）
@@ -81,21 +102,24 @@ enum OCRHelper {
 
     // MARK: - 选项 ↔ 请求
 
-    static func makeRequest(inputPath: String, options: OCROptions, detectBarcodes: Bool = true) -> Request {
+    static func makeRequest(inputPath: String, options: OCROptions, detectBarcodes: Bool = true,
+                            twoPhase: Bool = false) -> Request {
         Request(inputPath: inputPath,
                 level: options.level == .accurate ? "accurate" : "fast",
                 usesLanguageCorrection: options.usesLanguageCorrection,
                 automaticallyDetectsLanguage: options.automaticallyDetectsLanguage,
                 languages: options.languages,
                 minimumTextHeight: options.minimumTextHeight,
-                detectBarcodes: detectBarcodes)
+                detectBarcodes: detectBarcodes,
+                twoPhase: twoPhase ? true : nil)
     }
 
     /// 原始 RGBA 版本请求（跳过 PNG 编解码；字段与 `rawBitmapInfoValue` 配套）
     static func makeRawRequest(inputPath: String, options: OCROptions, width: Int, height: Int,
                                bytesPerRow: Int, bitmapInfo: UInt32 = rawBitmapInfoValue,
-                               detectBarcodes: Bool = true) -> Request {
-        var request = makeRequest(inputPath: inputPath, options: options, detectBarcodes: detectBarcodes)
+                               detectBarcodes: Bool = true, twoPhase: Bool = false) -> Request {
+        var request = makeRequest(inputPath: inputPath, options: options, detectBarcodes: detectBarcodes,
+                                  twoPhase: twoPhase)
         request.inputFormat = "rgba"
         request.rawWidth = width
         request.rawHeight = height
@@ -115,7 +139,17 @@ enum OCRHelper {
     // MARK: - 响应编解码
 
     static func encodeResponse(lines: [OCRTextLine], barcodes: [OCRBarcode] = []) -> Data {
-        let payloads = lines.map { line in
+        let response = Response(ok: true, lines: linePayloads(lines),
+                                barcodes: barcodePayloadList(barcodes), error: nil)
+        return (try? JSONEncoder().encode(response)) ?? Data()
+    }
+
+    static func encodeFailure(_ message: String) -> Data {
+        (try? JSONEncoder().encode(Response(ok: false, lines: nil, barcodes: nil, error: message))) ?? Data()
+    }
+
+    private static func linePayloads(_ lines: [OCRTextLine]) -> [LinePayload] {
+        lines.map { line in
             LinePayload(text: line.text,
                         confidence: line.confidence,
                         x: Double(line.boundingBox.origin.x),
@@ -123,18 +157,99 @@ enum OCRHelper {
                         w: Double(line.boundingBox.size.width),
                         h: Double(line.boundingBox.size.height))
         }
-        let barcodePayloads = barcodes.map { code in
+    }
+
+    private static func barcodePayloadList(_ barcodes: [OCRBarcode]) -> [BarcodePayload]? {
+        guard !barcodes.isEmpty else { return nil }
+        return barcodes.map { code in
             BarcodePayload(payload: code.payload, symbology: code.symbology,
                            x: Double(code.boundingBox.origin.x), y: Double(code.boundingBox.origin.y),
                            w: Double(code.boundingBox.size.width), h: Double(code.boundingBox.size.height))
         }
-        let response = Response(ok: true, lines: payloads,
-                                barcodes: barcodePayloads.isEmpty ? nil : barcodePayloads, error: nil)
-        return (try? JSONEncoder().encode(response)) ?? Data()
     }
 
-    static func encodeFailure(_ message: String) -> Data {
-        (try? JSONEncoder().encode(Response(ok: false, lines: nil, barcodes: nil, error: message))) ?? Data()
+    // MARK: - 两段式协议（JSON Lines：一行一条响应）
+
+    /// 一行一条的响应编码（带 `stage`，以换行结尾，便于主进程按行增量切）
+    private static func encodeLine(_ response: Response) -> Data {
+        var data = (try? JSONEncoder().encode(response)) ?? Data()
+        data.append(0x0A)
+        return data
+    }
+
+    /// 阶段成功响应（文字 + 条码），一行
+    static func encodeStageResponse(stage: Stage, lines: [OCRTextLine],
+                                    barcodes: [OCRBarcode] = []) -> Data {
+        encodeLine(Response(ok: true, lines: linePayloads(lines),
+                            barcodes: barcodePayloadList(barcodes), error: nil, stage: stage.rawValue))
+    }
+
+    /// 阶段失败响应（只说这一步失败；另一阶段照常跑），一行
+    static func encodeStageFailure(stage: Stage, message: String) -> Data {
+        encodeLine(Response(ok: false, lines: nil, barcodes: nil, error: message, stage: stage.rawValue))
+    }
+
+    /// 解码一行阶段响应；坏行 / 不认识 → nil。缺 `stage` 的旧单段响应按 `.accurate` 处理（向后兼容）
+    static func decodeStageLine(_ line: Data) -> StageMessage? {
+        guard !line.isEmpty,
+              let response = try? JSONDecoder().decode(Response.self, from: line) else { return nil }
+        let stage = response.stage.flatMap(Stage.init(rawValue:)) ?? .accurate
+        let lines = (response.lines ?? []).map { payload in
+            OCRTextLine(text: payload.text,
+                        confidence: payload.confidence,
+                        boundingBox: CGRect(x: payload.x, y: payload.y,
+                                            width: payload.w, height: payload.h))
+        }
+        let barcodes = (response.barcodes ?? []).map { payload in
+            OCRBarcode(payload: payload.payload, symbology: payload.symbology,
+                       boundingBox: CGRect(x: payload.x, y: payload.y,
+                                           width: payload.w, height: payload.h))
+        }
+        return StageMessage(stage: stage, ok: response.ok, lines: lines, barcodes: barcodes,
+                            error: response.error)
+    }
+
+    /// 主进程 → 子进程的取消控制（stdin 一行 JSON）：`{"cancel":true}`；关闭 stdin（EOF）同样视为取消。
+    /// 子进程读到取消行或 EOF 立刻 `_exit(0)` 收尾，不等当前 Vision 计算跑完。
+    struct Control: Codable, Equatable {
+        var cancel: Bool
+    }
+
+    static let cancelControlLine: Data = {
+        var data = (try? JSONEncoder().encode(Control(cancel: true))) ?? Data("{\"cancel\":true}".utf8)
+        data.append(0x0A)
+        return data
+    }()
+
+    /// 是不是取消控制行（只认 `{"cancel":true}`；坏行 / 其它行忽略）
+    static func isCancelControl(line: Data) -> Bool {
+        guard let control = try? JSONDecoder().decode(Control.self, from: line) else { return false }
+        return control.cancel
+    }
+
+    /// 子进程 stdout 的增量切行器（任意切分：半行 / 多行 / 一行拆两次）
+    struct LineBuffer {
+        private var buffer = Data()
+
+        mutating func append(_ data: Data) {
+            buffer.append(data)
+        }
+
+        /// 下一条完整行（不含换行符）；还没凑够一行 → nil
+        mutating func nextLine() -> Data? {
+            guard let newline = buffer.firstIndex(of: 0x0A) else { return nil }
+            let line = Data(buffer[..<newline])
+            buffer = Data(buffer[buffer.index(after: newline)...])
+            return line
+        }
+
+        /// EOF 后收尾：把没有换行结尾的残留当最后一行吐出（没有残留 → nil）
+        mutating func flush() -> Data? {
+            guard !buffer.isEmpty else { return nil }
+            let line = buffer
+            buffer = Data()
+            return line
+        }
     }
 
     /// 解析 helper 输出（文字 + 条码）。`ok == false` / 解析失败 → OCRError.recognitionFailed
@@ -292,7 +407,8 @@ enum OCRHelper {
         return request
     }
 
-    /// 子进程入口：鉴权 + 读请求 → 直接跑 Vision → 响应 JSON 写到 stdout → 退出（不返回）
+    /// 子进程入口：鉴权 + 读请求 → 直接跑 Vision → 响应 JSON 写到 stdout → 退出（不返回）。
+    /// 请求带 `twoPhase` 时先接上 stdin 取消监视，再按「快速档 → 精确档」各写一行响应，两段都跑完才退出。
     static func runAsHelperAndExit(arguments: [String] = CommandLine.arguments) -> Never {
         guard let flagIndex = arguments.firstIndex(of: flag), flagIndex + 1 < arguments.count else {
             FileHandle.standardError.write(Data("missing request path\n".utf8))
@@ -302,6 +418,13 @@ enum OCRHelper {
         do {
             guard isTrustedHelperContext() else { throw POSIXError(POSIXErrorCode.EPERM) }
             let request = try loadValidatedRequest(atPath: requestPath)
+            if request.twoPhase == true {
+                installStdinCancelWatch()
+                let status = runTwoPhase(request: request) { line in
+                    FileHandle.standardOutput.write(line)
+                }
+                exit(status)
+            }
             let recognized = try recognizeAll(request: request)
             let data = encodeResponse(lines: recognized.lines, barcodes: recognized.barcodes)
             FileHandle.standardOutput.write(data)
@@ -312,6 +435,88 @@ enum OCRHelper {
             FileHandle.standardOutput.write(data)
             exit(1)
         }
+    }
+
+    /// 两段式主体（纯流程，可单测：`recognize` 默认走真实 Vision，测试可注入假实现）：
+    /// 1) 读请求里的图（只读一次）；2) 快速档识别 → `emit` 一行 `stage = fast` 响应；
+    /// 3) 精确档识别 → `emit` 一行 `stage = accurate` 响应。**两段都跑完才返回**，返回码 = 精确档是否成功。
+    /// 单段失败只影响那一段的响应（快速档失败照样接着跑精确档；精确档失败前快速档结果已经写出）。
+    /// 输入图读不出来（两段都用不了）→ 只写一条 `accurate` 失败响应，返回 1。
+    static func runTwoPhase(request: Request, emit: (Data) -> Void,
+                            recognize: ((CGImage, OCROptions) throws -> Decoded)? = nil) -> Int32 {
+        let recognizeImpl: (CGImage, OCROptions) throws -> Decoded = recognize ?? { image, options in
+            try recognizeAll(image: image, options: options, detectBarcodes: request.detectBarcodes)
+        }
+        let image: CGImage
+        do {
+            image = try loadInputImage(from: request)
+        } catch {
+            emit(encodeStageFailure(stage: .accurate, message: failureMessage(of: error)))
+            return 1
+        }
+        var accurateOptions = options(from: request)
+        accurateOptions.level = .accurate
+        var fastOptions = accurateOptions
+        fastOptions.level = .fast
+
+        do {
+            let fast = try recognizeImpl(image, fastOptions)
+            emit(encodeStageResponse(stage: .fast, lines: fast.lines, barcodes: fast.barcodes))
+        } catch {
+            emit(encodeStageFailure(stage: .fast, message: failureMessage(of: error)))
+        }
+
+        do {
+            let accurate = try recognizeImpl(image, accurateOptions)
+            emit(encodeStageResponse(stage: .accurate, lines: accurate.lines, barcodes: accurate.barcodes))
+            return 0
+        } catch {
+            emit(encodeStageFailure(stage: .accurate, message: failureMessage(of: error)))
+            return 1
+        }
+    }
+
+    private static func failureMessage(of error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    /// 子进程 stdin 取消监视的读取结果
+    enum CancelWatchOutcome: Equatable {
+        case cancelled   // 收到 `{"cancel":true}` 控制行
+        case eof         // stdin 被主进程关掉（EOF）
+        case readError   // 读 stdin 出错
+    }
+
+    /// 阻塞读 stdin 直到取消控制行 / EOF / 读错（可单测：传管道读端 fd）。
+    /// 只解析按行的取消控制；其它行 / 坏行忽略继续读。
+    static func watchStdinForCancel(fd: Int32 = STDIN_FILENO) -> CancelWatchOutcome {
+        var pending = Data()
+        var chunk = [UInt8](repeating: 0, count: 256)
+        while true {
+            let count = read(fd, &chunk, chunk.count)
+            if count > 0 {
+                pending.append(contentsOf: chunk[0..<count])
+                while let newline = pending.firstIndex(of: 0x0A) {
+                    let line = Data(pending[..<newline])
+                    pending = Data(pending[pending.index(after: newline)...])
+                    if isCancelControl(line: line) { return .cancelled }
+                }
+            } else if count == 0 {
+                return .eof
+            } else if errno != EINTR {
+                return .readError
+            }
+        }
+    }
+
+    /// 两段式子进程的取消监视：后台线程读 stdin；收到取消行 / EOF / 读错立刻 `_exit(0)`。
+    /// 用 `_exit` 而不是 `exit`：此时主线程可能还在 Vision 计算栈里，直接结束进程、不跑清理。
+    static func installStdinCancelWatch() {
+        let thread = Thread {
+            _ = watchStdinForCancel()
+            _exit(0)
+        }
+        thread.start()
     }
 
     /// 直接在本进程里跑 Vision（**只有 helper 子进程会调**；主进程调会把模型常驻在 App 里）
@@ -390,7 +595,49 @@ enum OCRHelper {
         return try recognizeAll(image: image, options: options, detectBarcodes: detectBarcodes)
     }
 
-    static func recognizeAll(image: CGImage, options: OCROptions, detectBarcodes: Bool) throws -> Decoded {
+    /// 一次识别里文字 / 条码怎么跑（纯逻辑，可单测）
+    enum RecognitionKind: Equatable {
+        /// 只要文字：单独一次 `perform([text])`
+        case textOnly
+        /// 文字 + 条码合并在同一次 `perform([text, barcode])` 里跑（省 ~50–65ms）
+        case textAndBarcodeCombined
+    }
+
+    /// 合并 perform 失败后按顺序回退的步骤：先文字单独跑（失败照旧抛出），再条码单独跑（失败只丢条码）
+    enum RecognitionStep: Equatable {
+        case textOnly
+        case barcodeOnly
+    }
+
+    static let combinedFallbackSteps: [RecognitionStep] = [.textOnly, .barcodeOnly]
+
+    static func recognitionKind(detectBarcodes: Bool) -> RecognitionKind {
+        detectBarcodes ? .textAndBarcodeCombined : .textOnly
+    }
+
+    /// 条码观测的原始字段（只留纯数据，便于单测映射 / 去重逻辑）
+    struct RawBarcode: Equatable {
+        var payload: String?
+        var symbology: String
+        var boundingBox: CGRect
+    }
+
+    /// 条码映射（纯逻辑，与旧实现逐条等价）：按检测顺序，跳过空 payload、按 payload 去重（保留首次出现），
+    /// 码制与归一化框原样带入。
+    static func barcodes(fromRaw raw: [RawBarcode]) -> [OCRBarcode] {
+        var seen = Set<String>()
+        var result: [OCRBarcode] = []
+        for item in raw {
+            guard let payload = item.payload, !payload.isEmpty,
+                  seen.insert(payload).inserted else { continue }
+            result.append(OCRBarcode(payload: payload, symbology: item.symbology,
+                                     boundingBox: item.boundingBox))
+        }
+        return result
+    }
+
+    /// 文字识别请求（选项 → Vision 请求，语言按当前系统支持列表过滤）
+    private static func makeTextRequest(options: OCROptions) -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = options.level == .accurate ? .accurate : .fast
         request.usesLanguageCorrection = options.usesLanguageCorrection
@@ -401,11 +648,11 @@ enum OCRHelper {
             request.recognitionLanguages = languages
         }
         request.minimumTextHeight = options.minimumTextHeight
+        return request
+    }
 
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try handler.perform([request])
-
-        let lines: [OCRTextLine] = (request.results ?? []).compactMap { observation in
+    private static func lines(from request: VNRecognizeTextRequest) -> [OCRTextLine] {
+        (request.results ?? []).compactMap { observation in
             guard let candidate = observation.topCandidates(1).first else { return nil }
             let box = observation.boundingBox
             return OCRTextLine(
@@ -414,25 +661,45 @@ enum OCRHelper {
                 boundingBox: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height)
             )
         }
+    }
 
-        var barcodes: [OCRBarcode] = []
-        if detectBarcodes {
+    private static func barcodes(from request: VNDetectBarcodesRequest) -> [OCRBarcode] {
+        barcodes(fromRaw: (request.results ?? []).map { observation in
+            RawBarcode(payload: observation.payloadStringValue,
+                       symbology: observation.symbology.rawValue,
+                       boundingBox: observation.boundingBox)
+        })
+    }
+
+    /// 识别文字 + 二维码/条码：
+    /// - 要检测条码时，文字与条码合并在**同一次** `perform([textRequest, barcodeRequest])` 里跑
+    ///   （两次请求共用一次 Vision 调度，比串行两次 perform 省 ~50–65ms）；结果分别从各自的 `results` 读，
+    ///   映射 / 顺序 / 去重与旧实现完全一致。
+    /// - 合并 perform 抛错时回退到旧的分步写法（`combinedFallbackSteps`：文字单独跑，失败照旧抛出；
+    ///   条码单独跑，失败只丢条码、不影响文字结果）。
+    static func recognizeAll(image: CGImage, options: OCROptions, detectBarcodes: Bool) throws -> Decoded {
+        if recognitionKind(detectBarcodes: detectBarcodes) == .textAndBarcodeCombined {
+            let textRequest = makeTextRequest(options: options)
             let barcodeRequest = VNDetectBarcodesRequest()
-            let barcodeHandler = VNImageRequestHandler(cgImage: image, options: [:])
-            if (try? barcodeHandler.perform([barcodeRequest])) != nil {
-                var seen = Set<String>()
-                for observation in barcodeRequest.results ?? [] {
-                    guard let payload = observation.payloadStringValue, !payload.isEmpty,
-                          seen.insert(payload).inserted else { continue }
-                    let box = observation.boundingBox
-                    barcodes.append(OCRBarcode(
-                        payload: payload,
-                        symbology: observation.symbology.rawValue,
-                        boundingBox: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height)
-                    ))
-                }
+            let combinedHandler = VNImageRequestHandler(cgImage: image, options: [:])
+            do {
+                try combinedHandler.perform([textRequest, barcodeRequest])
+                return Decoded(lines: lines(from: textRequest), barcodes: barcodes(from: barcodeRequest))
+            } catch {
+                // 合并失败 → 走下面的分步回退（语义与旧实现一致）
             }
         }
-        return Decoded(lines: lines, barcodes: barcodes)
+        let textRequest = makeTextRequest(options: options)
+        let textHandler = VNImageRequestHandler(cgImage: image, options: [:])
+        try textHandler.perform([textRequest])
+        let textLines = lines(from: textRequest)
+        guard detectBarcodes else { return Decoded(lines: textLines, barcodes: []) }
+        let barcodeRequest = VNDetectBarcodesRequest()
+        let barcodeHandler = VNImageRequestHandler(cgImage: image, options: [:])
+        var detected: [OCRBarcode] = []
+        if (try? barcodeHandler.perform([barcodeRequest])) != nil {
+            detected = barcodes(from: barcodeRequest)
+        }
+        return Decoded(lines: textLines, barcodes: detected)
     }
 }
