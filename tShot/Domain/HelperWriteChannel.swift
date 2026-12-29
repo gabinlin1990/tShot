@@ -11,9 +11,8 @@ import Foundation
 /// `close` 才关管道；关掉之后再来的 `send` 直接丢弃；对端已经退出（EPIPE / 坏 fd）也只
 /// 是写失败丢弃（写端置了 `F_SETNOSIGPIPE`，不会触发 SIGPIPE），绝不抛异常。
 ///
-/// 贴图（`PinHelperClient`）、导出（`ExportHelperClient`）、录屏（`RecordHelperClient`）三个
-/// helper 客户端共用；长截图分支上的 `LongCaptureHelperWriteChannel` 是同一套实现，后续合并时
-/// 替换成这个共享类型去重。
+/// 贴图（`PinHelperClient`）、导出（`ExportHelperClient`）、录屏（`RecordHelperClient`）、
+/// 长截图（`LongCaptureHelperClient`）四个 helper 客户端共用。
 final class HelperWriteChannel: @unchecked Sendable {
     private let queue: DispatchQueue
     /// 写端 fd；只在 `queue` 上读写，`-1` = 已关闭

@@ -19,6 +19,11 @@ if PinHelper.shouldRun() {
     PinHelper.runAsHelperAndExit()
 }
 
+// 长截图子进程入口：抓帧 / 配准 / 画布都在 helper 里（同样自己起一个 accessory 的 NSApplication）
+if LongCaptureHelper.shouldRun() {
+    LongCaptureHelper.runAsHelperAndExit()
+}
+
 // 录屏子进程入口：必须在主进程的 NSApplication 初始化之前
 // （helper 只跑录屏主体 ScreenRecorder：自己起一个 accessory 的 NSApplication，不建 AppDelegate / 状态栏 / 热键）
 if RecordHelper.shouldRun() {

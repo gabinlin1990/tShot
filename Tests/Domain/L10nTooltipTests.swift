@@ -148,7 +148,7 @@ func runL10nTooltipTests() -> Int {
     // MARK: 5) 新增界面语言译文表（每个语言 854 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 917, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 919, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -207,6 +207,22 @@ func runL10nTooltipTests() -> Int {
         }
     }
     tb.expect(allTranslationPanelTranslated, "新增文案（翻译开关 / 译文浮窗）9 种语言均有译文")
+    // 长截图 helper 子进程（意外退出 / 启动失败）新增文案：9 种语言都有译文（不是回退英文）
+    let longCaptureHelperKeys = [
+        "长截图拼接进程意外退出，请重试。\u{1F}The long-screenshot stitching process exited unexpectedly. Please try again.",
+        "无法启动长截图拼接进程，请重试。\u{1F}Could not start the long-screenshot stitching process. Please try again."
+    ]
+    var allLongCaptureHelperTranslated = true
+    for lang in L10nCatalog.languages {
+        for key in longCaptureHelperKeys {
+            guard let value = L10nCatalog.translation(for: key, language: lang),
+                  !value.isEmpty, value != key.components(separatedBy: "\u{1F}").last else {
+                allLongCaptureHelperTranslated = false
+                break
+            }
+        }
+    }
+    tb.expect(allLongCaptureHelperTranslated, "新增文案（长截图 helper 意外退出 / 启动失败）9 种语言均有译文")
     // 遮罩常驻操作提示（5 条）/ 长截图预览面板说明（3 条）新增文案：9 种语言都有译文（不是回退英文）
     let hintKeys = [
         "拖拽框选录制区域 · %@ 取消\u{1F}Drag to select recording area · %@ to cancel",

@@ -139,6 +139,7 @@ swiftc -O \
   tShot/Capabilities/Recording/ScreenRecorder.swift \
   tShot/Capabilities/Recording/RecordHelperMessages.swift \
   tShot/Capabilities/LongCapture/LongCaptureModels.swift \
+  tShot/Capabilities/LongCapture/LongCaptureHelperMessages.swift \
   tShot/Capabilities/LongCapture/PixelBuffer.swift \
   tShot/Capabilities/LongCapture/CanvasBuffer.swift \
   tShot/Capabilities/LongCapture/ScrollStitch.swift \
@@ -209,6 +210,7 @@ swiftc -O \
   Tests/Capabilities/LongCapture/LongCaptureStreamTests.swift \
   Tests/Capabilities/LongCapture/LongCapturePreviewLayoutTests.swift \
   Tests/Capabilities/LongCapture/CanvasBufferTests.swift \
+  Tests/Capabilities/LongCapture/LongCaptureHelperTests.swift \
   Tests/Domain/AnnotationPainterTests.swift \
   Tests/Domain/MeasureAnnotationTests.swift \
   Tests/Domain/DocumentModelTests.swift \

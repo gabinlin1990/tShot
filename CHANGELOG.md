@@ -12,7 +12,26 @@
 - **`RecordHelperClient`**：`send` / `closeHelper()` / `handleProcessExit()` / `deinit` 都走 `HelperStdinChannel`；`closedByUs` 只拦新 `send`，已排队的写在关管道前先写完
 - `PinHelper` / `RecordHelper` 的隐藏参数与环境标记常量抽进各自 `*HelperMessages.swift` 的 `PinHelperProtocol` / `RecordHelperProtocol`（同 `LongCaptureHelperProtocol`；`PinHelper` / `RecordHelper` 原 API 转发不变），`PinHelperClient` / `RecordHelperClient` 增加单测注入假 helper 的 `init(executableURL:arguments:environment:)`
 - 测试：新增 `Tests/Domain/HelperWriteChannelTests.swift` 27 项（写通道 10 项 + `HelperStdinChannel` 7 项 + 贴图 / 录屏客户端端到端「send 后立刻关」断言）；`ExportHelperTests` 补 1 项取消与请求写竞态（12 轮错峰取消，159 → 160 项）；全量 75 组 / 9365 项，`scripts/test.sh --check-docs` 通过；`docs/TESTING.md` 已同步
-- 未验证：锁屏 / 真机端到端（只跑单测与假 helper 脚本，没做真机录制 / 贴图 / 导出）；长截图分支合并后需把 `LongCaptureHelperWriteChannel` 换成共享的 `HelperWriteChannel` 去重；OCR helper 不写 stdin（请求走文件参数）、更新器子进程不写 stdin，审计过无同类问题
+- 未验证：锁屏 / 真机端到端（只跑单测与假 helper 脚本，没做真机录制 / 贴图 / 导出）；长截图分支合并后已把它的写通道换成这个共享的 `HelperWriteChannel` / `HelperStdinChannel` 去重（自带的 `LongCaptureHelperWriteChannel` 已删除）；OCR helper 不写 stdin（请求走文件参数）、更新器子进程不写 stdin，审计过无同类问题
+
+### 修复（长截图收尾时偶发崩溃：`send(stop)` 与关管道抢跑）
+
+- **修掉 `LongCaptureHelperClient` 发送 / 关闭 stdin 的竞态**：`finish()` 先 `send(stop)`（异步排在写队列上），紧接着 `stop()` 在调用线程直接 `close()` 同一个 `NSFileHandle` —— 写队列轮到写时命中已关句柄，`NSFileHandle` 直接抛 `NSFileHandleOperationException`（Swift 的 `try` 拦不住 ObjC 异常）→ SIGABRT。真机端到端复现：7 次干净收尾崩 2 次（取消 / 完成，~29%），崩溃栈在 `LongCaptureHelperClient.send` 的写闭包；取消 / 完成 / 保存 / helper 掉线收尾都走这条路径
+  - 改法：写通道用共享的 `HelperWriteChannel` + `HelperStdinChannel`（`Domain/HelperWriteChannel.swift`，裸 POSIX fd 不碰 `NSFileHandle`；本分支原先自带的 `LongCaptureHelperWriteChannel` 在合并时去重删除）—— `client.run()` 起来后 `attach` 把 stdin 写端 `dup` 一份（`CLOEXEC` 避免 helper 继承写端导致收不到 EOF，`NOSIGPIPE` 让对端没了时写只是失败）并关掉 `Pipe` 自带的写端；**所有写和关闭都排在同一条串行队列上按 FIFO 执行**：`send(stop)` 一定先写完、`close()` 才关管道；关掉之后再来的 `send` 直接丢弃；对端已退出（EPIPE / 坏 fd）写失败静默丢弃，不会抛 NSException、不触发 SIGPIPE
+  - `LongCaptureHelperClient.stop()` 幂等（`stopped` 标记，重复 stop/finish 只关一次管道），`deinit` 兜底关写端；helper 已经死了 / dup 失败 / stop 早于 run 都安全（消息丢弃，靠 `onExit` 收尾）
+  - 测试：`LongCaptureHelperTests` 115 → 132 项（新增写通道 17 项（改用共享 `HelperWriteChannel`）：真实管道上 `send(stop)` 紧跟 `close()` 不丢、关管道后对端立刻 EOF、多条消息 FIFO、`close` 后再 `send` 丢弃、重复 `close` 幂等、对端已关 EPIPE 不崩、deinit 关写端、多线程并发 `send`+`close` 每行完整、100 轮 `send(stop)+close` 全部完整收到）；全量 75 组 / 9470 项（合并前分支口径）；`docs/TESTING.md` 已同步
+
+### 优化（长截图的抓帧 / 配准 / 画布搬进 helper 子进程）
+
+- **长截图会话整体搬进 helper 子进程**：SCStream 连续抓帧 / 轮询抓帧、PTS 帧环（`CVPixelBuffer`）、mmap 帧缓冲、`CanvasBuffer` 画布、重配准中间缓冲、预览缩略图生成全部挪进 `--longcapture-helper` 子进程（同 `--ocr-helper` / `--pin-helper` 范式：同可执行文件 + 隐藏参数 + `TSHOT_LONGCAPTURE_HELPER=1`），主进程只留选区边框遮罩、左侧预览面板、滚轮方向提示与导出。会话结束 helper 退出，这些内存全部归还系统
+  - **协议**（`Capabilities/LongCapture/LongCaptureHelperMessages.swift`，JSON Lines，与 `PinHelperWire` 同款）：主进程 → helper：`start`（displayID / 选区 / 贴图窗口白名单 / 浮窗排除号 / 预览尺寸 / `StitchConfig` / 0700 私有工作目录）、`hintDirection`、`pause` / `resume`（保存面板打开期间暂停，暂停时放掉「上一帧」与预览缩略图，恢复时清暂停期残留帧）、`export`、`stop`；helper → 主进程：`canvas`（版本号 / 画布尺寸 / 方向 / 是否达上限 / 连续失败数 / 对齐风险 / 抓帧错误 + 预览缩略图文件路径，**不回传整幅画布**）、`fatal`、`exported` / `exportFailed`
+  - **预览**：helper 把面板视口大小的缩略图（~1MB RGBA8）按版本号奇偶双槽原子写（`preview-0/1.rgba`，临时文件 + rename），主进程按事件里的版本号映射读回造 `CGImage`；预览事件只在拼入新内容 / 抓帧出错时发（与旧控制器一致，空闲帧不打扰 UI）
+  - **成品**：`完成 / 贴图 / 保存` 时主进程发 `export(requestID:path:)`，helper 在子进程里用 `ScreenshotOutput.write` 把整幅画布编码成 PNG 写到工作目录里的 `export-N.png`（路径必须在工作目录内，`..` / 兄弟目录前缀一律拒绝），主进程 `CGImageSource` + `shouldCache: false` 懒解码读回；后续剪贴板 / 贴图 / 保存 / 暂存流程不变
+  - **失败兜底**：helper 意外退出（崩溃 / 被杀 / 起不来）→ 客户端把所有挂起导出请求以 nil 结束（不卡导出 Task），主进程关浮窗、删工作目录、弹「长截图拼接进程意外退出，请重试。」并回调结束；helper 报 `fatal` 同样收尾弹错；主进程退出 / `finish()` 发 `stop` 并关 stdin，helper 读 EOF 立刻退出（不留孤儿进程）
+  - **行为不变**：开始 / 滚动自动拼接 / 完成后写剪贴板 / 贴图 / 保存（取消后恢复继续拼）/ 取消、流式抓帧失败自动回退轮询、流停摆看门狗、首帧边框自检、多屏（按 `displayID` 在 helper 里找对应 `NSScreen`）、四方向滚动、停住不动不误拼、暂停 / 恢复帧状态清理，逻辑与阈值原样搬进 `LongCaptureEngine`（`Capabilities/LongCapture/LongCaptureEngine.swift`）
+  - **新增文案**（9 种语言译文齐全）：长截图拼接进程意外退出、无法启动长截图拼接进程
+  - 测试：新增 `LongCaptureHelperTests` 115 项（入口判定 / 文件名与工作目录路径校验 / 方向映射 / 全命令与事件 JSON Lines 往返 / 行缓冲 / 矩形换算 / `StitchConfig` 宽容解码 / 导出请求表 / 生命周期判定），修复收尾竞态后再加写通道 17 项（132 项）；`L10nTooltipTests` 142 → 143 项（每语言 916 → 918 条，含导出 helper 与长截图 helper 新增文案）；全量 75 组 / 9470 项；`docs/TESTING.md` 已同步计数与说明
+  - 未验证：真机端到端与内存收益未实测（本轮只跑了类型检查 + 纯逻辑断言）
 
 ## [1.0.80] - 2026-12-29
 
