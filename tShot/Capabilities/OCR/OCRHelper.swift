@@ -346,9 +346,11 @@ enum OCRHelper {
             }
             let inputURL = URL(fileURLWithPath: request.inputPath)
             // 先看文件大小，避免为非法 / 超大请求把整份文件读进内存
+            // mappedIfSafe：整张 RGBA 输入可能十几 MB 以上，改走文件映射（按页读、不计进程脏页），
+            // 别把整份文件拷进 helper 自己的堆里
             guard let fileSize = (try? inputURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
                   fileSize >= layout.byteCount, fileSize <= maxRawByteCount,
-                  let data = try? Data(contentsOf: inputURL),
+                  let data = try? Data(contentsOf: inputURL, options: .mappedIfSafe),
                   data.count >= layout.byteCount,
                   let space = CGColorSpace(name: CGColorSpace.sRGB),
                   let provider = CGDataProvider(data: data as CFData),

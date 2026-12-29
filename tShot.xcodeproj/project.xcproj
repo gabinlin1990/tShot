@@ -107,6 +107,7 @@
     { "path": "Tests/Capabilities/LongCapture/LongCaptureSessionTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/OCR/OCRCropTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/OCRImageBoxTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/CGImageCompactCopyTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/OCR/OCRTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/Translation/TranslationTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/OutputPreferencesTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

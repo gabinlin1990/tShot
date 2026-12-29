@@ -96,6 +96,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runOCRImageBoxTests(), 0, "OCR 选区图保管盒断言有失败")
     }
 
+    func testCGImageCompactCopy() {
+        XCTAssertEqual(runCGImageCompactCopyTests(), 0, "CGImage 紧致拷贝断言有失败")
+    }
+
     func testAnnotationPainter() {
         XCTAssertEqual(runAnnotationPainterTests(), 0, "AnnotationPainter 断言有失败")
     }
