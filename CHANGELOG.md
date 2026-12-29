@@ -36,6 +36,14 @@
 - 新增文案「正在读取麦克风…」补 9 份 `L10nCatalog*` 译文（每语言 921 条）；测试新增 `Tests/Domain/MicrophoneDevicePickerTests.swift` 74 项（首屏占位 / 缓存命中 / 已断开、回填与 `changed`、空列表、过期代次丢弃、加载期间改选保持、新文案 9 语言译文），`L10nTooltipTests` 同步 921 条；全量 81 组 / 9953 项（顺带修正 `docs/TESTING.md` 头部总数：主分支合入 record-ui-helper 后 `RecordHelperTests` 160 → 251 项但总数漏加 91），`bash scripts/test.sh --check-docs` 与 `xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过。
 - 未验证：真机切「录屏」页的 RT 实测（未装 /Applications、未起真机）；本分支只跑了单测 + 类型检查 + Debug 构建。
 
+### 优化（录屏起步：AVAssetWriter 冷启与抓屏流并发）
+
+- **`ScreenRecorder.start` 把写入器启动与抓屏流 start 并发**（`Capabilities/Recording/ScreenRecorder.swift`）：此前写入器冷启（每次新拉起 `--record-helper` 进程都要付：`AVAssetWriterInput` 首次初始化 + `writer.start()` 约 100–130ms）与 SCK 起流（`SCShareableContent` → `SCStream` → `startCapture()` 约 140–190ms）在 `start` 里串行，占「录屏开始」533ms 里近一半。两者互不依赖：写入器 `start` 放进独立任务（`Task.detached`），当前任务马上去 `await stream.start()`，最后 `await` 写入器任务——串行路径变成 `max(两段)`，全屏录屏开始预计省 ~100–130ms（离线 bench：serial 294–350ms → concurrent 164–230ms，假流 160ms + 真实 4K H.264 writer 冷启）
+  - 顺序与错误处理：仍先起麦克风 / 摄像头（失败降级不变）、再并发起写入器与流；写入器任务在继续推进前必须落地（成功才置 `writerStarted` 供回滚 cancel，失败拿回错误）；流先失败也要等写入器任务结束再回滚（不让后台任务越过回滚动写入器）；两者都失败时写入器错误优先（与串行顺序一致）；已起的流在回滚时 `stop()`、已起的写入器 `cancel()` 不 `finish`；启动中 `stop` / `cancel` 仍等两边落地后回滚、不发布 `recording`；发布前 `ensureStartActive` 检查点不变
+  - 主进程侧同步段（`RecordingFlowController` / `RecordHelperClient`）未改：`feat/record-ui-helper` 已把控制条 / 红框 / 点击光圈等窗口搬进 helper，原 22ms 的建窗同步段随之消失；剩下的权限判定 / 读偏好 / 发命令无可压的阻塞等待
+- 测试：新增 `Tests/Capabilities/Recording/RecordingStartConcurrencyTests.swift` 76 项（并发起步同时在飞、等另一段落地才发布、流 / 写入器 / 双失败回滚与错误优先级、启动中 stop / cancel 等两边落地后回滚、回滚后重试、起步期间丢帧 / 发布后写入、非 `RecordingError` 错误包装）；`RecordingTests` 249 → 251 项、`RecordingAudioTests` 288 → 289 项（写入器失败断言改为并发语义：已起的流回滚停掉、start/stop 配对）；全量 81 组 / 9867 项，`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过；`docs/TESTING.md` 已同步
+  - 未验证：真机「录屏开始」端到端耗时 / 录 / 停 / 取消 / helper 被 kill 回归（本线程不做真机，按任务约定）；真机上 `AVAssetWriter` 与 `SCStream` 并发启动是否有系统级互相阻塞（离线 bench 只模拟流耗时）
+
 ### 优化（设置窗 / 历史窗 / 首次引导 / OCR 结果面板搬进按需拉起的 `--ui-helper` 子进程）
 
 - **新增 `--ui-helper` 子进程（`Capabilities/UIHelper/UIHelperMessages.swift` + `UIHelper.swift`，主进程侧 `UI/UIHelperClient.swift` + `App/AppDelegate+UIHelper.swift`）**：四个「标准 AppKit 控件窗口」——设置窗（`SettingsWindowController`）、历史窗（`HistoryWindowController`）、首次引导（`FirstLaunchGuideWindowController`）、OCR 结果面板（`OCRResultPanelController`）——整体搬到同一个按需拉起的子进程里（同可执行文件 + 隐藏参数 `--ui-helper` + 环境标记 `TSHOT_UI_HELPER=1`，`main.swift` 在 `NSApplication` 之前分发，照 pin / longcapture / export / record helper 的做法）。主进程不再创建这些窗口，也就不再付 AppKit / CoreText 的首次窗口缓存（`docs/MEMORY.md` 里的首窗后地板 ~35–40MB，冷启 14–18MB）

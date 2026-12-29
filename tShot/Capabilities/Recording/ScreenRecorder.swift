@@ -294,8 +294,13 @@ final class ScreenRecorder {
             }
             try ensureStartActive(attempt: attempt)
 
-            // 2. 写入器：系统声音 / 麦克风任一路开就加一条 AAC 音轨（两路同时开时先混成这一路）；
-            //    GIF 不支持音频，includesAudio 强制 false，帧率参数传 GIF 采样率
+            // 2+3. 写入器与抓屏流并发起步：
+            //    写入器：系统声音 / 麦克风任一路开就加一条 AAC 音轨（两路同时开时先混成这一路）；
+            //    GIF 不支持音频，includesAudio 强制 false，帧率参数传 GIF 采样率。
+            //    写入器冷启（AVAssetWriter 首次初始化编码器 ~100ms）与抓屏流 start（SCK XPC ~150ms）互不依赖：
+            //    写入器启动放进独立任务，当前任务马上去 await 流，两段重叠（串行路径省掉较短的一段）。
+            //    写入器任务必须落地才能往前推进（await writerTask.value）：成功后置 writerStarted 供回滚 cancel；
+            //    失败把错误带回来；流先失败也要等它结束，别让后台任务在回滚结束后还在动写入器。
             let includesAudio = supportsAudio && (systemAudioOn || microphoneActive)
             let writer = makeWriter(format)
             startedWriter = writer
@@ -303,15 +308,17 @@ final class ScreenRecorder {
             let writerFrameRate = format.supportsSamplingRate
                 ? RecordingGeometry.normalizedSampleRate(gifSampleRate, format: format)
                 : options.normalizedFrameRate
-            do {
-                try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: writerFrameRate,
-                                 includesAudio: includesAudio, format: format)
-                writerStarted = true
-            } catch {
-                if let error = error as? RecordingError { throw error }
-                throw RecordingError.writerFailed(error.localizedDescription)
+            let writerTask = Task.detached(priority: .userInitiated) { () -> RecordingError? in
+                do {
+                    try writer.start(writingTo: outputURL, pixelSize: pixelSize, frameRate: writerFrameRate,
+                                     includesAudio: includesAudio, format: format)
+                    return nil
+                } catch let error as RecordingError {
+                    return error
+                } catch {
+                    return .writerFailed(error.localizedDescription)
+                }
             }
-            try ensureStartActive(attempt: attempt)
 
             // 3. 抓屏流：不支持音频的格式强制关闭音频采集（GIF 不启动 system audio stream）
             var streamOptions = options
@@ -319,6 +326,7 @@ final class ScreenRecorder {
                 streamOptions.capturesSystemAudio = false
                 streamOptions.capturesMicrophone = false
             }
+            var streamStartError: RecordingError?
             do {
                 try await stream.start(region: region, options: streamOptions,
                                        excludingWindowNumbers: [],
@@ -330,10 +338,19 @@ final class ScreenRecorder {
                                        })
                 streamStarted = true
             } catch {
-                if let error = error as? RecordingError { throw error }
-                throw RecordingError.streamFailed(error.localizedDescription)
+                if let error = error as? RecordingError {
+                    streamStartError = error
+                } else {
+                    streamStartError = .streamFailed(error.localizedDescription)
+                }
             }
-            // await 回来后必须再看一眼：期间 stop/cancel 过就回滚，绝不发布 recording=true
+            // 等写入器任务落地（不论流成败）：失败拿错误、成功才置 writerStarted
+            let writerStartError = await writerTask.value
+            if let writerStartError { throw writerStartError }
+            writerStarted = true
+            // 错误优先级与串行时一致：写入器先起，写入器失败优先抛
+            if let streamStartError { throw streamStartError }
+            // 两段都回来后必须再看一眼：期间 stop/cancel 过就回滚，绝不发布 recording=true
             try ensureStartActive(attempt: attempt)
 
             // 4. 准备这次录制的合成器 / 混音器，然后一次性发布全部共享状态：

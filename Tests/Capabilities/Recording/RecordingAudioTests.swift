@@ -1043,7 +1043,7 @@ func runRecordingAudioTests() -> Int {
         tb.expectEqual(recorder.isRecording, false, "流失败后未录制")
     }
 
-    // 8) 写入器启动失败：麦克风也要停掉，流不启动
+    // 8) 写入器启动失败：麦克风也要停掉；流与写入器并发起步，已起来/起了一半的流回滚停掉
     do {
         let stream = AudioMockStream()
         let writer = AudioMockWriter()
@@ -1058,7 +1058,8 @@ func runRecordingAudioTests() -> Int {
             tb.expect(false, "写入器失败应该抛错")
         }
         tb.expectEqual(mic.stopCount, 1, "写入器失败：麦克风被停掉")
-        tb.expectEqual(stream.startCount, 0, "写入器失败：不启动抓屏流")
+        tb.expect(stream.startCount <= 1, "写入器失败：流最多并发起步一次")
+        tb.expectEqual(stream.stopCount, stream.startCount, "写入器失败：已并发启动的流回滚停掉（start/stop 配对）")
         tb.expectEqual(recorder.isRecording, false, "写入器失败后未录制")
     }
 
