@@ -18,6 +18,10 @@ protocol MicrophoneCapturing: AnyObject {
 
 /// 麦克风输入设备枚举（设置 → 录屏 → 音频输入设备下拉用）
 enum MicrophoneDeviceCatalog {
+    private static let cacheLock = NSLock()
+    /// 上次枚举成功的设备列表（进程内缓存；nil = 还没枚举成功过）
+    private static var cached: [MicrophoneDevice]?
+
     /// 当前可用（已连接）的麦克风设备，按系统顺序
     static func availableDevices() -> [MicrophoneDevice] {
         let discovery = AVCaptureDevice.DiscoverySession(
@@ -28,6 +32,25 @@ enum MicrophoneDeviceCatalog {
         return discovery.devices
             .filter { $0.hasMediaType(.audio) }
             .map { MicrophoneDevice(id: $0.uniqueID, name: $0.localizedName) }
+    }
+
+    /// 上次枚举成功的设备列表（同进程缓存；设置页先用它立即渲染，nil = 还没枚举过）
+    static func cachedDevices() -> [MicrophoneDevice]? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return cached
+    }
+
+    /// 后台枚举：首次会冷启动 AVFoundation 并 XPC 问媒体服务（~100–140ms），不能放在设置页构建的主线程上；
+    /// 完成后回主线程回调，并把结果写进进程内缓存（之后 `cachedDevices()` 直接可用）
+    static func loadDevicesAsync(_ completion: @escaping ([MicrophoneDevice]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let devices = availableDevices()
+            cacheLock.lock()
+            cached = devices
+            cacheLock.unlock()
+            DispatchQueue.main.async { completion(devices) }
+        }
     }
 }
 

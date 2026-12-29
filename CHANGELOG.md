@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 优化（设置 → 录屏：麦克风设备枚举改异步，切页不再卡 ~120ms）
+
+- **切到「录屏」页不再同步枚举麦克风设备**：`SettingsWindowController+Pages.swift` 的 `recordingOutputSections` 原先在页面构建里同步调 `MicrophoneDeviceCatalog.availableDevices()`（首次 `AVCaptureDevice.DiscoverySession` 冷启动 AVFoundation + XPC 媒体服务 ~100–140ms，实测切页 154ms，其中 ~128ms 就是它）。现在先用进程内上次已知设备列表（还没有就只用「当前已选」占位项「正在读取麦克风…」）立即画出「麦克风设备」下拉，页面建完再在后台线程枚举（`MicrophoneDeviceCatalog.loadDevicesAsync`：`DispatchQueue.global` 枚举、写进程内缓存、回主线程回调），结果回来后回填下拉条目；条目没变（同列表刷新）不重填 UI。第二次以后切页直接用缓存立即完整显示并后台刷新（拔 / 插设备仍能跟上）；无声卡 / 无权限拿到空列表时行为与旧逻辑一致（只有「系统默认」，已选设备保留一条「已断开的麦克风」）。
+- **状态机（纯逻辑，`Domain/MicrophoneDevicePickerState.swift`）**：`reset(selectedID:devices:)` 立即出条目 → `beginLoad()` 拿代次 token → `apply(devices:token:)` 回填（`.stale` 丢弃 / `.applied(changed:)`）；换页 / 换语言重建 / 关窗 `invalidate()` 让在途结果作废（代次 +1），不会回填到已离开的页面；每轮枚举（含切页、重建）都会令上一轮 token 过期。加载期间用户改选走 `select(id:)`，结果回填按最新选择保持选中（不覆盖用户选择、不改任何开关状态）；下拉菜单正展开时结果先暂存，菜单收起（选中动作走完）后再回填，避免追踪中改菜单项。
+- 新增文案「正在读取麦克风…」补 9 份 `L10nCatalog*` 译文（每语言 921 条）；测试新增 `Tests/Domain/MicrophoneDevicePickerTests.swift` 74 项（首屏占位 / 缓存命中 / 已断开、回填与 `changed`、空列表、过期代次丢弃、加载期间改选保持、新文案 9 语言译文），`L10nTooltipTests` 同步 921 条；全量 81 组 / 9953 项（顺带修正 `docs/TESTING.md` 头部总数：主分支合入 record-ui-helper 后 `RecordHelperTests` 160 → 251 项但总数漏加 91），`bash scripts/test.sh --check-docs` 与 `xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过。
+- 未验证：真机切「录屏」页的 RT 实测（未装 /Applications、未起真机）；本分支只跑了单测 + 类型检查 + Debug 构建。
+
 ### 优化（设置窗 / 历史窗 / 首次引导 / OCR 结果面板搬进按需拉起的 `--ui-helper` 子进程）
 
 - **新增 `--ui-helper` 子进程（`Capabilities/UIHelper/UIHelperMessages.swift` + `UIHelper.swift`，主进程侧 `UI/UIHelperClient.swift` + `App/AppDelegate+UIHelper.swift`）**：四个「标准 AppKit 控件窗口」——设置窗（`SettingsWindowController`）、历史窗（`HistoryWindowController`）、首次引导（`FirstLaunchGuideWindowController`）、OCR 结果面板（`OCRResultPanelController`）——整体搬到同一个按需拉起的子进程里（同可执行文件 + 隐藏参数 `--ui-helper` + 环境标记 `TSHOT_UI_HELPER=1`，`main.swift` 在 `NSApplication` 之前分发，照 pin / longcapture / export / record helper 的做法）。主进程不再创建这些窗口，也就不再付 AppKit / CoreText 的首次窗口缓存（`docs/MEMORY.md` 里的首窗后地板 ~35–40MB，冷启 14–18MB）

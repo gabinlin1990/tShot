@@ -52,6 +52,8 @@ extension SettingsWindowController {
     /// 重建当前分区的表单（切换分区 / 切换语言共用）
     func buildPage(_ page: SettingsPage) {
         cancelHotKeyRecording()
+        // 换页 / 重建 / 换语言：上一页在途的麦克风设备枚举结果作废（代次 +1），回来后直接丢弃
+        invalidateMicrophoneLoad()
         documentView.subviews.forEach { $0.removeFromSuperview() }
         styleResetButton = nil
         usageRankingWindowLabel = nil
@@ -85,6 +87,10 @@ extension SettingsWindowController {
             specs = ocrSections(width: formWidth)
         }
         renderPage(specs, page: page)
+        if page == .recording {
+            // 页面已用已知/占位条目画完，再发起后台麦克风设备枚举（首次冷调用 ~100–140ms，不占切页时间）
+            startMicrophoneDeviceLoad()
+        }
         scrollToTop()
         fadeInPage()
     }
@@ -703,29 +709,99 @@ extension SettingsWindowController {
                 ))
             },
             makeSection(L10n.t("音频输入", "Audio Input"), width: width) { b in
-                // 列当前可用麦克风；已选设备不在了也保留一条，避免下拉悄悄跳回默认
-                let devices = MicrophoneDeviceCatalog.availableDevices()
+                // 列当前可用麦克风；已选设备不在了也保留一条，避免下拉悄悄跳回默认。
+                // 设备枚举（AVFoundation 冷初始化 + XPC 媒体服务 ~100–140ms）放后台：
+                // 这里先用进程内上次已知列表（没有就只用「当前已选」占位）立即画下拉，枚举完回填（见 startMicrophoneDeviceLoad）。
                 let current = RecordingOptionsStore.load()
-                var entries: [(id: String?, title: String)] = [(nil, L10n.t("系统默认", "System Default"))]
-                for device in devices {
-                    entries.append((device.id, device.name))
-                }
-                if let selected = current.microphoneDeviceID, !devices.contains(where: { $0.id == selected }) {
-                    entries.append((selected, L10n.t("已断开的麦克风", "Disconnected microphone")))
-                }
-                self.recordingMicrophoneEntries = entries
-                let selectedIndex = entries.firstIndex(where: { $0.id == current.microphoneDeviceID }) ?? 0
+                self.microphonePicker.reset(selectedID: current.microphoneDeviceID,
+                                            devices: MicrophoneDeviceCatalog.cachedDevices())
+                let entries = self.microphonePicker.entries
+                self.recordingMicrophoneEntries = Self.microphonePopupEntries(entries)
                 self.addPopupRow(to: b, label: L10n.t("麦克风设备", "Microphone"),
                                  popup: self.recordingMicrophonePopup, popupWidth: 260,
                                  titles: entries.map(\.title),
-                                 selectedIndex: selectedIndex,
+                                 selectedIndex: self.microphonePicker.selectedIndex,
                                  action: #selector(self.recordingMicrophoneChanged))
+                self.installMicrophoneMenuObserversIfNeeded()
                 self.addHint(to: b, L10n.t(
                     "录屏时采集旁白用的输入设备（控制条上打开「✓ 麦克风」才会采集）；选的设备拔掉后自动回退系统默认。",
                     "Input device used for narration while recording (turn on “✓ Mic” on the control bar to capture). If the chosen device is unplugged, the system default is used."
                 ))
             }
         ]
+    }
+
+    // MARK: - 录屏：麦克风设备异步枚举
+
+    /// 状态机条目 → 下拉条目表（action 里按 index 查回设备 ID）
+    private static func microphonePopupEntries(_ entries: [MicrophoneDevicePickerState.Entry]) -> [(id: String?, title: String)] {
+        entries.map { ($0.id, $0.title) }
+    }
+
+    /// 发起一轮后台设备枚举（首次 AVCaptureDevice.DiscoverySession 会冷启动 AVFoundation，~100–140ms）。
+    /// 结果回主线程后按代次 token 采纳；切页 / 重建 / 关窗时代次已 +1，旧结果直接丢弃。
+    private func startMicrophoneDeviceLoad() {
+        let token = microphonePicker.beginLoad()
+        MicrophoneDeviceCatalog.loadDevicesAsync { [weak self] devices in
+            self?.receiveMicrophoneDevices(devices, token: token)
+        }
+    }
+
+    /// 后台枚举结果（主线程）：代次过期 → 丢弃；下拉菜单正展开 → 先存着，菜单收起后再填（追踪中不改菜单项）
+    private func receiveMicrophoneDevices(_ devices: [MicrophoneDevice], token: Int) {
+        guard token == microphonePicker.generation else { return }
+        guard !isMicrophoneMenuTracking else {
+            pendingMicrophoneResult = (devices, token)
+            return
+        }
+        applyMicrophoneDevices(devices, token: token)
+    }
+
+    /// 采纳结果并重填下拉（条目没变化就不动 UI；选中项按状态机里最新的用户选择，不覆盖）
+    private func applyMicrophoneDevices(_ devices: [MicrophoneDevice], token: Int) {
+        guard case .applied(let changed) = microphonePicker.apply(devices: devices, token: token),
+              changed else { return }
+        let entries = microphonePicker.entries
+        recordingMicrophoneEntries = Self.microphonePopupEntries(entries)
+        recordingMicrophonePopup.removeAllItems()
+        recordingMicrophonePopup.addItems(withTitles: entries.map(\.title))
+        recordingMicrophonePopup.selectItem(at: microphonePicker.selectedIndex)
+    }
+
+    /// 观察麦克风下拉菜单展开 / 收起（只在第一次建麦克风分区时装一次；关窗时摘掉）
+    func installMicrophoneMenuObserversIfNeeded() {
+        guard microphoneMenuObservers.isEmpty, let menu = recordingMicrophonePopup.menu else { return }
+        let center = NotificationCenter.default
+        microphoneMenuObservers.append(center.addObserver(
+            forName: NSMenu.didBeginTrackingNotification, object: menu, queue: .main
+        ) { [weak self] _ in
+            self?.isMicrophoneMenuTracking = true
+        })
+        microphoneMenuObservers.append(center.addObserver(
+            forName: NSMenu.didEndTrackingNotification, object: menu, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.isMicrophoneMenuTracking = false
+            guard let pending = self.pendingMicrophoneResult else { return }
+            self.pendingMicrophoneResult = nil
+            // 下一拍再回填：先让这次菜单选择触发的 action 走完（它会记下用户的新选择）
+            DispatchQueue.main.async { [weak self] in
+                self?.applyMicrophoneDevices(pending.devices, token: pending.token)
+            }
+        })
+    }
+
+    private func removeMicrophoneMenuObservers() {
+        let center = NotificationCenter.default
+        microphoneMenuObservers.forEach { center.removeObserver($0) }
+        microphoneMenuObservers.removeAll()
+    }
+
+    /// 换页 / 重建 / 关窗：在途枚举结果作废（代次 +1）并清掉暂存；关窗时顺带摘掉菜单观察者
+    func invalidateMicrophoneLoad(removeObservers: Bool = false) {
+        microphonePicker.invalidate()
+        pendingMicrophoneResult = nil
+        if removeObservers { removeMicrophoneMenuObservers() }
     }
 
     // MARK: - 标注：工具样式 + 工具区快捷键
