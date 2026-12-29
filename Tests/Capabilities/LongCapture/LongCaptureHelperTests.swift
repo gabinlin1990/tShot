@@ -427,6 +427,88 @@ func runLongCaptureHelperTests() -> Int {
         tb.expectEqual(okRounds, 100, "100 轮 send(stop)+close 每轮都完整收到 stop（无异常/无丢失）")
     }
 
+    // MARK: 11) helper 选屏与坐标换算（去 NSApplication 后仍只用 NSScreen 的显示信息）
+
+    // 11.1 选屏纯逻辑（LongCaptureScreenLookup）：displayID 精确匹配、保持列表顺序、缺 id 的屏不参与
+    do {
+        let screens = [
+            LchScreenEntry(name: "nil-id", displayID: nil),
+            LchScreenEntry(name: "left", displayID: 2),
+            LchScreenEntry(name: "main", displayID: 5),
+            LchScreenEntry(name: "virtual", displayID: 99),
+            LchScreenEntry(name: "dup", displayID: 5),
+        ]
+        tb.expectEqual(LongCaptureScreenLookup.screen(in: screens, displayID: 5, displayIDOf: { $0.displayID }),
+                       screens[2], "多屏：按 displayID 选主屏（保持 NSScreen.screens 顺序取第一块）")
+        tb.expectEqual(LongCaptureScreenLookup.screen(in: screens, displayID: 2, displayIDOf: { $0.displayID }),
+                       screens[1], "多屏：按 displayID 选副屏（负原点 / 非原点屏同样按 id 命中）")
+        tb.expectEqual(LongCaptureScreenLookup.screen(in: screens, displayID: 99, displayIDOf: { $0.displayID }),
+                       screens[3], "虚拟屏（CGVirtualDisplay）：其 displayID 照常精确匹配")
+        tb.expectEqual(LongCaptureScreenLookup.firstIndex(in: screens, displayID: 5, displayIDOf: { $0.displayID }),
+                       2, "重复 displayID 取列表里第一块（与旧 first(where:) 一致）")
+        tb.expectEqual(LongCaptureScreenLookup.screen(in: screens, displayID: 0, displayIDOf: { $0.displayID }),
+                       nil, "displayID 0 未出现在列表 → nil（缺 id 的屏不误配成 0）")
+        tb.expectEqual(LongCaptureScreenLookup.screen(in: screens, displayID: 7, displayIDOf: { $0.displayID }),
+                       nil, "找不到 displayID → nil（helper 回 fatal，不抓错屏）")
+        tb.expectEqual(LongCaptureScreenLookup.firstIndex(in: [LchScreenEntry](), displayID: 5,
+                                                          displayIDOf: { $0.displayID }),
+                       nil, "空屏幕列表 → nil")
+    }
+
+    // 11.2 坐标换算：helper 的 preparePlan / 兜底裁剪用同一套 RecordingGeometry + CaptureGeometry
+    do {
+        func checkConversion(_ name: String, frame: CGRect, scale: CGFloat, selection: CGRect,
+                             expectedSource: CGRect, expectedPixels: (width: Int, height: Int),
+                             expectedCrop: CGRect) {
+            let region = RecordingRegion(displayID: 1, selection: selection, screenFrame: frame, scale: scale)
+            tb.expectEqual(RecordingGeometry.sourceRect(for: region), expectedSource,
+                           "\(name)：sourceRect（全局点 → 屏内左上原点）")
+            let pixelSize = RecordingGeometry.pixelSize(for: region)
+            tb.expectEqual(pixelSize.width, expectedPixels.width, "\(name)：输出像素宽")
+            tb.expectEqual(pixelSize.height, expectedPixels.height, "\(name)：输出像素高")
+            let fullScreenImage = CGSize(width: frame.width * scale, height: frame.height * scale)
+            tb.expectEqual(CaptureGeometry.pixelRect(for: selection, screenFrame: frame, imageSize: fullScreenImage),
+                           expectedCrop, "\(name)：整屏图按选区裁回（兜底裁剪）像素矩形")
+        }
+
+        checkConversion("主屏 1920×1080@2x",
+                        frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), scale: 2,
+                        selection: CGRect(x: 100, y: 200, width: 400, height: 300),
+                        expectedSource: CGRect(x: 100, y: 580, width: 400, height: 300),
+                        expectedPixels: (800, 600),
+                        expectedCrop: CGRect(x: 200, y: 1160, width: 800, height: 600))
+        checkConversion("副屏（非零原点 1920,-72）2048×1152@2x",
+                        frame: CGRect(x: 1920, y: -72, width: 2048, height: 1152), scale: 2,
+                        selection: CGRect(x: 2000, y: 100, width: 800, height: 601),
+                        expectedSource: CGRect(x: 80, y: 379, width: 800, height: 601),
+                        expectedPixels: (1600, 1202),
+                        expectedCrop: CGRect(x: 160, y: 758, width: 1600, height: 1202))
+        checkConversion("左侧副屏（负原点 -1920,0）1920×1080@2x",
+                        frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), scale: 2,
+                        selection: CGRect(x: -1500, y: 200, width: 401, height: 300),
+                        expectedSource: CGRect(x: 420, y: 580, width: 401, height: 300),
+                        expectedPixels: (802, 600),
+                        expectedCrop: CGRect(x: 840, y: 1160, width: 802, height: 600))
+        checkConversion("1x 屏（像素尺寸取偶）",
+                        frame: CGRect(x: 0, y: 0, width: 1440, height: 900), scale: 1,
+                        selection: CGRect(x: 10, y: 20, width: 333, height: 222),
+                        expectedSource: CGRect(x: 10, y: 658, width: 333, height: 222),
+                        expectedPixels: (332, 222),
+                        expectedCrop: CGRect(x: 10, y: 658, width: 333, height: 222))
+        checkConversion("4K（1920×1080 点 @2x）整屏",
+                        frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), scale: 2,
+                        selection: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                        expectedSource: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                        expectedPixels: (3840, 2160),
+                        expectedCrop: CGRect(x: 0, y: 0, width: 3840, height: 2160))
+        checkConversion("选区越出屏幕边界（兜底裁剪夹回图内）",
+                        frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), scale: 2,
+                        selection: CGRect(x: -100, y: -50, width: 400, height: 300),
+                        expectedSource: CGRect(x: -100, y: 830, width: 400, height: 300),
+                        expectedPixels: (800, 600),
+                        expectedCrop: CGRect(x: 0, y: 1660, width: 600, height: 500))
+    }
+
     // MARK: - 结果
 
     if tb.failures == 0 {
@@ -435,6 +517,12 @@ func runLongCaptureHelperTests() -> Int {
         print("❌ 长截图 helper 协议（LongCaptureHelper）\(tb.failures)/\(tb.checks) 项断言失败")
     }
     return tb.failures
+}
+
+/// 测试用屏幕描述（`LongCaptureScreenLookup` 的纯逻辑输入；不需要真实 `NSScreen`）
+private struct LchScreenEntry: Equatable {
+    let name: String
+    let displayID: CGDirectDisplayID?
 }
 
 /// 去掉 wire 编码末尾的换行（`decode(line:)` 收的是不含换行的单行数据）
