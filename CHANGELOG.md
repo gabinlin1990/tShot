@@ -11,6 +11,20 @@
   - 实测（本机解锁，主屏 display 5 1920×1080@2x，RV100mini ICC；临时带 env 钩子的 release 构建，拖选区 `0.1,0.15,0.7,0.75` → Esc，phys_footprint）：`d1df81d` 基线拖选 88.1~89.2 / Esc 后 34.5~35.1MB，`Malloc Large (empty)` 有 11.1M 块；修复后拖选 54.8~55.7 / Esc 后 23.4~24.2MB，无 11.1M 块；无拖选两者都是 54.0 / 22.2MB
 - 测试：无新增单测（AppKit 窗口色域行为），`bash scripts/test.sh --check-docs` 全量 72 组 / 9018 项通过；本次为真机端到端复测
 
+### 优化（GIF / HEIC 导出搬到一次性 helper 子进程，主进程不再扛整段导出缓冲）
+
+- **GIF / HEIC 动图导出（录后裁剪导出）改到一次性 helper 子进程里跑**：`RecordingTrimmer` 走 ImageIO 逐帧解码 + 整段编码缓冲，导出峰值随动图时长线性涨（实测 300 帧 960×540 GIF：进程内峰值 984MB，导完 5 秒后进程里还留着 984MB 不回落）。现在 GIF / HEIC 导出改成「输入文件 + 参数 → 输出文件」交给一次性子进程：同一个可执行文件 + 隐藏参数 `--export-helper` + 环境标记 `TSHOT_EXPORT_HELPER=1`（照 `--ocr-helper` / `--pin-helper` 的做法），主进程只发一行 JSON 请求、读 `progress` / `completed` / `failed` 事件；helper 导完就 exit，内存全还给系统
+  - 新增 `Capabilities/Recording/ExportHelperMessages.swift`（`ExportHelperRequest`：输入 / 输出路径、格式、保留段、原片元数据 + 请求校验 `validationFailure()`；`ExportHelperMessage`：progress / completed / failed；JSON Lines `ExportHelperWire` + 增量切行 `ExportHelperLineSplitter` / `ExportHelperMessageBuffer`，坏行自动跳过）、`ExportHelper.swift`（`shouldRun` / `runAsHelperAndExit` + `ExportHelperServer`：读 stdin 请求行 → 跑 `ExportHelperJob.execute`（就是 `RecordingTrimmer.trimmed`）→ 写终态事件后退出；stdout 进度按 5% 节流）、`ExportHelperClient.swift`（`RecordingExport.trimmed`：GIF / HEIC 走 helper，MP4 / HEVC 仍在本进程；`ExportHelperClient` 管进程拉起 / 读事件 / 失败清理）
+  - **生命周期**：一次导出起一个 helper；主进程把请求写成一行 JSON 进 stdin 并保持管道开着；helper 终态写出后立即 exit(0)；取消 / 主进程退出时关 stdin（helper 读到 EOF 立刻删半成品退出）+ SIGTERM，0.5s 仍未退升级 SIGKILL；helper 崩溃 / 没吐终态就退出 / 输出解析不出终态 → `RecordingError.trimFailed("导出子进程出错。")`，主进程删掉输出路径上的半成品；helper 回报的 `failed` 内层文案原样包进 `RecordingError.trimFailed`（失败提示与原来一致）；取消抛 `CancellationError`；「全程不裁剪」照旧原样返回、不拉 helper
+  - `RecordingTrimmer.trimmed` 增加可选 `destination`（helper 指定输出路径）与 `onProgress`（GIF / HEIC 逐帧上报 0...1），默认参数下行为不变；`RecordingFlowController+Preview` 改调 `RecordingExport.trimmed`（预览窗「正在裁剪…」禁用态、失败弹窗、保存面板流程不变）
+  - 实测（headless harness：同一份 GIF、同一区间，本机 `phys_footprint`；`main_peak` = 主进程峰值，`helper_peak` = helper 子进程自身峰值）：
+    - 60 帧 640×360 GIF（7.5MB，裁 0.5–5.5s）：进程内 3.0 → **85.2** → 导完 5s 后 85.0MB；走 helper 主进程 3.0 → **3.8** → 3.8MB（helper 峰值 85.8MB，导完退出）
+    - 300 帧 960×540 GIF（76.8MB，裁 1.0–29.0s）：进程内 3.2 → **984.2** → 导完 5s 后 984.0MB；走 helper 主进程 3.1 → **4.0** → 3.9MB（helper 峰值 984.3MB，导完退出）
+    - 两条路径导出的元数据一致（duration 28.0 / frames 280），耗时相当（约 3:49 vs 3:44）
+  - 新增 2 条文案（`导出子进程出错。` / `导出请求无效。`）并补齐 9 份译文表（914 → 916 条）
+  - 测试：新增 `ExportHelperTests` 159 项（协议编解码 / 切行 / 校验 / 任务与进程内同口径 / 假 helper 脚本的各失败与取消路径 / `scripts/test.sh` 里测试可执行文件自己当真 helper 的进程级端到端），全量 73 组 / 9177 项；`docs/TESTING.md` 已同步
+  - 未验证：沙盒内 App 走完整录屏 → 预览 → 裁剪的 GUI 流程（只跑了 headless harness 与 CLI 端到端，App 内 helper 子进程的沙盒继承未实测）；`xcodebuild test`（本组进程级 e2e 在 XCTest 宿主下自动跳过）；录制期的 `AnimatedImageVideoWriter`（`GIFVideoWriter.swift`，实时帧流不是文件→文件）仍在主进程，不在本次 helper 范围
+
 ### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
 
 - **截图 PNG / TIFF 编码改走「临时文件 + mmap」，编码缓冲不再落进进程堆**：`ScreenshotOutput.encode` / `pngData` / `tiffData` 原先用 `CGImageDestinationCreateWithData` + `NSMutableData` 在进程里编码（单份 4K PNG ~12.2MB / TIFF ~11.5MB），再 `as Data` 桥接整幅拷一份；写剪贴板时 NSPasteboard 会按引用 retain 这份 Data（系统行为，直到剪贴板内容被替换），但替换后释放的 ~12MB 级大块留在 `Malloc Large (empty)` 里既不还系统也不被下一张复用（`malloc_zone_pressure_relief` 返回 0、`leaks` 0）——**每张 4K 截图进程 footprint 永久 +~24.5MB**（实测 6 连拍：19.0 → 63.5 → 88.2 → 112.6 → 137.6 → 141.7 → 166.0MB）
