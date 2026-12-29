@@ -14,6 +14,8 @@
   - 未做：积分图没从 `[Double]` 换成 `[Float]`（平方和量级 ~1e10，Float 24 位尾数不够，窗口方差做差会丢精度）；真机长截图取消后的端到端内存复测未做（本机锁屏 + 虚拟屏测量留待集成后统一跑）
 - 测试：`LongCaptureSessionTests` 98 → 116 项（`ScratchBuffer` 容量 / 不重映射不清数据 / 扩容零页 / `release` 归零可再申请；同一份 scratch 纵向 → 转置 → 切回纵向不重分配且结果与无 scratch 一致；`noteAppended` 增量平移、`invalidate()` 丢缓存后结果一致）；全量 74 组 / 9355 项；`docs/TESTING.md` 已同步计数与说明
 
+## [1.0.80] - 2026-12-29
+
 ### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）
 
 - **遮罩叠加层的离屏位图改按所在窗口的色域渲染**：`SelectionView.renderBitmap` 原来写死 sRGB 画叠加层位图（标注 / 水印 / 工具栏等 chrome / 悬停气泡四层），而 `fe6cff4` 起 `MaskWindow.colorSpace` 跟随所在屏的显示器 ICC 色域；窗口色域与位图色域不一致时 CoreAnimation 在 `Layer::prepare_contents` 里做一次整幅色域转换复制（`CA::Render::copy_image` → `CGContextDrawImage`）——遮罩里一拖出选区，chrome 层位图（约 2240×1296@2x）就多复制一份，`Malloc Large (empty)` 多一块 11.1MiB（11,616,256B），拖选时峰值多 ~33MB、Esc 后残留多 ~11MB
