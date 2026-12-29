@@ -3,7 +3,7 @@ import Cocoa
 private let tb = TestBed("ThumbnailNotificationTests.swift")
 
 // 视觉统一 + 缩略通知布局单测：ThumbnailNotificationLayout（贴右上角 / 顺序排布不重叠 / 内容分区）、
-// PanelStyle（圆角 10 / 底色 white 0.10~0.12 @ 0.94 / 边框 white 0.18 / 淡入 0.10~0.15s）
+// PanelStyle（圆角 10 / 底色冷灰蓝 #171C24 @ 0.94 / 边框冷白蓝 0.20 / 淡入 0.10~0.15s）
 
 func runThumbnailNotificationTests() -> Int {
     tb.failures = 0
@@ -130,14 +130,16 @@ func runThumbnailNotificationTests() -> Int {
     tb.expectClose(PanelStyle.cornerRadius, 10, "统一圆角 10")
     tb.expectClose(PanelStyle.borderWidth, 1, "统一边框 1pt")
 
-    let fill = PanelStyle.fillColor.usingColorSpace(.genericGray) ?? PanelStyle.fillColor
+    let fill = PanelStyle.fillColor.usingColorSpace(.sRGB) ?? PanelStyle.fillColor
     tb.expectClose(fill.alphaComponent, 0.94, "面板底色透明度 0.94")
-    tb.expect(fill.whiteComponent >= 0.10 - 0.0001 && fill.whiteComponent <= 0.12 + 0.0001,
-             "面板底色 white 在 0.10~0.12（实际 \(fill.whiteComponent)）")
+    tb.expectClose(fill.redComponent, 0x17 / 255.0, "面板底色偏冷 #171C24 R", tolerance: 0.002)
+    tb.expectClose(fill.greenComponent, 0x1C / 255.0, "面板底色偏冷 #171C24 G", tolerance: 0.002)
+    tb.expectClose(fill.blueComponent, 0x24 / 255.0, "面板底色偏冷 #171C24 B", tolerance: 0.002)
+    tb.expect(fill.blueComponent > fill.redComponent, "面板底色是冷调（蓝 > 红）")
 
-    let border = PanelStyle.borderColor.usingColorSpace(.genericGray) ?? PanelStyle.borderColor
-    tb.expectClose(border.alphaComponent, 0.18, "边框 white 0.18")
-    tb.expectClose(border.whiteComponent, 1, "边框是白色系")
+    let border = PanelStyle.borderColor.usingColorSpace(.sRGB) ?? PanelStyle.borderColor
+    tb.expectClose(border.alphaComponent, 0.20, "边框 alpha 0.20")
+    tb.expect(border.blueComponent >= border.redComponent, "边框是冷白色系")
 
     tb.expect(PanelStyle.fadeInDuration >= 0.10 && PanelStyle.fadeInDuration <= 0.15,
              "淡入时长 0.10~0.15s（实际 \(PanelStyle.fadeInDuration)）")

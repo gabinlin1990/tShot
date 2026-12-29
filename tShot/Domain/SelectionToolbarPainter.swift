@@ -63,10 +63,8 @@ enum SelectionToolbarPainter {
             let isActive = state.activeTool == tools[index]
             let isHovered = state.hoveredItem == .tool(tools[index])
             if isActive {
-                let toolBackground = NSBezierPath(roundedRect: rect, xRadius: PanelStyle.buttonCornerRadius,
-                                                  yRadius: PanelStyle.buttonCornerRadius)
-                palette.activeFillColor.setFill()
-                toolBackground.fill()
+                // 选中工具：主题强调色胶囊（轻微竖向渐变 + 顶部内高光；HC/RT 实底）
+                PanelStyle.fillAccent(in: rect, cornerRadius: PanelStyle.buttonCornerRadius, palette: palette)
             } else {
                 drawIconButtonBackground(rect, isHovered: isHovered, isEnabled: true, palette: palette)
             }
@@ -85,10 +83,8 @@ enum SelectionToolbarPainter {
 
         // 右侧：水印按钮（图标 drop，打开水印配置面板；面板开着时反色高亮，和色盘按钮同一口径）
         if state.isWatermarkPanelOpen {
-            let active = NSBezierPath(roundedRect: layout.watermarkRect, xRadius: PanelStyle.buttonCornerRadius,
-                                      yRadius: PanelStyle.buttonCornerRadius)
-            palette.activeFillColor.setFill()
-            active.fill()
+            PanelStyle.fillAccent(in: layout.watermarkRect,
+                                  cornerRadius: PanelStyle.buttonCornerRadius, palette: palette)
         } else {
             drawIconButtonBackground(layout.watermarkRect, isHovered: state.hoveredItem == .watermark, palette: palette)
         }
@@ -111,10 +107,9 @@ enum SelectionToolbarPainter {
         drawIconButtonBackground(layout.saveRect, isHovered: state.hoveredItem == .save, palette: palette)
         drawDownloadIcon(in: layout.saveRect, color: palette.textPrimary)
 
-        let confirmBackground = NSBezierPath(roundedRect: layout.confirmRect, xRadius: PanelStyle.buttonCornerRadius,
-                                            yRadius: PanelStyle.buttonCornerRadius)
-        (state.hoveredItem == .confirm ? palette.primaryHoverFillColor : palette.primaryFillColor).setFill()
-        confirmBackground.fill()
+        // 确认按钮：主题强调色主按钮（渐变胶囊；悬停叠悬停色；HC/RT 实底）
+        PanelStyle.fillAccent(in: layout.confirmRect, cornerRadius: PanelStyle.buttonCornerRadius,
+                              palette: palette, hovered: state.hoveredItem == .confirm)
         let check = NSBezierPath()
         check.move(to: CGPoint(x: layout.confirmRect.minX + 9, y: layout.confirmRect.midY + 1))
         check.line(to: CGPoint(x: layout.confirmRect.minX + 14, y: layout.confirmRect.midY - 4))
@@ -151,7 +146,7 @@ enum SelectionToolbarPainter {
             dot.fill()
             let edge = NSBezierPath(ovalIn: innerRect)
             edge.lineWidth = state.isPickerOpen ? 1.4 : 0.9
-            (state.isPickerOpen ? SelectionAccentColor.accent : SelectionAccentColor.neutralOutline).setStroke()
+            (state.isPickerOpen ? palette.accentInkColor : SelectionAccentColor.neutralOutline).setStroke()
             edge.stroke()
             drawCenteredText("+", in: rect, color: SelectionAccentColor.contrastTint(for: style.color))
         }
@@ -194,9 +189,7 @@ enum SelectionToolbarPainter {
         for (rect, item, isOn) in decorationButtons {
             guard let rect else { continue }
             if isOn {
-                let active = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-                palette.activeFillColor.setFill()
-                active.fill()
+                PanelStyle.fillAccent(in: rect, cornerRadius: 5, palette: palette)
             } else {
                 drawIconButtonBackground(rect, isHovered: state.hoveredItem == item, cornerRadius: 5, palette: palette)
             }
@@ -235,17 +228,18 @@ enum SelectionToolbarPainter {
             let knobX = track.minX + track.width * clampedT
 
             if clampedT > 0 {
+                // 活动段用主题强调墨色（与选中态同一套色）
                 let fillRect = CGRect(x: track.minX, y: track.minY, width: knobX - track.minX, height: track.height)
-                style.color.setFill()
+                palette.accentInkColor.setFill()
                 NSBezierPath(roundedRect: fillRect, xRadius: 2, yRadius: 2).fill()
             }
 
             let knob = NSBezierPath(ovalIn: CGRect(x: knobX - 7, y: track.midY - 7, width: 14, height: 14))
-            // 圆钮统一白底 + 深描边：深浅两套面板上都立得住
+            // 圆钮：白底 + 强调墨色描边（HC 加粗），深浅两套面板上都立得住
             NSColor.white.setFill()
             knob.fill()
-            NSColor(calibratedWhite: 0, alpha: 0.35).setStroke()
-            knob.lineWidth = palette.options.increaseContrast ? 1.5 : 1
+            palette.accentInkColor.setStroke()
+            knob.lineWidth = palette.options.increaseContrast ? 2 : 1.5
             knob.stroke()
 
             if let rect = layout.sliderValueRect {
@@ -278,8 +272,7 @@ enum SelectionToolbarPainter {
                                width: trackWidth, height: trackHeight)
         let track = NSBezierPath(roundedRect: trackRect, xRadius: trackHeight / 2, yRadius: trackHeight / 2)
         if isOn {
-            palette.activeFillColor.setFill()
-            track.fill()
+            PanelStyle.fillAccent(in: trackRect, cornerRadius: trackHeight / 2, palette: palette)
         } else {
             palette.trackFillColor.setFill()
             track.fill()
@@ -288,7 +281,7 @@ enum SelectionToolbarPainter {
             track.stroke()
         }
 
-        // 圆钮：开启时贴右（黑），关闭时贴左（浅灰）
+        // 圆钮：开启时贴右（强调色上的暖白），关闭时贴左（次要文字色）
         let knobInset: CGFloat = 1.5
         let knobDiameter = trackHeight - knobInset * 2
         let knobX = isOn ? trackRect.maxX - knobInset - knobDiameter : trackRect.minX + knobInset
@@ -370,7 +363,7 @@ enum SelectionToolbarPainter {
         let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
         ring.lineWidth = palette.options.increaseContrast ? SelectionAccentColor.contrastRingWidth
             : SelectionAccentColor.ringWidth
-        SelectionAccentColor.accent.setStroke()
+        palette.accentInkColor.setStroke()
         ring.stroke()
     }
 
@@ -396,7 +389,7 @@ enum SelectionToolbarPainter {
         if active {
             let halo = NSBezierPath(ovalIn: rect.insetBy(dx: 0.3, dy: 0.3))
             halo.lineWidth = 1.4
-            SelectionAccentColor.accent.setStroke()
+            palette.accentInkColor.setStroke()
             halo.stroke()
         }
     }
@@ -475,7 +468,7 @@ enum SelectionToolbarPainter {
                                                  width: 13, height: 13))
         marker.lineWidth = palette.options.increaseContrast ? SelectionAccentColor.contrastRingWidth
             : SelectionAccentColor.ringWidth
-        SelectionAccentColor.accent.setStroke()
+        palette.accentInkColor.setStroke()
         marker.stroke()
         let markerInner = NSBezierPath(ovalIn: CGRect(x: markerPoint.x - 4.5, y: markerPoint.y - 4.5,
                                                       width: 9, height: 9))

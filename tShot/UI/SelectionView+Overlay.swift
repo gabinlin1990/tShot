@@ -302,8 +302,7 @@ extension SelectionView {
     func magnifierInfoText(pixelX: Int, pixelY: Int, colorText: String, copied: Bool) -> NSAttributedString {
         let palette = PanelStyle.currentPalette
         let color: NSColor = copied
-            ? (palette.isDark ? NSColor(srgbRed: 0.35, green: 0.92, blue: 0.52, alpha: 1)
-                              : NSColor(srgbRed: 0.08, green: 0.52, blue: 0.24, alpha: 1))
+            ? palette.successColor
             : palette.textPrimary.withAlphaComponent(0.92)
         let text = copied
             ? L10n.t("已复制 %@", "Copied %@", String(describing: (colorText)))
@@ -318,8 +317,7 @@ extension SelectionView {
             result.append(NSAttributedString(string: "   " + L10n.t("按 %@ 复制", "Press %@ to copy", String(describing: (key))),
                                              attributes: [
                 .font: SelectionView.magnifierInfoFont,
-                .foregroundColor: palette.isDark ? NSColor(white: 1, alpha: 0.55)
-                                                 : NSColor(calibratedWhite: 0, alpha: 0.60)
+                .foregroundColor: palette.textMuted
             ]))
         }
         return result
@@ -517,12 +515,7 @@ extension SelectionView {
         let palette = PanelStyle.currentPalette
         let frame = payload.frame
         let textSize = payload.attributed.size()
-        let path = PanelStyle.panelPath(in: frame, cornerRadius: 6, borderWidth: palette.borderWidth)
-        palette.fillColor.setFill()
-        path.fill()
-        palette.borderColor.setStroke()
-        path.lineWidth = palette.borderWidth
-        path.stroke()
+        PanelStyle.fillPanel(in: frame, cornerRadius: 6, palette: palette)
         payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
                                             y: frame.midY - textSize.height / 2))
     }
@@ -562,19 +555,13 @@ extension SelectionView {
         return BadgePayload(attributed: attributed, frame: frame)
     }
 
-    /// 变换角标：蓝底小胶囊贴在选区左上角内侧，提示「导出会旋转 / 翻转」
+    /// 变换角标：主题强调色小胶囊贴在选区左上角内侧，提示「导出会旋转 / 翻转」
     func drawTransformBadge() {
         guard let payload = transformBadgePayload() else { return }
         let palette = PanelStyle.currentPalette
         let frame = payload.frame
         let textSize = payload.attributed.size()
-        let opaque = palette.options.reduceTransparency || palette.options.increaseContrast
-        let path = PanelStyle.panelPath(in: frame, cornerRadius: 6, borderWidth: palette.borderWidth)
-        NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: opaque ? 1.0 : 0.94).setFill()
-        path.fill()
-        NSColor(white: 1, alpha: palette.options.increaseContrast ? 0.95 : 0.26).setStroke()
-        path.lineWidth = palette.borderWidth
-        path.stroke()
+        PanelStyle.fillAccent(in: frame, cornerRadius: 6, palette: palette)
         payload.attributed.draw(at: CGPoint(x: frame.midX - textSize.width / 2,
                                             y: frame.midY - textSize.height / 2))
     }
@@ -586,15 +573,14 @@ extension SelectionView {
 
         // 面板：统一面板配色（复制成功时描边变绿；Increase Contrast 加深边框）
         let palette = PanelStyle.currentPalette
-        let panelPath = PanelStyle.panelPath(in: render.panel, cornerRadius: 7, borderWidth: palette.borderWidth)
-        palette.fillColor.setFill()
-        panelPath.fill()
-        let borderColor = render.copied
-            ? palette.successColor
-            : palette.borderColor
-        borderColor.setStroke()
-        panelPath.lineWidth = max(render.copied ? 1.5 : 1, palette.borderWidth)
-        panelPath.stroke()
+        PanelStyle.fillPanel(in: render.panel, cornerRadius: 7, palette: palette)
+        if render.copied {
+            // 复制成功：在面板轮廓上再描一圈成功绿（边框本身已由 fillPanel 画好，含 HC 加粗）
+            let panelPath = PanelStyle.panelPath(in: render.panel, cornerRadius: 7, borderWidth: palette.borderWidth)
+            palette.successColor.setStroke()
+            panelPath.lineWidth = max(1.5, palette.borderWidth)
+            panelPath.stroke()
+        }
 
         // 镜片：抠出取样像素块，最近邻（.none）放大到一格一像素，再叠网格线与中心像素框
         // （镜片裁成圆角方形，和圆角面板呼应）

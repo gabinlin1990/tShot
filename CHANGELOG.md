@@ -12,12 +12,22 @@
 - **不做「无输入无帧自动取消」**：静止画面等用户滚动是长截图的正常状态（首帧前 / 已有画布停着都正常），自动取消会误杀正在拼的会话并丢掉未保存画布；helper 异常退出 / 致命错误已有 `onExit` / `fatal` 收尾弹错，helper 卡住的新退路就是 Esc 取消
 - 测试：新增 `Tests/Capabilities/LongCapture/LongCaptureEscapeTests.swift` 177 项（Esc 键码 / 阶段映射 16 组合与优先级 / 各阶段动作 / 预览面板按键路由 / 监听生命周期：已授权被动路线与未授权热键路线、幂等 start·stop、迟到回调、deinit 清理、全局 / 热键 / 本地监听失败降级与 route、授权切换 / 全阶段状态机两条路线逐阶段 Esc 取消与保存面板 / 已收尾不取消）；`L10nTooltipTests` / `ExportDecorationTests` 译文条数同步 946；全量 89 组 / 10979 项，`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过
 - 未验证（本轮按要求不做真机）：长截图各阶段真机按 Esc 的收尾（含焦点在原 App、输入监控已授权 / 未授权两条路）、保存面板打开时 Esc 只关保存面板、点过预览面板后 Esc 生效、全局监听 / 会话级热键在真机上的注册与注销、导出中 Esc 取消剪贴板 / 贴图 / 保存的真实时序、helper 卡死（不 fatal 也不退出）时 Esc 后 helper 靠 stdin EOF 退出是否干净
+
 ### 修复（遮罩自绘工具栏 / 色盘的虚拟无障碍元素外部 AX 读不到属性 → -25202）
 
 - **根因**：`UI/AccessibilitySupport.swift` 的 `AccessibilityElementFactory.make` 每次 `accessibilityChildren()` 都现造一批 `NSAccessibilityElement`、没有强引用缓存（文件注释也写着「不缓存、不持有」）。AppKit / 系统 AX 服务把元素按对象身份转给外部客户端（VoiceOver、AX 自动化、System Events），数组返回后这些一次性对象立刻被释放，外部客户端再对子元素读 `AXRole / AXIdentifier / AXTitle / AXValue …` 全部返回 `kAXErrorInvalidUIElement (-25202)`（AppKit 文档也要求元素 vendor 在 UI 存活期间持有它们）；另外元素原先用 `setAccessibilityParent(view)` 会强引用容器视图，不能直接塞进容器持有的缓存（会形成 `view → cache → element → view` 环）
 - **修复**：新增 `VirtualAccessibilityElementCache`（按 `item.id` 强引用缓存、同 id 复用同一对象、每次同步原地更新 identifier / role / label / help / value / frame / enabled / parent / 动作回调；清单里消失的 id 清回调与 parent 并释放；`NSAccessibilityElement` 由 `NSView.virtualAccessibilityElementCache` 关联对象随视图存活）。`VirtualAccessibilityElement` 改用弱引用 `parentView` 并覆写 `accessibilityParent()` / `accessibilityWindow()` / `accessibilityTopLevelUIElement()`（不产生强引用环，元素离窗后窗口动态变 nil）。`AccessibilityElementFactory.make` 改走缓存，选区遮罩工具栏 / 色盘（含 12 预设色块、常用样式胶囊、常用色）、撤销 / 重做、尺寸角标所在的选区视图，以及长截图预览面板、录屏控制条、录屏裁剪条同一入口的虚拟元素全部受益；元素清单仍每次按当前状态现算，按下 / 增减走原有动作分发
 - 测试：新增 `Tests/Domain/AccessibilityElementCacheTests.swift` 103 项（身份稳定 / 重排 / 字段原地更新 / 跨视图隔离 / 重复 id / 动作与增减路由及回调更新 / 移除清理 / 父子与窗口关联 / frame 换算 / 弱引用无环）；`scripts/test.sh` 编译列表加入 `UI/AccessibilitySupport.swift`；全量 89 组 / 10905 项，`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过；`docs/TESTING.md` 已同步
 - 未验证：真机 / 外部 AX 客户端（VoiceOver、System Events）对修复后遮罩工具栏与色盘元素的实读实点（本分支未装 /Applications、未起 app、未做真机，只跑单测 + 类型检查 + Debug 构建；修复依据是元素身份稳定 + 父子/窗口关联单测）；`NSAccessibilityElement` 覆写 `accessibilityParent()` 与 AppKit 远端 AX 桥接在真机上的实际行为待复测确认
+
+### 改进（外观配色打磨：浅色暖白纸感 + 深色冷灰蓝、主题强调色墨青、面板柔影 / 渐变胶囊）
+
+- **浅色 / 深色调色重做**（`Domain/PanelStyle.swift`）：浅色不再是反相白底——暖米白半透底 `#FBF8F3` @ 0.95（HC 暖白实底 `#FFFDF9`）、暖棕 `#4A3B2E` 1px 描边 + 顶部暖白高光 + 底部极淡内阴影 + 暖深灰 `#2B2622` 文字、控件底色带暖棕；深色改为冷灰蓝黑底 `#171C24` @ 0.94（HC `#0C1016`）+ 冷白蓝描边 / 顶部高光 + `#F0F3F7` 文字、控件底色带冷蓝。`Palette` 新增 `accentColor` / `accentHoverColor` / `accentGradientTopColor` / `accentGradientBottomColor` / `accentInkColor` / `shadeColor` / `shadowColor`
+- **主题强调色「墨青」**（两套同色相）：实底浅色 `#0E7A70`（白字 5.2:1）/ 深色 `#137F74`（4.8:1），渐变上端 `#16897E` / `#1F9B8E`、下端 `#0C6B62` / `#0F7168`；强调墨色（焦点环 / 选中圈 / 进度 / 滑块活动段）浅色 `#0B6E65`、深色薄荷青 `#5FDCCC`（10.3:1）。用于主按钮（工具栏 ✓、长截图保存等）/ 选中工具 / 打开的水印 / 文本装饰开关 / 开关轨道 / 滑块活动段与圆钮 / 选区选中圈与色轮标记 / 多窗口选中段 / 变换角标
+- **纯矢量层次**（不引位图 / 毛玻璃 / 新框架）：`PanelStyle.fillPanel` 先画两层偏移描边模拟外柔影 + 底部内阴影渐变；新增 `PanelStyle.fillAccent` 画轻微竖向渐变胶囊 + 顶部内高光细线；Increase Contrast 去装饰（无阴影 / 高光 / 内阴影、强调色改实底 + 内描边），Reduce Transparency 面板与强调色改实底、去掉渐变
+- **联动**：`SelectionAccentColor.accent` 改为 `PanelStyle.themeAccentColor`（墨青）；快捷键速查面板键帽改反色墨块 + 对比文字；放大镜 / 尺寸角标 / 悬停气泡 / 轻提示 / 多窗口切换条统一走 `fillPanel`；放大镜成功色与提示色改从调色板取；`docs/TESTING.md` 计数 88 组 / 10978 项（外观主题 319 / 无障碍 217 / 通知 89 / 色盘 109）
+- 未验证：真机观感（浅色压真实截图的可读性，工具栏 / 色盘 / 通知 / 长截图预览 / 放大镜等浮层，HC / RT 用系统开关时的实际效果）；本轮未做真机、未装 /Applications
+
 
 ### 功能（设置 → 通用 → 外观：跟随系统 / 浅色 / 深色；浮层面板支持浅色）
 
