@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.82] - 2026-12-29
+
 ### 修复（长截图任意阶段按 Esc 都能取消，不再留下遮罩 / 预览面板退不出去）
 
 - **根因**：进入长截图后 `LongCaptureController.start()` 先关掉选区遮罩（`closeMaskWindows`）并把键盘焦点还给原 App（`restorePreviousApp`），两个浮窗（`LongCaptureOverlayWindow` / `LongCapturePreviewPanel`）都 `canBecomeKey = false`、不挂 `keyDown` / `cancelOperation`，会话里只装了滚轮监听（`ScrollWheelDirectionMonitor`），没有任何地方收 Esc（旧面板文案还写着「Esc 在此模式不生效」）；helper 首帧没回 / 卡住时也没有退路。按下 Esc 时事件落到原 App（tShot 变成无 key window 的激活 App 时直接被丢），长截图永远不会 `finish()`。
