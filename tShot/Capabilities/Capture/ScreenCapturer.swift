@@ -420,7 +420,12 @@ final class ScreenRegionCapturer {
                             excludingOwnWindowNumbers: Set<CGWindowID> = [],
                             showsCursor: Bool = false) async throws -> ScreenRegionCapturePlan {
         guard let displayID = screen.displayID else { throw CaptureError.displayNotFound }
-        let content = try await shareableContentWaitingForOwnWindows(excluding: excludingOwnWindowNumbers)
+        // 并行：`SCShareableContent` 是 XPC 调用（几十 ms，可能还要轮询等自家浮窗被 SCK 列到），
+        // 同一时刻把 CGWindowList 自家窗口号取出来（首次 ~20ms）——两者互相独立；口径不变
+        // （都在 `preparePlan` 开头对当前在屏窗口取一份快照）。
+        async let shareableContent = shareableContentWaitingForOwnWindows(excluding: excludingOwnWindowNumbers)
+        let listedWindowIDs = OwnWindowListing.onScreenWindowIDs()
+        let content = try await shareableContent
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw CaptureError.displayNotFound
         }
@@ -429,7 +434,7 @@ final class ScreenRegionCapturer {
         // 贴图窗口例外，照常入画
         let exclusion = OwnWindowExclusion(
             explicitWindowIDs: excludingOwnWindowNumbers,
-            listedWindowIDs: OwnWindowListing.onScreenWindowIDs(),
+            listedWindowIDs: listedWindowIDs,
             ownBundleID: Bundle.main.bundleIdentifier
         )
         let ownWindows = content.windows.filter { window in

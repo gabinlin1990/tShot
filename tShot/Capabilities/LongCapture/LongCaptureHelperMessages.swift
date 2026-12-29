@@ -38,6 +38,32 @@ enum LongCaptureHelperProtocol {
     }
 }
 
+/// helper 侧按 `CGDirectDisplayID` 找屏的纯逻辑（可单测）：`NSScreen.screens` 的顺序就是系统的屏幕顺序，
+/// 取 displayID 完全相等的第一块；displayID 为 nil 的屏（拿不到 `NSScreenNumber` 的异常屏 / 虚拟屏）不参与匹配。
+/// 与旧实现 `NSScreen.screens.first(where: { $0.displayID == displayID })` 同口径
+/// （helper 不再起 `NSApplication`，但仍用 `NSScreen.screens` 做同样的匹配）。
+enum LongCaptureScreenLookup {
+    /// 在屏幕列表里找第一块匹配 `displayID` 的屏的下标；找不到 → nil
+    static func firstIndex<T>(in screens: [T],
+                              displayID: CGDirectDisplayID,
+                              displayIDOf: (T) -> CGDirectDisplayID?) -> Int? {
+        screens.firstIndex { screen in
+            guard let id = displayIDOf(screen) else { return false }
+            return id == displayID
+        }
+    }
+
+    /// 在屏幕列表里找第一块匹配 `displayID` 的屏；找不到 → nil
+    static func screen<T>(in screens: [T],
+                          displayID: CGDirectDisplayID,
+                          displayIDOf: (T) -> CGDirectDisplayID?) -> T? {
+        guard let index = firstIndex(in: screens, displayID: displayID, displayIDOf: displayIDOf) else {
+            return nil
+        }
+        return screens[index]
+    }
+}
+
 /// 滚动方向在 IPC 上的稳定字符串（与 `ScrollDirection` 一一对应）
 enum LongCaptureHelperDirection: String, Codable, CaseIterable {
     case down, up, right, left

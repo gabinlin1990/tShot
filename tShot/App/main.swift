@@ -19,7 +19,7 @@ if PinHelper.shouldRun() {
     PinHelper.runAsHelperAndExit()
 }
 
-// 长截图子进程入口：抓帧 / 配准 / 画布都在 helper 里（同样自己起一个 accessory 的 NSApplication）
+// 长截图子进程入口：抓帧 / 配准 / 画布都在 helper 里（不开窗，不初始化 NSApplication，只跑主队列 + NSScreen）
 if LongCaptureHelper.shouldRun() {
     LongCaptureHelper.runAsHelperAndExit()
 }

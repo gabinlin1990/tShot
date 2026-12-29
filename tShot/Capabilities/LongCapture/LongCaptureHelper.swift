@@ -30,19 +30,21 @@ enum LongCaptureHelper {
         LongCaptureHelperProtocol.shouldRun(arguments: arguments, environment: environment)
     }
 
-    /// 子进程入口：起一个只当窗口服务器宿主的 accessory NSApplication（不建状态栏 / 热键 / 菜单），
-    /// stdin 命令驱动 `LongCaptureEngine`（不返回）
+    /// 子进程入口：**不初始化 `NSApplication.shared`**（helper 不开窗、不接界面事件，只需要主队列 +
+    /// `NSScreen` 屏幕信息），直接用 `dispatchMain()` 跑主队列，stdin 命令驱动 `LongCaptureEngine`（不返回）。
+    ///
+    /// 为什么能去掉：`NSApplication.shared` 启动要 55–90ms，而 helper 只用 `NSScreen.screens`
+    /// 取 displayID / frame / backingScaleFactor；bench 实测不建 NSApplication 也能用（也不会隐式建 NSApp），
+    /// 首次约 40–50ms、之后命中缓存 ~0.02ms —— `LongCaptureHelperServer.init` 里先预热，正好和主进程
+    /// 等浮窗上屏的空档重叠（见 `~/alma/scratch/rt-anomaly-lcbench/REPORT.md`）。
     static func runAsHelperAndExit() -> Never {
-        let app = NSApplication.shared
-        // 不留 Dock 图标 / 菜单栏；没有窗口，只提供 AppKit 运行环境（NSScreen / 主队列）
-        app.setActivationPolicy(.accessory)
-        let server = LongCaptureHelperServer()
-        // 强引用保活到 app.run() 返回（ARC 可能提前放掉只用过一次的局部变量）
-        withExtendedLifetime(server) {
-            app.run()
-        }
-        exit(0)
+        // 强引用保活到进程退出（dispatchMain 不返回；ARC 可能提前放掉只用过一次的局部变量）
+        helperServer = LongCaptureHelperServer()
+        dispatchMain()
     }
+
+    /// `runAsHelperAndExit` 里创建的 server（生命周期 = 整个 helper 进程）
+    private static var helperServer: LongCaptureHelperServer?
 }
 
 /// helper 侧服务端：收主进程命令（stdin）→ 驱动 `LongCaptureEngine` → 回事件（stdout）。
@@ -62,6 +64,13 @@ final class LongCaptureHelperServer {
     private var readSource: DispatchSourceRead?
 
     init() {
+        // 预热屏幕查询：主进程拉起 helper 后还要等选区遮罩 / 预览面板真正上屏（CGWindowList 同步）
+        // 才发 `start`，这段空档里先把首次 `NSScreen.screens`（连 WindowServer，约 40–50ms）在主队列做掉；
+        // 等 `start` 到达时 `handleStart` 现查拿到的已是缓存（~0.02ms）。不缓存结果本身：
+        // 选择口径仍是「现查 `NSScreen.screens` 按 displayID 找第一块匹配」，避免屏幕配置变化后过期。
+        DispatchQueue.main.async {
+            _ = NSScreen.screens
+        }
         startReadingStdin()
     }
 
@@ -159,7 +168,11 @@ final class LongCaptureHelperServer {
             sendFatal(invalid)
             return
         }
-        guard let screen = NSScreen.screens.first(where: { $0.displayID == displayID }) else {
+        // 纯逻辑选屏（`LongCaptureScreenLookup`，单测覆盖）：保持 `NSScreen.screens` 顺序取第一块
+        // displayID 完全相等的屏；缺 displayID 的屏不参与匹配（与旧 `first(where:)` 同口径）
+        let screens = NSScreen.screens
+        guard let screen = LongCaptureScreenLookup.screen(in: screens, displayID: displayID,
+                                                          displayIDOf: { $0.displayID }) else {
             longCaptureHelperLogger.error("start 找不到 displayID \(displayID) 对应的屏幕")
             sendFatal(invalid)
             return

@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 优化（长截图 helper 不再初始化 `NSApplication`，启动更快）
+
+- **`--longcapture-helper` 入口去掉 `NSApplication.shared`**（`Capabilities/LongCapture/LongCaptureHelper.swift`）：helper 不开窗、不接界面事件，原本只是用 accessory `NSApplication` 当「窗口服务器宿主 + 主队列」；现在直接 `dispatchMain()` 跑主队列，屏幕信息仍用 `NSScreen.screens`（按 displayID 选屏的逻辑抽成纯函数 `LongCaptureScreenLookup`，与旧 `first(where:)` 同口径）。helper 里全部命令处理 / 引擎 / 流式抓帧 / 导出路径已核对：没有其它 `NSApp` / `NSWindow` / `NSEvent` 依赖（滚轮监听只在主进程）。
+- **启动时预热屏幕查询**：`LongCaptureHelperServer.init` 在主队列先做一次 `NSScreen.screens`（首次连 WindowServer 约 40–50ms），与主进程等遮罩 / 预览上屏的空档重叠；`handleStart` 仍现查一次（此时命中缓存 ~0.02ms），不缓存结果避免屏幕配置变化后过期。
+- **`preparePlan` 并行化**（`Capabilities/Capture/ScreenCapturer.swift`）：`SCShareableContent`（XPC，几十 ms）与 `CGWindowList` 自家窗口号（首次 ~20ms）并发取，省掉串行等待；排除口径 / 过滤结果不变。
+- 离线 bench（`~/alma/scratch/rt-anomaly-lcbench/`）：不建 `NSApplication` 时 `NSScreen.screens` 可用且 `NSApp` 保持 nil（`dlsym` 检查），屏幕 `displayID` / `frame` / `backingScaleFactor` 与 NSApp 路径逐项一致（`visibleFrame` 在无助手的裸进程里与 App 路径差 30pt，但 helper 全程不用）；模拟 helper 入口 `entry→主队列就绪` 由 NSApp 路径 73–97ms 降到 0.1ms，预热后 `start` 时查屏 0.0ms（裸查首次 43–62ms）。预计长截图 `start→首画布` 349ms → 约 295–310ms（未真机复测）。
+- 测试：`LongCaptureHelperTests` 132 → 163 项（新增选屏纯逻辑 7 项 + helper 选区 / 兜底裁剪坐标换算 24 项，覆盖多屏 / 非零与负原点副屏 / 1x 取偶 / 4K / 越界夹回）；全量 80 组 / 9910 项（含合并分支带入但计数未同步的改动：`4fddb37` 并 `feat/record-ui-helper` 时 `docs/TESTING.md` 总计数漏了 +91，本分支一并校正），`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过；`docs/TESTING.md` / `docs/ARCHITECTURE.md` 已同步
+- 未验证：真机长截图的起流 / 回退轮询 / 取消 / 导出（无 NSApplication 下 SCK 与 TCC 屏幕录制权限的表现待总回归）；本分支只跑单测 + 类型检查 + Debug 构建 + 离线 bench
+
 ### 优化（设置窗 / 历史窗 / 首次引导 / OCR 结果面板搬进按需拉起的 `--ui-helper` 子进程）
 
 - **新增 `--ui-helper` 子进程（`Capabilities/UIHelper/UIHelperMessages.swift` + `UIHelper.swift`，主进程侧 `UI/UIHelperClient.swift` + `App/AppDelegate+UIHelper.swift`）**：四个「标准 AppKit 控件窗口」——设置窗（`SettingsWindowController`）、历史窗（`HistoryWindowController`）、首次引导（`FirstLaunchGuideWindowController`）、OCR 结果面板（`OCRResultPanelController`）——整体搬到同一个按需拉起的子进程里（同可执行文件 + 隐藏参数 `--ui-helper` + 环境标记 `TSHOT_UI_HELPER=1`，`main.swift` 在 `NSApplication` 之前分发，照 pin / longcapture / export / record helper 的做法）。主进程不再创建这些窗口，也就不再付 AppKit / CoreText 的首次窗口缓存（`docs/MEMORY.md` 里的首窗后地板 ~35–40MB，冷启 14–18MB）
