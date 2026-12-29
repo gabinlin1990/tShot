@@ -108,6 +108,7 @@ swiftc -O \
   tShot/Domain/StatusBarVisibility.swift \
   tShot/Domain/StatusBarIcon.swift \
   tShot/Domain/TextBoxRenderer.swift \
+  tShot/Domain/FontCatalog.swift \
   tShot/Capabilities/OCR/OCRModels.swift \
   tShot/Capabilities/OCR/OCRLanguage.swift \
   tShot/Capabilities/OCR/OCRGeometry.swift \
@@ -269,6 +270,7 @@ swiftc -O \
   Tests/Domain/AutomationCommandTests.swift \
   Tests/Domain/OCRPanelLayoutTests.swift \
   Tests/Domain/WatermarkTests.swift \
+  Tests/Domain/FontCatalogTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 

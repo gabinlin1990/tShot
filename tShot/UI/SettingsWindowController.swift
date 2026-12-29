@@ -30,16 +30,6 @@ enum SettingsPage: CaseIterable {
 /// 录屏的输出路径 / 保存行为 / 视频格式在「录屏」页配；帧率 / 清晰度 / 光标等采集参数
 /// 不在这里配——每次触发录屏时在选区旁的控制条上现选。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
-    let captureRecorder: HotKeyRecorderView
-    let fullScreenRecorder: HotKeyRecorderView
-    let windowRecorder: HotKeyRecorderView
-    let recordingRecorder: HotKeyRecorderView
-    let fullScreenRecordingRecorder: HotKeyRecorderView
-    let windowRecordingRecorder: HotKeyRecorderView
-    let pinRecorder: HotKeyRecorderView
-    let historyRecorder: HotKeyRecorderView
-    let ocrRecorder: HotKeyRecorderView
-    let colorPickerRecorder: HotKeyRecorderView
     /// 新快捷键生效回调：返回 nil = 已注册成功；返回文案 = 全局注册失败（已回滚原配置），录制框据此红字提示
     let onCaptureConfigChange: (HotKeyConfig) -> String?
     let onFullScreenConfigChange: (HotKeyConfig) -> String?
@@ -57,40 +47,79 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// 窗口关闭后回调（AppDelegate 据此把强引用置 nil，下一次打开重新建一个控制器）
     var onClose: (() -> Void)?
     var styleResetButton: NSButton?
+
+    // MARK: - 按需创建的控件
+    // 设置窗只建骨架 + 当前页真正用到的控件；其它页的 popup / checkbox / 输入框 / 快捷键录制框
+    // 等用户切到那一页时才创建（进程第一次碰到 NSPopUpButton / checkbox 等控件类要付 1.5MB 级的
+    // AppKit 缓存，不显示的页不该先付）。属性名保持不变，页面构建与动作里照旧用 `self.xxx`。
+
+    private func stored<T: AnyObject>(_ storage: inout T?, _ make: () -> T) -> T {
+        if let existing = storage { return existing }
+        let created = make()
+        storage = created
+        return created
+    }
+
+    private var _usageRankingPopup: NSPopUpButton?
+    private var _usageRankingWindowPopup: NSPopUpButton?
+    private var _ocrLevelPopup: NSPopUpButton?
+    private var _languagePopup: NSPopUpButton?
+    private var _shelfMaxPopup: NSPopUpButton?
+    private var _sourceBudgetPopup: NSPopUpButton?
+    private var _statusBarCheckbox: NSButton?
+    private var _permissionResumeCheckbox: NSButton?
+    private var _confirmActionPopup: NSPopUpButton?
+    private var _captureDelayPopup: NSPopUpButton?
+    private var _showsCursorCheckbox: NSButton?
+    private var _fileNameTemplateField: NSTextField?
+    private var _autoSaveCheckbox: NSButton?
+    private var _imageFormatPopup: NSPopUpButton?
+    private var _imageQualityPopup: NSPopUpButton?
+    private var _crossScreenEnabledCheckbox: NSButton?
+    private var _crossScreenOutputModePopup: NSPopUpButton?
+    private var _crossScreenOrderPopup: NSPopUpButton?
+    private var _colorFormatPopup: NSPopUpButton?
+    private var _recordingSaveBehaviorPopup: NSPopUpButton?
+    private var _videoFormatPopup: NSPopUpButton?
+    private var _gifSampleRatePopup: NSPopUpButton?
+    private var _recordingMicrophonePopup: NSPopUpButton?
+    private var _launchAtLoginCheckbox: NSButton?
+    private var _updateReminderCheckbox: NSButton?
+
     // 标注页：常用项排序 / 趋势统计窗口
-    let usageRankingPopup = NSPopUpButton()
-    let usageRankingWindowPopup = NSPopUpButton()
+    var usageRankingPopup: NSPopUpButton { stored(&_usageRankingPopup) { NSPopUpButton() } }
+    var usageRankingWindowPopup: NSPopUpButton { stored(&_usageRankingWindowPopup) { NSPopUpButton() } }
     var usageRankingWindowLabel: NSTextField?
-    let ocrLevelPopup = NSPopUpButton()
-    let languagePopup = NSPopUpButton()
-    let shelfMaxPopup = NSPopUpButton()
-    let sourceBudgetPopup = NSPopUpButton()
-    let statusBarCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    var ocrLevelPopup: NSPopUpButton { stored(&_ocrLevelPopup) { NSPopUpButton() } }
+    var languagePopup: NSPopUpButton { stored(&_languagePopup) { NSPopUpButton() } }
+    var shelfMaxPopup: NSPopUpButton { stored(&_shelfMaxPopup) { NSPopUpButton() } }
+    var sourceBudgetPopup: NSPopUpButton { stored(&_sourceBudgetPopup) { NSPopUpButton() } }
+    var statusBarCheckbox: NSButton { stored(&_statusBarCheckbox) { Self.makeCheckbox() } }
     /// 授权后自动继续（设置 → 通用 → 权限）
-    let permissionResumeCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    var permissionResumeCheckbox: NSButton { stored(&_permissionResumeCheckbox) { Self.makeCheckbox() } }
     // 截图输出分区
-    let confirmActionPopup = NSPopUpButton()
-    let captureDelayPopup = NSPopUpButton()
-    let showsCursorCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    let fileNameTemplateField = NSTextField()
-    let autoSaveCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    var confirmActionPopup: NSPopUpButton { stored(&_confirmActionPopup) { NSPopUpButton() } }
+    var captureDelayPopup: NSPopUpButton { stored(&_captureDelayPopup) { NSPopUpButton() } }
+    var showsCursorCheckbox: NSButton { stored(&_showsCursorCheckbox) { Self.makeCheckbox() } }
+    var fileNameTemplateField: NSTextField { stored(&_fileNameTemplateField) { NSTextField() } }
+    var autoSaveCheckbox: NSButton { stored(&_autoSaveCheckbox) { Self.makeCheckbox() } }
     var autoSavePathLabel: NSTextField?
     var autoSaveResetButton: NSButton?
-    let imageFormatPopup = NSPopUpButton()
-    let imageQualityPopup = NSPopUpButton()
+    var imageFormatPopup: NSPopUpButton { stored(&_imageFormatPopup) { NSPopUpButton() } }
+    var imageQualityPopup: NSPopUpButton { stored(&_imageQualityPopup) { NSPopUpButton() } }
     // 跨屏截图分区
-    let crossScreenEnabledCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    let crossScreenOutputModePopup = NSPopUpButton()
-    let crossScreenOrderPopup = NSPopUpButton()
+    var crossScreenEnabledCheckbox: NSButton { stored(&_crossScreenEnabledCheckbox) { Self.makeCheckbox() } }
+    var crossScreenOutputModePopup: NSPopUpButton { stored(&_crossScreenOutputModePopup) { NSPopUpButton() } }
+    var crossScreenOrderPopup: NSPopUpButton { stored(&_crossScreenOrderPopup) { NSPopUpButton() } }
     /// 取色格式（HEX / RGB / HSL）：选区按 C 复制、放大镜与全局取色都用它
-    let colorFormatPopup = NSPopUpButton()
+    var colorFormatPopup: NSPopUpButton { stored(&_colorFormatPopup) { NSPopUpButton() } }
     var imageFormatHelpButton: HelpButton?
     // 录屏输出分区
-    let recordingSaveBehaviorPopup = NSPopUpButton()
-    let videoFormatPopup = NSPopUpButton()
-    let gifSampleRatePopup = NSPopUpButton()
+    var recordingSaveBehaviorPopup: NSPopUpButton { stored(&_recordingSaveBehaviorPopup) { NSPopUpButton() } }
+    var videoFormatPopup: NSPopUpButton { stored(&_videoFormatPopup) { NSPopUpButton() } }
+    var gifSampleRatePopup: NSPopUpButton { stored(&_gifSampleRatePopup) { NSPopUpButton() } }
     // 录屏音频输入设备
-    let recordingMicrophonePopup = NSPopUpButton()
+    var recordingMicrophonePopup: NSPopUpButton { stored(&_recordingMicrophonePopup) { NSPopUpButton() } }
     /// 下拉条目与设备 ID 的对应（nil = 系统默认；重建页面时填充）
     var recordingMicrophoneEntries: [(id: String?, title: String)] = []
     var recordingPathLabel: NSTextField?
@@ -99,10 +128,69 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     var gifSampleRateLabel: NSTextField?
     var gifSampleRateHelpButton: HelpButton?
     // 启动分区
-    let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    var launchAtLoginCheckbox: NSButton { stored(&_launchAtLoginCheckbox) { Self.makeCheckbox() } }
     var launchAtLoginHint: NSTextField?
     // 更新分区：自动检查 / 提醒开关（「不再提醒」后在这里重新打开）
-    let updateReminderCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    var updateReminderCheckbox: NSButton { stored(&_updateReminderCheckbox) { Self.makeCheckbox() } }
+
+    private static func makeCheckbox() -> NSButton {
+        NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    }
+
+    // 快捷键录制框也按需创建（只在「快捷键」页用到；没进过那页就不必创建 10 个视图）
+    private var recorderStorage: [HotKeySlot: HotKeyRecorderView] = [:]
+    /// 各槽位当前配置的取法（懒建录制框时取初始值；冲突检测在录制框还没建时也能问）
+    private let configProviders: [HotKeySlot: () -> HotKeyConfig]
+
+    private func recorder(_ slot: HotKeySlot) -> HotKeyRecorderView {
+        if let existing = recorderStorage[slot] { return existing }
+        let recorder = HotKeyRecorderView(config: configProviders[slot]?() ?? slot.defaultConfig)
+        recorder.onRecordingStateChange = { [weak self] recording in
+            guard let self else { return }
+            if recording {
+                // 互斥：全局热键录制开始前，把同样用 local monitor 取键的选区快捷键录制框停掉
+                //（反方向由 selectionShortcutRecorderWillBeginRecording 取消全部全局热键录制框）
+                self.shortcutRecorders.forEach { $0.cancelRecording() }
+            }
+            self.onRecordingStateChange(recording)
+        }
+        recorder.onRecorded = { [weak self] config in
+            guard let self else { return nil }
+            return self.applyHotKeyChange(config, slot: slot)
+        }
+        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 全屏 / 窗口 / 录屏 / 全屏录屏 / 窗口录屏 / 贴图 / 历史截图 / 文字识别 / 取色）撞车 → 拒绝保存、红边提示
+        recorder.onValidate = { [weak self] candidate in
+            self?.conflictMessage(candidate: candidate, slot: slot)
+        }
+        recorderStorage[slot] = recorder
+        return recorder
+    }
+
+    private func applyHotKeyChange(_ config: HotKeyConfig, slot: HotKeySlot) -> String? {
+        switch slot {
+        case .capture: return onCaptureConfigChange(config)
+        case .fullScreen: return onFullScreenConfigChange(config)
+        case .window: return onWindowConfigChange(config)
+        case .recording: return onRecordingConfigChange(config)
+        case .fullScreenRecording: return onFullScreenRecordingConfigChange(config)
+        case .windowRecording: return onWindowRecordingConfigChange(config)
+        case .pin: return onPinConfigChange(config)
+        case .history: return onHistoryConfigChange(config)
+        case .ocr: return onOCRConfigChange(config)
+        case .colorPicker: return onColorPickerConfigChange(config)
+        }
+    }
+
+    var captureRecorder: HotKeyRecorderView { recorder(.capture) }
+    var fullScreenRecorder: HotKeyRecorderView { recorder(.fullScreen) }
+    var windowRecorder: HotKeyRecorderView { recorder(.window) }
+    var recordingRecorder: HotKeyRecorderView { recorder(.recording) }
+    var fullScreenRecordingRecorder: HotKeyRecorderView { recorder(.fullScreenRecording) }
+    var windowRecordingRecorder: HotKeyRecorderView { recorder(.windowRecording) }
+    var pinRecorder: HotKeyRecorderView { recorder(.pin) }
+    var historyRecorder: HotKeyRecorderView { recorder(.history) }
+    var ocrRecorder: HotKeyRecorderView { recorder(.ocr) }
+    var colorPickerRecorder: HotKeyRecorderView { recorder(.colorPicker) }
     // 左侧导航 / 右侧表单
     let sidebarTable = NSTableView()
     let sidebarScrollView = NSScrollView()
@@ -141,16 +229,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
          onOCRConfigChange: @escaping (HotKeyConfig) -> String?,
          onColorPickerConfigChange: @escaping (HotKeyConfig) -> String?,
          onResetToolStyles: @escaping () -> Void) {
-        self.captureRecorder = HotKeyRecorderView(config: currentCaptureConfig())
-        self.fullScreenRecorder = HotKeyRecorderView(config: currentFullScreenConfig())
-        self.windowRecorder = HotKeyRecorderView(config: currentWindowConfig())
-        self.recordingRecorder = HotKeyRecorderView(config: currentRecordingConfig())
-        self.fullScreenRecordingRecorder = HotKeyRecorderView(config: currentFullScreenRecordingConfig())
-        self.windowRecordingRecorder = HotKeyRecorderView(config: currentWindowRecordingConfig())
-        self.pinRecorder = HotKeyRecorderView(config: currentPinConfig())
-        self.historyRecorder = HotKeyRecorderView(config: currentHistoryConfig())
-        self.ocrRecorder = HotKeyRecorderView(config: currentOCRConfig())
-        self.colorPickerRecorder = HotKeyRecorderView(config: currentColorPickerConfig())
+        // 快捷键录制框不在这里创建（拖到「快捷键」页才建）：只先记下各槽位配置的取法
+        self.configProviders = [
+            .capture: currentCaptureConfig,
+            .fullScreen: currentFullScreenConfig,
+            .window: currentWindowConfig,
+            .recording: currentRecordingConfig,
+            .fullScreenRecording: currentFullScreenRecordingConfig,
+            .windowRecording: currentWindowRecordingConfig,
+            .pin: currentPinConfig,
+            .history: currentHistoryConfig,
+            .ocr: currentOCRConfig,
+            .colorPicker: currentColorPickerConfig
+        ]
         self.onRecordingStateChange = onRecordingStateChange
         self.onCaptureConfigChange = onCaptureConfigChange
         self.onFullScreenConfigChange = onFullScreenConfigChange
@@ -176,98 +267,28 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
         super.init(window: window)
         window.delegate = self
-
-        for recorder in [captureRecorder, fullScreenRecorder, windowRecorder,
-                         recordingRecorder, fullScreenRecordingRecorder, windowRecordingRecorder,
-                         pinRecorder, historyRecorder, ocrRecorder, colorPickerRecorder] {
-            recorder.onRecordingStateChange = { [weak self] recording in
-                guard let self else { return }
-                if recording {
-                    // 互斥：全局热键录制开始前，把同样用 local monitor 取键的选区快捷键录制框停掉
-                    //（反方向由 selectionShortcutRecorderWillBeginRecording 取消全部全局热键录制框）
-                    self.shortcutRecorders.forEach { $0.cancelRecording() }
-                }
-                self.onRecordingStateChange(recording)
-            }
-        }
-        captureRecorder.onRecorded = { [weak self] config in
-            self?.onCaptureConfigChange(config)
-        }
-        fullScreenRecorder.onRecorded = { [weak self] config in
-            self?.onFullScreenConfigChange(config)
-        }
-        windowRecorder.onRecorded = { [weak self] config in
-            self?.onWindowConfigChange(config)
-        }
-        recordingRecorder.onRecorded = { [weak self] config in
-            self?.onRecordingConfigChange(config)
-        }
-        fullScreenRecordingRecorder.onRecorded = { [weak self] config in
-            self?.onFullScreenRecordingConfigChange(config)
-        }
-        windowRecordingRecorder.onRecorded = { [weak self] config in
-            self?.onWindowRecordingConfigChange(config)
-        }
-        pinRecorder.onRecorded = { [weak self] config in
-            self?.onPinConfigChange(config)
-        }
-        historyRecorder.onRecorded = { [weak self] config in
-            self?.onHistoryConfigChange(config)
-        }
-        ocrRecorder.onRecorded = { [weak self] config in
-            self?.onOCRConfigChange(config)
-        }
-        colorPickerRecorder.onRecorded = { [weak self] config in
-            self?.onColorPickerConfigChange(config)
-        }
-        // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 全屏 / 窗口 / 录屏 / 全屏录屏 / 窗口录屏 / 贴图 / 历史截图 / 文字识别 / 取色）撞车 → 拒绝保存、红边提示
-        captureRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .capture)
-        }
-        fullScreenRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .fullScreen)
-        }
-        windowRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .window)
-        }
-        recordingRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .recording)
-        }
-        fullScreenRecordingRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .fullScreenRecording)
-        }
-        windowRecordingRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .windowRecording)
-        }
-        pinRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .pin)
-        }
-        historyRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .history)
-        }
-        ocrRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .ocr)
-        }
-        colorPickerRecorder.onValidate = { [weak self] candidate in
-            self?.conflictMessage(candidate: candidate, slot: .colorPicker)
-        }
         buildContent()
+    }
+
+    /// 某槽位当前配置：录制框已建就用它手上的值；还没建（没进过「快捷键」页）才问 config provider
+    private func currentConfig(for slot: HotKeySlot) -> HotKeyConfig {
+        recorderStorage[slot]?.config ?? configProviders[slot]?() ?? slot.defaultConfig
     }
 
     /// 候选快捷键是否与其它槽位冲突：冲突返回提示文案（nil = 接受）。
     /// 纯判定在 `HotKeyConflict.check`（有单测），这里只做接线。
     private func conflictMessage(candidate: HotKeyConfig, slot: HotKeySlot) -> String? {
         let all: [HotKeySlot: HotKeyConfig] = [
-            .capture: captureRecorder.config,
-            .fullScreen: fullScreenRecorder.config,
-            .window: windowRecorder.config,
-            .recording: recordingRecorder.config,
-            .fullScreenRecording: fullScreenRecordingRecorder.config,
-            .windowRecording: windowRecordingRecorder.config,
-            .pin: pinRecorder.config,
-            .history: historyRecorder.config,
-            .ocr: ocrRecorder.config,
-            .colorPicker: colorPickerRecorder.config
+            .capture: currentConfig(for: .capture),
+            .fullScreen: currentConfig(for: .fullScreen),
+            .window: currentConfig(for: .window),
+            .recording: currentConfig(for: .recording),
+            .fullScreenRecording: currentConfig(for: .fullScreenRecording),
+            .windowRecording: currentConfig(for: .windowRecording),
+            .pin: currentConfig(for: .pin),
+            .history: currentConfig(for: .history),
+            .ocr: currentConfig(for: .ocr),
+            .colorPicker: currentConfig(for: .colorPicker)
         ]
         guard let conflicting = HotKeyConflict.check(candidate: candidate, slot: slot, all: all) else {
             return nil
@@ -391,17 +412,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         buildPage(page)
     }
 
+    /// 只取消已经创建出来的全局快捷键录制框（没进过「快捷键」页时一个都没有，不为此强行懒建）
+    private func cancelExistingGlobalRecorderRecording() {
+        for recorder in recorderStorage.values { recorder.cancelRecording() }
+    }
+
     func cancelHotKeyRecording() {
-        captureRecorder.cancelRecording()
-        fullScreenRecorder.cancelRecording()
-        windowRecorder.cancelRecording()
-        recordingRecorder.cancelRecording()
-        fullScreenRecordingRecorder.cancelRecording()
-        windowRecordingRecorder.cancelRecording()
-        pinRecorder.cancelRecording()
-        historyRecorder.cancelRecording()
-        ocrRecorder.cancelRecording()
-        colorPickerRecorder.cancelRecording()
+        cancelExistingGlobalRecorderRecording()
         shortcutRecorders.forEach { $0.cancelRecording() }
     }
 
@@ -714,9 +731,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     /// 首次引导里也能切状态栏图标；更新面板里点了「不再提醒」：回到设置窗口时复选框跟着同步
     func windowDidBecomeKey(_ notification: Notification) {
-        statusBarCheckbox.state = StatusBarVisibility.showsIcon ? .on : .off
-        permissionResumeCheckbox.state = PermissionResumePreferencesStore.load().autoContinueAfterGrant ? .on : .off
-        updateReminderCheckbox.state = UpdatePreferencesStore.load().autoRemindersDisabled ? .off : .on
+        // 只同步已经建出来的控件（通用页没打开过就不为它耸肩创建；下次建页时按最新值初始化）
+        _statusBarCheckbox?.state = StatusBarVisibility.showsIcon ? .on : .off
+        _permissionResumeCheckbox?.state = PermissionResumePreferencesStore.load().autoContinueAfterGrant ? .on : .off
+        _updateReminderCheckbox?.state = UpdatePreferencesStore.load().autoRemindersDisabled ? .off : .on
     }
 
     /// 「1.0.5 (6)」：当前版本号（设置 → 通用 → 更新里显示）
@@ -927,14 +945,7 @@ extension SettingsWindowController: SelectionShortcutRecorderDelegate {
     func selectionShortcutRecorderWillBeginRecording(_ recorder: SelectionShortcutRecorderView) {
         // 同一时间只允许一个录制框在等按键
         shortcutRecorders.forEach { if $0 !== recorder { $0.cancelRecording() } }
-        captureRecorder.cancelRecording()
-        fullScreenRecorder.cancelRecording()
-        windowRecorder.cancelRecording()
-        recordingRecorder.cancelRecording()
-        fullScreenRecordingRecorder.cancelRecording()
-        windowRecordingRecorder.cancelRecording()
-        pinRecorder.cancelRecording()
-        colorPickerRecorder.cancelRecording()
+        cancelExistingGlobalRecorderRecording()
     }
 
     func selectionShortcutRecorderDidCommit(_ recorder: SelectionShortcutRecorderView) {

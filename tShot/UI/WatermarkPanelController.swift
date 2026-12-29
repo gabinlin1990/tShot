@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 ///   拖滑块时 `continuous = true`（视图先不记历史，松手 / 关面板时提交一次）；
 /// - 水印库：点条目 = 应用该条目（预览 + 提交一步，可撤销）；「存为库条目…」/「删除条目」；
 /// - 关掉面板（红叉 / Esc / 完成）不留半截状态：连续编辑在这里收尾提交，面板状态一并清掉。
-final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
+final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, NSMenuDelegate {
     /// 水印变化：`(新值, 是否连续编辑中)`
     var onChange: ((Watermark?, Bool) -> Void)?
     /// 面板关闭（视图用它收尾：提交历史、把键盘还给遮罩）
@@ -235,11 +235,13 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
                                             "Watermark text ({date} / {time})")
         textField.delegate = self
         textField.font = NSFont.systemFont(ofSize: 12)
-        fontPopUp.target = self
-        fontPopUp.action = #selector(fontChanged)
         fontPopUp.controlSize = .small
         fontPopUp.font = NSFont.systemFont(ofSize: 11)
-        fillFontPopUp()
+        // 字体列表按需：收起时下拉只显示当前字体一行；展开时才铺常用字体，
+        // 完整系统字体在「更多字体…」子菜单第一次展开时才枚举（见 FontCatalog）
+        fontPopUp.menu?.autoenablesItems = false
+        fontPopUp.menu?.delegate = self
+        showCurrentFontInPopUp()
         addRow([Cell(view: textField, width: 190, height: 22), Cell(view: fontPopUp, width: 130, height: 22)],
                height: 24, group: .text)
 
@@ -420,15 +422,37 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
         }
     }
 
-    private func fillFontPopUp() {
+    /// 收起状态下字体下拉只放当前字体这一项（不枚举任何字体列表）
+    private func showCurrentFontInPopUp() {
         fontPopUp.removeAllItems()
-        let families = NSFontManager.shared.availableFontFamilies
-            .map { (family: $0, display: TextBoxRenderer.localizedFamilyName($0)) }
-            .sorted { $0.display.localizedCaseInsensitiveCompare($1.display) == .orderedAscending }
-        for entry in families {
-            fontPopUp.addItem(withTitle: entry.display)
-            fontPopUp.lastItem?.representedObject = entry.family
+        fontPopUp.addItem(withTitle: TextBoxRenderer.localizedFamilyName(draft.fontFamily))
+        fontPopUp.lastItem?.representedObject = draft.fontFamily
+        fontPopUp.selectItem(at: 0)
+    }
+
+    // MARK: - NSMenuDelegate（字体下拉按需铺开）
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === fontPopUp.menu else { return }
+        FontCatalog.populateMenu(menu,
+                                 currentFamily: draft.fontFamily,
+                                 target: self,
+                                 action: #selector(pickFontFromMenu(_:)))
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === fontPopUp.menu else { return }
+        // 选中项会走 pickFontFromMenu 并刷新；点到「更多字体…」 / 取消没选时也把下拉收回成当前字体一行
+        DispatchQueue.main.async { [weak self] in
+            self?.showCurrentFontInPopUp()
         }
+    }
+
+    @objc private func pickFontFromMenu(_ sender: NSMenuItem) {
+        guard let family = sender.representedObject as? String else { return }
+        draft.fontFamily = family
+        commitDraft(continuous: false)
+        showCurrentFontInPopUp()
     }
 
     // MARK: - 手动排版
@@ -568,9 +592,7 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
         enabledCheckbox.state = current == nil ? .off : .on
         kindControl.selectedSegment = draft.kind == .text ? 0 : 1
         textField.stringValue = draft.text
-        if let index = fontPopUp.itemArray.firstIndex(where: { ($0.representedObject as? String) == draft.fontFamily }) {
-            fontPopUp.selectItem(at: index)
-        }
+        showCurrentFontInPopUp()
         imageLabel.stringValue = draft.assetID.isEmpty
             ? L10n.t("未选择图片", "No image selected")
             : (assetStore.url(for: draft.assetID)?.lastPathComponent ?? draft.assetID)
@@ -675,12 +697,6 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
     func controlTextDidChange(_ obj: Notification) {
         guard !isSyncingUI else { return }
         draft.text = textField.stringValue
-        commitDraft(continuous: false)
-    }
-
-    @objc private func fontChanged() {
-        guard let family = fontPopUp.selectedItem?.representedObject as? String else { return }
-        draft.fontFamily = family
         commitDraft(continuous: false)
     }
 
