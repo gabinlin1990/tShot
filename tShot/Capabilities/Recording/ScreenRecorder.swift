@@ -122,7 +122,7 @@ final class ScreenRecorder {
 
     /// 这个错误是否只是「正常取消」（启动被停止打断 / 本来就不在录制）：上层不该为它弹错误框
     static func isCancellation(_ error: Error) -> Bool {
-        if error is StartCancelledError { return true }
+        if error is RecordingCancelledError { return true }
         if let recordingError = error as? RecordingError, recordingError == .notRecording { return true }
         return false
     }
@@ -394,7 +394,7 @@ final class ScreenRecorder {
             // 启动期间流被系统停掉：把真实原因抛给上层（而不是「启动已取消」被当正常取消吞掉）
             let failure = stateLock.withLock { streamFailure }
             completeStartRollback(attempt: attempt)
-            if let failure, error is StartCancelledError {
+            if let failure, error is RecordingCancelledError {
                 throw RecordingError.streamFailed(failure)
             }
             throw error
@@ -557,12 +557,9 @@ final class ScreenRecorder {
     }
 
     /// 启动被 stop/cancel 取消时 start 抛出的错误（本地化文案，控制器照常清理并提示）
-    private struct StartCancelledError: LocalizedError {
-        var errorDescription: String? { L10n.t("录制已取消", "Recording canceled") }
-    }
-
+    /// 与 helper 模式共用 `RecordingCancelledError`，`isCancellation` 两种来源一视同仁。
     private static func cancelledStartError() -> Error {
-        StartCancelledError()
+        RecordingCancelledError()
     }
 
     /// 等待指定编号的 start 回滚完成（中止标志已由 stop/cancel 在锁内置位）；若该次 start 已结束则立即返回

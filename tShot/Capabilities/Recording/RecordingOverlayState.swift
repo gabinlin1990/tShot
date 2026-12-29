@@ -24,6 +24,23 @@ final class RecordingOverlayState {
     private var annotations: [Annotation] = []
     private var keystrokes: [KeystrokeEntry] = []
     private var cameraFrame: CGImage?
+    /// 标注 / 按键变化回调（锁外调用）：录屏 helper 模式下主进程用它把最新内容同步给子进程。
+    /// 摄像头帧由 helper 自己采集，不触发回调（否则主进程空发会覆盖掉 helper 的画面）。
+    private var changeHandler: (([Annotation], [KeystrokeEntry]) -> Void)?
+
+    /// 标注 / 按键变化回调（设置 / 读取都过锁；回调本身在锁外调）
+    var onChange: (([Annotation], [KeystrokeEntry]) -> Void)? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return changeHandler
+        }
+        set {
+            lock.lock()
+            changeHandler = newValue
+            lock.unlock()
+        }
+    }
 
     // MARK: - 实时标注
 
@@ -32,23 +49,30 @@ final class RecordingOverlayState {
         lock.lock()
         annotations.append(annotation)
         lock.unlock()
+        notifyChange()
     }
 
     /// 撤销最后一条标注；没有可撤销的返回 false
     @discardableResult
     func undoLastAnnotation() -> Bool {
         lock.lock()
-        defer { lock.unlock() }
-        guard !annotations.isEmpty else { return false }
+        guard !annotations.isEmpty else {
+            lock.unlock()
+            return false
+        }
         annotations.removeLast()
+        lock.unlock()
+        notifyChange()
         return true
     }
 
     /// 清空全部标注
     func clearAnnotations() {
         lock.lock()
+        let hadContent = !annotations.isEmpty
         annotations.removeAll()
         lock.unlock()
+        if hadContent { notifyChange() }
     }
 
     var annotationCount: Int {
@@ -73,12 +97,15 @@ final class RecordingOverlayState {
             keystrokes.removeFirst(keystrokes.count - 64)
         }
         lock.unlock()
+        notifyChange()
     }
 
     func clearKeystrokes() {
         lock.lock()
+        let hadContent = !keystrokes.isEmpty
         keystrokes.removeAll()
         lock.unlock()
+        if hadContent { notifyChange() }
     }
 
     /// 当前可见（未过期）按键，老的在前
@@ -118,9 +145,38 @@ final class RecordingOverlayState {
     /// 重置全部（一次录制收尾后调用）
     func reset() {
         lock.lock()
+        let hadContent = !annotations.isEmpty || !keystrokes.isEmpty
         annotations.removeAll()
         keystrokes.removeAll()
         cameraFrame = nil
         lock.unlock()
+        if hadContent { notifyChange() }
+    }
+
+    // MARK: - 主进程 ↔ helper 同步
+
+    /// 当前标注与按键（不含摄像头帧）：主进程随 start / overlay 命令发给 helper
+    func exportedContent() -> (annotations: [Annotation], keystrokes: [KeystrokeEntry]) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (annotations, keystrokes)
+    }
+
+    /// 用主进程下发的标注 / 按键覆盖（helper 侧用）：摄像头帧是本进程采集的，保留不动；不触发 onChange
+    func applyRemoteContent(annotations: [Annotation], keystrokes: [KeystrokeEntry]) {
+        lock.lock()
+        self.annotations = annotations
+        self.keystrokes = keystrokes
+        lock.unlock()
+    }
+
+    /// 锁外把最新标注 / 按键交给回调（没有设置回调时只取一次拷贝，很快）
+    private func notifyChange() {
+        lock.lock()
+        let callback = changeHandler
+        let annotations = self.annotations
+        let keystrokes = self.keystrokes
+        lock.unlock()
+        callback?(annotations, keystrokes)
     }
 }

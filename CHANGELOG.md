@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 优化（录屏主体搬进 helper 子进程，停止录制后内存全还给系统）
+
+- **`ScreenRecorder`（SCStream + AVAssetWriter + 音频混合 + 摄像头画中画）整体搬到 helper 子进程**：新增 `Capabilities/Recording/RecordHelper.swift`（`--record-helper` + `TSHOT_RECORD_HELPER=1`，照 `--pin-helper` / `--ocr-helper` 的做法：同一个可执行文件在 `main.swift` 里起 accessory 的 `NSApplication`）；每段录制由主进程拉起一个 helper，停止 / 取消收尾完成后主进程关掉它的 stdin（helper 读到 EOF 即退；会话结束 1.5s 后也会自行退出，防主进程漏关留孤儿）。主进程只保留控制条 / 状态栏计时 / 录屏区红框 / 点击光圈 / 实时标注工具条 / 按键监听 / 音量表 / 录后预览与保存面板，`RecordingFlowController` 把 `ScreenRecorder.live(overlay:)` 换成 `RecordHelperClient.live(overlay:)`（属性 / 方法同名同语义：`start` / `stop` / `cancel` / `pause` / `resume` / `isRecording` / `isPaused` / `onAudioLevel` / `onStreamFailure` / 麦克风·摄像头降级原因）
+- **IPC**：新增 `Capabilities/Recording/RecordHelperMessages.swift`（纯逻辑可单测）——`RecordHelperMessage`（command：start / stop / cancel / pause / resume / overlay / shutdown；event：startResult / stopResult / cancelDone / streamFailure / audioLevel）+ JSON Lines `RecordHelperWire` + 增量切行 `RecordHelperLineBuffer`；`RecordHelperErrorPayload` 把 `RecordingError` / 启动取消 / 未知错误跨进程往返（取消单列 kind，`ScreenRecorder.isCancellation` 照旧认）；`RecordingError` 新增 `.helperUnavailable`（文案「录屏进程意外退出：%@」+ 9 份译文表 914 → 915 条）；`RecordingRegion` / `RecordingOptions` / `RecordingResult` / `RecordingPixelSize` / `RecordingQuality` / `KeystrokeEntry` 补 Codable；`ScreenRecorder` 的启动取消错误提成两边共用的 `RecordingCancelledError`
+- **失败兜底**：`RecordHelperSessionState`（主进程侧会话状态机，纯逻辑可单测）镜像 ScreenRecorder 生命周期（idle / starting / recording / stopping）、按请求 id 配对回应、支持启动中并发 stop / cancel；helper 崩溃 / 被 kill 时在途 start / stop 以 `.helperUnavailable` 失败，录制中额外回调 `onStreamFailure` → 流程照旧走停止收尾 → 删临时文件 → 弹一次「录屏失败：录屏进程意外退出…」；主进程退出（`applicationWillTerminate` → `RecordingFlowController.shutdownHelper()`）关 stdin + terminate，绝不留在录屏的孤儿进程
+- **叠加层同步**：实时标注 / 键盘按键仍由主进程 UI 产生，`RecordingOverlayState` 新增 `onChange` / `exportedContent()` / `applyRemoteContent(...)`，主进程变化即用 `overlay` 命令同步给 helper（`start` 命令也带一份当前快照，防先于 start 的变化丢失）；摄像头画面由 helper 自己的 `AVCaptureCameraCapture` 采集写进 helper 的 overlay、不过管道（不传像素），`applyRemoteContent` 保留本进程摄像头帧
+- **留在主进程的（说明）**：录后预览窗（`AVPlayer` + 裁剪 UI）没搬——录制已结束、临时文件已在磁盘上，留在主进程少一套跨进程文件 / 播放控制；控制条 / 状态栏 / 红框 / 点击光圈 / 实时标注工具条 / 按键监听 / 音量表都是纯 UI，本来就不在 `ScreenRecorder` 里
+- **测试**：新增 `Tests/Capabilities/Recording/RecordHelperTests.swift` 160 项（消息往返、增量切行、错误载荷、会话状态机、overlay 导出 / 应用与 onChange 回调）；全量 73 组 / 9178 项；`docs/TESTING.md` 已同步计数与说明
+- **未验证（真机）**：屏幕录制 / 麦克风 / 摄像头权限（TCC）在 helper 子进程里的实际表现（同 bundle、同一可执行文件，按道理跟随 App 已有授权，尚未在真机上跑过录屏端到端）；内存收益（录制中 / 停止后 footprint 应算在 helper 头上、停完随 helper 退出归零）也还没实测
 ### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
 
 - **截图 PNG / TIFF 编码改走「临时文件 + mmap」，编码缓冲不再落进进程堆**：`ScreenshotOutput.encode` / `pngData` / `tiffData` 原先用 `CGImageDestinationCreateWithData` + `NSMutableData` 在进程里编码（单份 4K PNG ~12.2MB / TIFF ~11.5MB），再 `as Data` 桥接整幅拷一份；写剪贴板时 NSPasteboard 会按引用 retain 这份 Data（系统行为，直到剪贴板内容被替换），但替换后释放的 ~12MB 级大块留在 `Malloc Large (empty)` 里既不还系统也不被下一张复用（`malloc_zone_pressure_relief` 返回 0、`leaks` 0）——**每张 4K 截图进程 footprint 永久 +~24.5MB**（实测 6 连拍：19.0 → 63.5 → 88.2 → 112.6 → 137.6 → 141.7 → 166.0MB）

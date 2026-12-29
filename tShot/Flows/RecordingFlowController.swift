@@ -8,7 +8,7 @@ let recordingFlowLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tSh
 /// 选区录屏流程编排：
 /// 入口（录制快捷键 / 菜单）→ 屏幕录制权限检查 → 冻结整屏 + 遮罩选区（SelectionView 录制选区模式，复用截图那套选区交互）
 /// → 选区旁控制条（● 开始录制 / 回车）→ 麦克风权限（仅开了麦克风开关时检查，拒绝则剔除麦克风继续）
-/// → ScreenRecorder.live() 录选区 → ■ 停止 → 录后预览 → 保存面板写 mp4。
+/// → 录屏 helper 子进程（RecordHelperClient：ScreenRecorder 跑在子进程）录选区 → ■ 停止 → 录后预览 → 保存面板写 mp4。
 /// 录制中控制条不常驻：停止 / 暂停 / 继续都在状态栏（见 RecordingStatusItemController）。
 ///
 /// 分文件：`RecordingFlowController+Preview.swift`（录后预览 / 保存面板）、
@@ -30,7 +30,8 @@ final class RecordingFlowController {
     private var audioMeter: RecordingAudioMeterController?
     /// 录后预览小窗
     var previewController: RecordingPreviewWindowController?
-    private var recorder: ScreenRecorder?
+    /// 录屏主体跑在 helper 子进程里（`RecordHelperClient`）；控制条 / 状态栏 / 录后预览留在主进程
+    private var recorder: RecordHelperClient?
     private var pendingRegion: RecordingRegion?
     private var recordingURL: URL?
     /// 本次录屏开始时固定的输出偏好（格式 / 采样率 / 保存行为 / 目录），录制期间改设置不影响本次
@@ -407,7 +408,7 @@ final class RecordingFlowController {
         didShowRecordingError = false
         let overlayState = RecordingOverlayState()
         overlay = overlayState
-        let screenRecorder = ScreenRecorder.live(overlay: overlayState)
+        let screenRecorder = RecordHelperClient.live(overlay: overlayState)
         recorder = screenRecorder
         // 录制中抓屏流被系统停掉 / 停流失败：立刻收尾报错，不让计时和状态栏继续假装在录
         screenRecorder.onStreamFailure = { [weak self, weak screenRecorder] error in
@@ -484,7 +485,7 @@ final class RecordingFlowController {
 
     /// 录制中抓屏流被系统停掉 / 停流失败（权限被收回、屏幕配置变化等）：
     /// 立即走停止收尾 → 收尾时把流错误抛给上层并弹一次错，而不是计时照跑、文件悄悄截断
-    private func handleStreamFailure(_ error: Error, from screenRecorder: ScreenRecorder) {
+    private func handleStreamFailure(_ error: Error, from screenRecorder: RecordHelperClient) {
         guard recorder === screenRecorder, !isFinishing else { return }
         recordingFlowLogger.error("录制中抓屏流异常结束，立即停止收尾：\(error.localizedDescription, privacy: .private)")
         stopRecording()
@@ -494,7 +495,7 @@ final class RecordingFlowController {
 
     /// 录制真正开始后拉起叠加辅助：实时标注工具条、键盘按键监听、输入音量表
     private func startAuxiliaryOverlays(region: RecordingRegion, options: RecordingOptions,
-                                        preferences: RecordingOutputPreferences, recorder: ScreenRecorder) {
+                                        preferences: RecordingOutputPreferences, recorder: RecordHelperClient) {
         // 开录是异步的：启动期间用户可能已经点了停止 / 取消，这时别再拉起叠加层
         guard let overlay, !isFinishing, self.recorder === recorder else { return }
         if options.liveAnnotation {
@@ -632,6 +633,12 @@ final class RecordingFlowController {
             // 倒计时阶段取消：还没开始录，删掉预分配的临时路径占位
             recordingURL = nil
         }
+    }
+
+    /// 主进程退出收尾（`applicationWillTerminate`）：正在录的 helper 直接收掉（关 stdin → EOF 退），
+    /// 未 finalize 的临时录像由 `RecordingOutput.cleanupStaleTemporaryFiles` 一并清理
+    func shutdownHelper() {
+        recorder?.shutdown()
     }
 
     /// 状态栏红色停止按钮 / 菜单「停止录制」：先弹确认（防误点），确认后才收尾
