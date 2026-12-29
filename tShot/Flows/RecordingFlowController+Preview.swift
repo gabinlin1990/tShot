@@ -77,7 +77,8 @@ extension RecordingFlowController {
         let format = preferences.videoFormat
         Task { @MainActor in
             do {
-                let trimmed = try await RecordingTrimmer.trimmed(result, trim: trim, format: format)
+                // GIF / HEIC 导出搬到一次性 helper 子进程（`ExportHelper`），主进程不扛 ImageIO 整段缓冲
+                let trimmed = try await RecordingExport.trimmed(result, trim: trim, format: format)
                 if self.promptSave(trimmed, preferences: preferences) {
                     // 裁剪产物已成功落盘：这时才删掉原临时文件并收窗（不留两份）
                     self.closePreview(controller)
