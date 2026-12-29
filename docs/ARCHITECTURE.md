@@ -29,7 +29,7 @@ tShot/
 │   ├── 无障碍：SelectionView+Accessibility、AccessibilitySupport（虚拟 NSAccessibilityElement + VoiceOver announcement / 焦点环统一出口）；录屏控制条 / 预览裁剪条 / 状态项 / 输出提示、OCR 进度与结果、历史网格 / 空态、长截图预览面板均带键盘焦点循环与 VoiceOver 标签；`PanelStyle.refreshAppearance()` 在系统辅助功能显示选项变化时重画所有浮窗
 │   ├── FloatingPanel（无边框浮窗唯一配置入口：borderless+nonactivating、isFloatingPanel 先于 level、collectionBehavior 三件套）—— 控制条 / 倒计时 HUD / 通知 / 识别进度 / 预览 / 贴图共用
 │   ├── SettingsWindowController（+Pages 表单自动排版：makeSection 收集行，addPopupRow / addCheckboxRow / addHint / addLabelRow / addButtonRow / addPairRow / addDirectoryControls 按内容实测行高，y / 分区高度交给 SettingsFormLayout）、SettingsSectionView、HelpButton（`?` 说明按钮：悬停 tooltip / 点击气泡 / 读屏同文案）、HotKeyRecorderView、SelectionShortcutRecorderView（选区快捷键键帽录制控件）、HistoryWindowController（+ 历史重编辑按钮 / OCR / 双击进编辑器）、DocumentEditorWindowController（普通窗口 + `SelectionView` 文档编辑模式承载 `CaptureDocument`，缩放适配屏幕）
-│   ├── PinWindowController、PinManager（贴图 helper 客户端：镜像状态 + IPC）、PinHelperClient、LongCapturePreviewPanel、WindowCandidateProvider
+│   ├── PinWindowController、PinManager（贴图 helper 客户端：镜像状态 + IPC）、PinHelperClient、LongCaptureHelperClient（长截图 helper 客户端：协议读写 + 导出请求配对 + 意外退出收尾）、LongCapturePreviewPanel、WindowCandidateProvider
 │   ├── RecordingControlPanel、RecordingFramePanel、RecordingStatusItemController、RecordingPreviewWindowController、ClickHighlightController、RecordingAnnotationController（实时标注画布 + 工具条）、RecordingKeystrokeMonitor（全局按键监听）、RecordingAudioMeterController（音量表浮窗）
 │   ├── OCRProgressHUD（识别进度浮窗）、OCRResultPanelController（识别结果浮窗：只显示 OCR 原文 + 「翻译」开关）、OCRTranslationPanelController（译文浮窗：方向下拉 / 重试 / 复制译文，贴主面板弹出）
 │   ├── AutomationToastController（自动化入口错误轻提示，顶部居中、非阻塞）
@@ -39,13 +39,13 @@ tShot/
 │   ├── DocumentEditFlowController.swift（历史重编辑流程：读文档 + 源图 → 打开编辑器 → 确认 / 保存 / 贴图 / 复制时重新渲染、原地更新暂存并复用确认动作输出；默认动作 `.save` 走保存面板、取消留编辑器）
 │   ├── OCRSelectionService.swift（选区裁剪 → OCR 识别 → 结果浮窗 / 错误文案）
 │   ├── RecordingFlowController.swift（+Preview / +Alerts；选区录屏 + 全屏 / 窗口录屏直达）
-│   └── LongCaptureController.swift（长截图：滚动监测 + 实时预览 + 拼接；流式抓帧的环 / 选帧 / 补拼决策在 `StreamFramePipeline`，这里只管收帧转交、画像素进 mmap 帧缓冲、刷预览与回退轮询的生命周期；完成 / 保存写入暂存时挂无标注可编辑文档，源图引用长图成品）
+│   └── LongCaptureController.swift（长截图主进程编排：遮罩 + 左侧预览面板 + 滚轮方向提示 + 导出；抓帧 / 配准 / 画布在 helper 子进程的 `LongCaptureEngine`，这里只收 `canvas` 小字段与预览缩略图文件、导出时让 helper 写 PNG 再读回成品；完成 / 保存写入暂存时挂无标注可编辑文档，源图引用长图成品）
 ├── Capabilities/       # 能力层（可替换、不依赖界面）
 │   ├── OCR/            # Vision 识别 + 裁剪 + 选项存储
 │   ├── Translation/    # 系统 Translation 翻译（macOS 15+，SwiftUI translationTask 宿主）+ 方向策略 + 按行批量回填 + 语种识别
 │   ├── Capture/        # ScreenCapturer（冻结整屏抓取 + 按屏裁剪 + 自家窗口排除白名单）+ 长截图选区抓帧（轮询 / SCStream 流式）
 │   ├── Recording/      # ScreenCaptureKit 流 + AVAssetWriter + 麦克风 + 音频混音 + 时间轴 + 录制器编排
-│   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏、流式抓帧 PTS 环 / 选帧与补拼管线
+│   └── LongCapture/    # 像素缓冲、帧间配准、拼接器、会话状态机、固定条带检测、抓帧节奏、流式抓帧 PTS 环 / 选帧与补拼管线；LongCaptureEngine（抓帧 + 配准 + 画布引擎，跑在 helper 子进程）+ LongCaptureHelper / LongCaptureHelperMessages（--longcapture-helper 子进程入口、JSON Lines 协议）
 ├── Assets.xcassets / Base.lproj
 Config/Info.plist       # 静态 Info.plist：CFBundleURLTypes 注册 tshot://（其余键与旧生成值对齐）
 Tests/                  # 所有测试代码（单个根目录，按模块分好）
@@ -82,6 +82,7 @@ docs/                   # 文档（本目录）
 - **Capture**（`Capabilities/Capture/`）：`ScreenCapturer`（逐屏冻结截图 / 按像素矩形裁剪 / 自家窗口排除白名单 / 多窗口 `captureWindows` 一次列内容逐窗抓完整窗口）、`ScreenRegionCapturer`（长截图选区抓帧源：缓存 filter + `sourceRect` 只抓选区，`preparePlan` 供轮询与流式共用）、`ScreenRegionStreamCapturer`（长截图期间的 `SCStream` 连续抓帧源：只交 `.complete` 帧的 `(PTS, CVPixelBuffer)`，`onReady` 在 `startCapture` **之前**把选区像素尺寸交给上层，首帧边框自检，起流失败 / `didStopWithError` 通知上层回退轮询）、`StreamFrameImage`（`CVPixelBuffer` → `CGImage` 零拷贝桥 + 行 / 列指纹）、`DesktopWallpaper`（多窗口「桌面壁纸当底板」：按屏读桌面壁纸 aspect-fill 到画布像素尺寸）
 - **OCR 界面与编排**（不在能力层）：`OCRProgressHUD`、`OCRResultPanelController`（`UI/`，只显示 OCR 原文 + 「翻译」开关；开关按下时弹 `OCRTranslationPanelController` 译文浮窗，方向下拉 / 重试 / 复制译文都在浮窗里；按钮条最小宽度与译文浮窗定位的纯几何在 `Domain/OCRPanelLayout`）、`OCRSelectionService`（`Flows/`，给结果浮窗注入 `TranslationService.makeTranslator()`）
 - **Recording**（`Capabilities/Recording/`）：`RecordingModels` / `RecordingGeometry` / `VideoFrameWriting` / `AssetWriterVideoWriter` / `GIFVideoWriter.swift` 里的 `AnimatedImageVideoWriter`（ImageIO 增量写 GIF / HEIC 动图，按采样率抽帧）/ `ScreenStreaming` / `ScreenCaptureKitStream` / `ScreenRecorder`(+Live) / `ScreenRecorder+Timeline` / `MicrophoneCapture`（含 `MicrophoneDeviceCatalog` 设备枚举）/ `MicrophonePolicy` / `CameraCapture`（摄像头画中画采样）/ `RecordingOverlayState`（线程安全叠加层状态）/ `RecordingCompositor`（32BGRA 帧上烧录实时标注 / 按键 / 画中画）/ `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` / `RecordingTimeline`；纯几何 / 文案在 `Domain/RecordingOverlayLayout`、`Domain/RecordingKeystroke`（含 `AudioLevelMeter`）
+- **LongCapture helper**（`Capabilities/LongCapture/LongCaptureHelper.swift` + `LongCaptureEngine.swift` + `LongCaptureHelperMessages.swift`）：长截图会话整体跑在 helper 子进程里 —— `LongCaptureHelper`（`--longcapture-helper` + `TSHOT_LONGCAPTURE_HELPER=1` 才启动，自己起一个 accessory 的 `NSApplication`；`LongCaptureHelperServer` 收 stdin 命令驱动 `LongCaptureEngine`：SCStream / 轮询抓帧、配准、`CanvasBuffer` 画布、预览缩略图生成全在子进程，读 stdin EOF 直接 exit 不留孤儿进程）、`LongCaptureHelperMessages`（`LongCaptureHelperMessage` + JSON Lines `LongCaptureHelperWire` + `LongCaptureHelperLineBuffer` + 主进程侧纯状态机 `LongCaptureHelperExportTable` / `LongCaptureHelperLifecycle`）。主进程只保留遮罩 / 预览面板 / 滚轮监听 / 导出：helper 每次只回小字段 + 面板视口大小的预览缩略图文件（双槽交替原子写，`preview-<0|1>.rgba`），成品由 helper 写成工作目录里的 PNG（`export-N.png`），主进程 `CGImageSource` 懒解码读回；helper 崩溃 / 被杀时主进程把挂起导出收成 nil、关浮窗、弹明确错误并回调 `onFinish`
 - **LongCapture**（`Capabilities/LongCapture/`）：`LongCaptureModels` / `PixelBuffer` / `ScrollStitch` / `LongImageStitcher` / `LongCaptureSession` / `FixedBand` / `CapturePacing` / `StreamFrameBuffer`（`StreamFrameRing` PTS 环 + `StreamFramePolicy` 选帧 / 补拼决策 + `LongCaptureStats` 会话诊断）、`StreamWatchdog`（流停摆看门狗纯逻辑：2 秒无任何 sample 回调判停摆）、`StreamFramePipeline`（流式抓帧消费侧管线：环 + 指纹缓存 + 上次已处理帧状态 + 选帧 → 喂帧 → 中间帧补拼 → 重试 → 丢弃的完整决策循环，依赖全用闭包注入、payload 泛型，不依赖 AppKit；纯逻辑可单测）、`Domain/LongCaptureStreamFeature`（隐藏调试开关，仅 Debug 构建生效）、`ScrollEventDirectionResolver`（滚轮增量 → 方向提示的纯逻辑：阈值 / 主轴 / 反相抵消 / 去重）、`ScrollWheelDirectionMonitor`（选区内全局滚轮监听，只读不拦，不需要授权；过滤自己进程的合成事件）
 
 ## 截图流程

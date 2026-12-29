@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### 优化（长截图的抓帧 / 配准 / 画布搬进 helper 子进程）
+
+- **长截图会话整体搬进 helper 子进程**：SCStream 连续抓帧 / 轮询抓帧、PTS 帧环（`CVPixelBuffer`）、mmap 帧缓冲、`CanvasBuffer` 画布、重配准中间缓冲、预览缩略图生成全部挪进 `--longcapture-helper` 子进程（同 `--ocr-helper` / `--pin-helper` 范式：同可执行文件 + 隐藏参数 + `TSHOT_LONGCAPTURE_HELPER=1`），主进程只留选区边框遮罩、左侧预览面板、滚轮方向提示与导出。会话结束 helper 退出，这些内存全部归还系统
+  - **协议**（`Capabilities/LongCapture/LongCaptureHelperMessages.swift`，JSON Lines，与 `PinHelperWire` 同款）：主进程 → helper：`start`（displayID / 选区 / 贴图窗口白名单 / 浮窗排除号 / 预览尺寸 / `StitchConfig` / 0700 私有工作目录）、`hintDirection`、`pause` / `resume`（保存面板打开期间暂停，暂停时放掉「上一帧」与预览缩略图，恢复时清暂停期残留帧）、`export`、`stop`；helper → 主进程：`canvas`（版本号 / 画布尺寸 / 方向 / 是否达上限 / 连续失败数 / 对齐风险 / 抓帧错误 + 预览缩略图文件路径，**不回传整幅画布**）、`fatal`、`exported` / `exportFailed`
+  - **预览**：helper 把面板视口大小的缩略图（~1MB RGBA8）按版本号奇偶双槽原子写（`preview-0/1.rgba`，临时文件 + rename），主进程按事件里的版本号映射读回造 `CGImage`；预览事件只在拼入新内容 / 抓帧出错时发（与旧控制器一致，空闲帧不打扰 UI）
+  - **成品**：`完成 / 贴图 / 保存` 时主进程发 `export(requestID:path:)`，helper 在子进程里用 `ScreenshotOutput.write` 把整幅画布编码成 PNG 写到工作目录里的 `export-N.png`（路径必须在工作目录内，`..` / 兄弟目录前缀一律拒绝），主进程 `CGImageSource` + `shouldCache: false` 懒解码读回；后续剪贴板 / 贴图 / 保存 / 暂存流程不变
+  - **失败兜底**：helper 意外退出（崩溃 / 被杀 / 起不来）→ 客户端把所有挂起导出请求以 nil 结束（不卡导出 Task），主进程关浮窗、删工作目录、弹「长截图拼接进程意外退出，请重试。」并回调结束；helper 报 `fatal` 同样收尾弹错；主进程退出 / `finish()` 发 `stop` 并关 stdin，helper 读 EOF 立刻退出（不留孤儿进程）
+  - **行为不变**：开始 / 滚动自动拼接 / 完成后写剪贴板 / 贴图 / 保存（取消后恢复继续拼）/ 取消、流式抓帧失败自动回退轮询、流停摆看门狗、首帧边框自检、多屏（按 `displayID` 在 helper 里找对应 `NSScreen`）、四方向滚动、停住不动不误拼、暂停 / 恢复帧状态清理，逻辑与阈值原样搬进 `LongCaptureEngine`（`Capabilities/LongCapture/LongCaptureEngine.swift`）
+  - **新增文案**（9 种语言译文齐全）：长截图拼接进程意外退出、无法启动长截图拼接进程
+  - 测试：新增 `LongCaptureHelperTests` 115 项（入口判定 / 文件名与工作目录路径校验 / 方向映射 / 全命令与事件 JSON Lines 往返 / 行缓冲 / 矩形换算 / `StitchConfig` 宽容解码 / 导出请求表 / 生命周期判定）；`L10nTooltipTests` 142 → 143 项（每语言 916 条）；全量 73 组 / 9134 项；`docs/TESTING.md` 已同步计数与说明
+  - 未验证：真机端到端与内存收益未实测（本轮只跑了类型检查 + 纯逻辑断言）
+
 ### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
 
 - **截图 PNG / TIFF 编码改走「临时文件 + mmap」，编码缓冲不再落进进程堆**：`ScreenshotOutput.encode` / `pngData` / `tiffData` 原先用 `CGImageDestinationCreateWithData` + `NSMutableData` 在进程里编码（单份 4K PNG ~12.2MB / TIFF ~11.5MB），再 `as Data` 桥接整幅拷一份；写剪贴板时 NSPasteboard 会按引用 retain 这份 Data（系统行为，直到剪贴板内容被替换），但替换后释放的 ~12MB 级大块留在 `Malloc Large (empty)` 里既不还系统也不被下一张复用（`malloc_zone_pressure_relief` 返回 0、`leaks` 0）——**每张 4K 截图进程 footprint 永久 +~24.5MB**（实测 6 连拍：19.0 → 63.5 → 88.2 → 112.6 → 137.6 → 141.7 → 166.0MB）
