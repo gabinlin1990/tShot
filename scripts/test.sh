@@ -168,6 +168,7 @@ swiftc -O \
   tShot/Domain/RecordingOutput.swift \
   tShot/Domain/OutputNotice.swift \
   tShot/Domain/ThumbnailNotificationLayout.swift \
+  tShot/Domain/ThumbnailDismissState.swift \
   tShot/Domain/PanelStyle.swift \
   tShot/Domain/HotKeyConflict.swift \
   tShot/Domain/LaunchAtLoginStore.swift \

@@ -18,7 +18,10 @@ final class ThumbnailNotificationController: NSWindowController {
     private var dismissWorkItem: DispatchWorkItem?
     private var dismissDeadline: Date?
     private var pausedRemaining: TimeInterval?
-    private var isDismissed = false
+    /// 淡出收尾状态机（重复 dismiss 幂等、动画回调与兜底超时只收尾一次）
+    private var dismissState = ThumbnailDismissState()
+    /// 淡出完成回调的兜底定时器（锁屏下动画 completionHandler 可能不执行）
+    private var dismissFallbackWorkItem: DispatchWorkItem?
 
     init(frame: CGRect, image: CGImage, notice: OutputNotice, fileURL: URL?,
          editEntryID: String? = nil) {
@@ -60,7 +63,7 @@ final class ThumbnailNotificationController: NSWindowController {
 
     /// 鼠标停在通知上：暂停自动消失（方便看清 / 去点），移出后按剩余时间继续
     private func hoverChanged(_ hovering: Bool) {
-        guard !isDismissed else { return }
+        guard !dismissState.isDismissing else { return }
         if hovering {
             guard let deadline = dismissDeadline else { return }
             pausedRemaining = max(0, deadline.timeIntervalSinceNow)
@@ -96,19 +99,36 @@ final class ThumbnailNotificationController: NSWindowController {
 
     /// 淡出并关闭（重复调用无害）
     func dismiss() {
-        guard !isDismissed else { return }
-        isDismissed = true
+        guard dismissState.beginDismiss() else { return }
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
 
         guard let window, window.isVisible else {
-            finish()
+            completeDismiss(orderOut: false)
             return
         }
-        PanelStyle.fadeOut(window) { [weak self] in
-            self?.window?.orderOut(nil)
-            self?.finish()
+        // 锁屏等场景下 AppKit 的淡出 completionHandler 可能一直不回调（窗口停在 alpha 0、
+        // 永远留在窗口表上），这里起一个主队列延时兜底：超时还没收尾就强制 orderOut + 清理。
+        // 正常路径下回调先到并取消这个定时器，行为与原来一致；两条路谁先到谁收尾（见 ThumbnailDismissState）。
+        let fallback = DispatchWorkItem { [weak self] in
+            self?.completeDismiss(orderOut: true)
         }
+        dismissFallbackWorkItem = fallback
+        DispatchQueue.main.asyncAfter(deadline: .now() + ThumbnailDismissState.fallbackDelay, execute: fallback)
+        PanelStyle.fadeOut(window) { [weak self] in
+            self?.completeDismiss(orderOut: true)
+        }
+    }
+
+    /// 收尾（淡出回调 / 兜底超时 / 窗口不可见时直接收）：只执行一次
+    private func completeDismiss(orderOut: Bool) {
+        guard dismissState.complete() else { return }
+        dismissFallbackWorkItem?.cancel()
+        dismissFallbackWorkItem = nil
+        if orderOut {
+            window?.orderOut(nil)
+        }
+        finish()
     }
 
     private func finish() {
