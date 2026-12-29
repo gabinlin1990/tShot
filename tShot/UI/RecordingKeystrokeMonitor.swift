@@ -105,7 +105,8 @@ final class RecordingKeystrokeMonitor {
             """)
         alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
         alert.addButton(withTitle: L10n.t("继续录制", "Continue"))
-        if alert.runModal() == .alertFirstButtonReturn {
+        // 控制条 / 红框在 helper 的 screenSaver+1 层级：弹窗抬到遮罩之上才不会被盖住
+        if AlertPresentation.runModalAboveOverlay(alert) == .alertFirstButtonReturn {
             openInputMonitoringSettings()
         }
     }

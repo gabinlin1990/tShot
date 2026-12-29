@@ -384,12 +384,448 @@ func runRecordHelperTests() -> Int {
     tb.expectEqual(changes.count, beforeReset + 1, "摘掉 onChange 后不再回调")
     tb.expectEqual(sharedOverlay.annotationCount, 1, "标注本身照常持有")
 
+    // ============================================================
+    // MARK: - 6) 录屏 UI 协议（窗口搬进 helper）：消息往返 / 裁剪区间编解码
+    // ============================================================
+
+    let selection = CGRect(x: 40.5, y: 80.25, width: 640, height: 360)
+    let visibleFrame = CGRect(x: 0, y: 0, width: 1920, height: 1055)
+
+    let readyCommand = RecordHelperMessage(command: .controlReady, options: options,
+                                           selection: selection, visibleFrame: visibleFrame)
+    tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(readyCommand).dropLast()),
+                   readyCommand, "controlReady 命令往返（选项 + 选区 + 可见区域）")
+    let countdownCommand = RecordHelperMessage(command: .controlCountdown, selection: selection,
+                                               visibleFrame: visibleFrame, seconds: 3)
+    tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(countdownCommand).dropLast()),
+                   countdownCommand, "controlCountdown 命令往返（倒计时秒数）")
+    let countdownTick = RecordHelperMessage(command: .controlCountdownUpdate, seconds: 2)
+    tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(countdownTick).dropLast()),
+                   countdownTick, "controlCountdownUpdate 命令往返")
+    for command in [RecordHelperMessage.Command.controlClose,
+                    .frameClose, .clickHighlightStop, .annotationStop,
+                    .audioMeterStop, .keystrokeMonitorStart, .keystrokeMonitorStop, .previewClose] {
+        let message = RecordHelperMessage(command: command)
+        tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(message).dropLast()), message,
+                       "\(command.rawValue) 命令往返")
+    }
+    for command in [RecordHelperMessage.Command.frameSteady, .frameFlashing,
+                    .clickHighlightStart, .annotationStart, .audioMeterStart] {
+        let message = RecordHelperMessage(command: command, selection: selection)
+        tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(message).dropLast()), message,
+                       "\(command.rawValue) 命令往返（带选区）")
+    }
+    let trimmingOn = RecordHelperMessage(command: .previewSetTrimming, trimming: true)
+    tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(trimmingOn).dropLast()), trimmingOn,
+                   "previewSetTrimming 命令往返（true）")
+    let trimmingOff = RecordHelperMessage(command: .previewSetTrimming, trimming: false)
+    tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(trimmingOff).dropLast()), trimmingOff,
+                   "previewSetTrimming 命令往返（false）")
+    let previewShow = RecordHelperMessage(command: .previewShow, format: .gif, result: result, fileSize: 123_456)
+    let decodedPreviewShow = RecordHelperWire.decode(line: RecordHelperWire.encode(previewShow).dropLast())
+    tb.expectEqual(decodedPreviewShow, previewShow, "previewShow 命令往返（结果 + 格式 + 文件大小）")
+    tb.expectEqual(decodedPreviewShow?.fileSize, 123_456, "previewShow 文件大小往返")
+    tb.expectEqual(decodedPreviewShow?.format, .gif, "previewShow 格式往返")
+
+    // UI 回执事件
+    let controlStartEvent = RecordHelperMessage(event: .controlStart, options: options)
+    tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(controlStartEvent).dropLast()),
+                   controlStartEvent, "controlStart 事件往返（带回面板当前选项）")
+    let controlOptionsEvent = RecordHelperMessage(event: .controlOptions, options: options)
+    tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(controlOptionsEvent).dropLast()),
+                   controlOptionsEvent, "controlOptions 事件往返")
+    for event in [RecordHelperMessage.Event.controlStop, .controlCancel, .previewDiscard] {
+        let message = RecordHelperMessage(event: event)
+        tb.expectEqual(RecordHelperWire.decode(line: RecordHelperWire.encode(message).dropLast()), message,
+                       "\(event.rawValue) 事件往返")
+    }
+    let multiTrim = RecordingTrim(segments: [RecordingTrimSegment(start: 0.5, end: 2.25),
+                                             RecordingTrimSegment(start: 4, end: 2.5)])
+    let previewSaveEvent = RecordHelperMessage(event: .previewSave, trim: multiTrim)
+    let decodedPreviewSave = RecordHelperWire.decode(line: RecordHelperWire.encode(previewSaveEvent).dropLast())
+    tb.expectEqual(decodedPreviewSave, previewSaveEvent, "previewSave 事件往返（多段裁剪区间）")
+    tb.expectEqual(decodedPreviewSave?.trim, multiTrim, "previewSave 带回的裁剪区间逐段一致")
+    // 裁剪区间本身 Codable（空数组回退成单段占位；保留段按原样解码）
+    let decodedEmptyTrim = try? JSONDecoder().decode(RecordingTrim.self, from: Data(#"{"segments":[]}"#.utf8))
+    tb.expectEqual(decodedEmptyTrim, RecordingTrim(segments: []), "空 segments 解码回退成单段占位")
+    let decodedTrim = try? JSONDecoder().decode(RecordingTrim.self,
+                                                from: Data(#"{"segments":[{"start":1,"end":2.5}]}"#.utf8))
+    tb.expectEqual(decodedTrim, RecordingTrim(start: 1, end: 2.5), "单段裁剪区间解码")
+    let badTrim = try? JSONDecoder().decode(RecordingTrim.self, from: Data(#"{"segments":"oops"}"#.utf8))
+    tb.expect(badTrim == nil, "坏裁剪区间解码失败")
+
+    // 新命令 / 新事件名都认（未知值仍拒收）
+    tb.expectEqual(RecordHelperWire.decode(line: Data(#"{"command":"previewShow"}"#.utf8))?.command, .previewShow,
+                   "previewShow 命令名可解码")
+    tb.expectEqual(RecordHelperWire.decode(line: Data(#"{"event":"previewDiscard"}"#.utf8))?.event, .previewDiscard,
+                   "previewDiscard 事件名可解码")
+    tb.expect(RecordHelperWire.decode(line: Data(#"{"command":"windowMove"}"#.utf8)) == nil,
+              "未知 UI 命令仍拒收")
+
+    // ============================================================
+    // MARK: - 7) 主进程侧 UI 会话状态（RecordHelperUIState）
+    // ============================================================
+
+    var ui = RecordHelperUIState()
+    tb.expect(!ui.isActive, "初始没有任何 UI 挂着")
+    tb.expect(ui.control == nil, "初始没有控制条")
+    ui.showControlReady()
+    tb.expectEqual(ui.control, .ready, "就绪态控制条")
+    tb.expect(ui.isActive, "控制条挂着 → UI 活跃")
+    ui.showControlCountdown()
+    tb.expectEqual(ui.control, .countdown, "切到倒计时控制条")
+    tb.expect(ui.isActive, "倒计时控制条也是 UI 活跃")
+    ui.closeControl()
+    tb.expect(ui.control == nil, "closeControl 收起控制条")
+    tb.expect(!ui.isActive, "控制条收起后没有 UI 挂着")
+
+    ui.showFrame()
+    tb.expect(ui.isActive, "红框挂着 → UI 活跃")
+    ui.closeFrame()
+    tb.expect(!ui.isActive, "红框收起后 UI 不活跃")
+    ui.startClickHighlight()
+    tb.expect(ui.isActive, "点击光圈挂着 → UI 活跃")
+    ui.stopClickHighlight()
+    tb.expect(!ui.isActive, "点击光圈收起后 UI 不活跃")
+    ui.startAnnotation()
+    tb.expect(ui.isActive, "实时标注挂着 → UI 活跃")
+    ui.stopAnnotation()
+    tb.expect(!ui.isActive, "实时标注收起后 UI 不活跃")
+    ui.startAudioMeter()
+    tb.expect(ui.isActive, "音量表挂着 → UI 活跃")
+    ui.stopAudioMeter()
+    tb.expect(!ui.isActive, "音量表收起后 UI 不活跃")
+    ui.startKeystrokeMonitor()
+    tb.expect(ui.isActive, "按键监听挂着 → UI 活跃")
+    ui.stopKeystrokeMonitor()
+    tb.expect(!ui.isActive, "按键监听停下后 UI 不活跃")
+    ui.showPreview()
+    tb.expect(ui.isActive, "预览窗开着 → UI 活跃")
+    tb.expect(ui.preview, "preview 标志")
+    ui.closePreview()
+    tb.expect(!ui.isActive, "预览窗关了 → UI 不活跃")
+
+    // 多个叠加同时挂着：关掉一个仍活跃，全关才不活跃
+    ui.showControlReady()
+    ui.showFrame()
+    ui.startClickHighlight()
+    tb.expect(ui.isActive, "控制条 + 红框 + 点击光圈同时在")
+    ui.closeFrame()
+    tb.expect(ui.isActive, "关掉红框，还有控制条 / 点击光圈 → 仍活跃")
+    ui.stopClickHighlight()
+    tb.expect(ui.isActive, "只剩控制条 → 仍活跃")
+    ui.closeControl()
+    tb.expect(!ui.isActive, "全关掉 → 不活跃")
+
+    // 预览与叠加同时：预览开着时关掉叠加不影响 preview
+    ui.showPreview()
+    ui.showFrame()
+    ui.closeFrame()
+    tb.expect(ui.preview && ui.isActive, "预览还在 → 仍活跃")
+    ui.reset()
+    tb.expect(!ui.isActive, "reset 后全部清空")
+    tb.expect(ui.control == nil && !ui.preview, "reset 清掉控制条与预览")
+
+    // ============================================================
+    // MARK: - 8) 录屏客户端（RecordHelperClient）：UI 命令 / 生命周期（假 helper）
+    // ============================================================
+
+    // 假 helper：把 stdin 每一行落到日志；按命令回对应事件文件里的那一行；stdin EOF 后写 DONE 文件再退出
+    let fakeScript = """
+    log="$1"; cs="$2"; start="$3"; stop="$4"; discard="$5"; done="$1.done"
+    while IFS= read -r line; do
+      printf '%s\\n' "$line" >> "$log"
+      case "$line" in
+        *'"command":"controlReady"'*) cat "$cs" ;;
+        *'"command":"start"'*) cat "$start" ;;
+        *'"command":"stop"'*) cat "$stop" ;;
+        *'"command":"previewShow"'*) cat "$discard" ;;
+      esac
+    done
+    echo DONE > "$done"
+    """
+
+    do {
+        let logURL = rhTempFileURL(prefix: "rh-log", ext: "jsonl")
+        let doneURL = URL(fileURLWithPath: logURL.path + ".done")
+        let csURL = rhTempFileURL(prefix: "rh-cs", ext: "jsonl")
+        let startURL = rhTempFileURL(prefix: "rh-start", ext: "jsonl")
+        let stopURL = rhTempFileURL(prefix: "rh-stop", ext: "jsonl")
+        let discardURL = rhTempFileURL(prefix: "rh-discard", ext: "jsonl")
+
+        let controlOpts = RecordingOptions(frameRate: 24, showsCursor: false, capturesSystemAudio: true,
+                                           capturesMicrophone: false, quality: .hd, countdownSeconds: 3,
+                                           microphoneDeviceID: nil, liveAnnotation: true, displaysKeystrokes: false,
+                                           showsCamera: false)
+        let controlStartLine = RecordHelperMessage(event: .controlStart, options: controlOpts)
+        let startOKLine = RecordHelperMessage(event: .startResult, id: 1, ok: true)
+        let stopOKLine = RecordHelperMessage(event: .stopResult, id: 2, ok: true, result: result)
+        let discardLine = RecordHelperMessage(event: .previewDiscard)
+        try? RecordHelperWire.encode(controlStartLine).write(to: csURL)
+        try? RecordHelperWire.encode(startOKLine).write(to: startURL)
+        try? RecordHelperWire.encode(stopOKLine).write(to: stopURL)
+        try? RecordHelperWire.encode(discardLine).write(to: discardURL)
+
+        let client = RecordHelperClient(overlay: RecordingOverlayState(),
+                                        executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                        arguments: ["-c", fakeScript, "sh",
+                                                    logURL.path, csURL.path, startURL.path, stopURL.path,
+                                                    discardURL.path],
+                                        environment: [:])
+        let lock = NSLock()
+        var gotControlOptions: RecordingOptions?
+        var gotPreviewDiscard = 0
+        var gotPreviewSave: RecordingTrim?
+        var gotUnexpectedExit: RecordingError?
+        var helperClosedCount = 0
+        client.onControlStart = { options in
+            lock.lock(); gotControlOptions = options; lock.unlock()
+        }
+        client.onPreviewDiscard = {
+            lock.lock(); gotPreviewDiscard += 1; lock.unlock()
+        }
+        client.onPreviewSave = { trim in
+            lock.lock(); gotPreviewSave = trim; lock.unlock()
+        }
+        client.onUnexpectedUIExit = { error in
+            lock.lock(); gotUnexpectedExit = error; lock.unlock()
+        }
+        client.onHelperClosed = {
+            lock.lock(); helperClosedCount += 1; lock.unlock()
+        }
+
+        // 1) 选区就绪控制条：懒拉起 helper，把 controlReady 送到；helper 回的 controlStart 事件带选项回来
+        client.showControlReady(selection: selection, visibleFrame: visibleFrame, options: controlOpts)
+        let readyExpected = RecordHelperMessage(command: .controlReady, options: controlOpts,
+                                                selection: selection, visibleFrame: visibleFrame)
+        tb.expect(rhWaitForMessages(logURL, equals: [readyExpected], seconds: 5),
+                  "showControlReady 把 controlReady 命令送到 helper")
+        tb.expect(client.hasActiveUI, "控制条挂着 → hasActiveUI")
+        tb.expect(rhPumpMain(seconds: 5) {
+            lock.lock(); defer { lock.unlock() }
+            return gotControlOptions != nil
+        }, "helper 的 controlStart 事件回到主进程")
+        tb.expectEqual(gotControlOptions, controlOpts, "controlStart 事件带回面板当前选项")
+
+        // 2) 倒计时 / 逐秒更新 / 收起控制条：命令按顺序到达，收起后 UI 不再活跃
+        client.showControlCountdown(seconds: 3, selection: selection, visibleFrame: visibleFrame)
+        client.updateControlCountdown(seconds: 2)
+        client.closeControl()
+        let countdownExpected = [
+            RecordHelperMessage(command: .controlCountdown, selection: selection, visibleFrame: visibleFrame, seconds: 3),
+            RecordHelperMessage(command: .controlCountdownUpdate, seconds: 2),
+            RecordHelperMessage(command: .controlClose),
+        ]
+        tb.expect(rhWaitForMessages(logURL, equals: [readyExpected] + countdownExpected, seconds: 5),
+                  "控制条倒计时 / 更新 / 收起命令按顺序送达")
+        tb.expect(!client.hasActiveUI, "控制条收起后 hasActiveUI 为 false")
+
+        // 3) 红框 + 点击光圈 + 开录 → 停止：stop 完成后 helper 不能被关掉（录后预览还要用同一个 helper）
+        client.showFrameSteady(selection: selection)
+        client.startClickHighlight(selection: selection)
+        let startTaskLock = NSLock()
+        var startDone = false
+        var startError: Error?
+        Task.detached {
+            do {
+                try await client.start(region: region, outputURL: URL(fileURLWithPath: "/tmp/rh-x.mp4"),
+                                       options: controlOpts, format: .mp4, gifSampleRate: 12)
+            } catch {
+                startTaskLock.lock(); startError = error; startTaskLock.unlock()
+            }
+            startTaskLock.lock(); startDone = true; startTaskLock.unlock()
+        }
+        tb.expect(rhPumpMain(seconds: 5) {
+            startTaskLock.lock(); defer { startTaskLock.unlock() }
+            return startDone
+        }, "start 收到 startResult")
+        tb.expect(startError == nil, "start 成功（无错误）")
+        tb.expect(client.hasActiveUI, "红框 / 点击光圈挂着 → hasActiveUI")
+
+        client.closeFrame()
+        client.stopClickHighlight()
+        client.closeControl()
+        var stopDone = false
+        var stopResult: RecordingResult?
+        Task.detached {
+            do {
+                let r = try await client.stop()
+                startTaskLock.lock(); stopResult = r; startTaskLock.unlock()
+            } catch {
+                startTaskLock.lock(); startError = error; startTaskLock.unlock()
+            }
+            startTaskLock.lock(); stopDone = true; startTaskLock.unlock()
+        }
+        tb.expect(rhPumpMain(seconds: 5) {
+            startTaskLock.lock(); defer { startTaskLock.unlock() }
+            return stopDone
+        }, "stop 收到 stopResult")
+        tb.expectEqual(stopResult, result, "stop 带回录制结果")
+        tb.expect(!client.hasActiveUI, "红框 / 点击光圈收起后 hasActiveUI 为 false")
+        // stop 之后 helper 仍活着：再发一条 UI 命令，日志里能看到（stdin 没被关）
+        client.setPreviewTrimming(true)
+        let afterStopExpected = [
+            RecordHelperMessage(command: .frameSteady, selection: selection),
+            RecordHelperMessage(command: .clickHighlightStart, selection: selection),
+            RecordHelperMessage(command: .start, id: 1, region: region, outputPath: "/tmp/rh-x.mp4",
+                                options: controlOpts, format: .mp4, gifSampleRate: 12,
+                                annotations: [], keystrokes: []),
+            RecordHelperMessage(command: .frameClose),
+            RecordHelperMessage(command: .clickHighlightStop),
+            RecordHelperMessage(command: .controlClose),
+            RecordHelperMessage(command: .stop, id: 2),
+            RecordHelperMessage(command: .previewSetTrimming, trimming: true),
+        ]
+        tb.expect(rhWaitForMessages(logURL, equals: [readyExpected] + countdownExpected + afterStopExpected, seconds: 5),
+                  "stop 完成后 helper 仍活着：后续 UI 命令照常送达（stop 不关 stdin）")
+
+        // 4) 预览窗：开着的时候 closeIfIdle 不能把 helper 关掉；关窗后才真正收掉 helper（EOF → 退）
+        let previewShown = client.showPreview(result: result, fileSize: 4096, format: .mp4)
+        tb.expect(previewShown, "showPreview 提交成功")
+        tb.expect(client.hasActiveUI, "预览窗开着 → hasActiveUI")
+        client.closeIfIdle()
+        client.setPreviewTrimming(false)
+        let previewExpected = afterStopExpected + [
+            RecordHelperMessage(command: .previewShow, format: .mp4, result: result, fileSize: 4096),
+            RecordHelperMessage(command: .previewSetTrimming, trimming: false),
+        ]
+        tb.expect(rhWaitForMessages(logURL, equals: [readyExpected] + countdownExpected + previewExpected, seconds: 5),
+                  "预览开着时 closeIfIdle 不关 helper（后续命令仍送达）")
+        client.closePreview()
+        tb.expect(rhWaitForFile(doneURL, seconds: 5), "closePreview 后 helper 收到 EOF 退出（写 DONE）")
+        tb.expect(rhPumpMain(seconds: 2) {
+            lock.lock(); defer { lock.unlock() }
+            return helperClosedCount == 1
+        }, "onHelperClosed 回调一次")
+        tb.expect(gotUnexpectedExit == nil, "正常收尾不算 helper 意外退出")
+        tb.expect(!client.hasActiveUI, "预览关掉后 hasActiveUI 为 false")
+
+        // 清理
+        for url in [logURL, doneURL, csURL, startURL, stopURL, discardURL] {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    // 预览窗「丢弃」事件：helper 自己关窗并回事件 → 主进程删文件回调 + helper 无 UI 后关 stdin 退出
+    do {
+        let logURL = rhTempFileURL(prefix: "rh-dlog", ext: "jsonl")
+        let doneURL = URL(fileURLWithPath: logURL.path + ".done")
+        let csURL = rhTempFileURL(prefix: "rh-dcs", ext: "jsonl")
+        let startURL = rhTempFileURL(prefix: "rh-dstart", ext: "jsonl")
+        let stopURL = rhTempFileURL(prefix: "rh-dstop", ext: "jsonl")
+        let discardURL = rhTempFileURL(prefix: "rh-ddiscard", ext: "jsonl")
+        try? RecordHelperWire.encode(RecordHelperMessage(event: .previewDiscard)).write(to: discardURL)
+        // 其余响应文件留空（这个场景只发 previewShow，不会用到）
+        try? Data().write(to: csURL)
+        try? Data().write(to: startURL)
+        try? Data().write(to: stopURL)
+
+        let client = RecordHelperClient(overlay: RecordingOverlayState(),
+                                        executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                        arguments: ["-c", fakeScript, "sh",
+                                                    logURL.path, csURL.path, startURL.path, stopURL.path,
+                                                    discardURL.path],
+                                        environment: [:])
+        let lock = NSLock()
+        var discarded = 0
+        client.onPreviewDiscard = {
+            lock.lock(); discarded += 1; lock.unlock()
+        }
+        tb.expect(client.showPreview(result: result, fileSize: 1, format: .mp4), "showPreview 提交成功")
+        tb.expect(rhPumpMain(seconds: 5) {
+            lock.lock(); defer { lock.unlock() }
+            return discarded == 1
+        }, "helper 的 previewDiscard 事件回到主进程")
+        tb.expect(rhWaitForFile(doneURL, seconds: 5),
+                  "previewDiscard 后没有别的 UI → helper 收到 EOF 退出")
+        tb.expect(!client.hasActiveUI, "previewDiscard 后 UI 记账清掉")
+        for url in [logURL, doneURL, csURL, startURL, stopURL, discardURL] {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    // helper 起不来（可执行文件不存在）：UI 命令不冷崩溃，回调一次 onUnexpectedUIExit 且 UI 记账不脏
+    do {
+        let client = RecordHelperClient(overlay: RecordingOverlayState(),
+                                        executableURL: URL(fileURLWithPath: "/nonexistent/tshot-record-helper"),
+                                        arguments: [], environment: [:])
+        let lock = NSLock()
+        var failures: [RecordingError] = []
+        client.onUnexpectedUIExit = { error in
+            lock.lock(); failures.append(error); lock.unlock()
+        }
+        client.showControlReady(selection: selection, visibleFrame: visibleFrame, options: .default)
+        tb.expect(!client.hasActiveUI, "helper 起不来时 UI 记账不变脏")
+        tb.expect(rhPumpMain(seconds: 5) {
+            lock.lock(); defer { lock.unlock() }
+            return failures.count == 1
+        }, "helper 起不来 → onUnexpectedUIExit 回调一次")
+        if case .helperUnavailable? = failures.first {
+            tb.expect(true, "错误类型是 helperUnavailable")
+        } else {
+            tb.expect(false, "错误类型应是 helperUnavailable，实际：\(String(describing: failures.first))")
+        }
+        // 再发 UI 命令不重复回调
+        client.startClickHighlight(selection: selection)
+        _ = rhPumpMain(seconds: 0.2) { false }
+        tb.expectEqual(failures.count, 1, "helper 起不来只通知一次")
+        tb.expect(!client.showPreview(result: result, fileSize: 0, format: .mp4), "起不来时 showPreview 返回 false")
+    }
+
     if tb.failures == 0 {
         print("✅ 录屏 helper \(tb.checks) 项断言全部通过")
     } else {
         print("❌ 录屏 helper \(tb.failures)/\(tb.checks) 项断言失败")
     }
     return tb.failures
+}
+
+// MARK: - 录屏 helper 客户端测试小工具
+
+private func rhTempFileURL(prefix: String, ext: String) -> URL {
+    FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-\(prefix)-\(UUID().uuidString).\(ext)")
+}
+
+/// 读日志文件里的完整 JSON Lines（最后一行还没换行就不算完整）
+private func rhReadMessages(_ url: URL) -> [RecordHelperMessage]? {
+    guard let data = try? Data(contentsOf: url), data.last == 0x0A else { return nil }
+    var messages: [RecordHelperMessage] = []
+    var buffer = RecordHelperLineBuffer()
+    buffer.append(data)
+    while let message = buffer.nextMessage() { messages.append(message) }
+    let lineCount = data.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
+    return messages.count == lineCount ? messages : nil
+}
+
+/// 等日志里的消息序列与期望完全一致
+private func rhWaitForMessages(_ url: URL, equals expected: [RecordHelperMessage], seconds: TimeInterval) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if rhReadMessages(url) == expected { return true }
+        usleep(10_000)
+    }
+    return rhReadMessages(url) == expected
+}
+
+/// 等某个标记文件出现（假 helper 收到 EOF 退出后写的）
+private func rhWaitForFile(_ url: URL, seconds: TimeInterval) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if FileManager.default.fileExists(atPath: url.path) { return true }
+        usleep(10_000)
+    }
+    return FileManager.default.fileExists(atPath: url.path)
+}
+
+/// 在主线程上跑 RunLoop 等条件成立（客户端事件走主队列，必须泵主循环才会派发）
+private func rhPumpMain(seconds: TimeInterval, until condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if condition() { return true }
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    return condition()
 }
 
 /// 造一张指定像素尺寸的纯色 CGImage（测试摄像头帧 / 摄像头帧保留用）

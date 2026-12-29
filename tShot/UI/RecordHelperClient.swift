@@ -6,29 +6,53 @@ import os
 private let recordHelperClientLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "RecordHelper")
 
 /// 主进程侧的录屏 helper 客户端：拉起子进程（同一个可执行文件 + `--record-helper` + `TSHOT_RECORD_HELPER=1`），
-/// 走 JSON Lines（`RecordHelperWire`）发命令 / 收事件。对外的属性与方法跟 `ScreenRecorder` 一一对应，
-/// `RecordingFlowController` 只是把 `ScreenRecorder.live(overlay:)` 换成 `RecordHelperClient.live(overlay:)`，
-/// 控制条 / 状态栏 / 录后预览 / 错误提示流程不变。
+/// 走 JSON Lines（`RecordHelperWire`）发命令 / 收事件。录屏主体（`ScreenRecorder`）与录屏相关 UI 窗口
+/// （控制条 / 红框 / 点击光圈 / 实时标注 / 音量表 / 按键监听 / 录后预览裁剪）都在 helper 里，
+/// 主进程只留状态机（`RecordingFlowController`）、状态栏、保存面板与错误提示。
 ///
-/// 生命周期（一段录制一个客户端 = 一个 helper 子进程）：
-/// - `start` 时懒拉起 helper；start / stop / cancel 都是请求-回应（按请求 id 配对）；
-/// - 停止 / 取消收尾完成后自动关掉 helper 的 stdin（helper 读到 EOF 退出，内存全还给系统）；
+/// 生命周期（一段流程一个客户端 = 一个 helper 子进程）：
+/// - 第一次 UI 命令（选区就绪控制条 / 倒计时红框…）或 `start` 时懒拉起 helper：所以 helper 从选区控制条
+///   一直活到录后预览关闭；start / stop / cancel 是请求-回应（按请求 id 配对）；
+/// - 录制停止后 helper 不自动退：录后预览窗在 helper 里，等预览关掉 / 丢弃后流程调 `closeIfIdle()` 关 stdin，
+///   helper 读到 EOF 退出（内存全还给系统）；
 /// - helper 意外退出（被 kill / 崩溃）：在途的 start / stop 以 `.helperUnavailable` 失败；
-///   录制中丢进程回调 `onStreamFailure`（流程立刻走停止收尾并弹一次错）；
+///   录制中丢进程回调 `onStreamFailure`；没有在途请求时只在还有 UI 挂着（预览 / 控制条）才回调
+///   `onUnexpectedUIExit`；
 /// - 释放（`deinit`）兜底关闭 stdin + terminate，不留孤儿进程。
 ///
 /// 线程约定：所有公开方法 / 回调都在主线程（`RecordingFlowController` 是 `@MainActor`；helper 事件统一送主线程）。
 final class RecordHelperClient {
     /// 录制中抓屏流异常结束 / helper 意外退出（主线程回调；与 `ScreenRecorder.onStreamFailure` 同语义）
     var onStreamFailure: ((RecordingError) -> Void)?
-    /// 输入音量峰值（主线程回调；由 helper 转发，0...1）
+    /// 输入音量峰值（主线程回调；由 helper 转发，0...1；helper 侧音量表已直接用本地峰值）
     var onAudioLevel: ((Float) -> Void)?
+
+    // MARK: UI 回执（helper 里窗口上的用户操作，主线程回调）
+
+    /// 控制条点了「开始录制」（带面板上当前选中的采集选项）
+    var onControlStart: ((RecordingOptions) -> Void)?
+    /// 控制条点了「停止」（录制态控制条用）
+    var onControlStop: (() -> Void)?
+    /// 控制条点了取消 / 正计时态 ✕ / Esc
+    var onControlCancel: (() -> Void)?
+    /// 控制条上改了选项（帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 标注 / 按键 / 镜头）
+    var onControlOptionsChanged: ((RecordingOptions) -> Void)?
+    /// 预览窗点了「保存…」（带上当前裁剪区间）
+    var onPreviewSave: ((RecordingTrim) -> Void)?
+    /// 预览窗点了「丢弃」/ Esc / 红叉：helper 已经把窗口关掉了，主进程删临时文件即可
+    var onPreviewDiscard: (() -> Void)?
+    /// helper 在没有在途请求时意外退出（预览窗开着 / 选区控制条开着时崩溃、或压根起不来）
+    var onUnexpectedUIExit: ((RecordingError) -> Void)?
+    /// 主进程关门 helper（`closeHelper`：关 stdin 之后）回调一次 —— 流程据此清掉手里的客户端引用
+    var onHelperClosed: (() -> Void)?
 
     /// 主进程的叠加层状态柜（标注 / 按键变化同步给 helper；摄像头帧由 helper 自己采）
     private let overlay: RecordingOverlayState
     /// 单测注入的假 helper（可执行文件 / 参数 / 环境）；nil = 默认拉自家可执行文件的 `--record-helper`
     private let launch: (executableURL: URL, arguments: [String], environment: [String: String])?
     private var state = RecordHelperSessionState()
+    /// helper 侧 UI 窗口记账（哪些命令已经发出去；流程能否放掉 helper 看它是否还有 UI 挂着）
+    private var ui = RecordHelperUIState()
     private let process = Process()
     /// stdin 写端（dup 裸 fd + 串行写队列；`send` / `closeHelper` 都走它，不再碰 NSFileHandle）
     private let stdin = HelperStdinChannel()
@@ -40,6 +64,8 @@ final class RecordHelperClient {
     private var exited = false
     /// 我们已经主动关掉 helper 的 stdin（正常收尾）：之后的进程退出不算异常
     private var closedByUs = false
+    /// 已经就「helper 起不来 / 意外退出」通知过上层一次（不重复回调）
+    private var didNotifyUIExit = false
     /// 启动失败 / helper 意外退出的原因（`stop` 没在录时要把它抛给上层，而不是报「没在录制」被当正常取消）
     private var launchFailure: String?
     private var failureError: RecordingError?
@@ -84,6 +110,8 @@ final class RecordHelperClient {
     var microphoneStartFailureDescription: String? { state.microphoneFailure }
     var cameraStartFailureDescription: String? { state.cameraFailure }
     var streamFailureDescription: String? { state.streamFailure }
+    /// helper 侧还有 UI 窗口 / 叠加层挂着（控制条 / 红框 / 预览…）：流程不能放掉 helper
+    var hasActiveUI: Bool { ui.isActive }
 
     func start(region: RecordingRegion,
                outputURL: URL,
@@ -115,6 +143,8 @@ final class RecordHelperClient {
         }
     }
 
+    /// 停止录制。**不在这里关 helper**：停止后录后预览窗还在 helper 里，
+    /// 流程收尾（没预览 / 预览关掉）后由流程调 `releaseHelperIfIdle` / `closeIfIdle` 放掉。
     func stop() async throws -> RecordingResult {
         // 没在录 / 没在启动：和原 ScreenRecorder 一样报 notRecording（启动被取消时上层当正常取消处理）；
         // 但 helper 已经意外退出 / 起不来时抛真实错误，让上层弹「录屏失败」
@@ -122,15 +152,8 @@ final class RecordHelperClient {
             throw failureError ?? RecordingError.notRecording
         }
         send(RecordHelperMessage(command: .stop, id: id))
-        do {
-            let result = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RecordingResult, Error>) in
-                pendingStops[id] = continuation
-            }
-            finishSessionIfIdle()
-            return result
-        } catch {
-            finishSessionIfIdle()
-            throw error
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RecordingResult, Error>) in
+            pendingStops[id] = continuation
         }
     }
 
@@ -159,6 +182,129 @@ final class RecordHelperClient {
         if process.isRunning {
             process.terminate()
         }
+    }
+
+    /// 会话 / UI 都收干净了就把 helper 关掉（关 stdin → helper 读到 EOF 退出）
+    func closeIfIdle() {
+        finishSessionIfIdle()
+    }
+
+    // MARK: - UI 窗口命令（窗口全在 helper 进程里；主进程只发命令、收回执）
+
+    /// 选区就绪态控制条（贴在选区旁）；选项改动经 `onControlOptionsChanged` / `onControlStart` 回传
+    func showControlReady(selection: CGRect, visibleFrame: CGRect, options: RecordingOptions) {
+        guard ensureUILaunched() else { return }
+        ui.showControlReady()
+        send(RecordHelperMessage(command: .controlReady, options: options,
+                                 selection: selection, visibleFrame: visibleFrame))
+    }
+
+    /// 倒计时控制条（「N 秒后开始录制 / ✕」）；`selection` / `visibleFrame` 非 nil 时按选区重新贴放
+    func showControlCountdown(seconds: Int, selection: CGRect?, visibleFrame: CGRect?) {
+        guard ensureUILaunched() else { return }
+        ui.showControlCountdown()
+        send(RecordHelperMessage(command: .controlCountdown,
+                                 selection: selection, visibleFrame: visibleFrame, seconds: seconds))
+    }
+
+    /// 倒计时递减：只发给已经拉起的 helper（不为了刷新文案去冷启动进程）
+    func updateControlCountdown(seconds: Int) {
+        sendIfRunning(RecordHelperMessage(command: .controlCountdownUpdate, seconds: seconds))
+    }
+
+    /// 收起控制条（开始录制 / 取消 / 弹权限提示前）
+    func closeControl() {
+        ui.closeControl()
+        sendIfRunning(RecordHelperMessage(command: .controlClose))
+    }
+
+    /// 倒计时期间红框常驻（不闪）
+    func showFrameSteady(selection: CGRect) {
+        guard ensureUILaunched() else { return }
+        ui.showFrame()
+        send(RecordHelperMessage(command: .frameSteady, selection: selection))
+    }
+
+    /// 录制中红框：立刻闪一下，之后每 5 秒闪一下
+    func startFrameFlashing(selection: CGRect) {
+        guard ensureUILaunched() else { return }
+        ui.showFrame()
+        send(RecordHelperMessage(command: .frameFlashing, selection: selection))
+    }
+
+    func closeFrame() {
+        ui.closeFrame()
+        sendIfRunning(RecordHelperMessage(command: .frameClose))
+    }
+
+    /// 点击光圈（录屏区上的点击穿透 overlay）
+    func startClickHighlight(selection: CGRect) {
+        guard ensureUILaunched() else { return }
+        ui.startClickHighlight()
+        send(RecordHelperMessage(command: .clickHighlightStart, selection: selection))
+    }
+
+    func stopClickHighlight() {
+        ui.stopClickHighlight()
+        sendIfRunning(RecordHelperMessage(command: .clickHighlightStop))
+    }
+
+    /// 实时标注（画布 + 工具条，画进 helper 侧的叠加层状态柜）
+    func startAnnotation(selection: CGRect) {
+        guard ensureUILaunched() else { return }
+        ui.startAnnotation()
+        send(RecordHelperMessage(command: .annotationStart, selection: selection))
+    }
+
+    func stopAnnotation() {
+        ui.stopAnnotation()
+        sendIfRunning(RecordHelperMessage(command: .annotationStop))
+    }
+
+    /// 输入音量表（helper 里直接用 `recorder.onAudioLevel` 的本地峰值驱动）
+    func startAudioMeter(selection: CGRect) {
+        guard ensureUILaunched() else { return }
+        ui.startAudioMeter()
+        send(RecordHelperMessage(command: .audioMeterStart, selection: selection))
+    }
+
+    func stopAudioMeter() {
+        ui.stopAudioMeter()
+        sendIfRunning(RecordHelperMessage(command: .audioMeterStop))
+    }
+
+    /// 键盘按键监听（helper 里写进叠加层状态柜，不再每按一下都走管道同步）
+    func startKeystrokeMonitor() {
+        guard ensureUILaunched() else { return }
+        ui.startKeystrokeMonitor()
+        send(RecordHelperMessage(command: .keystrokeMonitorStart))
+    }
+
+    func stopKeystrokeMonitor() {
+        ui.stopKeystrokeMonitor()
+        sendIfRunning(RecordHelperMessage(command: .keystrokeMonitorStop))
+    }
+
+    /// 录后预览窗（helper 里建 `RecordingPreviewWindowController`）；保存 / 丢弃 / 关窗经事件回传。
+    /// - Returns: false = helper 起不来 / 已退出（已回调 `onUnexpectedUIExit`），预览窗没法显示
+    @discardableResult
+    func showPreview(result: RecordingResult, fileSize: Int64, format: VideoFormat) -> Bool {
+        guard ensureUILaunched() else { return false }
+        ui.showPreview()
+        send(RecordHelperMessage(command: .previewShow, format: format, result: result, fileSize: fileSize))
+        return true
+    }
+
+    /// 预览窗「正在裁剪…」/ 恢复可操作（对应 `RecordingPreviewWindowController.setTrimming`）
+    func setPreviewTrimming(_ trimming: Bool) {
+        sendIfRunning(RecordHelperMessage(command: .previewSetTrimming, trimming: trimming))
+    }
+
+    /// 主进程收掉预览窗（保存成功 / 流程收尾）；关完没有别的 UI 挂着就把 helper 也放掉
+    func closePreview() {
+        ui.closePreview()
+        sendIfRunning(RecordHelperMessage(command: .previewClose))
+        finishSessionIfIdle()
     }
 
     // MARK: - 子进程拉起 / 退出
@@ -213,6 +359,20 @@ final class RecordHelperClient {
         return true
     }
 
+    /// UI 命令前确保 helper 已经拉起；起不来 / 已退出时把错误交给 `onUnexpectedUIExit`（整段流程只通知一次）
+    private func ensureUILaunched() -> Bool {
+        if ensureRunning() { return true }
+        guard !didNotifyUIExit else { return false }
+        didNotifyUIExit = true
+        let message = launchFailure ?? L10n.t("无法启动录屏子进程", "Could not start the recording process")
+        let error = RecordingError.helperUnavailable(message)
+        if failureError == nil { failureError = error }
+        DispatchQueue.main.async { [weak self] in
+            self?.onUnexpectedUIExit?(error)
+        }
+        return false
+    }
+
     /// helper 进程退出（主线程）：正常收尾（我们关的 stdin）直接返回；否则把所有在途请求按失败收尾
     private func handleProcessExit() {
         guard !exited else { return }
@@ -228,6 +388,10 @@ final class RecordHelperClient {
             : L10n.t("录屏子进程退出（退出码 %@）", "The recording process exited (code %@)", String(status))
         recordHelperClientLogger.error("录屏 helper 意外退出：\(reason, privacy: .public)")
 
+        let hadPending = state.hasPendingRequests
+        let uiWasActive = ui.isActive
+        didNotifyUIExit = true
+        ui.reset()
         let resolution = state.helperExited(reason: reason)
         let error = resolution.error.toError()
         if let recordingError = error as? RecordingError {
@@ -250,6 +414,9 @@ final class RecordHelperClient {
         }
         if resolution.notifyStreamFailure, let recordingError = error as? RecordingError {
             onStreamFailure?(recordingError)
+        } else if uiWasActive, !hadPending, let recordingError = error as? RecordingError {
+            // 没有在途请求、但还有 UI 挂着（预览窗 / 选区控制条）：流程按「helper 意外退出」收尾
+            onUnexpectedUIExit?(recordingError)
         }
     }
 
@@ -258,6 +425,12 @@ final class RecordHelperClient {
     /// 发一条命令给 helper（排进写通道 FIFO；写失败 / 已关闭忽略 —— helper 已经没了就交给 `handleProcessExit` 收尾）
     private func send(_ message: RecordHelperMessage) {
         guard !closedByUs else { return }
+        stdin.send(RecordHelperWire.encode(message))
+    }
+
+    /// 只发给已经拉起的 helper（关窗口 / 更新倒计时这类命令不为了发它去冷启动一个进程）
+    private func sendIfRunning(_ message: RecordHelperMessage) {
+        guard launched, !exited, !closedByUs else { return }
         stdin.send(RecordHelperWire.encode(message))
     }
 
@@ -326,12 +499,33 @@ final class RecordHelperClient {
             if let level = message.audioLevel {
                 onAudioLevel?(level)
             }
+        case .controlStart:
+            if let options = message.options {
+                onControlStart?(options)
+            }
+        case .controlStop:
+            onControlStop?()
+        case .controlCancel:
+            onControlCancel?()
+        case .controlOptions:
+            if let options = message.options {
+                onControlOptionsChanged?(options)
+            }
+        case .previewSave:
+            if let trim = message.trim {
+                onPreviewSave?(trim)
+            }
+        case .previewDiscard:
+            // helper 自己已经把预览窗关掉了：清掉 UI 记账、通知流程删临时文件，顺手看看能不能放掉 helper
+            ui.closePreview()
+            onPreviewDiscard?()
+            finishSessionIfIdle()
         }
     }
 
-    /// 会话结束（没有在途请求 + 不在录）：关掉 helper 的 stdin → helper 读到 EOF 退出
+    /// 会话 / UI 都收干净了才关 helper 的 stdin（→ helper 读到 EOF 退出）
     private func finishSessionIfIdle() {
-        guard !state.hasPendingRequests, !state.isRecording, state.phase == .idle else { return }
+        guard !state.hasPendingRequests, !state.isRecording, state.phase == .idle, !ui.isActive else { return }
         closeHelper()
     }
 
@@ -341,6 +535,7 @@ final class RecordHelperClient {
         closedByUs = true
         outputPipe.fileHandleForReading.readabilityHandler = nil
         stdin.close()
+        onHelperClosed?()
     }
 }
 

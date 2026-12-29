@@ -21,6 +21,9 @@ final class RecordingControlPanel {
     var onStop: (() -> Void)?
     var onCancel: (() -> Void)?
 
+    /// 面板上当前选中的采集选项（helper 回传「开始录制」事件时带上，主进程拿它开录）
+    var currentOptions: RecordingOptions { controlView.options }
+
     private let panel: NSPanel
     private let controlView: ControlView
     private var timer: Timer?
@@ -43,6 +46,13 @@ final class RecordingControlPanel {
     /// `options` 是这次触发时要展示的帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标设置（改了会回调 `onOptionsChange`）
     func showReady(near screenRect: CGRect, in screen: NSScreen, options: RecordingOptions,
                    onOptionsChange: @escaping (RecordingOptions) -> Void) {
+        showReady(near: screenRect, visibleFrame: screen.visibleFrame, options: options,
+                  onOptionsChange: onOptionsChange)
+    }
+
+    /// 就绪态（helper 侧调用：屏幕可见区域直接给矩形，不必在子进程里按 NSScreen 回查）
+    func showReady(near screenRect: CGRect, visibleFrame: CGRect, options: RecordingOptions,
+                   onOptionsChange: @escaping (RecordingOptions) -> Void) {
         stopTimer()
         controlView.mode = .ready
         controlView.resetKeyboardFocus()
@@ -51,7 +61,7 @@ final class RecordingControlPanel {
         controlView.elapsedText = ""
         controlView.needsDisplay = true
         resize(to: Self.readySize)
-        place(near: screenRect, in: screen)
+        place(near: screenRect, visibleFrame: visibleFrame)
         panel.orderFrontRegardless()
         controlView.postAccessibilityLayoutChanged()
     }
@@ -60,14 +70,19 @@ final class RecordingControlPanel {
     /// `near` / `in` 非 nil 时按选区重新贴放（直达入口没有先经过就绪控制条的 `showReady` 定位）；
     /// 选区录屏仍传同一选区，位置不变。
     func showCountdown(seconds: Int, near screenRect: CGRect? = nil, in screen: NSScreen? = nil) {
+        showCountdown(seconds: seconds, near: screenRect, visibleFrame: screen?.visibleFrame)
+    }
+
+    /// 倒计时（helper 侧调用：可见区域直接给矩形，nil = 不重新贴放）
+    func showCountdown(seconds: Int, near screenRect: CGRect?, visibleFrame: CGRect?) {
         stopTimer()
         controlView.mode = .countdown
         controlView.resetKeyboardFocus()
         controlView.elapsedText = L10n.t("%@ 秒后开始录制", "Starting in %@s", String(describing: (seconds)))
         controlView.needsDisplay = true
         resize(to: Self.recordingSize)   // 倒计时/录制态都是窄条，✕ / 停止 贴右
-        if let screenRect, let screen {
-            place(near: screenRect, in: screen)
+        if let screenRect, let visibleFrame {
+            place(near: screenRect, visibleFrame: visibleFrame)
         }
         panel.orderFrontRegardless()
         controlView.postAccessibilityLayoutChanged()
@@ -117,9 +132,8 @@ final class RecordingControlPanel {
         timer = nil
     }
 
-    private func place(near screenRect: CGRect, in screen: NSScreen) {
+    private func place(near screenRect: CGRect, visibleFrame visible: CGRect) {
         let size = panel.frame.size
-        let visible = screen.visibleFrame
         var x = screenRect.minX
         x = min(max(x, visible.minX + 4), visible.maxX - size.width - 4)
         var y = screenRect.minY - 8 - size.height

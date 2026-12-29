@@ -23,7 +23,7 @@ extension RecordingFlowController {
             """)
         alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
         alert.addButton(withTitle: L10n.t("稍后", "Later"))
-        if alert.runModal() == .alertFirstButtonReturn {
+        if AlertPresentation.runModalAboveOverlay(alert) == .alertFirstButtonReturn {
             ScreenPermission.openSettings()
             return true
         }
@@ -32,9 +32,8 @@ extension RecordingFlowController {
 
     /// 麦克风权限被拒绝 / 受限：提示去系统设置；本次录制已经剔除麦克风继续录
     func showMicrophonePermissionAlert() {
-        // 控制条是 screenSaver+1 层级，会盖住普通弹窗：先收起（倒计时 / 开录时会重新建）
-        panel?.close()
-        panel = nil
+        // 控制条（helper 里）是 screenSaver+1 层级：先收起，弹窗本身也抬到遮罩之上（AlertPresentation）
+        helper?.closeControl()
         let alert = NSAlert()
         alert.messageText = L10n.t("没有麦克风权限", "Microphone permission needed")
         alert.informativeText = L10n.t("""
@@ -48,7 +47,7 @@ extension RecordingFlowController {
             """)
         alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
         alert.addButton(withTitle: L10n.t("继续录制", "Continue"))
-        if alert.runModal() == .alertFirstButtonReturn {
+        if AlertPresentation.runModalAboveOverlay(alert) == .alertFirstButtonReturn {
             openMicrophoneSettings()
         }
     }
@@ -61,8 +60,7 @@ extension RecordingFlowController {
 
     /// 摄像头权限被拒绝 / 受限：提示去系统设置；本次录制不叠画中画继续录
     func showCameraPermissionAlert() {
-        panel?.close()
-        panel = nil
+        helper?.closeControl()
         let alert = NSAlert()
         alert.messageText = L10n.t("没有摄像头权限", "Camera permission needed")
         alert.informativeText = L10n.t("""
@@ -76,7 +74,7 @@ extension RecordingFlowController {
             """)
         alert.addButton(withTitle: L10n.t("打开系统设置", "Open System Settings"))
         alert.addButton(withTitle: L10n.t("继续录制", "Continue"))
-        if alert.runModal() == .alertFirstButtonReturn {
+        if AlertPresentation.runModalAboveOverlay(alert) == .alertFirstButtonReturn {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
                 NSWorkspace.shared.open(url)
             }
@@ -87,6 +85,6 @@ extension RecordingFlowController {
         let alert = NSAlert()
         alert.messageText = L10n.t("录屏失败", "Recording failed")
         alert.informativeText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        alert.runModal()
+        AlertPresentation.runModalAboveOverlay(alert)
     }
 }
