@@ -413,6 +413,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 贴图 helper 子进程也在这里收掉（关掉它的 stdin 读到 EOF 即退）+ 删掉贴图临时文件。
     func applicationWillTerminate(_ notification: Notification) {
         PinManager.shared.shutdown()
+        // 录屏 helper 子进程：关掉它的 stdin 即退（正在录的也直接收掉，临时录像下面统一清）
+        recordingFlow.shutdownHelper()
         let removed = RecordingOutput.cleanupStaleTemporaryFiles(olderThan: 0)
         _ = ShelfStore().reclaimOrphans()
         if removed > 0 {
