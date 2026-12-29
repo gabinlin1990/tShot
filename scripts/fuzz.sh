@@ -83,7 +83,7 @@ fi
 if [ "$needs_build" = "1" ]; then
   echo "==> 编译 fuzz（swiftc -Onone，含 ${#SOURCES[@]} 个被测源码 + Tests/Fuzz/*.swift）"
   # -Onone：编译快（约 40 秒，比 test.sh 的 -O 快很多），且保留全部整数溢出 / 越界 trap —— 正是 fuzz 要抓的。
-  if ! swiftc -Onone "${SOURCES[@]}" Tests/Fuzz/*.swift -o "$FUZZ_BIN"; then
+  if ! swiftc -Onone -target "$(uname -m)-apple-macos14.0" "${SOURCES[@]}" Tests/Fuzz/*.swift -o "$FUZZ_BIN"; then
     echo "❌ fuzz 编译失败" >&2
     exit 2
   fi

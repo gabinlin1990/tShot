@@ -366,7 +366,8 @@ func runWatermarkTests() -> Int {
         singleCenters.append(WatermarkLayout.singleCenter(canvas: singleCanvas, itemSize: singleItem,
                                                           anchor: anchor, offsetX: 0, offsetY: 0))
     }
-    tb.expectEqual(Set(singleCenters).count, 9, "9 个锚点位置互不相同")
+    // 不用 Set<CGPoint>（CGPoint: Hashable 是 macOS 15+）；按坐标字符串去重，断言语义不变
+    tb.expectEqual(Set(singleCenters.map { "\($0.x),\($0.y)" }).count, 9, "9 个锚点位置互不相同")
     func center(_ anchor: WatermarkAnchor) -> CGPoint {
         let index = anchors.firstIndex(of: anchor)!
         return singleCenters[index]

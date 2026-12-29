@@ -35,7 +35,7 @@ swiftc -typecheck -swift-version 5 -default-isolation nonisolated -enable-upcomi
 
 echo "==> 编译测试 (swiftc)"
 # 编译列表 = tShot/Domain/*.swift（可单测层，全部纯逻辑/可离屏跑）+ 能力层里的纯逻辑文件 + Tests/*.swift
-swiftc -O \
+swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/SelectionGeometry.swift \
   tShot/Domain/SelectionNumericEdit.swift \
   tShot/Domain/CaptureDelay.swift \
