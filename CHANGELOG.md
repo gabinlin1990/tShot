@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 修复（三个 helper 客户端的「异步写 stdin + 直接关管道」竞态换成串行写通道）
+
+- **贴图 / 导出 / 录屏 helper 客户端统一改用裸 POSIX fd 的串行写通道**（同长截图分支 `a2bfb1d` 的 `LongCaptureHelperWriteChannel` 方案）：`send` 把 JSON 行排到写队列异步写，另一处直接 `close()` 关 stdin 的 `FileHandle` 时，排队的写命中已关句柄会抛 `NSFileHandleOperationException`（ObjC 异常，Swift 的 `try` 拦不住）→ SIGABRT。新增 `Domain/HelperWriteChannel.swift`：`HelperWriteChannel` 把写与关排进同一条串行队列严格 FIFO（`send` 一定先写完、`close` 才关管道）、关后 `send` 直接丢弃、`F_SETNOSIGPIPE` + 写失败丢弃绝不抛异常、`close` 幂等、`deinit` 兜底关 fd；`HelperStdinChannel` 负责把 `Pipe` 的写端 dup 一份（`CLOEXEC` 防被 helper 继承）交给写通道并立刻关掉 `Pipe` 自带的写端（`attach` 前 `close` 会立刻关、`attach` 幂等）
+- **`PinHelperClient`**：`send` / `stop()` / `deinit` 都走 `HelperStdinChannel`；退出收尾前刚发的 `clampToScreens` 等命令先写完再关管道
+- **`ExportHelperClient`**：删掉 `stdinLock` 与直接 `FileHandle.write`；`run()` 成功后 `attach`，取消先到（`stopIfRequested` / `requestStop` 的 `closeStdin`）与写请求走同一通道 FIFO，取消先到时请求直接丢弃、helper 读到 EOF 退出
+- **`RecordHelperClient`**：`send` / `closeHelper()` / `handleProcessExit()` / `deinit` 都走 `HelperStdinChannel`；`closedByUs` 只拦新 `send`，已排队的写在关管道前先写完
+- `PinHelper` / `RecordHelper` 的隐藏参数与环境标记常量抽进各自 `*HelperMessages.swift` 的 `PinHelperProtocol` / `RecordHelperProtocol`（同 `LongCaptureHelperProtocol`；`PinHelper` / `RecordHelper` 原 API 转发不变），`PinHelperClient` / `RecordHelperClient` 增加单测注入假 helper 的 `init(executableURL:arguments:environment:)`
+- 测试：新增 `Tests/Domain/HelperWriteChannelTests.swift` 27 项（写通道 10 项 + `HelperStdinChannel` 7 项 + 贴图 / 录屏客户端端到端「send 后立刻关」断言）；`ExportHelperTests` 补 1 项取消与请求写竞态（12 轮错峰取消，159 → 160 项）；全量 75 组 / 9365 项，`scripts/test.sh --check-docs` 通过；`docs/TESTING.md` 已同步
+- 未验证：锁屏 / 真机端到端（只跑单测与假 helper 脚本，没做真机录制 / 贴图 / 导出）；长截图分支合并后需把 `LongCaptureHelperWriteChannel` 换成共享的 `HelperWriteChannel` 去重；OCR helper 不写 stdin（请求走文件参数）、更新器子进程不写 stdin，审计过无同类问题
+
 ## [1.0.80] - 2026-12-29
 
 ### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）

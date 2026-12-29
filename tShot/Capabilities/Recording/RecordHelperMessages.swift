@@ -1,6 +1,21 @@
 import CoreGraphics
 import Foundation
 
+/// 录屏 helper 的入口约定（纯逻辑，可单测；`RecordHelper` 与主进程客户端共用同一份常量）。
+enum RecordHelperProtocol {
+    /// 隐藏子进程入口参数
+    static let flag = "--record-helper"
+    /// 子进程环境标记：只有主进程用 `Process` 拉起时才会带上，
+    /// 防用户手动从命令行敲 `tShot --record-helper` 误触
+    static let envKey = "TSHOT_RECORD_HELPER"
+
+    /// 是否应作为录屏 helper 子进程启动（`main.swift` 在创建 NSApplication 之前调用）
+    static func shouldRun(arguments: [String] = CommandLine.arguments,
+                          environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        arguments.contains(flag) && environment[envKey] == "1"
+    }
+}
+
 /// 录屏 helper 的 IPC 消息（主进程 ↔ 子进程共用，纯 Codable）。
 ///
 /// 录屏主体（`ScreenRecorder`：SCStream + AVAssetWriter + 音频混合 + 摄像头）跑在 helper 子进程里

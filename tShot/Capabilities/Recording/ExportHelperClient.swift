@@ -134,12 +134,11 @@ private final class ExportHelperProcessController: @unchecked Sendable {
     private let killGrace: TimeInterval
 
     private let process = Process()
-    private let inputPipe = Pipe()
+    /// stdin 写端（dup 裸 fd + 串行写队列；写请求与取消时关管道都走它，不再碰 NSFileHandle）
+    private let stdin = HelperStdinChannel()
     private let outputPipe = Pipe()
     private let workerQueue = DispatchQueue(label: "tShot.ExportHelperClient.worker")
     private let lock = NSLock()
-    /// 保护 stdin 写端（写请求与取消时关管道可能在不同线程上）
-    private let stdinLock = NSLock()
 
     private var continuation: CheckedContinuation<ExportHelperMessage, Error>?
     private var stopReason: StopReason?
@@ -163,6 +162,7 @@ private final class ExportHelperProcessController: @unchecked Sendable {
     }
 
     deinit {
+        stdin.close()
         if process.isRunning {
             process.terminate()
         }
@@ -199,11 +199,9 @@ private final class ExportHelperProcessController: @unchecked Sendable {
         if let environment {
             process.environment = environment
         }
-        process.standardInput = inputPipe
+        process.standardInput = stdin.inputPipe
         process.standardOutput = outputPipe
         process.standardError = FileHandle.nullDevice
-        // helper 启动即崩时写请求会命中 EPIPE：抑制 SIGPIPE，让 write 抛错（走「子进程出错」失败路径）而不是杀掉主进程
-        _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         do {
             try process.run()
         } catch {
@@ -211,16 +209,13 @@ private final class ExportHelperProcessController: @unchecked Sendable {
             finish(.failure(ExportHelperClientError.launchFailed))
             return
         }
+        // dup 写端交给写通道（置了 NOSIGPIPE：helper 启动即崩时写请求只是丢弃，不会 SIGPIPE / 抛异常）
+        stdin.attach(queueLabel: "tShot.ExportHelperClient.write")
         stopIfRequested()
 
-        // 第一行 = 请求；**不关 stdin**：helper 读到 stdin EOF 会当取消、删半成品退出
-        stdinLock.lock()
-        do {
-            try inputPipe.fileHandleForWriting.write(contentsOf: ExportHelperWire.encodeRequest(request))
-        } catch {
-            exportHelperClientLogger.error("写导出请求失败（helper 已退出？）")
-        }
-        stdinLock.unlock()
+        // 第一行 = 请求；**不关 stdin**：helper 读到 stdin EOF 会当取消、删半成品退出。
+        // 取消先到（stopIfRequested 已经关了通道）时这条请求直接丢弃，helper 读到 EOF 退出。
+        stdin.send(ExportHelperWire.encodeRequest(request))
 
         var finalMessage: ExportHelperMessage?
         while let message = readMessage() {
@@ -306,9 +301,7 @@ private final class ExportHelperProcessController: @unchecked Sendable {
     }
 
     private func closeStdin() {
-        stdinLock.lock()
-        try? inputPipe.fileHandleForWriting.close()
-        stdinLock.unlock()
+        stdin.close()
     }
 
     private func scheduleKillEscalation() {

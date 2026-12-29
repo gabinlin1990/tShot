@@ -26,12 +26,13 @@ final class RecordHelperClient {
 
     /// 主进程的叠加层状态柜（标注 / 按键变化同步给 helper；摄像头帧由 helper 自己采）
     private let overlay: RecordingOverlayState
+    /// 单测注入的假 helper（可执行文件 / 参数 / 环境）；nil = 默认拉自家可执行文件的 `--record-helper`
+    private let launch: (executableURL: URL, arguments: [String], environment: [String: String])?
     private var state = RecordHelperSessionState()
     private let process = Process()
-    private let inputPipe = Pipe()
+    /// stdin 写端（dup 裸 fd + 串行写队列；`send` / `closeHelper` 都走它，不再碰 NSFileHandle）
+    private let stdin = HelperStdinChannel()
     private let outputPipe = Pipe()
-    /// 串行写 stdin（命令按顺序落进管道）
-    private let writeQueue = DispatchQueue(label: "tShot.RecordHelperClient.write")
     /// 串行切行（增量解析的缓冲区只在这条队列上动）
     private let readQueue = DispatchQueue(label: "tShot.RecordHelperClient.read")
     private var lineBuffer = RecordHelperLineBuffer()
@@ -50,7 +51,18 @@ final class RecordHelperClient {
 
     init(overlay: RecordingOverlayState) {
         self.overlay = overlay
+        self.launch = nil
         // 主进程改了标注 / 按键（UI 主线程）就同步给 helper
+        overlay.onChange = { [weak self] annotations, keystrokes in
+            self?.sendOverlay(annotations: annotations, keystrokes: keystrokes)
+        }
+    }
+
+    /// 单测用：指定假 helper 可执行文件 / 参数 / 环境（不拉自家 `--record-helper`）
+    init(overlay: RecordingOverlayState, executableURL: URL,
+         arguments: [String] = [], environment: [String: String] = [:]) {
+        self.overlay = overlay
+        self.launch = (executableURL, arguments, environment)
         overlay.onChange = { [weak self] annotations, keystrokes in
             self?.sendOverlay(annotations: annotations, keystrokes: keystrokes)
         }
@@ -58,7 +70,7 @@ final class RecordHelperClient {
 
     deinit {
         outputPipe.fileHandleForReading.readabilityHandler = nil
-        try? inputPipe.fileHandleForWriting.close()
+        stdin.close()
         // 兜底：还没退的 helper 直接收掉（正常路径靠 stdin EOF 自退）
         if process.isRunning {
             process.terminate()
@@ -160,12 +172,18 @@ final class RecordHelperClient {
         }
         if launched { return true }
 
-        process.executableURL = Bundle.main.executableURL
-        process.arguments = [RecordHelper.flag]
-        var environment = ProcessInfo.processInfo.environment
-        environment[RecordHelper.envKey] = "1"
-        process.environment = environment
-        process.standardInput = inputPipe
+        if let launch {
+            process.executableURL = launch.executableURL
+            process.arguments = launch.arguments
+            process.environment = launch.environment
+        } else {
+            process.executableURL = Bundle.main.executableURL
+            process.arguments = [RecordHelperProtocol.flag]
+            var environment = ProcessInfo.processInfo.environment
+            environment[RecordHelperProtocol.envKey] = "1"
+            process.environment = environment
+        }
+        process.standardInput = stdin.inputPipe
         process.standardOutput = outputPipe
         process.standardError = FileHandle.nullDevice
         process.terminationHandler = { [weak self] _ in
@@ -180,6 +198,7 @@ final class RecordHelperClient {
             exited = true
             return false
         }
+        stdin.attach(queueLabel: "tShot.RecordHelperClient.write")
         launched = true
         outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
@@ -199,7 +218,7 @@ final class RecordHelperClient {
         guard !exited else { return }
         exited = true
         outputPipe.fileHandleForReading.readabilityHandler = nil
-        try? inputPipe.fileHandleForWriting.close()
+        stdin.close()
         if closedByUs && !state.hasPendingRequests { return }
 
         let status = process.terminationStatus
@@ -236,18 +255,10 @@ final class RecordHelperClient {
 
     // MARK: - 收发
 
-    /// 发一条命令给 helper（写失败忽略 —— helper 已经没了就交给 `handleProcessExit` 收尾）
+    /// 发一条命令给 helper（排进写通道 FIFO；写失败 / 已关闭忽略 —— helper 已经没了就交给 `handleProcessExit` 收尾）
     private func send(_ message: RecordHelperMessage) {
         guard !closedByUs else { return }
-        let data = RecordHelperWire.encode(message)
-        writeQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.inputPipe.fileHandleForWriting.write(contentsOf: data)
-            } catch {
-                recordHelperClientLogger.error("写 helper stdin 失败: \(error.localizedDescription, privacy: .public)")
-            }
-        }
+        stdin.send(RecordHelperWire.encode(message))
     }
 
     /// 标注 / 按键变了：录制会话期间才同步（start 之前的变化由 start 命令自带快照带上）
@@ -324,11 +335,12 @@ final class RecordHelperClient {
         closeHelper()
     }
 
+    /// 会话结束 / 主进程退出：关掉 helper 的 stdin（排在写通道里，之前 `send` 的请求先写完再关管道）
     private func closeHelper() {
         guard !closedByUs else { return }
         closedByUs = true
         outputPipe.fileHandleForReading.readabilityHandler = nil
-        try? inputPipe.fileHandleForWriting.close()
+        stdin.close()
     }
 }
 

@@ -225,6 +225,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runPinOpacityTests(), 0, "贴图透明度断言有失败")
     }
 
+    func testHelperWriteChannel() {
+        XCTAssertEqual(runHelperWriteChannelTests(), 0, "helper 客户端写通道断言有失败")
+    }
+
     func testOutputPreferences() {
         XCTAssertEqual(runOutputPreferencesTests(), 0, "输出偏好断言有失败")
     }

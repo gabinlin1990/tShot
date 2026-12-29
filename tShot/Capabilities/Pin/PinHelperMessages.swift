@@ -1,6 +1,21 @@
 import CoreGraphics
 import Foundation
 
+/// 贴图 helper 的入口约定（纯逻辑，可单测；`PinHelper` 与主进程客户端共用同一份常量）。
+enum PinHelperProtocol {
+    /// 隐藏子进程入口参数
+    static let flag = "--pin-helper"
+    /// 子进程环境标记：只有主进程用 `Process` 拉起时才会带上，
+    /// 防用户手动从命令行敲 `tShot --pin-helper` 误触（那会开出一个抢不到也关不掉的空窗口进程）
+    static let envKey = "TSHOT_PIN_HELPER"
+
+    /// 是否应作为贴图 helper 子进程启动（`main.swift` 在创建 NSApplication 之前调用）
+    static func shouldRun(arguments: [String] = CommandLine.arguments,
+                          environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        arguments.contains(flag) && environment[envKey] == "1"
+    }
+}
+
 /// 贴图 helper 的 IPC 消息（主进程 ↔ 子进程共用，纯 Codable）。
 ///
 /// 贴图窗口（`PinWindowController`）跑在子进程里（见 `PinHelper`），主进程只保留一份镜像状态：

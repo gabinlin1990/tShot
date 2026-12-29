@@ -48,6 +48,8 @@ swiftc -O \
   tShot/Domain/MultiWindowCompose.swift \
   tShot/Domain/PinOpacity.swift \
   tShot/Domain/PinSummary.swift \
+  tShot/Domain/HelperWriteChannel.swift \
+  tShot/Capabilities/Pin/PinHelperMessages.swift \
   tShot/Domain/NSScreen+Display.swift \
   tShot/Capabilities/Capture/ScreenCapturer.swift \
   tShot/Capabilities/Capture/BorderEdgeProbe.swift \
@@ -154,6 +156,8 @@ swiftc -O \
   tShot/Capabilities/Recording/ExportHelperMessages.swift \
   tShot/Capabilities/Recording/ExportHelper.swift \
   tShot/Capabilities/Recording/ExportHelperClient.swift \
+  tShot/UI/PinHelperClient.swift \
+  tShot/UI/RecordHelperClient.swift \
   tShot/Domain/RecordingTrim.swift \
   tShot/Domain/LongCapturePreviewLayout.swift \
   tShot/Domain/BoundedFrameQueue.swift \
@@ -254,6 +258,7 @@ swiftc -O \
   Tests/Domain/CrossScreenCombineTests.swift \
   Tests/Domain/MultiWindowCaptureTests.swift \
   Tests/Domain/PinOpacityTests.swift \
+  Tests/Domain/HelperWriteChannelTests.swift \
   Tests/Domain/UpdateTests.swift \
   Tests/Domain/VersionedSnapshotStoreTests.swift \
   Tests/Domain/SettingsFormLayoutTests.swift \

@@ -794,6 +794,35 @@ func runExportHelperTests() -> Int {
         }
     }
 
+    // 取消与请求写竞态（旧实现：取消先到先关 stdin，worker 随后对已关 FileHandle 写请求 → ObjC 异常崩进程）：
+    // 反复在不同时刻取消，要求每次都干净返回 CancellationError、不崩不挂
+    do {
+        var okRounds = 0
+        let rounds = 12
+        for round in 0..<rounds {
+            let semaphore = DispatchSemaphore(value: 0)
+            var result: Result<RecordingResult, Error>?
+            let task = Task.detached {
+                do {
+                    let trimmed = try await ExportHelperClient.performTrim(
+                        result: stubSource, trim: stubTrim, format: .gif,
+                        executableURL: URL(fileURLWithPath: "/bin/sh"),
+                        arguments: ["-c", "exec sleep 30"])
+                    result = .success(trimmed)
+                } catch {
+                    result = .failure(error)
+                }
+                semaphore.signal()
+            }
+            // 取消时刻铺开：0ms / 1ms / 2ms … 让取消落在启动前、启动中、请求写前后各个时窗
+            if round > 0 { usleep(UInt32(round) * 1_000) }
+            task.cancel()
+            let waited = semaphore.wait(timeout: .now() + 4) == .success
+            if waited, case .failure(let error)? = result, error is CancellationError { okRounds += 1 }
+        }
+        tb.expectEqual(okRounds, rounds, "取消与请求写竞态：12 轮立即 / 错峰取消都干净抛 CancellationError（不崩不挂）")
+    }
+
     // ============================================================
     // MARK: - 真 helper 进程端到端（测试可执行文件自己当 helper）
     // ============================================================

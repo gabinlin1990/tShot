@@ -20,15 +20,15 @@ private let pinHelperLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? 
 /// （拖拽 / 缩放 / 滚轮 / 右键菜单 / 复制 / 保存 / 不透明度 / 鼠标穿透 / 无障碍全不变）。
 enum PinHelper {
     /// 隐藏子进程入口参数
-    static let flag = "--pin-helper"
+    static let flag = PinHelperProtocol.flag
     /// 子进程环境标记：只有主进程用 `Process` 拉起时才会带上，
     /// 防用户手动从命令行敲 `tShot --pin-helper` 误触（那会开出一个抢不到也关不掉的空窗口进程）
-    static let envKey = "TSHOT_PIN_HELPER"
+    static let envKey = PinHelperProtocol.envKey
 
     /// 是否应作为贴图 helper 子进程启动（`main.swift` 在创建 NSApplication 之前调用）
     static func shouldRun(arguments: [String] = CommandLine.arguments,
                           environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
-        arguments.contains(flag) && environment[envKey] == "1"
+        PinHelperProtocol.shouldRun(arguments: arguments, environment: environment)
     }
 
     /// 子进程入口：起一个只跑贴图窗口的 NSApplication（不返回）

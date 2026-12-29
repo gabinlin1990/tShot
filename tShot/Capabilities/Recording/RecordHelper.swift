@@ -25,15 +25,15 @@ private let recordHelperLogger = Logger(subsystem: Bundle.main.bundleIdentifier 
 /// 摄像头画面由 helper 自己的 `AVCaptureCameraCapture` 采集，不过管道（不传像素）。
 enum RecordHelper {
     /// 隐藏子进程入口参数
-    static let flag = "--record-helper"
+    static let flag = RecordHelperProtocol.flag
     /// 子进程环境标记：只有主进程用 `Process` 拉起时才会带上，
     /// 防用户手动从命令行敲 `tShot --record-helper` 误触
-    static let envKey = "TSHOT_RECORD_HELPER"
+    static let envKey = RecordHelperProtocol.envKey
 
     /// 是否应作为录屏 helper 子进程启动（`main.swift` 在创建 NSApplication 之前调用）
     static func shouldRun(arguments: [String] = CommandLine.arguments,
                           environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
-        arguments.contains(flag) && environment[envKey] == "1"
+        RecordHelperProtocol.shouldRun(arguments: arguments, environment: environment)
     }
 
     /// 子进程入口：起一个只跑录屏服务的 accessory NSApplication（不返回）
