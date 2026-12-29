@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（遮罩自绘工具栏 / 色盘的虚拟无障碍元素外部 AX 读不到属性 → -25202）
+
+- **根因**：`UI/AccessibilitySupport.swift` 的 `AccessibilityElementFactory.make` 每次 `accessibilityChildren()` 都现造一批 `NSAccessibilityElement`、没有强引用缓存（文件注释也写着「不缓存、不持有」）。AppKit / 系统 AX 服务把元素按对象身份转给外部客户端（VoiceOver、AX 自动化、System Events），数组返回后这些一次性对象立刻被释放，外部客户端再对子元素读 `AXRole / AXIdentifier / AXTitle / AXValue …` 全部返回 `kAXErrorInvalidUIElement (-25202)`（AppKit 文档也要求元素 vendor 在 UI 存活期间持有它们）；另外元素原先用 `setAccessibilityParent(view)` 会强引用容器视图，不能直接塞进容器持有的缓存（会形成 `view → cache → element → view` 环）
+- **修复**：新增 `VirtualAccessibilityElementCache`（按 `item.id` 强引用缓存、同 id 复用同一对象、每次同步原地更新 identifier / role / label / help / value / frame / enabled / parent / 动作回调；清单里消失的 id 清回调与 parent 并释放；`NSAccessibilityElement` 由 `NSView.virtualAccessibilityElementCache` 关联对象随视图存活）。`VirtualAccessibilityElement` 改用弱引用 `parentView` 并覆写 `accessibilityParent()` / `accessibilityWindow()` / `accessibilityTopLevelUIElement()`（不产生强引用环，元素离窗后窗口动态变 nil）。`AccessibilityElementFactory.make` 改走缓存，选区遮罩工具栏 / 色盘（含 12 预设色块、常用样式胶囊、常用色）、撤销 / 重做、尺寸角标所在的选区视图，以及长截图预览面板、录屏控制条、录屏裁剪条同一入口的虚拟元素全部受益；元素清单仍每次按当前状态现算，按下 / 增减走原有动作分发
+- 测试：新增 `Tests/Domain/AccessibilityElementCacheTests.swift` 103 项（身份稳定 / 重排 / 字段原地更新 / 跨视图隔离 / 重复 id / 动作与增减路由及回调更新 / 移除清理 / 父子与窗口关联 / frame 换算 / 弱引用无环）；`scripts/test.sh` 编译列表加入 `UI/AccessibilitySupport.swift`；全量 89 组 / 10905 项，`bash scripts/test.sh --check-docs` 通过；`xcodebuild -configuration Debug CODE_SIGNING_ALLOWED=NO build` 通过；`docs/TESTING.md` 已同步
+- 未验证：真机 / 外部 AX 客户端（VoiceOver、System Events）对修复后遮罩工具栏与色盘元素的实读实点（本分支未装 /Applications、未起 app、未做真机，只跑单测 + 类型检查 + Debug 构建；修复依据是元素身份稳定 + 父子/窗口关联单测）；`NSAccessibilityElement` 覆写 `accessibilityParent()` 与 AppKit 远端 AX 桥接在真机上的实际行为待复测确认
+
 ### 功能（设置 → 通用 → 外观：跟随系统 / 浅色 / 深色；浮层面板支持浅色）
 
 - **外观三态设置**（新增 `Domain/AppearanceMode.swift`）：`AppearanceMode`（`system` / `light` / `dark`，默认跟随系统）+ `AppearancePreferencesStore`（版本化 JSON 快照 `tShot.appearance.preferences.v1`；缺失 / 损坏 / 未知版本 / 未知模式一律回退跟随系统）+ `AppearanceSetting.mode`（写入并仅在值变化时发 `tShot.appearanceDidChange`）+ `AppearanceResolver` 纯函数解析生效深浅（强制模式直接决定；跟随系统优先 `NSApp.effectiveAppearance` 的 `.darkAqua / .aqua`，无 NSApp 的 helper 回退 `AppleInterfaceStyle`）。设置 → 通用 → 外观 下拉三态（带无障碍标签与说明），改完即时生效并持久化

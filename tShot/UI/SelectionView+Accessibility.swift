@@ -3,8 +3,9 @@ import Cocoa
 // 选区遮罩的无障碍支持（VoiceOver / 键盘辅助技术）：
 // 把自绘工具栏（5 个工具 / 右侧按钮 / 属性区颜色圆点·字体·打码类型·大小滑块）与
 // 选区、已落标注暴露成 accessibility children。
-// 元素清单由纯逻辑 `AccessibilityItems` **每次现算**（不缓存），这里只把每一项包成
-// `NSAccessibilityElement`，按下时走和鼠标点击完全相同的处理。
+// 元素清单（纯数据）由 `AccessibilityItems` 每次按当前状态现算；
+// `NSAccessibilityElement` 包装对象由视图的无障碍元素缓存按 `item.id` 强引用复用（原地更新字段），
+// 保证外部 AX 客户端拿到的元素身份稳定、不会因一次性对象被释放而读属性失败，按下时走和鼠标点击完全相同的处理。
 extension SelectionView {
     // MARK: - 当前状态
 
@@ -27,7 +28,7 @@ extension SelectionView {
         return AccessibilityLabels.selectionSize(pixelWidth: size.width, pixelHeight: size.height)
     }
 
-    // MARK: - 元素清单（现算，不缓存）
+    // MARK: - 元素清单（清单现算；AppKit 元素按 id 缓存复用）
 
     /// VoiceOver 看到的子元素：已落标注（只读描述）+ 工具栏（工具 / 右侧按钮 / 属性区）
     func accessibilityElementChildren() -> [Any] {

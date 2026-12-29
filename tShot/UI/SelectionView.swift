@@ -414,7 +414,8 @@ class SelectionView: NSView {
 
     // MARK: - 无障碍（VoiceOver）
     // 自绘工具栏 / 选区 / 标注全是画出来的，要把它们暴露成虚拟 accessibility children：
-    // 本视图是个「容器」（group），子元素清单在 `accessibilityChildren()` 里**现算**（见 SelectionView+Accessibility.swift）
+    // 本视图是个「容器」（group），子元素清单在 `accessibilityChildren()` 里按当前状态现算、
+    // 对应的 NSAccessibilityElement 按 item id 强引用缓存复用（见 SelectionView+Accessibility.swift）
 
     override func isAccessibilityElement() -> Bool { false }
 
