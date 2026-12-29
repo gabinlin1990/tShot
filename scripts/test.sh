@@ -80,6 +80,7 @@ swiftc -O \
   tShot/Domain/CaptureDocument.swift \
   tShot/Domain/VersionedSnapshotStore.swift \
   tShot/Domain/SettingsFormLayout.swift \
+  tShot/Domain/MicrophoneDevicePickerState.swift \
   tShot/Domain/AnnotationGeometry.swift \
   tShot/Domain/MeasureAnnotation.swift \
   tShot/Domain/AnnotationPainter.swift \
@@ -274,6 +275,7 @@ swiftc -O \
   Tests/Domain/UpdateTests.swift \
   Tests/Domain/VersionedSnapshotStoreTests.swift \
   Tests/Domain/SettingsFormLayoutTests.swift \
+  Tests/Domain/MicrophoneDevicePickerTests.swift \
   Tests/Capabilities/Translation/TranslationTests.swift \
   Tests/Domain/ColorToolsTests.swift \
   Tests/Domain/AutomationCommandTests.swift \

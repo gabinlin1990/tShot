@@ -336,4 +336,8 @@ final class tShotHarnessTests: XCTestCase {
     func testExportColorSpace() {
         XCTAssertEqual(runExportColorSpaceTests(), 0, "导出 / 合成色域透传断言有失败")
     }
+
+    func testMicrophoneDevicePicker() {
+        XCTAssertEqual(runMicrophoneDevicePickerTests(), 0, "设置页麦克风设备异步加载状态机断言有失败")
+    }
 }

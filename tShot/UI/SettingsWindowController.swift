@@ -141,6 +141,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     var recordingMicrophonePopup: NSPopUpButton { stored(&_recordingMicrophonePopup) { NSPopUpButton() } }
     /// 下拉条目与设备 ID 的对应（nil = 系统默认；重建页面时填充）
     var recordingMicrophoneEntries: [(id: String?, title: String)] = []
+    /// 「麦克风设备」异步枚举状态机：页面先用已知/占位条目立即渲染，后台枚举完回主线程回填
+    var microphonePicker = MicrophoneDevicePickerState()
+    /// 在途枚举结果到达时下拉菜单正展开：先存这里，菜单收起后再回填（追踪期间不改菜单项）
+    var pendingMicrophoneResult: (devices: [MicrophoneDevice], token: Int)?
+    /// 麦克风下拉菜单是否正展开（追踪中）
+    var isMicrophoneMenuTracking = false
+    /// 菜单展开 / 收起通知的观察者（第一次建麦克风分区时安装，关窗时移除）
+    var microphoneMenuObservers: [NSObjectProtocol] = []
     var recordingPathLabel: NSTextField?
     var recordingResetButton: NSButton?
     var videoFormatHelpButton: HelpButton?
@@ -637,8 +645,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc func recordingMicrophoneChanged() {
         let index = recordingMicrophonePopup.indexOfSelectedItem
         guard recordingMicrophoneEntries.indices.contains(index) else { return }
+        let id = recordingMicrophoneEntries[index].id
+        // 记到状态机里：加载期间改选也能在设备列表回填时保持住
+        microphonePicker.select(id: id)
         var options = RecordingOptionsStore.load()
-        options.microphoneDeviceID = recordingMicrophoneEntries[index].id
+        options.microphoneDeviceID = id
         RecordingOptionsStore.save(options)
     }
 
@@ -970,6 +981,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     func windowWillClose(_ notification: Notification) {
         cancelHotKeyRecording()
+        invalidateMicrophoneLoad(removeObservers: true)
         // 先摘掉录制态再放手：AppDelegate 收到回调会把本控制器置 nil（含窗口与全部表单控件的视图树一起释放）
         // 异步回调，避免在 AppKit 正在收尾的调用栈里把 self 释放掉
         let handler = onClose
