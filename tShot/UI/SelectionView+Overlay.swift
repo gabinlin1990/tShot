@@ -60,20 +60,65 @@ struct TransformBadgeCacheKey: Equatable {
 extension SelectionView {
     // MARK: - 候选窗口（吸附来源 + 悬停高亮）
 
-    /// 抓一次屏幕上的候选窗口（遮罩铺好后抓；CGWindowList 只读 frame，不需要额外授权）
+    /// 遮罩上屏后**延后一拍**抓候选窗口（吸附 + 悬停高亮来源）：不在 `presentMask` 同步链里调
+    /// `CGWindowListCopyWindowInfo`（首次冷调 ~20ms 会推迟遮罩出现），`DispatchQueue.main.async`
+    /// 排到遮罩上屏之后的下一拍再查；只排一次（已排期 / 已加载不重复排）
+    func scheduleWindowCandidatesLoad() {
+        if isDocumentEditor {
+            refreshWindowCandidates()   // 文档编辑窗口：立刻标记已加载（空候选），不查窗口列表
+            return
+        }
+        guard let token = windowCandidatesLoad.schedule() else { return }
+        enqueueWindowCandidatesLoad(token: token)
+    }
+
+    /// 参数变了（录屏选区切换 `isRecordingPicker` → 候选是否含自家窗口）时重新排期一次：
+    /// 作废之前排期中的回调，仍然延后到下一拍抓（不退回同步查询）
+    func scheduleWindowCandidatesReload() {
+        if isDocumentEditor {
+            refreshWindowCandidates()
+            return
+        }
+        let token = windowCandidatesLoad.reschedule()
+        enqueueWindowCandidatesLoad(token: token)
+    }
+
+    private func enqueueWindowCandidatesLoad(token: Int) {
+        DispatchQueue.main.async { [weak self] in
+            // 回调真正开查前先确认票号仍有效：遮罩已关 / 已被同步兜底或重排顶替 → 直接丢弃，不白查
+            guard let self, self.windowCandidatesLoad.accepts(token) else { return }
+            self.performWindowCandidatesLoad(token: token)
+        }
+    }
+
+    /// 立即同步抓一次候选窗口（鼠标事件比延迟回调先到时的兜底；也会作废排期中的延迟回调）
     func refreshWindowCandidates() {
         // 历史编辑窗口不是全屏遮罩：不抓桌面窗口候选（不吸附 / 不高亮），只保留画布边界吸附
         if isDocumentEditor {
+            windowCandidatesLoad.markLoaded()
             windowCandidates = []
             windowFrames = []
-            windowCandidatesLoaded = true
             return
         }
+        // 已经加载过（结果缓存）就不重复查
+        guard let token = windowCandidatesLoad.beginImmediate() else { return }
+        performWindowCandidatesLoad(token: token)
+    }
+
+    /// 关遮罩 / 视图离窗：作废还没跑的回调（迟到的结果直接丢弃）
+    func cancelWindowCandidatesLoad() {
+        windowCandidatesLoad.cancel()
+    }
+
+    /// 真正读窗口列表并写缓存：读取失败 / 无候选时为空数组，同样标记已加载（失败降级，不反复重试）
+    private func performWindowCandidatesLoad(token: Int) {
         // 截图遮罩：自家普通窗口（设置 / 历史等）也在冻结画面里，吸附候选要包含它们；
         // 录屏选区：冻结图排除自家窗口（避免把控制条等录进去），候选也排除。
-        windowCandidates = WindowCandidateProvider.candidateWindows(in: self, includeOwnWindows: !isRecordingPicker)
-        windowFrames = windowCandidates.map(\.viewFrame)
-        windowCandidatesLoaded = true
+        let candidates = WindowCandidateProvider.candidateWindows(in: self, includeOwnWindows: !isRecordingPicker)
+        // 票号已过期（被取消 / 被顶替）：丢弃这次结果，不覆盖更新的值
+        guard windowCandidatesLoad.complete(token) else { return }
+        windowCandidates = candidates
+        windowFrames = candidates.map(\.viewFrame)
     }
 
     /// 吸附候选 = 窗口边 + 屏幕（视图）四边。候选很少，每次现算即可

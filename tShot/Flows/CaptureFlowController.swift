@@ -684,6 +684,7 @@ final class CaptureFlowController {
         let owner = maskTargets[ownerIndex]
         for (index, target) in maskTargets.enumerated() where index != ownerIndex {
             target.view.crossScreenHighlight = nil
+            target.view.cancelWindowCandidatesLoad()   // 释放副屏遮罩：作废它排期中的候选窗口加载
             target.window.contentView = nil      // 断开窗口对 SelectionView（快照）的引用
             target.window.close()
         }
@@ -1739,6 +1740,7 @@ final class CaptureFlowController {
         for target in maskTargets {
             // 断开视图上的全部回调，帮整屏快照 / 冻结图尽快释放
             let view = target.view
+            view.cancelWindowCandidatesLoad()
             view.crossScreenSelectionBlocked = false
             view.allowsMultiWindowPicking = true
             view.closeWatermarkPanel()

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 优化（遮罩打开：窗口候选列表查询延后到遮罩上屏之后）
+
+- **遮罩打开不再同步查窗口列表**：`SelectionView.viewDidMoveToWindow` 原来在 `MaskWindow.init` 里同步调 `refreshWindowCandidates()` → `WindowCandidateProvider.candidateWindows` → 首次 `CGWindowListCopyWindowInfo` 冷调约 20–22ms（`~/alma/scratch/rt-anomaly` RT 分析里 `presentMask` 段的大头），把遮罩首帧推迟；现在视图进窗口只排期一次，`DispatchQueue.main.async` 到遮罩上屏后的下一拍再查（显示后几十 ms 内补上窗口高亮 / 吸附候选，窗口检测行为不变）。新增纯逻辑状态机 `Domain/WindowCandidateLoadScheduler.swift`（排期 / 票号有效性 / 同步兜底 / 结果缓存只查一次 / 取消 / 重排）：鼠标事件先到时仍走现有 `if !windowCandidatesLoaded { refreshWindowCandidates() }` 同步兜底并作废排期回调；结果回来只接受当前票号，控件 / 遮罩关闭（`CaptureFlowController.closeMaskWindows` / `releasePassiveMasks`、`RecordingFlowController.closeMaskWindows`、视图离窗）作废回调、迟到结果丢弃；多屏每个遮罩视图各自只查一次；窗口列表读取失败降级为空候选并标记已加载（不在鼠标移动时反复重试）；录屏选区切 `isRecordingPicker` 后改为 `scheduleWindowCandidatesReload()`（重排仍延后一拍，不退回同步）。文档编辑窗口仍同步标记已加载空候选、不发查询
+- 测试：新增 `Tests/Domain/WindowCandidateLoadSchedulerTests.swift` 73 项（排期只一次 / 票号有效性 / 同步兜底顶替 / 结果缓存 / 取消丢弃迟到回调 / 重排 / 失败降级 / 文档编辑窗口 / 值语义）；全量 81 组 / 9861 项，`bash scripts/test.sh --check-docs` 通过；`docs/TESTING.md` 已同步
+- 未验证：真机实测遮罩 AUTO→MASK_SHOWN 是否如期 226 → ~205ms（本分支未做真机测；只在离线验证状态机与构建）
+
 ### 优化（设置窗 / 历史窗 / 首次引导 / OCR 结果面板搬进按需拉起的 `--ui-helper` 子进程）
 
 - **新增 `--ui-helper` 子进程（`Capabilities/UIHelper/UIHelperMessages.swift` + `UIHelper.swift`，主进程侧 `UI/UIHelperClient.swift` + `App/AppDelegate+UIHelper.swift`）**：四个「标准 AppKit 控件窗口」——设置窗（`SettingsWindowController`）、历史窗（`HistoryWindowController`）、首次引导（`FirstLaunchGuideWindowController`）、OCR 结果面板（`OCRResultPanelController`）——整体搬到同一个按需拉起的子进程里（同可执行文件 + 隐藏参数 `--ui-helper` + 环境标记 `TSHOT_UI_HELPER=1`，`main.swift` 在 `NSApplication` 之前分发，照 pin / longcapture / export / record helper 的做法）。主进程不再创建这些窗口，也就不再付 AppKit / CoreText 的首次窗口缓存（`docs/MEMORY.md` 里的首窗后地板 ~35–40MB，冷启 14–18MB）

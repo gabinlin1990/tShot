@@ -180,8 +180,8 @@ final class RecordingFlowController {
             let window = MaskWindow(screen: item.screen, snapshot: item.snapshot)
             guard let view = window.contentView as? SelectionView else { continue }
             view.isRecordingPicker = true
-            // isRecordingPicker 会影响候选窗口是否含自家窗口；属性改完后重抓一次（录屏选区排除自家）
-            view.refreshWindowCandidates()
+            // isRecordingPicker 会影响候选窗口是否含自家窗口；属性改完后重新排期（仍然延后一拍抓，不阻塞遮罩上屏）
+            view.scheduleWindowCandidatesReload()
 
             view.onCancel = { [weak self] in
                 self?.cancelAll()
@@ -675,6 +675,7 @@ final class RecordingFlowController {
         for window in maskWindows {
             // 断开视图上的全部回调，帮整屏快照（mmap 位图）尽快释放（与截图流程一致）
             if let view = window.contentView as? SelectionView {
+                view.cancelWindowCandidatesLoad()
                 view.closeWatermarkPanel()
                 // 关窗前摘掉各图层挂的位图（底图 = 整屏冻结图 / 标注 / 水印 / 叠加层），立刻少一份引用
                 view.releaseLayerContents()
