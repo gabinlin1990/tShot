@@ -385,6 +385,98 @@ func runCanvasBufferTests() -> Int {
     tb.expect(grow.equals(PixelBuffer(width: W, height: 260, pixels: expectBig)), "内存后端扩容后内容一致")
     _ = big
 
+    // MARK: - 一次性渲染输出（renderImage：mmap 画布，与旧堆上 CGContext 逐字节一致；支持 BGRA 布局）
+
+    let rW = 13, rH = 9
+    let renderInput = cbContent(width: rW, height: rH, seed: 77)
+    let device = CGColorSpaceCreateDeviceRGB()
+    if let renderInputImage = renderInput.makeCGImage() {
+        let mappedRGBA = CanvasBuffer.renderImage(width: rW, height: rH, colorSpace: device) { ctx in
+            ctx.interpolationQuality = .none
+            ctx.clear(CGRect(x: 0, y: 0, width: rW, height: rH))
+            ctx.draw(renderInputImage, in: CGRect(x: 0, y: 0, width: rW, height: rH))
+        }
+        let heapRGBAImage: CGImage? = {
+            guard let ctx = CGContext(data: nil, width: rW, height: rH, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: device,
+                                      bitmapInfo: CanvasBuffer.defaultBitmapInfo.rawValue) else { return nil }
+            ctx.interpolationQuality = .none
+            ctx.clear(CGRect(x: 0, y: 0, width: rW, height: rH))
+            ctx.draw(renderInputImage, in: CGRect(x: 0, y: 0, width: rW, height: rH))
+            return ctx.makeImage()
+        }()
+        tb.expect(mappedRGBA != nil, "renderImage 应导出 RGBA 图")
+        if let mappedRGBA, let heapRGBAImage {
+            tb.expectEqual(mappedRGBA.width, rW, "renderImage 输出宽 = 传入宽")
+            tb.expectEqual(mappedRGBA.height, rH, "renderImage 输出高 = 传入高")
+            tb.expect(mappedRGBA.colorSpace == device, "renderImage 保留传入色域（DeviceRGB）")
+            tb.expect(mappedRGBA.bitmapInfo == CanvasBuffer.defaultBitmapInfo,
+                      "renderImage 默认位图布局仍是 premultipliedLast")
+            tb.expectEqual(PixelBuffer(cgImage: mappedRGBA)?.pixels,
+                           PixelBuffer(cgImage: heapRGBAImage)?.pixels,
+                           "renderImage 输出像素与旧堆上 context 逐字节一致")
+        }
+
+        // P3 色域透传 + 像素与旧堆上 P3 context 一致
+        if let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
+            let mappedP3 = CanvasBuffer.renderImage(width: rW, height: rH, colorSpace: p3) { ctx in
+                ctx.interpolationQuality = .none
+                ctx.draw(renderInputImage, in: CGRect(x: 0, y: 0, width: rW, height: rH))
+            }
+            let heapP3: CGImage? = {
+                guard let ctx = CGContext(data: nil, width: rW, height: rH, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: p3,
+                                          bitmapInfo: CanvasBuffer.defaultBitmapInfo.rawValue) else { return nil }
+                ctx.interpolationQuality = .none
+                ctx.draw(renderInputImage, in: CGRect(x: 0, y: 0, width: rW, height: rH))
+                return ctx.makeImage()
+            }()
+            tb.expect(mappedP3?.colorSpace == p3, "renderImage 输出带传入的 P3 色域")
+            if let mappedP3, let heapP3 {
+                tb.expectEqual(PixelBuffer(cgImage: mappedP3)?.pixels,
+                               PixelBuffer(cgImage: heapP3)?.pixels,
+                               "renderImage P3 输出像素与旧堆上 context 逐字节一致")
+            } else {
+                tb.expect(false, "renderImage P3 对比应成功")
+            }
+        }
+
+        // BGRA 位图布局（CGImageCompactCopy 用）：布局位与原始字节和旧堆上 context 一致
+        let bgraInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue)
+        let bgraCanvas = CanvasBuffer(width: rW, maxRows: rH, colorSpace: device, bitmapInfo: bgraInfo)
+        if let bgraCtx = bgraCanvas.makeRenderContext() {
+            bgraCtx.interpolationQuality = .none
+            bgraCtx.draw(renderInputImage, in: CGRect(x: 0, y: 0, width: rW, height: rH))
+            bgraCanvas.finishRender()
+            if let bgraImage = bgraCanvas.makeCGImage(),
+               let refBgraCtx = CGContext(data: nil, width: rW, height: rH, bitsPerComponent: 8,
+                                          bytesPerRow: rW * 4, space: device, bitmapInfo: bgraInfo.rawValue),
+               let refBgraBase = refBgraCtx.data,
+               let bgraData = bgraImage.dataProvider?.data {
+                refBgraCtx.interpolationQuality = .none
+                refBgraCtx.draw(renderInputImage, in: CGRect(x: 0, y: 0, width: rW, height: rH))
+                tb.expect(bgraImage.bitmapInfo == bgraInfo, "BGRA 画布导出保留 BGRA 预乘位图布局")
+                let refBytes = [UInt8](UnsafeBufferPointer(start: refBgraBase.assumingMemoryBound(to: UInt8.self),
+                                                           count: rW * rH * 4))
+                tb.expectEqual([UInt8](bgraData as Data), refBytes,
+                               "BGRA 画布输出原始字节与旧堆上 context 逐字节一致")
+            } else {
+                tb.expect(false, "BGRA 画布导出 / 参照应成功")
+            }
+        } else {
+            tb.expect(false, "BGRA 空画布应能建渲染 context")
+        }
+    } else {
+        tb.expect(false, "渲染输入图应能建立")
+    }
+
+    // 零尺寸直接返回 nil，不回调绘制
+    var didDrawZero = false
+    let zeroOut = CanvasBuffer.renderImage(width: 0, height: rH, colorSpace: device) { _ in didDrawZero = true }
+    tb.expect(zeroOut == nil, "renderImage 零宽 → nil")
+    tb.expect(!didDrawZero, "renderImage 零尺寸不回调绘制")
+
     // MARK: - 结果
 
     if tb.failures == 0 {

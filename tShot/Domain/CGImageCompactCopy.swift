@@ -31,12 +31,14 @@ enum CGImageCompactCopy {
         }
         // 像素布局与整屏快照一致（BGRA 8 位预乘）：快照裁剪块走这条路就是纯字节搬运、逐像素不变；
         // 其它来源（PNG 解码图等）由 CG 在同一色彩空间内换算成 BGRA。
-        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        guard let context = CGContext(data: nil, width: width, height: height,
-                                      bitsPerComponent: 8, bytesPerRow: bytesPerRow,
-                                      space: space, bitmapInfo: bitmapInfo) else { return nil }
-        context.interpolationQuality = .none
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                      | CGBitmapInfo.byteOrder32Little.rawValue)
+        // 紧致拷贝会一直留到「精确识别」重试完成 / 结果浮窗关闭（选区可能接近整屏 4K ≈ 31.7MB），
+        // 像素放进 mmap 画布：不留 Malloc Large 常驻块，munmap 时真还给系统
+        return CanvasBuffer.renderImage(width: width, height: height,
+                                        colorSpace: space, bitmapInfo: bitmapInfo) { context in
+            context.interpolationQuality = .none
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
     }
 }

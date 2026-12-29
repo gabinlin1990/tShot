@@ -286,29 +286,23 @@ enum ScreenCapturer {
         let width = Int(plan.canvasSize.width.rounded())
         let height = Int(plan.canvasSize.height.rounded())
         guard width > 0, height > 0, images.count == plan.pieces.count else { return nil }
-        // 输出上下文沿用参与拼接的源图（屏幕色域）的 RGB 色彩空间；没有可透传的 → DeviceRGB（旧行为）。
+        // 输出位图放进 mmap 画布（可 munmap 真释放）：跨屏拼接画布（常为整屏 4K）不进堆。
+        // 色域沿用参与拼接的源图（屏幕色域）的 RGB 色彩空间；没有可透传的 → DeviceRGB（旧行为）。
         // images 与 plan.pieces 同序，第一张能透传的即第一块屏的色域。
-        guard let ctx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: PixelColorSpace.output(for: images),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.interpolationQuality = .high
+        return CanvasBuffer.renderImage(width: width, height: height,
+                                        colorSpace: PixelColorSpace.output(for: images)) { ctx in
+            ctx.interpolationQuality = .high
 
-        for (index, piece) in plan.pieces.enumerated() {
-            // placement 是「左上原点像素」，CGContext 是左下原点 → 翻 y
-            let placement = piece.placement
-            let rect = CGRect(x: placement.minX,
-                              y: CGFloat(height) - placement.maxY,
-                              width: placement.width,
-                              height: placement.height)
-            ctx.draw(images[index], in: rect)
+            for (index, piece) in plan.pieces.enumerated() {
+                // placement 是「左上原点像素」，CGContext 是左下原点 → 翻 y
+                let placement = piece.placement
+                let rect = CGRect(x: placement.minX,
+                                  y: CGFloat(height) - placement.maxY,
+                                  width: placement.width,
+                                  height: placement.height)
+                ctx.draw(images[index], in: rect)
+            }
         }
-        return ctx.makeImage()
     }
 }
 

@@ -113,18 +113,6 @@ enum MultiWindowCompose {
         let height = croppedCanvas.height
         let scaleX = CGFloat(width) / canvas.width
         let scaleY = CGFloat(height) / canvas.height
-        // 输出上下文沿用冻结屏裁剪图的 RGB 色彩空间（P3 屏保持 P3）；非 RGB → DeviceRGB（旧行为）
-        guard let ctx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: PixelColorSpace.output(for: croppedCanvas),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
-
         // 选中窗口矩形（同一方向多个矩形 → nonzero 绕数即并集，重叠不会互相抵消）
         let clipPath = CGMutablePath()
         var hasRect = false
@@ -143,10 +131,15 @@ enum MultiWindowCompose {
             hasRect = true
         }
         guard hasRect else { return nil }
-        ctx.addPath(clipPath)
-        ctx.clip()
-        ctx.draw(croppedCanvas, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return ctx.makeImage()
+        // 输出位图放进 mmap 画布（可 munmap 真释放）：整屏一张 4K 约 31.7MB 不进堆；
+        // 色域沿用冻结屏裁剪图的 RGB 色彩空间（P3 屏保持 P3）；非 RGB → DeviceRGB（旧行为）
+        return CanvasBuffer.renderImage(width: width, height: height,
+                                        colorSpace: PixelColorSpace.output(for: croppedCanvas)) { ctx in
+            ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.addPath(clipPath)
+            ctx.clip()
+            ctx.draw(croppedCanvas, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
     }
 
     /// 画布（含壁纸底图）的输出上下文色彩空间：按平铺顺序取第一张能透传的 RGB 源图（窗口抓图优先，
@@ -251,30 +244,27 @@ enum MultiWindowCompose {
         let width = Int(plan.canvasSize.width.rounded())
         let height = Int(plan.canvasSize.height.rounded())
         guard width > 0, height > 0 else { return nil }
-        // 输出上下文沿用窗口抓图（屏幕色域）的色彩空间；没有可透传的 → DeviceRGB（旧行为）
-        guard let ctx = CGContext(
-            data: nil,
+        // 输出位图放进 mmap 画布（可 munmap 真释放）：多窗口平铺画布（整屏 / 4K）不进堆；
+        // 色域沿用窗口抓图（屏幕色域）的色彩空间；没有可透传的 → DeviceRGB（旧行为）
+        return CanvasBuffer.renderImage(
             width: width,
             height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: outputColorSpace(plan: plan, windowImages: windowImages, background: background),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.interpolationQuality = .high
-        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            colorSpace: outputColorSpace(plan: plan, windowImages: windowImages, background: background)
+        ) { ctx in
+            ctx.interpolationQuality = .high
+            ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
 
-        // 先铺壁纸（如有），再把各窗口完整抓图画到各自网格位置（互不重叠）
-        if plan.fillsDesktopBackground, let background {
-            ctx.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height))
+            // 先铺壁纸（如有），再把各窗口完整抓图画到各自网格位置（互不重叠）
+            if plan.fillsDesktopBackground, let background {
+                ctx.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            for piece in plan.pieces {
+                guard let image = windowImages[piece.windowID] else { continue }
+                // placement 是「左上原点像素」，CGContext 是左下原点 → 翻 y
+                let rect = CGRect(x: piece.placement.minX, y: CGFloat(height) - piece.placement.maxY,
+                                  width: piece.placement.width, height: piece.placement.height)
+                ctx.draw(image, in: rect)
+            }
         }
-        for piece in plan.pieces {
-            guard let image = windowImages[piece.windowID] else { continue }
-            // placement 是「左上原点像素」，CGContext 是左下原点 → 翻 y
-            let rect = CGRect(x: piece.placement.minX, y: CGFloat(height) - piece.placement.maxY,
-                              width: piece.placement.width, height: piece.placement.height)
-            ctx.draw(image, in: rect)
-        }
-        return ctx.makeImage()
     }
 }

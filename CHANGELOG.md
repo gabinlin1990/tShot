@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### 优化（合成 / 拼接 / 壁纸 / 紧致拷贝的整幅位图改走 mmap 画布：可 munmap 真释放，不再落 Malloc Large）
+
+- **`CanvasBuffer` 支持自定义位图布局 + 一次性渲染输出**：新增 `bitmapInfo`（默认仍是 `premultipliedLast` RGBA，原有画布 / 帧缓冲行为不变）与 `CanvasBuffer.renderImage(width:height:colorSpace:bitmapInfo:draw:)` —— 像素放进 mmap 临时文件画布、`makeRenderContext()` 建画布上的 `CGContext` 交给调用方画、`finishRender()` 后 `makeCGImage()` 零拷贝导出；建不出映射（极端尺寸）时退回旧做法（堆上 `CGContext(data: nil, bytesPerRow: 0)`，行为不变）。4K 整幅一张约 31.7MB，此前落在 `Malloc Large`，释放后系统也不回收；改后是文件映射的干净页，图释放即 `munmap` 还给系统
+- **以下整幅渲染点从 `CGContext(data: nil)` 换成 `CanvasBuffer.renderImage`（输出逐字节不变，色域沿用原来的 `PixelColorSpace` 透传）**：
+  - `MultiWindowCompose.compose`（多窗口平铺画布，整屏 / 4K）与 `MultiWindowCompose.maskedImage`（按遮罩出图，整屏冻结图尺寸）
+  - `CrossScreenCombine.compose`（跨屏拼图，多屏画布常接近整屏 4K）
+  - `ScreenCapturer.stitch`（跨屏选区拼接画布）
+  - `DesktopWallpaper.image`（桌面壁纸底板，整屏大图）
+  - `CGImageCompactCopy.make`（OCR 超时降级保留到结果浮窗关闭的紧致拷贝：保持 BGRA 预乘布局与源图色域，整屏选区 4K 约 31.7MB 常驻块改 mmap）
+- 评估后**不改**的整幅分配：`PixelBuffer(cgImage:)` / `ImageTranspose.transposed` / `OutputTransform.mirrorHorizontally` / `rotateClockwise` 的 `[UInt8]` 整幅数组（`PixelBuffer` 是值类型 `Equatable` / `Sendable`、按 `pixels` 数组读写，换 mmap 存储波及面大、风险高，留待单独评估）；`SelectionView.renderBitmap`（图层 `contents` 位图，CA 合成时仍会拷进自己的 backing store，且标注拖动每条事件都重画、每次建临时映射不划算）；`ThumbnailNotificationController.thumbnail`（最长边 ≤320px 小图）；`AnnotationPainter.drawMosaic` 取样小图（马赛克块尺寸）；`VisionOCRRecognizer.writeRawInput`（OCR helper 子进程内一次性，进程退出即释放）；`drawGaussianBlur`（CoreImage 路径）
+- 测试：`CanvasBufferTests` 98 → 110 项（`renderImage` DeviceRGB / P3 输出与旧堆上 context 逐字节一致、色域 / 位图布局透传、BGRA 预乘画布原始字节一致、零尺寸不回调绘制）；`MultiWindowCaptureTests` 107 → 109 项（`compose` / `maskedImage` 逐字节等值参照）；`CrossScreenCombineTests` 65 → 66 项、`CrossScreenStitchTests` 32 → 33 项（与旧堆上 context 逐字节一致）；`CGImageCompactCopyTests` 21 → 25 项（BGRA8 预乘布局、sRGB 色域、provider 字节数、原始字节与旧堆上 context 一致）；全量 79 组 / 9654 项，`bash scripts/test.sh --check-docs` 通过；`docs/TESTING.md` 已同步计数与说明
+  - 未验证：真机内存实测（只跑单测与逐字节等值对照，未量 `phys_footprint`）；`DesktopWallpaper` 无单测（依赖 AppKit / 当前桌面壁纸），仅类型检查通过
+
 ## [1.0.81] - 2026-12-29
 
 ### 修复（三个 helper 客户端的「异步写 stdin + 直接关管道」竞态换成串行写通道）

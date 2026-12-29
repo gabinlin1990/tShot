@@ -16,18 +16,6 @@ enum DesktopWallpaper {
               let wallpaper = CGImageSourceCreateImageAtIndex(source, 0, options),
               wallpaper.width > 0, wallpaper.height > 0 else { return nil }
 
-        // 壁纸底板沿用壁纸图的 RGB 色彩空间（P3 / ICC 壁纸不被压到 DeviceRGB）；非 RGB → DeviceRGB（旧行为）
-        guard let ctx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: PixelColorSpace.output(for: wallpaper),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.interpolationQuality = .high
-
         // aspect-fill：铺满画布、居中裁剪
         let scale = max(CGFloat(width) / CGFloat(wallpaper.width),
                         CGFloat(height) / CGFloat(wallpaper.height))
@@ -36,7 +24,12 @@ enum DesktopWallpaper {
         let rect = CGRect(x: (CGFloat(width) - drawWidth) / 2,
                           y: (CGFloat(height) - drawHeight) / 2,
                           width: drawWidth, height: drawHeight)
-        ctx.draw(wallpaper, in: rect)
-        return ctx.makeImage()
+        // 壁纸底板（整屏大图）放进 mmap 画布：可 munmap 真释放，不占堆；
+        // 色域沿用壁纸图的 RGB 色彩空间（P3 / ICC 壁纸不被压到 DeviceRGB）；非 RGB → DeviceRGB（旧行为）
+        return CanvasBuffer.renderImage(width: width, height: height,
+                                        colorSpace: PixelColorSpace.output(for: wallpaper)) { ctx in
+            ctx.interpolationQuality = .high
+            ctx.draw(wallpaper, in: rect)
+        }
     }
 }

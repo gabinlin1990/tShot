@@ -169,26 +169,20 @@ enum CrossScreenCombine {
         let sources = plan.placed.compactMap { item -> CGImage? in
             images.indices.contains(item.imageIndex) ? images[item.imageIndex] : nil
         }
-        guard let ctx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: PixelColorSpace.output(for: sources),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.interpolationQuality = .high
-        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
-        for item in plan.placed {
-            guard images.indices.contains(item.imageIndex) else { continue }
-            // placement 是左上原点像素；CGContext 是左下原点 → 翻 y
-            let rect = CGRect(x: item.placement.minX,
-                              y: CGFloat(height) - item.placement.maxY,
-                              width: item.placement.width,
-                              height: item.placement.height)
-            ctx.draw(images[item.imageIndex], in: rect)
+        // 输出位图放进 mmap 画布（可 munmap 真释放）：跨屏画布（多屏拼图，常接近整屏 4K）不进堆
+        return CanvasBuffer.renderImage(width: width, height: height,
+                                        colorSpace: PixelColorSpace.output(for: sources)) { ctx in
+            ctx.interpolationQuality = .high
+            ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            for item in plan.placed {
+                guard images.indices.contains(item.imageIndex) else { continue }
+                // placement 是左上原点像素；CGContext 是左下原点 → 翻 y
+                let rect = CGRect(x: item.placement.minX,
+                                  y: CGFloat(height) - item.placement.maxY,
+                                  width: item.placement.width,
+                                  height: item.placement.height)
+                ctx.draw(images[item.imageIndex], in: rect)
+            }
         }
-        return ctx.makeImage()
     }
 }
