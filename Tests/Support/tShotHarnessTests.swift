@@ -189,6 +189,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runRecordingOverlayTests(), 0, "录制叠加层断言有失败")
     }
 
+    func testRecordHelper() {
+        XCTAssertEqual(runRecordHelperTests(), 0, "录屏 helper 断言有失败")
+    }
+
     func testRecordingTrim() {
         XCTAssertEqual(runRecordingTrimTests(), 0, "录屏裁剪区间断言有失败")
     }
@@ -299,5 +303,9 @@ final class tShotHarnessTests: XCTestCase {
 
     func testWatermark() {
         XCTAssertEqual(runWatermarkTests(), 0, "水印断言有失败")
+    }
+
+    func testExportHelper() {
+        XCTAssertEqual(runExportHelperTests(), 0, "导出 helper（--export-helper 协议 / 生命周期 / 导出任务）断言有失败")
     }
 }

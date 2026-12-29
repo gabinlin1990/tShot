@@ -12,7 +12,38 @@
   - 隔离实测（探针进程，region 2000×1300：纵向形状 integral 326551 项 / 转置形状 436218 项；同一 workload = 方向未定轮试 8 帧 + 帧高抖动 8 帧，各跑 2 次）：旧实现 24 次重分配，workload 结束、scratch 释放后 `phys_footprint` +34.1 / +36.6MB（`vmmap`：8 块 `Malloc Large (empty)` 共 23.3MB resident）；新实现 2 次映射（先纵向容量、再长到转置容量），结束后 +0.81 / +0.81MB、无 `Malloc Large` 残留
   - 结果一致性：旧实现（d1df81d）与新实现差分对拍 11 个场景（向下 / hint 快路径 / 不等步长 / 顶底固定条带 / 宽帧 / 向上 / 向右 / 向左 / 帧高抖动 ×2）逐帧结果与最终画布像素摘要完全一致
   - 未做：积分图没从 `[Double]` 换成 `[Float]`（平方和量级 ~1e10，Float 24 位尾数不够，窗口方差做差会丢精度）；真机长截图取消后的端到端内存复测未做（本机锁屏 + 虚拟屏测量留待集成后统一跑）
-- 测试：`LongCaptureSessionTests` 98 → 116 项（`ScratchBuffer` 容量 / 不重映射不清数据 / 扩容零页 / `release` 归零可再申请；同一份 scratch 纵向 → 转置 → 切回纵向不重分配且结果与无 scratch 一致；`noteAppended` 增量平移、`invalidate()` 丢缓存后结果一致）；全量 72 组 / 9036 项；`docs/TESTING.md` 已同步计数与说明
+- 测试：`LongCaptureSessionTests` 98 → 116 项（`ScratchBuffer` 容量 / 不重映射不清数据 / 扩容零页 / `release` 归零可再申请；同一份 scratch 纵向 → 转置 → 切回纵向不重分配且结果与无 scratch 一致；`noteAppended` 增量平移、`invalidate()` 丢缓存后结果一致）；全量 74 组 / 9355 项；`docs/TESTING.md` 已同步计数与说明
+
+### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）
+
+- **遮罩叠加层的离屏位图改按所在窗口的色域渲染**：`SelectionView.renderBitmap` 原来写死 sRGB 画叠加层位图（标注 / 水印 / 工具栏等 chrome / 悬停气泡四层），而 `fe6cff4` 起 `MaskWindow.colorSpace` 跟随所在屏的显示器 ICC 色域；窗口色域与位图色域不一致时 CoreAnimation 在 `Layer::prepare_contents` 里做一次整幅色域转换复制（`CA::Render::copy_image` → `CGContextDrawImage`）——遮罩里一拖出选区，chrome 层位图（约 2240×1296@2x）就多复制一份，`Malloc Large (empty)` 多一块 11.1MiB（11,616,256B），拖选时峰值多 ~33MB、Esc 后残留多 ~11MB
+  - 改法：新增 `SelectionView.overlayBitmapColorSpace(for:)` 取视图所在窗口的色域（`window.colorSpace` → 回退 `window.screen.colorSpace` → 非 RGB / 拿不到时回退 sRGB），`renderBitmap` 用同色域建 8 位预乘 RGBA context（异常色域建不出 context 时回退 sRGB）；窗色域变了（换屏 / 视图晚于首次渲染才进窗口）清掉四层渲染键按新色域重画。颜色换算交给 CG/CA 的色彩管理，观感不变；历史编辑窗口（普通 NSWindow，默认色域随屏）同样按窗口色域画。`MaskWindow.colorSpace = screen.colorSpace` 保留不动
+  - 实测（本机解锁，主屏 display 5 1920×1080@2x，RV100mini ICC；临时带 env 钩子的 release 构建，拖选区 `0.1,0.15,0.7,0.75` → Esc，phys_footprint）：`d1df81d` 基线拖选 88.1~89.2 / Esc 后 34.5~35.1MB，`Malloc Large (empty)` 有 11.1M 块；修复后拖选 54.8~55.7 / Esc 后 23.4~24.2MB，无 11.1M 块；无拖选两者都是 54.0 / 22.2MB
+- 测试：无新增单测（AppKit 窗口色域行为），`bash scripts/test.sh --check-docs` 全量 72 组 / 9018 项通过；本次为真机端到端复测
+
+### 优化（GIF / HEIC 导出搬到一次性 helper 子进程，主进程不再扛整段导出缓冲）
+
+- **GIF / HEIC 动图导出（录后裁剪导出）改到一次性 helper 子进程里跑**：`RecordingTrimmer` 走 ImageIO 逐帧解码 + 整段编码缓冲，导出峰值随动图时长线性涨（实测 300 帧 960×540 GIF：进程内峰值 984MB，导完 5 秒后进程里还留着 984MB 不回落）。现在 GIF / HEIC 导出改成「输入文件 + 参数 → 输出文件」交给一次性子进程：同一个可执行文件 + 隐藏参数 `--export-helper` + 环境标记 `TSHOT_EXPORT_HELPER=1`（照 `--ocr-helper` / `--pin-helper` 的做法），主进程只发一行 JSON 请求、读 `progress` / `completed` / `failed` 事件；helper 导完就 exit，内存全还给系统
+  - 新增 `Capabilities/Recording/ExportHelperMessages.swift`（`ExportHelperRequest`：输入 / 输出路径、格式、保留段、原片元数据 + 请求校验 `validationFailure()`；`ExportHelperMessage`：progress / completed / failed；JSON Lines `ExportHelperWire` + 增量切行 `ExportHelperLineSplitter` / `ExportHelperMessageBuffer`，坏行自动跳过）、`ExportHelper.swift`（`shouldRun` / `runAsHelperAndExit` + `ExportHelperServer`：读 stdin 请求行 → 跑 `ExportHelperJob.execute`（就是 `RecordingTrimmer.trimmed`）→ 写终态事件后退出；stdout 进度按 5% 节流）、`ExportHelperClient.swift`（`RecordingExport.trimmed`：GIF / HEIC 走 helper，MP4 / HEVC 仍在本进程；`ExportHelperClient` 管进程拉起 / 读事件 / 失败清理）
+  - **生命周期**：一次导出起一个 helper；主进程把请求写成一行 JSON 进 stdin 并保持管道开着；helper 终态写出后立即 exit(0)；取消 / 主进程退出时关 stdin（helper 读到 EOF 立刻删半成品退出）+ SIGTERM，0.5s 仍未退升级 SIGKILL；helper 崩溃 / 没吐终态就退出 / 输出解析不出终态 → `RecordingError.trimFailed("导出子进程出错。")`，主进程删掉输出路径上的半成品；helper 回报的 `failed` 内层文案原样包进 `RecordingError.trimFailed`（失败提示与原来一致）；取消抛 `CancellationError`；「全程不裁剪」照旧原样返回、不拉 helper
+  - `RecordingTrimmer.trimmed` 增加可选 `destination`（helper 指定输出路径）与 `onProgress`（GIF / HEIC 逐帧上报 0...1），默认参数下行为不变；`RecordingFlowController+Preview` 改调 `RecordingExport.trimmed`（预览窗「正在裁剪…」禁用态、失败弹窗、保存面板流程不变）
+  - 实测（headless harness：同一份 GIF、同一区间，本机 `phys_footprint`；`main_peak` = 主进程峰值，`helper_peak` = helper 子进程自身峰值）：
+    - 60 帧 640×360 GIF（7.5MB，裁 0.5–5.5s）：进程内 3.0 → **85.2** → 导完 5s 后 85.0MB；走 helper 主进程 3.0 → **3.8** → 3.8MB（helper 峰值 85.8MB，导完退出）
+    - 300 帧 960×540 GIF（76.8MB，裁 1.0–29.0s）：进程内 3.2 → **984.2** → 导完 5s 后 984.0MB；走 helper 主进程 3.1 → **4.0** → 3.9MB（helper 峰值 984.3MB，导完退出）
+    - 两条路径导出的元数据一致（duration 28.0 / frames 280），耗时相当（约 3:49 vs 3:44）
+  - 新增 2 条文案（`导出子进程出错。` / `导出请求无效。`）并补齐 9 份译文表（914 → 916 条）
+  - 测试：新增 `ExportHelperTests` 159 项（协议编解码 / 切行 / 校验 / 任务与进程内同口径 / 假 helper 脚本的各失败与取消路径 / `scripts/test.sh` 里测试可执行文件自己当真 helper 的进程级端到端），全量 73 组 / 9177 项；`docs/TESTING.md` 已同步
+  - 未验证：沙盒内 App 走完整录屏 → 预览 → 裁剪的 GUI 流程（只跑了 headless harness 与 CLI 端到端，App 内 helper 子进程的沙盒继承未实测）；`xcodebuild test`（本组进程级 e2e 在 XCTest 宿主下自动跳过）；录制期的 `AnimatedImageVideoWriter`（`GIFVideoWriter.swift`，实时帧流不是文件→文件）仍在主进程，不在本次 helper 范围
+
+### 优化（录屏主体搬进 helper 子进程，停止录制后内存全还给系统）
+
+- **`ScreenRecorder`（SCStream + AVAssetWriter + 音频混合 + 摄像头画中画）整体搬到 helper 子进程**：新增 `Capabilities/Recording/RecordHelper.swift`（`--record-helper` + `TSHOT_RECORD_HELPER=1`，照 `--pin-helper` / `--ocr-helper` 的做法：同一个可执行文件在 `main.swift` 里起 accessory 的 `NSApplication`）；每段录制由主进程拉起一个 helper，停止 / 取消收尾完成后主进程关掉它的 stdin（helper 读到 EOF 即退；会话结束 1.5s 后也会自行退出，防主进程漏关留孤儿）。主进程只保留控制条 / 状态栏计时 / 录屏区红框 / 点击光圈 / 实时标注工具条 / 按键监听 / 音量表 / 录后预览与保存面板，`RecordingFlowController` 把 `ScreenRecorder.live(overlay:)` 换成 `RecordHelperClient.live(overlay:)`（属性 / 方法同名同语义：`start` / `stop` / `cancel` / `pause` / `resume` / `isRecording` / `isPaused` / `onAudioLevel` / `onStreamFailure` / 麦克风·摄像头降级原因）
+- **IPC**：新增 `Capabilities/Recording/RecordHelperMessages.swift`（纯逻辑可单测）——`RecordHelperMessage`（command：start / stop / cancel / pause / resume / overlay / shutdown；event：startResult / stopResult / cancelDone / streamFailure / audioLevel）+ JSON Lines `RecordHelperWire` + 增量切行 `RecordHelperLineBuffer`；`RecordHelperErrorPayload` 把 `RecordingError` / 启动取消 / 未知错误跨进程往返（取消单列 kind，`ScreenRecorder.isCancellation` 照旧认）；`RecordingError` 新增 `.helperUnavailable`（文案「录屏进程意外退出：%@」+ 9 份译文表 914 → 915 条）；`RecordingRegion` / `RecordingOptions` / `RecordingResult` / `RecordingPixelSize` / `RecordingQuality` / `KeystrokeEntry` 补 Codable；`ScreenRecorder` 的启动取消错误提成两边共用的 `RecordingCancelledError`
+- **失败兜底**：`RecordHelperSessionState`（主进程侧会话状态机，纯逻辑可单测）镜像 ScreenRecorder 生命周期（idle / starting / recording / stopping）、按请求 id 配对回应、支持启动中并发 stop / cancel；helper 崩溃 / 被 kill 时在途 start / stop 以 `.helperUnavailable` 失败，录制中额外回调 `onStreamFailure` → 流程照旧走停止收尾 → 删临时文件 → 弹一次「录屏失败：录屏进程意外退出…」；主进程退出（`applicationWillTerminate` → `RecordingFlowController.shutdownHelper()`）关 stdin + terminate，绝不留在录屏的孤儿进程
+- **叠加层同步**：实时标注 / 键盘按键仍由主进程 UI 产生，`RecordingOverlayState` 新增 `onChange` / `exportedContent()` / `applyRemoteContent(...)`，主进程变化即用 `overlay` 命令同步给 helper（`start` 命令也带一份当前快照，防先于 start 的变化丢失）；摄像头画面由 helper 自己的 `AVCaptureCameraCapture` 采集写进 helper 的 overlay、不过管道（不传像素），`applyRemoteContent` 保留本进程摄像头帧
+- **留在主进程的（说明）**：录后预览窗（`AVPlayer` + 裁剪 UI）没搬——录制已结束、临时文件已在磁盘上，留在主进程少一套跨进程文件 / 播放控制；控制条 / 状态栏 / 红框 / 点击光圈 / 实时标注工具条 / 按键监听 / 音量表都是纯 UI，本来就不在 `ScreenRecorder` 里
+- **测试**：新增 `Tests/Capabilities/Recording/RecordHelperTests.swift` 160 项（消息往返、增量切行、错误载荷、会话状态机、overlay 导出 / 应用与 onChange 回调）；全量 74 组 / 9337 项（并入 main 后与 export-helper 的 159 项相加）；`docs/TESTING.md` 已同步计数与说明
+- **真机端到端（解锁单屏 4K）**：全屏 4K 录制（4096×2304 / 88 帧，解帧正常）、选区录制 + 暂停 / 恢复（11.10s / 155 帧，暂停 2s 正确扣除）、取消（无成品文件、不残留录制状态）、录制中 `kill -9` helper（弹错误窗，关掉后可恢复再录）均通过；`phys_footprint`：全屏 4K 主进程录制中 156 → 96MB、helper 峰值 80 / 稳态 68MB、停后 1s 23.7MB（进程内基线 27.5MB）；选区 1920×1080 主进程 68 → 60MB、helper 25MB、停后 1s 残留 42.2MB vs 进程内基线 35.9MB（单次样本，偏高约 6MB）；**未覆盖**：麦克风 / 摄像头 TCC 授权在 helper 里的表现（端到端用 safe options 关掉了）、锁屏与多屏场景
 
 ### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
 

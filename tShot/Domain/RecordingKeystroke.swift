@@ -3,7 +3,7 @@ import CoreText
 import Foundation
 
 /// 一次按键显示条目的纯数据（不含 AppKit 类型，可单测）。
-struct KeystrokeEntry: Equatable, Sendable {
+struct KeystrokeEntry: Codable, Equatable, Sendable {
     /// 已经拼好的显示文字，例如 "⌘ C"、"Space"、"⇧ A"
     var label: String
     /// 按下时刻（用于淡出 / 过期）

@@ -1,5 +1,12 @@
 import Foundation
 
+// 导出 helper 子进程入口：与 App 的 `main.swift` 同样最先判断、必须在任何测试代码之前。
+// 单测把同一个测试可执行文件当真正的 helper 拉起（`--export-helper` + `TSHOT_EXPORT_HELPER=1`），
+// 端到端验证请求 → RecordingTrimmer → 终态事件 → 退出这条链路（Xcode 的 XCTest 宿主不会走到这里）。
+if ExportHelper.shouldRun() {
+    ExportHelper.runAsHelperAndExit()
+}
+
 // 测试入口：swiftc 要求顶层语句只在 main.swift 里。
 // 新增测试组：把 runXxxTests 加进数组（顺序即运行/打印顺序）→ 在 tShotHarnessTests 加一个 testXxx()。
 private let testRunners: [() -> Int] = [
@@ -19,12 +26,14 @@ private let testRunners: [() -> Int] = [
     runL10nTooltipTests,
     runRecordingTests, runRecordingAudioTests, runRecordingTimelineTests,
     runRecordingOverlayTests,
+    runRecordHelperTests,
     runShelfStoreTests, runCrossScreenComposeTests, runCrossScreenStitchTests,
     runCrossScreenCombineTests, runMultiWindowCaptureTests,
     runPinOpacityTests, runOutputPreferencesTests, runOutputFormatTests,
     runThumbnailNotificationTests, runHotKeyConflictTests, runHotKeyRecordingArbiterTests, runHotKeyApplyTests, runConfigRobustnessTests,
     runLaunchGuideDiagnosticsTests, runUpdateTests, runWindowCapturePickerTests,
     runRecordingTrimTests, runRecordingTrimExportTests,
+    runExportHelperTests,
     runOutputTransformTests, runFileNameTemplateTests, runColorToolsTests,
     runVersionedSnapshotStoreTests, runSettingsFormLayoutTests, runTranslationTests,
     runAutomationCommandTests,
