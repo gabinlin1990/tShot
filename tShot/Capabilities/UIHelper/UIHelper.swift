@@ -35,6 +35,7 @@ enum UIHelper {
         let app = NSApplication.shared
         // 不留 Dock 图标 / 菜单栏，只当窗口宿主（与其它 helper 一致）
         app.setActivationPolicy(.accessory)
+        AppearanceSync.start()
         let server = UIHelperServer()
         // 强引用保活到 app.run() 返回（ARC 可能提前放掉只用过一次的局部变量）
         withExtendedLifetime(server) {
@@ -570,6 +571,11 @@ final class UIHelperServer: NSObject {
         observers.append(center.addObserver(forName: StatusBarVisibility.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             // 状态栏图标归主进程管
             self?.send(UIHelperMessage(event: .statusBarVisibilityChanged))
+        })
+        observers.append(center.addObserver(forName: AppearanceSetting.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            // 设置窗改了外观：helper 自己先应用深浅并重画，再让主进程同步浮层、转告贴图 / 录屏 helper
+            AppearanceSync.applyAndRedraw()
+            self?.send(UIHelperMessage(event: .appearanceChanged))
         })
     }
 

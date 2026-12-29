@@ -232,6 +232,12 @@ final class RecordingFlowController {
     }
 
     /// 本次流程的 helper 客户端（一次流程一个）；回调（控制条操作 / 预览保存丢弃 / helper 意外退出）在这里接上
+    /// 外观设置变化：转给已拉起的录屏 helper（控制条 / 预览等窗口按新深浅重画）
+    func appearanceDidChange() {
+        helper?.appearanceDidChange()
+        if recorder !== helper { recorder?.appearanceDidChange() }
+    }
+
     private func helperClient() -> RecordHelperClient {
         if let helper { return helper }
         let client = RecordHelperClient(overlay: RecordingOverlayState())

@@ -9,6 +9,7 @@ func resetSharedTestDefaults() {
     d.removeObject(forKey: SelectionShortcuts.defaultPersistenceKey)
     d.removeObject(forKey: ColorCopyFormatStore.defaultPersistenceKey)
     d.removeObject(forKey: StatusBarVisibility.defaultsKey)
+    d.removeObject(forKey: AppearancePreferencesStore.persistenceKey)
     SelectionShortcuts.reloadFromDefaults()
 }
 

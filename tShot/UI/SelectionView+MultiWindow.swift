@@ -186,14 +186,14 @@ extension SelectionView {
                 NSColor(srgbRed: 0.20, green: 0.56, blue: 1.00, alpha: opaque ? 1.0 : 0.95).setFill()
                 fill.fill()
                 if palette.options.increaseContrast {
-                    palette.textPrimary.setStroke()
+                    palette.textOnAccentColor.setStroke()
                     fill.lineWidth = 1
                     fill.stroke()
                 }
             }
             let text = NSAttributedString(string: button.mode.title, attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: selected ? .semibold : .regular),
-                .foregroundColor: selected ? palette.textPrimary : palette.textSecondary
+                .foregroundColor: selected ? palette.textOnAccentColor : palette.textSecondary
             ])
             let size = text.size()
             text.draw(at: CGPoint(x: button.rect.midX - size.width / 2,

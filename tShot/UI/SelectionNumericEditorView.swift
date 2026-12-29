@@ -15,6 +15,8 @@ final class SelectionNumericEditorView: NSView, NSTextFieldDelegate {
 
     let layout: SelectionNumericEditLayout
     private var fields: [SelectionNumericEdit.Field: NSTextField] = [:]
+    /// 当前提亮的字段（换深浅外观时重刷底色 / 文字色用）
+    private var activeField: SelectionNumericEdit.Field?
 
     init(layout: SelectionNumericEditLayout, values: SelectionNumericEdit.Values) {
         self.layout = layout
@@ -26,7 +28,7 @@ final class SelectionNumericEditorView: NSView, NSTextFieldDelegate {
             field.isBordered = false
             field.isBezeled = false
             field.drawsBackground = false
-            field.textColor = .white
+            field.textColor = PanelStyle.currentPalette.textPrimary
             field.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             field.alignment = .right
             field.focusRingType = .none
@@ -89,14 +91,27 @@ final class SelectionNumericEditorView: NSView, NSTextFieldDelegate {
 
     /// 当前正在编辑的字段提亮底色（焦点看得见），其余恢复常态
     private func highlightActiveField(_ field: SelectionNumericEdit.Field) {
+        activeField = field
+        applyFieldColors()
+    }
+
+    /// 按当前调色板刷输入框底色 / 文字色（深浅外观切换时也走这里）
+    private func applyFieldColors() {
+        let palette = PanelStyle.currentPalette
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (key, control) in fields {
-            let active = key == field
-            let palette = PanelStyle.currentPalette
+            let active = key == activeField
+            control.textColor = palette.textPrimary
             control.layer?.backgroundColor = (active ? palette.buttonHoverFillColor : palette.buttonFillColor).cgColor
         }
         CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyFieldColors()
+        needsDisplay = true
     }
 
     /// 直接点某个输入框（没走 Tab）时也同步焦点高亮

@@ -294,6 +294,11 @@ final class PinManager {
 
     /// helper 退出（空退出 / 被关掉 / 启动失败）：它的窗口也没了，镜像不能留；
     /// 下次贴图重新拉起一个 helper
+    /// 外观设置变化：转给贴图 helper（已开着贴图时即时换深 / 浅）
+    func appearanceDidChange() {
+        client?.send(PinHelperMessage(command: .appearanceChanged))
+    }
+
     private func handleHelperExit(from exited: PinHelperClient) {
         // 只处理「退出的那个」客户端：万一已经换成新的 helper，别把新镜像一起清掉
         guard client === exited else { return }

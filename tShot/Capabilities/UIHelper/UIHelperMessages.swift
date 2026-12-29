@@ -94,6 +94,8 @@ struct UIHelperMessage: Codable, Equatable {
         case statusBarVisibilityChanged
         /// 设置窗改了界面语言：主进程重建菜单文案
         case languageChanged
+        /// 设置窗改了外观（跟随系统 / 浅色 / 深色）：主进程应用深浅、重画浮层并转告贴图 / 录屏 helper
+        case appearanceChanged
         /// 设置里调了暂存源图容量上限：主进程立刻按预算清理
         case enforceSourceBudget
         /// 设置里关掉「授权后自动继续」：主进程取消等待中的恢复

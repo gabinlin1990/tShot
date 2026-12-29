@@ -178,7 +178,7 @@ private final class ThumbnailNotificationView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         progressLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
-        progressLayer.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.34).cgColor
+        progressLayer.backgroundColor = PanelStyle.currentPalette.textPrimary.withAlphaComponent(0.34).cgColor
         progressLayer.cornerRadius = 1
         progressLayer.isHidden = true
         layer?.addSublayer(progressLayer)
@@ -189,6 +189,12 @@ private final class ThumbnailNotificationView: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        progressLayer.backgroundColor = PanelStyle.currentPalette.textPrimary.withAlphaComponent(0.34).cgColor
+        needsDisplay = true
     }
 
     private func refreshAccessibility() {
@@ -294,7 +300,7 @@ private final class ThumbnailNotificationView: NSView {
         if isHovered {
             // 悬停：整块轻微提亮 + 边框更亮（提示可点击）
             let path = PanelStyle.panelPath(in: bounds, borderWidth: palette.borderWidth)
-            NSColor(calibratedWhite: 1, alpha: palette.options.reduceTransparency ? 0.10 : 0.05).setFill()
+            palette.hoverOverlayColor.setFill()
             path.fill()
             palette.borderColor.setStroke()
             path.lineWidth = palette.borderWidth
@@ -305,7 +311,7 @@ private final class ThumbnailNotificationView: NSView {
         let thumbRect = ThumbnailNotificationLayout.thumbnailRect(in: bounds)
         if let image, thumbRect.width > 0, thumbRect.height > 0 {
             let box = NSBezierPath(roundedRect: thumbRect, xRadius: 6, yRadius: 6)
-            NSColor(calibratedWhite: 0, alpha: palette.options.reduceTransparency ? 0.55 : 0.35).setFill()
+            palette.wellFillColor.setFill()
             box.fill()
 
             let imageSize = CGSize(width: image.width, height: image.height)
@@ -355,17 +361,18 @@ private final class ThumbnailNotificationView: NSView {
     private func drawEditButton() {
         let rect = ThumbnailNotificationLayout.editButtonRect(in: bounds)
         guard rect.width > 0, rect.height > 0 else { return }
+        let palette = PanelStyle.currentPalette
         let path = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-        NSColor(calibratedWhite: 1, alpha: isHovered ? 0.30 : 0.20).setFill()
+        (isHovered ? palette.buttonHoverFillColor : palette.buttonFillColor).setFill()
         path.fill()
-        NSColor(calibratedWhite: 1, alpha: 0.34).setStroke()
+        palette.borderColor.setStroke()
         path.lineWidth = 1
         path.stroke()
 
         let title = L10n.t("编辑", "Edit")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.95)
+            .foregroundColor: palette.textPrimary
         ]
         let size = (title as NSString).size(withAttributes: attributes)
         (title as NSString).draw(at: CGPoint(x: rect.midX - size.width / 2,

@@ -76,6 +76,12 @@ final class PinHelperClient {
         }
     }
 
+    /// 外观设置变化：通知已运行的贴图 helper 重新应用外观并重画贴图窗（没跑就不发，下次拉起会读同一份设置）
+    func appearanceChanged() {
+        guard process.isRunning else { return }
+        send(PinHelperMessage(command: .appearanceChanged))
+    }
+
     /// 发一条命令给 helper（主线程调用；排进写通道 FIFO，写失败 / 已关闭直接丢弃 —— helper 已经没了就交给 `onExit` 清理）
     func send(_ message: PinHelperMessage) {
         stdin.send(PinHelperWire.encode(message))

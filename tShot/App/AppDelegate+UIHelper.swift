@@ -70,6 +70,12 @@ extension AppDelegate {
             // 触发主进程里观察 L10n.didChangeNotification 的那些（菜单文案等）
             NotificationCenter.default.post(name: L10n.didChangeNotification, object: nil)
             return nil
+        case .appearanceChanged:
+            // 设置窗改了外观（ui-helper 已写入共享设置）：主进程应用深浅 + 重画浮层，再转告贴图 / 录屏 helper
+            AppearanceSync.applyAndRedraw()
+            PinManager.shared.appearanceDidChange()
+            recordingFlow.appearanceDidChange()
+            return nil
         case .enforceSourceBudget:
             _ = ShelfStore().enforceSourceBudget()
             return nil

@@ -81,6 +81,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         terminateOtherInstances()
+        // 外观（跟随系统 / 浅色 / 深色）：把持久化模式应用到 NSApp 并开始监听系统深浅色切换
+        AppearanceSync.start()
         setupMainMenu()
         setupUIHelper()
 

@@ -428,6 +428,11 @@ final class RecordHelperClient {
         stdin.send(RecordHelperWire.encode(message))
     }
 
+    /// 外观设置变化：通知已拉起的录屏 helper 重新应用外观并重画控制条 / 预览等窗口
+    func appearanceDidChange() {
+        sendIfRunning(RecordHelperMessage(command: .appearanceChanged))
+    }
+
     /// 只发给已经拉起的 helper（关窗口 / 更新倒计时这类命令不为了发它去冷启动一个进程）
     private func sendIfRunning(_ message: RecordHelperMessage) {
         guard launched, !exited, !closedByUs else { return }

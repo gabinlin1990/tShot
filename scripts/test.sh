@@ -187,6 +187,7 @@ swiftc -O \
   tShot/Domain/ThumbnailNotificationLayout.swift \
   tShot/Domain/ThumbnailDismissState.swift \
   tShot/Domain/PanelStyle.swift \
+  tShot/Domain/AppearanceMode.swift \
   tShot/Domain/HotKeyConflict.swift \
   tShot/Domain/LaunchAtLoginStore.swift \
   tShot/Domain/FirstLaunchGuide.swift \
@@ -249,6 +250,7 @@ swiftc -O \
   Tests/Domain/L10nTooltipTests.swift \
   Tests/Domain/AccessibilityItemsTests.swift \
   Tests/Domain/AccessibilityAuditTests.swift \
+  Tests/Domain/AppearanceThemeTests.swift \
   Tests/Capabilities/Recording/RecordingTests.swift \
   Tests/Capabilities/Recording/RecordingStartConcurrencyTests.swift \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \
