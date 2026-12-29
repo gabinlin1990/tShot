@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 修复（OCR 超时降级后不再拖住整屏快照 32MB）
+
+- **OCR 超时降级留下的选区图改存紧致拷贝**：`OCRSelectionService.recognizeWithFallback` 超时降级时 `fallbackCropped` 原先直接存 `box.current`——那是整屏冻结快照 `cropping(to:)` 出来的裁剪图，与整屏 IOSurface 共用 provider（4K 约 32MB），结果浮窗不关就一直释放不掉（「精确档超时降级」是默认路径，属常态）。现在降级时先经新增的 `Domain/CGImageCompactCopy.swift` 把选区图拷成只含选区像素的独立位图（BGRA 8 位预乘、沿用源图色彩空间，逐像素一致；拷贝失败才退回原图）再存，整屏快照随遮罩 / 识别任务释放；「精确识别」重试、复制 / 翻译（用结果文本）行为不变
+- **`OCRHelper` 读整张 RGBA 输入改 `.mappedIfSafe`**：helper 子进程加载 `input.rgba`（一张 4K 选区十几 MB）不再整份读进自己的堆，改文件映射按页读
+- **`CaptureFlowController` 入库后放掉整屏源图引用**：`performConfirmAction` / `saveToDirectory` / `promptSave` 里的 `sourceImage`（未标注时就是冻结快照 `previewImage`，4K 约 32MB IOSurface）只在 `addToShelf` 写可编辑文档时用，入库后置 nil，后续自动保存 / 缩略通知不再攥着整屏快照（调用方 `result.sourceImage` 那份引用未动）
+- 测试：新增 `CGImageCompactCopyTests` 21 项；全量 75 组 / 9358 项；`docs/TESTING.md` 已同步
+- 未验证：真机内存读数；OCR 降级 → 点「精确识别」的端到端 UI 流程（单测只覆盖紧致拷贝函数与降级留图语义）
+
 ## [1.0.80] - 2026-12-29
 
 ### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）

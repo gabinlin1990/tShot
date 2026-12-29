@@ -144,7 +144,11 @@ final class OCRSelectionService {
                     let fastResult = try await Self.recognize(box, options: fastOptions)
                     OCRProgressHUD.shared.hide()
                     self.pendingAccurateTask = accurateTask
-                    self.fallbackCropped = box.current
+                    // 降级留下的选区图要一直留到结果浮窗关闭（用户可能开着不关）：
+                    // `box.current` 是整屏冻结快照裁出来的（与整屏 IOSurface 共用 provider，4K 约 32MB），
+                    // 直接存它会让整屏快照跟着浮窗一起挂着；先拷成只含选区像素的紧致位图再存
+                    // （拷贝失败才退回原图，保证「精确识别」重试仍可用）
+                    self.fallbackCropped = box.current.map { CGImageCompactCopy.make(from: $0) ?? $0 }
                     self.fallbackOptions = options
                     self.present(text: fastResult.displayText, level: .fast, screen: screen,
                                  canRefine: true, linkURL: fastResult.openableURL,

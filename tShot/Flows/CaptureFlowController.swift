@@ -1562,6 +1562,10 @@ final class CaptureFlowController {
         let preferences = OutputPreferencesStore.load()
         let action = forcedAction ?? preferences.confirmAction
         let output = (image: image, pointSize: pointSize)
+        // 整屏源图（完全未标注时用的就是冻结快照的 previewImage，4K 约 32MB IOSurface）只在「入库
+        // 写可编辑文档」时用：放可变局部，入库后立刻置 nil —— 后面的自动保存（PNG 编码）/ 缩略通知
+        // 都不再用它，别让整屏快照跟着这一帧的异步栈继续挂着
+        var pendingSourceImage = sourceImage
 
         switch action {
         case .copy:
@@ -1574,7 +1578,8 @@ final class CaptureFlowController {
                 return
             }
             let entryID = await addToShelf(image: output.image, pointSize: output.pointSize, pngData: pngForShelf,
-                                           document: document, sourceImage: sourceImage)
+                                           document: document, sourceImage: pendingSourceImage)
+            pendingSourceImage = nil
             let autoSaved = await autoSave(image: output.image, preferences: preferences)
             notify(image: output.image, action: .copy, autoSavedURL: autoSaved,
                    editEntryID: document == nil ? nil : entryID)
@@ -1583,17 +1588,18 @@ final class CaptureFlowController {
             PinManager.shared.pin(image: image, pointSize: pointSize, near: screenRect)
             captureLogger.info("已贴图: \(image.width)×\(image.height)")
             let entryID = await addToShelf(image: image, pointSize: pointSize,
-                                           document: document, sourceImage: sourceImage)
+                                           document: document, sourceImage: pendingSourceImage)
+            pendingSourceImage = nil
             let autoSaved = await autoSave(image: image, preferences: preferences)
             notify(image: image, action: .pin, autoSavedURL: autoSaved,
                    editEntryID: document == nil ? nil : entryID)
 
         case .saveToDirectory:
             await saveToDirectory(image: output.image, pointSize: output.pointSize, preferences: preferences,
-                                  document: document, sourceImage: sourceImage)
+                                  document: document, sourceImage: pendingSourceImage)
 
         case .save:
-            _ = await promptSave(image, pointSize: pointSize, document: document, sourceImage: sourceImage)
+            _ = await promptSave(image, pointSize: pointSize, document: document, sourceImage: pendingSourceImage)
         }
     }
 
@@ -1604,6 +1610,8 @@ final class CaptureFlowController {
                                  sourceImage: CGImage? = nil) async {
         let current = prepareDirectoryPreferences(preferences)
         let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
+        // 整屏源图只给 addToShelf（存可编辑文档）用；入库后置 nil，后面的缩略通知别再攥着整屏快照
+        var pendingSourceImage = sourceImage
         do {
             let url = try await CaptureOutputWork.autoSave(image, in: directory,
                                                            format: current.imageFormat,
@@ -1612,7 +1620,8 @@ final class CaptureFlowController {
                                                            context: naming)
             captureLogger.info("已保存到默认目录: \(url.path, privacy: .private)（\(image.width)×\(image.height)）")
             let entryID = await addToShelf(image: image, pointSize: pointSize,
-                                           document: document, sourceImage: sourceImage)
+                                           document: document, sourceImage: pendingSourceImage)
+            pendingSourceImage = nil
             notify(image: image, action: .saveToDirectory, savedURL: url,
                    editEntryID: document == nil ? nil : entryID)
         } catch {
@@ -1963,6 +1972,8 @@ final class CaptureFlowController {
 
         let finalImage = image
         let finalPointSize = pointSize
+        // 整屏源图只给 addToShelf（写可编辑文档）用；入库后置 nil，别让缩略通知跟着攥住整屏快照
+        var pendingSourceImage = sourceImage
 
         // 遮罩是 screenSaver 层级，会盖住系统面板 → 先隐藏（暂停焦点看门狗，免得把焦点从保存面板抢回遮罩），取消 / 写失败后再恢复
         MaskFocusKeeper.shared.stop()
@@ -1994,7 +2005,8 @@ final class CaptureFlowController {
                 }
                 captureLogger.info("已保存到: \(url.path, privacy: .private)（\(finalImage.width)×\(finalImage.height)）")
                 let entryID = await addToShelf(image: finalImage, pointSize: finalPointSize,
-                                               document: document, sourceImage: sourceImage)
+                                               document: document, sourceImage: pendingSourceImage)
+                pendingSourceImage = nil
                 notify(image: finalImage, action: .save, savedURL: url,
                        editEntryID: document == nil ? nil : entryID)
                 return .saved
