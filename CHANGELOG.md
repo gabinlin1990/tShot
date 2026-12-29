@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（遮罩里拖出选区时不再多复制一份 11.6MB 色域转换位图）
+
+- **遮罩叠加层的离屏位图改按所在窗口的色域渲染**：`SelectionView.renderBitmap` 原来写死 sRGB 画叠加层位图（标注 / 水印 / 工具栏等 chrome / 悬停气泡四层），而 `fe6cff4` 起 `MaskWindow.colorSpace` 跟随所在屏的显示器 ICC 色域；窗口色域与位图色域不一致时 CoreAnimation 在 `Layer::prepare_contents` 里做一次整幅色域转换复制（`CA::Render::copy_image` → `CGContextDrawImage`）——遮罩里一拖出选区，chrome 层位图（约 2240×1296@2x）就多复制一份，`Malloc Large (empty)` 多一块 11.1MiB（11,616,256B），拖选时峰值多 ~33MB、Esc 后残留多 ~11MB
+  - 改法：新增 `SelectionView.overlayBitmapColorSpace(for:)` 取视图所在窗口的色域（`window.colorSpace` → 回退 `window.screen.colorSpace` → 非 RGB / 拿不到时回退 sRGB），`renderBitmap` 用同色域建 8 位预乘 RGBA context（异常色域建不出 context 时回退 sRGB）；窗色域变了（换屏 / 视图晚于首次渲染才进窗口）清掉四层渲染键按新色域重画。颜色换算交给 CG/CA 的色彩管理，观感不变；历史编辑窗口（普通 NSWindow，默认色域随屏）同样按窗口色域画。`MaskWindow.colorSpace = screen.colorSpace` 保留不动
+  - 实测（本机解锁，主屏 display 5 1920×1080@2x，RV100mini ICC；临时带 env 钩子的 release 构建，拖选区 `0.1,0.15,0.7,0.75` → Esc，phys_footprint）：`d1df81d` 基线拖选 88.1~89.2 / Esc 后 34.5~35.1MB，`Malloc Large (empty)` 有 11.1M 块；修复后拖选 54.8~55.7 / Esc 后 23.4~24.2MB，无 11.1M 块；无拖选两者都是 54.0 / 22.2MB
+- 测试：无新增单测（AppKit 窗口色域行为），`bash scripts/test.sh --check-docs` 全量 72 组 / 9018 项通过；本次为真机端到端复测
+
 ### 优化（复制到剪贴板后不再每张常驻 +24.5MB）
 
 - **截图 PNG / TIFF 编码改走「临时文件 + mmap」，编码缓冲不再落进进程堆**：`ScreenshotOutput.encode` / `pngData` / `tiffData` 原先用 `CGImageDestinationCreateWithData` + `NSMutableData` 在进程里编码（单份 4K PNG ~12.2MB / TIFF ~11.5MB），再 `as Data` 桥接整幅拷一份；写剪贴板时 NSPasteboard 会按引用 retain 这份 Data（系统行为，直到剪贴板内容被替换），但替换后释放的 ~12MB 级大块留在 `Malloc Large (empty)` 里既不还系统也不被下一张复用（`malloc_zone_pressure_relief` 返回 0、`leaks` 0）——**每张 4K 截图进程 footprint 永久 +~24.5MB**（实测 6 连拍：19.0 → 63.5 → 88.2 → 112.6 → 137.6 → 141.7 → 166.0MB）
