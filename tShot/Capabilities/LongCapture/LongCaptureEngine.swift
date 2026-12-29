@@ -405,7 +405,9 @@ final class LongCaptureEngine: @unchecked Sendable {
                 return image.cropping(to: pixelRect)
             }
         }
-        let buffer = takeFrameBuffer(width: targetWidth, height: targetHeight)
+        // 帧缓冲沿用流帧的 RGB 色彩空间（P3 屏幕保持 P3）；帧没带色彩信息 → DeviceRGB（旧行为）
+        let buffer = takeFrameBuffer(width: targetWidth, height: targetHeight,
+                                     colorSpace: PixelColorSpace.output(for: frame.payload))
         guard StreamFrameImage.draw(frame.payload, into: buffer, crop: crop) else { return nil }
         return buffer
     }
@@ -652,12 +654,13 @@ final class LongCaptureEngine: @unchecked Sendable {
                                              horizontal: horizontal)
     }
 
-    /// 取一块可用的 mmap 帧缓冲：优先复用上一轮退下来的 scratch（同尺寸），没有就新建
-    private func takeFrameBuffer(width: Int, height: Int) -> CanvasBuffer {
+    /// 取一块可用的 mmap 帧缓冲：优先复用上一轮退下来的 scratch（同尺寸且同色彩空间），没有就新建
+    private func takeFrameBuffer(width: Int, height: Int, colorSpace: CGColorSpace) -> CanvasBuffer {
         let scratch = frameScratch
         frameScratch = nil
-        if let scratch, scratch.width == width, scratch.maxRows == height { return scratch }
-        return CanvasBuffer(width: width, maxRows: height)
+        if let scratch, scratch.width == width, scratch.maxRows == height,
+           scratch.colorSpace == colorSpace { return scratch }
+        return CanvasBuffer(width: width, maxRows: height, colorSpace: colorSpace)
     }
 
     /// 取一块帧缓冲并把新帧画进去（轮询抓帧：`CGImage` 入口）
@@ -665,14 +668,17 @@ final class LongCaptureEngine: @unchecked Sendable {
         let width = image.width
         let height = image.height
         guard width > 0, height > 0 else { return nil }
-        let buffer = takeFrameBuffer(width: width, height: height)
+        // 帧缓冲沿用抓屏图的 RGB 色彩空间（P3 屏幕保持 P3），`replace(with:)` 用同一色域画进去不做转换
+        let buffer = takeFrameBuffer(width: width, height: height,
+                                     colorSpace: PixelColorSpace.output(for: image))
         guard buffer.replace(with: image) else { return nil }
         return buffer
     }
 
-    /// 上一帧缓冲退下来后留作下一个 scratch（尺寸一致才复用，否则丢掉让 allocator 回收映射）
+    /// 上一帧缓冲退下来后留作下一个 scratch（尺寸与色彩空间都一致才复用，否则丢掉让 allocator 回收映射）
     private func reuseAsScratch(_ previous: CanvasBuffer?, matching current: CanvasBuffer) {
-        if let previous, previous.width == current.width, previous.maxRows == current.maxRows {
+        if let previous, previous.width == current.width, previous.maxRows == current.maxRows,
+           previous.colorSpace == current.colorSpace {
             frameScratch = previous
         } else {
             frameScratch = nil

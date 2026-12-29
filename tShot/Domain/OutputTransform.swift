@@ -131,7 +131,7 @@ struct OutputTransform: Equatable, Hashable, Sendable, Codable {
                 }
             }
         }
-        return PixelBuffer(width: width, height: height, pixels: out)
+        return PixelBuffer(width: width, height: height, pixels: out, colorSpace: source.colorSpace)
     }
 
     /// 顺时针 90°：源 (x, y) → 目标 (h-1-y, x)，目标宽高 = (h, w)
@@ -157,7 +157,7 @@ struct OutputTransform: Equatable, Hashable, Sendable, Codable {
                 }
             }
         }
-        return PixelBuffer(width: outWidth, height: outHeight, pixels: out)
+        return PixelBuffer(width: outWidth, height: outHeight, pixels: out, colorSpace: source.colorSpace)
     }
 
     // MARK: - 预览状态提示（角标文案）

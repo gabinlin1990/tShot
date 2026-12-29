@@ -286,13 +286,15 @@ enum ScreenCapturer {
         let width = Int(plan.canvasSize.width.rounded())
         let height = Int(plan.canvasSize.height.rounded())
         guard width > 0, height > 0, images.count == plan.pieces.count else { return nil }
+        // 输出上下文沿用参与拼接的源图（屏幕色域）的 RGB 色彩空间；没有可透传的 → DeviceRGB（旧行为）。
+        // images 与 plan.pieces 同序，第一张能透传的即第一块屏的色域。
         guard let ctx = CGContext(
             data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: PixelColorSpace.output(for: images),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         ctx.interpolationQuality = .high

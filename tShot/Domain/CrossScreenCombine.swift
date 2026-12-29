@@ -164,13 +164,18 @@ enum CrossScreenCombine {
         let width = Int(plan.canvasSize.width.rounded())
         let height = Int(plan.canvasSize.height.rounded())
         guard width > 0, height > 0 else { return nil }
+        // 输出上下文沿用参与拼接的源图（屏幕色域）的 RGB 色彩空间：按放置顺序取第一张可透传的图；
+        // 都没有 → DeviceRGB（旧行为）。两块屏色域不同时其余块由 CG 转换到这个色域
+        let sources = plan.placed.compactMap { item -> CGImage? in
+            images.indices.contains(item.imageIndex) ? images[item.imageIndex] : nil
+        }
         guard let ctx = CGContext(
             data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: PixelColorSpace.output(for: sources),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         ctx.interpolationQuality = .high

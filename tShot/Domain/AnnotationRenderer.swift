@@ -52,15 +52,26 @@ enum AnnotationRenderer {
                        watermarkImages: WatermarkPainter.ImageLoader = AnnotationRenderer.defaultWatermarkImages,
                        now: Date = Date()) -> CGImage {
         guard !annotations.isEmpty || watermark != nil else { return image }
-        guard let ctx = CGContext(
+        // 输出上下文沿用源图的 RGB 色彩空间（P3 源图保持 P3，像素不被转换）；非 RGB → DeviceRGB（旧行为）
+        let space = PixelColorSpace.output(for: image)
+        // 输出像素放进 CanvasBuffer（mmap 文件映射）：4K 一张约 31.7MB 不进堆 / phys_footprint，
+        // 导出图释放后也不留 Malloc Large 块；建不出映射（极端尺寸）退回原来的堆上 CGContext，行为不变
+        let mappedCanvas = CanvasBuffer(width: image.width, maxRows: image.height, colorSpace: space)
+        let mappedContext = mappedCanvas.makeRenderContext()
+        let ctx: CGContext
+        if let mappedContext {
+            ctx = mappedContext
+        } else if let heapContext = CGContext(
             data: nil,
             width: image.width,
             height: image.height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
+        ) {
+            ctx = heapContext
+        } else {
             return image
         }
 
@@ -101,6 +112,11 @@ enum AnnotationRenderer {
             ctx.restoreGState()
         }
 
+        // 映射画布：标有效并回写，再零拷贝导出（图像与画布共享文件映射存储）；堆上 context 走原路
+        if mappedContext != nil {
+            mappedCanvas.finishRender()
+            return mappedCanvas.makeCGImage() ?? image
+        }
         return ctx.makeImage() ?? image
     }
 }

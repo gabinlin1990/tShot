@@ -75,8 +75,9 @@ enum StreamFrameImage {
                                             releaseData: { _, _, _ in }) else { return nil }
         // 32BGRA 在内存里是 B,G,R,A：小端 32 位读作 A,R,G,B → premultipliedFirst + byteOrder32Little
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue).union(.byteOrder32Little)
+        // 帧自带 RGB 色彩空间就挂上（画进同色域的画布 / 帧缓冲时不转换）；没有 → DeviceRGB（旧行为）
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                       bytesPerRow: bytesPerRow, space: PixelColorSpace.output(for: pixelBuffer),
                        bitmapInfo: info, provider: provider, decode: nil,
                        shouldInterpolate: false, intent: .defaultIntent)
     }

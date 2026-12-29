@@ -90,6 +90,7 @@
     { "path": "Tests/Domain/OCRPanelLayoutTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/WatermarkTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/FontCatalogTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/ExportColorSpaceTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Support/tShotHarnessTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Support/TestBed.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/HistoryTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

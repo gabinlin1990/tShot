@@ -43,6 +43,7 @@ private let testRunners: [() -> Int] = [
     runMeasureAnnotationTests,
     runWatermarkTests,
     runFontCatalogTests,
+    runExportColorSpaceTests,
 ]
 var failedCount = 0
 for runner in testRunners {

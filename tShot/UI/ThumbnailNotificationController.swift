@@ -433,9 +433,10 @@ final class ThumbnailNotificationPresenter {
         let scale = Double(maxSide) / Double(max(w, h))
         let outW = max(1, Int((Double(w) * scale).rounded()))
         let outH = max(1, Int((Double(h) * scale).rounded()))
+        // 缩略图沿用原图的 RGB 色彩空间（只是缩小，不把色域压到 DeviceRGB）；非 RGB → DeviceRGB（旧行为）
         guard let ctx = CGContext(data: nil, width: outW, height: outH,
                                   bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  space: PixelColorSpace.output(for: image),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.interpolationQuality = .medium
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: outW, height: outH))

@@ -324,4 +324,8 @@ final class tShotHarnessTests: XCTestCase {
     func testExportHelper() {
         XCTAssertEqual(runExportHelperTests(), 0, "导出 helper（--export-helper 协议 / 生命周期 / 导出任务）断言有失败")
     }
+
+    func testExportColorSpace() {
+        XCTAssertEqual(runExportColorSpaceTests(), 0, "导出 / 合成色域透传断言有失败")
+    }
 }

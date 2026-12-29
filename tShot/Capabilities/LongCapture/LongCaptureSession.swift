@@ -116,7 +116,11 @@ struct LongCaptureSession {
         remember(frame)
 
         if canvas == nil {
-            let buffer = CanvasBuffer(width: frame.width, maxRows: max(frame.height, config.maxLength))
+            // 画布沿用首帧视图的 RGB 色彩空间（帧缓冲来自源图色域：P3 屏保持 P3）；
+            // 不知道 / 非 RGB → DeviceRGB（旧行为）
+            let space = PixelColorSpace.output(orFallback: frame.colorSpace)
+            let buffer = CanvasBuffer(width: frame.width, maxRows: max(frame.height, config.maxLength),
+                                      colorSpace: space)
             guard buffer.append(frame) else { return .failed(.sizeMismatch) }
             canvas = buffer
             return .started
@@ -213,11 +217,13 @@ struct LongCaptureSession {
         let rawContentRows = rawView.height - rawBands.leading
         guard contentHeight > 0, frame.width > 0, rawContentRows == contentHeight else { return nil }
         let maxRows = max(frame.width, config.maxLength)
-        let initial = CanvasBuffer(width: contentHeight, maxRows: maxRows)
+        // 转置画布沿用源帧 / 原画布的色彩空间（P3 屏保持 P3）；不知道 → DeviceRGB（旧行为）
+        let space = PixelColorSpace.output(orFallback: frame.colorSpace ?? rawCanvas.colorSpace)
+        let initial = CanvasBuffer(width: contentHeight, maxRows: maxRows, colorSpace: space)
         guard initial.replaceTransposed(with: rawView, topBand: rawBands.leading, bottomBand: 0) else {
             return nil
         }
-        let current = CanvasBuffer(width: contentHeight, maxRows: maxRows)
+        let current = CanvasBuffer(width: contentHeight, maxRows: maxRows, colorSpace: space)
         guard current.replaceTransposed(with: frame, topBand: rawBands.leading,
                                         bottomBand: rawBands.trailing) else { return nil }
         // 原画面左 / 右侧栏 → 转置后 T 帧顶部 / 底部条带（两帧指纹检测）
@@ -272,7 +278,8 @@ struct LongCaptureSession {
         let maxRows = max(frame.width, buffer.maxRows)
         if horizontalFrameBuffer == nil || horizontalFrameBuffer?.width != contentHeight
             || (horizontalFrameBuffer?.maxRows ?? 0) < frame.width {
-            horizontalFrameBuffer = CanvasBuffer(width: contentHeight, maxRows: maxRows)
+            horizontalFrameBuffer = CanvasBuffer(width: contentHeight, maxRows: maxRows,
+                                                 colorSpace: PixelColorSpace.output(orFallback: frame.colorSpace ?? buffer.colorSpace))
         }
         guard let scratch = horizontalFrameBuffer,
               scratch.replaceTransposed(with: frame, topBand: rawBands.leading,

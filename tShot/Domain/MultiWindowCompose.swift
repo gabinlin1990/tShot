@@ -113,13 +113,14 @@ enum MultiWindowCompose {
         let height = croppedCanvas.height
         let scaleX = CGFloat(width) / canvas.width
         let scaleY = CGFloat(height) / canvas.height
+        // 输出上下文沿用冻结屏裁剪图的 RGB 色彩空间（P3 屏保持 P3）；非 RGB → DeviceRGB（旧行为）
         guard let ctx = CGContext(
             data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: PixelColorSpace.output(for: croppedCanvas),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
@@ -146,6 +147,18 @@ enum MultiWindowCompose {
         ctx.clip()
         ctx.draw(croppedCanvas, in: CGRect(x: 0, y: 0, width: width, height: height))
         return ctx.makeImage()
+    }
+
+    /// 画布（含壁纸底图）的输出上下文色彩空间：按平铺顺序取第一张能透传的 RGB 源图（窗口抓图优先，
+    /// 没有窗口才看壁纸）→ DeviceRGB。合成画布只有一个色域，其余来源由 CG 转换到它。
+    private static func outputColorSpace(plan: Plan, windowImages: [CGWindowID: CGImage],
+                                         background: CGImage?) -> CGColorSpace {
+        var sources: [CGImage] = []
+        for piece in plan.pieces {
+            if let image = windowImages[piece.windowID] { sources.append(image) }
+        }
+        if let background { sources.append(background) }
+        return PixelColorSpace.output(for: sources)
     }
 
     /// 画布上的窗口映射：窗口完整 frame 在遮罩视图里的矩形 + 视图点 → 画布点变换
@@ -238,13 +251,14 @@ enum MultiWindowCompose {
         let width = Int(plan.canvasSize.width.rounded())
         let height = Int(plan.canvasSize.height.rounded())
         guard width > 0, height > 0 else { return nil }
+        // 输出上下文沿用窗口抓图（屏幕色域）的色彩空间；没有可透传的 → DeviceRGB（旧行为）
         guard let ctx = CGContext(
             data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: outputColorSpace(plan: plan, windowImages: windowImages, background: background),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         ctx.interpolationQuality = .high
