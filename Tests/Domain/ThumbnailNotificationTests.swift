@@ -160,6 +160,42 @@ func runThumbnailNotificationTests() -> Int {
     let outer = PanelStyle.panelPath(in: bounds, cornerRadius: PanelStyle.cornerRadius + 1)
     tb.expectEqual(outer.bounds, path.bounds, "圆角不同不影响内缩")
 
+    // ============================================================
+    // MARK: - 6) dismiss 收尾状态机（淡出回调 / 超时兜底只收尾一次）
+    // ============================================================
+
+    var state = ThumbnailDismissState()
+    tb.expectEqual(state.phase, .presented, "初始 phase = presented")
+    tb.expect(!state.isDismissing, "初始未开始 dismiss")
+    tb.expect(state.beginDismiss(), "第一次 dismiss → 启动淡出")
+    tb.expectEqual(state.phase, .dismissing, "dismiss 后 phase = dismissing")
+    tb.expect(state.isDismissing, "dismiss 后标记为正在收起")
+    tb.expect(!state.beginDismiss(), "重复 dismiss → 不再启动（幂等）")
+
+    // 正常路径：淡出回调先到，收尾一次；随后兜底定时器再跑也被忽略
+    tb.expect(state.complete(), "淡出回调 → 第一次收尾生效")
+    tb.expect(state.isFinished, "收尾后 phase = finished")
+    tb.expect(!state.complete(), "兜底定时器后到 → 不重复收尾")
+    tb.expect(!state.beginDismiss(), "已收尾后 dismiss 调用被忽略")
+
+    // 兜底路径（锁屏下动画回调不执行）：兜底先收尾；迟到的动画回调不能再收尾一次
+    var stalled = ThumbnailDismissState()
+    tb.expect(stalled.beginDismiss(), "开始 dismiss")
+    tb.expect(stalled.complete(), "兜底超时强制收尾")
+    tb.expect(!stalled.complete(), "迟到的动画回调不再收尾")
+
+    // 窗口本来就不可见：直接收尾；之后重复收尾被忽略
+    var invisible = ThumbnailDismissState()
+    tb.expect(invisible.beginDismiss(), "不可见窗口开始 dismiss")
+    tb.expect(invisible.complete(), "不可见窗口直接收尾")
+    tb.expect(!invisible.complete(), "重复收尾被忽略")
+
+    // 兜底延时：留足余量（0.3~0.5s），且大于正常淡出时长（不会抢在淡出动画前收窗）
+    tb.expect(ThumbnailDismissState.fallbackDelay >= 0.3 && ThumbnailDismissState.fallbackDelay <= 0.5,
+              "兜底延时 0.3~0.5s（实际 \(ThumbnailDismissState.fallbackDelay)）")
+    tb.expect(ThumbnailDismissState.fallbackDelay > PanelStyle.fadeInDuration,
+              "兜底延时大于淡出时长")
+
     if tb.failures == 0 {
         print("✅ 缩略通知布局与面板样式 \(tb.checks) 项断言全部通过")
     } else {

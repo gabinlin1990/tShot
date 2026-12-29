@@ -14,6 +14,13 @@
   - 像素一致性：`Tests/Domain/SnapshotLayerTests.swift` 把直写结果与 `CGContext.draw(image:)` 自己的输出逐字节对拍（同格式 memcpy / P3 → sRGB 转换 / 2x backing + `premultipliedFirst` / y 轴向下叠加转换 / 平移与格式不一致的回退），9 项断言全等
 - 测试：`SnapshotLayerTests` 56 → 65 项，全量 71 组 / 8962 项；`docs/TESTING.md` 已同步计数与说明
 
+### 修复（锁屏下缩略通知淡出卡住时不再残留空窗口）
+
+- **缩略通知 `dismiss()` 加超时兜底**：原来收尾只靠 `PanelStyle.fadeOut` 的 `NSAnimationContext` completionHandler（`orderOut` + 清理）。锁屏等场景下这个回调不执行，窗口以 `alpha 0` 永远留在窗口表上（每张截图多留一个 320×76 空窗、约 1MB，连续截图会累积）。现在 `dismiss()` 启动淡出时同时在主队列起一个 0.4s 的兜底定时器（`ThumbnailDismissState.fallbackDelay`，正常淡出 0.12s 留足余量），超时还没收尾就强制 `orderOut` + 清理；正常路径回调先到会取消定时器，收窗时机不变。系统开启「减弱动态效果」时 `fadeOut` 本来就同步收尾，行为不变
+- **收尾状态机抽成纯逻辑**：新增 `Domain/ThumbnailDismissState.swift`（`presented → dismissing → finished`）——`beginDismiss()` 仅首次返回 true（重复 `dismiss()` 幂等），`complete()` 仅首次返回 true（动画回调 / 兜底超时 / 窗口不可见三条路径无论谁先到都只 `orderOut` + `finish` 一次，不双收尾、不重复通知呈现器重排）
+- 测试：`ThumbnailNotificationTests` 68 → 86 项（新增 18 项状态机断言：三条收尾路径、重复 dismiss / 重复收尾幂等、兜底延时 0.3~0.5s 且大于淡出时长），全量 71 组 / 8980 项；`docs/TESTING.md` 已同步计数与说明
+- 未验证：锁屏真机端到端（窗口表 `count` 归零、不再残留 320×76 窗）需解锁后用端到端钩子复测
+
 ## [1.0.79] - 2026-12-28
 
 ### 优化（贴图窗口搬到子进程：贴图开着时不再占主进程内存）
