@@ -161,6 +161,13 @@
     { "path": "Tests/Domain/FileNameTemplateTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/SelectionNumericEditTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/WindowCapturePickerTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Capabilities/Recording/RecordingStartConcurrencyTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/AppearanceThemeTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/ExportDecorationTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/MicrophoneDevicePickerTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/OwnAppWindowFilterTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/PickerPresetsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/WindowCandidateLoadSchedulerTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     {
       "kind": "group",
       "name": "Products",

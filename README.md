@@ -103,6 +103,8 @@ open tShot.xcodeproj    # Xcode 里 ⌘R
 bash scripts/test.sh    # 或者不打开 Xcode，命令行跑测试
 ```
 
+自行编译需要 **Xcode 27 及以上**（工程使用 Xcode 新格式 `project.xcproj`，旧版 Xcode 打不开），详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+
 ## 文档
 
 | 文档 | 内容 |

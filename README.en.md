@@ -101,6 +101,8 @@ open tShot.xcodeproj    # ⌘R in Xcode
 bash scripts/test.sh    # or run typecheck + unit tests from the CLI
 ```
 
+Building from source requires **Xcode 27 or later** (the project uses the new `project.xcproj` format, which older Xcode versions cannot open). See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
 ## Documentation
 
 | Document | Contents |
