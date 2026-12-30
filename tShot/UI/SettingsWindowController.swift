@@ -172,7 +172,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     // 快捷键录制框也按需创建（只在「快捷键」页用到；没进过那页就不必创建 10 个视图）
-    private var recorderStorage: [HotKeySlot: HotKeyRecorderView] = [:]
+    var recorderStorage: [HotKeySlot: HotKeyRecorderView] = [:]
+    // 快捷键方案：方案下拉（内置 2 套 + 用户方案）+ 行内按钮（重命名 / 删除只对用户方案可用）
+    var _schemePopup: NSPopUpButton?
+    var schemePopup: NSPopUpButton { stored(&_schemePopup) { NSPopUpButton() } }
+    var schemeRenameButton: NSButton?
+    var schemeDeleteButton: NSButton?
     /// 各槽位当前配置的取法（懒建录制框时取初始值；冲突检测在录制框还没建时也能问）
     private let configProviders: [HotKeySlot: () -> HotKeyConfig]
 
@@ -190,7 +195,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
         recorder.onRecorded = { [weak self] config in
             guard let self else { return nil }
-            return self.applyHotKeyChange(config, slot: slot)
+            return self.applyManualHotKeyChange(config, slot: slot)
         }
         // 快捷键冲突检测：录到的新组合若与其它槽位（截图 / 全屏 / 窗口 / 录屏 / 全屏录屏 / 窗口录屏 / 贴图 / 历史截图 / 文字识别 / 取色）撞车 → 拒绝保存、红边提示
         recorder.onValidate = { [weak self] candidate in
@@ -200,7 +205,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         return recorder
     }
 
-    private func applyHotKeyChange(_ config: HotKeyConfig, slot: HotKeySlot) -> String? {
+    func applyHotKeyChange(_ config: HotKeyConfig, slot: HotKeySlot) -> String? {
         switch slot {
         case .capture: return onCaptureConfigChange(config)
         case .fullScreen: return onFullScreenConfigChange(config)
@@ -314,7 +319,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     /// 某槽位当前配置：录制框已建就用它手上的值；还没建（没进过「快捷键」页）才问 config provider
-    private func currentConfig(for slot: HotKeySlot) -> HotKeyConfig {
+    func currentConfig(for slot: HotKeySlot) -> HotKeyConfig {
         recorderStorage[slot]?.config ?? configProviders[slot]?() ?? slot.defaultConfig
     }
 
@@ -366,6 +371,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         gifSampleRateLabel = nil
         gifSampleRateHelpButton = nil
         launchAtLoginHint = nil
+        schemeRenameButton = nil
+        schemeDeleteButton = nil
 
         let contentWidth = content.bounds.width
         let contentHeight = content.bounds.height
@@ -864,59 +871,57 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     /// 恢复某个槽位到默认值：注册成功（回调返回 nil）才算生效；
-    /// 失败（默认键位被别的 App 占用等）则回滚显示为原值并在框上红字提示
-    private func resetHotKey(recorder: HotKeyRecorderView,
-                             to config: HotKeyConfig,
-                             apply: (HotKeyConfig) -> String?) {
+    /// 失败（默认键位被别的 App 占用等）则回滚显示为原值并在框上红字提示。
+    /// 「默认」= 当前内置方案的原值（用户方案时 = 轻快两键默认），恢复后同样记入方案状态。
+    private func resetHotKey(recorder: HotKeyRecorderView, slot: HotKeySlot) {
         recorder.cancelRecording()
         let previous = recorder.config
+        let config = HotKeySchemeStore.defaultConfig(for: slot)
         recorder.config = config
-        if let failure = apply(config) {
+        if let failure = applyManualHotKeyChange(config, slot: slot) {
             recorder.config = previous
             recorder.showFailure(failure)
         }
     }
 
     @objc func resetPinToDefault() {
-        resetHotKey(recorder: pinRecorder, to: .pinDefaultValue, apply: onPinConfigChange)
+        resetHotKey(recorder: pinRecorder, slot: .pin)
     }
 
     @objc func resetCaptureToDefault() {
-        resetHotKey(recorder: captureRecorder, to: .defaultValue, apply: onCaptureConfigChange)
+        resetHotKey(recorder: captureRecorder, slot: .capture)
     }
 
     @objc func resetFullScreenToDefault() {
-        resetHotKey(recorder: fullScreenRecorder, to: .fullScreenDefaultValue, apply: onFullScreenConfigChange)
+        resetHotKey(recorder: fullScreenRecorder, slot: .fullScreen)
     }
 
     @objc func resetWindowToDefault() {
-        resetHotKey(recorder: windowRecorder, to: .windowDefaultValue, apply: onWindowConfigChange)
+        resetHotKey(recorder: windowRecorder, slot: .window)
     }
 
     @objc func resetRecordingToDefault() {
-        resetHotKey(recorder: recordingRecorder, to: .recordingDefaultValue, apply: onRecordingConfigChange)
+        resetHotKey(recorder: recordingRecorder, slot: .recording)
     }
 
     @objc func resetFullScreenRecordingToDefault() {
-        resetHotKey(recorder: fullScreenRecordingRecorder, to: .fullScreenRecordingDefaultValue,
-                    apply: onFullScreenRecordingConfigChange)
+        resetHotKey(recorder: fullScreenRecordingRecorder, slot: .fullScreenRecording)
     }
 
     @objc func resetWindowRecordingToDefault() {
-        resetHotKey(recorder: windowRecordingRecorder, to: .windowRecordingDefaultValue,
-                    apply: onWindowRecordingConfigChange)
+        resetHotKey(recorder: windowRecordingRecorder, slot: .windowRecording)
     }
 
     @objc func resetHistoryToDefault() {
-        resetHotKey(recorder: historyRecorder, to: .historyDefaultValue, apply: onHistoryConfigChange)
+        resetHotKey(recorder: historyRecorder, slot: .history)
     }
 
     @objc func resetOCRToDefault() {
-        resetHotKey(recorder: ocrRecorder, to: .ocrDefaultValue, apply: onOCRConfigChange)
+        resetHotKey(recorder: ocrRecorder, slot: .ocr)
     }
 
     @objc func resetColorPickerToDefault() {
-        resetHotKey(recorder: colorPickerRecorder, to: .colorPickerDefaultValue, apply: onColorPickerConfigChange)
+        resetHotKey(recorder: colorPickerRecorder, slot: .colorPicker)
     }
 
     /// 设置 → 截图 → 取色：切换色值格式（HEX / RGB / HSL），写入版本化快照

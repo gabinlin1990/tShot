@@ -145,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 1071 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 1101 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1071, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1101, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -167,6 +167,72 @@ func runL10nTooltipTests() -> Int {
         }
         tb.expect(allHavePlaceholders, "\(lang) 译文全部非空且占位符数量与英文一致")
     }
+    // 快捷键方案（两套内置方案 + 用户方案 / 冲突提示）新增 30 条文案：9 种语言都有译文，且不是回退英文
+    let hotKeySchemeKeys = [
+        "轻快两键\u{1F}Quick Two-Key",
+        "稳妥三键\u{1F}Classic Three-Key",
+        "我的快捷键\u{1F}My Shortcuts",
+        "键位不合规\u{1F}Invalid shortcut",
+        "macOS 系统保留\u{1F}Reserved by macOS",
+        "可能被其他 App 占用\u{1F}May be used by another app",
+        "切换「%@」前发现冲突\u{1F}Switching to “%@” found conflicts",
+        "仍要切换\u{1F}Switch Anyway",
+        "去改键\u{1F}Edit Keys",
+        "方案切换失败\u{1F}Scheme Switch Failed",
+        "仍要保存\u{1F}Save Anyway",
+        "存为我的方案\u{1F}Save as My Scheme",
+        "存为我的方案…\u{1F}Save as My Scheme…",
+        "我的方案\u{1F}My Scheme",
+        "方案名称不能为空。\u{1F}Scheme name can't be empty.",
+        "重命名方案\u{1F}Rename Scheme",
+        "输入新的方案名称：\u{1F}Enter a new name:",
+        "重命名\u{1F}Rename",
+        "方案名称\u{1F}Scheme name",
+        "方案名称不可用\u{1F}Invalid Scheme Name",
+        "重命名…\u{1F}Rename…",
+        "快捷键方案\u{1F}Shortcut Schemes",
+        "方案\u{1F}Scheme",
+        "「%@」方案切换失败：%@ 无法注册（可能被其他 App 占用），已恢复原快捷键。\u{1F}Couldn't switch to “%@”: %@ can't be registered (it may be used by another app). Previous shortcuts restored.",
+        "当前快捷键有 %@ 处冲突，仍要保存为方案？\u{1F}Current shortcuts have %@ conflicts. Save anyway?",
+        "给当前这套快捷键起个名字（会和内置方案一起出现在「方案」下拉里）：\u{1F}Name this shortcut set (it will show up next to the built-in schemes):",
+        "已有名为「%@」的方案，请换个名字。\u{1F}A scheme named “%@” already exists. Try another name.",
+        "删除「%@」？\u{1F}Delete “%@”?",
+        "方案删除后不可恢复；当前会切回「轻快两键」。\u{1F}This can't be undone. The active scheme switches back to Quick Two-Key.",
+        "「轻快两键」= ⌃ + 字母（默认；截图 / 录屏 / OCR 对齐 iShot 默认键位）；「稳妥三键」= 原来的 ⌥⌘ 组合，更不易和其它 App 撞键。手动改任一键会自动存入「我的快捷键」方案；切换或保存前会先检测冲突（方案内重复 / 系统保留 / 可能被占用）。\u{1F}Quick Two-Key = ⌃ + letter (default; capture, recording and OCR match iShot's defaults). Classic Three-Key = the original ⌥⌘ set, less likely to clash with other apps. Editing any key saves into My Shortcuts automatically; conflicts (duplicates, system-reserved, possibly in use) are checked before switching or saving.",
+    ]
+    var hotKeySchemeTranslated = true
+    for lang in L10nCatalog.languages {
+        for key in hotKeySchemeKeys {
+            guard let value = L10nCatalog.translation(for: key, language: lang),
+                  !value.isEmpty, value != key.components(separatedBy: "\u{1F}").last else {
+                hotKeySchemeTranslated = false
+                break
+            }
+        }
+    }
+    tb.expect(hotKeySchemeTranslated, "快捷键方案新增文案 9 种语言均有译文")
+    // 默认键位说明文案已从旧三键（⌥⌘O / ⌥⌘C）更新为两键（⌃O / ⌃L）：旧 key 不再存在，新 key 9 语言都有
+    var hotKeyHintUpdated = true
+    for lang in L10nCatalog.languages {
+        for key in L10nCatalog.keys(for: lang) where key.contains("默认 ⌥⌘O") || key.contains("⌥⌘O by default")
+            || key.contains("默认 ⌥⌘C") || key.contains("⌥⌘C by default") {
+            hotKeyHintUpdated = false
+        }
+        guard let ocrHint = L10nCatalog.translation(
+                for: "截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌃O）直接框选识别。会顺带识别图中的二维码 / 条形码（结果排在文字前面，链接可一键打开）；结果浮窗可复制。\u{1F}Press %@ or the toolbar button in a selection; the global OCR shortcut (⌃O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel.",
+                language: lang), !ocrHint.isEmpty else {
+            hotKeyHintUpdated = false
+            continue
+        }
+        guard let colorHint = L10nCatalog.translation(
+                for: "选区遮罩按 C 复制、放大镜信息行与全局取色（默认 ⌃L）都按这个格式输出：HEX / RGB / HSL。\u{1F}The C shortcut in the capture mask, the magnifier readout and the global color picker (⌃L by default) all copy in this format: HEX / RGB / HSL.",
+                language: lang), !colorHint.isEmpty else {
+            hotKeyHintUpdated = false
+            continue
+        }
+    }
+    tb.expect(hotKeyHintUpdated, "默认键位说明文案已改为 ⌃O / ⌃L 且 9 语言有译文")
+
     // 字体菜单「更多字体…」新增文案：9 种语言都有译文（不是回退英文）
     var allMoreFontsTranslated = true
     for lang in L10nCatalog.languages {
@@ -303,8 +369,8 @@ func runL10nTooltipTests() -> Int {
         ("识别到%@", "%@ found"), ("识别到%@（%@）", "%@ found (%@)"),
         ("框选文字或二维码 · 松手自动识别 · %@ 取消", "Drag over text or a QR code · Release to run OCR · %@ to cancel"),
         ("识别选区内的文字和二维码 / 条形码", "Recognize text and QR codes / barcodes in the selection"),
-        ("截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。会顺带识别图中的二维码 / 条形码（结果排在文字前面，链接可一键打开）；结果浮窗可复制。",
-         "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel."),
+        ("截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌃O）直接框选识别。会顺带识别图中的二维码 / 条形码（结果排在文字前面，链接可一键打开）；结果浮窗可复制。",
+         "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌃O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel."),
         ("文字 / 二维码识别…", "Text / QR Recognition…"), ("文字 / 二维码识别", "Text / QR Recognition"),
         ("识别文字 / 二维码", "Recognize text or QR code"), ("文字 / 二维码", "Text / QR"),
         ("正在识别文字 / 二维码…", "Recognizing text / QR codes…"),

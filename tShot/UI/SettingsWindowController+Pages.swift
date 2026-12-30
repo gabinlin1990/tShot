@@ -67,6 +67,8 @@ extension SettingsWindowController {
         gifSampleRateLabel = nil
         gifSampleRateHelpButton = nil
         launchAtLoginHint = nil
+        schemeRenameButton = nil
+        schemeDeleteButton = nil
         shortcutRecorders.removeAll()
         shortcutResetButtons.removeAll()
         ocrLanguageCheckboxes.removeAll()
@@ -88,6 +90,11 @@ extension SettingsWindowController {
             specs = ocrSections(width: formWidth)
         }
         renderPage(specs, page: page)
+        if page == .shortcuts {
+            // 方案下拉当前项 / 按钮可用态 / 逐行冲突标红（页面刚重建，按最新状态刷新）
+            refreshSchemeControls()
+            refreshSchemeConflictMarks()
+        }
         if page == .recording {
             // 页面已用已知/占位条目画完，再发起后台麦克风设备枚举（首次冷调用 ~100–140ms，不占切页时间）
             startMicrophoneDeviceLoad()
@@ -309,6 +316,23 @@ extension SettingsWindowController {
         return hint
     }
 
+    /// 并排多个按钮一行（按各自标题自适应宽度、左对齐、间距 8pt）；返回总宽度供参考
+    @discardableResult
+    private func addButtonsRow(to builder: SettingsSectionBuilder, buttons: [NSButton]) -> CGFloat {
+        let gap: CGFloat = 8
+        let total = buttons.reduce(0) { $0 + $1.fittingSize.width } + gap * CGFloat(max(buttons.count - 1, 0))
+        builder.add(height: 28) { section, rect in
+            var x = rect.minX
+            for button in buttons {
+                let width = button.fittingSize.width
+                button.frame = NSRect(x: x, y: rect.midY - 13, width: width, height: 26)
+                section.addSubview(button)
+                x += width + gap
+            }
+        }
+        return total
+    }
+
     /// 普通标签一行：默认通栏可换行，返回标签供改字色 / 字重。
     @discardableResult
     private func addLabelRow(to builder: SettingsSectionBuilder,
@@ -504,7 +528,38 @@ extension SettingsWindowController {
             (L10n.t("文字 / 二维码识别", "Text / QR Recognition"), ocrRow, #selector(resetOCRToDefault), resetTitle),
             (L10n.t("取色", "Color picker"), colorPickerRow, #selector(resetColorPickerToDefault), resetTitle)
         ]
+        let schemePopup = self.schemePopup
+        let schemes = HotKeySchemeStore.allSchemes()
+        let activeID = HotKeySchemeStore.activeSchemeID()
+        let saveButton = self.makeResetButton(title: L10n.t("存为我的方案…", "Save as My Scheme…"),
+                                               action: #selector(self.saveCurrentSchemeTapped))
+        let renameButton = self.makeResetButton(title: L10n.t("重命名…", "Rename…"),
+                                                action: #selector(self.renameSchemeTapped))
+        let deleteButton = self.makeResetButton(title: L10n.t("删除", "Delete"),
+                                                action: #selector(self.deleteSchemeTapped))
+        for button in [saveButton, renameButton, deleteButton] {
+            button.font = NSFont.systemFont(ofSize: 12)
+        }
+        renameButton.isEnabled = !HotKeySchemeStore.isBuiltIn(id: activeID)
+        deleteButton.isEnabled = !HotKeySchemeStore.isBuiltIn(id: activeID)
+        self.schemeRenameButton = renameButton
+        self.schemeDeleteButton = deleteButton
+        let schemeSection = makeSection(L10n.t("快捷键方案", "Shortcut Schemes"), width: width) { b in
+            self.addPopupRow(to: b,
+                             label: L10n.t("方案", "Scheme"),
+                             popup: self.schemePopup,
+                             popupWidth: 190,
+                             titles: schemes.map { HotKeySchemeStore.displayName(of: $0) },
+                             selectedIndex: schemes.firstIndex { $0.id == activeID },
+                             action: #selector(self.schemeSelectionChanged))
+            self.addButtonsRow(to: b, buttons: [saveButton, renameButton, deleteButton])
+            self.addHint(to: b, L10n.t(
+                "「轻快两键」= ⌃ + 字母（默认；截图 / 录屏 / OCR 对齐 iShot 默认键位）；「稳妥三键」= 原来的 ⌥⌘ 组合，更不易和其它 App 撞键。手动改任一键会自动存入「我的快捷键」方案；切换或保存前会先检测冲突（方案内重复 / 系统保留 / 可能被占用）。",
+                "Quick Two-Key = ⌃ + letter (default; capture, recording and OCR match iShot's defaults). Classic Three-Key = the original ⌥⌘ set, less likely to clash with other apps. Editing any key saves into My Shortcuts automatically; conflicts (duplicates, system-reserved, possibly in use) are checked before switching or saving."
+            ))
+        }
         return [
+            schemeSection,
             makeSection(L10n.t("全局快捷键", "Global Shortcuts"), width: width) { b in
                 for row in rows {
                     let label = self.makeLabel(row.title, wrapping: false)
@@ -666,8 +721,8 @@ extension SettingsWindowController {
                                  selectedIndex: ColorValueFormat.allCases.firstIndex(of: ColorCopyFormatStore.load()),
                                  action: #selector(self.colorFormatChanged))
                 self.addHint(to: b, L10n.t(
-                    "选区遮罩按 C 复制、放大镜信息行与全局取色（默认 ⌥⌘C）都按这个格式输出：HEX / RGB / HSL。",
-                    "The C shortcut in the capture mask, the magnifier readout and the global color picker (⌥⌘C by default) all copy in this format: HEX / RGB / HSL."
+                    "选区遮罩按 C 复制、放大镜信息行与全局取色（默认 ⌃L）都按这个格式输出：HEX / RGB / HSL。",
+                    "The C shortcut in the capture mask, the magnifier readout and the global color picker (⌃L by default) all copy in this format: HEX / RGB / HSL."
                 ))
             },
             makeSection(L10n.t("截图暂存", "Screenshot Shelf"), width: width) { b in
@@ -963,7 +1018,7 @@ extension SettingsWindowController {
                                  action: #selector(self.ocrLevelChanged))
 
                 let ocrKey = SelectionShortcuts.displayString(for: .ocr)
-                self.addHint(to: b, L10n.t("截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌥⌘O）直接框选识别。会顺带识别图中的二维码 / 条形码（结果排在文字前面，链接可一键打开）；结果浮窗可复制。", "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌥⌘O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel.", String(describing: (ocrKey))))
+                self.addHint(to: b, L10n.t("截图选区后按 %@ 或点工具栏按钮识别；全局 OCR 快捷键（默认 ⌃O）直接框选识别。会顺带识别图中的二维码 / 条形码（结果排在文字前面，链接可一键打开）；结果浮窗可复制。", "Press %@ or the toolbar button in a selection; the global OCR shortcut (⌃O by default) captures and recognizes in one step. QR codes and barcodes are recognized too (shown before the text; links can be opened in one click). Copy from the result panel.", String(describing: (ocrKey))))
             },
             makeSection(L10n.t("识别语言", "Recognition Languages"), width: width) { b in
                 let saved = Set(OCROptionsStore.loadLanguages())

@@ -17,6 +17,35 @@
 - **测试**：`Tests/Domain/OutputTests.swift` 15 → 24 项：新增新建 0600 + 内容 = `pngData`、成功 / 覆盖后目标目录只有成品无兄弟临时文件、**沙盒单文件授权模拟**（目标目录 0555 禁建任何文件、只允许改已存在目标文件本身 → 写入仍成功且目录无新增文件；对照探针确认该目录里建兄弟文件会被拒）、覆盖已存在目标、目标不可写（0444）抛 `writeFailed` 且旧文件原样保留、目标是目录抛错且不删目录、容器临时目录不残留 `tshot-write-*` / `tshot-backup-*`；全量 96 组 / 13200 项，`bash scripts/test.sh --check-docs` 通过。不涉及新文案（9 份 `L10nCatalog*` 条数不变；`无法创建临时文件` 这条文案改为仅用于容器临时目录不可写的兜底）。
 - **真机复测（沙盒 Release 带测试钩子，仓外源码副本构建后临时装入 `/Applications`、测完已还原 v1.0.82）**：#99 复现路径——`tshot://pin-latest`（剪贴板 PNG）建贴图（`--pin-helper`）→ 贴图窗口 ⌘S 弹「保存贴图」面板（默认位置「桌面」）→ 点「保存」→ 桌面出现 `tShot 2026-12-30 15.33.25.png`（107209 B、权限 0600、PNG 591×387、与源图逐字节一致），面板关闭后无「保存失败」弹窗。其余另存入口（截图画布 / 长截图 / 文档编辑 / 状态栏「最近截图」暂存保存 / 覆盖已存在文件）未逐一真机复测——它们与贴图另存共用 `ScreenshotOutput.write` 这一条写法，覆盖 / 失败回滚由单测覆盖。不 push、不合 main。
 
+### 改进（默认全局快捷键从三键改成两键 ⌃ + 字母；设置页新增快捷键方案：轻快两键 / 稳妥三键 + 我的方案 + 冲突体检）
+
+- **背景**：旧默认是 ⌥⌘ 三键一套，用户觉得不如 iShot 的两键顺手。查证本机 `/Applications/iShot.app`（v3.0.0，`Contents/Resources/DefaultPreferences.plist` → `dicOfShortCutKeyOver15`，modifierFlags `262144` = ⌃ Control，与 macOS 15+ 行为一致；容器内用户偏好受 TCC 读不了，以应用自带默认表为准）：iShot 3.0.0 默认 **区域截图 ⌃A、录屏 ⌃W、OCR ⌃O**（另：窗口截图 ⌃Z、快速截图 ⌃Q、上次区域 ⌃X、截图翻译 ⌃T、隐藏/显示全部贴图 ⌃H、打开贴图库 ⌃F、暂停录屏 ⌃P、带壳截图 ⌃R、延时截图 ⌃D、录音 ⌃E、粘贴贴图 ⌃S、标注 ⌃B、预设区域 ⌃G）。iShot 没有长截图的全局热键（长截图在标注工具条里），tShot 也没有长截图槽位，故不涉及；tShot 的「截图 / 录屏 / OCR」直接对齐 iShot 的 ⌃A / ⌃W / ⌃O，其余自选。
+- **前后默认键位对照（新默认 = 内置方案「轻快两键」）**：
+
+  | 槽位 | 旧默认（稳妥三键 / 旧版默认） | 新默认（轻快两键） | 说明 |
+  |---|---|---|---|
+  | 截图 capture | ⌥⌘A | **⌃A** | 对齐 iShot 区域截图 ⌃A |
+  | 全屏截图 fullScreen | ⌥⌘F | **⌃F** | full |
+  | 窗口截图 window | ⌥⌘W | **⌃N** | ⌃W 让给录屏对齐 iShot |
+  | 录屏 recording | ⌥⌘R | **⌃W** | 对齐 iShot 录屏 ⌃W |
+  | 全屏录屏 fullScreenRecording | ⌥⇧⌘R | **⌃V** | 自选（不碰系统保留） |
+  | 窗口录屏 windowRecording | ⌥⇧⌘W | **⌃Y** | 自选（不碰系统保留） |
+  | 贴图 pin | ⌥⌘P | **⌃P** | pin |
+  | 历史截图 history | ⌥⌘H | **⌃H** | history |
+  | OCR ocr | ⌥⌘O | **⌃O** | 对齐 iShot OCR ⌃O |
+  | 取色 colorPicker | ⌥⌘C | **⌃L** | ⌃C 留给终端中断 |
+
+  自选键避开 macOS 保留/强占（⌘Space、⌃Space、⌃1–9、⌃方向键、⌘⇧3/4/5、⌥⌘Esc、⌃⌘Q、⌃F1–F8 等黑名单）与终端 readline 高危键（⌃C/D/Z/A/E/K/W/U/S/R；对齐 iShot 的 ⌃A/⌃W/⌃O 是刻意例外）。批量动作（全部关闭 ⇧⌘W、隐藏全部贴图 ⌃H）与 App 内 / 贴图 / OCR 面板快捷键未动。
+- **方案模型**（新增 `Domain/HotKeyScheme.swift`）：`HotKeyScheme`（id / name / isBuiltIn / `[HotKeySlot: HotKeyConfig]`，JSON 编解码用槽位 rawValue 作键）；内置 2 套预设 `HotKeySchemePreset`：**轻快两键**（`preset.twoKey`，新默认）与 **稳妥三键**（`preset.threeKey`，旧 ⌥⌘ 一套，保留在 `HotKeyConfig.legacy*DefaultValue` / `HotKeySlot.legacyDefaultConfig`）；内置不可删、不可改名，永远由代码生成。用户方案存 `tShot.hotKey.scheme.userList`（JSON），当前方案 id 存 `tShot.hotKey.scheme.active`，迁移版本存 `tShot.hotKey.scheme.migrationVersion`；十个槽位存量键（`tShot.hotKey.*.keyCode/modifiers`）仍是当前生效值的唯一落盘处。
+- **旧版迁移**（`HotKeySchemeStore.migrateIfNeeded`，在 `HotKeyConfig.load` 首次读取时跑一次）：存量值里没有任何「合法且 ≠ 旧默认」的自定义 → 视为没改过：清掉等于旧默认的存量值，当前方案 = 轻快两键（10 个槽位读到新两键默认）；有任何自定义 → 新建 / 更新「我的快捷键」方案（`user.mine`，名字按当时语言 `L10n.t("我的快捷键","My Shortcuts")`）= 两键默认打底 + 旧自定义值，并写回十个槽位、当前方案切到它。旧自定义原样保留，新默认槽位不残留旧三键值；不合规存量值（无修饰键等）忽略并回落到两键默认。
+- **设置页「快捷键」**（`UI/SettingsWindowController+HotKeyScheme.swift` + `+Pages.swift` + `HotKeyRecorderView.showConflict`）：页顶新增「快捷键方案」分区——方案下拉（内置 2 套 + 用户方案，显示名内置走 L10n、用户存名字）+ 一行按钮「存为我的方案…」（NSAlert 输入名字：空名 / 重名提示后重填）/「重命名…」/「删除」（确认框，删当前方案先切回轻快两键再删）+ 说明小字；内置方案下重命名 / 删除禁用。手动录制新键或单槽「恢复默认」成功即记入方案状态：当前是用户方案 → 原地更新该槽；当前是内置方案 → 改回原值不动，否则把「内置方案 + 这次改动」收进「我的快捷键」并切过去（已有则整份替换）。单槽「恢复默认」目标 = 当前内置方案的原值（用户方案时 = 轻快两键默认）。
+- **冲突检测**（`HotKeyConflict.issues(in:probe:)` + `HotKeyIssue` + `HotKeyConflict.systemReservedCombos` 黑名单 + `HotKeyRegistrationProbe`）：①方案内重复（两个槽位各报一条、互相指向）；②macOS 保留黑名单（⌘Space 聚焦 / ⌃⌘Space 表情 / ⌃Space 输入法 / ⌘⇥ / ⌥⌘Esc / ⌃⌘Q / ⇧⌘Q / ⌃⌘F / ⌘⇧3·4·5·6 / ⌃1–9 / ⌃←→↑↓ / ⌃F1–F8，共 36 条）；③Carbon 注册探测：`RegisterEventHotKey` 以独立 id（0xFFFE）临时注册、立刻 `UnregisterEventHotKey`（不保留热键），返回非 noErr 标「可能被其他 App 占用」（OSStatus 写入 issue；Carbon 对别的 App 已注册的组合不一定报错，所以探测只是提示，真正注册失败仍由 `HotKeyApply` 回滚拦下）；④配置不合规。切换方案前有冲突 → 弹警告清单（「槽位 键位 — 原因」如「录屏 ⌃W — 与「全屏录屏」冲突」）让用户选 **取消（默认）/ 仍要切换 / 去改键**（去改键 = 切换后聚焦第一个冲突录制框）；「存为我的方案…」前有冲突也先确认；设置页当前方案冲突行红边红字（`HotKeyRecorderView.showConflict`），文案短：「与「%@」冲突」/「macOS 系统保留」/「可能被其他 App 占用」/「键位不合规」。探测跳过与当前已生效键相同的组合（避免撞到自己误报）。
+- **整套切换**（`HotKeySchemeApply`）：按槽位声明顺序逐槽调用现有注册流程，只注册真正不同的槽位；任一槽注册失败 → 倒序把已改过的槽位注册回原值（并落盘旧值）、弹「方案切换失败」提示、当前方案不变。
+- **本地化**：新增 30 条文案（方案名「轻快两键 / 稳妥三键 / 我的快捷键」、方案 UI、冲突红字 / 清单、确认框与错误提示、方案说明）；有两处默认键位说明从旧值更新（OCR「默认 ⌥⌘O」→「默认 ⌃O」两条、取色「默认 ⌥⌘C」→「默认 ⌃L」一条）；9 份 `L10nCatalog*` 1071 → 1101 条（每语言）。
+- **测试**：新增 `Tests/Domain/HotKeySchemeTests.swift` 239 项（两套预设 / iShot 对齐 / 避开保留黑名单 / 冲突体检内部重复·系统保留·探测被拒·无冲突 / 方案存取与用户方案增删改 / 手动改键自动进「我的快捷键」/ 旧默认→两键与旧自定义保留的迁移·幂等·不合规·已存在合并 / 整套切换与失败回滚）；`HotKeyConfigTests` 71 → 106 项（新两键默认 10 槽、旧 `legacy*` 常量、仅 ⌃ 修饰键）；`L10nTooltipTests` 175 → 177 项（每语言 1101 条、方案 30 条新文案 9 语言、旧 ⌥⌘O/⌥⌘C key 已不存在）；`ExportDecorationTests` 译文条数同步 1101；`TestBed.resetSharedTestDefaults` 顺手清方案键；新文件已登记 `scripts/test.sh` / `Tests/Support/main.swift` / `Tests/Support/tShotHarnessTests.swift` / `tShot.xcodeproj/project.xcproj`。全量 97 组 / 13467 项，`bash scripts/test.sh --check-docs` 通过。
+- **文档**：`README.md` / `README.en.md` 快捷键表与流程换成新默认并注明两套方案；`docs/FEATURES.md` 快捷键段补方案 / 冲突体检；`docs/USAGE.md` 换热键段改写；`docs/ARCHITECTURE.md` 模块索引补 `HotKeyScheme`；`docs/TESTING.md` 计数与条目；`docs/SANDBOX.md`、`docs/images/overview.svg` 里的键位符号同步。
+- **未验证（按要求不做真机、不抢屏、不碰 `/Applications`、不合 main、不 push）**：真机实际注册并按 ⌃A/⌃W/⌃O 等触发、与运行中 iShot 同装时的抢键表现（两套默认在 ⌃A/⌃W/⌃O 上重叠，是有意对齐的结果）、设置页「快捷键方案」区的实际排版/观感（下拉 + 三按钮行 + 说明在 640 宽下是否拥挤、9 语言长文案是否截断）、NSAlert 输入框 / 确认框在 ui-helper 里的实际弹出与键盘焦点、红边提示在浅色 / 深色 / 增强对比度下的可读性、Carbon 探测对真实被占用组合是否有返回码（需真机验证；若不报错则「可能被占用」只在真注册失败时兜底）。
+
 ### 改进（贴图窗口 1px 细边框改为独立开关「显示边框」，默认关）
 
 - **问题**：贴图窗口表面的 1px 细描边原本只在「取消阴影」时自动出现（当兜底用），用户分不清看到的是边框还是系统阴影，也没法单独关掉。
