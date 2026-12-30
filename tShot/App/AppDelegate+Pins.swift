@@ -1,8 +1,171 @@
 import Cocoa
 import ImageIO
+import UniformTypeIdentifiers
 
-// 贴图（把截图钉在屏幕上）：贴图入口 + 状态栏「贴图」子菜单
+// 贴图（把截图钉在屏幕上）：贴图入口 + 状态栏「贴图」子菜单 + helper 请求执行（标注 / 识别文字 / 从文件打开 / 存暂存库）
 extension AppDelegate {
+    /// 接线贴图 helper 的请求与状态变化（applicationDidFinishLaunching 里调一次）
+    func setupPinRequests() {
+        PinManager.shared.onRequest = { [weak self] message in
+            self?.handlePinRequest(message)
+        }
+        PinManager.shared.onStateChanged = { [weak self] in
+            self?.rebuildPinMenu()
+        }
+    }
+
+    // MARK: - 贴图 helper 请求（helper 菜单 / 快捷键触发，主进程执行）
+
+    private func handlePinRequest(_ message: PinHelperMessage) {
+        guard let event = message.event else { return }
+        switch event {
+        case .requestOpenFile:
+            handlePinOpenFileRequest(id: message.id, optionHeld: message.optionHeld ?? false)
+        case .requestEdit:
+            handlePinEditRequest(message)
+        case .requestOCR:
+            handlePinOCRRequest(message)
+        case .requestSaveToShelf:
+            handlePinSaveToShelfRequest(message)
+        default:
+            break
+        }
+    }
+
+    /// 「从文件打开… / 从文件新建贴图…」：弹 NSOpenPanel 选图片。
+    /// 默认替换当前钉图内容（窗口原地，保持中心与缩放比，按新图比例更新大小/位置）；
+    /// 按住 Option = 用这张图新开一张钉图（来源记 `.file`，不在暂存库）。
+    private func handlePinOpenFileRequest(id: Int?, optionHeld: Bool) {
+        guard let id else { return }
+        let panel = NSOpenPanel()
+        panel.title = optionHeld ? L10n.t("从文件新建贴图", "New Pin from File")
+                                 : L10n.t("从文件打开", "Open from File")
+        panel.prompt = L10n.t("打开", "Open")
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty,
+              let pixelSize = Self.imagePixelSize(of: data) else {
+            NSSound.beep()
+            return
+        }
+        let screen = pinScreen(forPinID: id)
+        let scale = screen?.backingScaleFactor ?? 2
+        let pointSize = PinContentReplacement.baseSize(pixelSize: pixelSize, screenScale: scale)
+        if optionHeld {
+            PinManager.shared.pin(imageData: data, pixelSize: pixelSize, pointSize: pointSize, origin: .file)
+        } else {
+            PinManager.shared.replaceImage(id: id, imageData: data, pixelSize: pixelSize, pointSize: pointSize)
+        }
+    }
+
+    /// 「标注（空格）」：把当前钉图交给现有标注编辑器；确认后结果写回这张钉图（位置不动、更新图/窗口），Esc 不改图
+    private func handlePinEditRequest(_ message: PinHelperMessage) {
+        guard let id = message.id, let path = message.path,
+              let image = Self.decodeImage(atPath: path) else {
+            if let path = message.path { Self.removePinTempFile(path) }
+            NSSound.beep()
+            return
+        }
+        let pointSize = CGSize(width: message.pointWidth ?? 0, height: message.pointHeight ?? 0)
+        Self.removePinTempFile(path)
+        MainActor.assumeIsolated {
+            _ = DocumentEditFlowController.shared.openEditorForPin(image: image, pointSize: pointSize) { resultImage, resultPointSize in
+                let pixelSize = CGSize(width: resultImage.width, height: resultImage.height)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard let data = ScreenshotOutput.pngData(resultImage) else { return }
+                    DispatchQueue.main.async {
+                        PinManager.shared.replaceImage(id: id, imageData: data,
+                                                       pixelSize: pixelSize, pointSize: resultPointSize)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 「识别文字」：对当前钉图图像复用现有 OCR 结果窗口流程（两段式 fast → accurate，经 ui-helper 弹面板）
+    private func handlePinOCRRequest(_ message: PinHelperMessage) {
+        guard let path = message.path, let image = Self.decodeImage(atPath: path) else {
+            if let path = message.path { Self.removePinTempFile(path) }
+            NSSound.beep()
+            return
+        }
+        let frame = PinHelperMessage.rect(from: message.frame)
+        let screen = frame.flatMap { rect in
+            NSScreen.screens.first { $0.frame.intersects(rect) }
+        } ?? NSScreen.main
+        MainActor.assumeIsolated {
+            OCRSelectionService.shared.recognize(
+                croppedImage: image,
+                screenRect: frame,
+                screen: screen,
+                onSuccess: { Self.removePinTempFile(path) },
+                onError: { text in
+                    Self.removePinTempFile(path)
+                    UIHelperClient.shared.send(UIHelperMessage(command: .ocrError, message: text))
+                })
+        }
+        // 兜底清理：上一轮识别还在进行时 recognize 直接 return、回调不会来
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { Self.removePinTempFile(path) }
+    }
+
+    /// 「保存至暂存库」：非截图来源（剪贴板 / 文件）的钉图把当前图像入截图暂存 / 历史
+    private func handlePinSaveToShelfRequest(_ message: PinHelperMessage) {
+        guard let id = message.id, let path = message.path else { return }
+        let pixelWidth = message.pixelWidth ?? 0
+        let pixelHeight = message.pixelHeight ?? 0
+        let pointSize = CGSize(width: message.pointWidth ?? 0, height: message.pointHeight ?? 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = try? Data(contentsOf: URL(fileURLWithPath: path))
+            let saved: ShelfEntry? = data.flatMap {
+                ShelfStore().add(pngData: $0, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                                 pointSize: pointSize)
+            }
+            Self.removePinTempFile(path)
+            DispatchQueue.main.async {
+                if saved != nil {
+                    PinManager.shared.notifyInShelf(id: id, inShelf: true)
+                } else {
+                    NSSound.beep()
+                }
+            }
+        }
+    }
+
+    private func pinScreen(forPinID id: Int) -> NSScreen? {
+        guard let frame = PinManager.shared.summaries.first(where: { $0.id == id })?.frame else {
+            return NSScreen.main
+        }
+        let probe = CGPoint(x: frame.midX, y: frame.midY)
+        return NSScreen.screens.first { $0.frame.contains(probe) }
+            ?? NSScreen.screens.first { $0.frame.intersects(frame) }
+            ?? NSScreen.main
+    }
+
+    private static func decodeImage(atPath path: String) -> CGImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, options) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
+    }
+
+    private static func imagePixelSize(of data: Data) -> CGSize? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0 else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    private static func removePinTempFile(_ path: String) {
+        try? FileManager.default.removeItem(atPath: path)
+    }
+
     // MARK: - 贴图入口
 
     /// 贴图热键 / 菜单「贴图最近一张」：把暂存里最新一张截图贴到屏幕上；
@@ -61,9 +224,17 @@ extension AppDelegate {
         guard !pins.isEmpty else { return }
 
         let closeAll = NSMenuItem(title: L10n.t("全部关闭", "Close All"),
-                                  action: #selector(closeAllPins), keyEquivalent: "")
+                                  action: #selector(closeAllPins), keyEquivalent: "w")
+        closeAll.keyEquivalentModifierMask = [.command, .shift]
         closeAll.target = self
         pinsMenu.addItem(closeAll)
+
+        // 隐藏 / 显示全部贴图（与右键「全部贴图 ▸」、⌃H 共用同一逻辑）
+        let hideAll = NSMenuItem(title: PinMenuModel.hideAllTitle(isAllHidden: PinManager.shared.isAllHidden),
+                                 action: #selector(toggleHideAllPins), keyEquivalent: "h")
+        hideAll.keyEquivalentModifierMask = [.control]
+        hideAll.target = self
+        pinsMenu.addItem(hideAll)
 
         // 有贴图被设成鼠标穿透（点不到）时，这里是恢复入口
         if pins.contains(where: { $0.isClickThrough }) {
@@ -107,6 +278,14 @@ extension AppDelegate {
 
     @objc func closeAllPins() {
         PinManager.shared.closeAll()
+    }
+
+    @objc func toggleHideAllPins() {
+        if PinManager.shared.isAllHidden {
+            PinManager.shared.showAll()
+        } else {
+            PinManager.shared.hideAll()
+        }
     }
 
     @objc func togglePinClickThrough(_ sender: NSMenuItem) {

@@ -127,6 +127,7 @@
     { "path": "Tests/Domain/VersionedSnapshotStoreTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/SettingsFormLayoutTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/PinOpacityTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/PinControlTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/HelperWriteChannelTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/Recording/RecordingAudioTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/Recording/RecordingTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

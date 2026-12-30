@@ -85,6 +85,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppearanceSync.start()
         setupMainMenu()
         setupUIHelper()
+        setupPinRequests()
 
         if let button = statusItem.button {
             button.image = StatusBarIcon.image   // logo 的单色（灰色）版：取景角 + 圆点，template 自适应菜单栏深浅色

@@ -48,6 +48,9 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/MultiWindowCompose.swift \
   tShot/Domain/PinOpacity.swift \
   tShot/Domain/PinSummary.swift \
+  tShot/Domain/PinControlGeometry.swift \
+  tShot/Domain/PinControlPanelLayout.swift \
+  tShot/Domain/PinState.swift \
   tShot/Domain/HelperWriteChannel.swift \
   tShot/Capabilities/Pin/PinHelperMessages.swift \
   tShot/Capabilities/UIHelper/UIHelperMessages.swift \
@@ -288,6 +291,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/CrossScreenCombineTests.swift \
   Tests/Domain/MultiWindowCaptureTests.swift \
   Tests/Domain/PinOpacityTests.swift \
+  Tests/Domain/PinControlTests.swift \
   Tests/Domain/HelperWriteChannelTests.swift \
   Tests/Domain/UpdateTests.swift \
   Tests/Domain/VersionedSnapshotStoreTests.swift \
