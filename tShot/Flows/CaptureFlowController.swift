@@ -554,6 +554,10 @@ final class CaptureFlowController {
             }
 
             view.onCancel = { [weak self] in
+                // 连续识别选下一块时按 Esc 取消选区：结束这次连续识别文档
+                if autoOCR {
+                    MainActor.assumeIsolated { OCRSelectionService.shared.handleSelectionCancelled() }
+                }
                 self?.closeMaskWindows()
             }
             // 选区变了 → 同步给其它屏的遮罩（高亮显示）
@@ -1699,10 +1703,19 @@ final class CaptureFlowController {
         OCRSelectionService.shared.recognize(
             croppedImage: cropped,
             screenRect: screenRect,
-            screen: screen
+            screen: screen,
+            rememberAsFixedRegion: true
         ) { [weak self] message in
             self?.showOCRError(message)
         }
+    }
+
+    /// 连续识别 / 重选区域：重新进入 OCR 选区模式（先收掉残留遮罩，重新抓屏铺遮罩 → 框选松手自动识别）
+    func resumeOCRSelection() {
+        if maskTargets.contains(where: { $0.window.isVisible }) {
+            closeMaskWindows()
+        }
+        start(ocr: true)
     }
 
     private func showOCRError(_ message: String) {

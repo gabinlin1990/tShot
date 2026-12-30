@@ -137,6 +137,30 @@ extension AppDelegate {
             return
         }
         guard !captureFlow.isBusy else { return }
+        // 固定区域：记住上次选区后，按 OCR 快捷键直接用上次矩形抓屏 + OCR（不显示选区遮罩）。
+        // 首次没有记录 / 区域失效 → 正常选一次并记住；失效时先提示重选。
+        if OCRPanelPreferencesStore.load().fixedRegion {
+            let region = OCRFixedRegionStore.load()
+            let screens = NSScreen.screens.compactMap { screen in
+                screen.displayID.map { OCRScreenGeometry(displayID: $0, frame: screen.frame) }
+            }
+            switch OCRFixedRegionPolicy.validate(region, screens: screens) {
+            case .valid:
+                if let region {
+                    MainActor.assumeIsolated {
+                        OCRSelectionService.shared.recognizeFixedRegionFromShortcut(region)
+                    }
+                    return
+                }
+            case .noRegion:
+                break
+            case .displayDisconnected, .outOfScreen, .tooSmall:
+                let alert = NSAlert()
+                alert.messageText = AccessibilityLabels.ocrFixedRegionLostTitle()
+                alert.informativeText = AccessibilityLabels.ocrFixedRegionLostMessage()
+                alert.runModal()
+            }
+        }
         captureFlow.start(ocr: true)
     }
 

@@ -22,18 +22,25 @@ enum OCRPanelButtonBar {
             + CGFloat(buttonCount - 1) * buttonGap
     }
 
-    /// 主面板按钮条最小宽度：「关闭」「复制」常驻，翻译开关 / 精确识别 / 取消（两段式等精确档时可点）/ 打开链接按需显示
+    /// 主面板按钮条最小宽度：「关闭」「复制」常驻，翻译开关 / 精确识别 / 取消（两段式等精确档时可点）/ 打开链接按需显示；
+    /// 固定区域开启时按钮条上方多一行「重新识别 / 重选区域」两个动作按钮，最小宽度至少放得下它们
     static func mainPanelMinimumWidth(showsTranslateToggle: Bool,
                                       showsRefine: Bool,
                                       showsOpenLink: Bool,
-                                      showsCancel: Bool = false) -> CGFloat {
+                                      showsCancel: Bool = false,
+                                      showsFixedRegionActions: Bool = false) -> CGFloat {
         var count = 2
         if showsTranslateToggle { count += 1 }
         if showsRefine { count += 1 }
         if showsCancel { count += 1 }
         if showsOpenLink { count += 1 }
-        return minimumWidth(buttonCount: count)
+        let barWidth = minimumWidth(buttonCount: count)
+        guard showsFixedRegionActions else { return barWidth }
+        return max(barWidth, minimumWidth(buttonCount: fixedRegionActionCount))
     }
+
+    /// 固定区域动作行的按钮个数（「重新识别」+「重选区域」）
+    static let fixedRegionActionCount = 2
 
     /// 译文浮窗按钮条最小宽度：「复制」常驻，方向下拉 / 「重试」按需显示
     static func translationPanelMinimumWidth(showsDirectionPopUp: Bool,
@@ -49,6 +56,81 @@ enum OCRPanelButtonBar {
     static func originsFromRight(buttonCount: Int, panelWidth: CGFloat) -> [CGFloat] {
         (0..<max(buttonCount, 0)).map { index in
             panelWidth - margin - buttonWidth - CGFloat(index) * (buttonWidth + buttonGap)
+        }
+    }
+}
+
+/// 结果面板顶部开关（复选框）网格的纯几何：2 列，按数量自动换行（6 个开关 = 3 行）
+enum OCRPanelOptionsLayout {
+    /// 每行几个开关
+    static let columns = 2
+    /// 单个开关（复选框）高度
+    static let checkboxHeight: CGFloat = 20
+    /// 行间距
+    static let rowGap: CGFloat = 4
+    /// 列间距
+    static let columnGap: CGFloat = 8
+    /// 每列最小宽度（再窄文字就放不下）
+    static let minimumColumnWidth: CGFloat = 112
+
+    /// 行数（0 个开关 = 0 行）
+    static func rowCount(count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return (count + columns - 1) / columns
+    }
+
+    /// 网格总高度
+    static func height(count: Int) -> CGFloat {
+        let rows = rowCount(count: count)
+        guard rows > 0 else { return 0 }
+        return CGFloat(rows) * checkboxHeight + CGFloat(rows - 1) * rowGap
+    }
+
+    /// 网格所需最小面板宽度（左右边距 + 两列最小宽 + 列间距）
+    static func minimumWidth() -> CGFloat {
+        OCRPanelButtonBar.margin * 2
+            + CGFloat(columns) * minimumColumnWidth
+            + CGFloat(columns - 1) * columnGap
+    }
+
+    // MARK: 标点快捷按钮行（英文标点 / 中文标点）
+
+    /// 标点快捷按钮高度（比底部主按钮矮一点，更紧凑）
+    static let actionRowHeight: CGFloat = 24
+    /// 标点快捷按钮行与上方开关网格的间距
+    static let actionRowGap: CGFloat = 6
+    /// 标点快捷按钮个数（英文标点 / 中文标点）
+    static let actionButtonCount = 2
+
+    /// 标点快捷按钮的 frame（与开关网格同一套列宽：2 列等宽）
+    static func actionRowFrames(count: Int, panelWidth: CGFloat, topY: CGFloat) -> [CGRect] {
+        guard count > 0 else { return [] }
+        let margin = OCRPanelButtonBar.margin
+        let totalWidth = max(0, panelWidth - margin * 2)
+        let cellWidth = max(0, (totalWidth - CGFloat(columns - 1) * columnGap) / CGFloat(columns))
+        return (0..<count).map { index in
+            let row = index / columns
+            let column = index % columns
+            let x = margin + CGFloat(column) * (cellWidth + columnGap)
+            let y = topY - actionRowHeight - CGFloat(row) * (actionRowHeight + rowGap)
+            return CGRect(x: x, y: y, width: cellWidth, height: actionRowHeight)
+        }
+    }
+
+    /// 每个开关的 frame（面板内容区坐标，原点左下）；`topY` = 网格顶部 y
+    static func frames(count: Int, panelWidth: CGFloat, topY: CGFloat) -> [CGRect] {
+        guard count > 0 else { return [] }
+        let margin = OCRPanelButtonBar.margin
+        let totalWidth = max(0, panelWidth - margin * 2)
+        let cellWidth = max(0, (totalWidth - CGFloat(columns - 1) * columnGap) / CGFloat(columns))
+        let rows = rowCount(count: count)
+        let bottomY = topY - height(count: count)
+        return (0..<count).map { index in
+            let row = index / columns
+            let column = index % columns
+            let x = margin + CGFloat(column) * (cellWidth + columnGap)
+            let y = bottomY + CGFloat(rows - 1 - row) * (checkboxHeight + rowGap)
+            return CGRect(x: x, y: y, width: cellWidth, height: checkboxHeight)
         }
     }
 }

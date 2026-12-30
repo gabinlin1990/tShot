@@ -70,12 +70,16 @@ enum UIHelperLaunchState: String, Codable {
 /// 需要结果的再带上 `requestID`，主进程回 `event: response`。
 ///
 /// - 主进程 → 子进程 `command`：`openSettings` / `openHistory` / `openGuide` /
-///   `showOCRResult` / `ocrRefineState` / `ocrError` / `shelfDidChange`
+///   `showOCRResult` / `ocrRefineState` / `ocrError` / `ocrFixedRegionLost` / `shelfDidChange`
 /// - 子进程 → 主进程 `event`：`windowOpened` / `windowClosed` 以及各种动作回传（见 `Event`）
 struct UIHelperMessage: Codable, Equatable {
     enum Command: String, Codable {
         case openSettings, openHistory, openGuide
         case showOCRResult, ocrRefineState, ocrError
+        /// 连续识别（结果追加）：面板开着时推送整份文档的最新文本 / 两段式状态
+        case ocrDocumentUpdate
+        /// 固定区域已失效（屏幕断开 / 区域不在屏内）：helper 收起面板、提示重选，之后回 `ocrReselect`
+        case ocrFixedRegionLost
         case shelfDidChange
     }
 
@@ -114,6 +118,14 @@ struct UIHelperMessage: Codable, Equatable {
         case ocrRefine
         /// 结果面板：点了「取消」（`session` 配对）——主进程停止精确档并尽快结束 OCR helper
         case ocrCancel
+        /// 结果面板：用户动了界面（选中 / 复制 / 翻译）——草稿保护按段处理（`engagement` = selection / copied / translation）
+        case ocrEngage
+        /// 结果面板：连续识别——确认当前结果（复制 / 关闭）后回到选区继续识别或重抓固定区域（`session` 配对）
+        case ocrContinue
+        /// 结果面板：「重选区域」/ 固定区域失效提示后重新框选（`session` 配对）
+        case ocrReselect
+        /// 结果面板：「重新识别」——对上次的固定区域重新抓屏 + OCR（`session` 配对，面板不关）
+        case ocrRecapture
         /// 结果面板：已关闭（`session` 配对）
         case ocrPanelClosed
         /// helper 窗口里按了「退出 tShot ⌘Q」：主进程走正常的退出确认 / 清理
@@ -148,13 +160,21 @@ struct UIHelperMessage: Codable, Equatable {
 
     /// OCR 会话编号（showOCRResult / ocrRefineState / ocrRefine / ocrCancel / ocrPanelClosed 配对）
     var session: Int? = nil
-    /// showOCRResult：结果全文 / `ocrRefineState(done)`：精确结果全文
+    /// showOCRResult / ocrDocumentUpdate：结果全文（原始逐行文本）/ `ocrRefineState(done)`：精确结果全文
     var text: String? = nil
-    /// showOCRResult：识别档位 "fast" / "accurate"
+    /// showOCRResult / ocrDocumentUpdate：智能合段后的文本（按行框几何算出的段落；nil = 退回 text）
+    var mergedText: String? = nil
+    /// showOCRResult：true = 连续识别文档模式（文本 = 已追加的多段合并结果，后续更新走 ocrDocumentUpdate）
+    var documentMode: Bool? = nil
+    /// 识别档位 "fast" / "accurate"
     var level: String? = nil
     /// showOCRResult：两段式——快速结果先上屏、精确结果稍后经 `ocrRefineState(done)` 送来；
     /// 面板显示「正在精确识别…」+「取消」按钮
     var accuratePending: Bool? = nil
+    /// 文档模式：是否还有段在等精确档 / 是否有压着的精确结果（面板据此显示转圈 / 精确识别按钮 / 提示）
+    var hasHeldAccurate: Bool? = nil
+    /// 草稿保护（ocrEngage）：用户做了什么交互 "selection" / "copied" / "translation"
+    var engagement: String? = nil
     /// 二维码 / 条码里可打开的链接
     var linkURL: String? = nil
     /// 是否识别到二维码 / 条码（决定标题）
