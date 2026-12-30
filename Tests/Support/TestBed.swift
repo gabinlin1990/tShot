@@ -10,6 +10,11 @@ func resetSharedTestDefaults() {
     d.removeObject(forKey: ColorCopyFormatStore.defaultPersistenceKey)
     d.removeObject(forKey: StatusBarVisibility.defaultsKey)
     d.removeObject(forKey: AppearancePreferencesStore.persistenceKey)
+    // 快捷键方案 / 迁移标记 / 槽位存量值：避免别的测试组的 load 迁移状态串到下一组
+    d.removeObject(forKey: HotKeySchemeStore.activeKey)
+    d.removeObject(forKey: HotKeySchemeStore.userSchemesKey)
+    d.removeObject(forKey: HotKeySchemeStore.migrationKey)
+    for slot in HotKeySlot.allCases { HotKeyConfig.clear(slot: slot) }
     SelectionShortcuts.reloadFromDefaults()
 }
 

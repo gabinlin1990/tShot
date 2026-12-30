@@ -44,6 +44,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runHotKeyConfigTests(), 0, "快捷键配置断言有失败")
     }
 
+    func testHotKeyScheme() {
+        XCTAssertEqual(runHotKeySchemeTests(), 0, "快捷键方案（预设 / 迁移 / 切换回滚 / 冲突）断言有失败")
+    }
+
     func testSelectionShortcuts() {
         XCTAssertEqual(runSelectionShortcutsTests(), 0, "工具区快捷键断言有失败")
     }

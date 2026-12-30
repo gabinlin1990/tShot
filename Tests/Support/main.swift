@@ -11,7 +11,7 @@ if ExportHelper.shouldRun() {
 // 新增测试组：把 runXxxTests 加进数组（顺序即运行/打印顺序）→ 在 tShotHarnessTests 加一个 testXxx()。
 private let testRunners: [() -> Int] = [
     runStatusBarIconTests, runStatusBarVisibilityTests, runGeometryTests,
-    runAnnotationSessionTests, runHistoryTests, runHotKeyConfigTests,
+    runAnnotationSessionTests, runHistoryTests, runHotKeyConfigTests, runHotKeySchemeTests,
     runSelectionShortcutsTests, runAnnotationToolsTests, runOCRTests,
     runStitchTests, runBlockRegistrationTests, runLongCaptureSessionTests,
     runLongCaptureCaptureTests, runLongCaptureStreamTests, runLongCapturePreviewLayoutTests,

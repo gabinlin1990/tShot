@@ -61,3 +61,143 @@ enum HotKeyConflict {
         L10n.t("与「%@」冲突", "Conflicts with %@", String(describing: (name(of: conflictingSlot))))
     }
 }
+
+/// 一条快捷键冲突 / 风险记录（设置页逐行标红 + 切换方案前的确认清单）
+struct HotKeyIssue: Equatable {
+    enum Kind: Equatable {
+        /// 配置本身不合规（没带 ⌘/⌥/⌃ 或键不支持）
+        case invalidConfig
+        /// 方案内与另一个槽位绑了同一组合
+        case duplicateInScheme(HotKeySlot)
+        /// 命中 macOS 保留 / 强占组合（参数为黑名单规则 id，如 "spotlight"/"missionControl"）
+        case systemReserved(String)
+        /// Carbon 探测注册被拒（OSStatus）
+        case registrationRejected(Int32)
+    }
+
+    let slot: HotKeySlot
+    let config: HotKeyConfig
+    let kind: Kind
+}
+
+extension HotKeyConflict {
+    // MARK: - macOS 保留 / 强占组合黑名单（两套内置方案都必须避开；用户方案命中只提示不阻止）
+
+    struct ReservedCombo {
+        let keyCode: UInt32
+        let modifiers: UInt32
+        let id: String
+    }
+
+    static let systemReservedCombos: [ReservedCombo] = {
+        var list: [ReservedCombo] = [
+            ReservedCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey), id: "spotlight"),
+            ReservedCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey | controlKey), id: "emojiPicker"),
+            ReservedCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey), id: "inputSourceSwitch"),
+            ReservedCombo(keyCode: UInt32(kVK_Tab), modifiers: UInt32(cmdKey), id: "appSwitcher"),
+            ReservedCombo(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey | cmdKey), id: "forceQuit"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_Q), modifiers: UInt32(cmdKey | controlKey), id: "lockScreen"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_Q), modifiers: UInt32(cmdKey | shiftKey), id: "logOut"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(cmdKey | controlKey), id: "toggleFullScreen"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(cmdKey | shiftKey), id: "screenshot3"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(cmdKey | shiftKey), id: "screenshot4"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_5), modifiers: UInt32(cmdKey | shiftKey), id: "screenshot5"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_6), modifiers: UInt32(cmdKey | shiftKey), id: "screenshot6"),
+            // ⌃1–9：切换到第 N 个桌面（Spaces）
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(controlKey), id: "space1"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(controlKey), id: "space2"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(controlKey), id: "space3"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(controlKey), id: "space4"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_5), modifiers: UInt32(controlKey), id: "space5"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_6), modifiers: UInt32(controlKey), id: "space6"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_7), modifiers: UInt32(controlKey), id: "space7"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_8), modifiers: UInt32(controlKey), id: "space8"),
+            ReservedCombo(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(controlKey), id: "space9"),
+            // ⌃方向键：调度中心 / 切换桌面 / 窗口
+            ReservedCombo(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey), id: "spaceLeft"),
+            ReservedCombo(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey), id: "spaceRight"),
+            ReservedCombo(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(controlKey), id: "missionControl"),
+            ReservedCombo(keyCode: UInt32(kVK_DownArrow), modifiers: UInt32(controlKey), id: "appWindows"),
+        ]
+        // ⌃F1–F8：系统功能键（调亮度 / 调度中心 / 聚焦 / 听写等）
+        let functionKeys = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8]
+        for (offset, key) in functionKeys.enumerated() {
+            list.append(ReservedCombo(keyCode: UInt32(key), modifiers: UInt32(controlKey), id: "ctrlF\(offset + 1)"))
+        }
+        return list
+    }()
+
+    /// 命中系统保留黑名单 → 返回规则 id；否则 nil
+    static func systemReservedID(for config: HotKeyConfig) -> String? {
+        for combo in systemReservedCombos {
+            if config.keyCode == combo.keyCode,
+               (config.modifiers & relevantModifiers) == (combo.modifiers & relevantModifiers) {
+                return combo.id
+            }
+        }
+        return nil
+    }
+
+    // MARK: - 整套方案体检
+
+    /// 对整套绑定做冲突 / 风险检测（顺序稳定：按槽位声明顺序、同一槽位内 不合规 → 重复 → 系统保留 → 注册探测）：
+    /// 1. 配置不合规；2. 方案内两个槽位绑同一组合（两个槽位各报一条、互相指向对方）；
+    /// 3. 命中 macOS 保留黑名单；4. `probe` 返回非 nil（Carbon 注册探测被拒 / 可能被别的 App 占用）。
+    /// `probe` 传 nil 表示这次不做注册探测（例如只检查方案自身，或在主进程已占用的情况下避免误报）。
+    static func issues(in bindings: [HotKeySlot: HotKeyConfig],
+                       probe: ((HotKeyConfig) -> Int32?)? = nil) -> [HotKeyIssue] {
+        var result: [HotKeyIssue] = []
+        let pairs = duplicates(in: bindings)
+        for slot in HotKeySlot.allCases {
+            guard let config = bindings[slot] else { continue }
+            if !config.isValid {
+                result.append(HotKeyIssue(slot: slot, config: config, kind: .invalidConfig))
+                continue
+            }
+            for (first, second) in pairs {
+                if first == slot {
+                    result.append(HotKeyIssue(slot: slot, config: config, kind: .duplicateInScheme(second)))
+                } else if second == slot {
+                    result.append(HotKeyIssue(slot: slot, config: config, kind: .duplicateInScheme(first)))
+                }
+            }
+            if let id = systemReservedID(for: config) {
+                result.append(HotKeyIssue(slot: slot, config: config, kind: .systemReserved(id)))
+            }
+            if let probe, let status = probe(config) {
+                result.append(HotKeyIssue(slot: slot, config: config, kind: .registrationRejected(status)))
+            }
+        }
+        return result
+    }
+
+    /// 行内红字（要够短，塞得进 190pt 录制框）
+    static func shortReason(for issue: HotKeyIssue) -> String {
+        switch issue.kind {
+        case .invalidConfig:
+            return L10n.t("键位不合规", "Invalid shortcut")
+        case .duplicateInScheme(let other):
+            return message(conflictingSlot: other)
+        case .systemReserved:
+            return L10n.t("macOS 系统保留", "Reserved by macOS")
+        case .registrationRejected:
+            return L10n.t("可能被其他 App 占用", "May be used by another app")
+        }
+    }
+
+    /// 冲突清单的每一行（如「录屏 ⌃W — 与「全屏录屏」冲突」）；方案内重复只列一次
+    static func describe(_ issues: [HotKeyIssue]) -> [String] {
+        var lines: [String] = []
+        var describedPairs: [Set<String>] = []
+        for issue in issues {
+            if case .duplicateInScheme(let other) = issue.kind {
+                let pair = Set([issue.slot.rawValue, other.rawValue])
+                if describedPairs.contains(pair) { continue }
+                describedPairs.append(pair)
+            }
+            let title = "\(name(of: issue.slot)) \(issue.config.displayString.isEmpty ? "?" : issue.config.displayString)"
+            lines.append("\(title) — \(shortReason(for: issue))")
+        }
+        return lines
+    }
+}

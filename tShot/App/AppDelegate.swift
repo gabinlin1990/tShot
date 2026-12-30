@@ -17,23 +17,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 状态栏主图标：首次访问（applicationDidFinishLaunching）时创建，不再隐式解包
     private lazy var statusItem: NSStatusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let hotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .capture))
-    /// 全屏截图热键（默认 ⌥⌘F）：截鼠标所在屏幕整屏（不进遮罩）
+    /// 全屏截图热键（默认 ⌃F）：截鼠标所在屏幕整屏（不进遮罩）
     let fullScreenHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .fullScreen), id: 6)
-    /// 窗口截图热键（默认 ⌥⌘W）：截鼠标下最前面的窗口（不进遮罩）
+    /// 窗口截图热键（默认 ⌃N）：截鼠标下最前面的窗口（不进遮罩）
     let windowHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .window), id: 7)
-    /// 录屏热键（默认 ⌥⌘R，可在设置里改）：独立于截图热键
+    /// 录屏热键（默认 ⌃W，可在设置里改）：独立于截图热键
     let recordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .recording), id: 2)
-    /// 全屏录屏热键（默认 ⌥⇧⌘R）：直达录鼠标所在屏整屏
+    /// 全屏录屏热键（默认 ⌃V）：直达录鼠标所在屏整屏
     let fullScreenRecordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .fullScreenRecording), id: 9)
-    /// 窗口录屏热键（默认 ⌥⇧⌘W）：直达录鼠标下最前面的可见窗口
+    /// 窗口录屏热键（默认 ⌃Y）：直达录鼠标下最前面的可见窗口
     let windowRecordingHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .windowRecording), id: 10)
-    /// 贴图热键（默认 ⌥⌘P）：把最近一张暂存截图贴到屏幕上
+    /// 贴图热键（默认 ⌃P）：把最近一张暂存截图贴到屏幕上
     let pinHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .pin), id: 3)
-    /// 历史截图热键（默认 ⌥⌘H）：打开历史截图选择窗口
+    /// 历史截图热键（默认 ⌃H）：打开历史截图选择窗口
     let historyHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .history), id: 4)
-    /// 文字识别热键（默认 ⌥⌘O）：进入截图选区并自动识别
+    /// 文字识别热键（默认 ⌃O）：进入截图选区并自动识别
     let ocrHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .ocr), id: 5)
-    /// 取色热键（默认 ⌥⌘C）：冻结鼠标所在屏，单击复制颜色（不进截图选区）
+    /// 取色热键（默认 ⌃L）：冻结鼠标所在屏，单击复制颜色（不进截图选区）
     let colorPickerHotKeyCenter = HotKeyCenter(config: HotKeyConfig.load(slot: .colorPicker), id: 8)
     let captureFlow = CaptureFlowController()
     let recordingFlow = RecordingFlowController()
@@ -210,70 +210,70 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                name: NSApplication.didChangeScreenParametersNotification,
                                                object: nil)
 
-        // 全局热键：别的 App 在前台时也能唤起截图（默认 ⌥⌘A，可在设置里改）
+        // 全局热键：别的 App 在前台时也能唤起截图（默认 ⌃A，可在设置里改）
         hotKeyCenter.onPressed = { [weak self] in
             self?.startCapture()
         }
         hotKeyCenter.register()
         updateCaptureMenuShortcut()
 
-        // 全屏截图热键（默认 ⌥⌘F）：截鼠标所在屏幕整屏
+        // 全屏截图热键（默认 ⌃F）：截鼠标所在屏幕整屏
         fullScreenHotKeyCenter.onPressed = { [weak self] in
             self?.startFullScreenCapture()
         }
         fullScreenHotKeyCenter.register()
         updateFullScreenMenuShortcut()
 
-        // 窗口截图热键（默认 ⌥⌘W）：截鼠标下最前面的窗口
+        // 窗口截图热键（默认 ⌃N）：截鼠标下最前面的窗口
         windowHotKeyCenter.onPressed = { [weak self] in
             self?.startWindowCapture()
         }
         windowHotKeyCenter.register()
         updateWindowMenuShortcut()
 
-        // 录屏热键：唤起选区录屏（默认 ⌥⌘R，可在设置里改）
+        // 录屏热键：唤起选区录屏（默认 ⌃W，可在设置里改）
         recordingHotKeyCenter.onPressed = { [weak self] in
             self?.startRecording()
         }
         recordingHotKeyCenter.register()
         updateRecordingMenuShortcut()
 
-        // 全屏录屏热键：直达录鼠标所在屏整屏（默认 ⌥⇧⌘R，可在设置里改）
+        // 全屏录屏热键：直达录鼠标所在屏整屏（默认 ⌃V，可在设置里改）
         fullScreenRecordingHotKeyCenter.onPressed = { [weak self] in
             self?.startFullScreenRecording()
         }
         fullScreenRecordingHotKeyCenter.register()
         updateFullScreenRecordingMenuShortcut()
 
-        // 窗口录屏热键：直达录鼠标下最前面的可见窗口（默认 ⌥⇧⌘W，可在设置里改）
+        // 窗口录屏热键：直达录鼠标下最前面的可见窗口（默认 ⌃Y，可在设置里改）
         windowRecordingHotKeyCenter.onPressed = { [weak self] in
             self?.startWindowRecording()
         }
         windowRecordingHotKeyCenter.register()
         updateWindowRecordingMenuShortcut()
 
-        // 贴图热键：把最近一张暂存截图贴到屏幕上（默认 ⌥⌘P，可在设置里改）
+        // 贴图热键：把最近一张暂存截图贴到屏幕上（默认 ⌃P，可在设置里改）
         pinHotKeyCenter.onPressed = { [weak self] in
             self?.pinLatestScreenshot()
         }
         pinHotKeyCenter.register()
         updatePinMenuShortcut()
 
-        // 历史截图热键：打开历史截图选择窗口（默认 ⌥⌘H，可在设置里改）
+        // 历史截图热键：打开历史截图选择窗口（默认 ⌃H，可在设置里改）
         historyHotKeyCenter.onPressed = { [weak self] in
             self?.openHistoryWindow()
         }
         historyHotKeyCenter.register()
         updateHistoryMenuShortcut()
 
-        // OCR 热键：进入截图选区并自动识别（默认 ⌥⌘O，可在设置里改）
+        // OCR 热键：进入截图选区并自动识别（默认 ⌃O，可在设置里改）
         ocrHotKeyCenter.onPressed = { [weak self] in
             self?.startOCR()
         }
         ocrHotKeyCenter.register()
         updateOCRMenuShortcut()
 
-        // 取色热键：冻结鼠标所在屏、单击复制颜色（默认 ⌥⌘C，可在设置里改）
+        // 取色热键：冻结鼠标所在屏、单击复制颜色（默认 ⌃L，可在设置里改）
         colorPickerHotKeyCenter.onPressed = { [weak self] in
             self?.startColorPicker()
         }

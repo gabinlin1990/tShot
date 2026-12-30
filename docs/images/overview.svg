@@ -151,11 +151,11 @@
   <!-- 底部快捷键提示 -->
   <g font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',Arial,sans-serif" font-size="17" fill="#CBD5E1">
     <text x="600" y="624" text-anchor="middle">
-      <tspan fill="#93C5FD" font-weight="600">⌥⌘A</tspan> 截图
-      <tspan dx="18" fill="#93C5FD" font-weight="600">⌥⌘R</tspan> 录屏
-      <tspan dx="18" fill="#93C5FD" font-weight="600">⌥⌘O</tspan> OCR
-      <tspan dx="18" fill="#93C5FD" font-weight="600">⌥⌘C</tspan> 取色
-      <tspan dx="18" fill="#93C5FD" font-weight="600">⌥⌘P</tspan> 贴图
+      <tspan fill="#93C5FD" font-weight="600">⌃A</tspan> 截图
+      <tspan dx="18" fill="#93C5FD" font-weight="600">⌃W</tspan> 录屏
+      <tspan dx="18" fill="#93C5FD" font-weight="600">⌃O</tspan> OCR
+      <tspan dx="18" fill="#93C5FD" font-weight="600">⌃L</tspan> 取色
+      <tspan dx="18" fill="#93C5FD" font-weight="600">⌃P</tspan> 贴图
     </text>
     <text x="600" y="660" text-anchor="middle" font-size="15" fill="#94A3B8">界面示意（非实机截图） · 截图 / 标注 / OCR / 贴图 / 长截图 / 录屏 / 本地优先</text>
   </g>

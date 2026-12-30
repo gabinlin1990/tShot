@@ -2,10 +2,11 @@ import Cocoa
 import Carbon.HIToolbox
 
 /// 全局热键配置：Carbon 键码 + 修饰键（cmdKey/optionKey/controlKey/shiftKey）。
-/// 负责：默认值、UserDefaults 持久化、显示字符串（⌥⌘A）、菜单 keyEquivalent 换算、从 NSEvent 录制。
-/// 快捷键槽位各自独立、各自持久化：
-/// 截图（⌥⌘A）、全屏截图（⌥⌘F）、窗口截图（⌥⌘W）、录屏（⌥⌘R）、
-/// 全屏录屏（⌥⇧⌘R）、窗口录屏（⌥⇧⌘W）、贴图（⌥⌘P）、历史截图（⌥⌘H）、文字识别 OCR（⌥⌘O）、取色（⌥⌘C）
+/// 负责：默认值、UserDefaults 持久化、显示字符串（⌃A）、菜单 keyEquivalent 换算、从 NSEvent 录制。
+/// 快捷键槽位各自独立、各自持久化。默认值 = 内置方案「轻快两键」（⌃ + 字母，对齐 iShot）：
+/// 截图（⌃A）、全屏截图（⌃F）、窗口截图（⌃N）、录屏（⌃W）、全屏录屏（⌃V）、窗口录屏（⌃Y）、
+/// 贴图（⌃P）、历史截图（⌃H）、文字识别 OCR（⌃O）、取色（⌃L）。
+/// 原 ⌥⌘ 三键一套保留为内置方案「稳妥三键」（`legacy*` 值），见 `HotKeySchemePreset`。
 enum HotKeySlot: String, CaseIterable {
     case capture
     case fullScreen
@@ -18,6 +19,7 @@ enum HotKeySlot: String, CaseIterable {
     case ocr
     case colorPicker
 
+    /// 默认键位（内置方案「轻快两键」）
     var defaultConfig: HotKeyConfig {
         switch self {
         case .capture: return .defaultValue
@@ -32,34 +34,77 @@ enum HotKeySlot: String, CaseIterable {
         case .colorPicker: return .colorPickerDefaultValue
         }
     }
+
+    /// 旧版默认键位（内置方案「稳妥三键」；只用于迁移时识别「存的还是旧默认、没自定义过」和方案预设）
+    var legacyDefaultConfig: HotKeyConfig {
+        switch self {
+        case .capture: return .legacyDefaultValue
+        case .fullScreen: return .legacyFullScreenDefaultValue
+        case .window: return .legacyWindowDefaultValue
+        case .recording: return .legacyRecordingDefaultValue
+        case .fullScreenRecording: return .legacyFullScreenRecordingDefaultValue
+        case .windowRecording: return .legacyWindowRecordingDefaultValue
+        case .pin: return .legacyPinDefaultValue
+        case .history: return .legacyHistoryDefaultValue
+        case .ocr: return .legacyOCRDefaultValue
+        case .colorPicker: return .legacyColorPickerDefaultValue
+        }
+    }
 }
 
 struct HotKeyConfig: Equatable, Codable {
     var keyCode: UInt32
     var modifiers: UInt32
 
-    /// 截图默认 ⌥⌘A
-    static let defaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(optionKey | cmdKey))
-    /// 全屏截图默认 ⌥⌘F（截鼠标所在屏幕整屏）
-    static let fullScreenDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey | cmdKey))
-    /// 窗口截图默认 ⌥⌘W（截鼠标下最前面的普通窗口）
-    static let windowDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey | cmdKey))
-    /// 录屏默认 ⌥⌘R
-    static let recordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey | cmdKey))
-    /// 全屏录屏默认 ⌥⇧⌘R（直接录鼠标所在屏整屏，不进选区遮罩）
-    static let fullScreenRecordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R),
-                                                             modifiers: UInt32(optionKey | shiftKey | cmdKey))
-    /// 窗口录屏默认 ⌥⇧⌘W（直接录鼠标下最前面的可见普通窗口，不进选区遮罩）
-    static let windowRecordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W),
-                                                          modifiers: UInt32(optionKey | shiftKey | cmdKey))
-    /// 贴图默认 ⌥⌘P（把最近一张暂存截图贴到屏幕上）
-    static let pinDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey | cmdKey))
-    /// 历史截图默认 ⌥⌘H（打开历史截图选择窗口）
-    static let historyDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(optionKey | cmdKey))
-    /// 文字识别默认 ⌥⌘O（进入选区并自动识别）
-    static let ocrDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(optionKey | cmdKey))
-    /// 取色默认 ⌥⌘C（全局取色：冻结鼠标所在屏，单击复制颜色，Esc 取消）
-    static let colorPickerDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(optionKey | cmdKey))
+    private static func controlLetter(_ code: Int) -> HotKeyConfig {
+        HotKeyConfig(keyCode: UInt32(code), modifiers: UInt32(controlKey))
+    }
+
+    /// 截图默认 ⌃A（对齐 iShot 区域截图 ⌃A）
+    static let defaultValue = controlLetter(kVK_ANSI_A)
+    /// 全屏截图默认 ⌃F（截鼠标所在屏幕整屏）
+    static let fullScreenDefaultValue = controlLetter(kVK_ANSI_F)
+    /// 窗口截图默认 ⌃N（截鼠标下最前面的普通窗口；⌃W 让给录屏对齐 iShot）
+    static let windowDefaultValue = controlLetter(kVK_ANSI_N)
+    /// 录屏默认 ⌃W（对齐 iShot 录屏 ⌃W）
+    static let recordingDefaultValue = controlLetter(kVK_ANSI_W)
+    /// 全屏录屏默认 ⌃V（直接录鼠标所在屏整屏，不进选区遮罩）
+    static let fullScreenRecordingDefaultValue = controlLetter(kVK_ANSI_V)
+    /// 窗口录屏默认 ⌃Y（直接录鼠标下最前面的可见普通窗口，不进选区遮罩）
+    static let windowRecordingDefaultValue = controlLetter(kVK_ANSI_Y)
+    /// 贴图默认 ⌃P（把最近一张暂存截图贴到屏幕上）
+    static let pinDefaultValue = controlLetter(kVK_ANSI_P)
+    /// 历史截图默认 ⌃H（打开历史截图选择窗口）
+    static let historyDefaultValue = controlLetter(kVK_ANSI_H)
+    /// 文字识别默认 ⌃O（进入选区并自动识别；对齐 iShot OCR ⌃O）
+    static let ocrDefaultValue = controlLetter(kVK_ANSI_O)
+    /// 取色默认 ⌃L（全局取色：冻结鼠标所在屏，单击复制颜色，Esc 取消；⌃C 留给终端中断）
+    static let colorPickerDefaultValue = controlLetter(kVK_ANSI_L)
+
+    // MARK: 旧版默认（⌥⌘ 三键一套；内置方案「稳妥三键」+ 迁移识别）
+
+    /// 旧默认：截图 ⌥⌘A
+    static let legacyDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(optionKey | cmdKey))
+    /// 旧默认：全屏截图 ⌥⌘F
+    static let legacyFullScreenDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey | cmdKey))
+    /// 旧默认：窗口截图 ⌥⌘W
+    static let legacyWindowDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey | cmdKey))
+    /// 旧默认：录屏 ⌥⌘R
+    static let legacyRecordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(optionKey | cmdKey))
+    /// 旧默认：全屏录屏 ⌥⇧⌘R
+    static let legacyFullScreenRecordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_R),
+                                                                    modifiers: UInt32(optionKey | shiftKey | cmdKey))
+    /// 旧默认：窗口录屏 ⌥⇧⌘W
+    static let legacyWindowRecordingDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_W),
+                                                                modifiers: UInt32(optionKey | shiftKey | cmdKey))
+    /// 旧默认：贴图 ⌥⌘P
+    static let legacyPinDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey | cmdKey))
+    /// 旧默认：历史截图 ⌥⌘H
+    static let legacyHistoryDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(optionKey | cmdKey))
+    /// 旧默认：文字识别 ⌥⌘O
+    static let legacyOCRDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(optionKey | cmdKey))
+    /// 旧默认：取色 ⌥⌘C
+    static let legacyColorPickerDefaultValue = HotKeyConfig(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(optionKey | cmdKey))
 
     private static func defaultsKeys(for slot: HotKeySlot) -> (keyCode: String, modifiers: String) {
         switch slot {
@@ -88,22 +133,34 @@ struct HotKeyConfig: Equatable, Codable {
 
     // MARK: - 持久化
 
-    static func load(slot: HotKeySlot = .capture) -> HotKeyConfig {
-        let defaults = UserDefaults.standard
+    /// 当前生效值：首次读取会先跑一次旧默认 → 两键方案的迁移（`HotKeySchemeStore.migrateIfNeeded`）
+    static func load(slot: HotKeySlot = .capture, defaults: UserDefaults = .standard) -> HotKeyConfig {
+        HotKeySchemeStore.migrateIfNeeded(defaults: defaults)
+        guard let stored = stored(slot: slot, defaults: defaults) else { return slot.defaultConfig }
+        return stored.isValid ? stored : slot.defaultConfig
+    }
+
+    /// 只读存量原始值（不做迁移、不校验）——迁移 / 测试用
+    static func stored(slot: HotKeySlot, defaults: UserDefaults = .standard) -> HotKeyConfig? {
         let keys = defaultsKeys(for: slot)
-        guard defaults.object(forKey: keys.keyCode) != nil else { return slot.defaultConfig }
-        let config = HotKeyConfig(
+        guard defaults.object(forKey: keys.keyCode) != nil else { return nil }
+        return HotKeyConfig(
             keyCode: UInt32(defaults.integer(forKey: keys.keyCode)),
             modifiers: UInt32(defaults.integer(forKey: keys.modifiers))
         )
-        return config.isValid ? config : slot.defaultConfig
     }
 
-    func save(slot: HotKeySlot = .capture) {
-        let defaults = UserDefaults.standard
+    func save(slot: HotKeySlot = .capture, defaults: UserDefaults = .standard) {
         let keys = Self.defaultsKeys(for: slot)
         defaults.set(Int(keyCode), forKey: keys.keyCode)
         defaults.set(Int(modifiers), forKey: keys.modifiers)
+    }
+
+    /// 清掉某槽位的存量值（回落到槽位默认键位）——迁移旧默认值时用
+    static func clear(slot: HotKeySlot, defaults: UserDefaults = .standard) {
+        let keys = defaultsKeys(for: slot)
+        defaults.removeObject(forKey: keys.keyCode)
+        defaults.removeObject(forKey: keys.modifiers)
     }
 
     // MARK: - 校验 / 显示
@@ -125,7 +182,7 @@ struct HotKeyConfig: Equatable, Codable {
         return symbols
     }
 
-    /// 录制框里显示的字符串，如 "⌥⌘A"
+    /// 录制框里显示的字符串，如 "⌃A"
     var displayString: String { modifierSymbols + keySymbol }
 
     /// 给 NSMenuItem.keyEquivalent 用（字母小写 / 符号本身 / F 键与方向键用 AppKit 的功能键字符）

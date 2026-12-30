@@ -20,6 +20,9 @@ final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
     private(set) var isRecording = false
     /// 提示文案（非 nil 时框显示红边 + 红字）：冲突拒绝 / 注册失败
     private(set) var rejectionText: String?
+    /// 方案级冲突提示（设置页「快捷键方案」体检后逐行标红：系统保留 / 可能被占用 / 方案内重复）；
+    /// 与 rejectionText 同样画红边红字，但不打断当前值、录制开始会自动让位
+    private(set) var conflictText: String?
     private var eventMonitor: Any?
 
     init(config: HotKeyConfig) {
@@ -41,7 +44,9 @@ final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
 
     override func draw(_ dirtyRect: NSRect) {
         let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
-        let isRejected = rejectionText != nil
+        // 录制中只认 rejectionText（录制提示优先）；录完 / 未录制时冲突红框继续显示
+        let notice: String? = isRecording ? rejectionText : (rejectionText ?? conflictText)
+        let isRejected = notice != nil
         if isRejected {
             NSColor.systemRed.withAlphaComponent(0.16).setFill()
         } else if isRecording {
@@ -59,8 +64,8 @@ final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
         box.stroke()
 
         let text: String
-        if let rejectionText {
-            text = rejectionText
+        if let notice {
+            text = notice
         } else if isRecording {
             text = L10n.t("按下新快捷键…", "Press new shortcut…")
         } else {
@@ -94,6 +99,14 @@ final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
         rejectionText = message
         NSSound.beep()
         needsDisplay = true
+    }
+
+    /// 外部把方案级冲突标在框上（红边 + 红字，不响铃、不改当前值）；nil 清除
+    func showConflict(_ message: String?) {
+        let changed = conflictText != message
+        conflictText = message
+        toolTip = message
+        if changed { needsDisplay = true }
     }
 
     private func beginRecording() {
@@ -158,6 +171,7 @@ final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
         guard isRecording else { return }
         isRecording = false
         rejectionText = nil
+        toolTip = conflictText
         if let eventMonitor {
             NSEvent.removeMonitor(eventMonitor)
             self.eventMonitor = nil

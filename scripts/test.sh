@@ -198,6 +198,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/PanelStyle.swift \
   tShot/Domain/AppearanceMode.swift \
   tShot/Domain/HotKeyConflict.swift \
+  tShot/Domain/HotKeyScheme.swift \
   tShot/Domain/LaunchAtLoginStore.swift \
   tShot/Domain/FirstLaunchGuide.swift \
   tShot/Domain/ScreenPermissionPromptPolicy.swift \
@@ -227,6 +228,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/AnnotationSessionTests.swift \
   Tests/Domain/HistoryTests.swift \
   Tests/Domain/HotKeyConfigTests.swift \
+  Tests/Domain/HotKeySchemeTests.swift \
   Tests/Domain/SelectionShortcutsTests.swift \
   Tests/Domain/AnnotationToolsTests.swift \
   Tests/Capabilities/OCR/OCRTests.swift \

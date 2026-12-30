@@ -105,6 +105,7 @@
     { "path": "Tests/Support/TestBed.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/HistoryTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/HotKeyConfigTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/HotKeySchemeTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/HotKeyConflictTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/HotKeyRecordingTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/L10nTooltipTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
