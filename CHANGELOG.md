@@ -15,7 +15,7 @@
   - 受影响路径统一走这一条安全写法（`write` 签名不变）：`PinWindowController.saveImage`、`AppDelegate+Menu.shelfSave`、`CaptureOutputWork.writeImage`（截图 / 长截图另存）、`DocumentEditFlowController`（保存 / 贴图保存）、`autoSave`、`LongCaptureHelper.handleExport`（私有工作目录，照常可用）。编码仍只用 ImageIO、装饰（`ExportDecorator.decorate`）在调用方、格式 / 质量参数不变。
   - 未改：`RecordingOutput.install` 在「覆盖已存在目标」时同样会在目标同目录建 `.tshot-replace-*.tmp`（同类沙盒隐患，录屏另存到已存在文件时可能同样被拒），本轮只修 `ScreenshotOutput.write`，录屏那条另行处理。
 - **测试**：`Tests/Domain/OutputTests.swift` 15 → 24 项：新增新建 0600 + 内容 = `pngData`、成功 / 覆盖后目标目录只有成品无兄弟临时文件、**沙盒单文件授权模拟**（目标目录 0555 禁建任何文件、只允许改已存在目标文件本身 → 写入仍成功且目录无新增文件；对照探针确认该目录里建兄弟文件会被拒）、覆盖已存在目标、目标不可写（0444）抛 `writeFailed` 且旧文件原样保留、目标是目录抛错且不删目录、容器临时目录不残留 `tshot-write-*` / `tshot-backup-*`；全量 96 组 / 13200 项，`bash scripts/test.sh --check-docs` 通过。不涉及新文案（9 份 `L10nCatalog*` 条数不变；`无法创建临时文件` 这条文案改为仅用于容器临时目录不可写的兜底）。
-- **未验证（未做真机、未动 `/Applications`、不 push、不合 main）**：下一轮真机在沙盒 Release 里复测——贴图右键 / ⌘S 另存到桌面（新建成功、桌面出现文件且内容正确）、覆盖已有文件、状态栏「最近截图」条目保存为…、截图画布 / 长截图 / 文档编辑另存、自动保存到配置目录不受影响。
+- **真机复测（沙盒 Release 带测试钩子，仓外源码副本构建后临时装入 `/Applications`、测完已还原 v1.0.82）**：#99 复现路径——`tshot://pin-latest`（剪贴板 PNG）建贴图（`--pin-helper`）→ 贴图窗口 ⌘S 弹「保存贴图」面板（默认位置「桌面」）→ 点「保存」→ 桌面出现 `tShot 2026-12-30 15.33.25.png`（107209 B、权限 0600、PNG 591×387、与源图逐字节一致），面板关闭后无「保存失败」弹窗。其余另存入口（截图画布 / 长截图 / 文档编辑 / 状态栏「最近截图」暂存保存 / 覆盖已存在文件）未逐一真机复测——它们与贴图另存共用 `ScreenshotOutput.write` 这一条写法，覆盖 / 失败回滚由单测覆盖。不 push、不合 main。
 
 ### 改进（贴图窗口 1px 细边框改为独立开关「显示边框」，默认关）
 
