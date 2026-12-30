@@ -15,7 +15,9 @@ extension SettingsWindowController {
 
     /// 手动改键（录制 / 单槽恢复默认）：注册成功才记入方案状态（自定义改动自动进「我的快捷键」）
     func applyManualHotKeyChange(_ config: HotKeyConfig, slot: HotKeySlot) -> String? {
-        if applyHotKeyChange(config, slot: slot) != nil {
+        if let failure = applyHotKeyChange(config, slot: slot) {
+            // 回滚注册原快捷键也失败：原样显示主进程给的回滚失败提示，不能谎称「已恢复原快捷键」
+            if failure.rollbackFailed { return failure.message }
             // 注册失败：按当前整套绑定归类真实原因（与同方案某槽位撞键 / macOS 系统保留 /
             // Carbon 注册被拒才说「可能被其他 App 占用」），不再一律写「被其他 App 占用」
             return HotKeyConflict.changeFailureMessage(slot: slot, config: config, in: currentAllConfigs())
@@ -120,8 +122,9 @@ extension SettingsWindowController {
     @discardableResult
     func activateScheme(_ scheme: HotKeyScheme, focusFirstIssue: Bool) -> Bool {
         cancelHotKeyRecording()
-        let outcome = HotKeySchemeApply.apply(target: scheme.bindings, current: currentAllConfigs()) { [weak self] slot, config in
-            self?.applyHotKeyChange(config, slot: slot)
+        let previous = currentAllConfigs()
+        let outcome = HotKeySchemeApply.apply(target: scheme.bindings, current: previous) { [weak self] slot, config in
+            self?.applyHotKeyChange(config, slot: slot)?.message
         }
         guard outcome.success else {
             refreshSchemeControls()
@@ -129,7 +132,7 @@ extension SettingsWindowController {
             let failedSlot = outcome.failedSlot
             let failedConfig = outcome.failedConfig ?? .defaultValue
             // 失败原因按目标方案归类（同方案撞键指明撞了哪个槽位 / macOS 系统保留 / 才是被其他 App 占用）
-            let detail: String
+            var detail: String
             if let failedSlot {
                 detail = HotKeyConflict.schemeSwitchFailureMessage(
                     schemeName: HotKeySchemeStore.displayName(of: scheme),
@@ -139,6 +142,11 @@ extension SettingsWindowController {
                     schemeName: HotKeySchemeStore.displayName(of: scheme),
                     config: failedConfig,
                     reason: L10n.t("可能被其他 App 占用", "May be used by another app"))
+            }
+            // 回滚旧键也失败：在失败弹窗里明确列出「原快捷键未恢复」的槽位（不能悄悄当成已回滚）
+            if let rollbackDetail = HotKeySchemeApply.rollbackFailureDetail(
+                rollbackFailedSlots: outcome.rollbackFailedSlots, previous: previous) {
+                detail += "\n\n" + rollbackDetail
             }
             presentSchemeAlert(title: L10n.t("方案切换失败", "Scheme Switch Failed"), detail: detail)
             if focusFirstIssue,

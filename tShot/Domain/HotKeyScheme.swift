@@ -283,8 +283,24 @@ enum HotKeySchemeApply {
         let appliedSlots: [HotKeySlot]
         /// 失败后回滚过的槽位（倒序）
         let rolledBackSlots: [HotKeySlot]
+        /// 回滚注册旧键也失败的槽位（倒序子集；这些槽位当前没有任何热键生效，必须明示用户）
+        let rollbackFailedSlots: [HotKeySlot]
         /// 注册失败时该槽位新键的显示串（失败文案拼装用）
         let failedConfig: HotKeyConfig?
+    }
+
+    /// 回滚失败提示（拼在方案切换失败弹窗后面）：列出原快捷键也未能恢复的槽位与它们的旧键；
+    /// 没有回滚失败 → nil。
+    static func rollbackFailureDetail(rollbackFailedSlots: [HotKeySlot],
+                                      previous: [HotKeySlot: HotKeyConfig]) -> String? {
+        guard !rollbackFailedSlots.isEmpty else { return nil }
+        let items = rollbackFailedSlots.map { slot -> String in
+            let config = previous[slot] ?? slot.defaultConfig
+            return "\(HotKeyConflict.name(of: slot)) \(config.displayString)"
+        }.joined(separator: L10n.t("、", ", "))
+        return L10n.t("另：以下槽位的原快捷键未能恢复：%@。请重设这些快捷键或重启 tShot。",
+                      "Also, the previous shortcuts for these slots couldn't be restored: %@. Set them again or restart tShot.",
+                      items)
     }
 
     /// 切换方案后（「去改键」）该把焦点落到哪个槽位的录制框：
@@ -305,20 +321,25 @@ enum HotKeySchemeApply {
             if HotKeyConflict.same(now, wanted) { continue }
             if apply(slot, wanted) != nil {
                 var rolledBack: [HotKeySlot] = []
+                var rollbackFailed: [HotKeySlot] = []
                 for entry in applied.reversed() {
                     rolledBack.append(entry.slot)
-                    _ = apply(entry.slot, entry.previous)
+                    // 回滚注册旧键的结果也要检查：失败说明该槽位暂时没有热键生效，不能静默丢弃
+                    if apply(entry.slot, entry.previous) != nil {
+                        rollbackFailed.append(entry.slot)
+                    }
                 }
                 return Outcome(success: false,
                                failedSlot: slot,
                                appliedSlots: applied.map(\.slot),
                                rolledBackSlots: rolledBack,
+                               rollbackFailedSlots: rollbackFailed,
                                failedConfig: wanted)
             }
             applied.append((slot, now))
         }
         return Outcome(success: true, failedSlot: nil, appliedSlots: applied.map(\.slot),
-                       rolledBackSlots: [], failedConfig: nil)
+                       rolledBackSlots: [], rollbackFailedSlots: [], failedConfig: nil)
     }
 }
 

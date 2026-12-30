@@ -23,7 +23,7 @@ final class HotKeyCenter {
 
     init(config: HotKeyConfig, id: UInt32 = 1) {
         self.config = config
-        self.hotKeyID = EventHotKeyID(signature: OSType(0x74536874), id: id)   // 'tSht'
+        self.hotKeyID = EventHotKeyID(signature: OSType(HotKeyEventMatch.signature), id: id)   // 'tSht'
     }
 
     /// 按当前 config 注册全局热键（会先反注册旧的）；事件处理器只装一次。
@@ -35,14 +35,18 @@ final class HotKeyCenter {
 
     /// 换一组配置并重新注册（录制新快捷键 / 恢复默认都走这里）：
     /// 注册成功才采纳新配置；失败时按 `HotKeyApply` 的决策回滚到旧配置并重新注册旧快捷键
-    /// （未落盘由调用方依据返回值处理），返回失败结果供 UI 提示。
+    /// （未落盘由调用方依据返回值处理）。返回完整 `Outcome`（含回滚注册的结果），
+    /// 回滚也失败时记错误日志并把 `rollbackFailed` 交给调用方提示，不能静默。
     @discardableResult
-    func update(_ newConfig: HotKeyConfig) -> HotKeyRegistrationResult {
+    func update(_ newConfig: HotKeyConfig) -> HotKeyApply.Outcome {
         let outcome = HotKeyApply.apply(candidate: newConfig, current: config) { candidate in
             self.register(candidate)
         }
         config = outcome.config
-        return outcome.result
+        if outcome.rollbackFailed {
+            hotKeyLogger.error("全局热键回滚失败：原快捷键也未能重新注册（\(self.config.displayString, privacy: .public)）")
+        }
+        return outcome
     }
 
     /// 按给定配置注册（不读 self.config，回滚时可临时注册旧配置）
@@ -112,7 +116,13 @@ final class HotKeyCenter {
                     &pressedID
                 )
                 let center = Unmanaged<HotKeyCenter>.fromOpaque(userData).takeUnretainedValue()
-                guard err == noErr, pressedID.id == center.hotKeyID.id else { return OSStatus(eventNotHandledErr) }
+                // signature + id 都要和本 center 注册的一致才认领（防同 id 的其它热键事件串号）
+                guard err == noErr,
+                      HotKeyEventMatch.matches(signature: pressedID.signature, id: pressedID.id,
+                                               expectedSignature: center.hotKeyID.signature,
+                                               expectedID: center.hotKeyID.id) else {
+                    return OSStatus(eventNotHandledErr)
+                }
                 center.onPressed?()
                 return noErr
             },

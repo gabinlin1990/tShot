@@ -193,6 +193,8 @@ struct UIHelperMessage: Codable, Equatable {
 
     /// response：是否成功
     var ok: Bool? = nil
+    /// response（applyHotKey）：失败时原快捷键的回滚注册也失败了（该槽位当前没有热键生效）
+    var rollbackFailed: Bool? = nil
 
     /// `[x, y, w, h]` → `CGRect`（个数不对 / 含非有限值 → nil）
     static func rect(from array: [Double]?) -> CGRect? {
@@ -209,7 +211,7 @@ struct UIHelperMessage: Codable, Equatable {
     static func response(to request: UIHelperMessage, reply: UIHelperReply) -> UIHelperMessage? {
         guard let requestID = request.requestID else { return nil }
         return UIHelperMessage(event: .response, requestID: requestID, launchState: reply.launchState,
-                               message: reply.message, ok: reply.ok)
+                               message: reply.message, ok: reply.ok, rollbackFailed: reply.rollbackFailed)
     }
 }
 
@@ -220,6 +222,8 @@ struct UIHelperReply: Equatable {
     var message: String? = nil
     /// setLaunchAtLogin 的回应：`UIHelperLaunchState` 原始值
     var launchState: String? = nil
+    /// applyHotKey 失败时：回滚注册原快捷键也失败了（设置页要原样显示回滚失败提示，不能谎称已恢复）
+    var rollbackFailed: Bool? = nil
 
     static let success = UIHelperReply(ok: true)
 }

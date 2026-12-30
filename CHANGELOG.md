@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### 修复（静态扫描批次 B：热键暂停恢复与回滚提示、摄像头会话串行化、贴图方向键余量、选字请求 fd、录帧面板定时器）
+
+- **背景**：用户对两轮只读静态扫描（技能向 / 工具向，main 23b0c97）说「都改」；本批负责健壮性 / 并发 / 安全细节（批次 B，另一批 A 负责输出回滚 / 启动清理 / 主线程 I/O / release.sh / xcproj 等）。
+- **贴图方向键余量（B4）**：`PinMoveAccumulator.reset()` 之前全仓无调用——鼠标拖动 / 四角缩放 / 滚轮缩放 / 旋转翻转 / 换屏 clamp / 移动弹层拖动柄都会把窗口整点重设，残留的半格余量让下一次方向键一步多移 1pt。现在 `PinWindowController.geometryDidChange()`、`replaceImage`、⌥ 拖动、胶囊拖动柄都 reset 余量；方向键自己的 `moveWindow` 仍走累加器（连续两次 ↑ 才凑 1pt 的语义保持）。单测 `PinControlTests` +6。
+- **ui-helper 暂停期间退出导致全局热键永久停用（R1）**：新增纯状态机 `HotKeySuspensionState`（`Domain/HotKeyApply.swift`）——helper 录新快捷键时 `setHotKeysSuspended(true/false)` 只在状态真正变化时 suspend / register（不重复注册不自撞）；helper 在暂停期间崩溃 / 被杀时 `AppDelegate+UIHelper.onExit` 调 `recoverHotKeysAfterUIHelperExit()` 自动恢复全部 10 个热键并记日志；没在录时退出返回 `.none`，正常退出路径不变。单测覆盖暂停→退出→恢复→再次暂停/恢复全序列。
+- **热键回滚注册结果不再被 `_ =` 忽略（R2）**：`HotKeyApply.Outcome` 记 `rollbackResult` / `rollbackFailed`；`HotKeyCenter.update` 返回完整 Outcome 并在回滚失败时记错误日志；`HotKeySchemeApply.Outcome` 记 `rollbackFailedSlots` + `rollbackFailureDetail`（列出未恢复槽位与旧键）。失败时状态带上 `rollbackFailed`：主进程 `HotKeyApply.failureMessage(for:rollbackFailed:)` 改说「原快捷键也未能重新注册，请重启 tShot 或重设」，`UIHelperReply` / `UIHelperMessage` 线上新增可选 `rollbackFailed`；设置页单槽改键原样显示回滚失败文案（不再谎称已恢复），方案切换失败弹窗追加「原快捷键未能恢复」清单。新增 2 条文案 → 9 份 `L10nCatalog*` 1114 → 1116 条。
+- **HotKeyCenter 回调校验 signature**：Carbon `kEventHotKeyPressed` 回调改走 `HotKeyEventMatch.matches(signature:id:expectedSignature:expectedID:)`（signature + id 都一致才认领，防其它来源 / 同 id 热键事件串号）；单测覆盖同签名不同 id、同 id 不同签名。
+- **摄像头并发 / 竞态（R2 工具向）**：新增纯逻辑 `CameraCaptureLifecycle` 状态机（idle / starting / running / failed）；`AVCaptureCameraCapture` 的生命周期驱动它，并把全部 `AVCaptureSession` 变更（配置、`startRunning`、`stopRunning`、teardown、观察者注册/摘除）串到专用串行队列 `sessionQueue`，`stop()` 与运行期失败收尾不再并发拆同一个会话、teardown 仅一次；观察者在 `startRunning` 之前注册，`startRunning` 返回后统一判定——启动期间到达的失败由 `start()` 抛出（降级照旧），运行中失败只回调一次 `onFailure`，不再出现「onFailure 已发但 start 返回成功」。不改 #111 的无摄像头 / 不可用优雅降级行为。单测 `RecordingTests` +26。
+- **选字请求校验—使用 TOCTOU**：`LiveTextRequestFiles.openValidatedRequest(atPath:)` 现在校验时 `open` 工作目录（O_NOFOLLOW|O_DIRECTORY）+ `openat` 打开请求与输入文件（O_NOFOLLOW）并保留已 fstat 校验的输入 fd；`ValidatedLiveTextRequest.loadImage()` 直接用同一个 fd（rgba 走 mmap，png 用 pread 读入交 ImageIO）——校验后路径被换成符号链接 / 别的文件也读不到它。唯一调用方 `LiveTextHelper.swift` 改两行接新 API。单测 `LiveTextTests` 新增 TOCTOU 场景（校验后把 input.rgba 换符号链接 → 仍读原 fd；重新校验被 O_NOFOLLOW 拒）。
+- **RecordingFramePanel 定时器兜底**：补 `deinit { stopTimers() }`，调用方漏 `close()` 直接释放时也 invalidate `flashTimer` / `hideTimer`。
+- **测试**：`PinControlTests` 1128 → 1134、`HotKeySchemeTests` 271 → 282、`HotKeyRecordingTests`（互斥 42 + 回滚 45 → 82）合计 87 → 124、`RecordingTests` 285 → 311、`LiveTextTests` 367 → 370、`UIHelperTests` 138 → 141、`L10nTooltipTests` 178 → 179；全量 98 组 / 13423 → 13510 项，`bash scripts/test.sh --check-docs` 全绿；Debug `xcodebuild build` 通过。未做真机 / 不启动 GUI（热键注册、真实摄像头 AVFoundation、面板释放等 GUI 行为只编译 + 纯逻辑单测覆盖）。
+
 ## [1.0.84] - 2026-12-30
 
 ### 修复（勾选摄像头画中画但本机没有 / 摄像头不可用时：录屏照常继续，不再静默丢画中画或白弹权限）

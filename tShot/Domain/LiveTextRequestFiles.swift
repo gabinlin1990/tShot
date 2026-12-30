@@ -109,12 +109,75 @@ enum LiveTextRequestFiles {
 
     // MARK: - 读取与校验（helper 侧）
 
-    private static func validatePrivateDirectory(_ path: String) throws {
+    /// 校验并打开 helper 请求：打开工作目录（O_NOFOLLOW|O_DIRECTORY，fstat 校验 0700 属主）后，
+    /// 用 `openat` 在同一目录 fd 下打开请求与输入文件（O_NOFOLLOW），并**保留已校验的输入文件 fd**
+    /// 交给 `ValidatedLiveTextRequest.loadImage()`——校验与使用是同一个 fd，路径被替换也读不到别的文件。
+    static func openValidatedRequest(atPath path: String) throws -> ValidatedLiveTextRequest {
+        guard path.hasPrefix("/") else { throw Failure.invalidPath }
+        let dirPath = (path as NSString).deletingLastPathComponent
+        let requestName = (path as NSString).lastPathComponent
+        guard !requestName.isEmpty, requestName != ".", requestName != ".." else { throw Failure.invalidPath }
+        let dirFD = try openValidatedPrivateDirectory(dirPath)
+        defer { close(dirFD) }
+
+        let data = try readPrivateRegularFile(dirFD: dirFD, name: requestName, maxBytes: maxRequestBytes)
+        guard let request = try? JSONDecoder().decode(LiveTextHelperRequest.self, from: data) else {
+            throw Failure.invalidRequest
+        }
+        guard request.screenRectValue != nil, request.screenFrameValue != nil else {
+            throw Failure.invalidRequest
+        }
+        guard request.inputPath.hasPrefix("/") else { throw Failure.invalidPath }
+        let standardizedInput = URL(fileURLWithPath: request.inputPath).standardizedFileURL
+        let expectedDir = URL(fileURLWithPath: dirPath).standardizedFileURL
+        guard standardizedInput.deletingLastPathComponent().path == expectedDir.path else {
+            throw Failure.permissions
+        }
+        let inputName = standardizedInput.lastPathComponent
+        guard !inputName.isEmpty, inputName != ".", inputName != ".." else { throw Failure.invalidPath }
+        let minimumInputBytes: Int
+        switch request.inputFormat {
+        case "rgba":
+            guard let byteCount = request.validatedRawByteCount else { throw Failure.invalidRequest }
+            minimumInputBytes = byteCount
+        case "png":
+            guard request.imageWidth > 0, request.imageHeight > 0 else { throw Failure.invalidRequest }
+            minimumInputBytes = 1
+        default:
+            throw Failure.invalidRequest
+        }
+        // 在已校验的目录 fd 下打开输入文件（O_NOFOLLOW 防符号链接切换），校验后保持这个 fd 给 loadImage 用
+        let inputFD = openat(dirFD, inputName, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard inputFD >= 0 else { throw Failure.permissions }
+        do {
+            var info = stat()
+            guard fstat(inputFD, &info) == 0 else { throw Failure.invalidFile }
+            try validatePrivateFileMetadata(info)
+            guard info.st_size >= off_t(max(minimumInputBytes, 1)),
+                  info.st_size <= off_t(LiveTextHelperRequest.maxRawByteCount) else { throw Failure.oversized }
+            return ValidatedLiveTextRequest(request: request, inputFD: inputFD, inputByteCount: Int(info.st_size))
+        } catch {
+            close(inputFD)
+            throw error
+        }
+    }
+
+    /// 打开并校验私有工作目录（O_NOFOLLOW|O_DIRECTORY），返回目录 fd；调用方负责 close。
+    private static func openValidatedPrivateDirectory(_ path: String) throws -> Int32 {
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw Failure.invalidPath }
         var info = stat()
-        guard lstat(path, &info) == 0 else { throw Failure.invalidPath }
+        guard fstat(fd, &info) == 0 else {
+            close(fd)
+            throw Failure.invalidFile
+        }
         guard (info.st_mode & S_IFMT) == S_IFDIR,
               info.st_uid == geteuid(),
-              (info.st_mode & 0o777) == 0o700 else { throw Failure.permissions }
+              (info.st_mode & 0o777) == 0o700 else {
+            close(fd)
+            throw Failure.permissions
+        }
+        return fd
     }
 
     private static func validatePrivateFileMetadata(_ info: stat) throws {
@@ -130,6 +193,18 @@ enum LiveTextRequestFiles {
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Failure.permissions }
         defer { close(fd) }
+        return try readPrivateRegularFile(fd: fd, minBytes: minBytes, maxBytes: maxBytes)
+    }
+
+    private static func readPrivateRegularFile(dirFD: Int32, name: String, maxBytes: Int) throws -> Data {
+        let fd = openat(dirFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw Failure.permissions }
+        defer { close(fd) }
+        return try readPrivateRegularFile(fd: fd, maxBytes: maxBytes)
+    }
+
+    private static func readPrivateRegularFile(fd: Int32, minBytes: Int = 1,
+                                               maxBytes: Int) throws -> Data {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw Failure.invalidFile }
         try validatePrivateFileMetadata(info)
@@ -152,64 +227,38 @@ enum LiveTextRequestFiles {
         }
         return data
     }
+}
 
-    private static func validatePrivateInputFile(atPath path: String, minBytes: Int) throws {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { throw Failure.permissions }
-        defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0 else { throw Failure.invalidFile }
-        try validatePrivateFileMetadata(info)
-        guard info.st_size >= off_t(max(minBytes, 1)),
-              info.st_size <= off_t(LiveTextHelperRequest.maxRawByteCount) else {
-            throw Failure.oversized
-        }
+/// 校验通过的选字请求：持有校验时打开并 fstat 过的输入文件 fd，`loadImage()` 直接从这个 fd 读图，
+/// 不再按路径二次打开（路径在校验后被换成符号链接 / 另一个文件也读不到它）。
+final class ValidatedLiveTextRequest {
+    let request: LiveTextHelperRequest
+    private let inputFD: Int32
+    private let inputByteCount: Int
+
+    init(request: LiveTextHelperRequest, inputFD: Int32, inputByteCount: Int) {
+        self.request = request
+        self.inputFD = inputFD
+        self.inputByteCount = inputByteCount
     }
 
-    /// 读取并校验 helper 请求：
-    /// - 请求路径必须绝对；所在目录 0700 属于当前用户；请求文件 0600 普通单链接文件（O_NOFOLLOW）
-    /// - 请求 JSON ≤ 256 KB，能解码，screenRect / screenFrame 合法
-    /// - `inputPath` 必须在同一工作目录内且为 0600 普通文件；原始 RGBA 布局合法且文件够大
-    static func readValidatedRequest(atPath path: String) throws -> LiveTextHelperRequest {
-        guard path.hasPrefix("/") else { throw Failure.invalidPath }
-        let dirPath = (path as NSString).deletingLastPathComponent
-        try validatePrivateDirectory(dirPath)
-        let data = try readPrivateRegularFile(atPath: path, maxBytes: maxRequestBytes)
-        guard let request = try? JSONDecoder().decode(LiveTextHelperRequest.self, from: data) else {
-            throw Failure.invalidRequest
-        }
-        guard request.screenRectValue != nil, request.screenFrameValue != nil else {
-            throw Failure.invalidRequest
-        }
-        guard request.inputPath.hasPrefix("/") else { throw Failure.invalidPath }
-        let inputDir = URL(fileURLWithPath: request.inputPath).standardizedFileURL
-            .deletingLastPathComponent().path
-        let expectedDir = URL(fileURLWithPath: dirPath).standardizedFileURL.path
-        guard inputDir == expectedDir else { throw Failure.permissions }
-        let minimumInputBytes: Int
-        switch request.inputFormat {
-        case "rgba":
-            guard let byteCount = request.validatedRawByteCount else { throw Failure.invalidRequest }
-            minimumInputBytes = byteCount
-        case "png":
-            guard request.imageWidth > 0, request.imageHeight > 0 else { throw Failure.invalidRequest }
-            minimumInputBytes = 1
-        default:
-            throw Failure.invalidRequest
-        }
-        try validatePrivateInputFile(atPath: request.inputPath, minBytes: minimumInputBytes)
-        return request
+    deinit {
+        close(inputFD)
     }
 
-    /// 按请求把输入图读成 CGImage（rgba 直接按字节建图，走文件映射；png 走 ImageIO 且不缓存解码图）
-    static func loadImage(from request: LiveTextHelperRequest) -> CGImage? {
+    /// 按请求把输入图读成 CGImage（rgba 直接按字节建图走文件映射；png 从同一 fd 读入后交给 ImageIO
+    /// 且不缓存解码图）。同一 fd 被读多次前会保持偏移无关：读入用 pread / 独立映射。
+    func loadImage() -> CGImage? {
         if request.inputFormat == "rgba" {
             guard let byteCount = request.validatedRawByteCount,
                   let rowBytes = request.bytesPerRow,
-                  let data = try? Data(contentsOf: URL(fileURLWithPath: request.inputPath),
-                                       options: .mappedIfSafe),
-                  data.count >= byteCount,
-                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  byteCount <= inputByteCount,
+                  let mapped = mmap(nil, byteCount, PROT_READ, MAP_PRIVATE, inputFD, 0),
+                  mapped != MAP_FAILED else { return nil }
+            let data = Data(bytesNoCopy: mapped, count: byteCount, deallocator: .custom { pointer, length in
+                munmap(pointer, length)
+            })
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
                   let provider = CGDataProvider(data: data as CFData) else { return nil }
             return CGImage(width: request.imageWidth, height: request.imageHeight,
                            bitsPerComponent: 8, bitsPerPixel: 32,
@@ -218,10 +267,32 @@ enum LiveTextRequestFiles {
                            provider: provider, decode: nil, shouldInterpolate: false,
                            intent: .defaultIntent)
         }
+        guard let data = Self.readAll(fd: inputFD, maxBytes: inputByteCount) else { return nil }
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: request.inputPath) as CFURL, options),
+        guard let source = CGImageSourceCreateWithData(data as CFData, options),
               let image = CGImageSourceCreateImageAtIndex(source, 0, options),
               image.width == request.imageWidth, image.height == request.imageHeight else { return nil }
         return image
+    }
+
+    /// 从 fd 偏移 0 起读恰好不超过 maxBytes 字节（pread 不改文件偏移；大小已在校验时限定）
+    private static func readAll(fd: Int32, maxBytes: Int) -> Data? {
+        guard maxBytes > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: maxBytes)
+        var total = 0
+        while total < maxBytes {
+            let got = buffer.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return 0 }
+                return pread(fd, base.advanced(by: total), maxBytes - total, off_t(total))
+            }
+            if got < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if got == 0 { break }
+            total += got
+        }
+        guard total > 0 else { return nil }
+        return Data(buffer[0..<total])
     }
 }
