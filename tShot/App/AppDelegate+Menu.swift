@@ -33,7 +33,10 @@ extension AppDelegate {
         updateItem.title = L10n.t("检查更新…", "Check for Updates…")
         quitItem.title = L10n.t("退出 tShot", "Quit tShot")
         mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")
-        rebuildRecentMenu()
+        // 启动 / 切换语言只重建文字与子菜单，不生成缩略图：启动时给每条暂存解 72px 缩略图会把整张 PNG
+        // 解一遍（4K 图每次约 4MB 临时大块），释放后页仍留在 malloc 里，真机 10 条暂存会让 idle 多 7–8MB。
+        // 缩略图等「最近截图」子菜单真正展开时（menuNeedsUpdate）再按需生成并进小图缓存。
+        rebuildRecentMenu(includeThumbnails: false)
         rebuildPinMenu()
     }
 
@@ -127,7 +130,8 @@ extension AppDelegate {
     /// 「最近截图」/「贴图」子菜单每次打开时重建；主菜单打开时刷新「贴图」入口的显示与隐藏
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === recentMenu {
-            rebuildRecentMenu()
+            // 子菜单展开时才解码缩略图（`cachedThumbnail` 会复用已生成的小图，同一条目只解一次）
+            rebuildRecentMenu(includeThumbnails: true)
         } else if menu === pinsMenu {
             rebuildPinMenu()
         } else if menu === statusMenu {
@@ -153,7 +157,10 @@ extension AppDelegate {
 
     // MARK: - 最近截图（截图暂存）
 
-    func rebuildRecentMenu() {
+    /// - Parameter includeThumbnails: 是否给条目解 72px 缩略图。启动 / 语言切换传 `false`（菜单没展开时没人看得到图，
+    ///   解 PNG 的代价不该在启动付）；「最近截图」子菜单展开（`menuNeedsUpdate`）时传 `true`，结果进 `ShelfThumbnailCache`
+    ///   小图缓存（约十几 KB/条），再次展开不重复解码。
+    func rebuildRecentMenu(includeThumbnails: Bool = false) {
         recentMenu.removeAllItems()
         let store = ShelfStore()
         let entries = store.entries()
@@ -173,7 +180,7 @@ extension AppDelegate {
             let title = "\(formatter.string(from: entry.createdAt)) · \(entry.pixelWidth)×\(entry.pixelHeight)"
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.representedObject = entry.id
-            if let thumb = store.thumbnail(for: entry, maxPixel: 72) {
+            if includeThumbnails, let thumb = store.cachedThumbnail(for: entry, maxPixel: 72) {
                 let ratio = min(1, 36 / CGFloat(max(thumb.width, thumb.height, 1)))
                 item.image = NSImage(cgImage: thumb,
                                      size: CGSize(width: CGFloat(thumb.width) * ratio,
