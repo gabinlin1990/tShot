@@ -51,10 +51,12 @@ enum PinAction: Equatable, CaseIterable {
     case zoom50
     case zoom100
     case zoom200
+    /// 胶囊条 − / + 与缩放滑条 VoiceOver 增减一档（±10%）
+    case zoomOut
+    case zoomIn
     case toggleClickThrough
     case closeAll
     case toggleHideAll
-    case togglePanelCollapsed
 
     /// 稳定标识片段（AX id / 调试用）
     var identifier: String {
@@ -76,10 +78,11 @@ enum PinAction: Equatable, CaseIterable {
         case .zoom50: return "zoom50"
         case .zoom100: return "zoom100"
         case .zoom200: return "zoom200"
+        case .zoomOut: return "zoomOut"
+        case .zoomIn: return "zoomIn"
         case .toggleClickThrough: return "toggleClickThrough"
         case .closeAll: return "closeAll"
         case .toggleHideAll: return "toggleHideAll"
-        case .togglePanelCollapsed: return "togglePanelCollapsed"
         }
     }
 }
@@ -127,9 +130,11 @@ struct AccessibilityItem: Equatable {
         case recordingTrim(RecordingTrimHandle)
         /// 贴图窗口操作（自定义 action）
         case pin(PinAction)
-        /// 贴图悬浮面板的方向盘：点按移动 1 屏幕像素
+        /// 贴图胶囊条弹层开关：点百分比开 / 关缩放弹层、点拖动柄开 / 关八向移动弹层
+        case pinPopover(PinControlPopover)
+        /// 贴图移动弹层（折叠的八向盘）：点按移动 1 屏幕像素
         case pinMove(PinPadDirection)
-        /// 贴图悬浮面板的缩放滑条（VoiceOver 增减一档）
+        /// 贴图缩放弹层里的滑条（VoiceOver 增减一档）
         case pinZoomSlider
     }
 
@@ -664,27 +669,30 @@ enum AccessibilityLabels {
         case .zoom50: return L10n.t("缩放到 50%", "Zoom to 50%")
         case .zoom100: return L10n.t("缩放到 100%", "Zoom to 100%")
         case .zoom200: return L10n.t("缩放到 200%", "Zoom to 200%")
+        case .zoomOut: return L10n.t("缩小 10%", "Zoom Out 10%")
+        case .zoomIn: return L10n.t("放大 10%", "Zoom In 10%")
         case .toggleClickThrough: return L10n.t("鼠标穿透", "Click-through")
         case .closeAll: return L10n.t("全部关闭", "Close All")
         case .toggleHideAll: return L10n.t("隐藏 / 显示全部贴图", "Hide / Show All Pinned Images")
-        case .togglePanelCollapsed: return L10n.t("收起面板", "Collapse Panel")
         }
     }
 
-    // MARK: 贴图悬浮控制面板
+    // MARK: 贴图悬浮控制胶囊条
 
     static func pinControlPanel() -> String {
         L10n.t("贴图控制面板", "Pin Controls")
     }
 
     static func pinControlPanelHelp() -> String {
-        L10n.t("缩放（50%–200%）、八向移动、旋转 / 翻转、选字模式；按住顶部拖动柄或按住 ⌥ 拖动可移动贴图",
-               "Zoom (50%–200%), 8-way move, rotate / flip, Live Text; drag the grip or hold ⌥ to move the pin")
+        L10n.t("缩放（50%–200%）、旋转 / 翻转、选字模式；点击百分比打开缩放预设与滑条；方向键移动贴图（可斜向、按住连发）；按住拖动柄或按住 ⌥ 拖动可移动",
+               "Zoom (50%–200%), rotate / flip, Live Text; click the percentage for presets and slider; arrow keys move the pin (diagonals, hold to repeat); drag the grip or hold ⌥ to move")
     }
 
     static func pinControlLabel(_ item: PinControlPanelItem) -> String {
         switch item {
         case .grip: return L10n.t("拖动贴图", "Drag Pin")
+        case .zoomOut: return L10n.t("缩小", "Zoom Out")
+        case .zoomIn: return L10n.t("放大", "Zoom In")
         case .zoomPreset(let index):
             let preset = PinZoom.presets.indices.contains(index) ? PinZoom.presets[index] : 1
             return L10n.t("缩放到 %@", "Zoom to %@",
@@ -697,7 +705,6 @@ enum AccessibilityLabels {
         case .flipVertical: return L10n.t("垂直翻转", "Flip Vertically")
         case .pad(let direction): return pinPadLabel(direction)
         case .textSelection: return L10n.t("选字模式", "Live Text")
-        case .collapse: return L10n.t("收起面板", "Collapse Panel")
         case .close: return L10n.t("关闭贴图", "Close Pin")
         }
     }
@@ -715,17 +722,26 @@ enum AccessibilityLabels {
         }
     }
 
-    static func pinControlHelp(_ item: PinControlPanelItem, collapsed: Bool = false) -> String? {
+    static func pinControlHelp(_ item: PinControlPanelItem) -> String? {
         switch item {
         case .grip:
-            return L10n.t("按住拖动移动贴图（选字模式下也可用）", "Drag to move the pin (works in Live Text mode too)")
+            return L10n.t("按住拖动移动贴图（选字模式下也可用）；单击打开八向移动盘；也可用方向键移动（可斜向、按住连发）",
+                          "Drag to move the pin (works in Live Text mode too); click for the 8-way move pad; arrow keys also move it (diagonals, hold to repeat)")
+        case .zoomOut:
+            return L10n.t("以窗口中心为锚缩小 10%（50%–200%）", "Zoom out 10% around the window center (50%–200%)")
+        case .zoomIn:
+            return L10n.t("以窗口中心为锚放大 10%（50%–200%）", "Zoom in 10% around the window center (50%–200%)")
         case .zoomPreset:
             return L10n.t("以窗口中心为锚精确缩放", "Zoom precisely around the window center")
         case .zoomSlider:
             return L10n.t("拖动以窗口中心为锚实时缩放；50%–200%，滚轮可超过 200%", "Drag to zoom live around the window center; 50%–200%, scroll wheel can go past 200%")
         case .zoomReadout:
-            return L10n.t("当前实际缩放百分比", "Current zoom percentage")
-        case .rotateLeft, .rotateRight:
+            return L10n.t("当前缩放；点击打开 50% / 100% / 200% 预设与 50%–200% 滑条",
+                          "Current zoom; click to open 50% / 100% / 200% presets and the 50%–200% slider")
+        case .rotateRight:
+            return L10n.t("点击向右旋转 90°；右键或按住 ⌥ 点击选择向左旋转 / 水平翻转 / 垂直翻转；方向键移动贴图",
+                          "Click to rotate right 90°; right-click or ⌥-click for rotate left / flip horizontally / flip vertically; arrow keys move the pin")
+        case .rotateLeft:
             return L10n.t("图像与窗口一起旋转 90°，保持中心、宽高互换", "Rotate image and window 90°, keeping the center and swapping width/height")
         case .flipHorizontal, .flipVertical:
             return L10n.t("翻转图像，窗口不变", "Flip the image; window stays the same")
@@ -733,9 +749,6 @@ enum AccessibilityLabels {
             return L10n.t("点按移动 1 屏幕像素，按住连续移动", "Click to move 1 screen pixel; hold to keep moving")
         case .textSelection:
             return L10n.t("打开后可直接在图上选择文字（系统 Live Text）；按住 ⌥ 拖动或用拖动柄移动贴图", "Turn on to select text on the image (system Live Text); hold ⌥ or drag the grip to move the pin")
-        case .collapse:
-            return collapsed ? L10n.t("展开控制面板", "Expand the control panel")
-                             : L10n.t("收起控制面板", "Collapse the control panel")
         case .close:
             return L10n.t("关闭这张贴图（⌘W）", "Close this pin (⌘W)")
         }
@@ -1325,83 +1338,85 @@ enum AccessibilityItems {
 
     // MARK: - 贴图窗口
 
-    /// 贴图悬浮面板的无障碍元素清单（展开 / 收起两态；面板按钮 / 方向盘 / 滑条 / 读数）
-    static func pinControlPanelItems(collapsed: Bool,
+    /// 贴图悬浮胶囊条的无障碍元素清单（窗口坐标）：胶囊条 7 个部件（拖动柄 / − / 当前缩放 /
+    /// + / 旋转 / 选字 / 关闭）+ 当前弹层里的部件（缩放弹层：50 / 100 / 200 预设 + 滑条；移动弹层：8 个方向）
+    static func pinControlPanelItems(popover: PinControlPopover,
                                      percent: CGFloat,
                                      textSelectionOn: Bool) -> [AccessibilityItem] {
         let percentText = PinZoom.percentText(forPercent: percent)
-        if collapsed {
-            var items: [AccessibilityItem] = []
-            if let rect = PinControlPanelLayout.rect(for: .zoomReadout, collapsed: true) {
-                items.append(AccessibilityItem(id: "pin.control.zoomReadout", role: .staticText,
-                                               label: AccessibilityLabels.pinControlLabel(.zoomReadout), help: AccessibilityLabels.pinControlHelp(.zoomReadout),
-                                               value: percentText, frame: rect))
-            }
-            if let rect = PinControlPanelLayout.rect(for: .collapse, collapsed: true) {
-                items.append(AccessibilityItem(id: "pin.control.expand", role: .button,
-                                               label: L10n.t("展开面板", "Expand Panel"),
-                                               help: AccessibilityLabels.pinControlHelp(.collapse, collapsed: true),
-                                               frame: rect, action: .pin(.togglePanelCollapsed)))
-            }
-            if let rect = PinControlPanelLayout.rect(for: .close, collapsed: true) {
-                items.append(AccessibilityItem(id: "pin.control.close", role: .button,
-                                               label: AccessibilityLabels.pinControlLabel(.close), help: AccessibilityLabels.pinControlHelp(.close),
-                                               frame: rect, action: .pin(.close)))
-            }
-            return items
-        }
         var items: [AccessibilityItem] = []
-        for (index, preset) in PinZoom.presets.enumerated() {
-            guard let rect = PinControlPanelLayout.rect(for: .zoomPreset(index)) else { continue }
-            let action: PinAction
-            switch index {
-            case 0: action = .zoom50
-            case 1: action = .zoom100
-            default: action = .zoom200
+
+        func add(_ item: PinControlPanelItem, id: String, role: AccessibilityItem.Role,
+                 label: String, help: String?, value: String? = nil, action: AccessibilityItem.Action) {
+            guard let rect = PinControlPanelLayout.rect(for: item, popover: popover) else { return }
+            items.append(AccessibilityItem(id: id, role: role, label: label, help: help,
+                                           value: value, frame: rect, action: action))
+        }
+
+        add(.grip, id: "pin.control.grip", role: .button,
+            label: AccessibilityLabels.pinControlLabel(.grip),
+            help: AccessibilityLabels.pinControlHelp(.grip),
+            action: .pinPopover(.move))
+        add(.zoomOut, id: "pin.control.zoomOut", role: .button,
+            label: AccessibilityLabels.pinControlLabel(.zoomOut),
+            help: AccessibilityLabels.pinControlHelp(.zoomOut),
+            action: .pin(.zoomOut))
+        add(.zoomReadout, id: "pin.control.zoomReadout", role: .button,
+            label: AccessibilityLabels.pinControlLabel(.zoomReadout),
+            help: AccessibilityLabels.pinControlHelp(.zoomReadout),
+            value: percentText,
+            action: .pinPopover(.zoom))
+        add(.zoomIn, id: "pin.control.zoomIn", role: .button,
+            label: AccessibilityLabels.pinControlLabel(.zoomIn),
+            help: AccessibilityLabels.pinControlHelp(.zoomIn),
+            action: .pin(.zoomIn))
+        add(.rotateRight, id: "pin.control.rotateRight", role: .button,
+            label: AccessibilityLabels.pinControlLabel(.rotateRight),
+            help: AccessibilityLabels.pinControlHelp(.rotateRight),
+            action: .pin(.rotateRight))
+        add(.textSelection, id: "pin.control.toggleTextSelection", role: .button,
+            label: AccessibilityLabels.pinControlLabel(.textSelection),
+            help: AccessibilityLabels.pinControlHelp(.textSelection),
+            value: textSelectionOn ? L10n.t("开", "On") : L10n.t("关", "Off"),
+            action: .pin(.toggleTextSelection))
+        add(.close, id: "pin.control.close", role: .button,
+            label: AccessibilityLabels.pinControlLabel(.close),
+            help: AccessibilityLabels.pinControlHelp(.close),
+            action: .pin(.close))
+
+        switch popover {
+        case .none:
+            break
+        case .zoom:
+            for (index, preset) in PinZoom.presets.enumerated() {
+                guard let rect = PinControlPanelLayout.rect(for: .zoomPreset(index), popover: .zoom) else { continue }
+                let action: PinAction
+                switch index {
+                case 0: action = .zoom50
+                case 1: action = .zoom100
+                default: action = .zoom200
+                }
+                let isCurrent = PinZoom.matches(percent, preset: preset)
+                items.append(AccessibilityItem(id: "pin.control.zoomPreset.\(index)", role: .button,
+                                               label: AccessibilityLabels.pinControlLabel(.zoomPreset(index)),
+                                               help: AccessibilityLabels.pinControlHelp(.zoomPreset(index)),
+                                               value: isCurrent ? L10n.t("当前", "Current") : nil,
+                                               frame: rect, action: .pin(action)))
             }
-            let isCurrent = PinZoom.matches(percent, preset: preset)
-            items.append(AccessibilityItem(id: "pin.control.zoomPreset.\(index)", role: .button,
-                                           label: AccessibilityLabels.pinControlLabel(.zoomPreset(index)),
-                                           help: AccessibilityLabels.pinControlHelp(.zoomPreset(index)),
-                                           value: isCurrent ? L10n.t("当前", "Current") : nil,
-                                           frame: rect, action: .pin(action)))
-        }
-        if let rect = PinControlPanelLayout.rect(for: .zoomSlider) {
-            items.append(AccessibilityItem(id: "pin.control.zoomSlider", role: .slider,
-                                           label: AccessibilityLabels.pinControlLabel(.zoomSlider),
-                                           help: AccessibilityLabels.pinControlHelp(.zoomSlider),
-                                           value: percentText, frame: rect, action: .pinZoomSlider))
-        }
-        if let rect = PinControlPanelLayout.rect(for: .zoomReadout) {
-            items.append(AccessibilityItem(id: "pin.control.zoomReadout", role: .staticText,
-                                           label: AccessibilityLabels.pinControlLabel(.zoomReadout), help: AccessibilityLabels.pinControlHelp(.zoomReadout),
-                                           value: percentText, frame: rect))
-        }
-        let buttons: [(PinAction, PinControlPanelItem)] = [
-            (.rotateLeft, .rotateLeft),
-            (.rotateRight, .rotateRight),
-            (.flipHorizontal, .flipHorizontal),
-            (.flipVertical, .flipVertical),
-            (.toggleTextSelection, .textSelection),
-            (.togglePanelCollapsed, .collapse),
-            (.close, .close)
-        ]
-        for (action, item) in buttons {
-            guard let rect = PinControlPanelLayout.rect(for: item) else { continue }
-            var value: String? = nil
-            if case .toggleTextSelection = action {
-                value = textSelectionOn ? L10n.t("开", "On") : L10n.t("关", "Off")
+            if let rect = PinControlPanelLayout.rect(for: .zoomSlider, popover: .zoom) {
+                items.append(AccessibilityItem(id: "pin.control.zoomSlider", role: .slider,
+                                               label: AccessibilityLabels.pinControlLabel(.zoomSlider),
+                                               help: AccessibilityLabels.pinControlHelp(.zoomSlider),
+                                               value: percentText, frame: rect, action: .pinZoomSlider))
             }
-            items.append(AccessibilityItem(id: "pin.control.\(action.identifier)", role: .button,
-                                           label: AccessibilityLabels.pinControlLabel(item), help: AccessibilityLabels.pinControlHelp(item),
-                                           value: value, frame: rect, action: .pin(action)))
-        }
-        for direction in PinPadDirection.allCases {
-            guard let rect = PinControlPanelLayout.rect(for: .pad(direction)) else { continue }
-            items.append(AccessibilityItem(id: "pin.control.pad.\(direction.rawValue)", role: .button,
-                                           label: AccessibilityLabels.pinControlLabel(.pad(direction)),
-                                           help: AccessibilityLabels.pinControlHelp(.pad(direction)),
-                                           frame: rect, action: .pinMove(direction)))
+        case .move:
+            for direction in PinPadDirection.allCases {
+                guard let rect = PinControlPanelLayout.rect(for: .pad(direction), popover: .move) else { continue }
+                items.append(AccessibilityItem(id: "pin.control.pad.\(direction.rawValue)", role: .button,
+                                               label: AccessibilityLabels.pinControlLabel(.pad(direction)),
+                                               help: AccessibilityLabels.pinControlHelp(.pad(direction)),
+                                               frame: rect, action: .pinMove(direction)))
+            }
         }
         return items
     }

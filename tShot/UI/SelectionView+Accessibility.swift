@@ -109,7 +109,7 @@ extension SelectionView {
             pickPresetColor(at: index)
         case .pickerPickStyleCombo(let index):
             pickStyleCombo(at: index)
-        case .preview, .recording, .recordingTrim, .pin, .pinMove, .pinZoomSlider:
+        case .preview, .recording, .recordingTrim, .pin, .pinPopover, .pinMove, .pinZoomSlider:
             break   // 不属于选区视图的元素
         }
     }

@@ -1,15 +1,17 @@
 import CoreGraphics
 import Foundation
 
-/// 贴图（钉图）悬浮控制面板的缩放纯逻辑：50%–200% 滑条 / 快捷档位、滚轮缩放（可超过 200%）、
-/// 以窗口中心为锚精确设值、读数文案。不碰窗口，方便单测（`scripts/test.sh`）。
+/// 贴图（钉图）悬浮胶囊条的缩放纯逻辑：50%–200% 弹层滑条 / 50·100·200 预设 / − + 步进、
+/// 滚轮缩放（可超过 200%）、以窗口中心为锚精确设值、读数文案。不碰窗口，方便单测（`scripts/test.sh`）。
 enum PinZoom {
     /// 滑条与快捷按钮的最小缩放
     static let minPercent: CGFloat = 0.5
     /// 滑条与快捷按钮的最大缩放（滚轮可以超过它；超过时读数显示实际值、滑条夹在 200%）
     static let maxPercent: CGFloat = 2.0
-    /// 快捷按钮 / 滑条档位（50% / 100% / 200%），下标与面板按钮顺序一致
+    /// 快捷按钮 / 滑条档位（50% / 100% / 200%），下标与弹层预设按钮顺序一致
     static let presets: [CGFloat] = [0.5, 1.0, 2.0]
+    /// − / + 按钮与 VoiceOver 滑块每次步进的缩放量（10 个百分点）
+    static let step: CGFloat = 0.1
     /// 滚轮 / 拖角缩放的窗口最小宽度（点，与旧 PinView.minSide 一致）
     static let minSide: CGFloat = 32
     /// 滚轮缩放最大到 100% 宽度的多少倍（与旧行为一致）
@@ -43,6 +45,18 @@ enum PinZoom {
     static func percent(frame: CGRect, baseSize: CGSize) -> CGFloat {
         guard baseSize.width > 0, frame.width > 0, frame.width.isFinite else { return 1 }
         return frame.width / baseSize.width
+    }
+
+    /// − / + 步进：当前缩放 ± steps × 10%，夹在 50%–200%（四舍五入到 1%）。
+    /// 滚轮放大超过 200% 时按 − 直接回到 200%；缩到 50% 以下时按 + 直接回到 50%；再按继续走档
+    static func steppedPercent(_ percent: CGFloat, by steps: Int) -> CGFloat {
+        let base = clampedPercent(percent)
+        if percent.isFinite {
+            if percent > maxPercent && steps < 0 { return maxPercent }
+            if percent < minPercent && steps > 0 { return minPercent }
+        }
+        let raw = base + CGFloat(steps) * step
+        return clampedPercent((raw * 100).rounded() / 100)
     }
 
     /// 是否命中某个快捷档位（浮点容差内）
@@ -81,7 +95,7 @@ enum PinZoom {
     }
 }
 
-/// 贴图悬浮面板八向方向盘 / 方向键的组合方向（可同时按住左右上下形成斜向）
+/// 贴图移动（方向键 / 移动弹层八向盘）的组合方向（可同时按住左右上下形成斜向）
 struct PinMoveDirection: OptionSet, Equatable, Hashable {
     let rawValue: UInt8
 
@@ -99,7 +113,7 @@ struct PinMoveDirection: OptionSet, Equatable, Hashable {
     }
 }
 
-/// 八向方向盘上的 8 个方向（含对角）
+/// 移动弹层八向盘上的 8 个方向（含对角）
 enum PinPadDirection: Int, CaseIterable, Equatable, Hashable {
     case up = 0
     case upRight

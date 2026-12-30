@@ -347,54 +347,171 @@ func runPinControlTests() -> Int {
     // MARK: 5) 悬浮面板布局 / 命中 / 滑条 / 贴角定位
     // ============================================================
 
-    tb.expectEqual(PinControlPanelLayout.size, CGSize(width: 328, height: 100), "展开面板 328×100")
-    tb.expectEqual(PinControlPanelLayout.collapsedSize, CGSize(width: 112, height: 28), "收起胶囊 112×28")
+    tb.expectEqual(PinControlPanelLayout.size, CGSize(width: 188, height: 28), "胶囊条 188×28")
+    tb.expectEqual(PinControlPanelLayout.cornerRadius, 14, "胶囊圆角 = 高度一半")
+    tb.expectEqual(PinControlPanelLayout.zoomPopoverSize, CGSize(width: 216, height: 72), "缩放弹层 216×72")
+    tb.expectEqual(PinControlPanelLayout.movePopoverSize, CGSize(width: 80, height: 80), "移动弹层 80×80")
 
     let entries = PinControlPanelLayout.items()
-    tb.expectEqual(entries.count, 21, "展开面板 21 个部件（拖动柄+缩放+读数+收起关闭+方向盘8+旋转翻转4+选字）")
+    tb.expectEqual(entries.count, 7, "胶囊条 7 个部件（拖动柄 / − / 读数 / + / 旋转 / 选字 / 关闭）")
+    tb.expectEqual(entries.map(\.item),
+                   [.grip, .zoomOut, .zoomReadout, .zoomIn, .rotateRight, .textSelection, .close],
+                   "胶囊条从左到右顺序：拖动柄 − 读数 + ↻ 选字 ×")
     let panelBounds = CGRect(origin: .zero, size: PinControlPanelLayout.size)
     for entry in entries {
-        tb.expect(panelBounds.contains(entry.rect), "部件 \(entry.item) 在面板内")
-        tb.expect(!entry.rect.isNull && entry.rect.width > 0 && entry.rect.height > 0, "部件 \(entry.item) 尺寸有效")
+        tb.expect(panelBounds.contains(entry.rect), "胶囊部件 \(entry.item) 在胶囊内")
+        tb.expect(!entry.rect.isNull && entry.rect.width > 0 && entry.rect.height > 0, "胶囊部件 \(entry.item) 尺寸有效")
         tb.expectEqual(PinControlPanelLayout.hitTest(CGPoint(x: entry.rect.midX, y: entry.rect.midY)),
                        entry.item, "命中 \(entry.item)")
     }
-    // 可点部件矩形两两不重叠（拖动柄 / 读数除外：读数只读不命中？读数是独立元素，不应重叠）
     for i in 0..<entries.count {
         for j in (i + 1)..<entries.count {
             let a = entries[i].rect
             let b = entries[j].rect
             let overlap = a.intersection(b)
             tb.expect(overlap.isNull || overlap.width <= 0.001 || overlap.height <= 0.001,
-                      "部件 \(entries[i].item) 与 \(entries[j].item) 不重叠")
+                      "胶囊部件 \(entries[i].item) 与 \(entries[j].item) 不重叠")
         }
     }
-    tb.expect(PinControlPanelLayout.hitTest(CGPoint(x: 1, y: 1)) == nil, "面板空白处不命中")
-    tb.expectEqual(PinControlPanelLayout.hitTest(CGPoint(x: 22, y: 22)), .pad(.downLeft),
-                   "方向盘左下格命中 .downLeft")
-    tb.expectEqual(PinControlPanelLayout.hitTest(CGPoint(x: 40, y: 58)), .pad(.up),
-                   "方向盘上格命中 .up")
-    // 方向盘 8 格互不重叠 & 都在 3×3 网格内
+    tb.expect(PinControlPanelLayout.hitTest(CGPoint(x: 1, y: 1)) == nil, "胶囊空白处不命中")
+    tb.expect(PinControlPanelLayout.hitTest(CGPoint(x: 100, y: 25)) == nil, "胶囊按钮上方空隙不命中")
+
+    // 方向盘 / 滑条 / 预设 / 左旋 / 翻转都不常驻在胶囊条上（低频收起来）
+    for direction in PinPadDirection.allCases {
+        tb.expect(PinControlPanelLayout.rect(for: .pad(direction)) == nil, "胶囊条上不常驻方向盘 \(direction)")
+        tb.expect(PinControlPanelLayout.rect(for: .pad(direction), popover: .zoom) == nil, "缩放弹层里没有方向盘 \(direction)")
+    }
+    tb.expect(PinControlPanelLayout.rect(for: .zoomPreset(0)) == nil, "胶囊条上不常驻 50% 预设")
+    tb.expect(PinControlPanelLayout.rect(for: .zoomPreset(1)) == nil, "胶囊条上不常驻 100% 预设")
+    tb.expect(PinControlPanelLayout.rect(for: .zoomPreset(2)) == nil, "胶囊条上不常驻 200% 预设")
+    tb.expect(PinControlPanelLayout.rect(for: .zoomSlider) == nil, "胶囊条上不常驻滑条")
+    tb.expect(PinControlPanelLayout.rect(for: .rotateLeft) == nil, "胶囊条上不常驻左旋按钮")
+    tb.expect(PinControlPanelLayout.rect(for: .flipHorizontal) == nil, "胶囊条上不常驻水平翻转")
+    tb.expect(PinControlPanelLayout.rect(for: .flipVertical) == nil, "胶囊条上不常驻垂直翻转")
+
+    // 弹层窗口几何：胶囊贴窗口右上，弹层向左 / 下展开（右边对齐），胶囊位置不动
+    tb.expectEqual(PinControlPanelLayout.windowSize(for: .none), PinControlPanelLayout.size, "无弹层窗口 = 胶囊")
+    tb.expectEqual(PinControlPanelLayout.windowSize(for: .zoom),
+                   CGSize(width: 216, height: 28 + 6 + 72), "缩放弹层窗口 = 胶囊 + 间隙 6 + 弹层 72")
+    tb.expectEqual(PinControlPanelLayout.windowSize(for: .move),
+                   CGSize(width: 188, height: 28 + 6 + 80), "移动弹层窗口 = 胶囊宽 188 + 间隙 6 + 弹层 80")
+    tb.expectEqual(PinControlPanelLayout.capsuleRect(for: .none),
+                   CGRect(x: 0, y: 0, width: 188, height: 28), "无弹层胶囊在窗口原点")
+    tb.expectEqual(PinControlPanelLayout.capsuleRect(for: .zoom),
+                   CGRect(x: 28, y: 78, width: 188, height: 28), "缩放弹层时胶囊在窗口右上")
+    tb.expectEqual(PinControlPanelLayout.capsuleRect(for: .move),
+                   CGRect(x: 0, y: 86, width: 188, height: 28), "移动弹层时胶囊在窗口顶部")
+    tb.expectEqual(PinControlPanelLayout.popoverRect(for: .zoom),
+                   CGRect(x: 0, y: 0, width: 216, height: 72), "缩放弹层贴左下、右边对齐")
+    tb.expectEqual(PinControlPanelLayout.popoverRect(for: .move),
+                   CGRect(x: 108, y: 0, width: 80, height: 80), "移动弹层贴左下、右边对齐")
+    tb.expect(PinControlPanelLayout.popoverRect(for: .none) == nil, "无弹层没有弹层矩形")
+    tb.expectEqual(PinControlPanelLayout.capsuleRect(for: .zoom).maxX, 216, "胶囊右边对齐弹层右边")
+    tb.expectEqual(PinControlPanelLayout.capsuleRect(for: .move).maxX, 188, "移动弹层右边对齐胶囊右边")
+    tb.expect(PinControlPanelLayout.capsuleRect(for: .zoom).minY > (PinControlPanelLayout.popoverRect(for: .zoom)?.maxY ?? 0),
+              "弹层在胶囊下方不重叠")
+    tb.expect(PinControlPanelLayout.capsuleRect(for: .move).minY > (PinControlPanelLayout.popoverRect(for: .move)?.maxY ?? 0),
+              "移动弹层在胶囊下方不重叠")
+
+    // 缩放弹层：50 / 100 / 200 预设 + 50%–200% 滑条
+    let zoomEntries = PinControlPanelLayout.entries(popover: .zoom)
+    tb.expectEqual(zoomEntries.count, 11, "缩放弹层打开：胶囊 7 + 预设 3 + 滑条 1")
+    let zoomWindow = CGRect(origin: .zero, size: PinControlPanelLayout.windowSize(for: .zoom))
+    for entry in zoomEntries {
+        tb.expect(zoomWindow.contains(entry.rect), "缩放弹层部件 \(entry.item) 在窗口内")
+        tb.expectEqual(PinControlPanelLayout.hitTest(CGPoint(x: entry.rect.midX, y: entry.rect.midY), popover: .zoom),
+                       entry.item, "缩放弹层命中 \(entry.item)")
+        tb.expectEqual(PinControlPanelLayout.rect(for: entry.item, popover: .zoom), entry.rect,
+                       "缩放弹层 rect(for:) 与 entries 一致 \(entry.item)")
+    }
+    for i in 0..<zoomEntries.count {
+        for j in (i + 1)..<zoomEntries.count {
+            let overlap = zoomEntries[i].rect.intersection(zoomEntries[j].rect)
+            tb.expect(overlap.isNull || overlap.width <= 0.001 || overlap.height <= 0.001,
+                      "缩放弹层部件 \(zoomEntries[i].item) 与 \(zoomEntries[j].item) 不重叠")
+        }
+    }
+    tb.expectEqual(PinControlPanelLayout.rect(for: .zoomPreset(0), popover: .zoom),
+                   CGRect(x: 10, y: 40, width: 60, height: 24), "50% 预设按钮矩形")
+    tb.expectEqual(PinControlPanelLayout.rect(for: .zoomPreset(1), popover: .zoom),
+                   CGRect(x: 78, y: 40, width: 60, height: 24), "100% 预设按钮矩形")
+    tb.expectEqual(PinControlPanelLayout.rect(for: .zoomPreset(2), popover: .zoom),
+                   CGRect(x: 146, y: 40, width: 60, height: 24), "200% 预设按钮矩形")
+    tb.expectEqual(PinControlPanelLayout.rect(for: .zoomSlider, popover: .zoom),
+                   CGRect(x: 6, y: 6, width: 204, height: 26), "滑条命中区在弹层下行")
+    tb.expect(PinControlPanelLayout.rect(for: .zoomSlider, popover: .none) == nil, "无弹层时没有滑条命中区")
+    tb.expect(PinControlPanelLayout.hitTest(CGPoint(x: 100, y: 19), popover: .none) == nil, "弹层没开时原滑条位置不命中")
+    tb.expect(PinControlPanelLayout.hitTest(CGPoint(x: 100, y: 34), popover: .zoom) == nil, "弹层空白（预设与滑条之间）不命中")
+
+    // 移动弹层：折叠的八向盘 3×3（中心空着）
+    let moveEntries = PinControlPanelLayout.entries(popover: .move)
+    tb.expectEqual(moveEntries.count, 15, "移动弹层打开：胶囊 7 + 八向盘 8")
+    let moveWindow = CGRect(origin: .zero, size: PinControlPanelLayout.windowSize(for: .move))
+    for entry in moveEntries {
+        tb.expect(moveWindow.contains(entry.rect), "移动弹层部件 \(entry.item) 在窗口内")
+        tb.expectEqual(PinControlPanelLayout.hitTest(CGPoint(x: entry.rect.midX, y: entry.rect.midY), popover: .move),
+                       entry.item, "移动弹层命中 \(entry.item)")
+    }
+    for i in 0..<moveEntries.count {
+        for j in (i + 1)..<moveEntries.count {
+            let overlap = moveEntries[i].rect.intersection(moveEntries[j].rect)
+            tb.expect(overlap.isNull || overlap.width <= 0.001 || overlap.height <= 0.001,
+                      "移动弹层部件 \(moveEntries[i].item) 与 \(moveEntries[j].item) 不重叠")
+        }
+    }
+    tb.expectEqual(PinControlPanelLayout.rect(for: .pad(.downLeft), popover: .move),
+                   CGRect(x: 115, y: 7, width: 22, height: 22), "左下格 (0,0) 在窗口 (115,7)")
+    tb.expectEqual(PinControlPanelLayout.rect(for: .pad(.up), popover: .move),
+                   CGRect(x: 137, y: 51, width: 22, height: 22), "上格 (1,2) 在窗口 (137,51)")
+    tb.expectEqual(PinControlPanelLayout.rect(for: .pad(.upRight), popover: .move),
+                   CGRect(x: 159, y: 51, width: 22, height: 22), "右上格 (2,2) 在窗口 (159,51)")
+    tb.expect(PinControlPanelLayout.hitTest(CGPoint(x: 108 + 40, y: 40), popover: .move) == nil, "方向盘中心格不命中")
+    tb.expect(PinControlPanelLayout.rect(for: .zoomPreset(1), popover: .move) == nil, "移动弹层里没有缩放预设")
+    tb.expect(PinControlPanelLayout.rect(for: .zoomSlider, popover: .move) == nil, "移动弹层里没有滑条")
     for direction in PinPadDirection.allCases {
         guard let pos = PinControlPanelLayout.padGridPosition(direction),
-              let rect = PinControlPanelLayout.rect(for: .pad(direction)) else {
+              let rect = PinControlPanelLayout.rect(for: .pad(direction), popover: .move) else {
             tb.expect(false, "方向盘 \(direction) 应有位置")
             continue
         }
         tb.expect((0..<3).contains(pos.col) && (0..<3).contains(pos.row), "方向盘 \(direction) 在 3×3 网格内")
-        tb.expect(!rect.isNull, "方向盘 \(direction) 有矩形")
+        tb.expect(PinControlPanelLayout.popoverRect(for: .move)?.contains(rect) == true,
+                  "方向盘 \(direction) 在移动弹层内")
     }
+    tb.expectEqual(PinControlPanelLayout.padCellRect(col: 1, row: 1),
+                   CGRect(x: 29, y: 29, width: 22, height: 22), "方向盘中心格（弹层局部坐标）")
 
-    let collapsedEntries = PinControlPanelLayout.collapsedItems()
-    tb.expectEqual(collapsedEntries.count, 4, "收起胶囊 4 个部件（拖动柄/读数/展开/关闭）")
-    let collapsedBounds = CGRect(origin: .zero, size: PinControlPanelLayout.collapsedSize)
-    for entry in collapsedEntries {
-        tb.expect(collapsedBounds.contains(entry.rect), "收起胶囊部件 \(entry.item) 在面板内")
-        tb.expectEqual(PinControlPanelLayout.hitTest(CGPoint(x: entry.rect.midX, y: entry.rect.midY), collapsed: true),
-                       entry.item, "收起胶囊命中 \(entry.item)")
-    }
-    tb.expectEqual(PinControlPanelLayout.rect(for: .zoomSlider, collapsed: true), nil, "收起后没有滑条")
+    // 弹层切换状态机（点百分比 / 点手柄 / 点弹层外空白）
+    tb.expectEqual(PinControlPopover.afterToggling(.none, item: .zoomReadout), .zoom, "点百分比：开缩放弹层")
+    tb.expectEqual(PinControlPopover.afterToggling(.zoom, item: .zoomReadout), .none, "再点百分比：关缩放弹层")
+    tb.expectEqual(PinControlPopover.afterToggling(.move, item: .zoomReadout), .zoom, "移动弹层开着点百分比 → 切缩放弹层")
+    tb.expectEqual(PinControlPopover.afterToggling(.zoom, item: .grip), .move, "缩放弹层开着点手柄 → 切移动弹层")
+    tb.expectEqual(PinControlPopover.afterToggling(.move, item: .grip), .none, "再点手柄：关移动弹层")
+    tb.expectEqual(PinControlPopover.afterToggling(.none, item: .grip), .move, "点手柄：开移动弹层（默认不出现）")
+    tb.expectEqual(PinControlPopover.afterToggling(.zoom, item: nil), .none, "点弹层外空白关弹层")
+    tb.expectEqual(PinControlPopover.afterToggling(.move, item: nil), .none, "移动弹层外空白也关")
+    tb.expectEqual(PinControlPopover.afterToggling(.none, item: nil), .none, "无弹层点空白仍无弹层")
+    tb.expectEqual(PinControlPopover.afterToggling(.zoom, item: .zoomIn), .zoom, "点其它按钮不改弹层状态")
+    tb.expectEqual(PinControlPopover.afterToggling(.move, item: .pad(.up)), .move, "点方向盘保持移动弹层")
 
+    // − / + 步进：±10%，夹在 50%–200%，滚轮超过 200% 按 − 回 200%
+    tb.expectClose(PinZoom.step, 0.1, "− / + 步进 10%")
+    tb.expectClose(PinZoom.steppedPercent(1.0, by: 1), 1.1, "100% + → 110%")
+    tb.expectClose(PinZoom.steppedPercent(1.0, by: -1), 0.9, "100% − → 90%")
+    tb.expectClose(PinZoom.steppedPercent(1.5, by: 2), 1.7, "150% + 两档 → 170%")
+    tb.expectClose(PinZoom.steppedPercent(1.5, by: -2), 1.3, "150% − 两档 → 130%")
+    tb.expectClose(PinZoom.steppedPercent(2.0, by: 1), 2.0, "200% 再 + 夹在 200%")
+    tb.expectClose(PinZoom.steppedPercent(1.95, by: 1), 2.0, "195% + → 夹到 200%")
+    tb.expectClose(PinZoom.steppedPercent(0.5, by: -1), 0.5, "50% 再 − 夹在 50%")
+    tb.expectClose(PinZoom.steppedPercent(0.55, by: -1), 0.5, "55% − → 夹到 50%")
+    tb.expectClose(PinZoom.steppedPercent(3.0, by: -1), 2.0, "滚轮 300% 按 − 回到 200%")
+    tb.expectClose(PinZoom.steppedPercent(3.0, by: 1), 2.0, "滚轮 300% 按 + 夹在 200%")
+    tb.expectClose(PinZoom.steppedPercent(0.2, by: 1), 0.5, "20%（越界）按 + 直接回到 50%")
+    tb.expectClose(PinZoom.steppedPercent(0.2, by: -1), 0.5, "20%（越界）按 − 夹在 50%")
+    tb.expectClose(PinZoom.steppedPercent(.nan, by: 1), 1.1, "NaN 按 100% 起步 + 一档")
+    tb.expectClose(PinZoom.steppedPercent(1.0, by: 0), 1.0, "0 档不变")
+
+    // 滑条换算（弹层局部坐标）
     tb.expectClose(PinControlPanelLayout.sliderFraction(forX: PinControlPanelLayout.sliderMinX), 0, "滑条左端 0")
     tb.expectClose(PinControlPanelLayout.sliderFraction(forX: PinControlPanelLayout.sliderMaxX), 1, "滑条右端 1")
     tb.expectClose(PinControlPanelLayout.sliderFraction(forX: PinControlPanelLayout.sliderMinX - 50), 0, "越左夹 0")
@@ -402,44 +519,66 @@ func runPinControlTests() -> Int {
     tb.expectClose(PinControlPanelLayout.sliderFraction(forX: .nan), 0, "NaN x → 0")
     tb.expectClose(PinControlPanelLayout.sliderX(forFraction: 0), PinControlPanelLayout.sliderMinX, "0 → 左端")
     tb.expectClose(PinControlPanelLayout.sliderX(forFraction: 1), PinControlPanelLayout.sliderMaxX, "1 → 右端")
-    tb.expectClose(PinControlPanelLayout.sliderX(forFraction: 0.5), PinControlPanelLayout.sliderMinX + 38, "0.5 → 中点")
-    tb.expectClose(PinControlPanelLayout.sliderX(forPercent: 1.0), PinControlPanelLayout.sliderMinX + 76.0 / 3.0,
+    tb.expectClose(PinControlPanelLayout.sliderX(forFraction: 0.5), PinControlPanelLayout.sliderMinX + 96, "0.5 → 中点")
+    tb.expectClose(PinControlPanelLayout.sliderX(forPercent: 1.0), PinControlPanelLayout.sliderMinX + 192.0 / 3.0,
                    "100% → 滑条 1/3 处（线性 50%–200%）")
     tb.expectClose(PinControlPanelLayout.sliderX(forPercent: 3.0), PinControlPanelLayout.sliderMaxX,
                    "300% → 滑条夹在右端 200%")
     tb.expectClose(PinControlPanelLayout.sliderX(forPercent: 0.2), PinControlPanelLayout.sliderMinX,
                    "20% → 滑条夹在左端 50%")
     let track = PinControlPanelLayout.sliderTrackRect()
-    tb.expect(track.width == PinControlPanelLayout.sliderWidth, "滑条轨道宽度")
-    if let sliderRect = PinControlPanelLayout.rect(for: .zoomSlider) {
-        tb.expect(sliderRect.contains(track), "滑条轨道在滑条命中区内")
+    tb.expectEqual(track, CGRect(x: 12, y: 17, width: 192, height: 4), "滑条轨道（弹层局部坐标）")
+    let zoomPopoverOrigin = PinControlPanelLayout.popoverRect(for: .zoom)?.origin ?? .zero
+    if let sliderRect = PinControlPanelLayout.rect(for: .zoomSlider, popover: .zoom) {
+        tb.expect(sliderRect.contains(track.offsetBy(dx: zoomPopoverOrigin.x, dy: zoomPopoverOrigin.y)),
+                  "滑条轨道在滑条命中区内（窗口坐标）")
     }
+    tb.expectEqual(PinControlPanelLayout.popoverLocalPoint(CGPoint(x: 12, y: 19), popover: .zoom),
+                   CGPoint(x: 12, y: 19), "缩放弹层（窗口原点 = 弹层原点）局部坐标不变")
+    tb.expectEqual(PinControlPanelLayout.popoverLocalPoint(CGPoint(x: 115, y: 7), popover: .move),
+                   CGPoint(x: 7, y: 7), "移动弹层窗口坐标 → 弹层局部坐标（右下展开时减原点）")
+    tb.expectEqual(PinControlPanelLayout.popoverLocalPoint(CGPoint(x: 12, y: 19), popover: .none),
+                   CGPoint(x: 12, y: 19), "无弹层原样返回")
 
+    // 贴角定位：优先图内右上角（内缩 8），图太小 → 图下方右对齐，再不行图上方，最后夹进屏幕可见区
     let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
-    let panelSize = PinControlPanelLayout.size
-    // 大图：贴图内顶部居中、内缩 8pt
     let bigPin = CGRect(x: 100, y: 100, width: 500, height: 400)
-    tb.expectEqual(PinControlPanelLayout.frame(pinFrame: bigPin, panelSize: panelSize, visibleFrame: visible),
-                   CGRect(x: 186, y: 392, width: 328, height: 100), "面板贴在图内顶部居中（内缩 8）")
-    // 小图：放不下 → 图下方 8pt
+    tb.expectEqual(PinControlPanelLayout.frame(pinFrame: bigPin, visibleFrame: visible),
+                   CGRect(x: 404, y: 464, width: 188, height: 28), "胶囊贴图内右上角（内缩 8）")
+    let bigZoom = PinControlPanelLayout.frame(pinFrame: bigPin, popover: .zoom, visibleFrame: visible)
+    tb.expectEqual(bigZoom, CGRect(x: 376, y: 386, width: 216, height: 106), "缩放弹层向左下展开")
+    // 胶囊全局位置不因开弹层而变
+    tb.expectEqual(bigZoom.minX + PinControlPanelLayout.capsuleRect(for: .zoom).minX, 404, "开缩放弹层胶囊 x 不动")
+    tb.expectEqual(bigZoom.minY + PinControlPanelLayout.capsuleRect(for: .zoom).minY, 464, "开缩放弹层胶囊 y 不动")
+    let bigMove = PinControlPanelLayout.frame(pinFrame: bigPin, popover: .move, visibleFrame: visible)
+    tb.expectEqual(bigMove, CGRect(x: 404, y: 378, width: 188, height: 114), "移动弹层向下展开")
+    tb.expectEqual(bigMove.minX + PinControlPanelLayout.capsuleRect(for: .move).minX, 404, "开移动弹层胶囊 x 不动")
+    tb.expectEqual(bigMove.minY + PinControlPanelLayout.capsuleRect(for: .move).minY, 464, "开移动弹层胶囊 y 不动")
+    // 小图（宽 / 高放不下胶囊）：图下方右对齐 8pt
     let smallPin = CGRect(x: 500, y: 400, width: 100, height: 80)
-    tb.expectEqual(PinControlPanelLayout.frame(pinFrame: smallPin, panelSize: panelSize, visibleFrame: visible),
-                   CGRect(x: 386, y: 292, width: 328, height: 100), "小图下面 8pt")
+    tb.expectEqual(PinControlPanelLayout.frame(pinFrame: smallPin, visibleFrame: visible),
+                   CGRect(x: 404, y: 364, width: 188, height: 28), "小图下面右对齐 8pt")
     // 靠近屏幕底部的小图：下方放不下 → 图上方
     let bottomPin = CGRect(x: 500, y: 4, width: 100, height: 80)
-    tb.expectEqual(PinControlPanelLayout.frame(pinFrame: bottomPin, panelSize: panelSize, visibleFrame: visible),
-                   CGRect(x: 386, y: 92, width: 328, height: 100), "下方放不下 → 图上方 8pt")
-    // 右下角小图：水平越界 → 夹进可见区
-    let cornerPin = CGRect(x: 1350, y: 400, width: 80, height: 80)
-    let placedCorner = PinControlPanelLayout.frame(pinFrame: cornerPin, panelSize: panelSize, visibleFrame: visible)
-    tb.expect(placedCorner.maxX <= visible.maxX - PinControlPanelLayout.screenInset + 0.001, "面板夹进屏幕右边界")
-    tb.expect(placedCorner.minX >= visible.minX, "面板不越过左边界")
-    // 收起胶囊也能定位（更小，大图仍能放图内）
-    let collapsedPlaced = PinControlPanelLayout.frame(pinFrame: bigPin,
-                                                      panelSize: PinControlPanelLayout.collapsedSize,
-                                                      visibleFrame: visible)
-    tb.expect(collapsedPlaced.width == 112 && collapsedPlaced.height == 28, "收起胶囊贴放尺寸")
-    tb.expect(collapsedPlaced.maxX <= bigPin.maxX && collapsedPlaced.minX >= bigPin.minX, "收起胶囊在贴图水平范围内")
+    tb.expectEqual(PinControlPanelLayout.frame(pinFrame: bottomPin, visibleFrame: visible),
+                   CGRect(x: 404, y: 92, width: 188, height: 28), "下方放不下 → 图上方右对齐（间距 8）")
+    // 靠近屏幕右边缘：夹进可见区
+    let rightPin = CGRect(x: 1400, y: 400, width: 80, height: 80)
+    let placedRight = PinControlPanelLayout.frame(pinFrame: rightPin, visibleFrame: visible)
+    tb.expect(placedRight.maxX <= visible.maxX - PinControlPanelLayout.screenInset + 0.001, "胶囊夹进屏幕右边界")
+    tb.expect(placedRight.minX >= visible.minX, "胶囊不越过左边界")
+    let placedRightZoom = PinControlPanelLayout.frame(pinFrame: rightPin, popover: .zoom, visibleFrame: visible)
+    tb.expect(placedRightZoom.maxX <= visible.maxX - PinControlPanelLayout.screenInset + 0.001, "缩放弹层也夹进屏幕右边界")
+    tb.expect(placedRightZoom.minX >= visible.minX, "缩放弹层不越过左边界")
+    tb.expect(placedRightZoom.minY >= visible.minY + PinControlPanelLayout.screenInset - 0.001, "弹层不越过屏幕下边界")
+    // 大图：开弹层后胶囊仍在图内右上角
+    tb.expect(bigZoom.maxX <= bigPin.maxX && bigZoom.minX >= bigPin.minX, "弹层窗口在图水平范围内（大图）")
+    // 极小图（放不下胶囊 + 下方也没空间）：退化覆盖图内并被夹进可见区
+    let tinyBottomPin = CGRect(x: 10, y: 10, width: 40, height: 20)
+    let tinyPlaced = PinControlPanelLayout.frame(pinFrame: tinyBottomPin, visibleFrame: CGRect(x: 0, y: 0, width: 320, height: 60))
+    tb.expect(tinyPlaced.minX >= PinControlPanelLayout.screenInset, "极小图胶囊夹进屏幕左边界")
+    tb.expect(tinyPlaced.minY >= PinControlPanelLayout.screenInset, "极小图胶囊夹进屏幕下边界")
+    tb.expect(PinControlPanelLayout.frame(pinFrame: .zero, visibleFrame: visible) == .zero, "无效贴图 frame 原样返回")
 
     // ============================================================
     // MARK: 6) 状态：阴影 / 选字模式持久化、来源、隐藏显示、菜单模型
@@ -501,7 +640,7 @@ func runPinControlTests() -> Int {
     let ctxDefault = PinMenuContext(shadowOn: true, isClickThrough: false, opacity: 1.0,
                                     textSelectionOn: false, inShelf: true, optionHeld: false, isAllHidden: false)
     let zhMenu = PinMenuModel.rightClickMenu(context: ctxDefault)
-    tb.expectEqual(zhMenu.count, 12, "右键菜单 12 项（复制 / 识别文字 / 另存为 / 从文件 / 标注 / 分隔 / 阴影 / 不透明度 / 穿透 / 分隔 / 关闭 / 全部贴图）")
+    tb.expectEqual(zhMenu.count, 13, "右键菜单 13 项（复制 / 识别文字 / 另存为 / 从文件 / 标注 / 旋转翻转 / 分隔 / 阴影 / 不透明度 / 穿透 / 分隔 / 关闭 / 全部贴图）")
     tb.expect(zhMenu.contains { $0.kind == .separator }, "右键菜单含分隔线")
     tb.expect(menuAction(zhMenu, .copy)?.title == "复制", "菜单：复制")
     tb.expect(menuAction(zhMenu, .copy)?.keyEquivalent == "c", "复制 ⌘C")
@@ -509,6 +648,20 @@ func runPinControlTests() -> Int {
     tb.expect(menuAction(zhMenu, .saveAs)?.title == "另存为…", "菜单：另存为…")
     tb.expect(menuAction(zhMenu, .openFile)?.title == "从文件打开…", "菜单：从文件打开…")
     tb.expect(menuAction(zhMenu, .annotate)?.title == "标注（空格）", "菜单：标注（空格）")
+    // 旋转 / 翻转子菜单（右键菜单 + 胶囊条旋转按钮右键 / ⌥ 点击小菜单共用同一份模型）
+    let rotateSub = zhMenu.first { $0.title == "旋转 / 翻转" && $0.kind == .submenu }
+    tb.expect(rotateSub != nil, "菜单：旋转 / 翻转子菜单")
+    tb.expectEqual(rotateSub?.submenu.map(\.title), ["向左旋转 90°", "向右旋转 90°", "水平翻转", "垂直翻转"],
+                   "旋转 / 翻转 4 项：左旋 / 右旋 / 水平 / 垂直")
+    tb.expectEqual(PinMenuModel.rotateFlipMenuItems().map(\.title),
+                   ["向左旋转 90°", "向右旋转 90°", "水平翻转", "垂直翻转"], "旋转翻转小菜单 4 项")
+    tb.expectEqual(rotateSub?.submenu.map(\.kind),
+                   [.action(.rotateLeft), .action(.rotateRight), .action(.flipHorizontal), .action(.flipVertical)],
+                   "旋转 / 翻转 子菜单动作")
+    tb.expect(menuAction(zhMenu, .rotateLeft)?.title == "向左旋转 90°", "菜单：向左旋转 90°")
+    tb.expect(menuAction(zhMenu, .rotateRight)?.title == "向右旋转 90°", "菜单：向右旋转 90°")
+    tb.expect(menuAction(zhMenu, .flipHorizontal)?.title == "水平翻转", "菜单：水平翻转")
+    tb.expect(menuAction(zhMenu, .flipVertical)?.title == "垂直翻转", "菜单：垂直翻转")
     tb.expect(menuAction(zhMenu, .saveToShelf) == nil, "已在暂存库：不显示保存至暂存库")
     tb.expect(!zhMenu.contains { $0.title.contains("实际大小") }, "实际大小 100% 不在右键菜单")
     tb.expect(menuAction(zhMenu, .toggleShadow)?.title == "取消阴影（H）", "菜单：取消阴影（H）")
@@ -539,9 +692,11 @@ func runPinControlTests() -> Int {
        let iSaveAs = menuIndex(zhMenu, .saveAs),
        let iOpen = menuIndex(zhMenu, .openFile),
        let iAnnotate = menuIndex(zhMenu, .annotate),
+       let iRotate = zhMenu.firstIndex(where: { $0.title == "旋转 / 翻转" }),
        let iShadow = menuIndex(zhMenu, .toggleShadow),
        let iClose = menuIndex(zhMenu, .close) {
         tb.expect(iRecognize < iSaveAs && iSaveAs < iOpen && iOpen < iAnnotate, "菜单顺序：识别文字→另存为→从文件→标注")
+        tb.expect(iAnnotate < iRotate && iRotate < iShadow, "菜单顺序：标注→旋转 / 翻转→阴影")
         tb.expect(iAnnotate < iShadow && iShadow < iClose, "菜单顺序：标注→阴影→关闭")
         tb.expect(iClose == zhMenu.count - 2, "关闭后面只剩「全部贴图」子菜单")
     } else {
@@ -569,6 +724,9 @@ func runPinControlTests() -> Int {
     L10n.language = .english
     let enMenu = PinMenuModel.rightClickMenu(context: ctxDefault)
     tb.expect(menuAction(enMenu, .recognizeText)?.title == "Recognize Text", "英文：识别文字")
+    tb.expect(enMenu.contains { $0.title == "Rotate / Flip" }, "英文：旋转 / 翻转子菜单")
+    tb.expect(menuAction(enMenu, .rotateRight)?.title == "Rotate Right 90°", "英文：右旋")
+    tb.expect(menuAction(enMenu, .flipVertical)?.title == "Flip Vertically", "英文：垂直翻转")
     tb.expect(menuAction(enMenu, .openFile)?.title == "Open from File…", "英文：从文件打开…")
     tb.expect(menuAction(enMenu, .annotate)?.title == "Annotate (Space)", "英文：标注（空格）")
     tb.expect(menuAction(enMenu, .toggleShadow)?.title == "Hide Shadow (H)", "英文：取消阴影")
@@ -689,16 +847,19 @@ func runPinControlTests() -> Int {
     tb.expect(gate.inShelfByID[1] == nil, "移除后清掉入库状态")
 
     // ============================================================
-    // MARK: 8) 贴图悬浮面板 / 右键菜单无障碍
+    // MARK: 8) 胶囊条 / 弹层 / 右键菜单无障碍
     // ============================================================
 
     L10n.language = .simplifiedChinese
     tb.expectEqual(AccessibilityLabels.pinControlPanel(), "贴图控制面板", "中文：面板组标签")
+    tb.expect(AccessibilityLabels.pinControlPanelHelp().contains("方向键"), "面板帮助提示方向键移动")
     tb.expect(AccessibilityLabels.pinControlPanelHelp().contains("⌥"), "面板帮助提到 ⌥ 拖动")
     tb.expect(AccessibilityLabels.pinAction(.recognizeText) == "识别文字", "中文：识别文字标签")
     tb.expect(AccessibilityLabels.pinAction(.toggleTextSelection) == "选字模式", "中文：选字模式标签")
     tb.expect(AccessibilityLabels.pinAction(.rotateRight) == "向右旋转 90°", "中文：旋转标签")
     tb.expect(AccessibilityLabels.pinAction(.flipHorizontal) == "水平翻转", "中文：翻转标签")
+    tb.expect(AccessibilityLabels.pinAction(.zoomOut) == "缩小 10%", "中文：缩小 10% 标签")
+    tb.expect(AccessibilityLabels.pinAction(.zoomIn) == "放大 10%", "中文：放大 10% 标签")
     tb.expect(AccessibilityLabels.pinHelp().contains("空格 标注"), "贴图帮助列出空格标注")
     tb.expect(AccessibilityLabels.pinHelp().contains("⌃H"), "贴图帮助列出 ⌃H 隐藏/显示全部")
     tb.expectEqual(AccessibilityItems.pinActions(),
@@ -706,96 +867,150 @@ func runPinControlTests() -> Int {
                     .toggleShadow, .toggleTextSelection, .close],
                    "贴图 VoiceOver 自定义操作顺序")
 
-    let expandedItems = AccessibilityItems.pinControlPanelItems(collapsed: false, percent: 1.0,
-                                                               textSelectionOn: false)
-    tb.expectEqual(expandedItems.count, 20, "展开面板无障碍元素 20 项")
-    if let preset0 = pcItem(expandedItems, id: "pin.control.zoomPreset.0") {
+    let capsuleItems = AccessibilityItems.pinControlPanelItems(popover: .none, percent: 1.0, textSelectionOn: false)
+    tb.expectEqual(capsuleItems.count, 7, "胶囊条无障碍元素 7 项（默认无弹层）")
+    tb.expectEqual(capsuleItems.map(\.id),
+                   ["pin.control.grip", "pin.control.zoomOut", "pin.control.zoomReadout", "pin.control.zoomIn",
+                    "pin.control.rotateRight", "pin.control.toggleTextSelection", "pin.control.close"],
+                   "胶囊条无障碍元素顺序")
+    if let grip = pcItem(capsuleItems, id: "pin.control.grip") {
+        tb.expectEqual(grip.role, .button, "拖动柄角色")
+        tb.expectEqual(grip.label, "拖动贴图", "拖动柄标签")
+        tb.expectEqual(grip.action, .pinPopover(.move), "拖动柄动作 = 开关移动弹层")
+        tb.expect(grip.help?.contains("方向键") == true, "拖动柄帮助提示方向键移动")
+        tb.expect(grip.help?.contains("八向移动盘") == true, "拖动柄帮助说明单击打开八向盘")
+        tb.expectEqual(grip.frame, PinControlPanelLayout.rect(for: .grip) ?? .zero, "拖动柄 frame")
+    } else { tb.expect(false, "缺拖动柄元素") }
+    if let zoomOut = pcItem(capsuleItems, id: "pin.control.zoomOut") {
+        tb.expectEqual(zoomOut.label, "缩小", "缩小按钮标签")
+        tb.expectEqual(zoomOut.action, .pin(.zoomOut), "缩小按钮动作")
+        tb.expect(zoomOut.help?.contains("10%") == true, "缩小按钮帮助说明 10%")
+        tb.expectEqual(zoomOut.frame, PinControlPanelLayout.rect(for: .zoomOut) ?? .zero, "缩小按钮 frame")
+    } else { tb.expect(false, "缺缩小按钮") }
+    tb.expectEqual(pcItem(capsuleItems, id: "pin.control.zoomIn")?.label, "放大", "放大按钮标签")
+    tb.expectEqual(pcItem(capsuleItems, id: "pin.control.zoomIn")?.action, .pin(.zoomIn), "放大按钮动作")
+    if let readout = pcItem(capsuleItems, id: "pin.control.zoomReadout") {
+        tb.expectEqual(readout.role, .button, "百分比读数角色 = button（点击弹缩放弹层）")
+        tb.expectEqual(readout.label, "当前缩放", "读数标签")
+        tb.expectEqual(readout.value, "100%", "读数当前值 100%")
+        tb.expectEqual(readout.action, .pinPopover(.zoom), "读数动作 = 开关缩放弹层")
+        tb.expect(readout.help?.contains("50%–200%") == true, "读数帮助说明弹层里的预设与滑条")
+        tb.expectEqual(readout.frame, PinControlPanelLayout.rect(for: .zoomReadout) ?? .zero, "读数 frame")
+    } else { tb.expect(false, "缺读数按钮") }
+    if let rotate = pcItem(capsuleItems, id: "pin.control.rotateRight") {
+        tb.expectEqual(rotate.label, "向右旋转 90°", "旋转按钮标签")
+        tb.expectEqual(rotate.action, .pin(.rotateRight), "旋转按钮动作 = 右转 90°")
+        tb.expect(rotate.help?.contains("右键") == true, "旋转帮助说明右键菜单")
+        tb.expect(rotate.help?.contains("⌥") == true, "旋转帮助说明 ⌥ 点击")
+        tb.expect(rotate.help?.contains("方向键") == true, "旋转帮助提示方向键移动")
+        tb.expectEqual(rotate.frame, PinControlPanelLayout.rect(for: .rotateRight) ?? .zero, "旋转按钮 frame")
+    } else { tb.expect(false, "缺旋转按钮") }
+    if let sel = pcItem(capsuleItems, id: "pin.control.toggleTextSelection") {
+        tb.expectEqual(sel.label, "选字模式", "选字模式标签")
+        tb.expectEqual(sel.value, "关", "选字模式关")
+        tb.expectEqual(sel.action, .pin(.toggleTextSelection), "选字模式动作")
+        tb.expect(sel.help?.contains("⌥") == true, "选字模式帮助说明 ⌥ 拖动")
+    } else { tb.expect(false, "缺选字模式元素") }
+    tb.expectEqual(pcItem(capsuleItems, id: "pin.control.close")?.label, "关闭贴图", "关闭贴图标签")
+    tb.expectEqual(pcItem(capsuleItems, id: "pin.control.close")?.action, .pin(.close), "关闭贴图动作")
+    // 默认不报折叠部件
+    tb.expect(pcItem(capsuleItems, id: "pin.control.zoomSlider") == nil, "默认不报滑条元素")
+    tb.expect(pcItem(capsuleItems, id: "pin.control.zoomPreset.0") == nil, "默认不报 50% 预设元素")
+    tb.expect(pcItem(capsuleItems, id: "pin.control.pad.\(PinPadDirection.up.rawValue)") == nil, "默认不报方向盘元素")
+
+    // 缩放弹层
+    let zoomItems = AccessibilityItems.pinControlPanelItems(popover: .zoom, percent: 1.0, textSelectionOn: false)
+    tb.expectEqual(zoomItems.count, 11, "缩放弹层无障碍元素：7 胶囊 + 3 预设 + 滑条 = 11 项")
+    if let preset0 = pcItem(zoomItems, id: "pin.control.zoomPreset.0") {
         tb.expectEqual(preset0.role, .button, "50% 按钮角色")
         tb.expectEqual(preset0.label, "缩放到 50%", "50% 按钮标签")
         tb.expectEqual(preset0.action, .pin(.zoom50), "50% 动作")
-        tb.expectEqual(preset0.frame, PinControlPanelLayout.rect(for: .zoomPreset(0)) ?? .zero, "50% 按钮 frame")
+        tb.expectEqual(preset0.frame, PinControlPanelLayout.rect(for: .zoomPreset(0), popover: .zoom) ?? .zero, "50% 按钮 frame")
     } else { tb.expect(false, "缺 50% 按钮元素") }
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomPreset.1")?.label, "缩放到 100%", "100% 按钮标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomPreset.1")?.action, .pin(.zoom100), "100% 动作")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomPreset.1")?.value, "当前", "100% 当前档标记")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomPreset.2")?.label, "缩放到 200%", "200% 按钮标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomPreset.2")?.action, .pin(.zoom200), "200% 动作")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomPreset.2")?.value, nil, "非当前档无当前标记")
-
-    if let slider = pcItem(expandedItems, id: "pin.control.zoomSlider") {
+    tb.expectEqual(pcItem(zoomItems, id: "pin.control.zoomPreset.1")?.label, "缩放到 100%", "100% 按钮标签")
+    tb.expectEqual(pcItem(zoomItems, id: "pin.control.zoomPreset.1")?.action, .pin(.zoom100), "100% 动作")
+    tb.expectEqual(pcItem(zoomItems, id: "pin.control.zoomPreset.1")?.value, "当前", "100% 当前档标记")
+    tb.expectEqual(pcItem(zoomItems, id: "pin.control.zoomPreset.2")?.label, "缩放到 200%", "200% 按钮标签")
+    tb.expectEqual(pcItem(zoomItems, id: "pin.control.zoomPreset.2")?.action, .pin(.zoom200), "200% 动作")
+    tb.expectEqual(pcItem(zoomItems, id: "pin.control.zoomPreset.2")?.value, nil, "非当前档无当前标记")
+    if let slider = pcItem(zoomItems, id: "pin.control.zoomSlider") {
         tb.expectEqual(slider.role, .slider, "缩放滑条角色 slider")
         tb.expectEqual(slider.label, "缩放比例", "滑条标签")
         tb.expectEqual(slider.value, "100%", "滑条当前值 100%")
         tb.expect(slider.help?.contains("50%–200%") == true, "滑条帮助说明范围")
         tb.expectEqual(slider.action, .pinZoomSlider, "滑条动作")
+        tb.expectEqual(slider.frame, PinControlPanelLayout.rect(for: .zoomSlider, popover: .zoom) ?? .zero, "滑条 frame 在弹层内")
     } else { tb.expect(false, "缺滑条元素") }
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomReadout")?.role, .staticText, "缩放读数角色")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomReadout")?.value, "100%", "缩放读数值")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.zoomReadout")?.label, "当前缩放", "缩放读数标签")
+    tb.expect(pcItem(zoomItems, id: "pin.control.pad.\(PinPadDirection.up.rawValue)") == nil, "缩放弹层不报方向盘")
 
-    // 超过 200% 的滚轮缩放：读数如实显示、滑条值也显示实际值
-    let zoomedItems = AccessibilityItems.pinControlPanelItems(collapsed: false, percent: 3.0,
-                                                             textSelectionOn: true)
+    // 超过 200% 的滚轮缩放：读数如实显示、滑条元素值也显示实际值
+    let zoomedItems = AccessibilityItems.pinControlPanelItems(popover: .zoom, percent: 3.0, textSelectionOn: true)
     tb.expectEqual(pcItem(zoomedItems, id: "pin.control.zoomReadout")?.value, "300%", "滚轮 300% 读数如实")
     tb.expectEqual(pcItem(zoomedItems, id: "pin.control.zoomSlider")?.value, "300%", "滑条元素值显示实际 300%")
     tb.expectEqual(pcItem(zoomedItems, id: "pin.control.zoomPreset.1")?.value, nil, "300% 不命中 100% 当前档")
-
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.rotateLeft")?.label, "向左旋转 90°", "左旋标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.rotateLeft")?.action, .pin(.rotateLeft), "左旋动作")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.rotateRight")?.action, .pin(.rotateRight), "右旋动作")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.flipHorizontal")?.label, "水平翻转", "水平翻转标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.flipVertical")?.action, .pin(.flipVertical), "垂直翻转动作")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.toggleTextSelection")?.label, "选字模式", "选字模式标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.toggleTextSelection")?.value, "关", "选字模式关")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.toggleTextSelection")?.action, .pin(.toggleTextSelection),
-                   "选字模式动作")
     tb.expectEqual(pcItem(zoomedItems, id: "pin.control.toggleTextSelection")?.value, "开", "选字模式开")
-    tb.expect(pcItem(expandedItems, id: "pin.control.toggleTextSelection")?.help?.contains("⌥") == true,
-              "选字模式帮助说明 ⌥ 拖动")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.togglePanelCollapsed")?.label, "收起面板", "收起面板标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.togglePanelCollapsed")?.action,
-                   .pin(.togglePanelCollapsed), "收起面板动作")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.close")?.label, "关闭贴图", "关闭贴图标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.close")?.action, .pin(.close), "关闭贴图动作")
 
-    // 方向盘 8 个按钮
+    // 移动弹层（折叠的八向盘）
+    let moveItems = AccessibilityItems.pinControlPanelItems(popover: .move, percent: 1.0, textSelectionOn: false)
+    tb.expectEqual(moveItems.count, 15, "移动弹层无障碍元素：7 胶囊 + 八向盘 8 = 15 项")
     for direction in PinPadDirection.allCases {
         let id = "pin.control.pad.\(direction.rawValue)"
-        if let item = pcItem(expandedItems, id: id) {
+        if let item = pcItem(moveItems, id: id) {
             tb.expectEqual(item.action, .pinMove(direction), "方向盘 \(direction) 动作")
             tb.expect(!item.label.isEmpty, "方向盘 \(direction) 标签非空")
             tb.expect(item.help?.contains("1 屏幕像素") == true, "方向盘 \(direction) 帮助说明 1 屏幕像素")
-            tb.expectEqual(item.frame, PinControlPanelLayout.rect(for: .pad(direction)) ?? .zero,
+            tb.expectEqual(item.frame, PinControlPanelLayout.rect(for: .pad(direction), popover: .move) ?? .zero,
                            "方向盘 \(direction) frame")
         } else {
             tb.expect(false, "缺方向盘元素 \(direction)")
         }
     }
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.pad.\(PinPadDirection.up.rawValue)")?.label, "向上移动", "上移标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.pad.\(PinPadDirection.upRight.rawValue)")?.label,
+    tb.expectEqual(pcItem(moveItems, id: "pin.control.pad.\(PinPadDirection.up.rawValue)")?.label, "向上移动", "上移标签")
+    tb.expectEqual(pcItem(moveItems, id: "pin.control.pad.\(PinPadDirection.upRight.rawValue)")?.label,
                    "向右上移动", "右上标签")
-    tb.expectEqual(pcItem(expandedItems, id: "pin.control.pad.\(PinPadDirection.downLeft.rawValue)")?.label,
+    tb.expectEqual(pcItem(moveItems, id: "pin.control.pad.\(PinPadDirection.downLeft.rawValue)")?.label,
                    "向左下移动", "左下标签")
+    tb.expect(pcItem(moveItems, id: "pin.control.zoomSlider") == nil, "移动弹层不报滑条")
+    tb.expect(pcItem(moveItems, id: "pin.control.zoomPreset.0") == nil, "移动弹层不报缩放预设")
 
-    let collapsedItems = AccessibilityItems.pinControlPanelItems(collapsed: true, percent: 1.5,
-                                                                textSelectionOn: false)
-    tb.expectEqual(collapsedItems.count, 3, "收起胶囊无障碍元素 3 项（读数 / 展开 / 关闭）")
-    tb.expectEqual(pcItem(collapsedItems, id: "pin.control.zoomReadout")?.value, "150%", "收起胶囊读数 150%")
-    tb.expectEqual(pcItem(collapsedItems, id: "pin.control.expand")?.label, "展开面板", "展开面板标签")
-    tb.expectEqual(pcItem(collapsedItems, id: "pin.control.expand")?.action, .pin(.togglePanelCollapsed), "展开动作")
-    tb.expectEqual(pcItem(collapsedItems, id: "pin.control.close")?.action, .pin(.close), "收起胶囊关闭动作")
+    // 三种状态下：所有无障碍元素框都在窗口内、互不重叠、与布局命中一致
+    let states: [(String, PinControlPopover, [AccessibilityItem])] = [
+        ("默认", .none, capsuleItems), ("缩放弹层", .zoom, zoomItems), ("移动弹层", .move, moveItems)
+    ]
+    for (label, popover, items) in states {
+        let bounds = CGRect(origin: .zero, size: PinControlPanelLayout.windowSize(for: popover))
+        for item in items {
+            tb.expect(bounds.contains(item.frame), "\(label)：元素 \(item.id) 在窗口内")
+            guard let rect = PinControlPanelLayout.rect(for: PinControlPanelLayout.hitTest(CGPoint(x: item.frame.midX, y: item.frame.midY), popover: popover) ?? .grip, popover: popover) else {
+                continue
+            }
+            tb.expectEqual(rect, item.frame, "\(label)：元素 \(item.id) 的 frame 与布局命中一致")
+        }
+        for i in 0..<items.count {
+            for j in (i + 1)..<items.count {
+                let overlap = items[i].frame.intersection(items[j].frame)
+                tb.expect(overlap.isNull || overlap.width <= 0.001 || overlap.height <= 0.001,
+                          "\(label)：元素 \(items[i].id) 与 \(items[j].id) 不重叠")
+            }
+        }
+    }
 
     L10n.language = .english
     tb.expectEqual(AccessibilityLabels.pinControlPanel(), "Pin Controls", "英文：面板组标签")
     tb.expectEqual(AccessibilityLabels.pinControlLabel(.zoomPreset(0)), "Zoom to 50%", "英文：50% 标签")
+    tb.expectEqual(AccessibilityLabels.pinControlLabel(.zoomOut), "Zoom Out", "英文：缩小")
+    tb.expectEqual(AccessibilityLabels.pinControlLabel(.zoomIn), "Zoom In", "英文：放大")
     tb.expectEqual(AccessibilityLabels.pinControlLabel(.pad(.upRight)), "Move Up-Right", "英文：右上标签")
     tb.expectEqual(AccessibilityLabels.pinControlLabel(.textSelection), "Live Text", "英文：选字模式")
     tb.expectEqual(AccessibilityLabels.pinControlLabel(.close), "Close Pin", "英文：关闭贴图")
-    tb.expectEqual(AccessibilityLabels.pinControlHelp(.textSelection)?.contains("⌥"), true, "英文：选字帮助提到 ⌥")
-    let enItems = AccessibilityItems.pinControlPanelItems(collapsed: false, percent: 1.0, textSelectionOn: false)
+    tb.expect(AccessibilityLabels.pinControlHelp(.textSelection)?.contains("⌥") == true, "英文：选字帮助提到 ⌥")
+    tb.expect(AccessibilityLabels.pinControlHelp(.rotateRight)?.contains("right-click") == true, "英文：旋转帮助说明右键菜单")
+    tb.expect(AccessibilityLabels.pinControlPanelHelp().contains("arrow keys") == true, "英文：面板帮助提到 arrow keys")
+    let enItems = AccessibilityItems.pinControlPanelItems(popover: .zoom, percent: 1.0, textSelectionOn: false)
     tb.expectEqual(pcItem(enItems, id: "pin.control.zoomPreset.0")?.label, "Zoom to 50%", "英文：50% 元素")
     tb.expectEqual(pcItem(enItems, id: "pin.control.toggleTextSelection")?.label, "Live Text", "英文：选字元素")
-    tb.expectEqual(pcItem(enItems, id: "pin.control.pad.\(PinPadDirection.down.rawValue)")?.label, "Move Down",
+    let enMoveItems = AccessibilityItems.pinControlPanelItems(popover: .move, percent: 1.0, textSelectionOn: false)
+    tb.expectEqual(pcItem(enMoveItems, id: "pin.control.pad.\(PinPadDirection.down.rawValue)")?.label, "Move Down",
                    "英文：下移元素")
 
     // ============================================================
@@ -804,12 +1019,16 @@ func runPinControlTests() -> Int {
 
     let requiredKeys: [(String, String)] = [
         ("贴图控制面板", "Pin Controls"),
+        ("选字", "Text"),
         ("缩放比例", "Zoom Level"),
         ("当前缩放", "Current Zoom"),
+        ("缩小", "Zoom Out"),
+        ("放大", "Zoom In"),
+        ("缩小 10%", "Zoom Out 10%"),
+        ("放大 10%", "Zoom In 10%"),
         ("选字模式", "Live Text"),
         ("关闭贴图", "Close Pin"),
-        ("收起面板", "Collapse Panel"),
-        ("展开面板", "Expand Panel"),
+        ("旋转 / 翻转", "Rotate / Flip"),
         ("向左旋转 90°", "Rotate Left 90°"),
         ("向右旋转 90°", "Rotate Right 90°"),
         ("水平翻转", "Flip Horizontally"),
@@ -824,7 +1043,17 @@ func runPinControlTests() -> Int {
         ("取消阴影（H）", "Hide Shadow (H)"),
         ("恢复阴影（H）", "Show Shadow (H)"),
         ("标注（空格）", "Annotate (Space)"),
-        ("识别文字", "Recognize Text")
+        ("识别文字", "Recognize Text"),
+        ("缩放（50%–200%）、旋转 / 翻转、选字模式；点击百分比打开缩放预设与滑条；方向键移动贴图（可斜向、按住连发）；按住拖动柄或按住 ⌥ 拖动可移动",
+         "Zoom (50%–200%), rotate / flip, Live Text; click the percentage for presets and slider; arrow keys move the pin (diagonals, hold to repeat); drag the grip or hold ⌥ to move"),
+        ("按住拖动移动贴图（选字模式下也可用）；单击打开八向移动盘；也可用方向键移动（可斜向、按住连发）",
+         "Drag to move the pin (works in Live Text mode too); click for the 8-way move pad; arrow keys also move it (diagonals, hold to repeat)"),
+        ("以窗口中心为锚缩小 10%（50%–200%）", "Zoom out 10% around the window center (50%–200%)"),
+        ("以窗口中心为锚放大 10%（50%–200%）", "Zoom in 10% around the window center (50%–200%)"),
+        ("当前缩放；点击打开 50% / 100% / 200% 预设与 50%–200% 滑条",
+         "Current zoom; click to open 50% / 100% / 200% presets and the 50%–200% slider"),
+        ("点击向右旋转 90°；右键或按住 ⌥ 点击选择向左旋转 / 水平翻转 / 垂直翻转；方向键移动贴图",
+         "Click to rotate right 90°; right-click or ⌥-click for rotate left / flip horizontally / flip vertically; arrow keys move the pin")
     ]
     for language in L10nCatalog.languages {
         var missing: [String] = []

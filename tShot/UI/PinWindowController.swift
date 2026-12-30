@@ -7,8 +7,10 @@ private let pinLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot
 /// 贴在屏幕上的一张图（无边框浮动面板，跑在 `--pin-helper` 子进程里）：
 /// - 外观：系统窗口阴影（`hasShadow`，取消阴影时用细描边兜底）；圆角裁切
 /// - 拖动任意位置移动；四角拖拽等比缩放；滚轮以鼠标为锚缩放
-/// - 悬停 / 选中时贴图角上出现悬浮控制面板（`PinControlPanel`）：缩放 50%–200% 滑条 + 50/100/200、
-///   八向方向盘（1 屏幕像素 / 次，按住连续）、旋转 90° / 翻转、选字模式开关、收起 / 关闭
+/// - 悬停（短延迟）/ 选中（成为 key）时贴图右上角浮出紧凑胶囊条（`PinControlPanel`）：
+///   `− 100% +`（点百分比弹缩放弹层：50/100/200 预设 + 50%–200% 滑条）、`↻`（左键右转 90°；
+///   右键 / ⌥ 点击弹旋转翻转小菜单）、选字开关、关闭；拖动柄按住可拖移动（单击弹折叠的八向移动盘）；
+///   静止时无任何常驻按钮，鼠标离开自动淡出销毁
 /// - 选字模式：系统 VisionKit Live Text（`PinLiveTextController`，`ImageAnalysisOverlayView`），
 ///   按需分析、只在 helper 进程；模式内按住 ⌥ 拖动或拖面板拖动柄移动贴图
 /// - 右键菜单只放低频动作（识别文字 / 另存为… / 从文件打开… / 标注 / 阴影 / 不透明度 / 鼠标穿透 /
@@ -49,10 +51,16 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     private let pinView: PinView
     /// 系统 Live Text（只有选字模式打开才创建；关闭即释放）
     private var liveText: PinLiveTextController?
-    /// 悬浮控制面板（第一次悬停才创建；隐藏即销毁，不常驻）
+    /// 悬浮控制胶囊条（第一次悬停才创建；隐藏即销毁，不常驻）
     private var controlPanel: PinControlPanel?
-    private var controlPanelCollapsed = false
+    /// 当前打开的弹层（新开面板 / 隐藏销毁时回到 .none）
+    private var controlPanelPopover: PinControlPopover = .none
     private var controlPanelHideWork: DispatchWorkItem?
+    private var controlPanelShowWork: DispatchWorkItem?
+    /// 悬停多久后浮出胶囊条（短延迟，鼠标只是扫过不打扰）
+    private static let hoverShowDelay: TimeInterval = 0.18
+    /// 鼠标离开贴图 / 面板后多久自动淡出
+    private static let panelHideDelay: TimeInterval = 0.25
     private var gripDragStartOrigin: CGPoint?
     private var sliderAnchorCenter: CGPoint?
     /// 选字模式下的 ⌥ 拖动窗口监听
@@ -91,7 +99,8 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             self.setClickThrough(!self.isClickThrough)
         }
-        pinView.onPointerEnter = { [weak self] in self?.showControlPanelIfNeeded() }
+        pinView.onPointerEnter = { [weak self] in self?.scheduleShowControlPanel() }
+        pinView.onPointerDown = { [weak self] in self?.showControlPanelIfNeeded() }
         pinView.onPointerExit = { [weak self] in self?.scheduleHideControlPanel() }
         pinView.onGeometryChanged = { [weak self] in self?.geometryDidChange() }
         pinView.onRecognizeText = { [weak self] in self?.onRequestOCR?() }
@@ -105,9 +114,9 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         pinView.onFlipVertical = { [weak self] in self?.applyImageOperation(.flipVertical) }
         pinView.onToggleTextSelection = { [weak self] in self?.toggleTextSelection() }
         pinView.onZoomPreset = { [weak self] index in self?.setZoomPreset(index) }
+        pinView.onStepZoom = { [weak self] delta in self?.stepZoom(delta) }
         pinView.onRequestCloseAll = { [weak self] in self?.onRequestCloseAll?() }
         pinView.onRequestToggleHideAll = { [weak self] in self?.onRequestToggleHideAll?() }
-        pinView.onToggleControlPanelCollapse = { [weak self] in self?.toggleControlPanelCollapsed() }
 
         // 选字模式记住的是「上一次开着」：开关状态沿用，但 **不** 在贴图创建时就建 Live Text
         //（#85 实测 overlay + analysis 常驻 ~9.5MB 且释放不回到进程；按需在第一次悬停 / 交互时才挂上）
@@ -120,6 +129,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     deinit {
         removeOptionDragMonitor()
         controlPanelHideWork?.cancel()
+        controlPanelShowWork?.cancel()
     }
 
     /// 显示到屏幕上（不抢当前 App 焦点，只在最前）+ 轻微淡入
@@ -227,6 +237,13 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         guard PinZoom.presets.indices.contains(index) else { return }
         let center = CGPoint(x: frame.midX, y: frame.midY)
         applyZoom(PinZoom.presets[index], center: center, showHUD: true)
+    }
+
+    /// − / + 按钮与 VoiceOver 滑块增减：±10%（50%–200%），以窗口中心为锚
+    func stepZoom(_ steps: Int) {
+        guard steps != 0 else { return }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        applyZoom(PinZoom.steppedPercent(zoomPercent, by: steps), center: center, showHUD: true)
     }
 
     private func applyZoom(_ percent: CGFloat, center: CGPoint, showHUD: Bool) {
@@ -345,15 +362,32 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         optionDragStart = nil
     }
 
-    // MARK: - 悬浮控制面板
+    // MARK: - 悬浮胶囊条（悬停短延迟 / 点选 / 聚焦浮出；离开自动淡出）
 
     private func makeControlPanelState() -> PinControlPanel.State {
         PinControlPanel.State(percent: zoomPercent, textSelectionOn: isTextSelectionOn,
-                              collapsed: controlPanelCollapsed)
+                              popover: controlPanelPopover)
     }
 
+    /// 鼠标移入贴图：短延迟后浮出（只挂一个等待任务，鼠标在图上持续移动不会反复重置）
+    private func scheduleShowControlPanel() {
+        guard controlPanel == nil, controlPanelShowWork == nil,
+              !isAllHidden, !isClickThrough, window?.isVisible == true else { return }
+        controlPanelHideWork?.cancel()
+        controlPanelHideWork = nil
+        let work = DispatchWorkItem { [weak self] in
+            self?.controlPanelShowWork = nil
+            self?.showControlPanelIfNeeded()
+        }
+        controlPanelShowWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverShowDelay, execute: work)
+    }
+
+    /// 立即浮出（点选贴图 / 贴图成为 key / 悬停延迟到点）
     private func showControlPanelIfNeeded() {
         guard !isAllHidden, !isClickThrough, window?.isVisible == true else { return }
+        controlPanelShowWork?.cancel()
+        controlPanelShowWork = nil
         // 选字模式上次开着：第一次悬停 / 交互时才按需挂系统 Live Text（不在开图时建）
         if isTextSelectionOn && liveText == nil {
             enableTextSelection()
@@ -361,6 +395,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         controlPanelHideWork?.cancel()
         controlPanelHideWork = nil
         if controlPanel == nil {
+            controlPanelPopover = .none
             let panel = PinControlPanel(state: makeControlPanelState())
             wireControlPanel(panel)
             controlPanel = panel
@@ -376,13 +411,12 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     private func wireControlPanel(_ panel: PinControlPanel) {
         panel.onZoomPreset = { [weak self] index in self?.setZoomPreset(index) }
         panel.onZoomSlider = { [weak self] fraction, phase in self?.handleSlider(fraction: fraction, phase: phase) }
-        panel.onRotateLeft = { [weak self] in self?.applyImageOperation(.rotateLeft) }
-        panel.onRotateRight = { [weak self] in self?.applyImageOperation(.rotateRight) }
-        panel.onFlipHorizontal = { [weak self] in self?.applyImageOperation(.flipHorizontal) }
-        panel.onFlipVertical = { [weak self] in self?.applyImageOperation(.flipVertical) }
+        panel.onZoomStep = { [weak self] delta in self?.stepZoom(delta) }
+        panel.onTogglePopover = { [weak self] popover in self?.setControlPanelPopover(popover) }
+        panel.onImageOperation = { [weak self] operation in self?.applyImageOperation(operation) }
+        panel.onShowRotateMenu = { [weak self] in self?.showRotateFlipMenu() }
         panel.onPadStep = { [weak self] direction in self?.moveByScreenPixels(direction.directions) }
         panel.onToggleTextSelection = { [weak self] in self?.toggleTextSelection() }
-        panel.onToggleCollapse = { [weak self] in self?.toggleControlPanelCollapsed() }
         panel.onClose = { [weak self] in self?.close() }
         panel.onGripDragBegan = { [weak self] in self?.gripDragStartOrigin = self?.frame.origin }
         panel.onGripDragDelta = { [weak self] delta in
@@ -394,6 +428,41 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
             guard let self, let window = self.window, !window.isKeyWindow else { return }
             window.makeKey()
         }
+    }
+
+    /// 弹层开关（缩放弹层 / 移动弹层互斥；.none 全关）；胶囊位置不动，窗口向左下展开
+    private func setControlPanelPopover(_ popover: PinControlPopover) {
+        controlPanelPopover = popover
+        refreshControlPanel()
+    }
+
+    /// 旋转按钮右键 / ⌥ 点击小菜单：向左旋转 / 向右旋转 / 水平翻转 / 垂直翻转
+    private func showRotateFlipMenu() {
+        guard let panel = controlPanel, let window else { return }
+        let menu = NSMenu()
+        for model in PinMenuModel.rotateFlipMenuItems() {
+            guard case .action(let action) = model.kind else { continue }
+            let operation: PinImageOperation
+            switch action {
+            case .rotateLeft: operation = .rotateLeft
+            case .rotateRight: operation = .rotateRight
+            case .flipHorizontal: operation = .flipHorizontal
+            case .flipVertical: operation = .flipVertical
+            default: continue
+            }
+            let item = ClosureMenuItem(title: model.title, action: nil, keyEquivalent: "")
+            item.target = item
+            item.handler = { [weak self] in self?.applyImageOperation(operation) }
+            item.action = #selector(ClosureMenuItem.fire)
+            menu.addItem(item)
+        }
+        let anchor: CGPoint
+        if let rect = PinControlPanelLayout.rect(for: .rotateRight, popover: panel.state.popover) {
+            anchor = CGPoint(x: window.frame.minX + rect.midX, y: window.frame.minY + rect.midY)
+        } else {
+            anchor = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        }
+        menu.popUp(positioning: nil, at: anchor, in: nil)
     }
 
     private func refreshControlPanel() {
@@ -412,23 +481,20 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         guard let controlPanel, let window, controlPanel.panelWindow.parent === window else { return }
         let visible = (window.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         let target = PinControlPanelLayout.frame(pinFrame: window.frame,
-                                                 panelSize: controlPanel.size,
+                                                 popover: controlPanel.state.popover,
                                                  visibleFrame: visible)
         if controlPanel.panelWindow.frame != target {
             controlPanel.panelWindow.setFrame(target, display: true)
         }
     }
 
-    private func toggleControlPanelCollapsed() {
-        controlPanelCollapsed.toggle()
-        refreshControlPanel()
-    }
-
     private func scheduleHideControlPanel() {
+        controlPanelShowWork?.cancel()
+        controlPanelShowWork = nil
         controlPanelHideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.hideControlPanelIfPointerOutside() }
         controlPanelHideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.panelHideDelay, execute: work)
     }
 
     private func hideControlPanelIfPointerOutside() {
@@ -447,18 +513,21 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         hideControlPanelNow()
     }
 
-    private func hideControlPanelNow() {
+    private func hideControlPanelNow(animated: Bool = true) {
         controlPanelHideWork?.cancel()
         controlPanelHideWork = nil
+        controlPanelShowWork?.cancel()
+        controlPanelShowWork = nil
         guard let panel = controlPanel else { return }
+        controlPanel = nil
+        controlPanelPopover = .none
         if let window, panel.panelWindow.parent === window {
             window.removeChildWindow(panel.panelWindow)
         }
-        panel.close()
-        controlPanel = nil
+        panel.close(animated: animated)
     }
 
-    // MARK: - 移动（方向盘 / 方向键）
+    // MARK: - 移动（方向键 / 移动弹层八向盘）
 
     /// 按方向集合移动一次：1 屏幕像素 = 1 / backingScale 点（Retina 0.5pt）；斜向两轴各 1 像素
     func moveByScreenPixels(_ directions: PinMoveDirection) {
@@ -693,12 +762,11 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         case .zoom50: setZoomPreset(0)
         case .zoom100: setZoomPreset(1)
         case .zoom200: setZoomPreset(2)
+        case .zoomOut: stepZoom(-1)
+        case .zoomIn: stepZoom(1)
         case .toggleClickThrough: setClickThrough(!isClickThrough)
         case .closeAll: onRequestCloseAll?()
         case .toggleHideAll: onRequestToggleHideAll?()
-        case .togglePanelCollapsed:
-            if controlPanel == nil { showControlPanelIfNeeded() }
-            toggleControlPanelCollapsed()
         }
     }
 
@@ -712,8 +780,16 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         repositionControlPanel()
     }
 
+    /// 点选 / 聚焦（成为 key）→ 立即浮出胶囊条
+    func windowDidBecomeKey(_ notification: Notification) {
+        showControlPanelIfNeeded()
+    }
+
     func windowDidResignKey(_ notification: Notification) {
         arrowDirections = []
+        if controlPanel != nil && NSEvent.pressedMouseButtons == 0 {
+            scheduleHideControlPanel()
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -774,6 +850,8 @@ private final class PinView: NSView {
     var onOpacityChanged: ((CGFloat) -> Void)?
     var onToggleClickThrough: (() -> Void)?
     var onPointerEnter: (() -> Void)?
+    /// 鼠标按下贴图（点选 / 聚焦）：立即显示胶囊条
+    var onPointerDown: (() -> Void)?
     var onPointerExit: (() -> Void)?
     var onGeometryChanged: (() -> Void)?
     var onRecognizeText: (() -> Void)?
@@ -787,9 +865,9 @@ private final class PinView: NSView {
     var onFlipVertical: (() -> Void)?
     var onToggleTextSelection: (() -> Void)?
     var onZoomPreset: ((Int) -> Void)?
+    var onStepZoom: ((Int) -> Void)?
     var onRequestCloseAll: (() -> Void)?
     var onRequestToggleHideAll: (() -> Void)?
-    var onToggleControlPanelCollapse: (() -> Void)?
 
     var opacity: CGFloat = 1 {
         didSet { window?.alphaValue = opacity }
@@ -975,7 +1053,7 @@ private final class PinView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
-        onPointerEnter?()
+        onPointerDown?()
         let point = convert(event.locationInWindow, from: nil)
         mouseDownScreenPoint = NSEvent.mouseLocation
         frameAtMouseDown = window?.frame ?? frame
@@ -1114,10 +1192,11 @@ private final class PinView: NSView {
         case .zoom50: onZoomPreset?(0)
         case .zoom100: onZoomPreset?(1)
         case .zoom200: onZoomPreset?(2)
+        case .zoomOut: onStepZoom?(-1)
+        case .zoomIn: onStepZoom?(1)
         case .toggleClickThrough: onToggleClickThrough?()
         case .closeAll: onRequestCloseAll?()
         case .toggleHideAll: onRequestToggleHideAll?()
-        case .togglePanelCollapsed: onToggleControlPanelCollapse?()
         }
     }
 
@@ -1176,6 +1255,10 @@ private final class PinView: NSView {
         case .saveAs: onSave?()
         case .openFile: onOpenFile?(optionHeld)
         case .annotate: onAnnotate?()
+        case .rotateLeft: onRotateLeft?()
+        case .rotateRight: onRotateRight?()
+        case .flipHorizontal: onFlipHorizontal?()
+        case .flipVertical: onFlipVertical?()
         case .saveToShelf: onSaveToShelf?()
         case .toggleShadow: onToggleShadow?()
         case .opacity(let value): applyOpacity(value, notify: true)
