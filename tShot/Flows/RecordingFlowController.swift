@@ -43,6 +43,8 @@ final class RecordingFlowController {
     private var isResolvingMicrophone = false
     /// 正在等摄像头权限结果（同上）
     private var isResolvingCamera = false
+    /// 「本机没有可用摄像头」的轻提示整个进程只发一次（避免每次录屏都弹）
+    static var didPresentNoCameraNotice = false
 
     /// 录制开始 / 结束（停止、出错、取消）时回调：AppDelegate 用来把停止按钮放到状态栏
     var onRecordingDidStart: ((Date) -> Void)?
@@ -321,17 +323,37 @@ final class RecordingFlowController {
         }
     }
 
-    /// 摄像头权限决策（只有 options.showsCamera 开时才查）：
-    /// 已授权 → 照常叠画中画；未询问 → 异步 requestAccess；拒绝 / 受限 → 弹提示并本次关掉画中画继续。
+    /// 摄像头画中画决策（只有 options.showsCamera 开时才查；纯逻辑见 `CameraRecordingPolicy`）：
+    /// - 本机没有可用摄像头 → 本次不叠画中画继续，**不请求摄像头权限**，非阻塞轻提示一次；
+    /// - 已授权 → 照常叠画中画；未询问 → 异步 requestAccess；拒绝 / 受限 → 弹提示并本次关掉画中画继续。
+    /// 摄像头启动 / 运行失败也不会中止录制（`ScreenRecorder` 单独降级），停录后再轻提示一次原因。
     private func resolveCameraOption(from options: RecordingOptions, completion: @escaping (RecordingOptions) -> Void) {
+        // 选项没开就不碰摄像头（也不做设备枚举 / 权限查询，免冷启动 AVFoundation）
         guard options.showsCamera else {
             completion(options)
             return
         }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized:
+        let action = CameraRecordingPolicy.action(showsCamera: options.showsCamera,
+                                                  cameraAvailable: RecordingCameraProbe.isCameraAvailable(),
+                                                  authorization: RecordingCameraProbe.authorization())
+        switch action {
+        case .skip:
             completion(options)
-        case .notDetermined:
+        case .capture:
+            completion(options)
+        case .skipNoCameraNotice:
+            var resolved = options
+            resolved.showsCamera = false
+            recordingFlowLogger.info("未检测到可用的摄像头，本次录制不叠加画中画（不请求摄像头权限）")
+            presentNoCameraNoticeOnce()
+            completion(resolved)
+        case .skipPermissionAlert:
+            var resolved = options
+            resolved.showsCamera = false
+            recordingFlowLogger.info("摄像头权限被拒绝 / 受限，本次录制不叠画中画")
+            showCameraPermissionAlert()
+            completion(resolved)
+        case .requestAccess:
             isResolvingCamera = true
             recordingFlowLogger.info("请求摄像头权限（异步等结果再决定是否叠画中画）")
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
@@ -348,16 +370,6 @@ final class RecordingFlowController {
                     completion(resolved)
                 }
             }
-        case .denied, .restricted:
-            var resolved = options
-            resolved.showsCamera = false
-            recordingFlowLogger.info("摄像头权限被拒绝 / 受限，本次录制不叠画中画")
-            showCameraPermissionAlert()
-            completion(resolved)
-        @unknown default:
-            var resolved = options
-            resolved.showsCamera = false
-            completion(resolved)
         }
     }
 
@@ -570,6 +582,12 @@ final class RecordingFlowController {
                 recordingFlowLogger.info("录屏完成：\(preferences.formatSummary) \(result.frameCount) 帧、\(result.audioFrameCount) 帧音频，\(result.duration, format: .fixed(precision: 2))s")
                 if let failure = screenRecorder.microphoneStartFailureDescription {
                     recordingFlowLogger.info("本次录制不带麦克风：\(failure, privacy: .private)")
+                }
+                // 摄像头启不来 / 录制中断开：录制照常完成，停录后用非阻塞轻提示说明这次没有画中画
+                // （停录后再提示，避免提示本身被录进画面）
+                if let cameraFailure = screenRecorder.cameraStartFailureDescription {
+                    recordingFlowLogger.info("本次录制不带摄像头画中画：\(cameraFailure, privacy: .private)")
+                    self.showCameraDegradedNotice(reason: cameraFailure)
                 }
                 self.showPreview(result, preferences: preferences)
             } catch {

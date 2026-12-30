@@ -339,7 +339,7 @@ func runDestructiveStyleTests() -> Int {
         tb.expect(placeholderOK, "\(lang) 新文案占位符数量与英文一致")
         tb.expect(notEnglishFallback, "\(lang) 新文案不是英文回退")
     }
-    tb.expectEqual(L10nCatalog.keyCount(for: "ja"), 1111, "译文条目数 1102 → 1111（破坏性操作确认文案 9 条）")
+    tb.expectEqual(L10nCatalog.keyCount(for: "ja"), 1114, "译文条目数 1102 → 1114（破坏性操作确认 9 条 + 录屏无摄像头降级提示 3 条）")
 
     if tb.failures == 0 {
         print("✅ 破坏性操作样式 \(tb.checks) 项断言全部通过")

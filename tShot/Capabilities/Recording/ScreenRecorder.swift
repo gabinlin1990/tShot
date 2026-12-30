@@ -67,6 +67,8 @@ final class ScreenRecorder {
     private var audioLevelCallback: ((Float) -> Void)?
     /// 录制中抓屏流异常结束（系统收流 / 停流失败）回调：可能在任意线程调用，上层据此立刻收尾不再计时
     private var streamFailureCallback: ((RecordingError) -> Void)?
+    /// 录制中摄像头断开 / 出错回调：可能在任意线程调用（录制继续，只是不再叠画中画）
+    private var cameraFailureCallback: ((String) -> Void)?
 
     /// 录制中叠加层状态（实时标注 / 键盘按键 / 摄像头帧），UI 与合成器共用
     let overlay: RecordingOverlayState
@@ -116,6 +118,20 @@ final class ScreenRecorder {
         set {
             stateLock.lock()
             streamFailureCallback = newValue
+            stateLock.unlock()
+        }
+    }
+
+    /// 录制中摄像头断开 / 出错回调（任意线程；录制继续，只是不再叠画中画）
+    var onCameraFailure: ((String) -> Void)? {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return cameraFailureCallback
+        }
+        set {
+            stateLock.lock()
+            cameraFailureCallback = newValue
             stateLock.unlock()
         }
     }
@@ -183,6 +199,7 @@ final class ScreenRecorder {
         activeMicrophone?.onSample = nil
         activeMicrophone?.stop()
         activeCamera?.onFrame = nil
+        activeCamera?.onFailure = nil
         activeCamera?.stop()
         if let activeWriter {
             // 先等帧队列里已入队的 append 跑完再取消（若本就在帧队列上则不 sync 自己）
@@ -276,11 +293,16 @@ final class ScreenRecorder {
                     candidate.onFrame = { image in
                         overlay.setCameraFrame(image)
                     }
+                    candidate.onFailure = { [weak self, weak candidate] message in
+                        guard let self, let candidate else { return }
+                        self.handleCameraRuntimeFailure(message, from: candidate)
+                    }
                     do {
                         try candidate.start()
                         activeCamera = candidate
                     } catch {
                         candidate.onFrame = nil
+                        candidate.onFailure = nil
                         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                         stateLock.withLock { cameraFailure = message }
                         recordingRecorderLogger.error("摄像头采集启动失败，本次录制不带画中画：\(message, privacy: .private)")
@@ -404,6 +426,7 @@ final class ScreenRecorder {
             activeMicrophone?.onSample = nil
             activeMicrophone?.stop()
             activeCamera?.onFrame = nil
+            activeCamera?.onFailure = nil
             activeCamera?.stop()
             if let startedWriter, writerStarted {
                 startedWriter.cancel()
@@ -416,6 +439,29 @@ final class ScreenRecorder {
             }
             throw error
         }
+    }
+
+    /// 录制中摄像头断开 / 出错（采集实现上报）：记下原因、清掉画中画帧，录制照常继续；通知上层（helper 转发给主进程）
+    private func handleCameraRuntimeFailure(_ message: String, from source: any CameraCapturing) {
+        var accepted = false
+        var notify: ((String) -> Void)?
+        stateLock.withLock {
+            if lifecycle == .recording, camera === source {
+                if cameraFailure == nil { cameraFailure = message }
+                notify = cameraFailureCallback
+                accepted = true
+            } else if lifecycle == .starting {
+                // 启动阶段（极少）：原因记进 cameraFailure，随 startResult 带回主进程
+                if cameraFailure == nil { cameraFailure = message }
+                accepted = true
+            }
+        }
+        guard accepted else { return }
+        source.onFrame = nil
+        source.onFailure = nil
+        overlay.clearCameraFrame()
+        recordingRecorderLogger.error("录制中摄像头断开 / 出错，本次录制不再显示画中画：\(message, privacy: .private)")
+        notify?(message)
     }
 
     /// 流上报异常（系统收流 / 停流失败）：记下原因，录制中立刻通知上层收尾
@@ -503,6 +549,7 @@ final class ScreenRecorder {
         activeMicrophone?.onSample = nil
         activeMicrophone?.stop()
         activeCamera?.onFrame = nil
+        activeCamera?.onFailure = nil
         activeCamera?.stop()
         frameQueue.sync {}   // 等排队的视频帧 / 混音输出都 append 完（暂停期间排队的帧照样被丢掉）
         resetPaused()
@@ -555,6 +602,7 @@ final class ScreenRecorder {
         activeMicrophone?.onSample = nil
         activeMicrophone?.stop()
         activeCamera?.onFrame = nil
+        activeCamera?.onFailure = nil
         activeCamera?.stop()
         frameQueue.sync {}   // 同上：等在吞吐的回调把已经抓到的帧 / 音频处理完
         resetPaused()
