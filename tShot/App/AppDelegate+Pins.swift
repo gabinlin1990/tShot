@@ -228,6 +228,7 @@ extension AppDelegate {
                                   action: #selector(closeAllPins), keyEquivalent: "w")
         closeAll.keyEquivalentModifierMask = [.command, .shift]
         closeAll.target = self
+        DestructiveUI.styleMenuItem(closeAll)
         pinsMenu.addItem(closeAll)
 
         // 隐藏 / 显示全部贴图（与右键「全部贴图 ▸」、⌃H 共用同一逻辑）

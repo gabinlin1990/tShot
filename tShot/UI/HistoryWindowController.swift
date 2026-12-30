@@ -497,17 +497,18 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSCol
         menu.addItem(ocrItem)
         menu.addItem(.separator())
 
-        let items: [(String, Selector)] = [
-            (L10n.t("快速预览（空格）", "Quick Look (Space)"), #selector(quickLookSelected)),
-            (L10n.t("复制到剪贴板", "Copy to Clipboard"), #selector(copySelected)),
-            (L10n.t("贴到屏幕", "Pin to Screen"), #selector(pinSelected)),
-            (L10n.t("在 Finder 中显示", "Reveal in Finder"), #selector(revealSelected)),
-            (L10n.t("删除", "Delete"), #selector(deleteSelected))
+        let items: [(String, Selector, Bool)] = [
+            (L10n.t("快速预览（空格）", "Quick Look (Space)"), #selector(quickLookSelected), false),
+            (L10n.t("复制到剪贴板", "Copy to Clipboard"), #selector(copySelected), false),
+            (L10n.t("贴到屏幕", "Pin to Screen"), #selector(pinSelected), false),
+            (L10n.t("在 Finder 中显示", "Reveal in Finder"), #selector(revealSelected), false),
+            (L10n.t("删除", "Delete"), #selector(deleteSelected), true)
         ]
         for (index, item) in items.enumerated() {
             if index == items.count - 1 { menu.addItem(.separator()) }
             let menuItem = NSMenuItem(title: item.0, action: item.1, keyEquivalent: "")
             menuItem.target = self
+            if item.2 { DestructiveUI.styleMenuItem(menuItem) }
             menu.addItem(menuItem)
         }
         return menu

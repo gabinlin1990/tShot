@@ -1265,6 +1265,9 @@ private final class PinView: NSView {
             item.state = checked ? .on : .off
         }
         item.isEnabled = model.isEnabled
+        if model.isDestructive {
+            DestructiveUI.styleMenuItem(item)
+        }
         if case .submenu = model.kind {
             let submenu = NSMenu()
             for child in model.submenu {

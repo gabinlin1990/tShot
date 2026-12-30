@@ -465,6 +465,9 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
                                                  "Remove the kept segment at the playhead (needs more than one segment)")
             deleteSegmentButton.setAccessibilityHelp(L10n.t("剪掉播放头所在的那一段（只剩一段时不可用）",
                                                             "Remove the kept segment at the playhead (needs more than one segment)"))
+            // 剪掉一段 = 破坏性编辑，危险红字（「恢复全程」可还原）
+            DestructiveUI.styleButton(deleteSegmentButton, destructive: true,
+                                      title: L10n.t("剪掉此段", "Cut Segment"))
 
             spinner.style = .spinning
             spinner.controlSize = .small
@@ -482,6 +485,8 @@ final class RecordingPreviewWindowController: NSWindowController, NSWindowDelega
             discardButton.bezelStyle = .rounded
             discardButton.target = self
             discardButton.action = #selector(didClickDiscard)
+            // 丢弃 = 删掉临时录像（不可恢复），危险红字；保存才是默认主按钮
+            DestructiveUI.styleButton(discardButton, destructive: true, title: L10n.t("丢弃", "Discard"))
 
             trimBar.onChange = { [weak self] newTrim in
                 guard let self else { return }

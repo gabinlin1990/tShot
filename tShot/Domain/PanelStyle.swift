@@ -129,6 +129,16 @@ enum PanelStyle {
         let textOnAccentColor: NSColor
         /// 成功 / 已复制提示色（放大镜等）
         let successColor: NSColor
+        /// 危险 / 破坏性操作（删除、清空、丢弃、重置等）的强调色：文字 / 图标 / 描边
+        let dangerColor: NSColor
+        /// 危险按钮常态底色（危险色半透填充）
+        let dangerFillColor: NSColor
+        /// 危险按钮悬停底色（比常态浓一档，明显反馈）
+        let dangerHoverFillColor: NSColor
+        /// 危险按钮按下底色（再浓一档）
+        let dangerPressedFillColor: NSColor
+        /// 危险按钮描边（常态 / 悬停 / 增强对比度加粗）
+        let dangerBorderColor: NSColor
     }
 
     /// 从系统选项 + 深/浅算出统一调色板（纯函数；`isDark` 默认 true 保持旧行为）
@@ -155,6 +165,11 @@ enum PanelStyle {
         let trackAlpha: CGFloat = highContrast ? 0.48 : (options.reduceTransparency ? 0.30 : 0.22)
         let accent = srgb(0x137F74)
         let onAccent = srgb(0xFFFDF9)
+        // 危险色（深色一套）：亮红字 #FF8A80（对 #171C24 对比度 7.5:1）、红色半透底（悬停 / 按下逐档加浓）
+        let dangerTint = srgb(0xFF5A52)
+        let dangerFillAlpha: CGFloat = highContrast ? 0.20 : (options.reduceTransparency ? 0.16 : 0.14)
+        let dangerHoverAlpha: CGFloat = highContrast ? 0.26 : (options.reduceTransparency ? 0.24 : 0.22)
+        let dangerPressedAlpha: CGFloat = 0.30
         return Palette(
             options: options,
             isDark: true,
@@ -190,7 +205,12 @@ enum PanelStyle {
             wellFillColor: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: options.reduceTransparency ? 0.55 : 0.38),
             outerStrokeColor: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: highContrast ? 0.65 : 0.45),
             textOnAccentColor: onAccent,
-            successColor: srgb(0x3ADB83)
+            successColor: srgb(0x3ADB83),
+            dangerColor: srgb(0xFF8A80),
+            dangerFillColor: dangerTint.withAlphaComponent(dangerFillAlpha),
+            dangerHoverFillColor: dangerTint.withAlphaComponent(dangerHoverAlpha),
+            dangerPressedFillColor: dangerTint.withAlphaComponent(dangerPressedAlpha),
+            dangerBorderColor: srgb(0xFF8A80, highContrast ? 0.95 : 0.55)
         )
     }
 
@@ -215,6 +235,11 @@ enum PanelStyle {
         let trackAlpha: CGFloat = highContrast ? 0.42 : (options.reduceTransparency ? 0.24 : 0.16)
         let accent = srgb(0x0E7A70)
         let onAccent = srgb(0xFFFDF9)
+        // 危险色（浅色一套）：深红字 #9B1C15（对暖白底 7.7:1）、红色半透底（悬停 / 按下逐档加浓）
+        let dangerTint = srgb(0xC62828)
+        let dangerFillAlpha: CGFloat = highContrast ? 0.18 : (options.reduceTransparency ? 0.12 : 0.10)
+        let dangerHoverAlpha: CGFloat = highContrast ? 0.24 : (options.reduceTransparency ? 0.20 : 0.18)
+        let dangerPressedAlpha: CGFloat = highContrast ? 0.30 : (options.reduceTransparency ? 0.28 : 0.26)
         return Palette(
             options: options,
             isDark: false,
@@ -249,7 +274,12 @@ enum PanelStyle {
             wellFillColor: ink.withAlphaComponent(options.reduceTransparency ? 0.26 : (highContrast ? 0.16 : 0.09)),
             outerStrokeColor: ink.withAlphaComponent(highContrast ? 0.65 : 0.26),
             textOnAccentColor: onAccent,
-            successColor: srgb(0x1E8E4E)
+            successColor: srgb(0x1E8E4E),
+            dangerColor: srgb(0x9B1C15),
+            dangerFillColor: dangerTint.withAlphaComponent(dangerFillAlpha),
+            dangerHoverFillColor: dangerTint.withAlphaComponent(dangerHoverAlpha),
+            dangerPressedFillColor: dangerTint.withAlphaComponent(dangerPressedAlpha),
+            dangerBorderColor: srgb(0x9B1C15, highContrast ? 0.95 : 0.50)
         )
     }
 
@@ -303,6 +333,29 @@ enum PanelStyle {
         let inset = max(borderWidth, 0) / 2
         return NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset),
                             xRadius: cornerRadius, yRadius: cornerRadius)
+    }
+
+    /// 危险 / 破坏性按钮的统一绘制（自定义绘制的工具栏按钮用）：危险色半透底 + 细描边，
+    /// 悬停 / 按下逐档加浓（红底更明显），增强对比度下描边更粗更实；不抢主按钮的强调色实底。
+    static func fillDangerButton(in rect: CGRect, cornerRadius: CGFloat = PanelStyle.buttonCornerRadius,
+                                 palette: Palette, hovered: Bool = false, pressed: Bool = false) {
+        let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
+        let fill = pressed ? palette.dangerPressedFillColor
+            : (hovered ? palette.dangerHoverFillColor : palette.dangerFillColor)
+        fill.setFill()
+        path.fill()
+        palette.dangerBorderColor.setStroke()
+        path.lineWidth = palette.options.increaseContrast ? 1.5 : 1
+        path.stroke()
+    }
+
+    /// 菜单项 / 标准按钮 attributedTitle 用的危险色（随当前外观 / 增强对比度解析成动态颜色）。
+    /// 菜单由系统在任意外观下绘制，不能在建菜单项那一刻把颜色冻死。
+    static var destructiveInkColor: NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return palette(options: .current, isDark: isDark).dangerColor
+        }
     }
 
     /// 面板外柔和投影（纯矢量：两层偏移描边，由外向内逐渐加浓；不建离屏层 / 位图）。
