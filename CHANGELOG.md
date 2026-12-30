@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 改进（贴图窗口 1px 细边框改为独立开关「显示边框」，默认关）
+
+- **问题**：贴图窗口表面的 1px 细描边原本只在「取消阴影」时自动出现（当兜底用），用户分不清看到的是边框还是系统阴影，也没法单独关掉。
+- **修复**：新增独立开关 `borderOn`（`PinBorderStore` 持久化 `tShot.pin.border`，默认关，记住最后一张、新贴图沿用，与阴影互不牵连）；绘制只用 `PinBorder.isVisible(shadowOn:borderOn:)` 判断（只看边框开关），「取消阴影」不再自动补边框 → 阴影关 + 边框关就是纯无边框无阴影。右键菜单在阴影项下方新增并列项「显示边框 / 隐藏边框」（勾选当前状态，右列与「取消阴影（H）/恢复阴影（H）」一致）；胶囊条不加按钮；无新快捷键。
+- **只改表面显示**：1px 边框画在 `PinView.draw`（视图覆盖层），不写入 `image` 像素；复制（`ScreenshotOutput.copyToPasteboardAsync(image)`）、保存（`ExportDecorator.decorate(image,…)`）、OCR / 标注 / 存暂存库（`writeTempPNG(image: controller.image)`）用的都仍是原图，边框与阴影开关都不改原图数据。
+- **helper 协议**：新增 `border` 事件（`border: Bool?`）→ 主进程 `PinBorderStore.save`；`PinWindowController` 新增 `borderOn` / `toggleBorder()` / `setBorder(_:)` / `onBorderChanged`。
+- 本地化：新增 2 条文案（显示边框 / 隐藏边框），9 份 `L10nCatalog*` 1069 → 1071 条（每语言）。
+- 测试：`PinControlTests` 1065 → 1091 项（边框默认值 / 持久化 / clear、`PinBorder.isVisible` 四组合、右键菜单 14 项与顺序、显示 / 隐藏边框文案与 checked、中英文案、`border` 事件往返与 rawValue、旧 JSON 兼容）；`L10nTooltipTests` / `ExportDecorationTests` 译文条数同步 1071；全量 95 组 / 13136 项，`bash scripts/test.sh --check-docs` 通过。
+- 未验证（按要求不做真机、不碰 /Applications、不抢屏、不 push、不合 main）#94 验收结束后真机复核：默认无边框、关阴影后确实无细边、开「显示边框」后有 1px 描边（深浅外观）、菜单勾选与持久化重启后仍生效。
+
 ### 性能（冷启不再为「最近截图」菜单预生成暂存缩略图：真实暂存 10 条时 idle 从 ~21–25MB 回到 ~14MB）
 
 - **根因**：`applicationDidFinishLaunching → localizeMenu() → rebuildRecentMenu()` 给暂存库每条都调 `ShelfStore.thumbnail(for:maxPixel: 72)`；`CGImageSourceCreateThumbnailAtIndex` 对 PNG 要先把整张图解出来再缩（4K 图每次约 4MB 临时大块），free 之后 malloc 的 Large/Small empty 页仍留在进程 footprint 里（10 条 ≈ +7–8MB），而 `menuNeedsUpdate` 每次展开子菜单还会整库重解一遍。

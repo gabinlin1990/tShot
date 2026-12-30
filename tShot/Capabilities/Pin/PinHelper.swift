@@ -283,6 +283,9 @@ final class PinHelperServer {
         controller.onShadowChanged = { [weak self] on in
             self?.send(PinHelperMessage(event: .shadow, id: id, shadow: on))
         }
+        controller.onBorderChanged = { [weak self] on in
+            self?.send(PinHelperMessage(event: .border, id: id, border: on))
+        }
         // 右键菜单 / 快捷键请求：helper 把当前图写成临时 PNG，主进程去执行（标注 / OCR / 打开文件 / 保存到暂存）
         controller.onRequestEdit = { [weak self, weak controller] in
             guard let self, let controller else { return }

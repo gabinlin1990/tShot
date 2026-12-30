@@ -22,7 +22,7 @@ enum PinHelperProtocol {
 /// - 主进程 → 子进程：`command`（create / close / closeAll / setClickThrough / clearClickThrough /
 ///   clampToScreens / appearanceChanged / hideAll / showAll / replaceImage / setInShelf）
 /// - 子进程 → 主进程：`event`（created / closed / frame / opacity / clickThrough / loadFailed /
-///   shadow / visibility / requestEdit / requestOCR / requestOpenFile / requestSaveToShelf / replaceFailed）
+///   shadow / border / visibility / requestEdit / requestOCR / requestOpenFile / requestSaveToShelf / replaceFailed）
 ///
 /// 同一条消息里只填 `command` 或 `event` 之一，其余字段按需填。
 struct PinHelperMessage: Codable, Equatable {
@@ -41,6 +41,8 @@ struct PinHelperMessage: Codable, Equatable {
         case created, closed, frame, opacity, clickThrough, loadFailed
         /// 用户切换了阴影（主进程持久化）
         case shadow
+        /// 用户切换了 1px 细边框（主进程持久化）
+        case border
         /// 全局隐藏 / 显示状态变了（主进程更新镜像与菜单）
         case visibility
         /// 用户点了「标注 / 识别文字 / 从文件打开 / 保存至暂存库」：helper 写好临时 PNG，主进程执行
@@ -76,6 +78,8 @@ struct PinHelperMessage: Codable, Equatable {
     var hidden: Bool? = nil
     /// shadow 事件：当前是否显示阴影
     var shadow: Bool? = nil
+    /// border 事件：当前是否显示 1px 细边框
+    var border: Bool? = nil
     /// requestOpenFile：菜单弹出 / 点击时是否按住 Option（true = 新建贴图）
     var optionHeld: Bool? = nil
 

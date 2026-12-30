@@ -684,6 +684,22 @@ func runPinControlTests() -> Int {
     tb.expect(defaults.object(forKey: PinShadowStore.defaultsKey) == nil, "clear 删掉阴影键")
     tb.expectEqual(PinShadowStore.load(from: defaults), true, "清掉后回到默认开")
 
+    // 1px 细边框：独立开关、默认关、持久化
+    tb.expectEqual(PinBorderStore.defaultsKey, "tShot.pin.border", "边框 UserDefaults 键名")
+    tb.expectEqual(PinBorderStore.load(from: defaults), false, "边框默认关")
+    PinBorderStore.save(true, to: defaults)
+    tb.expectEqual(PinBorderStore.load(from: defaults), true, "显示边框记住了")
+    PinBorderStore.save(false, to: defaults)
+    tb.expectEqual(PinBorderStore.load(from: defaults), false, "隐藏边框记住了")
+    PinBorderStore.clear(defaults)
+    tb.expect(defaults.object(forKey: PinBorderStore.defaultsKey) == nil, "clear 删掉边框键")
+    tb.expectEqual(PinBorderStore.load(from: defaults), false, "清掉后回到默认关")
+    // 边框绘制只看「显示边框」，与阴影互不牵连
+    tb.expectEqual(PinBorder.isVisible(shadowOn: true, borderOn: false), false, "有阴影 + 边框关 → 不画边框")
+    tb.expectEqual(PinBorder.isVisible(shadowOn: false, borderOn: false), false, "无阴影 + 边框关 → 不画边框（不再兜底）")
+    tb.expectEqual(PinBorder.isVisible(shadowOn: true, borderOn: true), true, "有阴影 + 边框开 → 画边框")
+    tb.expectEqual(PinBorder.isVisible(shadowOn: false, borderOn: true), true, "无阴影 + 边框开 → 画边框")
+
     tb.expectEqual(PinTextSelectionStore.defaultsKey, "tShot.pin.textSelection", "选字模式键名")
     tb.expectEqual(PinTextSelectionStore.load(from: defaults), false, "选字模式首次默认关")
     PinTextSelectionStore.save(true, to: defaults)
@@ -722,7 +738,7 @@ func runPinControlTests() -> Int {
     let ctxDefault = PinMenuContext(shadowOn: true, isClickThrough: false, opacity: 1.0,
                                     textSelectionOn: false, inShelf: true, optionHeld: false, isAllHidden: false)
     let zhMenu = PinMenuModel.rightClickMenu(context: ctxDefault)
-    tb.expectEqual(zhMenu.count, 13, "右键菜单 13 项（复制 / 识别文字 / 另存为 / 从文件 / 标注 / 旋转翻转 / 分隔 / 阴影 / 不透明度 / 穿透 / 分隔 / 关闭 / 全部贴图）")
+    tb.expectEqual(zhMenu.count, 14, "右键菜单 14 项（复制 / 识别文字 / 另存为 / 从文件 / 标注 / 旋转翻转 / 分隔 / 阴影 / 边框 / 不透明度 / 穿透 / 分隔 / 关闭 / 全部贴图）")
     tb.expect(zhMenu.contains { $0.kind == .separator }, "右键菜单含分隔线")
     tb.expect(menuAction(zhMenu, .copy)?.title == "复制", "菜单：复制")
     tb.expect(menuAction(zhMenu, .copy)?.keyEquivalent == "c", "复制 ⌘C")
@@ -749,6 +765,11 @@ func runPinControlTests() -> Int {
     tb.expect(menuAction(zhMenu, .toggleShadow)?.title == "取消阴影（H）", "菜单：取消阴影（H）")
     tb.expectEqual(menuAction(zhMenu, .toggleShadow)?.checked, true, "阴影开 → 打勾")
     tb.expect(menuAction(zhMenu, .toggleShadow)?.keyEquivalent == "", "阴影 H 不用系统 keyEquivalent（标题里带提示）")
+    tb.expect(menuAction(zhMenu, .toggleBorder)?.title == "显示边框", "菜单：显示边框（默认关）")
+    tb.expectEqual(menuAction(zhMenu, .toggleBorder)?.checked, false, "边框默认关 → 不打勾")
+    tb.expect(menuAction(zhMenu, .toggleBorder)?.keyEquivalent == "", "边框不用系统 keyEquivalent")
+    tb.expectEqual(PinMenuModel.borderTitle(borderOn: false), "显示边框", "边框关标题：显示边框")
+    tb.expectEqual(PinMenuModel.borderTitle(borderOn: true), "隐藏边框", "边框开标题：隐藏边框")
     let opacityParent = zhMenu.first { $0.title == "不透明度（[ / ] 微调）" }
     tb.expect(opacityParent != nil, "菜单：不透明度子菜单")
     tb.expectEqual(opacityParent?.submenu.count, 4, "不透明度 4 个档位")
@@ -760,6 +781,16 @@ func runPinControlTests() -> Int {
     tb.expect(menuAction(zhMenu2, .saveToShelf) != nil, "保存至暂存库存在")
     tb.expect(menuAction(zhMenu2, .toggleShadow)?.title == "恢复阴影（H）", "阴影关 → 恢复阴影（H）")
     tb.expectEqual(menuAction(zhMenu2, .toggleShadow)?.checked, false, "阴影关 → 不打勾")
+    tb.expect(menuAction(zhMenu2, .toggleBorder)?.title == "显示边框", "边框上下文默认关 → 显示边框")
+    tb.expectEqual(menuAction(zhMenu2, .toggleBorder)?.checked, false, "边框上下文默认关 → 不打勾")
+    // 边框开：标题变「隐藏边框」且打勾（与阴影项互不影响）
+    let borderCtx = PinMenuContext(shadowOn: false, borderOn: true, isClickThrough: false, opacity: 1,
+                                   textSelectionOn: false, inShelf: true, optionHeld: false, isAllHidden: false)
+    let zhMenu3 = PinMenuModel.rightClickMenu(context: borderCtx)
+    tb.expect(menuAction(zhMenu3, .toggleBorder)?.title == "隐藏边框", "边框开 → 隐藏边框")
+    tb.expectEqual(menuAction(zhMenu3, .toggleBorder)?.checked, true, "边框开 → 打勾")
+    tb.expect(menuAction(zhMenu3, .toggleShadow)?.title == "恢复阴影（H）", "边框开不影响阴影项")
+    tb.expectEqual(menuAction(zhMenu3, .toggleShadow)?.checked, false, "边框开不影响阴影勾选")
     tb.expectEqual(menuAction(zhMenu2, .clickThrough)?.checked, true, "鼠标穿透打勾")
     tb.expectEqual(menuAction(zhMenu2, .opacity(0.75))?.checked, true, "不透明度 75% 打勾")
     tb.expectEqual(menuAction(zhMenu2, .opacity(1.0))?.checked, false, "不透明度 100% 不打勾")
@@ -776,10 +807,11 @@ func runPinControlTests() -> Int {
        let iAnnotate = menuIndex(zhMenu, .annotate),
        let iRotate = zhMenu.firstIndex(where: { $0.title == "旋转 / 翻转" }),
        let iShadow = menuIndex(zhMenu, .toggleShadow),
+       let iBorder = menuIndex(zhMenu, .toggleBorder),
        let iClose = menuIndex(zhMenu, .close) {
         tb.expect(iRecognize < iSaveAs && iSaveAs < iOpen && iOpen < iAnnotate, "菜单顺序：识别文字→另存为→从文件→标注")
         tb.expect(iAnnotate < iRotate && iRotate < iShadow, "菜单顺序：标注→旋转 / 翻转→阴影")
-        tb.expect(iAnnotate < iShadow && iShadow < iClose, "菜单顺序：标注→阴影→关闭")
+        tb.expect(iAnnotate < iShadow && iShadow < iBorder && iBorder < iClose, "菜单顺序：标注→阴影→边框→关闭")
         tb.expect(iClose == zhMenu.count - 2, "关闭后面只剩「全部贴图」子菜单")
     } else {
         tb.expect(false, "菜单关键项应齐全")
@@ -812,6 +844,8 @@ func runPinControlTests() -> Int {
     tb.expect(menuAction(enMenu, .openFile)?.title == "Open from File…", "英文：从文件打开…")
     tb.expect(menuAction(enMenu, .annotate)?.title == "Annotate (Space)", "英文：标注（空格）")
     tb.expect(menuAction(enMenu, .toggleShadow)?.title == "Hide Shadow (H)", "英文：取消阴影")
+    tb.expect(menuAction(enMenu, .toggleBorder)?.title == "Show Border", "英文：显示边框")
+    tb.expectEqual(menuAction(enMenu, .toggleBorder)?.checked, false, "英文：边框默认不打勾")
     tb.expect(menuAction(enMenu, .close)?.title == "Close (⌘W)", "英文：关闭")
     tb.expect(PinMenuModel.hideAllTitle(isAllHidden: true) == "Show All Pinned Images", "英文：显示全部贴图")
     tb.expect(PinMenuModel.openFileTitle(optionHeld: true) == "New Pin from File…", "英文：从文件新建贴图…")
@@ -840,6 +874,7 @@ func runPinControlTests() -> Int {
                                pointWidth: 5, pointHeight: 10, frame: [0, 0, 5, 10], opacity: 0.75,
                                clickThrough: false, inShelf: false), "create 带 inShelf")
     roundTrip(PinHelperMessage(event: .shadow, id: 1, shadow: false), "shadow 事件")
+    roundTrip(PinHelperMessage(event: .border, id: 1, border: true), "border 事件")
     roundTrip(PinHelperMessage(event: .visibility, hidden: true), "visibility 事件")
     roundTrip(PinHelperMessage(event: .requestEdit, id: 1, path: "/tmp/edit.png",
                                pixelWidth: 100, pixelHeight: 50, pointWidth: 50, pointHeight: 25,
@@ -855,7 +890,8 @@ func runPinControlTests() -> Int {
     // 旧消息（没有新字段）照样解码
     if let legacy = PinHelperWire.decode(line: Data("{\"command\":\"closeAll\"}\n".utf8)) {
         tb.expectEqual(legacy.command, .closeAll, "旧 closeAll JSON 兼容")
-        tb.expect(legacy.inShelf == nil && legacy.hidden == nil && legacy.shadow == nil, "缺省新字段为 nil")
+        tb.expect(legacy.inShelf == nil && legacy.hidden == nil && legacy.shadow == nil && legacy.border == nil,
+                  "缺省新字段为 nil")
     } else {
         tb.expect(false, "旧 closeAll JSON 应能解码")
     }
@@ -867,6 +903,7 @@ func runPinControlTests() -> Int {
     tb.expectEqual(PinHelperMessage.Command.replaceImage.rawValue, "replaceImage", "命令名 replaceImage")
     tb.expectEqual(PinHelperMessage.Command.setInShelf.rawValue, "setInShelf", "命令名 setInShelf")
     tb.expectEqual(PinHelperMessage.Event.shadow.rawValue, "shadow", "事件名 shadow")
+    tb.expectEqual(PinHelperMessage.Event.border.rawValue, "border", "事件名 border")
     tb.expectEqual(PinHelperMessage.Event.visibility.rawValue, "visibility", "事件名 visibility")
     tb.expectEqual(PinHelperMessage.Event.requestEdit.rawValue, "requestEdit", "事件名 requestEdit")
     tb.expectEqual(PinHelperMessage.Event.requestOCR.rawValue, "requestOCR", "事件名 requestOCR")
@@ -1124,6 +1161,8 @@ func runPinControlTests() -> Int {
         ("保存至暂存库", "Save to Shelf"),
         ("取消阴影（H）", "Hide Shadow (H)"),
         ("恢复阴影（H）", "Show Shadow (H)"),
+        ("显示边框", "Show Border"),
+        ("隐藏边框", "Hide Border"),
         ("标注（空格）", "Annotate (Space)"),
         ("识别文字", "Recognize Text"),
         ("缩放（50%–200%）、旋转 / 翻转、选字模式；点击百分比打开缩放预设与滑条；方向键移动贴图（可斜向、按住连发）；按住拖动柄或按住 ⌥ 拖动可移动",

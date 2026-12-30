@@ -375,6 +375,8 @@ final class PinManager {
             onStateChanged?()
         case .shadow:
             PinShadowStore.save(message.shadow ?? true)
+        case .border:
+            PinBorderStore.save(message.border ?? false)
         case .visibility:
             let hidden = message.hidden ?? false
             if visibilityState.apply(hidden: hidden) {

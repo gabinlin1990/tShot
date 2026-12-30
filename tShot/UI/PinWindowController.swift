@@ -5,7 +5,7 @@ import os
 private let pinLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Pin")
 
 /// 贴在屏幕上的一张图（无边框浮动面板，跑在 `--pin-helper` 子进程里）：
-/// - 外观：系统窗口阴影（`hasShadow`，取消阴影时用细描边兜底）；圆角裁切
+/// - 外观：系统窗口阴影（`hasShadow`，默认开）+ 可选 1px 细边框（独立开关，默认关）；圆角裁切
 /// - 拖动任意位置移动；四角拖拽等比缩放；滚轮以鼠标为锚缩放
 /// - 悬停（短延迟）/ 选中（成为 key）时贴图右上角浮出紧凑胶囊条（`PinControlPanel`）：
 ///   `− 100% +`（点百分比弹缩放弹层：50/100/200 预设 + 50%–200% 滑条）、`↻`（左键右转 90°；
@@ -31,6 +31,8 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     var onClickThroughChanged: ((Bool) -> Void)?
     /// 用户切换了阴影（主进程持久化）
     var onShadowChanged: ((Bool) -> Void)?
+    /// 用户切换了 1px 细边框（主进程持久化）
+    var onBorderChanged: ((Bool) -> Void)?
     /// 右键菜单 / 快捷键请求主进程执行的动作（helper 往主进程发事件）
     var onRequestEdit: (() -> Void)?
     var onRequestOCR: (() -> Void)?
@@ -41,6 +43,8 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
 
     /// 当前是否显示系统窗口阴影
     private(set) var shadowOn: Bool
+    /// 当前是否在贴图表面画 1px 细边框（独立开关，默认关；只画在视图上，不改原图）
+    private(set) var borderOn: Bool
     /// 是否已经入暂存库（截图 / 暂存来源 = true；决定右键「保存至暂存库」是否出现）
     private(set) var isInShelf: Bool
     /// 当前是否处于「隐藏全部贴图」状态
@@ -72,11 +76,13 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     private var moveAccumulator = PinMoveAccumulator()
 
     init(image: CGImage, pointSize: CGSize, frame: CGRect,
-         inShelf: Bool = false, shadowOn: Bool? = nil, textSelectionOn: Bool? = nil) {
+         inShelf: Bool = false, shadowOn: Bool? = nil, borderOn: Bool? = nil,
+         textSelectionOn: Bool? = nil) {
         self.image = image
         self.baseSize = pointSize
         self.isInShelf = inShelf
         self.shadowOn = shadowOn ?? PinShadowStore.load()
+        self.borderOn = borderOn ?? PinBorderStore.load()
         self.isTextSelectionOn = textSelectionOn ?? PinTextSelectionStore.load()
         self.pinView = PinView(frame: CGRect(origin: .zero, size: frame.size))
 
@@ -91,6 +97,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         pinView.image = image
         pinView.baseSize = pointSize
         pinView.shadowOn = self.shadowOn
+        pinView.borderOn = self.borderOn
         pinView.isInShelf = inShelf
         pinView.isTextSelectionOn = self.isTextSelectionOn
         pinView.onCopy = { [weak self] in self?.copyImage() }
@@ -110,6 +117,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         pinView.onAnnotate = { [weak self] in self?.onRequestEdit?() }
         pinView.onSaveToShelf = { [weak self] in self?.onRequestSaveToShelf?() }
         pinView.onToggleShadow = { [weak self] in self?.toggleShadow() }
+        pinView.onToggleBorder = { [weak self] in self?.toggleBorder() }
         pinView.onRotateLeft = { [weak self] in self?.applyImageOperation(.rotateLeft) }
         pinView.onRotateRight = { [weak self] in self?.applyImageOperation(.rotateRight) }
         pinView.onFlipHorizontal = { [weak self] in self?.applyImageOperation(.flipHorizontal) }
@@ -164,7 +172,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         onClickThroughChanged?(on)
     }
 
-    /// 切换 / 设置系统窗口阴影（取消阴影时改画细描边兜底）
+    /// 切换 / 设置系统窗口阴影（取消阴影即纯无边框无阴影；细边框由 `borderOn` 独立控制）
     func toggleShadow() {
         setShadow(!shadowOn)
     }
@@ -177,6 +185,19 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         pinView.shadowOn = on
         refreshControlPanel()
         onShadowChanged?(on)
+    }
+
+    /// 切换 / 设置 1px 细边框（只改视图绘制，不动 `image` 原图）
+    func toggleBorder() {
+        setBorder(!borderOn)
+    }
+
+    func setBorder(_ on: Bool) {
+        guard borderOn != on else { return }
+        borderOn = on
+        pinView.borderOn = on
+        refreshControlPanel()
+        onBorderChanged?(on)
     }
 
     /// 主进程告知是否已入暂存库
@@ -469,6 +490,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
 
     private func refreshControlPanel() {
         pinView.shadowOn = self.shadowOn
+        pinView.borderOn = self.borderOn
         pinView.isInShelf = isInShelf
         guard let controlPanel else { return }
         controlPanel.update(makeControlPanelState())
@@ -839,12 +861,14 @@ final class PinPanel: NSPanel {
     }
 }
 
-/// 贴图内容视图：画图（无描边 / 取消阴影时细描边）、拖动 / 四角等比缩放 / 滚轮缩放、右键菜单、键盘
+/// 贴图内容视图：画图（默认无描边；可选 1px 细边框，是视图覆盖层、不改原图）、拖动 / 四角等比缩放 / 滚轮缩放、右键菜单、键盘
 private final class PinView: NSView {
     var image: CGImage? { didSet { needsDisplay = true } }
     /// 100% 时的显示尺寸（点）
     var baseSize: CGSize = .zero
     var shadowOn = true { didSet { needsDisplay = true } }
+    /// 1px 细边框（只画在视图上，不改 `image`）
+    var borderOn = false { didSet { needsDisplay = true } }
     var isClickThrough = false
     var isInShelf = false
     var isAllHidden = false
@@ -865,6 +889,7 @@ private final class PinView: NSView {
     var onAnnotate: (() -> Void)?
     var onSaveToShelf: (() -> Void)?
     var onToggleShadow: (() -> Void)?
+    var onToggleBorder: (() -> Void)?
     var onRotateLeft: (() -> Void)?
     var onRotateRight: (() -> Void)?
     var onFlipHorizontal: (() -> Void)?
@@ -997,9 +1022,9 @@ private final class PinView: NSView {
         NSImage(cgImage: image, size: displaySize).draw(in: bounds)
         NSGraphicsContext.restoreGraphicsState()
 
-        // 外观：有系统窗口阴影时不画描边（避免白底截图发灰）；
-        // 取消阴影时补一圈极细的中性描边，白底图贴在白页面上仍有边界。
-        if !shadowOn {
+        // 外观：1px 细描边只画在视图上（覆盖层，不写进 `image` 像素，也不影响复制 / 保存 / OCR / 标注）；
+        // 由「显示边框」独立开关控制，默认关（不再跟着「取消阴影」自动出现）。
+        if PinBorder.isVisible(shadowOn: shadowOn, borderOn: borderOn) {
             let inset: CGFloat = 0.5
             let border = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset),
                                       xRadius: max(radius - inset, 0), yRadius: max(radius - inset, 0))
@@ -1212,6 +1237,7 @@ private final class PinView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         let optionHeld = event.modifierFlags.contains(.option) || NSEvent.modifierFlags.contains(.option)
         let context = PinMenuContext(shadowOn: shadowOn,
+                                     borderOn: borderOn,
                                      isClickThrough: isClickThrough,
                                      opacity: opacity,
                                      textSelectionOn: isTextSelectionOn,
@@ -1267,6 +1293,7 @@ private final class PinView: NSView {
         case .flipVertical: onFlipVertical?()
         case .saveToShelf: onSaveToShelf?()
         case .toggleShadow: onToggleShadow?()
+        case .toggleBorder: onToggleBorder?()
         case .opacity(let value): applyOpacity(value, notify: true)
         case .clickThrough: onToggleClickThrough?()
         case .close: onClose?()
