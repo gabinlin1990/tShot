@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.84] - 2026-12-30
+
 ### 修复（勾选摄像头画中画但本机没有 / 摄像头不可用时：录屏照常继续，不再静默丢画中画或白弹权限）
 
 - **背景**：用户反馈「摄像头、录音、光标、标注、按键全开，本机没有/不可用摄像头」时担心录屏失败。查代码：录屏选项里摄像头只有一个开关 `showsCamera`（没有设备选择，也没存 deviceID）；`ScreenRecorder.start` 把摄像头当可选叠加层——启动失败只记 `cameraFailure` 继续录；但此前**完全没有提示**（`cameraStartFailureDescription` 没接到任何 UI），而且 `resolveCameraOption` 先看权限不看设备：本机没摄像头时若权限是未询问仍会 `requestAccess` 弹系统摄像头授权框，拒绝/受限时还会弹「没有摄像头权限」引导去系统设置的阻塞弹窗。录制中摄像头被拔掉 / 会话运行出错（`AVCaptureDeviceWasDisconnected` / `AVCaptureSessionRuntimeError`）无人观察，画中画会停在最后一帧冻结烧进视频直到停录。
