@@ -228,6 +228,10 @@ final class RecordHelperServer {
             }
             self?.send(RecordHelperMessage(event: .streamFailure, streamFailure: reason))
         }
+        // 录制中摄像头断开 / 出错：只需回传原因（录制照常继续，只是不再叠画中画）
+        recorder.onCameraFailure = { [weak self] reason in
+            self?.send(RecordHelperMessage(event: .cameraFailure, cameraFailure: reason))
+        }
         // 输入音量：先喂本进程的音量表（若有），仍转发给主进程（协议兼容 / 诊断）
         recorder.onAudioLevel = { [weak self] peak in
             self?.audioMeter?.update(peakAmplitude: peak)

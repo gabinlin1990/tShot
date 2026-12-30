@@ -108,6 +108,7 @@ final class RecordHelperClient {
     var isRecording: Bool { state.isRecording }
     var isPaused: Bool { state.isPaused }
     var microphoneStartFailureDescription: String? { state.microphoneFailure }
+    /// 本次录制摄像头降级原因（启不来 / 录制中断开或出错；录制照常继续，只是没有画中画）
     var cameraStartFailureDescription: String? { state.cameraFailure }
     var streamFailureDescription: String? { state.streamFailure }
     /// helper 侧还有 UI 窗口 / 叠加层挂着（控制条 / 红框 / 预览…）：流程不能放掉 helper
@@ -500,6 +501,10 @@ final class RecordHelperClient {
             if state.streamFailureReported(reason) {
                 onStreamFailure?(.streamFailed(reason))
             }
+        case .cameraFailure:
+            guard let reason = message.cameraFailure else { return }
+            // 录制中摄像头断开 / 出错：只记降级原因（录制照常继续，不带画中画）
+            _ = state.recordCameraFailure(reason)
         case .audioLevel:
             if let level = message.audioLevel {
                 onAudioLevel?(level)

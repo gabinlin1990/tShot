@@ -29,7 +29,7 @@ enum RecordHelperProtocol {
 ///     / `keystrokeMonitorStart` / `keystrokeMonitorStop`
 ///     / `previewShow` / `previewSetTrimming` / `previewClose`
 /// - 子进程 → 主进程：
-///   - 会话：`startResult` / `stopResult` / `cancelDone` / `streamFailure` / `audioLevel`
+///   - 会话：`startResult` / `stopResult` / `cancelDone` / `streamFailure` / `cameraFailure` / `audioLevel`
 ///   - UI 回执：`controlStart` / `controlStop` / `controlCancel` / `controlOptions`
 ///     / `previewSave` / `previewDiscard`
 ///
@@ -50,7 +50,7 @@ struct RecordHelperMessage: Codable, Equatable {
     }
 
     enum Event: String, Codable {
-        case startResult, stopResult, cancelDone, streamFailure, audioLevel
+        case startResult, stopResult, cancelDone, streamFailure, cameraFailure, audioLevel
         // UI 回执（用户在 helper 窗口上的操作 / 面板选项变化）
         case controlStart, controlStop, controlCancel, controlOptions
         case previewSave, previewDiscard
@@ -86,7 +86,8 @@ struct RecordHelperMessage: Codable, Equatable {
     var result: RecordingResult? = nil
     /// 最近一次 start 麦克风没能启用的原因（录制裁剪继续，不带麦克风）
     var microphoneFailure: String? = nil
-    /// 最近一次 start 摄像头没能启用的原因（录制继续，不带画中画）
+    /// 摄像头没能启用的原因：startResult 带启动降级原因；cameraFailure 事件带录制中断开 / 出错原因
+    /// （两种都只是不带画中画，录制继续）
     var cameraFailure: String? = nil
 
     // MARK: streamFailure 事件
@@ -356,7 +357,8 @@ struct RecordHelperSessionState: Equatable {
     private(set) var streamFailure: String?
     /// 最近一次 start 的麦克风降级原因（同 `ScreenRecorder.microphoneStartFailureDescription`）
     private(set) var microphoneFailure: String?
-    /// 最近一次 start 的摄像头降级原因（同 `ScreenRecorder.cameraStartFailureDescription`）
+    /// 本次录制摄像头降级原因：启动失败（startResult）或录制中断开 / 出错（cameraFailure 事件），
+    /// 录制继续、只是不带画中画
     private(set) var cameraFailure: String?
     /// 还没回应的请求（id → 类型）
     private(set) var pending: [Int: RequestKind] = [:]
@@ -433,6 +435,14 @@ struct RecordHelperSessionState: Equatable {
             }
             settleAfterTerminal()
         }
+        return true
+    }
+
+    /// 录制中摄像头断开 / 出错（cameraFailure 事件）：只在录制中记原因，重复只留第一个；录制照常继续
+    @discardableResult
+    mutating func recordCameraFailure(_ message: String) -> Bool {
+        guard phase == .recording else { return false }
+        if cameraFailure == nil { cameraFailure = message }
         return true
     }
 

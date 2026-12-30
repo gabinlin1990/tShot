@@ -1,4 +1,5 @@
 import Cocoa
+import os
 
 // 录屏流程里的系统弹窗（权限 / 失败）
 extension RecordingFlowController {
@@ -56,6 +57,26 @@ extension RecordingFlowController {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    /// 本机没有可用摄像头：非阻塞轻提示一次（整个进程只提示一次），本次录制照常、不叠画中画、不请求摄像头权限
+    func presentNoCameraNoticeOnce() {
+        guard !Self.didPresentNoCameraNotice else { return }
+        Self.didPresentNoCameraNotice = true
+        recordingFlowLogger.notice("首次提示：未检测到可用的摄像头，本次录制不叠画中画")
+        AutomationToastPresenter.shared.show(message: L10n.t(
+            "未检测到可用的摄像头，本次录制不叠加画中画，其余照常录制",
+            "No camera found. This recording continues without the camera picture-in-picture; everything else is recorded as usual."
+        ))
+    }
+
+    /// 摄像头启动失败 / 录制中不可用：停录后非阻塞轻提示这次没有画中画（录屏已正常完成）
+    func showCameraDegradedNotice(reason: String) {
+        AutomationToastPresenter.shared.show(message: L10n.t(
+            "摄像头不可用，本次录制未包含画中画：%@",
+            "Camera unavailable. This recording has no camera picture-in-picture: %@",
+            reason
+        ))
     }
 
     /// 摄像头权限被拒绝 / 受限：提示去系统设置；本次录制不叠画中画继续录

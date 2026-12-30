@@ -195,6 +195,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Capabilities/Recording/GIFVideoWriter.swift \
   tShot/Capabilities/Recording/ScreenStreaming.swift \
   tShot/Capabilities/Recording/MicrophonePolicy.swift \
+  tShot/Capabilities/Recording/CameraPolicy.swift \
   tShot/Capabilities/Recording/MicrophoneCapture.swift \
   tShot/Capabilities/Recording/RecordingAudioChunk.swift \
   tShot/Capabilities/Recording/RecordingAudioPCM.swift \

@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 修复（勾选摄像头画中画但本机没有 / 摄像头不可用时：录屏照常继续，不再静默丢画中画或白弹权限）
+
+- **背景**：用户反馈「摄像头、录音、光标、标注、按键全开，本机没有/不可用摄像头」时担心录屏失败。查代码：录屏选项里摄像头只有一个开关 `showsCamera`（没有设备选择，也没存 deviceID）；`ScreenRecorder.start` 把摄像头当可选叠加层——启动失败只记 `cameraFailure` 继续录；但此前**完全没有提示**（`cameraStartFailureDescription` 没接到任何 UI），而且 `resolveCameraOption` 先看权限不看设备：本机没摄像头时若权限是未询问仍会 `requestAccess` 弹系统摄像头授权框，拒绝/受限时还会弹「没有摄像头权限」引导去系统设置的阻塞弹窗。录制中摄像头被拔掉 / 会话运行出错（`AVCaptureDeviceWasDisconnected` / `AVCaptureSessionRuntimeError`）无人观察，画中画会停在最后一帧冻结烧进视频直到停录。
+- **纯决策**（新增 `Capabilities/Recording/CameraPolicy.swift`）：`CameraRecordingPolicy.action(showsCamera:cameraAvailable:authorization:)` → `skip`（选项关）/ `skipNoCameraNotice`（没摄像头：先于权限判断，不请求权限）/ `capture` / `requestAccess` / `skipPermissionAlert`；`effectiveShowsCamera`。
+- **流程层**（`Flows/RecordingFlowController.swift` + `+Alerts.swift`）：`resolveCameraOption` 改走策略，设备探测 `RecordingCameraProbe.isCameraAvailable()`（`AVCaptureDevice.default(for: .video)` 与内置广角，与采集挑设备顺序一致）；本机没摄像头时本次 `showsCamera=false` 继续录、不调 `requestAccess`，并在开始前用 `AutomationToastPresenter`（顶部居中 2.5 秒、不吃鼠标、不抢焦点）轻提示一次（整个进程只提示一次）；权限拒绝/受限仍走原提示；停录成功后若本次录制有摄像头降级原因（启动失败或录制中断开）再轻提示一次「摄像头不可用，本次录制未包含画中画：原因」（停录后提示，不会被录进画面）。
+- **采集层**（`Capabilities/Recording/CameraCapture.swift`）：`CameraCapturing` 新增 `onFailure: ((String) -> Void)?`；`AVCaptureCameraCapture.start()` 注册 `AVCaptureDevice.wasDisconnectedNotification`（设备）与 `AVCaptureSession.runtimeErrorNotification`（会话），触发时只处理一次：摘观察者、在采集队列停会话并拆输入输出、主线程回调 `onFailure("摄像头已断开连接或不可用")`；`stop()` 摘观察者。新增 `RecordingCameraProbe`（设备可用性 + 权限状态映射）。
+- **录屏主体 / IPC**（`Capabilities/Recording/ScreenRecorder.swift`、`RecordHelperMessages.swift`、`RecordHelper.swift`、`UI/RecordHelperClient.swift`）：`ScreenRecorder` 接 `onFailure` → 记 `cameraFailure`、清 `overlay.clearCameraFrame()`（不冻结旧帧）、录制继续，新增 `onCameraFailure` 回调；`RecordHelperMessage.Event` 新增 `cameraFailure` 事件，helper 把原因发给主进程，`RecordHelperSessionState.recordCameraFailure` 仅录制中记录且保留第一条；主进程 `cameraStartFailureDescription` 同时覆盖启动失败与录制中断开。启动失败仍走原降级（停掉失败摄像头、`cameraFailure` 记录），`makeCamera == nil` 同样只降级。光标 / 实时标注 / 按键显示：光标是 `SCStreamConfiguration.showsCursor` 无失败分支；实时标注 / 按键监听在录制真正开始后才由主进程向 helper 发命令拉起、非抛出，失败只少对应叠加，均不拖挂录制；麦克风仍是独立降级；系统声音 / 抓屏流 / 写入器失败才会整次失败（原有错误弹窗）。
+- **本地化**：新增 3 条文案（无摄像头轻提示 / 摄像头不可用含原因 / 已断开连接或不可用）→ 9 份 `L10nCatalog*` 1111 → 1114 条（每语言），`L10nTooltipTests` / `DestructiveStyleTests` / `ExportDecorationTests` 计数同步。
+- **测试**：`RecordingTests` 251 → 285（`CameraRecordingPolicy` 全矩阵、`ScreenRecorder` 摄像头 `cameraUnavailable` / `cameraFailed` / 未接线三种启动失败在光标+标注+按键+摄像头全开时录制照常并写入帧、录制中断开清帧继续 + `onCameraFailure` 只通知一次 + 二次上报忽略 + 停止收尾）；`RecordHelperTests` 251 → 260（`cameraFailure` 事件状态机与线协议往返）。全量 98 组 / 13380 → 13423 项，`bash scripts/test.sh --check-docs` 全绿；Debug `xcodebuild` BUILD SUCCEEDED。未做真机验证（无摄像头设备 / 拔摄像头中途断开需真机或虚拟摄像头）。
+
 ## [1.0.83] - 2026-12-30
 
 ### 改进（内置更新器换成独立 SwiftPM 包 AppUpdater：GitHub URL 依赖，保留 tShot 配置 / 行为 / 9 语言文案）

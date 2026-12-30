@@ -217,11 +217,18 @@ private final class GatedStartStream: ScreenStreaming, ScreenStreamReporting {
 
 private final class RecordingCameraMock: CameraCapturing {
     var onFrame: ((CGImage) -> Void)?
+    var onFailure: ((String) -> Void)?
+    var startError: Error?
     private(set) var startCount = 0
     private(set) var stopCount = 0
 
-    func start() throws { startCount += 1 }
+    func start() throws {
+        startCount += 1
+        if let startError { throw startError }
+    }
     func stop() { stopCount += 1 }
+    /// 模拟录制中摄像头断开 / 会话出错
+    func emitFailure(_ message: String) { onFailure?(message) }
 }
 
 private final class RecordingMicMock: MicrophoneCapturing {
@@ -1292,6 +1299,127 @@ func runRecordingTests() -> Int {
         tb.expect(!FileManager.default.fileExists(atPath: byteLimitURL.path), "HEIC 字节超限不留半成品")
     } catch {
         tb.expect(false, "HEIC 动图写入器测试不应抛错：\(error)")
+    }
+
+    // MARK: 摄像头画中画降级（本机没摄像头 / 设备失效 / 录制中断开）
+    do {
+        // 纯决策：选项关 → 完全不碰摄像头与权限
+        tb.expectEqual(CameraRecordingPolicy.action(showsCamera: false, cameraAvailable: false, authorization: .notDetermined),
+                       CameraRecordingAction.skip, "摄像头关：没设备也不查权限不提示")
+        // 本机没摄像头 → 不等权限结果、不请求权限，只做非阻塞提示（哪怕权限 rejected/notDetermined 都先看设备）
+        for auth in [CameraRecordingAuthorization.authorized, .notDetermined, .denied, .restricted] {
+            tb.expectEqual(CameraRecordingPolicy.action(showsCamera: true, cameraAvailable: false, authorization: auth),
+                           CameraRecordingAction.skipNoCameraNotice, "没摄像头（权限 \(auth)）→ 跳过画中画 + 轻提示")
+        }
+        // 有摄像头才看权限
+        tb.expectEqual(CameraRecordingPolicy.action(showsCamera: true, cameraAvailable: true, authorization: .authorized),
+                       CameraRecordingAction.capture, "有摄像头 + 已授权 → 叠画中画")
+        tb.expectEqual(CameraRecordingPolicy.action(showsCamera: true, cameraAvailable: true, authorization: .notDetermined),
+                       CameraRecordingAction.requestAccess, "有摄像头 + 未询问 → 请求权限")
+        tb.expectEqual(CameraRecordingPolicy.action(showsCamera: true, cameraAvailable: true, authorization: .denied),
+                       CameraRecordingAction.skipPermissionAlert, "有摄像头 + 拒绝 → 提示 + 跳过画中画")
+        tb.expectEqual(CameraRecordingPolicy.action(showsCamera: true, cameraAvailable: true, authorization: .restricted),
+                       CameraRecordingAction.skipPermissionAlert, "有摄像头 + 受限 → 提示 + 跳过画中画")
+        tb.expect(!CameraRecordingPolicy.effectiveShowsCamera(showsCamera: true, cameraAvailable: false, authorization: .authorized),
+                  "没摄像头时本次不叠画中画（画面 / 声音照录）")
+        tb.expect(CameraRecordingPolicy.effectiveShowsCamera(showsCamera: true, cameraAvailable: true, authorization: .notDetermined),
+                  "有摄像头等权限结果期间仍按会尝试叠画中画处理")
+
+        // 摄像头启动失败（无设备 / 会话起不来 / 没接线）→ 录制照常，只记降级原因，不拖挂整次录制
+        var cameraOptions = RecordingOptions.default
+        cameraOptions.showsCamera = true
+        cameraOptions.showsCursor = true
+        cameraOptions.liveAnnotation = true
+        cameraOptions.displaysKeystrokes = true
+
+        // 1) 无摄像头设备：抛 cameraUnavailable
+        let noCamStream = MockStream()
+        let noCamWriter = MockWriter()
+        let unavailableCamera = RecordingCameraMock()
+        unavailableCamera.startError = RecordingError.cameraUnavailable
+        let unavailableRecorder = ScreenRecorder(stream: noCamStream,
+                                                 makeWriter: { _ in noCamWriter },
+                                                 makeCamera: { unavailableCamera })
+        if case .failure(let error) = rRun({ try await unavailableRecorder.start(region: region, outputURL: outputURL,
+                                                                                   options: cameraOptions) }) {
+            tb.expect(false, "没摄像头不应让录制启动失败：\(error)")
+        }
+        tb.expect(unavailableRecorder.isRecording, "没摄像头：录制照常进入 recording")
+        tb.expectEqual(unavailableRecorder.cameraStartFailureDescription,
+                       RecordingError.cameraUnavailable.errorDescription, "没摄像头：记下降级原因（找不到可用的摄像头）")
+        tb.expectEqual(unavailableCamera.startCount, 1, "尝试启动过一次摄像头")
+        tb.expectEqual(unavailableCamera.stopCount, 1, "启动失败的摄像头被停掉清理")
+        tb.expectEqual(noCamStream.startCount, 1, "抓屏流照常启动（光标 / 标注 / 按键/画中画开关不影响）")
+        tb.expect(noCamWriter.startedURL == outputURL, "写入器照常启动")
+        if let frame = rMockSampleBuffer(ptsSeconds: 0) { noCamStream.emit(frame) }
+        if case .failure(let error) = rRun({ try await unavailableRecorder.stop() }) {
+            tb.expect(false, "没摄像头：停止不应失败：\(error)")
+        } else {
+            tb.expectEqual(noCamWriter.frameCount, 1, "没摄像头：画面帧照常写入")
+        }
+
+        // 2) 设备存在但采集会话启动失败（被占用 / 权限被撤等）：抛 cameraFailed
+        let failedStream = MockStream()
+        let failedWriter = MockWriter()
+        let failedCamera = RecordingCameraMock()
+        failedCamera.startError = RecordingError.cameraFailed("设备被占用")
+        let failedRecorder = ScreenRecorder(stream: failedStream,
+                                            makeWriter: { _ in failedWriter },
+                                            makeCamera: { failedCamera })
+        _ = rRun { try await failedRecorder.start(region: region, outputURL: outputURL, options: cameraOptions) }
+        tb.expect(failedRecorder.isRecording, "摄像头会话启动失败：录制照常进入 recording")
+        tb.expectEqual(failedRecorder.cameraStartFailureDescription,
+                       RecordingError.cameraFailed("设备被占用").errorDescription,
+                       "摄像头会话启动失败：降级原因带具体错误")
+        tb.expectEqual(failedCamera.stopCount, 1, "启动失败的摄像头会话被停掉")
+        _ = rRun { try await failedRecorder.stop() }
+
+        // 3) 没接摄像头采集（makeCamera == nil）：同样只降级不失败
+        let unwiredStream = MockStream()
+        let unwiredWriter = MockWriter()
+        let unwiredRecorder = ScreenRecorder(stream: unwiredStream, makeWriter: { _ in unwiredWriter })
+        _ = rRun { try await unwiredRecorder.start(region: region, outputURL: outputURL, options: cameraOptions) }
+        tb.expect(unwiredRecorder.isRecording, "没接摄像头采集：录制照常")
+        tb.expectEqual(unwiredRecorder.cameraStartFailureDescription,
+                       L10n.t("没有接上摄像头采集", "Camera capture is not available"),
+                       "没接摄像头采集：降级原因说明未接线")
+        _ = rRun { try await unwiredRecorder.stop() }
+
+        // 4) 录制中摄像头断开 / 出错：立刻清画中画帧（不冻结旧帧），录制继续，通知上层；不再重复回调
+        let liveStream = MockStream()
+        let liveWriter = MockWriter()
+        let liveCamera = RecordingCameraMock()
+        let liveRecorder = ScreenRecorder(stream: liveStream,
+                                          makeWriter: { _ in liveWriter },
+                                          makeCamera: { liveCamera })
+        var cameraFailureCallbacks: [String] = []
+        liveRecorder.onCameraFailure = { cameraFailureCallbacks.append($0) }
+        _ = rRun { try await liveRecorder.start(region: region, outputURL: outputURL, options: cameraOptions) }
+        tb.expect(liveRecorder.isRecording, "画中画正常启动：进入录制")
+        tb.expectEqual(liveRecorder.cameraStartFailureDescription, nil, "画中画正常启动：没有降级原因")
+        let context = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let cameraPixel = context?.makeImage()
+        if let cameraPixel { liveCamera.onFrame?(cameraPixel) }
+        tb.expect(liveRecorder.overlay.snapshot(now: Date()).cameraFrame != nil, "已有摄像头帧：画中画有内容")
+        liveCamera.emitFailure(L10n.t("摄像头已断开连接或不可用", "Camera disconnected or unavailable"))
+        tb.expectEqual(liveRecorder.overlay.snapshot(now: Date()).cameraFrame, nil, "录制中断开：清掉画中画旧帧不再冻结")
+        tb.expect(liveRecorder.isRecording, "录制中断开：录制照常继续")
+        tb.expectEqual(liveRecorder.cameraStartFailureDescription,
+                       L10n.t("摄像头已断开连接或不可用", "Camera disconnected or unavailable"),
+                       "录制中断开：降级原因记下")
+        tb.expectEqual(cameraFailureCallbacks.count, 1, "录制中断开：通知上层一次")
+        tb.expect(liveCamera.onFailure == nil, "断开后摘掉摄像头失败回调（不重复通知）")
+        liveCamera.emitFailure("第二次")
+        tb.expectEqual(cameraFailureCallbacks.count, 1, "断开后第二次上报被忽略")
+        if let frame = rMockSampleBuffer(ptsSeconds: 0) { liveStream.emit(frame) }
+        if case .success(let result) = rRun({ try await liveRecorder.stop() }) {
+            tb.expectEqual(result.frameCount, 1, "录制中断开后录制照常持续到停止")
+        } else {
+            tb.expect(false, "录制中断开后 stop 应正常完成")
+        }
+        tb.expectEqual(liveCamera.stopCount, 1, "停止录制时摄像头照常收尾一次")
     }
 
     if tb.failures == 0 {

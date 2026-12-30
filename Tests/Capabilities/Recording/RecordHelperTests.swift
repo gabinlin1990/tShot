@@ -228,6 +228,24 @@ func runRecordHelperTests() -> Int {
     tb.expectEqual(state.cameraFailure, "没有摄像头", "摄像头降级原因从 startResult 记下")
     tb.expect(!state.hasPendingRequests, "start 回应后没有在途请求")
 
+    // 录制中摄像头断开 / 出错（cameraFailure 事件）：只记原因、不改录制状态；重复只留第一条；非录制中忽略
+    var cameraEventState = RecordHelperSessionState()
+    let cameraStart = cameraEventState.beginStart()
+    tb.expect(!cameraEventState.recordCameraFailure("还没开录"), "start 回应前忽略摄像头失败事件")
+    _ = cameraEventState.completeStart(id: cameraStart, ok: true, error: nil, microphoneFailure: nil, cameraFailure: nil)
+    tb.expect(cameraEventState.recordCameraFailure("摄像头已断开连接或不可用"), "录制中接受摄像头失败事件")
+    tb.expectEqual(cameraEventState.cameraFailure, "摄像头已断开连接或不可用", "摄像头失败原因被记下（供停录后提示）")
+    tb.expectEqual(cameraEventState.phase, .recording, "摄像头失败事件不改变录制状态")
+    tb.expect(cameraEventState.recordCameraFailure("第二条原因"), "再次上报仍被接受")
+    tb.expectEqual(cameraEventState.cameraFailure, "摄像头已断开连接或不可用", "第一次的原因保留")
+    let cameraWire = RecordHelperWire.encode(RecordHelperMessage(event: .cameraFailure, cameraFailure: "摄像头已断开连接或不可用"))
+    tb.expectEqual(RecordHelperWire.decode(line: cameraWire),
+                   RecordHelperMessage(event: .cameraFailure, cameraFailure: "摄像头已断开连接或不可用"),
+                   "cameraFailure 事件线协议往返")
+    var idleCameraState = RecordHelperSessionState()
+    tb.expect(!idleCameraState.recordCameraFailure("空闲时忽略"), "空闲时忽略摄像头失败事件")
+    tb.expectEqual(idleCameraState.cameraFailure, nil, "空闲时不留摄像头失败原因")
+
     // 暂停 / 继续（只在录制中、只在状态翻转时发命令）
     tb.expect(state.requestPause(), "录制中第一次 pause 生效")
     tb.expect(state.isPaused, "isPaused")
