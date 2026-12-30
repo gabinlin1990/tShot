@@ -206,6 +206,7 @@ enum SelectionShortcuts {
         case undo
         case redo
         case ocr
+        case liveText
         case longCapture
         case rotateClockwise
         case flipHorizontal
@@ -228,6 +229,7 @@ enum SelectionShortcuts {
             case .undo: return "undo"
             case .redo: return "redo"
             case .ocr: return "ocr"
+            case .liveText: return "liveText"
             case .longCapture: return "longCapture"
             case .rotateClockwise: return "rotateClockwise"
             case .flipHorizontal: return "flipHorizontal"
@@ -255,6 +257,7 @@ enum SelectionShortcuts {
             case "undo": self = .undo
             case "redo": self = .redo
             case "ocr": self = .ocr
+            case "liveText": self = .liveText
             case "longCapture": self = .longCapture
             case "rotateClockwise": self = .rotateClockwise
             case "flipHorizontal": self = .flipHorizontal
@@ -280,7 +283,7 @@ enum SelectionShortcuts {
     ]
 
     static let actionCommands: [Command] = [
-        .pin, .undo, .redo, .ocr, .longCapture,
+        .pin, .undo, .redo, .ocr, .liveText, .longCapture,
         .rotateClockwise, .flipHorizontal, .flipVertical,
         .bringForward, .sendBackward,
         .save, .confirm, .copy, .copyColor, .copyResolution, .help, .cancel
@@ -304,6 +307,7 @@ enum SelectionShortcuts {
         .undo: Binding(kVK_ANSI_Z, .command),
         .redo: Binding(kVK_ANSI_Z, [.command, .shift]),
         .ocr: Binding(kVK_ANSI_O),
+        .liveText: Binding(kVK_ANSI_L),
         .longCapture: Binding(kVK_ANSI_S),
         .rotateClockwise: Binding(kVK_ANSI_R),
         .flipHorizontal: Binding(kVK_ANSI_H),
@@ -595,7 +599,7 @@ enum SelectionShortcuts {
         case .bringForward, .sendBackward:
             guard hasValidSelection else { return .noValidSelection }
             return hasSelectedAnnotation ? nil : .noSelectedAnnotation
-        case .tool, .pin, .ocr, .longCapture, .save, .confirm, .copy,
+        case .tool, .pin, .ocr, .liveText, .longCapture, .save, .confirm, .copy,
              .rotateClockwise, .flipHorizontal, .flipVertical:
             return hasValidSelection ? nil : .noValidSelection
         }
@@ -636,6 +640,7 @@ enum SelectionShortcuts {
         case .undo: return L10n.t("撤销", "Undo")
         case .redo: return L10n.t("重做", "Redo")
         case .ocr: return L10n.t("识别文字 / 二维码", "Recognize text or QR code")
+        case .liveText: return L10n.t("选字（系统 Live Text）", "Select text (Live Text)")
         case .longCapture: return L10n.t("长截图（滚动拼接）", "Scrolling capture (scroll & stitch)")
         case .rotateClockwise: return L10n.t("顺时针旋转 90°", "Rotate 90° clockwise")
         case .flipHorizontal: return L10n.t("水平翻转", "Flip horizontally")
@@ -693,6 +698,9 @@ enum SelectionShortcuts {
             return L10n.t("重做已撤销的标注", "Redo the undone annotation")
         case .ocr:
             return L10n.t("识别选区内的文字和二维码 / 条形码", "Recognize text and QR codes / barcodes in the selection")
+        case .liveText:
+            return L10n.t("在选区里直接拖选屏幕上的文字，⌘C 复制（用完即退，不占内存）",
+                          "Drag to select text in the selection and press ⌘C to copy (the helper exits right after)")
         case .longCapture:
             return L10n.t("滚动页面并拼接成长图", "Scroll and stitch into a long screenshot")
         case .rotateClockwise:

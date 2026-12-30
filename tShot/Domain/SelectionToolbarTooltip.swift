@@ -29,6 +29,7 @@ enum SelectionToolbarTooltip {
         case .redo: return SelectionShortcuts.tip(for: .redo)
         case .pin: return SelectionShortcuts.tip(for: .pin)
         case .ocr: return SelectionShortcuts.tip(for: .ocr)
+        case .liveText: return SelectionShortcuts.tip(for: .liveText)
         case .longCapture: return SelectionShortcuts.tip(for: .longCapture)
         case .watermark: return L10n.t("水印（点击设置文字 / 图片水印）",
                                        "Watermark (set a text / image watermark)")
@@ -57,6 +58,7 @@ enum SelectionToolbarTooltip {
         case .redo: return SelectionShortcuts.label(for: .redo)
         case .pin: return SelectionShortcuts.label(for: .pin)
         case .ocr: return SelectionShortcuts.label(for: .ocr)
+        case .liveText: return SelectionShortcuts.label(for: .liveText)
         case .longCapture: return SelectionShortcuts.label(for: .longCapture)
         case .watermark: return L10n.t("水印", "Watermark")
         case .save: return SelectionShortcuts.label(for: .save)

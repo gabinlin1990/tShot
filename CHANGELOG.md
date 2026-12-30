@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 功能（截图选字：选区遮罩直接进系统 Live Text，短命 `--livetext-helper` 子进程用完即退）
+
+- **工具栏「选字」按钮 + 快捷键 L**（`SelectionToolbarItem.liveText` / `SelectionShortcuts.Command.liveText`，默认键 **L**，可在 设置 → 标注 改键；排在 OCR 与长截图按钮之间）：选区遮罩里框好选区后点选字（或按 L）→ 遮罩退场，把**选区紧致裁剪图**（不是整屏 4K）按原始分辨率写成私有临时 0700/0600 文件，拉起短命 `--livetext-helper <requestPath>` 子进程（`TSHOT_LIVETEXT_HELPER=1`）；多窗口选区 / 历史编辑窗口里不支持（轻提示）。
+- **选字 helper 面板（`Capabilities/LiveText/LiveTextHelper.swift`）**：无边框、可成为 key 的面板盖在原选区位置（外扩 3pt 强调色边框、不遮选区像素），显示裁剪图并挂 VisionKit `ImageAnalysisOverlayView` + `ImageAnalyzer`（macOS 14 直接强链接 VisionKit）：`preferredInteractionTypes = [.textSelection]`、`isSupplementaryInterfaceHidden = true`（#85 实测要点）；进入即异步分析（提示条「正在识别文字…」，完成后切「拖选文字 · ⌘C 复制 · Esc 退出」），中英文拖选 / 跨行选字 / 高亮交给系统；**⌘C** 走本地键盘监听读 `overlay.selectedText` 写剪贴板（主菜单同时放最小 Edit→Copy，双保险），提示「已复制」并 **0.3s 后自动退出**（取字即走、内存马上回收）；**Esc** / **点击选区外（面板失去 key）** / **空闲 30s** 也直接退出；右键菜单在 `updatedMenuFor` 里返回新建 NSMenu + 新建 NSMenuItem（#85：复用原 item 菜单不弹），只留复制项，「复制文字」走自己的复制流程；没识别到文字 / 分析失败给提示（仍可 Esc / 超时退出）；stdin 读到 EOF（主进程退出 / 关管道）立刻 `exit(0)`，绝不留孤儿进程。
+- **内存回收**：Live Text 的 VisionKit 进程内缓存（#85 实测稳态 +9.5MB / 峰值 +14MB，`analysis = nil` + 移除视图也不回落）只活在 helper 进程里；主进程只写请求 / 裁剪图文件并拉起进程，不创建 `ImageAnalyzer` / 覆盖层，helper 退出即整块还给系统。请求私有一致性校验（目录 0700 / 文件 0600 单链接 / O_NOFOLLOW / 输入必须同目录 / 原始 RGBA 布局上界 / 父进程可执行文件身份）与 `--ocr-helper` 同口径（`Domain/LiveTextRequestFiles.swift`）。
+- **协议与状态机（纯逻辑，有单测）**：`Domain/LiveTextHelperMessages.swift`（`LiveTextHelperProtocol` 入口约定 / `LiveTextHelperRequest`（rgba|png、图像尺寸、选区屏幕矩形 + 屏幕 frame）/ `LiveTextHelperEvent`（analyzing / ready / copied / closed / failed）+ JSON Lines `LiveTextHelperWire` + 增量切行 `LiveTextHelperLineBuffer`）、`Domain/LiveTextSession.swift`（analyzing → ready ⇄ 有选区 → copied（0.3s 自动退）→ 退出；Esc / 点外 / 空闲 30s 任意阶段退出，退出后丢弃迟到结果；没选中按 ⌘C 轻提示；没识别到文字进 noText 只留退出路径）、`Domain/LiveTextPanelLayout.swift`（面板 = 选区外扩边框 3pt、图像区 = 窗口内缩、提示条复用 OCR 进度 HUD 定位规则；右键菜单文案筛选 `LiveTextMenuFilter`）。
+- **主进程侧**：`UI/LiveTextHelperClient.swift`（拉起 helper / `HelperStdinChannel` 保活 / JSON Lines 事件读回 / 退出只回调一次）、`Flows/LiveTextFlowController.swift`（单飞：同一时间只跑一个选字 helper；写私有目录 → 拉起 → 退出时删目录；启动失败弹「选字启动失败」）、`CaptureFlowController.performLiveText`（选区按本屏裁紧致图 + 屏幕矩形 → 关遮罩释放整屏快照 → 交给 helper）；`main.swift` 在 `NSApplication` 之前分派 `--livetext-helper`。
+- 本地化：新增 13 条文案（工具栏标题 / 说明、面板提示条、失败 / 不支持提示、启动失败 3 条），9 份 `L10nCatalog*` 1035 → 1048 条。工具栏右侧 8 → 9 个按钮（选字排 OCR 与长截图之间），无障碍元素 13 → 14（展开 20 → 22）、布局宽度 466 → 500。
+- 测试：新增 `Tests/Domain/LiveTextTests.swift`（入口约定 / 受信父进程 / 请求编解码与矩形解析 / 原始 RGBA 布局校验 / 私有目录 0700·文件 0600·同目录约束·坏请求拒绝 / 原始 RGBA 像素往返 / PNG 回退 / 事件 JSON Lines 任意切分·坏行·flush / 会话状态机全路径 / 面板与提示条几何 / 右键菜单筛选 / 13 条文案 9 语言占位符 / 快捷键与悬停说明 / 假 helper 客户端事件与 stdin EOF 退出）；`ToolbarLayoutTests` / `SelectionShortcutsTests` / `AccessibilityItemsTests` / `L10nTooltipTests` / `ExportDecorationTests` 计数与布局期望同步；`docs/TESTING.md`、`docs/FEATURES.md`、`docs/USAGE.md`、`docs/ARCHITECTURE.md` 已同步。
+- 未验证（真机验收留给验收线程）：真实面板选字 / 跨行 / 右键菜单（`updatedMenuFor` 新建菜单项 + 自定义 action 目标）/ ⌘C 写剪贴板与「已复制」反馈 / 复制后 0.3s 自动退出 / Esc / 点击外部退出 / 空闲 30s 超时 / 多屏与 Retina 缩放下的面板位置与裁剪像素对齐 / 跨屏选区只取本屏部分 / 进程退出后内存实测回落 / 沙盒下的面板与 Live Text 分析。
+
 ### 功能（贴图增强：悬浮控制面板 / 系统阴影 / 标注·识别文字·从文件打开 / 选字模式 / 全局显示隐藏）
 
 - **外观改系统窗口阴影**：贴图面板不再画 1px 描边，改 `hasShadow` + `invalidateShadow` 系统阴影（圆角透明面板，移动 / 缩放 / 旋转 / 替换内容后刷新阴影）；取消阴影时补一圈 1px 细描边兜底。右键「取消阴影（H）/ 恢复阴影（H）」切换（勾选当前状态，`PinShadowStore` 持久化最后一张的设置，新贴图沿用）。

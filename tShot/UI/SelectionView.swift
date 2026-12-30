@@ -127,6 +127,8 @@ class SelectionView: NSView {
     var onConfirm: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
     /// 点「保存」：把选区（视图坐标）、标注、整图变换与水印交出去（控制器合成后存文件）
     var onSave: ((CGRect, [Annotation], OutputTransform, Watermark?) -> Void)?
+    /// 点工具栏「选字」（或按 L）：把选区（视图坐标）交出去，由控制器裁紧致图拉起短命 Live Text helper 子进程
+    var onLiveText: ((CGRect) -> Void)?
     /// 点工具栏「长截图」：把选区（视图坐标）交出去，进入长截图模式（滚动监测 + 实时拼接）
     var onLongCapture: ((CGRect) -> Void)?
     /// 点工具栏「贴图」：把选区（视图坐标）、标注、整图变换与水印交出去（控制台合成后钉在屏幕上）

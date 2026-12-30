@@ -134,6 +134,8 @@ extension SelectionView {
             redo()
         case .ocr:
             triggerOCR()
+        case .liveText:
+            triggerLiveText()
         case .longCapture:
             longCapture()
         case .rotateClockwise:
@@ -277,6 +279,30 @@ extension SelectionView {
                 self?.showOCRFailure(message)
             }
         )
+    }
+
+    /// 按 `L`（或点工具栏选字按钮）：把选区交给短命 Live Text helper 子进程直接拖选屏幕上的文字。
+    /// 选区裁剪 / 屏幕坐标换算 / 拉起 helper 都由控制器做（与 OCR 同样的遮罩退场流程）。
+    func triggerLiveText() {
+        guard !isRecordingPicker else { return }
+        guard textEditor == nil else { return }
+        guard SelectionGeometry.isValid(selection) else {
+            NSSound.beep()
+            return
+        }
+        if multiWindowSelection != nil {
+            showShortcutToast(L10n.t("多窗口截图不支持选字", "Live Text isn't available for multi-window capture"))
+            return
+        }
+        if isDocumentEditor {
+            showShortcutToast(L10n.t("编辑历史截图时不支持选字", "Live Text isn't available while editing a saved screenshot"))
+            return
+        }
+        guard let onLiveText else {
+            NSSound.beep()
+            return
+        }
+        onLiveText(selection)
     }
 
     /// OCR 失败 / 没识别到文字：弹提示（遮罩是 screenSaver 层级，提示窗要再高一档才看得见）

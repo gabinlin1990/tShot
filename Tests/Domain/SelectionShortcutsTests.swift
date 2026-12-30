@@ -51,7 +51,7 @@ func runSelectionShortcutsTests() -> Int {
     // MARK: 1) 表完整性：每个命令都有唯一个默认绑定，没有重复键位
 
     let commands = SC.allCommands
-    tb.expectEqual(commands.count, 27, "工具 10 + 操作 17（含速查/旋转/翻转/层级/复制分辨率）= 27 条命令")
+    tb.expectEqual(commands.count, 28, "工具 10 + 操作 18（含速查/旋转/翻转/层级/复制分辨率/选字）= 28 条命令")
     tb.expectEqual(SC.toolCommands, [.tool(.rectangle), .tool(.ellipse), .tool(.arrow), .tool(.line),
                                     .tool(.brush), .tool(.highlighter), .tool(.eraser), .tool(.text),
                                     .tool(.step), .tool(.mosaic)],

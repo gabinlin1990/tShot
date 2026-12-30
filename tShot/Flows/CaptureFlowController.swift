@@ -611,6 +611,10 @@ final class CaptureFlowController {
             // 否则 MaskWindow → contentView(SelectionView) → 闭包 → MaskWindow 形成环，
             // 每次截图都会把整屏遮罩窗口和 4K 截图留在内存里（内存随截图次数一路涨）。
             let ownerScreen = item.screen
+            view.onLiveText = { [weak self, weak view] viewRect in
+                guard let self, let view, let index = self.maskIndex(of: view) else { return }
+                self.performLiveText(ownerIndex: index, viewRect: viewRect)
+            }
             view.onLongCapture = { [weak self, weak view, weak window] viewRect in
                 guard let self, let view, let window else { return }
                 // 视图坐标 → 窗口坐标 → 屏幕（全局）坐标；交给长截图模式
@@ -1710,6 +1714,45 @@ final class CaptureFlowController {
         }
     }
 
+    /// 选区遮罩「选字」：裁出选区紧致图 → 关遮罩 → 拉起短命 Live Text helper 子进程显示选字面板。
+    /// 主进程不碰 VisionKit：Live Text 的 ~10–14MB 进程内缓存只活在 helper 里，helper 退出即整块回收。
+    private func performLiveText(ownerIndex: Int, viewRect: CGRect) {
+        guard maskTargets.indices.contains(ownerIndex) else { return }
+        let owner = maskTargets[ownerIndex]
+        let view = owner.view
+        // 跨屏选区超出本屏的部分不参与（裁剪图按本屏冻结快照裁，面板也只盖本屏）
+        let clipped = viewRect.intersection(view.bounds)
+        guard SelectionGeometry.isValid(clipped) else {
+            NSSound.beep()
+            return
+        }
+        let pixelRect = OCRCrop.pixelRect(selection: clipped, viewSize: view.bounds.size,
+                                          imageSize: owner.snapshot.pixelSize)
+        guard let cropped = pixelRect.flatMap({ owner.snapshot.croppedImage(pixelRect: $0) }) else {
+            NSSound.beep()
+            return
+        }
+        let windowRect = view.convert(clipped, to: nil)
+        let screenRect = owner.window.convertToScreen(windowRect)
+        let screenFrame = owner.screen.frame
+        // 先关遮罩（释放整屏快照 / 遮罩位图），再把裁剪图交给 helper（只传选区那一块，不传整屏 4K）
+        closeMaskWindows()
+        LiveTextFlowController.shared.start(croppedImage: cropped, screenRect: screenRect,
+                                            screenFrame: screenFrame) { [weak self] message in
+            self?.showLiveTextError(message)
+        }
+    }
+
+    private func showLiveTextError(_ message: String) {
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.t("选字启动失败", "Could not start Live Text")
+        alert.informativeText = message
+        AlertPresentation.runModalAboveOverlay(alert)
+    }
+
     /// 连续识别 / 重选区域：重新进入 OCR 选区模式（先收掉残留遮罩，重新抓屏铺遮罩 → 框选松手自动识别）
     func resumeOCRSelection() {
         if maskTargets.contains(where: { $0.window.isVisible }) {
@@ -1766,6 +1809,7 @@ final class CaptureFlowController {
             view.onConfirm = nil
             view.onSave = nil
             view.onLongCapture = nil
+            view.onLiveText = nil
             view.onPin = nil
             view.onCopy = nil
             view.onRecordingSelectionChanged = nil
