@@ -41,6 +41,26 @@ private func outputRunAsync<T>(timeout: TimeInterval = 5,
     return box.get()
 }
 
+/// 注入给 `ScreenshotOutput.installDirect` 的 FileManager 桩：
+/// 让「还原时把容器备份搬回目标」的 `moveItem` 失败，并记录 `removeItem` 调用
+private final class OutputFailingFileManager: FileManager {
+    var failRestoreMove = false
+    var removes: [URL] = []
+
+    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+        if failRestoreMove && srcURL.lastPathComponent.hasPrefix("tshot-backup-") {
+            throw NSError(domain: "tShotTest", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "injected restore move failure"])
+        }
+        try super.moveItem(at: srcURL, to: dstURL)
+    }
+
+    override func removeItem(at URL: URL) throws {
+        removes.append(URL)
+        try super.removeItem(at: URL)
+    }
+}
+
 private func makeTestImage() -> CGImage {
     let ctx = CGContext(
         data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
@@ -220,6 +240,122 @@ func runScreenshotOutputTests() -> Int {
     tb.expectEqual(stagingLeftovers().subtracting(stagingBefore).count, 0,
                    "不残留 tshot-write-* / tshot-backup-* 暂存文件")
 
+    // B1：覆盖保存写失败 + 还原也失败 → 原文件备份必须保留（旧实现 defer 无条件删除 → 原文件永久丢失）
+    let restoreRoot = outRoot.appendingPathComponent("restore", isDirectory: true)
+    try? FileManager.default.createDirectory(at: restoreRoot, withIntermediateDirectories: true)
+    let restoreStaging = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-output-staging-\(UUID().uuidString).tmp")
+    try? Data([0x11, 0x22, 0x33, 0x44, 0x55]).write(to: restoreStaging)
+    defer { try? FileManager.default.removeItem(at: restoreStaging) }
+    func backupLeftovers() -> Set<String> {
+        Set(((try? FileManager.default.contentsOfDirectory(atPath: tmpDirPath)) ?? [])
+            .filter { $0.hasPrefix("tshot-backup-") })
+    }
+    let injectedChunkWrite: (Data, Int32) throws -> Void = { data, fd in
+        _ = data.prefix(2).withUnsafeBytes { Darwin.write(fd, $0.baseAddress, 2) }
+        throw NSError(domain: "tShotTest", code: 3,
+                      userInfo: [NSLocalizedDescriptionKey: "injected write failure"])
+    }
+    let oldBytes = Data([0xAA, 0xBB, 0xCC, 0xDD])
+    let restoreFailTarget = restoreRoot.appendingPathComponent("restore-fail.png")
+    try? oldBytes.write(to: restoreFailTarget)
+    let backupsBeforeRestoreFail = backupLeftovers()
+    let restoreStub = OutputFailingFileManager()
+    restoreStub.failRestoreMove = true
+    var restoreFailureMessage = ""
+    do {
+        try ScreenshotOutput.installDirect(stagingURL: restoreStaging, to: restoreFailTarget,
+                                           fileManager: restoreStub, chunkWriter: injectedChunkWrite)
+        tb.expect(false, "写失败 + 还原也失败时应抛错")
+    } catch {
+        restoreFailureMessage = error.localizedDescription
+    }
+    let keptBackups = backupLeftovers().subtracting(backupsBeforeRestoreFail)
+    tb.expectEqual(keptBackups.count, 1, "还原失败时原文件备份保留在容器临时目录（实际 \(keptBackups.count) 个）")
+    if let keptName = keptBackups.first {
+        tb.expect(restoreFailureMessage.contains(keptName), "还原失败时错误文案给出备份真实路径")
+        tb.expectEqual(try? Data(contentsOf: FileManager.default.temporaryDirectory.appendingPathComponent(keptName)),
+                       Optional(oldBytes), "保留的备份里是用户旧文件内容")
+        try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent(keptName))
+    }
+    tb.expect(!FileManager.default.fileExists(atPath: restoreFailTarget.path),
+              "还原失败时已删掉写了一半的目标（不留半成品）")
+    tb.expect(restoreStub.removes.contains(restoreFailTarget), "还原前先删被截断的目标")
+
+    // 还原成功：旧文件从容器备份还原，备份删除、无残留
+    let restoreOkTarget = restoreRoot.appendingPathComponent("restore-ok.png")
+    try? oldBytes.write(to: restoreOkTarget)
+    let backupsBeforeRestoreOk = backupLeftovers()
+    let restoreOkStub = OutputFailingFileManager()
+    do {
+        try ScreenshotOutput.installDirect(stagingURL: restoreStaging, to: restoreOkTarget,
+                                           fileManager: restoreOkStub, chunkWriter: injectedChunkWrite)
+        tb.expect(false, "写到一半失败应抛错")
+    } catch {
+        tb.expect(true, "")
+    }
+    tb.expectEqual(try? Data(contentsOf: restoreOkTarget), Optional(oldBytes),
+                   "写到一半失败：旧文件从容器备份还原（不留半成品）")
+    tb.expectEqual(backupLeftovers().subtracting(backupsBeforeRestoreOk).count, 0,
+                   "还原成功后备份删除（容器临时目录无残留）")
+
+    // O_NOFOLLOW：目标是符号链接 → 拒绝覆盖，不跟链读 / 写，链接指向的旧文件不变
+    let linkRoot = outRoot.appendingPathComponent("symlink", isDirectory: true)
+    try? FileManager.default.createDirectory(at: linkRoot, withIntermediateDirectories: true)
+    let linkVictim = linkRoot.appendingPathComponent("victim.png")
+    let victimBytes = Data([0x7E, 0x7E, 0x7E])
+    try? victimBytes.write(to: linkVictim)
+    let symlinkTarget = linkRoot.appendingPathComponent("link.png")
+    try? FileManager.default.createSymbolicLink(at: symlinkTarget, withDestinationURL: linkVictim)
+    var symlinkThrew = false
+    do {
+        try ScreenshotOutput.writePNG(image, to: symlinkTarget)
+    } catch {
+        symlinkThrew = true
+    }
+    tb.expect(symlinkThrew, "目标是符号链接时写入被拒绝")
+    tb.expectEqual(try? Data(contentsOf: linkVictim), Optional(victimBytes),
+                   "符号链接指向的旧文件未被改动")
+    let linkType = (try? FileManager.default.attributesOfItem(atPath: symlinkTarget.path))?[.type] as? FileAttributeType
+    tb.expectEqual(linkType, .typeSymbolicLink, "目标仍是原符号链接（未被替换）")
+    tb.expectEqual(stagingLeftovers().subtracting(stagingBefore).count, 0,
+                   "符号链接拒绝路径也不残留暂存 / 备份文件")
+
+    // 后台异步写盘（编辑窗口 / 直存目录路径）：成功写出 PNG、失败抛 OutputError
+    let asyncWriteURL = outRoot.appendingPathComponent("async-write.png")
+    let asyncWriteResult = outputRunAsync {
+        try await ScreenshotOutput.writeAsync(image, to: asyncWriteURL, format: .png)
+    }
+    if case .success? = asyncWriteResult {
+        tb.expectEqual(try? Data(contentsOf: asyncWriteURL), Optional(png), "writeAsync 写出的文件内容 = pngData")
+    } else {
+        tb.expect(false, "writeAsync 应成功：\(String(describing: asyncWriteResult))")
+    }
+    let asyncWriteBad = outputRunAsync {
+        try await ScreenshotOutput.writeAsync(image, to: badURL, format: .png)
+    }
+    if case .failure? = asyncWriteBad {
+        tb.expect(true, "")
+    } else {
+        tb.expect(false, "writeAsync 写不存在目录应抛错")
+    }
+    let asyncAutoSaveDir = outRoot.appendingPathComponent("async-autosave", isDirectory: true)
+    let asyncAutoSave = outputRunAsync {
+        try await ScreenshotOutput.autoSaveAsync(image, in: asyncAutoSaveDir, format: .png,
+                                                 date: date, timeZone: utc,
+                                                 template: "auto-{seq}", context: FileNameContext(sequence: 4))
+    }
+    switch asyncAutoSave {
+    case .success(let savedURL)?:
+        tb.expect(savedURL.lastPathComponent == "auto-4.png" || savedURL.lastPathComponent.hasPrefix("auto-4"),
+                  "autoSaveAsync 按模板 / 上下文命名（实际 \(savedURL.lastPathComponent)）")
+        tb.expectEqual(try? Data(contentsOf: savedURL), Optional(png), "autoSaveAsync 写出内容 = pngData")
+    case .failure(let error)?:
+        tb.expect(false, "autoSaveAsync 应成功：\(error)")
+    case nil:
+        tb.expect(false, "autoSaveAsync 超时未完成")
+    }
+
     // MARK: 4) 剪贴板：PNG + TIFF 两份
 
     let pasteboard = NSPasteboard.withUniqueName()
@@ -233,6 +369,43 @@ func runScreenshotOutputTests() -> Int {
     }
 
     // MARK: 5) 异步剪贴板：后台编码，主线程写剪贴板，返回 PNG 供暂存复用
+
+    // 剪贴板写入失败不静默：clear 返回 0 / setData 返回 false 都抛 writeFailed（注入版）
+    let dummyPNG = NSData(data: Data([1, 2, 3]))
+    let dummyTIFF = NSData(data: Data([4, 5]))
+    var clearFailed = false
+    do {
+        try ScreenshotOutput.writeToPasteboard(pasteboard, png: dummyPNG, tiff: nil,
+                                               clear: { 0 }, write: { _, _ in true })
+    } catch let error as ScreenshotOutput.OutputError {
+        if case .writeFailed = error { clearFailed = true }
+    } catch {}
+    tb.expect(clearFailed, "清空剪贴板失败（changeCount 0）抛 writeFailed")
+    var pngWriteFailed = false
+    do {
+        try ScreenshotOutput.writeToPasteboard(pasteboard, png: dummyPNG, tiff: nil,
+                                               clear: { 1 }, write: { _, type in type != .png })
+    } catch let error as ScreenshotOutput.OutputError {
+        if case .writeFailed = error { pngWriteFailed = true }
+    } catch {}
+    tb.expect(pngWriteFailed, "PNG setData 返回 false 抛 writeFailed")
+    var tiffWriteFailed = false
+    do {
+        try ScreenshotOutput.writeToPasteboard(pasteboard, png: dummyPNG, tiff: dummyTIFF,
+                                               clear: { 1 }, write: { _, type in type != .tiff })
+    } catch let error as ScreenshotOutput.OutputError {
+        if case .writeFailed = error { tiffWriteFailed = true }
+    } catch {}
+    tb.expect(tiffWriteFailed, "TIFF setData 返回 false 抛 writeFailed")
+    var writeOk = false
+    do {
+        try ScreenshotOutput.writeToPasteboard(pasteboard, png: dummyPNG, tiff: dummyTIFF,
+                                               clear: { 1 }, write: { _, _ in true })
+        writeOk = true
+    } catch {
+        writeOk = false
+    }
+    tb.expect(writeOk, "clear / setData 都成功时不抛错")
 
     let asyncPasteboard = NSPasteboard.withUniqueName()
     defer { asyncPasteboard.releaseGlobally() }

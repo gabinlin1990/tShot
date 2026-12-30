@@ -539,7 +539,7 @@ final class CaptureFlowController {
         crossScreenSessionActive = false
         crossScreenOrderViews.removeAll()
         var targets: [MaskTarget] = []
-        for (index, item) in frozen.enumerated() {
+        for item in frozen {
             let window = MaskWindow(screen: item.screen, snapshot: item.snapshot)
             guard let view = window.contentView as? SelectionView else { continue }
             // 跨屏选区：允许选区越过本屏边缘，拖到相邻屏继续拉框

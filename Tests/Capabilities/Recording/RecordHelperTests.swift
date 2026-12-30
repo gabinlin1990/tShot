@@ -593,7 +593,6 @@ func runRecordHelperTests() -> Int {
         let lock = NSLock()
         var gotControlOptions: RecordingOptions?
         var gotPreviewDiscard = 0
-        var gotPreviewSave: RecordingTrim?
         var gotUnexpectedExit: RecordingError?
         var helperClosedCount = 0
         client.onControlStart = { options in
@@ -602,9 +601,8 @@ func runRecordHelperTests() -> Int {
         client.onPreviewDiscard = {
             lock.lock(); gotPreviewDiscard += 1; lock.unlock()
         }
-        client.onPreviewSave = { trim in
-            lock.lock(); gotPreviewSave = trim; lock.unlock()
-        }
+        // 这个假 helper 不发 previewSave 事件：保留回调接线，只占位不记录（避免未读变量 warning）
+        client.onPreviewSave = { _ in }
         client.onUnexpectedUIExit = { error in
             lock.lock(); gotUnexpectedExit = error; lock.unlock()
         }
@@ -649,9 +647,9 @@ func runRecordHelperTests() -> Int {
                 try await client.start(region: region, outputURL: URL(fileURLWithPath: "/tmp/rh-x.mp4"),
                                        options: controlOpts, format: .mp4, gifSampleRate: 12)
             } catch {
-                startTaskLock.lock(); startError = error; startTaskLock.unlock()
+                startTaskLock.withLock { startError = error }
             }
-            startTaskLock.lock(); startDone = true; startTaskLock.unlock()
+            startTaskLock.withLock { startDone = true }
         }
         tb.expect(rhPumpMain(seconds: 5) {
             startTaskLock.lock(); defer { startTaskLock.unlock() }
@@ -668,11 +666,11 @@ func runRecordHelperTests() -> Int {
         Task.detached {
             do {
                 let r = try await client.stop()
-                startTaskLock.lock(); stopResult = r; startTaskLock.unlock()
+                startTaskLock.withLock { stopResult = r }
             } catch {
-                startTaskLock.lock(); startError = error; startTaskLock.unlock()
+                startTaskLock.withLock { startError = error }
             }
-            startTaskLock.lock(); stopDone = true; startTaskLock.unlock()
+            startTaskLock.withLock { stopDone = true }
         }
         tb.expect(rhPumpMain(seconds: 5) {
             startTaskLock.lock(); defer { startTaskLock.unlock() }

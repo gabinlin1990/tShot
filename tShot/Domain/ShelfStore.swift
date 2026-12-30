@@ -708,6 +708,23 @@ struct ShelfStore {
         return updated
     }
 
+    /// 异步版 `updateDocument`（不占主线程）：PNG 编码 + 文档 / 索引两阶段写盘都在后台队列跑，
+    /// 索引读改写仍由 `writeLock` 串行化（与前台直接调用 `updateDocument` 互斥）。
+    @discardableResult
+    func updateDocumentAsync(_ draft: CaptureDocumentDraft,
+                             image: CGImage,
+                             pointSize: CGSize,
+                             for entryID: String,
+                             finalBudgetBytes: Int64 = ShelfStore.defaultFinalBudgetBytes) async -> ShelfEntry? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let updated = self.updateDocument(draft, image: image, pointSize: pointSize,
+                                                  for: entryID, finalBudgetBytes: finalBudgetBytes)
+                continuation.resume(returning: updated)
+            }
+        }
+    }
+
     /// `updateDocument` 的持锁实现（调用方已持写锁；不发通知，由外层统一发）：
     /// 索引的读 — 改 — 写与成品 / 文档 / 源图的两阶段替换必须在同一把锁里，
     /// 否则并发的 `add` 会用旧列表覆盖掉这里的 `revision +1`（历史窗口缩略图不刷新），或反过来被这里覆盖掉新截图。

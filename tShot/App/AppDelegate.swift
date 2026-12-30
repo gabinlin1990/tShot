@@ -321,7 +321,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 启动清理：临时目录里超过 24 小时的录屏 / 裁剪遗留文件、写入暂存 / 覆盖备份（`tshot-write-*` /
-    /// `tshot-backup-*` / `tshot-replace-*`，崩溃 / 被强杀才可能残留）；暂存目录里无索引引用的旧孤儿文件移到 orphans/
+    /// `tshot-backup-*` / `tshot-replace-*`）、选字 / OCR 私有工作目录（`tshot-livetext-<UUID>` /
+    /// `tshot-ocr-<UUID>`，崩溃 / 被强杀才可能残留）；暂存目录里无索引引用的旧孤儿文件移到 orphans/
     private func cleanupStaleTemporaryFiles() {
         RecordingOutput.cleanupStaleTemporaryFiles()
         PrivateTemporaryFiles.cleanupStale()
@@ -419,8 +420,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 退出收尾（已确认退出 / 无流程进行中都会走到）：
-    /// 清掉临时目录里本次进程未收尾的录屏 / 裁剪临时文件（`tShot-recording-*` / `tShot-trim-*`），
+    /// 清掉临时目录里本次进程未收尾的录屏 / 裁剪临时文件（`tShot-recording-*` / `tShot-trim-*`）、
+    /// 选字 / OCR 私有工作目录（`tshot-livetext-<UUID>` / `tshot-ocr-<UUID>`），
     /// 以及暂存目录里的旧孤儿文件，避免中断的录屏（未 finalize）白占磁盘。
+    /// 注意：不在这里清 `tshot-backup-*` / `tshot-replace-*` —— 还原旧文件失败时有意保留的备份会被误删。
     /// 贴图 helper 子进程也在这里收掉（关掉它的 stdin 读到 EOF 即退）+ 删掉贴图临时文件。
     func applicationWillTerminate(_ notification: Notification) {
         PinManager.shared.shutdown()
@@ -429,9 +432,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 录屏 helper 子进程：关掉它的 stdin 即退（正在录的也直接收掉，临时录像下面统一清）
         recordingFlow.shutdownHelper()
         let removed = RecordingOutput.cleanupStaleTemporaryFiles(olderThan: 0)
+        let removedWorkDirs = PrivateTemporaryFiles.cleanupWorkDirectories(olderThan: 0)
         _ = ShelfStore().reclaimOrphans()
-        if removed > 0 {
-            appLifecycleLogger.info("退出清理临时文件 \(removed, privacy: .public) 个")
+        if removed + removedWorkDirs > 0 {
+            appLifecycleLogger.info("退出清理临时文件 \(removed, privacy: .public) 个 / 私有工作目录 \(removedWorkDirs, privacy: .public) 个")
         }
     }
 

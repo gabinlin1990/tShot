@@ -202,6 +202,72 @@ func runLiveTextTests() -> Int {
         tb.expect(false, "PNG 回退路径应通过: \(error)")
     }
 
+    // B2：建私有工作目录 + 写请求（createWorkDirectoryAndWriteRequest）——
+    // 写请求失败时删掉刚建好的目录（不把含 input.rgba / 半截 request.json 的工作目录留在 tmp）
+    do {
+        var madeDir: URL?
+        var writeCalled = false
+        do {
+            _ = try LiveTextRequestFiles.createWorkDirectoryAndWriteRequest(
+                image: sourceImage, screenRect: screenRect, screenFrame: screenFrame,
+                makeDirectory: {
+                    let d = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("tshot-livetext-\(UUID().uuidString)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+                    madeDir = d
+                    return d
+                },
+                write: { _, _, _, _ in
+                    writeCalled = true
+                    throw LiveTextRequestFiles.Failure.invalidFile
+                })
+            tb.expect(false, "写请求失败时 createWorkDirectoryAndWriteRequest 应抛错")
+        } catch {
+            tb.expect(true, "")
+        }
+        tb.expect(writeCalled, "注入的 write 被调用")
+        if let madeDir {
+            tb.expect(!FileManager.default.fileExists(atPath: madeDir.path),
+                      "写请求失败后刚建的私有工作目录被删掉")
+        } else {
+            tb.expect(false, "注入的 makeDirectory 应被执行")
+        }
+
+        // makeDirectory 抛错：不进入 write，错误原样抛出
+        var noWriteCalled = false
+        do {
+            _ = try LiveTextRequestFiles.createWorkDirectoryAndWriteRequest(
+                image: sourceImage, screenRect: screenRect, screenFrame: screenFrame,
+                makeDirectory: { throw LiveTextRequestFiles.Failure.permissions },
+                write: { _, _, _, _ in
+                    noWriteCalled = true
+                    return URL(fileURLWithPath: "/tmp/never-written")
+                })
+            tb.expect(false, "makeDirectory 抛错时应抛错")
+        } catch LiveTextRequestFiles.Failure.permissions {
+            tb.expect(true, "")
+        } catch {
+            tb.expect(false, "应原样抛出 permissions，实际 \(error)")
+        }
+        tb.expect(!noWriteCalled, "makeDirectory 失败时不调用写请求")
+
+        // 成功：保留目录并返回请求路径
+        let okDir = try LiveTextRequestFiles.makePrivateWorkDirectory()
+        defer { try? FileManager.default.removeItem(at: okDir) }
+        let prepared = try LiveTextRequestFiles.createWorkDirectoryAndWriteRequest(
+            image: sourceImage, screenRect: screenRect, screenFrame: screenFrame,
+            makeDirectory: { okDir },
+            write: { _, _, _, dir in
+                let url = dir.appendingPathComponent(LiveTextHelperProtocol.requestFileName)
+                try LiveTextRequestFiles.writePrivateFile(Data("{}".utf8), to: url)
+                return url
+            })
+        tb.expectEqual(prepared.workDir.path, okDir.path, "成功时返回同一工作目录")
+        tb.expect(FileManager.default.fileExists(atPath: prepared.requestURL.path), "成功时请求文件保留在目录里")
+    } catch {
+        tb.expect(false, "createWorkDirectoryAndWriteRequest 测试不应抛错: \(error)")
+    }
+
     // 校验拒绝：目录权限放宽 / 请求文件权限放宽 / 输入不在同目录 / 非法布局 / 缺 screenRect
     do {
         let looseDir = try LiveTextRequestFiles.makePrivateWorkDirectory()

@@ -268,6 +268,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/LiveTextSession.swift \
   tShot/Domain/LiveTextPanelLayout.swift \
   tShot/Domain/LiveTextRequestFiles.swift \
+  tShot/Domain/LiveTextRequestWorkDirectory.swift \
   tShot/UI/LiveTextHelperClient.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \

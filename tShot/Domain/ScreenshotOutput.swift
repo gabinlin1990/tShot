@@ -192,14 +192,24 @@ enum ScreenshotOutput {
         try installDirect(stagingURL: stagingURL, to: url)
     }
 
-    /// 把编码好的暂存文件直接流式写入目标 URL（`O_WRONLY|O_CREAT|O_TRUNC`，不建兄弟临时文件）。
+    /// 把编码好的暂存文件直接流式写入目标 URL（`O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW`，不建兄弟临时文件）。
     ///
+    /// - 目标是符号链接：直接拒绝（`lstat` 先查，`open` 也带 `O_NOFOLLOW`），不跟链、不读也不改链接指向的文件。
     /// - 目标不存在：以 0600 新建（与旧实现「0600 临时文件 move 到目标」的成品权限一致）。
     /// - 目标已存在（覆盖保存）：先把它备份到容器临时目录再截断写入；写失败时把原文件还原回去，
     ///   既不留半成品也不毁掉用户旧文件。不依赖同目录 rename / 同目录临时文件。
-    /// - 任何失败都清理：原目标不存在 → 删掉写了一半的目标；原目标存在 → 还原备份（还原也失败时至少删掉半成品）。
-    private static func installDirect(stagingURL: URL, to target: URL) throws {
-        let fm = FileManager.default
+    /// - 任何失败都清理：原目标不存在 → 删掉写了一半的目标；原目标存在 → 还原备份；
+    ///   还原也失败 → **保留备份**（不删）并把备份路径写进错误文案，用户还能从那里找回原文件。
+    /// `fileManager` / `chunkWriter` 可注入（单测模拟写失败 / 还原失败；默认走 FileManager.default / writeAll）。
+    static func installDirect(stagingURL: URL, to target: URL,
+                              fileManager: FileManager = .default,
+                              chunkWriter: ((Data, Int32) throws -> Void)? = nil) throws {
+        let fm = fileManager
+        // 目标是符号链接（哪怕指向普通文件 / 悬空）一律拒绝：不跟链读取备份，也不截断链接指向的文件
+        var linkInfo = stat()
+        if lstat(target.path, &linkInfo) == 0, (linkInfo.st_mode & S_IFMT) == S_IFLNK {
+            throw OutputError.writeFailed("目标文件是符号链接，拒绝覆盖：\(target.path)")
+        }
         var backupURL: URL?
         var isDirectory: ObjCBool = false
         if fm.fileExists(atPath: target.path, isDirectory: &isDirectory), !isDirectory.boolValue {
@@ -213,18 +223,20 @@ enum ScreenshotOutput {
                 throw OutputError.writeFailed(error.localizedDescription)
             }
         }
-        defer { if let backupURL { try? fm.removeItem(at: backupURL) } }
+        var keepBackup = false
+        defer { if let backupURL, !keepBackup { try? fm.removeItem(at: backupURL) } }
 
-        let fd = open(target.path, O_WRONLY | O_CREAT | O_TRUNC, mode_t(S_IRUSR | S_IWUSR))
+        let fd = open(target.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, mode_t(S_IRUSR | S_IWUSR))
         guard fd >= 0 else {
             throw OutputError.writeFailed(String(cString: strerror(errno)))
         }
+        let writer = chunkWriter ?? { try writeAll($0, to: $1) }
         var writeError: Error?
         do {
             let source = try FileHandle(forReadingFrom: stagingURL)
             defer { try? source.close() }
             while let chunk = try source.read(upToCount: 1 << 18), !chunk.isEmpty {
-                try writeAll(chunk, to: fd)
+                try writer(chunk, fd)
             }
         } catch {
             writeError = error
@@ -234,11 +246,19 @@ enum ScreenshotOutput {
         }
         guard let writeError else { return }
 
-        // 失败回滚：不留半成品
+        // 失败回滚：不留半成品；还原失败时保留备份（与 RecordingOutput.install 的 keepBackup 同一套语义）
         if let backupURL, fm.fileExists(atPath: backupURL.path) {
             try? fm.removeItem(at: target)
-            if (try? fm.moveItem(at: backupURL, to: target)) == nil {
-                try? fm.removeItem(at: target)
+            do {
+                try fm.moveItem(at: backupURL, to: target)
+            } catch {
+                keepBackup = fm.fileExists(atPath: backupURL.path)
+                throw OutputError.writeFailed(L10n.t(
+                    "还原原文件失败（%@），原文件备份保留在：%@",
+                    "Failed to restore the original file (%@); the original file's backup remains at: %@",
+                    String(describing: error.localizedDescription),
+                    backupURL.path
+                ))
             }
         } else {
             try? fm.removeItem(at: target)
@@ -272,6 +292,50 @@ enum ScreenshotOutput {
         close(fd)
         if !ok { try? FileManager.default.removeItem(at: url) }
         return ok
+    }
+
+    /// 后台线程里编码 + 写盘（不占主线程；供编辑窗口保存 / 直接存目录等路径用）。
+    /// `preferences` 非 nil 时先按它套「导出装饰」（只影响这次写文件，原图不变）；nil 直接写原图。
+    static func writeAsync(_ image: CGImage, to url: URL,
+                           format: ImageFormat, quality: ImageQuality = .high,
+                           preferences: OutputPreferences? = nil) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let output = preferences.map { ExportDecorator.decorate(image, preferences: $0) } ?? image
+                    try write(output, to: url, format: format, quality: quality)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// 后台线程里套导出装饰 + 自动保存（含 security-scoped 访问的开始 / 结束；重名 -2/-3 后缀）。
+    static func autoSaveAsync(_ image: CGImage,
+                              in directory: URL,
+                              format: ImageFormat = .png,
+                              quality: ImageQuality = .high,
+                              date: Date = Date(),
+                              timeZone: TimeZone = .current,
+                              template: String? = nil,
+                              context: FileNameContext = .empty,
+                              preferences: OutputPreferences? = nil) async throws -> URL {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+            DispatchQueue.global(qos: .utility).async {
+                let didAccess = directory.startAccessingSecurityScopedResource()
+                defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
+                do {
+                    let output = preferences.map { ExportDecorator.decorate(image, preferences: $0) } ?? image
+                    let url = try autoSave(output, in: directory, format: format, quality: quality,
+                                           date: date, timeZone: timeZone, template: template, context: context)
+                    continuation.resume(returning: url)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     /// 编码并写入 PNG；编码/写入失败抛 OutputError
@@ -308,8 +372,8 @@ enum ScreenshotOutput {
         let encoded = await encodeClipboardPayloads(image)
         guard let png = encoded.png else { throw OutputError.encodeFailed }
         let box = PasteboardBox(pasteboard)
-        await MainActor.run {
-            writeToPasteboard(box.pasteboard, png: png, tiff: encoded.tiff)
+        try await MainActor.run {
+            try writeEncodedClipboard(box.pasteboard, payloads: encoded)
         }
         return png as Data
     }
@@ -320,8 +384,18 @@ enum ScreenshotOutput {
         init(_ pasteboard: NSPasteboard) { self.pasteboard = pasteboard }
     }
 
+    /// PNG / TIFF 编码结果的 Sendable 盒（跨到主线程写剪贴板；里面都是不可变 NSData）
+    private final class EncodedPayloads: @unchecked Sendable {
+        let png: NSData?
+        let tiff: NSData?
+        init(png: NSData?, tiff: NSData?) {
+            self.png = png
+            self.tiff = tiff
+        }
+    }
+
     /// 后台并行编码 PNG + TIFF（用 DispatchGroup 通知而不是 wait，不阻塞调用线程）
-    private static func encodeClipboardPayloads(_ image: CGImage) async -> (png: NSData?, tiff: NSData?) {
+    private static func encodeClipboardPayloads(_ image: CGImage) async -> EncodedPayloads {
         await withCheckedContinuation { continuation in
             let box = EncodeBox()
             let group = DispatchGroup()
@@ -332,20 +406,46 @@ enum ScreenshotOutput {
                 box.setTIFF(Self.tiffDataNS(image))
             }
             group.notify(queue: .global(qos: .userInitiated)) {
-                continuation.resume(returning: box.result())
+                let result = box.result()
+                continuation.resume(returning: EncodedPayloads(png: result.png, tiff: result.tiff))
             }
         }
     }
 
-    /// 把编码结果写进剪贴板（主线程调用）
-    private static func writeToPasteboard(_ pasteboard: NSPasteboard, png: NSData, tiff: NSData?) {
-        pasteboard.clearContents()
-        setPasteboardData(png, forType: .png, on: pasteboard)
+    /// 主线程写剪贴板（Sendable 盒入参，避免 @Sendable 闭包捕获裸 NSData / 元组）
+    private static func writeEncodedClipboard(_ pasteboard: NSPasteboard, payloads: EncodedPayloads) throws {
+        guard let png = payloads.png else { throw OutputError.encodeFailed }
+        try writeToPasteboard(pasteboard, png: png, tiff: payloads.tiff)
+    }
+
+    /// 把编码结果写进剪贴板（主线程调用）：清空 / 写入返回失败一律抛 OutputError.writeFailed，不静默当成功。
+    /// `clear` / `write` 可注入（单测模拟清空失败 / setData 返回 false；真实调用走 pasteboard）。
+    static func writeToPasteboard(_ pasteboard: NSPasteboard, png: NSData, tiff: NSData?,
+                                  clear: (() -> Int)? = nil,
+                                  write: ((NSData, NSPasteboard.PasteboardType) -> Bool)? = nil) throws {
+        // clearContents 返回 changeCount（不是 Bool）：0 视为没清成功
+        let changeCount = clear?() ?? pasteboard.clearContents()
+        guard changeCount > 0 else {
+            throw OutputError.writeFailed(L10n.t("无法清空剪贴板", "Could not clear the clipboard"))
+        }
+        let wrotePNG = write?(png, .png) ?? setPasteboardData(png, forType: .png, on: pasteboard)
+        guard wrotePNG else {
+            throw OutputError.writeFailed(L10n.t(
+                "无法写入剪贴板（%@）", "Could not write to the clipboard (%@)",
+                String(describing: NSPasteboard.PasteboardType.png.rawValue)
+            ))
+        }
         // 注意：不要用 `NSImage.tiffRepresentation`——它编码的是未压缩 TIFF（4K 屏 ~33MB/张），
         // 且实测每张会在 ImageIO 里泄漏约 33MB（每截图一次常驻内存就涨一截）。
         // 改用 ImageIO + LZW 压缩的 TIFF：体积小一个量级，也没有这个泄漏。
         if let tiff {
-            setPasteboardData(tiff, forType: .tiff, on: pasteboard)
+            let wroteTIFF = write?(tiff, .tiff) ?? setPasteboardData(tiff, forType: .tiff, on: pasteboard)
+            guard wroteTIFF else {
+                throw OutputError.writeFailed(L10n.t(
+                    "无法写入剪贴板（%@）", "Could not write to the clipboard (%@)",
+                    String(describing: NSPasteboard.PasteboardType.tiff.rawValue)
+                ))
+            }
         }
     }
 
@@ -354,10 +454,11 @@ enum ScreenshotOutput {
     /// Swift 的 `NSPasteboard.setData(_ data: Data, ...)` 形参是 Swift `Data`，传映射 Data 进
     /// 去时桥接会做整幅拷贝（4K 截图 ~12MB，释放后掉进 malloc large 不还给系统 —— 就是
     /// 每张截图 +24.5MB 不回落的那块）。这里用 `@objc` 协议直调同一个 ObjC 选择器，保留 NSData 原对象。
+    @discardableResult
     private static func setPasteboardData(_ data: NSData, forType type: NSPasteboard.PasteboardType,
-                                          on pasteboard: NSPasteboard) {
+                                          on pasteboard: NSPasteboard) -> Bool {
         let setter = unsafeBitCast(pasteboard, to: PasteboardDataSetter.self)
-        _ = setter.setData(data, forType: type)
+        return setter.setData(data, forType: type)
     }
 
     /// 把截图放进系统剪贴板（PNG + TIFF 两份，粘贴到聊天/文档/预览都认）。
@@ -383,7 +484,7 @@ enum ScreenshotOutput {
         group.wait()
         let (maybePNG, maybeTIFF) = box.result()
         guard let png = maybePNG else { throw OutputError.encodeFailed }
-        writeToPasteboard(pasteboard, png: png, tiff: maybeTIFF)
+        try writeToPasteboard(pasteboard, png: png, tiff: maybeTIFF)
         return png as Data
     }
 

@@ -92,6 +92,13 @@ enum StreamFrameImage {
 /// 排除窗口 / 尺寸口径与轮询抓帧共用 `ScreenRegionCapturer.preparePlan`；首帧同样做
 /// 「自家边框蓝线」自检（命中说明排除没生效：丢帧 + 重建 filter 再起一次流）。
 /// 起流失败（权限 / 系统错误）与中途 `didStopWithError` 都通过 `onStop` 通知上层回退轮询抓帧。
+/// 弱引用 Sendable 包装：把「弱持有对象」的入口捕获进 `@Sendable` 闭包（如 `DispatchQueue.async`），
+/// 不直接捕获非 Sendable 的 self，也保持「不强持有、执行时对象已释放就不调」的语义
+private final class WeakSendableBox<T: AnyObject>: @unchecked Sendable {
+    weak var value: T?
+    init(_ value: T) { self.value = value }
+}
+
 final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// 一帧完整选区画面（PTS + 像素缓冲；像素缓冲由 CoreVideo 池复用，不要跨帧持有太久）
     struct Frame {
@@ -283,7 +290,8 @@ final class ScreenRegionStreamCapturer: NSObject, SCStreamOutput, SCStreamDelega
                 return
             }
             // 流起来了就把停摆看门狗挂上（只在 sampleQueue 上碰 watchdog 自身）
-            sampleQueue.async { [weak self] in self?.armWatchdog() }
+            let watchdogBox = WeakSendableBox(self)
+            sampleQueue.async { watchdogBox.value?.armWatchdog() }
         } catch {
             lock.withLock { if self.stream === stream { self.stream = nil } }
             if Task.isCancelled { stop(); return }

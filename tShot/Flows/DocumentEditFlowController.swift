@@ -21,6 +21,9 @@ final class DocumentEditFlowController {
         let onCommit: (CGImage, CGSize) -> Void
     }
     private var pinSession: PinEditSession?
+    /// 输出动作（后台编码 / 写盘 / 剪贴板 / 暂存更新）进行中：挡住重复确认 / 保存 / 贴图 / 复制，
+    /// 避免异步期间连点两次导致重复写盘或重复更新暂存条目
+    private var isPerformingOutput = false
 
     private init() {}
 
@@ -127,7 +130,7 @@ final class DocumentEditFlowController {
 
     private func handlePinConfirm(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
                                   watermark: Watermark?) {
-        guard let editor, let session = pinSession,
+        guard !isPerformingOutput, let editor, let session = pinSession,
               let composed = compose(editor: editor, selection: selection, annotations: annotations,
                                      transform: transform, watermark: watermark) else { return }
         closeEditor()
@@ -136,7 +139,7 @@ final class DocumentEditFlowController {
 
     private func handlePinSave(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
                                watermark: Watermark?) {
-        guard let editor, let session = pinSession,
+        guard !isPerformingOutput, let editor, let session = pinSession,
               let composed = compose(editor: editor, selection: selection, annotations: annotations,
                                      transform: transform, watermark: watermark) else { return }
         let preferences = OutputPreferencesStore.load()
@@ -151,21 +154,28 @@ final class DocumentEditFlowController {
         panel.isExtensionHidden = false
         panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let output = ExportDecorator.decorate(composed.image, preferences: preferences)
-            try ScreenshotOutput.writePNG(output, to: url)
-        } catch {
-            showAlert(title: L10n.t("保存失败", "Save failed"),
-                      message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
-            return
+        let editorRef = editor
+        isPerformingOutput = true
+        Task { @MainActor [weak self] in
+            defer { self?.isPerformingOutput = false }
+            do {
+                // 编码 + 写盘在后台线程，主线程不卡界面
+                try await ScreenshotOutput.writeAsync(composed.image, to: url, format: .png,
+                                                      preferences: preferences)
+            } catch {
+                self?.showAlert(title: L10n.t("保存失败", "Save failed"),
+                                message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                return
+            }
+            guard let self else { return }
+            self.closeEditorIfCurrent(editorRef)
+            session.onCommit(composed.image, composed.pointSize)
         }
-        closeEditor()
-        session.onCommit(composed.image, composed.pointSize)
     }
 
     private func handlePinPinNew(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
                                  watermark: Watermark?) {
-        guard let editor, pinSession != nil,
+        guard !isPerformingOutput, let editor, pinSession != nil,
               let composed = compose(editor: editor, selection: selection, annotations: annotations,
                                      transform: transform, watermark: watermark) else { return }
         PinManager.shared.pin(image: composed.image, pointSize: composed.pointSize, near: nil, origin: .file)
@@ -174,13 +184,16 @@ final class DocumentEditFlowController {
 
     private func handlePinCopy(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
                                watermark: Watermark?) {
-        guard let editor, pinSession != nil,
+        guard !isPerformingOutput, let editor, pinSession != nil,
               let composed = compose(editor: editor, selection: selection, annotations: annotations,
                                      transform: transform, watermark: watermark) else { return }
+        let editorRef = editor
+        isPerformingOutput = true
         Task { @MainActor [weak self] in
+            defer { self?.isPerformingOutput = false }
             do {
                 _ = try await ScreenshotOutput.copyToPasteboardAsync(composed.image)
-                self?.closeEditor()
+                self?.closeEditorIfCurrent(editorRef)
             } catch {
                 self?.showAlert(title: L10n.t("复制失败", "Copy failed"),
                                 message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
@@ -256,6 +269,12 @@ final class DocumentEditFlowController {
         current?.close()
     }
 
+    /// 只关掉「还是原来那个」编辑窗：后台输出期间用户已经取消 / 关窗 / 换了另一个编辑窗口时不误关
+    private func closeEditorIfCurrent(_ editorRef: DocumentEditorWindowController?) {
+        guard let editorRef, editor === editorRef else { return }
+        closeEditor()
+    }
+
     // MARK: - 渲染 / 更新暂存
 
     private struct Composed {
@@ -296,12 +315,14 @@ final class DocumentEditFlowController {
         return Composed(draft: draft, image: output.image, pointSize: output.pointSize)
     }
 
-    /// 渲染并原地更新历史条目（成品 PNG + 文档，revision +1，保留未标注源图）
-    private func saveComposed(_ composed: Composed, entryID: String) -> Bool {
-        let updated = ShelfStore().updateDocument(composed.draft,
-                                                 image: composed.image,
-                                                 pointSize: composed.pointSize,
-                                                 for: entryID)
+    /// 渲染并原地更新历史条目（成品 PNG + 文档，revision +1，保留未标注源图）——
+    /// PNG 编码 + 两阶段写盘在后台队列跑，完成回到主线程；失败提示 / 返回值语义与旧同步版一致
+    @MainActor
+    private func saveComposedAsync(_ composed: Composed, entryID: String) async -> Bool {
+        let updated = await ShelfStore().updateDocumentAsync(composed.draft,
+                                                             image: composed.image,
+                                                             pointSize: composed.pointSize,
+                                                             for: entryID)
         guard updated != nil else {
             showAlert(title: L10n.t("保存失败", "Save failed"),
                       message: L10n.t("无法更新这条历史截图（条目可能已被删除，或磁盘写入失败）。",
@@ -316,62 +337,87 @@ final class DocumentEditFlowController {
 
     private func handleConfirm(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
                                watermark: Watermark?) {
-        guard let editor else { return }
+        guard !isPerformingOutput, let editor else { return }
         let preferences = OutputPreferencesStore.load()
         if preferences.confirmAction == .save {
             handleSave(selection: selection, annotations: annotations, transform: transform, watermark: watermark)
             return
         }
         guard let composed = compose(editor: editor, selection: selection,
-                                     annotations: annotations, transform: transform, watermark: watermark),
-              saveComposed(composed, entryID: editor.entryID) else { return }
+                                     annotations: annotations, transform: transform, watermark: watermark) else { return }
         let entryID = editor.entryID
-        switch preferences.confirmAction {
-        case .copy:
-            Task { @MainActor [weak self] in
-                await self?.performCopyOutput(composed, preferences: preferences, entryID: entryID)
-                self?.closeEditor()
+        let namingContext = naming
+        let action = preferences.confirmAction
+        let editorRef = editor
+        isPerformingOutput = true
+        Task { @MainActor [weak self] in
+            defer { self?.isPerformingOutput = false }
+            guard let self else { return }
+            guard await self.saveComposedAsync(composed, entryID: entryID) else { return }
+            switch action {
+            case .copy:
+                await self.performCopyOutput(composed, preferences: preferences, entryID: entryID,
+                                             naming: namingContext)
+                self.closeEditorIfCurrent(editorRef)
+            case .pin:
+                await self.performPinOutput(composed, preferences: preferences, entryID: entryID,
+                                            naming: namingContext)
+                self.closeEditorIfCurrent(editorRef)
+            case .saveToDirectory:
+                if await self.performSaveToDirectoryOutput(composed, preferences: preferences, entryID: entryID,
+                                                           naming: namingContext) {
+                    self.closeEditorIfCurrent(editorRef)
+                }
+            case .save:
+                break   // 上面已提前走 handleSave
             }
-        case .pin:
-            performPinOutput(composed, preferences: preferences, entryID: entryID)
-            closeEditor()
-        case .saveToDirectory:
-            if performSaveToDirectoryOutput(composed, preferences: preferences, entryID: entryID) {
-                closeEditor()
-            }
-        case .save:
-            break   // 上面已提前走 handleSave
         }
     }
 
     private func handleCopy(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
                             watermark: Watermark?) {
-        guard let editor,
+        guard !isPerformingOutput, let editor,
               let composed = compose(editor: editor, selection: selection,
-                                     annotations: annotations, transform: transform, watermark: watermark),
-              saveComposed(composed, entryID: editor.entryID) else { return }
+                                     annotations: annotations, transform: transform, watermark: watermark) else { return }
         let preferences = OutputPreferencesStore.load()
+        let entryID = editor.entryID
+        let namingContext = naming
+        let editorRef = editor
+        isPerformingOutput = true
         Task { @MainActor [weak self] in
-            await self?.performCopyOutput(composed, preferences: preferences, entryID: editor.entryID)
-            self?.closeEditor()
+            defer { self?.isPerformingOutput = false }
+            guard let self else { return }
+            guard await self.saveComposedAsync(composed, entryID: entryID) else { return }
+            await self.performCopyOutput(composed, preferences: preferences, entryID: entryID,
+                                         naming: namingContext)
+            self.closeEditorIfCurrent(editorRef)
         }
     }
 
     private func handlePin(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
                            watermark: Watermark?) {
-        guard let editor,
+        guard !isPerformingOutput, let editor,
               let composed = compose(editor: editor, selection: selection,
-                                     annotations: annotations, transform: transform, watermark: watermark),
-              saveComposed(composed, entryID: editor.entryID) else { return }
+                                     annotations: annotations, transform: transform, watermark: watermark) else { return }
         let preferences = OutputPreferencesStore.load()
-        performPinOutput(composed, preferences: preferences, entryID: editor.entryID)
-        closeEditor()
+        let entryID = editor.entryID
+        let namingContext = naming
+        let editorRef = editor
+        isPerformingOutput = true
+        Task { @MainActor [weak self] in
+            defer { self?.isPerformingOutput = false }
+            guard let self else { return }
+            guard await self.saveComposedAsync(composed, entryID: entryID) else { return }
+            await self.performPinOutput(composed, preferences: preferences, entryID: entryID,
+                                        naming: namingContext)
+            self.closeEditorIfCurrent(editorRef)
+        }
     }
 
     /// 工具栏保存：选位置写出；取消则留在编辑器继续改（不更新暂存）
     private func handleSave(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
                             watermark: Watermark?) {
-        guard let editor,
+        guard !isPerformingOutput, let editor,
               let composed = compose(editor: editor, selection: selection,
                                      annotations: annotations, transform: transform, watermark: watermark) else { return }
         let preferences = OutputPreferencesStore.load()
@@ -386,25 +432,35 @@ final class DocumentEditFlowController {
         guard panel.runModal() == .OK, let url = panel.url else {
             return
         }
-        do {
-            let output = ExportDecorator.decorate(composed.image, preferences: preferences)
-            try ScreenshotOutput.write(output, to: url,
-                                       format: preferences.imageFormat,
-                                       quality: preferences.imageQuality)
-        } catch {
-            showAlert(title: L10n.t("保存失败", "Save failed"),
-                      message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
-            return
+        let entryID = editor.entryID
+        let editorRef = editor
+        let format = preferences.imageFormat
+        let quality = preferences.imageQuality
+        isPerformingOutput = true
+        Task { @MainActor [weak self] in
+            defer { self?.isPerformingOutput = false }
+            do {
+                // 编码（ImageIO）+ 逐块写目标在后台线程，主线程不卡界面
+                try await ScreenshotOutput.writeAsync(composed.image, to: url,
+                                                      format: format, quality: quality,
+                                                      preferences: preferences)
+            } catch {
+                self?.showAlert(title: L10n.t("保存失败", "Save failed"),
+                                message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                return
+            }
+            guard let self else { return }
+            guard await self.saveComposedAsync(composed, entryID: entryID) else { return }
+            self.notify(image: composed.image, action: .save, savedURL: url, editEntryID: entryID)
+            self.closeEditorIfCurrent(editorRef)
         }
-        guard saveComposed(composed, entryID: editor.entryID) else { return }
-        notify(image: composed.image, action: .save, savedURL: url, editEntryID: editor.entryID)
-        closeEditor()
     }
 
     // MARK: - 输出动作（与截图确认动作同语义）
 
+    @MainActor
     private func performCopyOutput(_ composed: Composed, preferences: OutputPreferences,
-                                   entryID: String) async {
+                                   entryID: String, naming: FileNameContext) async {
         do {
             _ = try await ScreenshotOutput.copyToPasteboardAsync(composed.image)
         } catch {
@@ -412,29 +468,30 @@ final class DocumentEditFlowController {
                       message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             return
         }
-        let autoSaved = autoSave(image: composed.image, preferences: preferences)
+        let autoSaved = await autoSave(image: composed.image, preferences: preferences, naming: naming)
         notify(image: composed.image, action: .copy, autoSavedURL: autoSaved, editEntryID: entryID)
     }
 
-    private func performPinOutput(_ composed: Composed, preferences: OutputPreferences, entryID: String) {
+    @MainActor
+    private func performPinOutput(_ composed: Composed, preferences: OutputPreferences,
+                                  entryID: String, naming: FileNameContext) async {
         PinManager.shared.pin(image: composed.image, pointSize: composed.pointSize, near: nil)
-        let autoSaved = autoSave(image: composed.image, preferences: preferences)
+        let autoSaved = await autoSave(image: composed.image, preferences: preferences, naming: naming)
         notify(image: composed.image, action: .pin, autoSavedURL: autoSaved, editEntryID: entryID)
     }
 
+    @MainActor
     private func performSaveToDirectoryOutput(_ composed: Composed, preferences: OutputPreferences,
-                                             entryID: String) -> Bool {
+                                              entryID: String, naming: FileNameContext) async -> Bool {
         let current = refreshedPreferences(preferences)
         let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
-        let didAccess = directory.startAccessingSecurityScopedResource()
-        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
         do {
-            let output = ExportDecorator.decorate(composed.image, preferences: current)
-            let url = try ScreenshotOutput.autoSave(output, in: directory,
-                                                    format: current.imageFormat,
-                                                    quality: current.imageQuality,
-                                                    template: current.fileNameTemplate,
-                                                    context: naming)
+            let url = try await ScreenshotOutput.autoSaveAsync(composed.image, in: directory,
+                                                               format: current.imageFormat,
+                                                               quality: current.imageQuality,
+                                                               template: current.fileNameTemplate,
+                                                               context: naming,
+                                                               preferences: current)
             notify(image: composed.image, action: .saveToDirectory, savedURL: url, editEntryID: entryID)
             return true
         } catch {
@@ -444,19 +501,19 @@ final class DocumentEditFlowController {
         }
     }
 
-    private func autoSave(image: CGImage, preferences: OutputPreferences) -> URL? {
+    @MainActor
+    private func autoSave(image: CGImage, preferences: OutputPreferences,
+                          naming: FileNameContext) async -> URL? {
         guard preferences.autoSaveEnabled else { return nil }
         let current = refreshedPreferences(preferences)
         let directory = OutputPreferencesStore.resolvedAutoSaveDirectory(current)
-        let didAccess = directory.startAccessingSecurityScopedResource()
-        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
         do {
-            let output = ExportDecorator.decorate(image, preferences: current)
-            return try ScreenshotOutput.autoSave(output, in: directory,
-                                                 format: current.imageFormat,
-                                                 quality: current.imageQuality,
-                                                 template: current.fileNameTemplate,
-                                                 context: naming)
+            return try await ScreenshotOutput.autoSaveAsync(image, in: directory,
+                                                            format: current.imageFormat,
+                                                            quality: current.imageQuality,
+                                                            template: current.fileNameTemplate,
+                                                            context: naming,
+                                                            preferences: current)
         } catch {
             documentEditLogger.error("自动保存失败: \(error.localizedDescription, privacy: .private)")
             return nil

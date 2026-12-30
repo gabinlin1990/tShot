@@ -74,6 +74,12 @@ enum LiveTextHelper {
     }
 }
 
+/// 本地键盘监听闭包里跨 `MainActor.assumeIsolated` 返回值用的 Sendable 盒（NSEvent 在 AppKit 里非 Sendable）
+private final class LiveTextEventBox: @unchecked Sendable {
+    let event: NSEvent?
+    init(_ event: NSEvent?) { self.event = event }
+}
+
 /// 无边框、可成为 key 的面板（选字要接鼠标拖选与 ⌘C）
 final class LiveTextPanelWindow: NSWindow {
     override var canBecomeKey: Bool { true }
@@ -278,7 +284,10 @@ final class LiveTextHelperController: NSObject, NSApplicationDelegate, NSWindowD
         // 键盘监听（本地）：Esc 退出、⌘C 复制选中文字（不依赖主菜单响应链）
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            return MainActor.assumeIsolated { self.handleKeyDown(event) }
+            // assumeIsolated 的返回值要求 Sendable，而 NSEvent 在 AppKit 里是 @_nonSendable(_assumed)：
+            // 用 @unchecked Sendable 盒把返回的 NSEvent? 带出来（本地事件监听本就在主线程回调）
+            let box = MainActor.assumeIsolated { LiveTextEventBox(self.handleKeyDown(event)) }
+            return box.event
         }
 
         NSApp.activate(ignoringOtherApps: true)

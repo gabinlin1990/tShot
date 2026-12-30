@@ -17,8 +17,9 @@ extension RecordingFlowController {
     /// 录制停止后的出口：按录屏默认保存行为分流
     /// - 自行选择保存路径：在 helper 里弹预览小窗（可看可丢弃），点「保存…」再弹 NSSavePanel
     /// - 直接保存到目录：按视频格式直接存到默认保存目录（重名自动 -2/-3）
-    /// - 复制到剪贴板：按视频格式写入剪贴板并删掉临时文件
-    func showPreview(_ result: RecordingResult, preferences: RecordingOutputPreferences? = nil) {
+    /// - 复制到剪贴板：按视频格式写入剪贴板并删掉临时文件（读文件 / 写剪贴板走异步，不占主线程）
+    @MainActor
+    func showPreview(_ result: RecordingResult, preferences: RecordingOutputPreferences? = nil) async {
         let preferences = preferences ?? RecordingOutputPreferencesStore.load()
         switch preferences.saveBehavior {
         case .chooseSaveLocation:
@@ -26,7 +27,7 @@ extension RecordingFlowController {
         case .saveToDirectory:
             saveDirectly(result, preferences: preferences)
         case .copyToClipboard:
-            copyToClipboard(result, preferences: preferences)
+            await copyToClipboard(result, preferences: preferences)
         }
     }
 
@@ -134,9 +135,12 @@ extension RecordingFlowController {
     }
 
     /// 复制到剪贴板（完成后删掉临时文件）
-    private func copyToClipboard(_ result: RecordingResult, preferences: RecordingOutputPreferences) {
+    /// 读文件（内存映射）/ 写剪贴板走异步：`stopRecording` 的收尾 Task 在 await 期间保持 `isFinishing`，
+    /// 顺序与旧同步版一致（复制成功 → 删临时文件 → 轻提示；失败保留临时文件 + 报错）
+    @MainActor
+    private func copyToClipboard(_ result: RecordingResult, preferences: RecordingOutputPreferences) async {
         do {
-            try RecordingOutput.copyToPasteboard(result.url, format: preferences.videoFormat)
+            try await RecordingOutput.copyToPasteboardAsync(result.url, format: preferences.videoFormat)
             try? FileManager.default.removeItem(at: result.url)
             recordingFlowLogger.info("录屏已复制到剪贴板：\(result.url.lastPathComponent, privacy: .public)")
             RecordingOutputToastPresenter.shared.show(

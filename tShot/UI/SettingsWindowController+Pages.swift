@@ -532,7 +532,6 @@ extension SettingsWindowController {
             (L10n.t("文字 / 二维码识别", "Text / QR Recognition"), ocrRow, #selector(resetOCRToDefault), resetTitle),
             (L10n.t("取色", "Color picker"), colorPickerRow, #selector(resetColorPickerToDefault), resetTitle)
         ]
-        let schemePopup = self.schemePopup
         let schemes = HotKeySchemeStore.allSchemes()
         let activeID = HotKeySchemeStore.activeSchemeID()
         let saveButton = self.makeResetButton(title: L10n.t("存为我的方案…", "Save as My Scheme…"),

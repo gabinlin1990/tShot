@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### 修复（静态扫描批次 A：数据安全 / 临时文件 / 主线程 I/O / 符号链接 / 工程登记 / 编译与测试警告）
+
+- **B1 · 覆盖保存写失败且还原也失败时不再删掉原文件备份**（`Domain/ScreenshotOutput.swift` `installDirect`）：照 `RecordingOutput.install` 的 `keepBackup` 做法 —— 回滚 `moveItem(备份 → 目标)` 失败时保留备份（`defer` 不再无条件删），错误文案复用既有「还原原文件失败（%@），原文件备份保留在：%@」并给出真实备份路径；`fileManager` / `chunkWriter` 可注入。单测：注入写到一半失败 + 还原 moveItem 失败 → 备份仍在容器临时目录、内容是旧文件、错误文案带路径、半成品已删；还原成功 → 旧文件还原、备份删除无残留。
+- **B2 · 选字请求写入失败不再泄漏私有工作目录**（新增 `Domain/LiveTextRequestWorkDirectory.swift`（`LiveTextRequestFiles` 扩展，不动请求文件读写本身）+ `Flows/LiveTextFlowController.swift`）：新增 `createWorkDirectoryAndWriteRequest`（建 0700 目录 + 写请求，写请求抛错时删掉刚建的目录），`start()` 改走它；`makeDirectory` / `write` 可注入。新文件登记到 `scripts/test.sh` 与 `tShot.xcodeproj/project.xcproj`（`tShotTests/compile-sources`）。单测覆盖失败删目录 / 建目录失败不写 / 成功保留。
+- **B3 · 启动 / 退出清理覆盖选字与 OCR 私有工作目录**（`Domain/RecordingOutput.swift` `PrivateTemporaryFiles` + `App/AppDelegate.swift`）：新增 `workDirectoryPrefixes`（`tshot-livetext-` / `tshot-ocr-`，确认 OCR 实际前缀为 `tshot-ocr-<UUID>`）；`cleanupStale` 现在也删超过 24 小时、前缀后为合法 UUID、且本身是普通目录（不是符号链接 / 文件）的工作目录（递归删我们创建的临时文件），不跟链、不匹配的非 UUID 目录与同前缀普通文件不动；退出时 `cleanupWorkDirectories(olderThan: 0)` 只清工作目录，**不**清 `tshot-backup-*` / `tshot-replace-*`（还原失败时有意保留的备份不能误删）。
+- **R1 · 编辑窗 / 录屏预览的主线程同步编码写盘 / 剪贴板搬后台**：
+  - `Domain/ScreenshotOutput.swift` 新增 `writeAsync` / `autoSaveAsync`（后台队列做导出装饰 + 编码 + 写盘 / security-scoped 访问）；`Domain/ShelfStore.swift` 新增 `updateDocumentAsync`（PNG 编码 + 两阶段写盘在后台，索引读改写仍由 `writeLock` 串行化）；`Domain/RecordingOutput.swift` 新增 `copyToPasteboardAsync`（文件读取 / 内存映射在后台，写剪贴板回主线程）。
+  - `Flows/DocumentEditFlowController.swift`：`handleSave` / `handleConfirm` / `handleCopy` / `handlePin` / `autoSave` / `performSaveToDirectoryOutput` / 贴图会话 `handlePinSave` / `handlePinCopy` 全部改成后台编码写盘 → 主线程收尾（关闭窗口、`notify`、错误提示顺序与旧同步版一致）；加 `isPerformingOutput` 挡住异步期间重复确认 / 保存 / 贴图 / 复制；`closeEditorIfCurrent` 只关仍是原来那个编辑窗（期间用户取消 / 换窗不误关）；`ShelfStore` 更新失败提示 / 写失败不更新暂存等原有分支保留。
+  - `Flows/RecordingFlowController+Preview.swift` + `RecordingFlowController.swift`：`showPreview` / `copyToClipboard` 改 `@MainActor async`，`await self.showPreview(...)` 期间 `isFinishing` 保持为 true（顺序 / 失败保留临时文件 + 报错 / 成功删临时文件 + 轻提示不变）。
+- **建议项**：
+  - `ScreenshotOutput.installDirect` 与 `RecordingOutput.install` 覆写目标前 `lstat` 拒绝符号链接、`open` 加 `O_NOFOLLOW`（不跟链、不读也不改链接指向的文件；单测覆盖）。
+  - `ScreenshotOutput.writeToPasteboard` 检查 `clearContents()` / `setData` 返回值，失败抛 `OutputError.writeFailed`（复用既有「无法清空剪贴板」「无法写入剪贴板（%@）」文案，不静默报「已复制」）；`copyToPasteboardAsync` / 同步版都会抛错；`clear` / `write` 可注入单测。
+  - `ScreenshotOutput.setPasteboardData` 的 `unsafeBitCast` 保留：仓库无 ObjC / 桥接头文件，Swift `Data` 参数会把 `NSData` 桥接成新的包装对象（无法保证零拷贝，会退回每张 4K 截图 ~12MB 拷贝 + 内存不回落的问题）；保持现状并记录原因。
+  - `scripts/release.sh`：`gitee_check` 临时文件改由 `GITEE_CHECK_TMP` 跟踪并纳入 EXIT trap 清理（`bash -n` 通过）。
+  - `tShot.xcodeproj/project.xcproj`：补登记 `tShot/Capabilities/Recording/CameraPolicy.swift`（修复 `xcodebuild build-for-testing` / `analyze` / Xcode ⌘U 找不到 `CameraRecordingPolicy` 等 19 条编译错）与新增的 `tShot/Domain/LiveTextRequestWorkDirectory.swift` 到 `tShotTests/compile-sources`。
+  - 编译 warning 清零：`ScreenshotOutput.copyToPasteboardAsync` 用 `EncodedPayloads` Sendable 盒（不再在 `@Sendable` 闭包捕获裸 `NSData` / 元组）；`ScreenRegionStreamCapturer` 启动看门狗的 `sampleQueue.async` 改用 `WeakSendableBox`；`LiveTextHelper` 本地键盘监听返回 `NSEvent?` 用 `LiveTextEventBox` 跨 `MainActor.assumeIsolated`；删掉未使用的 `index`（`CaptureFlowController`）与 `schemePopup`（`SettingsWindowController+Pages`）。
+  - 测试 warning：`RecordHelperTests` / `HelperWriteChannelTests` 异步上下文里的 `NSLock.lock/unlock` 改 `withLock`；`ExportColorSpaceTests` / `ExportDecorationTests` 的 `withUnsafeMutableBytes` 返回值 `_ =`。
+- **测试**：`OutputTests` 24 → 44、`OutputFormatTests` 295 → 321、`LiveTextTests` 367 → 374、`ShelfStoreTests` 291 → 296；全量 98 组 / 13423 → 13481 项，`bash scripts/test.sh --check-docs` 全绿。`docs/TESTING.md` 同步。未实机（禁 GUI）：DocumentEditFlowController / RecordingFlowController+Preview 的异步 UI 收尾路径只编译 + 逻辑层验证，无真机拖拽 / 保存操作验证。
+
 ## [1.0.84] - 2026-12-30
 
 ### 修复（勾选摄像头画中画但本机没有 / 摄像头不可用时：录屏照常继续，不再静默丢画中画或白弹权限）
