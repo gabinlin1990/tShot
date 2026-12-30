@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### 修复（沙盒下「另存为…」弹「保存失败：无法创建临时文件」：写文件不再在目标同目录建兄弟临时文件）
+
+- **现象**（#99 真机验收发现）：贴图右键 / ⌘S「另存为…」→ 保存到桌面（NSSavePanel 默认目录）→ 弹「保存失败：保存文件失败：无法创建临时文件。」，桌面无文件。只是保存面板选中的是「单个文件 URL」授权时必然触发，所有走 `ScreenshotOutput.write` 的另存路径都受影响（贴图另存、状态栏「最近截图」暂存条目的保存、截图画布「保存」、长截图「保存」、文档编辑「保存」/ 贴图保存）。
+- **根因**：`ScreenshotOutput.write` 旧实现先在同一目录建兄弟临时文件 `.tshot-write-<uuid>.tmp`（`open(O_EXCL)`）再用 `moveItem` / `replaceItemAt` 换到目标。App Sandbox（`user-selected` 单文件授权）只授予保存面板选中那一个文件 URL 的写权限，在同目录新建兄弟文件被拒 → `createPrivateTemporaryFile` 返回 false → 抛「无法创建临时文件。」。
+- **修复**：`write` 改成「容器临时目录编码 + 直接写目标 URL」，两步都不在目标目录建兄弟文件：
+  1. 用 ImageIO 把整张图编码到 `FileManager.default.temporaryDirectory`（App 容器 tmp，始终可写）的 `tshot-write-<uuid>.tmp`（仍 0600 独占 `O_EXCL|O_NOFOLLOW` 预建，编码缓冲不经过进程堆、不分整幅到内存 `Data`）；
+  2. `installDirect` 把暂存文件直接流式写入目标 URL 本身（`open(O_WRONLY|O_CREAT|O_TRUNC)`，新文件 0600，覆盖时保留原权限），256KB 分块 `write` 循环（处理短写 / EINTR），失败抛 `OutputError.writeFailed`。
+  - 失败清理与回滚：目标原本不存在 → 删掉写了一半的目标；目标已存在 → 先把原文件备份到容器临时目录，写/截断失败时把原文件还原回去（还原也失败时至少删掉半成品）；连旧文件备份不了就直接拒绝写入、不碰旧文件；目标是目录时直接抛错不删目录。暂存 / 备份文件都在 `defer` 里删掉。
+  - 受影响路径统一走这一条安全写法（`write` 签名不变）：`PinWindowController.saveImage`、`AppDelegate+Menu.shelfSave`、`CaptureOutputWork.writeImage`（截图 / 长截图另存）、`DocumentEditFlowController`（保存 / 贴图保存）、`autoSave`、`LongCaptureHelper.handleExport`（私有工作目录，照常可用）。编码仍只用 ImageIO、装饰（`ExportDecorator.decorate`）在调用方、格式 / 质量参数不变。
+  - 未改：`RecordingOutput.install` 在「覆盖已存在目标」时同样会在目标同目录建 `.tshot-replace-*.tmp`（同类沙盒隐患，录屏另存到已存在文件时可能同样被拒），本轮只修 `ScreenshotOutput.write`，录屏那条另行处理。
+- **测试**：`Tests/Domain/OutputTests.swift` 15 → 24 项：新增新建 0600 + 内容 = `pngData`、成功 / 覆盖后目标目录只有成品无兄弟临时文件、**沙盒单文件授权模拟**（目标目录 0555 禁建任何文件、只允许改已存在目标文件本身 → 写入仍成功且目录无新增文件；对照探针确认该目录里建兄弟文件会被拒）、覆盖已存在目标、目标不可写（0444）抛 `writeFailed` 且旧文件原样保留、目标是目录抛错且不删目录、容器临时目录不残留 `tshot-write-*` / `tshot-backup-*`；全量 96 组 / 13200 项，`bash scripts/test.sh --check-docs` 通过。不涉及新文案（9 份 `L10nCatalog*` 条数不变；`无法创建临时文件` 这条文案改为仅用于容器临时目录不可写的兜底）。
+- **真机复测（沙盒 Release 带测试钩子，仓外源码副本构建后临时装入 `/Applications`、测完已还原 v1.0.82）**：#99 复现路径——`tshot://pin-latest`（剪贴板 PNG）建贴图（`--pin-helper`）→ 贴图窗口 ⌘S 弹「保存贴图」面板（默认位置「桌面」）→ 点「保存」→ 桌面出现 `tShot 2026-12-30 15.33.25.png`（107209 B、权限 0600、PNG 591×387、与源图逐字节一致），面板关闭后无「保存失败」弹窗。其余另存入口（截图画布 / 长截图 / 文档编辑 / 状态栏「最近截图」暂存保存 / 覆盖已存在文件）未逐一真机复测——它们与贴图另存共用 `ScreenshotOutput.write` 这一条写法，覆盖 / 失败回滚由单测覆盖。不 push、不合 main。
+
 ### 改进（贴图窗口 1px 细边框改为独立开关「显示边框」，默认关）
 
 - **问题**：贴图窗口表面的 1px 细描边原本只在「取消阴影」时自动出现（当兜底用），用户分不清看到的是边框还是系统阴影，也没法单独关掉。

@@ -10,7 +10,7 @@ enum CaptureOutputWork {
     /// 暂存库写盘串行队列（CaptureFlowController 与 LongCaptureController 共用）
     static let shelfQueue = DispatchQueue(label: "tShot.capture.shelf.write", qos: .utility)
 
-    /// 后台编码并原子写入文件（`ScreenshotOutput.write` 内部 ImageIO 编码 + 临时文件替换）。
+    /// 后台编码并写入文件（`ScreenshotOutput.write` 内部：容器临时目录 ImageIO 编码 → 直接写入目标 URL，不在目标同目录建兄弟临时文件）。
     /// 写盘前按当前「导出装饰」设置套装饰（默认 `.none` 直接返回原图；只影响写文件，剪贴板 / 贴图 / 暂存不变）。
     static func writeImage(_ image: CGImage, to url: URL,
                            format: ImageFormat, quality: ImageQuality) async throws {

@@ -115,9 +115,17 @@ func runScreenshotOutputTests() -> Int {
         tb.expect(false, "应抛 OutputError，实际 \(type(of: error))")
     }
 
-    // 临时文件 0600 + 写后 / 失败后都不留 .tshot-write-* 残留
+    // 写入：不在目标同目录建兄弟临时文件（沙盒 user-selected 单文件授权只允许写目标文件本身）
+    //      新建 0600 / 覆盖旧文件 / 失败回滚 / 容器临时目录不留暂存文件
+    let tmpDirPath = FileManager.default.temporaryDirectory.path
+    func stagingLeftovers() -> Set<String> {
+        Set(((try? FileManager.default.contentsOfDirectory(atPath: tmpDirPath)) ?? [])
+            .filter { $0.hasPrefix("tshot-write-") || $0.hasPrefix("tshot-backup-") })
+    }
+    let stagingBefore = stagingLeftovers()
+
     let outRoot = FileManager.default.temporaryDirectory
-        .appendingPathComponent("tshot-write-test-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("tshot-out-test-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: outRoot, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: outRoot) }
     let isolatedOut = outRoot.appendingPathComponent("fresh.png")
@@ -125,27 +133,92 @@ func runScreenshotOutputTests() -> Int {
         try ScreenshotOutput.writePNG(image, to: isolatedOut)
         let attrs = try FileManager.default.attributesOfItem(atPath: isolatedOut.path)
         tb.expectEqual((attrs[.posixPermissions] as? NSNumber)?.intValue ?? -1, 0o600,
-                       "原子写入成品权限 0600（临时文件 0600 生效）")
-        let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: outRoot.path)) ?? [])
-            .filter { $0.hasPrefix(".tshot-write-") }
-        tb.expectEqual(leftovers.count, 0, "写入成功后不留 .tshot-write-* 临时文件")
+                       "新建目标成品权限 0600（与旧实现 0600 临时文件成品一致）")
+        tb.expectEqual(try Data(contentsOf: isolatedOut), png, "新建目标内容 = pngData")
+        let siblings = ((try? FileManager.default.contentsOfDirectory(atPath: outRoot.path)) ?? [])
+            .sorted().joined(separator: ",")
+        tb.expectEqual(siblings, "fresh.png", "写入成功后目标目录只有成品本身，无兄弟临时文件")
     } catch {
         tb.expect(false, "隔离目录写 PNG 不应抛错：\(error)")
     }
-    let blockedTarget = outRoot.appendingPathComponent("blocked.png")
-    try? Data([0x01]).write(to: blockedTarget)
-    _ = blockedTarget.path.withCString { chflags($0, UInt32(UF_IMMUTABLE)) }
-    var blockedThrew = false
+
+    // 覆盖已存在的目标：内容替换成新的 pngData，目标目录仍只有成品一个文件
+    let overwriteTarget = outRoot.appendingPathComponent("overwrite.png")
+    try? Data([0x01, 0x02, 0x03]).write(to: overwriteTarget)
     do {
-        try ScreenshotOutput.writePNG(image, to: blockedTarget)
+        try ScreenshotOutput.writePNG(image, to: overwriteTarget)
+        tb.expectEqual(try Data(contentsOf: overwriteTarget), png, "覆盖写入后内容 = pngData")
+        let siblings = ((try? FileManager.default.contentsOfDirectory(atPath: outRoot.path)) ?? [])
+            .sorted().joined(separator: ",")
+        tb.expectEqual(siblings, "fresh.png,overwrite.png", "覆盖写入后目标目录无兄弟临时文件")
     } catch {
-        blockedThrew = true
+        tb.expect(false, "覆盖写入不应抛错：\(error)")
     }
-    _ = blockedTarget.path.withCString { chflags($0, 0) }
-    tb.expect(blockedThrew, "目标不可替换时写入失败抛错")
-    let blockedLeftovers = ((try? FileManager.default.contentsOfDirectory(atPath: outRoot.path)) ?? [])
-        .filter { $0.hasPrefix(".tshot-write-") }
-    tb.expectEqual(blockedLeftovers.count, 0, "写入失败后清理 .tshot-write-* 临时文件")
+
+    // 模拟 App Sandbox 单文件授权：目标目录不允许新建任何文件（0555），只允许改已存在的目标文件本身
+    let sandboxRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tshot-sandbox-dir-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: sandboxRoot, withIntermediateDirectories: true)
+    defer {
+        _ = sandboxRoot.path.withCString { chmod($0, 0o755) }
+        try? FileManager.default.removeItem(at: sandboxRoot)
+    }
+    let sandboxTarget = sandboxRoot.appendingPathComponent("authorized.png")
+    try? Data([0x01]).write(to: sandboxTarget)
+    _ = sandboxRoot.path.withCString { chmod($0, 0o555) }
+    let deniedProbe = sandboxRoot.appendingPathComponent(".tshot-write-probe.tmp")
+    tb.expect((try? Data([0x00]).write(to: deniedProbe)) == nil,
+              "对照：目标目录不可新建文件时写兄弟临时文件被拒（复现沙盒单文件授权限制）")
+    do {
+        try ScreenshotOutput.writePNG(image, to: sandboxTarget)
+        tb.expectEqual(try Data(contentsOf: sandboxTarget), png,
+                       "只允许写目标文件本身（同目录禁建文件）时另存成功")
+        let siblings = ((try? FileManager.default.contentsOfDirectory(atPath: sandboxRoot.path)) ?? [])
+            .sorted().joined(separator: ",")
+        tb.expectEqual(siblings, "authorized.png", "单文件授权场景目标目录无新增文件")
+        // 同目录无法建文件 → 只能直接写目标；旧的「同目录 .tshot-write-*.tmp」写法在这会必失败
+    } catch {
+        tb.expect(false, "单文件授权场景写 PNG 不应抛错：\(error)")
+    }
+
+    // 失败：已存在目标不可写（0444）→ 抛 writeFailed，旧文件原样保留（不被截断/删除）
+    let readOnlyTarget = outRoot.appendingPathComponent("readonly.png")
+    try? Data([0x01]).write(to: readOnlyTarget)
+    _ = readOnlyTarget.path.withCString { chmod($0, 0o444) }
+    var readOnlyError: ScreenshotOutput.OutputError?
+    do {
+        try ScreenshotOutput.writePNG(image, to: readOnlyTarget)
+    } catch let error as ScreenshotOutput.OutputError {
+        readOnlyError = error
+    } catch {
+        readOnlyError = nil
+    }
+    if case .writeFailed? = readOnlyError {
+        tb.expect(true, "目标不可写抛 OutputError.writeFailed")
+    } else {
+        tb.expect(false, "目标不可写应抛 OutputError.writeFailed，实际 \(String(describing: readOnlyError))")
+    }
+    _ = readOnlyTarget.path.withCString { chmod($0, 0o644) }
+    tb.expectEqual(try? Data(contentsOf: readOnlyTarget), Optional(Data([0x01])),
+                   "写入失败后旧目标原样保留（未被截断成半成品）")
+
+    // 失败：目标是已存在的目录 → 抛错且不能把目录当半成品删掉
+    let dirTarget = outRoot.appendingPathComponent("folder.png", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dirTarget, withIntermediateDirectories: true)
+    var dirTargetThrew = false
+    do {
+        try ScreenshotOutput.writePNG(image, to: dirTarget)
+    } catch {
+        dirTargetThrew = true
+    }
+    var dirFlag: ObjCBool = false
+    tb.expect(dirTargetThrew, "目标是目录时写入失败抛错")
+    tb.expect(FileManager.default.fileExists(atPath: dirTarget.path, isDirectory: &dirFlag) && dirFlag.boolValue,
+              "失败清理不会误删已存在的目录")
+
+    // 容器临时目录不留暂存 / 备份文件（成功、覆盖、失败路径都要清干净）
+    tb.expectEqual(stagingLeftovers().subtracting(stagingBefore).count, 0,
+                   "不残留 tshot-write-* / tshot-backup-* 暂存文件")
 
     // MARK: 4) 剪贴板：PNG + TIFF 两份
 
