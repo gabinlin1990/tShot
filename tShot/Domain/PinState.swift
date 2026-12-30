@@ -34,6 +34,33 @@ enum PinShadowStore {
     }
 }
 
+/// 贴图 1px 细边框开关的持久化（最后一张的状态，新贴图沿用；默认关）
+enum PinBorderStore {
+    static let defaultsKey = "tShot.pin.border"
+
+    static func load(from defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: defaultsKey) != nil else { return false }
+        return defaults.bool(forKey: defaultsKey)
+    }
+
+    static func save(_ on: Bool, to defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: defaultsKey)
+    }
+
+    static func clear(_ defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: defaultsKey)
+    }
+}
+
+/// 贴图 1px 细边框是否绘制：独立开关，默认关；只看「显示边框」，与阴影无关
+/// （旧行为是「取消阴影」时顺手补一圈细描边兜底，现改为互不牵连）。
+enum PinBorder {
+    static func isVisible(shadowOn: Bool, borderOn: Bool) -> Bool {
+        _ = shadowOn
+        return borderOn
+    }
+}
+
 /// 贴图「选字模式」开关的持久化：首次默认关，记住上一次的选择（全局设置）
 enum PinTextSelectionStore {
     static let defaultsKey = "tShot.pin.textSelection"
@@ -101,6 +128,8 @@ enum PinMenuAction: Equatable {
     case flipVertical
     case saveToShelf
     case toggleShadow
+    /// 贴图 1px 细边框开关（独立于阴影；默认关）
+    case toggleBorder
     /// 不透明度子菜单档位（0.2–1.0）
     case opacity(CGFloat)
     case clickThrough
@@ -132,6 +161,8 @@ struct PinMenuItem: Equatable {
 /// 右键菜单的当前上下文
 struct PinMenuContext: Equatable {
     var shadowOn: Bool
+    /// 是否显示 1px 细边框（独立开关，默认关）
+    var borderOn: Bool = false
     var isClickThrough: Bool
     var opacity: CGFloat
     var textSelectionOn: Bool
@@ -153,6 +184,12 @@ enum PinMenuModel {
     static func shadowTitle(shadowOn: Bool) -> String {
         shadowOn ? L10n.t("取消阴影（H）", "Hide Shadow (H)")
                  : L10n.t("恢复阴影（H）", "Show Shadow (H)")
+    }
+
+    /// 右键菜单的标题：「显示边框」→「隐藏边框」（滑块勾选当前是否画边框）
+    static func borderTitle(borderOn: Bool) -> String {
+        borderOn ? L10n.t("隐藏边框", "Hide Border")
+                : L10n.t("显示边框", "Show Border")
     }
 
     /// 从文件打开项标题：按住 Option → 作为新钉图打开
@@ -200,6 +237,9 @@ enum PinMenuModel {
 
         items.append(PinMenuItem(kind: .action(.toggleShadow), title: shadowTitle(shadowOn: c.shadowOn),
                                  checked: c.shadowOn))
+
+        items.append(PinMenuItem(kind: .action(.toggleBorder), title: borderTitle(borderOn: c.borderOn),
+                                 checked: c.borderOn))
 
         var opacityItems: [PinMenuItem] = []
         for preset in PinOpacity.presets {

@@ -356,7 +356,7 @@ func runExportDecorationTests() -> Int {
         }
         tb.expect(allDistinct, "\(lang) 导出装饰主文案不是英文回退")
     }
-    tb.expectEqual(L10nCatalog.keyCount(for: "ja"), 1069, "译文条目数 1035 → 1069（胶囊条交互收敛 12 条 + OCR 面板交互收敛 9 条 + 截图选字 13 条）")
+    tb.expectEqual(L10nCatalog.keyCount(for: "ja"), 1071, "译文条目数 1035 → 1071（胶囊条交互收敛 12 条 + OCR 面板交互收敛 9 条 + 截图选字 13 条 + 贴图边框 2 条）")
 
     if tb.failures == 0 {
         print("✅ 导出装饰 \(tb.checks) 项断言全部通过")
