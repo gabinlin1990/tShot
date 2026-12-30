@@ -68,6 +68,8 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     private var optionDragStart: (mouse: CGPoint, origin: CGPoint)?
     /// 按住的方向键集合（可多键同时按形成斜向）
     private var arrowDirections: PinMoveDirection = []
+    /// 方向键 / 八向盘微调的不足 1 点余量（窗口原点只能落在整数点，见 `PinMoveAccumulator`）
+    private var moveAccumulator = PinMoveAccumulator()
 
     init(image: CGImage, pointSize: CGSize, frame: CGRect,
          inShelf: Bool = false, shadowOn: Bool? = nil, textSelectionOn: Bool? = nil) {
@@ -539,9 +541,13 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
 
     private func moveWindow(by delta: CGPoint) {
         guard let window else { return }
+        // 窗口原点只能是整数点（`setFrameOrigin` 对小数向下取整）：Retina 2x 下「1 屏幕像素 = 0.5pt」
+        // 要先在累加器里攒成整点再移，否则 +0.5pt 原地不动（↑ / → 没反应）、−0.5pt 跳 1pt（↓ / ← 走两步）
+        let step = moveAccumulator.take(delta)
+        guard step != .zero else { return }
         var origin = window.frame.origin
-        origin.x += delta.x
-        origin.y += delta.y
+        origin.x += step.x
+        origin.y += step.y
         window.setFrameOrigin(origin)
         repositionControlPanel()
     }

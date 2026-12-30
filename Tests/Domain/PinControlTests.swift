@@ -213,6 +213,88 @@ func runPinControlTests() -> Int {
                    CGPoint(x: -0.5, y: -0.5), "方向盘左下 = 斜向 -0.5pt")
 
     // ============================================================
+    // MARK: 2b) 微调累加器：不足 1 点的步长攒成整点再移窗口（修「只能往下和往左」）
+    // ============================================================
+    // AppKit 的窗口 frame 原点是整数点（setFrameOrigin 向下取整），直接把 0.5pt 交给窗口：
+    // +0.5 回读原地不动（↑ / → 没反应）、−0.5 回读 −1（↓ / ← 一次跳 2 屏幕像素）。先固定这个前提：
+    func appKitReadback(_ origin: CGFloat, step: CGFloat) -> CGFloat { (origin + step).rounded(.down) }
+    tb.expectEqual(appKitReadback(100, step: 0.5), 100, "修复前 ↑/→：100 + 0.5 向下取整回 100（原地不动）")
+    tb.expectEqual(appKitReadback(100, step: -0.5), 99, "修复前 ↓/←：100 − 0.5 向下取整成 99（一次跳 2 像素）")
+
+    let upStep = PinMovement.translation(for: [.up], screenScale: 2)
+    var upAcc = PinMoveAccumulator()
+    tb.expectEqual(upAcc.take(upStep), .zero, "↑ 第一次 0.5pt：攒着不动")
+    tb.expectEqual(upAcc.take(upStep), CGPoint(x: 0, y: 1), "↑ 第二次凑够 +1pt")
+    tb.expectEqual(upAcc.remainder, .zero, "凑够整点后余量清零")
+
+    let rightStep = PinMovement.translation(for: [.right], screenScale: 2)
+    var rightAcc = PinMoveAccumulator()
+    tb.expectEqual(rightAcc.take(rightStep), .zero, "→ 第一次攒着")
+    tb.expectEqual(rightAcc.take(rightStep), CGPoint(x: 1, y: 0), "→ 第二次凑够 +1pt（右移曾经没反应）")
+
+    let downStep = PinMovement.translation(for: [.down], screenScale: 2)
+    var downAcc = PinMoveAccumulator()
+    tb.expectEqual(downAcc.take(downStep), .zero, "↓ 第一次攒着（不再一次跳 1pt）")
+    tb.expectEqual(downAcc.take(downStep), CGPoint(x: 0, y: -1), "↓ 第二次 −1pt")
+
+    let leftStep = PinMovement.translation(for: [.left], screenScale: 2)
+    var leftAcc = PinMoveAccumulator()
+    tb.expectEqual(leftAcc.take(leftStep), .zero, "← 第一次攒着")
+    tb.expectEqual(leftAcc.take(leftStep), CGPoint(x: -1, y: 0), "← 第二次 −1pt")
+
+    for pad in PinPadDirection.allCases {
+        var acc = PinMoveAccumulator()
+        let step = PinMovement.translation(for: pad.directions, screenScale: 2)
+        var total = CGPoint.zero
+        for _ in 0..<4 {
+            let d = acc.take(step)
+            total.x += d.x
+            total.y += d.y
+        }
+        tb.expectEqual(total, CGPoint(x: step.x * 4, y: step.y * 4), "\(pad) 按 4 次 = 4 屏幕像素（四方向 + 四斜向一致）")
+    }
+
+    var oneX = PinMoveAccumulator()
+    tb.expectEqual(oneX.take(PinMovement.translation(for: [.up], screenScale: 1)), CGPoint(x: 0, y: 1),
+                   "1x 屏 ↑ 一次就 1pt")
+
+    var cancel = PinMoveAccumulator()
+    tb.expectEqual(cancel.take(CGPoint(x: 0, y: 0.5)), .zero, "↑ 半格")
+    tb.expectEqual(cancel.take(CGPoint(x: 0, y: -0.5)), .zero, "↓ 半格抵消")
+    tb.expectEqual(cancel.remainder, .zero, "抵消后余量归零")
+    tb.expectEqual(cancel.take(CGPoint(x: 0, y: 0.5)), .zero, "再 ↑ 仍是半格")
+    tb.expectEqual(cancel.take(CGPoint(x: 0, y: 0.5)), CGPoint(x: 0, y: 1), "再 ↑ 凑够 +1")
+
+    var diag = PinMoveAccumulator()
+    let diagStep = PinMovement.translation(for: [.up, .right], screenScale: 2)
+    tb.expectEqual(diag.take(diagStep), .zero, "右上第一次攒着")
+    tb.expectEqual(diag.take(diagStep), CGPoint(x: 1, y: 1), "右上第二次 (1, 1)")
+
+    var third = PinMoveAccumulator()
+    tb.expectEqual(third.take(CGPoint(x: 0, y: 1.0 / 3)), .zero, "1/3 第一次")
+    tb.expectEqual(third.take(CGPoint(x: 0, y: 1.0 / 3)), .zero, "1/3 第二次")
+    tb.expectEqual(third.take(CGPoint(x: 0, y: 1.0 / 3)), CGPoint(x: 0, y: 1), "1/3 第三次凑够 1pt（浮点误差不吞）")
+
+    var bad = PinMoveAccumulator()
+    tb.expectEqual(bad.take(CGPoint(x: CGFloat.nan, y: 1)), .zero, "NaN 忽略")
+    tb.expectEqual(bad.remainder, .zero, "NaN 不污染余量")
+    tb.expectEqual(bad.take(CGPoint(x: 0.5, y: CGFloat.infinity)), .zero, "inf 忽略")
+    tb.expectEqual(bad.remainder, .zero, "inf 不污染余量")
+
+    var resetAcc = PinMoveAccumulator()
+    _ = resetAcc.take(CGPoint(x: 0.5, y: 0.5))
+    resetAcc.reset()
+    tb.expectEqual(resetAcc.remainder, .zero, "reset 清零")
+    tb.expectEqual(resetAcc.take(CGPoint(x: 0.5, y: 0)), .zero, "reset 后从头攒")
+
+    var fixedY: CGFloat = 100
+    var fixedAcc = PinMoveAccumulator()
+    for _ in 0..<6 {
+        fixedY += fixedAcc.take(PinMovement.translation(for: [.up], screenScale: 2)).y
+    }
+    tb.expectEqual(fixedY, 103, "修复后 ↑ 按 6 次 = 6 屏幕像素 = 3pt")
+
+    // ============================================================
     // MARK: 3) 旋转 / 翻转：尺寸与坐标 + 像素方向
     // ============================================================
 
