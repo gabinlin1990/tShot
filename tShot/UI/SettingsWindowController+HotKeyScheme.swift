@@ -15,11 +15,24 @@ extension SettingsWindowController {
 
     /// 手动改键（录制 / 单槽恢复默认）：注册成功才记入方案状态（自定义改动自动进「我的快捷键」）
     func applyManualHotKeyChange(_ config: HotKeyConfig, slot: HotKeySlot) -> String? {
-        if let failure = applyHotKeyChange(config, slot: slot) { return failure }
+        if applyHotKeyChange(config, slot: slot) != nil {
+            // 注册失败：按当前整套绑定归类真实原因（与同方案某槽位撞键 / macOS 系统保留 /
+            // Carbon 注册被拒才说「可能被其他 App 占用」），不再一律写「被其他 App 占用」
+            return HotKeyConflict.changeFailureMessage(slot: slot, config: config, in: currentAllConfigs())
+        }
         HotKeySchemeStore.recordManualEdit(slot: slot, config: config)
         refreshSchemeControls()
         refreshSchemeConflictMarks()
         return nil
+    }
+
+    /// 把设置窗前置、滚到对应槽位的录制框可见，并把键盘焦点（第一响应者）落到它上面。
+    /// 「去改键」与方案切换失败回滚后调用。
+    func focusHotKeyRecorder(slot: HotKeySlot) {
+        guard let recorder = recorderStorage[slot] else { return }
+        window?.makeKeyAndOrderFront(nil)
+        recorder.scrollToVisible(recorder.bounds)
+        window?.makeFirstResponder(recorder)
     }
 
     // MARK: - 冲突体检
@@ -80,12 +93,13 @@ extension SettingsWindowController {
             _ = activateScheme(candidate, focusFirstIssue: false)
             return
         }
-        let lines = HotKeyConflict.describe(found)
+        let summary = HotKeyConflict.confirmationSummary(for: found)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = L10n.t("切换「%@」前发现冲突", "Switching to “%@” found conflicts",
-                                   HotKeySchemeStore.displayName(of: candidate))
-        alert.informativeText = lines.joined(separator: "\n")
+        alert.messageText = HotKeyConflict.switchConflictTitle(
+            schemeName: HotKeySchemeStore.displayName(of: candidate),
+            conflictCount: summary.count)
+        alert.informativeText = summary.lines.joined(separator: "\n")
         alert.addButton(withTitle: L10n.t("取消", "Cancel"))            // 首个 = 默认按钮（最安全）
         alert.addButton(withTitle: L10n.t("仍要切换", "Switch Anyway"))
         alert.addButton(withTitle: L10n.t("去改键", "Edit Keys"))
@@ -101,7 +115,8 @@ extension SettingsWindowController {
         }
     }
 
-    /// 整套应用某方案：逐槽注册（全部成功才切 active）；任一处注册失败自动回滚已改的槽位并提示
+    /// 整套应用某方案：逐槽注册（全部成功才切 active）；任一处注册失败自动回滚已改的槽位并提示。
+    /// `focusFirstIssue`（「去改键」）：失败 → 把焦点落到失败槽位的录制框；成功 → 落到目标方案第一个冲突槽位。
     @discardableResult
     func activateScheme(_ scheme: HotKeyScheme, focusFirstIssue: Bool) -> Bool {
         cancelHotKeyRecording()
@@ -111,11 +126,26 @@ extension SettingsWindowController {
         guard outcome.success else {
             refreshSchemeControls()
             refreshSchemeConflictMarks()
+            let failedSlot = outcome.failedSlot
             let failedConfig = outcome.failedConfig ?? .defaultValue
-            let detail = L10n.t("「%@」方案切换失败：%@ 无法注册（可能被其他 App 占用），已恢复原快捷键。",
-                                "Couldn't switch to “%@”: %@ can't be registered (it may be used by another app). Previous shortcuts restored.",
-                                HotKeySchemeStore.displayName(of: scheme), failedConfig.displayString)
+            // 失败原因按目标方案归类（同方案撞键指明撞了哪个槽位 / macOS 系统保留 / 才是被其他 App 占用）
+            let detail: String
+            if let failedSlot {
+                detail = HotKeyConflict.schemeSwitchFailureMessage(
+                    schemeName: HotKeySchemeStore.displayName(of: scheme),
+                    slot: failedSlot, config: failedConfig, in: scheme.bindings)
+            } else {
+                detail = HotKeyConflict.schemeSwitchFailureMessage(
+                    schemeName: HotKeySchemeStore.displayName(of: scheme),
+                    config: failedConfig,
+                    reason: L10n.t("可能被其他 App 占用", "May be used by another app"))
+            }
             presentSchemeAlert(title: L10n.t("方案切换失败", "Scheme Switch Failed"), detail: detail)
+            if focusFirstIssue,
+               let slot = HotKeySchemeApply.editFocusSlot(outcome: outcome,
+                                                          targetIssues: issues(for: scheme.bindings, probe: false)) {
+                focusHotKeyRecorder(slot: slot)
+            }
             return false
         }
         for slot in HotKeySlot.allCases {
@@ -124,8 +154,10 @@ extension SettingsWindowController {
         HotKeySchemeStore.setActive(id: scheme.id)
         refreshSchemeControls()
         refreshSchemeConflictMarks()
-        if focusFirstIssue, let first = issues(for: scheme.bindings, probe: false).first {
-            window?.makeFirstResponder(recorderStorage[first.slot])
+        if focusFirstIssue,
+           let slot = HotKeySchemeApply.editFocusSlot(outcome: outcome,
+                                                      targetIssues: issues(for: scheme.bindings, probe: false)) {
+            focusHotKeyRecorder(slot: slot)
         }
         return true
     }
@@ -138,12 +170,11 @@ extension SettingsWindowController {
         // 保存前同样体检（当前这套是已生效的，不做注册探测以免撞到自己）
         let found = issues(for: bindings, probe: false)
         if !found.isEmpty {
-            let lines = HotKeyConflict.describe(found)
+            let summary = HotKeyConflict.confirmationSummary(for: found)
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = L10n.t("当前快捷键有 %@ 处冲突，仍要保存为方案？",
-                                       "Current shortcuts have %@ conflicts. Save anyway?", String(lines.count))
-            alert.informativeText = lines.joined(separator: "\n")
+            alert.messageText = HotKeyConflict.saveConflictTitle(conflictCount: summary.count)
+            alert.informativeText = summary.lines.joined(separator: "\n")
             alert.addButton(withTitle: L10n.t("取消", "Cancel"))
             alert.addButton(withTitle: L10n.t("仍要保存", "Save Anyway"))
             guard alert.runModal() == .alertSecondButtonReturn else { return }

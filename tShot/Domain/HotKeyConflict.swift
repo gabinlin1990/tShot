@@ -185,6 +185,86 @@ extension HotKeyConflict {
         }
     }
 
+    // MARK: - 失败原因归类（不再一律写「可能被其他 App 占用」）
+
+    /// 某槽位把 `config` 应用到这一套 `bindings` 时注册失败的真实原因（不依赖真实注册）：
+    /// 1) 键位不合规；2) 与同方案另一个槽位撞键（指明撞了谁）；3) 命中 macOS 系统保留；
+    /// 4) 以上都不是 → 只能归为 Carbon 注册被拒（可能被其他 App 占用）。
+    static func failureIssue(slot: HotKeySlot,
+                             config: HotKeyConfig,
+                             in bindings: [HotKeySlot: HotKeyConfig],
+                             registrationStatus: Int32 = 0) -> HotKeyIssue {
+        if !config.isValid {
+            return HotKeyIssue(slot: slot, config: config, kind: .invalidConfig)
+        }
+        if let other = check(candidate: config, slot: slot, all: bindings) {
+            return HotKeyIssue(slot: slot, config: config, kind: .duplicateInScheme(other))
+        }
+        if let id = systemReservedID(for: config) {
+            return HotKeyIssue(slot: slot, config: config, kind: .systemReserved(id))
+        }
+        return HotKeyIssue(slot: slot, config: config, kind: .registrationRejected(registrationStatus))
+    }
+
+    /// 失败提示括号里的原因短语（与 `shortReason` 同一套译文：
+    /// 「与「%@」冲突」/「macOS 系统保留」/「键位不合规」/「可能被其他 App 占用」）
+    static func failureReason(slot: HotKeySlot,
+                              config: HotKeyConfig,
+                              in bindings: [HotKeySlot: HotKeyConfig],
+                              registrationStatus: Int32 = 0) -> String {
+        shortReason(for: failureIssue(slot: slot, config: config, in: bindings,
+                                      registrationStatus: registrationStatus))
+    }
+
+    /// 单槽改键失败提示（录制框红字 / 失败弹窗）：原因按真实情况写
+    static func changeFailureMessage(slot: HotKeySlot,
+                                     config: HotKeyConfig,
+                                     in bindings: [HotKeySlot: HotKeyConfig]) -> String {
+        L10n.t("快捷键 %@ 注册失败（%@），已恢复原快捷键，请换一个组合。",
+               "Couldn't register %@ (%@). Previous shortcut restored; try another combination.",
+               config.displayString, failureReason(slot: slot, config: config, in: bindings))
+    }
+
+    /// 整套方案切换失败提示（已回滚）：指明方案、未能注册的键与真实原因
+    static func schemeSwitchFailureMessage(schemeName: String,
+                                           slot: HotKeySlot,
+                                           config: HotKeyConfig,
+                                           in bindings: [HotKeySlot: HotKeyConfig]) -> String {
+        schemeSwitchFailureMessage(schemeName: schemeName, config: config,
+                                   reason: failureReason(slot: slot, config: config, in: bindings))
+    }
+
+    /// 同上，原因已知时直接拼（归不了类时按「可能被其他 App 占用」）
+    static func schemeSwitchFailureMessage(schemeName: String,
+                                           config: HotKeyConfig,
+                                           reason: String) -> String {
+        L10n.t("「%@」方案切换失败：%@ 无法注册（%@），已恢复原快捷键。",
+               "Couldn't switch to “%@”: %@ can't be registered (%@). Previous shortcuts restored.",
+               schemeName, config.displayString, reason)
+    }
+
+    // MARK: - 冲突确认框的统一口径（N 处 = 去重后的可见清单行数）
+
+    /// 冲突确认框的「N 处冲突」与清单：N 恒等于 `lines.count`（方案内一对重复只算一处）
+    static func confirmationSummary(for issues: [HotKeyIssue]) -> (count: Int, lines: [String]) {
+        let lines = describe(issues)
+        return (lines.count, lines)
+    }
+
+    /// 切换方案前冲突确认框的标题（`conflictCount` = 去重后的清单行数）
+    static func switchConflictTitle(schemeName: String, conflictCount: Int) -> String {
+        L10n.t("切换「%@」前发现 %@ 处冲突",
+               "Switching to “%@” found %@ conflicts",
+               schemeName, String(conflictCount))
+    }
+
+    /// 保存方案前冲突确认框的标题（`conflictCount` = 去重后的清单行数）
+    static func saveConflictTitle(conflictCount: Int) -> String {
+        L10n.t("当前快捷键有 %@ 处冲突，仍要保存为方案？",
+               "Current shortcuts have %@ conflicts. Save anyway?",
+               String(conflictCount))
+    }
+
     /// 冲突清单的每一行（如「录屏 ⌃W — 与「全屏录屏」冲突」）；方案内重复只列一次
     static func describe(_ issues: [HotKeyIssue]) -> [String] {
         var lines: [String] = []

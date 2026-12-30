@@ -37,6 +37,19 @@ final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// 成为 / 失去第一响应者时重画（外部聚焦，如「去改键」后，框要能看出焦点在这）
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { needsDisplay = true }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { needsDisplay = true }
+        return ok
+    }
+
     override func resetCursorRects() {
         super.resetCursorRects()
         addCursorRect(bounds, cursor: isRecording ? .arrow : .pointingHand)
@@ -47,9 +60,10 @@ final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
         // 录制中只认 rejectionText（录制提示优先）；录完 / 未录制时冲突红框继续显示
         let notice: String? = isRecording ? rejectionText : (rejectionText ?? conflictText)
         let isRejected = notice != nil
+        let isFocused = window?.firstResponder === self
         if isRejected {
             NSColor.systemRed.withAlphaComponent(0.16).setFill()
-        } else if isRecording {
+        } else if isRecording || isFocused {
             NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
         } else {
             NSColor.controlBackgroundColor.setFill()
@@ -58,9 +72,9 @@ final class HotKeyRecorderView: NSView, HotKeyRecordingCancellable {
         if isRejected {
             NSColor.systemRed.setStroke()
         } else {
-            (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
+            (isRecording || isFocused ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
         }
-        box.lineWidth = (isRejected || isRecording) ? 2 : 1
+        box.lineWidth = (isRejected || isRecording || isFocused) ? 2 : 1
         box.stroke()
 
         let text: String

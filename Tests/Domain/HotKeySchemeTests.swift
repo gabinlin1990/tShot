@@ -562,6 +562,103 @@ func runHotKeySchemeTests() -> Int {
         tb.expectEqual(calls, [.capture], "首槽失败：只试了第一个槽位")
     }
 
+    // ============================================================
+    // MARK: - 8) 去改键 / 失败原因归类 / 冲突确认框计数口径
+    // ============================================================
+
+    do {
+        let base = HotKeySchemePreset.twoKey.bindings
+        // 真机验收（#104）场景：方案内 capture 与 fullScreen 都绑 ⌃F，colorPicker = ⌃1（系统保留）
+        var dupScheme = base
+        dupScheme[.capture] = cfg(kVK_ANSI_F, controlKey)
+        dupScheme[.fullScreen] = cfg(kVK_ANSI_F, controlKey)
+        dupScheme[.colorPicker] = cfg(kVK_ANSI_1, controlKey)
+        let found = HotKeyConflict.issues(in: dupScheme, probe: nil)
+        tb.expectEqual(found.count, 3, "体检：一对重复报两条 + 一条系统保留 = 3 条 issue")
+        let summary = HotKeyConflict.confirmationSummary(for: found)
+        tb.expectEqual(summary.count, 2, "确认框 N = 去重后清单行数（一对重复只算一处）")
+        tb.expectEqual(summary.count, summary.lines.count, "N 与清单行数永远一致")
+        tb.expectContains(summary.lines.first ?? "", "截图 ⌃F", "清单第一行是截图槽位")
+        tb.expectContains(summary.lines.first ?? "", "与「全屏截图」冲突", "清单第一行指明撞了哪个槽位")
+        tb.expectEqual(summary.lines.count, 2, "清单两行：重复一行 + 系统保留一行")
+        let secondLine = summary.lines.count > 1 ? summary.lines[1] : ""
+        tb.expectContains(secondLine, "取色 ⌃1", "清单第二行是取色槽位")
+        tb.expectContains(secondLine, "macOS 系统保留", "清单第二行是系统保留")
+
+        // 两个标题的处数 = 去重后的清单行数（不再是 issues.count）
+        let switchTitle = HotKeyConflict.switchConflictTitle(schemeName: "冲突测试", conflictCount: summary.count)
+        tb.expectEqual(switchTitle, "切换「冲突测试」前发现 2 处冲突", "切换冲突框标题带去重处数")
+        tb.expect(!switchTitle.contains("3"), "切换冲突框标题不写 3 处")
+        tb.expectEqual(HotKeyConflict.saveConflictTitle(conflictCount: summary.count),
+                       "当前快捷键有 2 处冲突，仍要保存为方案？", "保存冲突框标题带去重处数")
+
+        // 失败原因归类：同方案撞键 → 指明撞了谁（不再一律说「可能被其他 App 占用」）
+        let dupConfig = cfg(kVK_ANSI_F, controlKey)
+        tb.expectEqual(HotKeyConflict.failureReason(slot: .fullScreen, config: dupConfig, in: dupScheme),
+                       "与「截图」冲突", "同方案撞键：原因指明撞的槽位")
+        tb.expectEqual(HotKeyConflict.failureReason(slot: .colorPicker, config: cfg(kVK_ANSI_1, controlKey), in: dupScheme),
+                       "macOS 系统保留", "系统保留键：原因是 macOS 保留")
+        tb.expectEqual(HotKeyConflict.failureReason(slot: .pin, config: cfg(kVK_ANSI_P, controlKey), in: dupScheme),
+                       "可能被其他 App 占用", "无静态冲突时才是可能被其他 App 占用")
+        tb.expectEqual(HotKeyConflict.failureReason(
+            slot: .pin, config: HotKeyConfig(keyCode: UInt32(kVK_ANSI_P), modifiers: 0), in: dupScheme),
+            "键位不合规", "不合规键：原因是键位不合规")
+
+        // 单槽改键失败文案（录制框 / 失败弹窗）：按真实原因
+        let dupMsg = HotKeyConflict.changeFailureMessage(slot: .fullScreen, config: dupConfig, in: dupScheme)
+        tb.expectContains(dupMsg, "⌃F 注册失败", "单槽失败文案带快捷键")
+        tb.expectContains(dupMsg, "与「截图」冲突", "单槽失败文案写出撞键对象")
+        tb.expect(!dupMsg.contains("被其他 App 占用"), "撞键时不再写「可能被其他 App 占用」")
+        tb.expect(!dupMsg.contains("%@"), "单槽失败文案占位符已替换")
+        let reservedMsg = HotKeyConflict.changeFailureMessage(slot: .colorPicker, config: cfg(kVK_ANSI_1, controlKey),
+                                                              in: dupScheme)
+        tb.expect(!reservedMsg.contains("被其他 App 占用"), "系统保留失败时不写「被其他 App 占用」")
+        tb.expectContains(reservedMsg, "macOS 系统保留", "系统保留失败文案写 macOS 保留")
+        let plainMsg = HotKeyConflict.changeFailureMessage(slot: .pin, config: cfg(kVK_ANSI_P, controlKey), in: dupScheme)
+        tb.expectContains(plainMsg, "可能被其他 App 占用", "其它注册失败才写可能被其他 App 占用")
+
+        // 方案切换失败文案：指明方案 + 键 + 原因（#104 的 -9878 自身重复场景）
+        let switchMsg = HotKeyConflict.schemeSwitchFailureMessage(
+            schemeName: "冲突测试", slot: .fullScreen, config: dupConfig, in: dupScheme)
+        tb.expectEqual(switchMsg,
+                       "「冲突测试」方案切换失败：⌃F 无法注册（与「截图」冲突），已恢复原快捷键。",
+                       "方案切换失败文案：写明同方案撞键")
+        tb.expectContains(HotKeyConflict.schemeSwitchFailureMessage(
+            schemeName: "冲突测试", slot: .colorPicker, config: cfg(kVK_ANSI_1, controlKey), in: dupScheme),
+            "（macOS 系统保留）", "方案切换失败文案：系统保留")
+        tb.expectContains(HotKeyConflict.schemeSwitchFailureMessage(
+            schemeName: "冲突测试", slot: .pin, config: cfg(kVK_ANSI_P, controlKey), in: dupScheme),
+            "（可能被其他 App 占用）", "方案切换失败文案：其它注册失败")
+        tb.expectContains(HotKeyConflict.schemeSwitchFailureMessage(
+            schemeName: "冲突测试", config: cfg(kVK_ANSI_P, controlKey),
+            reason: L10n.t("可能被其他 App 占用", "May be used by another app")),
+            "可能被其他 App 占用", "原因已知时的方案切换失败文案")
+
+        // 英文文案（占位符替换正常）
+        L10n.language = .english
+        tb.expectEqual(HotKeyConflict.schemeSwitchFailureMessage(
+            schemeName: "Clash", slot: .fullScreen, config: dupConfig, in: dupScheme),
+            "Couldn't switch to “Clash”: ⌃F can't be registered (Conflicts with Capture). Previous shortcuts restored.",
+            "方案切换失败文案（英）")
+        tb.expect(!HotKeyConflict.changeFailureMessage(slot: .fullScreen, config: dupConfig, in: dupScheme).contains("%@"),
+                  "单槽失败文案（英）占位符已替换")
+        tb.expectEqual(HotKeyConflict.switchConflictTitle(schemeName: "Clash", conflictCount: summary.count),
+                       "Switching to “Clash” found 2 conflicts", "切换冲突框标题（英）")
+        L10n.language = .simplifiedChinese
+
+        // 「去改键」焦点：失败 → 失败槽位；成功 → 目标方案第一个冲突槽位；无冲突 → nil
+        let failedOutcome = HotKeySchemeApply.Outcome(success: false, failedSlot: .fullScreen, appliedSlots: [],
+                                                      rolledBackSlots: [], failedConfig: dupConfig)
+        tb.expectEqual(HotKeySchemeApply.editFocusSlot(outcome: failedOutcome, targetIssues: found), .fullScreen,
+                       "切换失败：焦点落到失败槽位的录制框")
+        let okOutcome = HotKeySchemeApply.Outcome(success: true, failedSlot: nil, appliedSlots: [],
+                                                  rolledBackSlots: [], failedConfig: nil)
+        tb.expectEqual(HotKeySchemeApply.editFocusSlot(outcome: okOutcome, targetIssues: found), .capture,
+                       "切换成功但有冲突：焦点落到第一个冲突槽位")
+        tb.expectEqual(HotKeySchemeApply.editFocusSlot(outcome: okOutcome, targetIssues: []), nil,
+                       "无冲突：不调整焦点")
+    }
+
     L10n.language = .simplifiedChinese
     if tb.failures == 0 {
         print("✅ HotKeyScheme \(tb.checks) 项断言全部通过")

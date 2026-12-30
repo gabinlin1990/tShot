@@ -287,6 +287,14 @@ enum HotKeySchemeApply {
         let failedConfig: HotKeyConfig?
     }
 
+    /// 切换方案后（「去改键」）该把焦点落到哪个槽位的录制框：
+    /// 切换失败 → 失败的那个槽位（回滚后让用户直接改它）；切换成功 → 目标方案里按声明顺序第一个冲突槽位；
+    /// 都没有 → nil。
+    static func editFocusSlot(outcome: Outcome, targetIssues: [HotKeyIssue]) -> HotKeySlot? {
+        if let failed = outcome.failedSlot { return failed }
+        return targetIssues.first?.slot
+    }
+
     static func apply(target: [HotKeySlot: HotKeyConfig],
                       current: [HotKeySlot: HotKeyConfig],
                       apply: (HotKeySlot, HotKeyConfig) -> String?) -> Outcome {
