@@ -21,7 +21,7 @@
   - `tShot.xcodeproj/project.xcproj`：补登记 `tShot/Capabilities/Recording/CameraPolicy.swift`（修复 `xcodebuild build-for-testing` / `analyze` / Xcode ⌘U 找不到 `CameraRecordingPolicy` 等 19 条编译错）与新增的 `tShot/Domain/LiveTextRequestWorkDirectory.swift` 到 `tShotTests/compile-sources`。
   - 编译 warning 清零：`ScreenshotOutput.copyToPasteboardAsync` 用 `EncodedPayloads` Sendable 盒（不再在 `@Sendable` 闭包捕获裸 `NSData` / 元组）；`ScreenRegionStreamCapturer` 启动看门狗的 `sampleQueue.async` 改用 `WeakSendableBox`；`LiveTextHelper` 本地键盘监听返回 `NSEvent?` 用 `LiveTextEventBox` 跨 `MainActor.assumeIsolated`；删掉未使用的 `index`（`CaptureFlowController`）与 `schemePopup`（`SettingsWindowController+Pages`）。
   - 测试 warning：`RecordHelperTests` / `HelperWriteChannelTests` 异步上下文里的 `NSLock.lock/unlock` 改 `withLock`；`ExportColorSpaceTests` / `ExportDecorationTests` 的 `withUnsafeMutableBytes` 返回值 `_ =`。
-- **测试**：`OutputTests` 24 → 44、`OutputFormatTests` 295 → 321、`LiveTextTests` 367 → 374、`ShelfStoreTests` 291 → 296；全量 98 组 / 13423 → 13481 项，`bash scripts/test.sh --check-docs` 全绿。`docs/TESTING.md` 同步。未实机（禁 GUI）：DocumentEditFlowController / RecordingFlowController+Preview 的异步 UI 收尾路径只编译 + 逻辑层验证，无真机拖拽 / 保存操作验证。
+- **测试**：`OutputTests` 24 → 44、`OutputFormatTests` 295 → 321、`LiveTextTests` 367 → 377（含批次 B 的 TOCTOU 3 项）、`ShelfStoreTests` 291 → 296；全量 98 组 / 13423 → 13481 项（并入 main 与批次 B 合并后 98 组 / 13568 项），`bash scripts/test.sh --check-docs` 全绿。`docs/TESTING.md` 同步。未实机（禁 GUI）：DocumentEditFlowController / RecordingFlowController+Preview 的异步 UI 收尾路径只编译 + 逻辑层验证，无真机拖拽 / 保存操作验证。
 
 ### 修复（静态扫描批次 B：热键暂停恢复与回滚提示、摄像头会话串行化、贴图方向键余量、选字请求 fd、录帧面板定时器）
 
@@ -33,7 +33,7 @@
 - **摄像头并发 / 竞态（R2 工具向）**：新增纯逻辑 `CameraCaptureLifecycle` 状态机（idle / starting / running / failed）；`AVCaptureCameraCapture` 的生命周期驱动它，并把全部 `AVCaptureSession` 变更（配置、`startRunning`、`stopRunning`、teardown、观察者注册/摘除）串到专用串行队列 `sessionQueue`，`stop()` 与运行期失败收尾不再并发拆同一个会话、teardown 仅一次；观察者在 `startRunning` 之前注册，`startRunning` 返回后统一判定——启动期间到达的失败由 `start()` 抛出（降级照旧），运行中失败只回调一次 `onFailure`，不再出现「onFailure 已发但 start 返回成功」。不改 #111 的无摄像头 / 不可用优雅降级行为。单测 `RecordingTests` +26。
 - **选字请求校验—使用 TOCTOU**：`LiveTextRequestFiles.openValidatedRequest(atPath:)` 现在校验时 `open` 工作目录（O_NOFOLLOW|O_DIRECTORY）+ `openat` 打开请求与输入文件（O_NOFOLLOW）并保留已 fstat 校验的输入 fd；`ValidatedLiveTextRequest.loadImage()` 直接用同一个 fd（rgba 走 mmap，png 用 pread 读入交 ImageIO）——校验后路径被换成符号链接 / 别的文件也读不到它。唯一调用方 `LiveTextHelper.swift` 改两行接新 API。单测 `LiveTextTests` 新增 TOCTOU 场景（校验后把 input.rgba 换符号链接 → 仍读原 fd；重新校验被 O_NOFOLLOW 拒）。
 - **RecordingFramePanel 定时器兜底**：补 `deinit { stopTimers() }`，调用方漏 `close()` 直接释放时也 invalidate `flashTimer` / `hideTimer`。
-- **测试**：`PinControlTests` 1128 → 1134、`HotKeySchemeTests` 271 → 282、`HotKeyRecordingTests`（互斥 42 + 回滚 45 → 82）合计 87 → 124、`RecordingTests` 285 → 311、`LiveTextTests` 367 → 370、`UIHelperTests` 138 → 141、`L10nTooltipTests` 178 → 179；全量 98 组 / 13423 → 13510 项，`bash scripts/test.sh --check-docs` 全绿；Debug `xcodebuild build` 通过。未做真机 / 不启动 GUI（热键注册、真实摄像头 AVFoundation、面板释放等 GUI 行为只编译 + 纯逻辑单测覆盖）。
+- **测试**：`PinControlTests` 1128 → 1134、`HotKeySchemeTests` 271 → 282、`HotKeyRecordingTests`（互斥 42 + 回滚 45 → 82）合计 87 → 124、`RecordingTests` 285 → 311、`LiveTextTests` 367 → 377（含批次 A 的 B2 7 项）、`UIHelperTests` 138 → 141、`L10nTooltipTests` 178 → 179；全量 98 组 / 13423 → 13510 项（并入 main 与批次 A 合并后 98 组 / 13568 项），`bash scripts/test.sh --check-docs` 全绿；Debug `xcodebuild build` 通过。未做真机 / 不启动 GUI（热键注册、真实摄像头 AVFoundation、面板释放等 GUI 行为只编译 + 纯逻辑单测覆盖）。
 
 ## [1.0.84] - 2026-12-30
 
