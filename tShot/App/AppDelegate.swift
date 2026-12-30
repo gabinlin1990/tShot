@@ -321,9 +321,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cleanupStaleTemporaryFiles()
     }
 
-    /// 启动清理：临时目录里超过 24 小时的录屏 / 裁剪遗留文件；暂存目录里无索引引用的旧孤儿文件移到 orphans/
+    /// 启动清理：临时目录里超过 24 小时的录屏 / 裁剪遗留文件、写入暂存 / 覆盖备份（`tshot-write-*` /
+    /// `tshot-backup-*` / `tshot-replace-*`，崩溃 / 被强杀才可能残留）；暂存目录里无索引引用的旧孤儿文件移到 orphans/
     private func cleanupStaleTemporaryFiles() {
         RecordingOutput.cleanupStaleTemporaryFiles()
+        PrivateTemporaryFiles.cleanupStale()
         _ = ShelfStore().reclaimOrphans()
     }
 

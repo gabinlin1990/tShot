@@ -20,55 +20,117 @@ enum RecordingOutput {
         }
     }
 
-    /// 把临时录屏文件落到目标路径：目标不存在直接 move；已存在走「同目录临时名 + `replaceItemAt`」原子替换。
-    /// 不做「先删目标再 move」——目标那份可能是用户已有的文件，磁盘满 / 外置卷拔出 / 权限不足时
-    /// move 一失败就把两份都毁了。任何失败都不删源文件（调用方据此保留唯一成品）。
-    /// `replaceItem` 可注入（模拟 `replaceItemAt` 失败：FileManager.replaceItemAt 在扩展不可 override，单测用闭包注入）
+    /// 把临时录屏文件落到目标路径。**不在目标目录新建任何兄弟临时文件**（App Sandbox 兼容）：
+    /// - 目标不存在：直接 `moveItem` 落盘（同卷 rename；跨卷由 moveItem 内部复制+删除）；
+    /// - 目标已存在（另存 / 覆盖用户已有的文件）：先把原文件备份到「容器临时目录」（App 容器 tmp 始终可写），
+    ///   再 `O_WRONLY|O_TRUNC` 直接覆写目标 URL 本身（流式写入，不把整段录像读进内存），成功后收口 0600、
+    ///   删掉源临时文件；任何失败都把备份搬回还原原文件（搬回也失败则保留备份并把路径带进错误里）。
+    ///
+    /// 为什么不能像旧实现那样在目标同目录建 `.tshot-replace-*.tmp` 再 `replaceItemAt`：
+    /// App Sandbox 下 NSSavePanel（user-selected 单文件授权）只授予「选中的这一个文件 URL」的写权限，
+    /// 同目录里新建兄弟文件 / rename 都被拒 → 录屏另存到已存在文件时保存失败。
+    ///
+    /// 不做「先删目标再写」——目标那份可能是用户已有的文件，磁盘满 / 外置卷拔出 / 权限不足时
+    /// 一失败就把旧文件毁了。任何失败都不删源文件（调用方据此保留唯一成品）。
+    /// `chunkWriter` 可注入（模拟写到一半失败 / 短写；默认走 `writeBytes` 把每块写进 fd）
     static func install(_ source: URL, at destination: URL, fileManager: FileManager = .default,
-                        replaceItem: ((URL, URL) throws -> URL?)? = nil) throws {
+                        chunkWriter: ((Data, Int32) throws -> Void)? = nil) throws {
         do {
-            guard fileManager.fileExists(atPath: destination.path) else {
+            var isDirectory: ObjCBool = false
+            let exists = fileManager.fileExists(atPath: destination.path, isDirectory: &isDirectory)
+            guard exists else {
                 try fileManager.moveItem(at: source, to: destination)
                 return
             }
-            // 目标已存在：先把源搬到目标同目录的临时名（跨卷由 moveItem 内部复制+删除），
-            // 再用 replaceItemAt 原子换掉目标，替换期间目标路径上任何时刻都有一份完整文件
-            let staging = destination.deletingLastPathComponent()
-                .appendingPathComponent(".tshot-replace-\(UUID().uuidString).tmp")
-            try fileManager.moveItem(at: source, to: staging)
-            // 暂存替换文件显式收口为 0600（只允许属主读写）；失败不再静默：记录原因后继续替换（替换不改文件内容，
-            // 若权限收口失败目标文件仍会替换成功，但权限继承源文件 / umask，日志里留下线索便于排查）
-            do {
-                try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)
-            } catch {
-                recordingOutputLogger.error("暂存录屏文件收紧权限 0600 失败（继续替换）：\(error.localizedDescription, privacy: .private)")
+            // 目标已存在：备份到容器临时目录（不在目标目录建任何文件）。
+            // 目标是目录时不做备份（copyItem 会把整棵目录拷一份），交给下面的 open 报 EISDIR。
+            var backupURL: URL?
+            if !isDirectory.boolValue {
+                let backup = fileManager.temporaryDirectory
+                    .appendingPathComponent("tshot-replace-backup-\(UUID().uuidString).tmp")
+                do {
+                    try fileManager.copyItem(at: destination, to: backup)
+                    backupURL = backup
+                } catch {
+                    // 连旧文件都备份不了就不碰它（宁可不写，也不能截断后写失败把旧文件弄丢）
+                    throw OutputError.writeFailed(error.localizedDescription)
+                }
             }
+            var keepBackup = false
+            defer { if let backupURL, !keepBackup { try? fileManager.removeItem(at: backupURL) } }
+
+            // 直接打开目标 URL 本身：已存在 → 原地截断覆写（保留原权限，成功后收口 0600）；
+            // 不存在（上面 fileExists 后被抢建也一样）→ 以 0600 新建
+            let fd = open(destination.path, O_WRONLY | O_CREAT | O_TRUNC, mode_t(S_IRUSR | S_IWUSR))
+            guard fd >= 0 else {
+                // 打开失败（权限不足 / 目标是目录 / 父目录不存在）：目标本身还没被改过，不需要回滚
+                throw OutputError.writeFailed(String(cString: strerror(errno)))
+            }
+            let writer = chunkWriter ?? { try writeBytes($0, to: $1) }
+            var writeError: Error?
             do {
-                if let replaceItem {
-                    _ = try replaceItem(destination, staging)
-                } else {
-                    _ = try fileManager.replaceItemAt(destination, withItemAt: staging)
+                let handle = try FileHandle(forReadingFrom: source)
+                defer { try? handle.close() }
+                while let chunk = try handle.read(upToCount: 1 << 18), !chunk.isEmpty {
+                    try writer(chunk, fd)
                 }
             } catch {
-                // 替换失败：staging 上这一份是唯一成品。尽量搬回调用方认识的源路径（result.url），
-                // 让「临时文件保留在 result.url」的提示属实；搬回也失败就把真实保留路径带进错误里。
-                if fileManager.fileExists(atPath: staging.path) {
+                writeError = error
+            }
+            if close(fd) != 0, writeError == nil {
+                writeError = OutputError.writeFailed(String(cString: strerror(errno)))
+            }
+
+            if let writeError {
+                // 失败回滚：有备份 → 删掉写了一半 / 被截断的目标，把备份搬回原位；没有备份 → 删掉半成品。
+                // 源临时文件全程只读、原封不动，「临时文件保留在 result.url」的提示仍然属实。
+                if let backupURL, fileManager.fileExists(atPath: backupURL.path) {
+                    try? fileManager.removeItem(at: destination)
                     do {
-                        try fileManager.moveItem(at: staging, to: source)
+                        try fileManager.moveItem(at: backupURL, to: destination)
                     } catch {
+                        keepBackup = fileManager.fileExists(atPath: backupURL.path)
                         throw OutputError.writeFailed(L10n.t(
-                            "替换目标失败（%@），临时录像保留在：%@",
-                            "Failed to replace the target (%@); the temporary recording remains at: %@",
+                            "还原原文件失败（%@），原文件备份保留在：%@",
+                            "Failed to restore the original file (%@); the original file's backup remains at: %@",
                             String(describing: error.localizedDescription),
-                            staging.path
+                            backupURL.path
                         ))
                     }
+                } else {
+                    try? fileManager.removeItem(at: destination)
                 }
-                throw OutputError.writeFailed(error.localizedDescription)
+                if let outputError = writeError as? OutputError { throw outputError }
+                throw OutputError.writeFailed(writeError.localizedDescription)
             }
+
+            // 成功后收口 0600（只允许属主读写，与旧实现「暂存文件 0600 换入」一致）；失败不静默但继续
+            do {
+                try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+            } catch {
+                recordingOutputLogger.error("录屏文件收紧权限 0600 失败：\(error.localizedDescription, privacy: .private)")
+            }
+            // 源临时文件在成功落盘后删除（与旧 moveItem 语义一致：调用方不再需要它）
+            try? fileManager.removeItem(at: source)
         } catch {
             if let outputError = error as? OutputError { throw outputError }
             throw OutputError.writeFailed(error.localizedDescription)
+        }
+    }
+
+    /// 把一块字节完整写进 fd（处理短写与 EINTR）；失败抛 OutputError.writeFailed
+    private static func writeBytes(_ data: Data, to fd: Int32) throws {
+        try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let written = Darwin.write(fd, base.advanced(by: offset), buffer.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw OutputError.writeFailed(String(cString: strerror(errno)))
+                }
+                offset += written
+            }
         }
     }
 
@@ -116,7 +178,7 @@ enum RecordingOutput {
                                                   "Too many files with the same name; could not generate a unique file name."))
         }
         let destination = directory.appendingPathComponent(fileName)
-        // 万一去重后目标仍被抢建（并发写同名文件），交给 install 走原子替换，不预先删目标
+        // 万一去重后目标仍被抢建（并发写同名文件），交给 install 走「备份 + 直接覆写」覆盖，不预先删目标
         try install(source, at: destination, fileManager: fileManager)
         return destination
     }
@@ -167,5 +229,44 @@ enum RecordingOutput {
                 ))
             }
         }
+    }
+}
+
+/// 「写入暂存 / 覆盖备份」临时文件（容器临时目录 `FileManager.default.temporaryDirectory`，即
+/// `~/Library/Containers/io.github.gabinlin1990.tshot/Data/tmp/`）的命名约定与陈旧文件清理。
+///
+/// - `tshot-write-<uuid>.tmp`：`ScreenshotOutput.write` 编码暂存（编码完到写目标之间短暂存在）；
+/// - `tshot-backup-<uuid>.tmp`：`ScreenshotOutput.write` 覆盖已存在目标前的旧文件备份；
+/// - `tshot-replace-backup-<uuid>.tmp`：`RecordingOutput.install` 覆盖已存在录屏前的旧文件备份。
+///
+/// 这些文件都**不在用户选中的目标目录**（沙盒单文件授权下那里不能建兄弟文件），只在一次写入 / 覆盖期间存在：
+/// 正常路径与失败回滚都由 `defer` 立刻删除。只有进程被强杀 / 崩溃 / 断电才可能残留
+/// （最坏：一次覆盖写一半时崩溃 → 留一份旧文件备份，体积 ≤ 被覆盖的旧文件；写暂存同理 ≤ 成品大小）；
+/// 唯一「有意保留」的是 `RecordingOutput.install` 还原旧文件失败时的备份（随错误信息把路径告诉用户，可在那里找回）。
+/// 启动时调用 `cleanupStale` 扫一遍：只删超过 `maxAge`（默认 24 小时）的普通文件，
+/// 本次 / 其它实例正在写的新文件（刚创建，mtime 很新）不会被误删。
+enum PrivateTemporaryFiles {
+    /// 归本清理函数管的文件名前缀（`tshot-replace-` 已涵盖 `tshot-replace-backup-`）
+    static let prefixes = ["tshot-write-", "tshot-backup-", "tshot-replace-"]
+
+    /// 删掉容器临时目录里过期（修改时间早于 `now - maxAge`）的暂存 / 备份普通文件。
+    /// 非本前缀、目录、符号链接、无权限项都跳过；返回实际删除的文件数。
+    @discardableResult
+    static func cleanupStale(in directory: URL = FileManager.default.temporaryDirectory,
+                             olderThan maxAge: TimeInterval = 24 * 60 * 60,
+                             now: Date = Date(),
+                             fileManager: FileManager = .default) -> Int {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { return 0 }
+        var removed = 0
+        let threshold = max(maxAge, 0)
+        for name in names where prefixes.contains(where: { name.hasPrefix($0) }) {
+            let url = directory.appendingPathComponent(name)
+            guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+                  (attributes[.type] as? FileAttributeType) == .typeRegular,
+                  let modified = attributes[.modificationDate] as? Date,
+                  now.timeIntervalSince(modified) >= threshold else { continue }
+            if (try? fileManager.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
     }
 }

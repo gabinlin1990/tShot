@@ -145,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 1071 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 1072 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1071, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1072, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -167,6 +167,18 @@ func runL10nTooltipTests() -> Int {
         }
         tb.expect(allHavePlaceholders, "\(lang) 译文全部非空且占位符数量与英文一致")
     }
+    // 录屏覆盖保存「还原原文件失败」文案：9 种语言都有译文（不是回退英文），且保留 2 个 %@ 占位符
+    let restoreBackupKey = "还原原文件失败（%@），原文件备份保留在：%@\u{1F}Failed to restore the original file (%@); the original file's backup remains at: %@"
+    var allRestoreBackupTranslated = true
+    for lang in L10nCatalog.languages {
+        guard let value = L10nCatalog.translation(for: restoreBackupKey, language: lang),
+              !value.isEmpty, value != "Failed to restore the original file (%@); the original file's backup remains at: %@",
+              value.filter({ $0 == "@" }).count == 2 else {
+            allRestoreBackupTranslated = false
+            break
+        }
+    }
+    tb.expect(allRestoreBackupTranslated, "新增文案（还原原文件失败 / 备份保留路径）9 种语言均有译文且保留 2 个占位符")
     // 字体菜单「更多字体…」新增文案：9 种语言都有译文（不是回退英文）
     var allMoreFontsTranslated = true
     for lang in L10nCatalog.languages {
