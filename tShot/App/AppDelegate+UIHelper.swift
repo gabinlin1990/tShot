@@ -218,6 +218,7 @@ extension AppDelegate {
                 croppedImage: image,
                 screenRect: windowFrame,
                 screen: screen,
+                source: .shelf,
                 onSuccess: nil,
                 onError: { message in
                     UIHelperClient.shared.send(UIHelperMessage(command: .ocrError, message: message))

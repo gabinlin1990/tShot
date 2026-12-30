@@ -3,14 +3,14 @@ import Foundation
 
 private let tb = TestBed("OCRPanelOptionsTests.swift")
 
-// OCR 结果面板增强项（纯逻辑）单测：
+// OCR 结果面板偏好与底层逻辑（纯逻辑）单测：
 // 1) 默认值（合段开、其余关）
-// 2) 持久化往返 / 损坏回退 / 部分字段兼容 / 清除
+// 2) 持久化往返 / 损坏回退 / 部分字段兼容 / 旧 continuous·fixedRegion 键废弃兼容 / 清除
 // 3) 窗口层级策略（置顶 = .floating vs 默认高于遮罩）
 // 4) 固定区域有效性判定 + 固定区域持久化
-// 5) 确认 / Esc 后的去向（连续识别 / 固定区域 / 退出）
-// 6) 顶部开关网格布局 + 按钮条最小宽度（固定区域动作行）
-// 7) 新增 UIHelper 消息往返（ocrContinue / ocrReselect / ocrRecapture / ocrFixedRegionLost）
+// 5) 继续框选 / Esc 后的去向（连续识别不再有开关）
+// 6) 主面板按钮条最小宽度（含继续框选）+ 右上角图钉/⋯ 几何
+// 7) UIHelper 消息往返（ocrContinue / ocrReselect / ocrRecapture / ocrDismissPanel / ocrFixedRegionLost）
 
 func runOCRPanelOptionsTests() -> Int {
     tb.failures = 0
@@ -25,8 +25,6 @@ func runOCRPanelOptionsTests() -> Int {
     tb.expectEqual(defaults.punctuationMode, OCRPunctuationMode.none, "默认：标点模式 = 不转换")
     tb.expectEqual(defaults.alwaysOnTop, false, "默认：窗口置顶 = 关")
     tb.expectEqual(defaults.closeAfterCopy, false, "默认：拷贝后关闭 = 关")
-    tb.expectEqual(defaults.continuousOCR, false, "默认：连续识别 = 关")
-    tb.expectEqual(defaults.fixedRegion, false, "默认：固定区域 = 关")
     var custom = defaults
     custom.mergeParagraphs = false
     custom.punctuationMode = .chinese
@@ -52,12 +50,10 @@ func runOCRPanelOptionsTests() -> Int {
     saved.punctuationMode = .english
     saved.alwaysOnTop = true
     saved.closeAfterCopy = true
-    saved.continuousOCR = true
-    saved.fixedRegion = true
     OCRPanelPreferencesStore.save(saved, defaults: defaultsStore)
     tb.expectEqual(OCRPanelPreferencesStore.load(defaults: defaultsStore), saved, "全部开启 → 往返一致")
     saved.mergeParagraphs = true
-    saved.continuousOCR = false
+    saved.closeAfterCopy = false
     OCRPanelPreferencesStore.save(saved, defaults: defaultsStore)
     tb.expectEqual(OCRPanelPreferencesStore.load(defaults: defaultsStore), saved,
                    "改回部分开关 → 二次保存往返一致")
@@ -89,25 +85,33 @@ func runOCRPanelOptionsTests() -> Int {
     expectedUnknownMode.alwaysOnTop = true
     tb.expectEqual(OCRPanelPreferencesStore.preferences(fromSnapshot: unknownMode), expectedUnknownMode,
                    "未知标点模式 → 回退不转换")
-    let partial2 = Data(#"{"version":1,"mergeParagraphs":false,"fixedRegion":true}"#.utf8)
-    var expectedPartial2 = OCRPanelPreferences.default
-    expectedPartial2.mergeParagraphs = false
-    expectedPartial2.fixedRegion = true
-    tb.expectEqual(OCRPanelPreferencesStore.preferences(fromSnapshot: partial2), expectedPartial2,
-                   "部分快照 2：合段关 + 固定区域开")
+    // 旧版快照里的 continuousOCR / fixedRegion 键已废弃：存在也只当没写，其余字段照读
+    let legacySwitch = Data(#"{"version":1,"mergeParagraphs":false,"continuousOCR":true,"fixedRegion":true}"#.utf8)
+    var expectedLegacy = OCRPanelPreferences.default
+    expectedLegacy.mergeParagraphs = false
+    tb.expectEqual(OCRPanelPreferencesStore.preferences(fromSnapshot: legacySwitch), expectedLegacy,
+                   "旧快照 continuousOCR / fixedRegion 被忽略（不崩、回退新默认）")
+    // 旧键类型不对也不影响新字段（未知键不参与解码）
+    let legacyGarbage = Data(#"{"version":1,"alwaysOnTop":true,"continuousOCR":"yes","fixedRegion":3}"#.utf8)
+    var expectedLegacyGarbage = OCRPanelPreferences.default
+    expectedLegacyGarbage.alwaysOnTop = true
+    tb.expectEqual(OCRPanelPreferencesStore.preferences(fromSnapshot: legacyGarbage), expectedLegacyGarbage,
+                   "旧键类型不对也不崩：忽略旧键、其余字段照读")
+    // 新快照写出的内容不再带旧键
+    let encodedKeys = (try? JSONSerialization.jsonObject(with: OCRPanelPreferencesStore.snapshotData(saved) ?? Data())) as? [String: Any]
+    tb.expect(encodedKeys?["continuousOCR"] == nil && encodedKeys?["fixedRegion"] == nil,
+              "新写出的快照不再包含 continuousOCR / fixedRegion")
     // 类型不对 → 整份回退默认
     tb.expectEqual(OCRPanelPreferencesStore.preferences(fromSnapshot: Data(#"{"version":1,"mergeParagraphs":"yes"}"#.utf8)),
                    OCRPanelPreferences.default, "字段类型不对 → 整份默认")
     // SnapshotValues 纯映射
     let values = OCRPanelPreferencesStore.SnapshotValues(mergeParagraphs: false, punctuationMode: "english",
-                                                         alwaysOnTop: true, closeAfterCopy: nil,
-                                                         continuousOCR: true, fixedRegion: true)
+                                                         alwaysOnTop: true, closeAfterCopy: true)
     let mapped = OCRPanelPreferencesStore.preferences(from: values)
     tb.expectEqual(mapped.mergeParagraphs, false, "SnapshotValues：mergeParagraphs = false")
     tb.expectEqual(mapped.punctuationMode, .english, "SnapshotValues：punctuationMode = english")
     tb.expectEqual(mapped.alwaysOnTop, true, "SnapshotValues：alwaysOnTop = true")
-    tb.expectEqual(mapped.continuousOCR, true, "SnapshotValues：continuousOCR = true")
-    tb.expectEqual(mapped.fixedRegion, true, "SnapshotValues：fixedRegion = true")
+    tb.expectEqual(mapped.closeAfterCopy, true, "SnapshotValues：closeAfterCopy = true")
     var nilValues = OCRPanelPreferencesStore.SnapshotValues()
     nilValues.mergeParagraphs = nil
     tb.expectEqual(OCRPanelPreferencesStore.preferences(from: nilValues).mergeParagraphs, true,
@@ -187,87 +191,64 @@ func runOCRPanelOptionsTests() -> Int {
                    "snapshotData → 解码往返")
 
     // ============================================================
-    // 5) 确认 / Esc 之后去哪儿
+    // 5) 继续框选 / Esc 之后去哪儿（连续识别 / 固定区域开关已移除）
     // ============================================================
 
-    var off = OCRPanelPreferences.default
-    tb.expectEqual(OCRPanelFlowPolicy.afterConfirm(preferences: off, fixedRegionValid: false), .exit,
-                   "连续识别关 → 确认后退出")
-    off.closeAfterCopy = true
-    tb.expectEqual(OCRPanelFlowPolicy.afterConfirm(preferences: off, fixedRegionValid: true), .exit,
-                   "拷贝后关闭不改变去向（面板自行关窗）")
-    var continuous = OCRPanelPreferences.default
-    continuous.continuousOCR = true
-    tb.expectEqual(OCRPanelFlowPolicy.afterConfirm(preferences: continuous, fixedRegionValid: false), .continueSelection,
-                   "连续识别开 + 固定区域关 → 回选区继续")
-    var continuousFixed = continuous
-    continuousFixed.fixedRegion = true
-    tb.expectEqual(OCRPanelFlowPolicy.afterConfirm(preferences: continuousFixed, fixedRegionValid: true),
-                   .recaptureFixedRegion, "连续识别开 + 固定区域开 + 区域有效 → 重抓固定区域")
-    tb.expectEqual(OCRPanelFlowPolicy.afterConfirm(preferences: continuousFixed, fixedRegionValid: false),
-                   .fixedRegionLost, "连续识别开 + 固定区域开 + 区域失效 → 提示重选")
-    var fixedOnly = OCRPanelPreferences.default
-    fixedOnly.fixedRegion = true
-    tb.expectEqual(OCRPanelFlowPolicy.afterConfirm(preferences: fixedOnly, fixedRegionValid: true), .exit,
-                   "只开固定区域、没开连续识别 → 复制 / 关闭仍退出")
-    tb.expectEqual(OCRPanelFlowPolicy.afterEscape(), .exit, "Esc 始终退出连续识别 / 关面板")
+    tb.expectEqual(OCRPanelFlowPolicy.afterContinue(), .continueSelection,
+                   "继续框选 → 回选区继续追加（文档保留）")
+    tb.expectEqual(OCRPanelFlowPolicy.afterEscape(), .exit,
+                   "Esc → 结束会话并清空文档")
+    tb.expect(OCRPanelContinuation.continueSelection != OCRPanelContinuation.exit, "两种去向不同")
 
     // ============================================================
-    // 6) 顶部开关网格 + 按钮条最小宽度
+    // 6) 主面板按钮条最小宽度（含继续框选）+ 右上角图钉 / ⋯ 几何
     // ============================================================
 
-    tb.expectEqual(OCRPanelOptionsLayout.columns, 2, "开关网格 2 列")
-    tb.expectEqual(OCRPanelOptionsLayout.rowCount(count: 0), 0, "0 个开关 = 0 行")
-    tb.expectEqual(OCRPanelOptionsLayout.rowCount(count: 1), 1, "1 个开关 = 1 行")
-    tb.expectEqual(OCRPanelOptionsLayout.rowCount(count: 2), 1, "2 个开关 = 1 行")
-    tb.expectEqual(OCRPanelOptionsLayout.rowCount(count: 3), 2, "3 个开关 = 2 行")
-    tb.expectEqual(OCRPanelOptionsLayout.rowCount(count: 6), 3, "6 个开关 = 3 行")
-    tb.expectClose(OCRPanelOptionsLayout.height(count: 0), 0, "0 个开关高度 0")
-    tb.expectClose(OCRPanelOptionsLayout.height(count: 6),
-                   3 * OCRPanelOptionsLayout.checkboxHeight + 2 * OCRPanelOptionsLayout.rowGap,
-                   "6 个开关高度 = 3 行高 + 2 个行间距")
-    tb.expectClose(OCRPanelOptionsLayout.minimumWidth(),
-                   12 * 2 + 2 * 112 + 8, "开关网格最小宽度 = 边距 + 两列最小宽 + 列间距")
-
-    let panelWidth: CGFloat = 420
-    let topY: CGFloat = 388
-    let frames = OCRPanelOptionsLayout.frames(count: 6, panelWidth: panelWidth, topY: topY)
-    tb.expectEqual(frames.count, 6, "6 个开关 6 个 frame")
-    tb.expectClose(frames[0].minX, 12, "第 1 个开关贴左边距")
-    tb.expectClose(frames[0].maxY, topY, "第 1 个开关顶部贴网格顶部")
-    tb.expectClose(frames[0].height, 20, "开关高 20")
-    tb.expectClose(frames[0].width, frames[1].width, "同一行两列等宽")
-    tb.expectClose(frames[1].minX, frames[0].maxX + 8, "列间距 8")
-    tb.expectClose(frames[1].maxX, panelWidth - 12, "右列贴右边距")
-    tb.expectClose(frames[2].minX, frames[0].minX, "第 2 行第 1 列与第 1 行对齐")
-    tb.expectClose(frames[2].maxY, frames[0].minY - 4, "行间距 4")
-    tb.expectClose(frames[4].minY, topY - OCRPanelOptionsLayout.height(count: 6), "最后一行贴网格底部")
-    // 互不重叠且都在面板内
-    for i in 0..<frames.count {
-        for j in (i + 1)..<frames.count {
-            tb.expect(!frames[i].intersects(frames[j]), "开关 \(i) 与 \(j) 不重叠")
-        }
-        tb.expect(frames[i].minX >= 12 && frames[i].maxX <= panelWidth - 12, "开关 \(i) 在面板边距内")
-    }
-    tb.expectEqual(OCRPanelOptionsLayout.frames(count: 0, panelWidth: panelWidth, topY: topY).count, 0,
-                   "0 个开关没有 frame")
-    let oneRow = OCRPanelOptionsLayout.frames(count: 1, panelWidth: panelWidth, topY: topY)
-    tb.expectClose(oneRow[0].maxY, topY, "1 个开关也贴顶部")
-
-    // 按钮条：固定区域动作行不增加最小宽度（2 个动作按钮 = 最小 2 按钮宽），默认参数保持旧结果
-    let baseTwo = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false, showsRefine: false, showsOpenLink: false)
+    let baseThree = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false, showsRefine: false,
+                                                            showsOpenLink: false)
+    tb.expectClose(baseThree, OCRPanelButtonBar.minimumWidth(buttonCount: 3),
+                   "常驻 3 按钮：关闭 + 复制 + 继续框选")
     tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false, showsRefine: false,
-                                                           showsOpenLink: false, showsCancel: false,
-                                                           showsFixedRegionActions: false),
-                   baseTwo, "showsFixedRegionActions 默认 false → 结果不变")
+                                                           showsOpenLink: false, showsContinue: false),
+                   OCRPanelButtonBar.minimumWidth(buttonCount: 2),
+                   "showsContinue = false → 只剩关闭 + 复制")
+    tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true, showsRefine: false,
+                                                           showsOpenLink: false),
+                   OCRPanelButtonBar.minimumWidth(buttonCount: 4),
+                   "翻译开关出现 → 4 个按钮")
+    tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true, showsRefine: true,
+                                                           showsOpenLink: false),
+                   OCRPanelButtonBar.minimumWidth(buttonCount: 5),
+                   "再显示精确识别 → 5 个按钮")
+    tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true, showsRefine: true,
+                                                           showsOpenLink: true),
+                   OCRPanelButtonBar.minimumWidth(buttonCount: 6),
+                   "再加打开链接 → 6 个按钮")
     tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false, showsRefine: false,
-                                                           showsOpenLink: false, showsFixedRegionActions: true),
-                   baseTwo, "固定区域动作行（2 按钮）不比基础按钮条宽")
-    let fiveButtons = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true, showsRefine: true,
-                                                              showsOpenLink: true, showsFixedRegionActions: true)
-    tb.expectClose(fiveButtons,
-                   OCRPanelButtonBar.minimumWidth(buttonCount: 5), "固定区域动作行不改变更宽按钮条的最小宽度")
-    tb.expectEqual(OCRPanelButtonBar.fixedRegionActionCount, 2, "固定区域动作行 2 个按钮")
+                                                           showsOpenLink: false, showsCancel: true),
+                   OCRPanelButtonBar.minimumWidth(buttonCount: 4),
+                   "两段式等精确档的取消按钮：关闭 + 复制 + 继续框选 + 取消")
+    tb.expect(baseThree > OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false, showsRefine: false,
+                                                                  showsOpenLink: false, showsContinue: false),
+              "继续框选常驻后最小宽度比旧的两按钮大")
+    tb.expectEqual(OCRPanelButtonBar.mainPanelPermanentButtonCount, 3, "主面板常驻按钮数 = 3")
+
+    let headerWidth: CGFloat = 480
+    let headerTop: CGFloat = 440
+    let header = OCRPanelHeaderLayout.frames(panelWidth: headerWidth, topY: headerTop)
+    tb.expectEqual(header.count, 2, "右上角 2 个控件：图钉 + ⋯")
+    tb.expectClose(header[0].width, OCRPanelHeaderLayout.controlSize, "图钉正方形")
+    tb.expectClose(header[1].width, OCRPanelHeaderLayout.controlSize, "⋯ 正方形")
+    tb.expectClose(header[0].height, OCRPanelHeaderLayout.controlSize, "控件高 = 边长")
+    tb.expectClose(header[1].maxX, headerWidth - OCRPanelButtonBar.margin, "⋯ 贴右边距")
+    tb.expectClose(header[0].maxX, header[1].minX - OCRPanelHeaderLayout.controlGap, "图钉在 ⋯ 左边、间距固定")
+    tb.expectClose(header[0].maxY, headerTop - OCRPanelHeaderLayout.verticalInset, "顶部留白")
+    tb.expect(header[0].minX >= OCRPanelButtonBar.margin, "图钉不越过左边距")
+    tb.expect(!header[0].intersects(header[1]), "图钉与 ⋯ 不重叠")
+    tb.expect(OCRPanelHeaderLayout.minimumWidth() <= baseThree, "右上角控件不撑破主按钮条最小宽度")
+    tb.expectClose(OCRPanelHeaderLayout.height,
+                   OCRPanelHeaderLayout.controlSize + OCRPanelHeaderLayout.verticalInset * 2,
+                   "右上角行高 = 控件高 + 上下留白")
 
     // ============================================================
     // 7) UIHelper 新消息往返
@@ -279,6 +260,9 @@ func runOCRPanelOptionsTests() -> Int {
     tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(reselectMsg)), reselectMsg, "ocrReselect 事件往返")
     let recaptureMsg = UIHelperMessage(event: .ocrRecapture, session: 6)
     tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(recaptureMsg)), recaptureMsg, "ocrRecapture 事件往返")
+    let dismiss = UIHelperMessage(command: .ocrDismissPanel, session: 9)
+    tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(dismiss)), dismiss, "ocrDismissPanel 命令往返")
+    tb.expectEqual(dismiss.command, .ocrDismissPanel, "ocrDismissPanel 命令解析")
     let lost = UIHelperMessage(command: .ocrFixedRegionLost, session: 7, message: "固定区域已失效")
     tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(lost)), lost, "ocrFixedRegionLost 命令往返")
     tb.expectEqual(lost.command, .ocrFixedRegionLost, "ocrFixedRegionLost 命令解析")

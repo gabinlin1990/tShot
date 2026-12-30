@@ -56,6 +56,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 录制中的「暂停 / 继续录制」（录制时才启用，标题跟着状态变）
     var pauseRecordingItem = NSMenuItem()
     var ocrItem = NSMenuItem()
+    /// 「重识上次区域」菜单项（直接用上次选区抓屏识别；首次没有记录时走正常选区）
+    var ocrRecaptureItem = NSMenuItem()
     /// 「取色」菜单项（热键 / 菜单都走 `startColorPicker`）
     var colorPickerItem = NSMenuItem()
     var pinItem = NSMenuItem()
@@ -141,6 +143,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ocrItem = NSMenuItem(title: "", action: #selector(menuOCR), keyEquivalent: "")
         ocrItem.target = self
         menu.addItem(ocrItem)
+
+        ocrRecaptureItem = NSMenuItem(title: "", action: #selector(menuOCRRecaptureLastRegion), keyEquivalent: "")
+        ocrRecaptureItem.target = self
+        menu.addItem(ocrRecaptureItem)
 
         colorPickerItem = NSMenuItem(title: "", action: #selector(menuColorPicker), keyEquivalent: "")
         colorPickerItem.target = self

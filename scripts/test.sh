@@ -213,6 +213,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/OCRPanelStageState.swift \
   tShot/Domain/OCRTextFormatter.swift \
   tShot/Domain/OCRPanelPreferences.swift \
+  tShot/Domain/OCRPanelConverge.swift \
   tShot/Domain/OCRDocumentFlow.swift \
   tShot/Domain/OCRImageBox.swift \
   tShot/Domain/CGImageCompactCopy.swift \
@@ -306,6 +307,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/OCRPanelLayoutTests.swift \
   Tests/Capabilities/OCR/OCRTextFormattingTests.swift \
   Tests/Capabilities/OCR/OCRPanelOptionsTests.swift \
+  Tests/Capabilities/OCR/OCRPanelConvergeTests.swift \
   Tests/Domain/WatermarkTests.swift \
   Tests/Domain/FontCatalogTests.swift \
   Tests/Support/main.swift \

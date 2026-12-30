@@ -1,6 +1,8 @@
 import Cocoa
 
-/// 识别结果浮窗：只读、可选中复制的 OCR **原文** + 「关闭」/「翻译」开关/「复制」按钮。
+/// 识别结果浮窗：只读、可选中复制的 OCR **原文** + 底部一行主操作
+/// 「关闭 / 翻译 / 继续框选 / 复制（主按钮）」；右上角图钉（窗口置顶）+「⋯」溢出菜单
+/// （智能合段 / 拷贝后关闭 / 标点：原样·中文·英文 / 重识上次区域（R）/ 重选区域）。
 /// 层级比截图遮罩（NSWindow.Level.screenSaver = 1000）高一档，否则整块被遮罩盖住看不见。
 /// 只吃 String（不碰 Vision），方便以后换识别引擎。
 /// 两段式（`accuratePending`）：先展示快速档结果 + 提示行「正在精确识别…」+「取消」按钮；精确档结果到了
@@ -50,21 +52,13 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
     private let textCard = OCRTextCardView()
     private let copyButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "", target: nil, action: nil)
+    private let continueButton = NSButton(title: "", target: nil, action: nil)
     private let refineButton = NSButton(title: "", target: nil, action: nil)
     private let cancelButton = NSButton(title: "", target: nil, action: nil)
     private let openLinkButton = NSButton(title: "", target: nil, action: nil)
-    // 增强开关（复选框，两列网格排在面板顶部；顺序与 OCRPanelPreferences 对应）
-    private let mergeCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let alwaysOnTopCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let closeAfterCopyCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let continuousCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let fixedRegionCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    // 标点快捷按钮（英文标点 / 中文标点；基于原始文本重算，可来回切换，默认不转换）
-    private let punctuationEnglishButton = NSButton(title: "", target: nil, action: nil)
-    private let punctuationChineseButton = NSButton(title: "", target: nil, action: nil)
-    /// 固定区域动作行（仅「固定区域」勾选时显示）
-    private let recaptureButton = NSButton(title: "", target: nil, action: nil)
-    private let reselectButton = NSButton(title: "", target: nil, action: nil)
+    /// 右上角窗口控制：图钉（窗口置顶开关）+ ⋯ 溢出菜单
+    private let pinButton = NSButton(title: "", target: nil, action: nil)
+    private let overflowButton = NSButton(title: "", target: nil, action: nil)
     private let hintLabel = NSTextField(labelWithString: "")
     /// 顶部条码提示行（识别到二维码 / 条形码时才显示）
     private let barcodeNoticeLabel = NSTextField(labelWithString: "")
@@ -93,22 +87,17 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
     /// 提示行：精确识别提示（含失败原因）
     private var hint: (message: String, color: NSColor)?
 
-    /// 浮窗默认尺寸（点）；屏幕装不下会自动缩小
-    static let preferredSize = CGSize(width: 420, height: 440)
+    /// 浮窗默认尺寸（点）；屏幕装不下会自动缩小。宽度按常见 5 按钮行（关闭 / 翻译 / 取消 / 继续框选 / 复制）留够，避免弹窗时再跳宽
+    static let preferredSize = CGSize(width: 480, height: 440)
 
-    /// 提示行 / 面板最小尺寸（点；按钮条尺寸统一走 `OCRPanelButtonBar`，开关网格走 `OCRPanelOptionsLayout`）
+    /// 提示行 / 面板最小尺寸（点；按钮条尺寸统一走 `OCRPanelButtonBar`，右上角控件走 `OCRPanelHeaderLayout`）
     private enum Metrics {
         static let hintHeight: CGFloat = 18
         static let hintGap: CGFloat = 4
         static let contentGap: CGFloat = 10
-        static let fixedActionGap: CGFloat = 6
         static let minPanelWidth: CGFloat = 260
         static let minPanelHeight: CGFloat = 300
-        static let topSectionGap: CGFloat = 6
     }
-
-    /// 顶部开关数量（与 `OCRPanelOptionsLayout` 网格列数配合：5 个 = 3 行 × 2 列）
-    private static let optionCount = 5
 
     init(text: String, mergedText: String? = nil, documentMode: Bool = false,
          screen: NSScreen?, level: OCRRecognitionLevel? = nil,
@@ -373,7 +362,7 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         textView.delegate = self
         textView.onUserCopy = { [weak self] in self?.userCopiedViaMenu() }
         textView.onRecaptureKey = { [weak self] in
-            guard let self, self.preferences.fixedRegion else { return false }
+            guard let self else { return false }
             self.recaptureTapped(nil)
             return true
         }
@@ -439,8 +428,19 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         copyButton.action = #selector(copyAll(_:))
         copyButton.keyEquivalent = "\r"               // 回车 = 复制全部（默认蓝色按钮）
         copyButton.keyEquivalentModifierMask = []
-        copyButton.toolTip = L10n.t("复制全部内容（回车）", "Copy all text (Return)")
         content.addSubview(copyButton)
+
+        // 「继续框选」：连续识别追加动作（不再用复选框）；已有结果才可用
+        continueButton.bezelStyle = .rounded
+        continueButton.autoresizingMask = [.minXMargin, .maxYMargin]
+        continueButton.title = AccessibilityLabels.ocrContinueButton()
+        continueButton.target = self
+        continueButton.action = #selector(continueTapped(_:))
+        continueButton.toolTip = AccessibilityLabels.ocrContinueButtonHelp()
+        continueButton.setAccessibilityLabel(AccessibilityLabels.ocrContinueButton())
+        continueButton.setAccessibilityHelp(AccessibilityLabels.ocrContinueButtonHelp())
+        continueButton.setAccessibilityIdentifier("ocr.result.continue")
+        content.addSubview(continueButton)
 
         refineButton.bezelStyle = .rounded
         refineButton.autoresizingMask = [.minXMargin, .maxYMargin]
@@ -479,62 +479,31 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         setTranslationToggle(on: false)
         content.addSubview(translationToggleButton)
 
-        // 顶部增强开关（2 列 × 3 行网格，位置由 layoutContent 统一算）
-        configureOptionCheckbox(mergeCheckbox, title: AccessibilityLabels.ocrOptionMerge(),
-                                help: AccessibilityLabels.ocrOptionMergeHelp(),
-                                identifier: "ocr.option.merge")
-        configureOptionCheckbox(alwaysOnTopCheckbox, title: AccessibilityLabels.ocrOptionAlwaysOnTop(),
-                                help: AccessibilityLabels.ocrOptionAlwaysOnTopHelp(),
-                                identifier: "ocr.option.alwaysOnTop")
-        configureOptionCheckbox(closeAfterCopyCheckbox, title: AccessibilityLabels.ocrOptionCloseAfterCopy(),
-                                help: AccessibilityLabels.ocrOptionCloseAfterCopyHelp(),
-                                identifier: "ocr.option.closeAfterCopy")
-        configureOptionCheckbox(continuousCheckbox, title: AccessibilityLabels.ocrOptionContinuous(),
-                                help: AccessibilityLabels.ocrOptionContinuousHelp(),
-                                identifier: "ocr.option.continuous")
-        configureOptionCheckbox(fixedRegionCheckbox, title: AccessibilityLabels.ocrOptionFixedRegion(),
-                                help: AccessibilityLabels.ocrOptionFixedRegionHelp(),
-                                identifier: "ocr.option.fixedRegion")
+        // 右上角窗口控制：图钉（窗口置顶开关，图标 toggle）+ ⋯ 溢出菜单
+        pinButton.bezelStyle = .texturedRounded
+        pinButton.setButtonType(.toggle)
+        pinButton.imagePosition = .imageOnly
+        pinButton.imageScaling = .scaleProportionallyDown
+        pinButton.setAccessibilityIdentifier("ocr.result.pin")
+        pinButton.target = self
+        pinButton.action = #selector(pinToggled(_:))
+        content.addSubview(pinButton)
 
-        // 标点快捷按钮（英文标点 / 中文标点）：点一下套用、再点一下回到不转换（基于原始文本重算）
-        for (button, title, help, identifier) in [
-            (punctuationEnglishButton, AccessibilityLabels.ocrPunctuationEnglish(),
-             AccessibilityLabels.ocrPunctuationEnglishHelp(), "ocr.punctuation.english"),
-            (punctuationChineseButton, AccessibilityLabels.ocrPunctuationChinese(),
-             AccessibilityLabels.ocrPunctuationChineseHelp(), "ocr.punctuation.chinese")
-        ] {
-            button.title = title
-            button.bezelStyle = .rounded
-            button.controlSize = .small
-            button.setButtonType(.pushOnPushOff)
-            button.target = self
-            button.action = #selector(punctuationButtonTapped(_:))
-            button.toolTip = help
-            button.setAccessibilityLabel(title)
-            button.setAccessibilityHelp(help)
-            button.setAccessibilityIdentifier(identifier)
-            content.addSubview(button)
-        }
+        overflowButton.bezelStyle = .texturedRounded
+        overflowButton.imagePosition = .imageOnly
+        overflowButton.imageScaling = .scaleProportionallyDown
+        overflowButton.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
+        overflowButton.setAccessibilityLabel(AccessibilityLabels.ocrMoreOptions())
+        overflowButton.setAccessibilityHelp(AccessibilityLabels.ocrMoreOptionsHelp())
+        overflowButton.toolTip = AccessibilityLabels.ocrMoreOptionsHelp()
+        overflowButton.setAccessibilityIdentifier("ocr.result.more")
+        overflowButton.target = self
+        overflowButton.action = #selector(overflowMenuTapped(_:))
+        content.addSubview(overflowButton)
 
-        // 固定区域动作行：「重选区域」在左、「重新识别」在右（同主按钮条样式）
-        for (button, title, help, identifier, action) in [
-            (recaptureButton, AccessibilityLabels.ocrRecaptureButton(),
-             AccessibilityLabels.ocrRecaptureButtonHelp(), "ocr.result.recapture", #selector(recaptureTapped(_:))),
-            (reselectButton, AccessibilityLabels.ocrReselectButton(),
-             AccessibilityLabels.ocrReselectButtonHelp(), "ocr.result.reselect", #selector(reselectTapped(_:)))
-        ] {
-            button.title = title
-            button.bezelStyle = .rounded
-            button.target = self
-            button.action = action
-            button.toolTip = help
-            button.setAccessibilityLabel(title)
-            button.setAccessibilityHelp(help)
-            button.setAccessibilityIdentifier(identifier)
-            button.isHidden = !preferences.fixedRegion
-            content.addSubview(button)
-        }
-        refreshOptionCheckboxes()
+        applyPinState()
+        updateContinueButton()
+        updateCopyButton()
 
         refreshStageUI()
 
@@ -557,18 +526,7 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         let buttonY = m
         var cursorY = buttonY + h
 
-        // 固定区域动作行（按钮条上方：重选区域 | 重新识别）
-        if preferences.fixedRegion {
-            let actionY = cursorY + Metrics.fixedActionGap
-            let actionOrigins = OCRPanelButtonBar.originsFromRight(
-                buttonCount: OCRPanelButtonBar.fixedRegionActionCount, panelWidth: bounds.width)
-            let actions = [recaptureButton, reselectButton]
-            for (button, x) in zip(actions, actionOrigins) {
-                button.frame = NSRect(x: x, y: actionY, width: w, height: h)
-            }
-            cursorY = actionY + h
-        }
-
+        // 提示行（精确识别提示，紧贴按钮条上方）
         if !hintLabel.isHidden {
             let hintY = cursorY + Metrics.hintGap
             refineSpinner.frame = NSRect(x: m, y: hintY + (Metrics.hintHeight - 16) / 2,
@@ -584,35 +542,22 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
             cursorY = noticeY + Metrics.hintHeight
         }
 
-        // 顶部开关网格（2 列 × 3 行）+ 标点快捷按钮行
-        let options = [mergeCheckbox, alwaysOnTopCheckbox, closeAfterCopyCheckbox,
-                       continuousCheckbox, fixedRegionCheckbox]
-        let optionsTop = bounds.height - m
-        let optionFrames = OCRPanelOptionsLayout.frames(count: options.count,
-                                                        panelWidth: bounds.width, topY: optionsTop)
-        for (checkbox, frame) in zip(options, optionFrames) {
-            checkbox.frame = frame
-        }
-        let optionsBottom = optionsTop - OCRPanelOptionsLayout.height(count: options.count)
-        let punctuationTop = optionsBottom - OCRPanelOptionsLayout.actionRowGap
-        let punctuationButtons = [punctuationEnglishButton, punctuationChineseButton]
-        let punctuationFrames = OCRPanelOptionsLayout.actionRowFrames(
-            count: punctuationButtons.count, panelWidth: bounds.width, topY: punctuationTop)
-        for (button, frame) in zip(punctuationButtons, punctuationFrames) {
-            button.frame = frame
-        }
-        let punctuationBottom = punctuationTop - OCRPanelOptionsLayout.actionRowHeight
+        // 右上角窗口控制（图钉 / ⋯）：图钉在左、⋯ 最右
+        let headerFrames = OCRPanelHeaderLayout.frames(panelWidth: bounds.width, topY: bounds.height)
+        pinButton.frame = headerFrames[0]
+        overflowButton.frame = headerFrames[1]
+        let headerBottom = headerFrames[0].minY
 
         let scrollY = cursorY + Metrics.contentGap
-        let contentTop = punctuationBottom - Metrics.contentGap
+        let contentTop = headerBottom - Metrics.contentGap
         let textFrame = NSRect(x: m, y: scrollY,
                                width: bounds.width - m * 2,
                                height: max(0, contentTop - scrollY))
         textCard.frame = textFrame
         scrollView.frame = textFrame
 
-        // 从右往左排：复制（最右）→ 打开链接 → 精确识别 → 取消 → 翻译开关 → 关闭（最左）
-        var buttons: [NSButton] = [copyButton]
+        // 从右往左排：复制（主按钮，最右）→ 继续框选 → 打开链接 → 精确识别 → 取消 → 翻译开关 → 关闭（最左）
+        var buttons: [NSButton] = [copyButton, continueButton]
         if !openLinkButton.isHidden { buttons.append(openLinkButton) }
         if !refineButton.isHidden { buttons.append(refineButton) }
         if !cancelButton.isHidden { buttons.append(cancelButton) }
@@ -627,17 +572,16 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         content.needsDisplay = true
     }
 
-    /// 按钮条 / 开关网格要放得下所有可见控件：更新面板最小尺寸，窗口不够宽就加宽
+    /// 按钮条 / 右上角控件要放得下所有可见控件：更新面板最小尺寸，窗口不够宽就加宽
     private func updateMinPanelSize() {
         guard let panel = window else { return }
         let minimumWidth = max(Metrics.minPanelWidth,
-                               OCRPanelOptionsLayout.minimumWidth(),
+                               OCRPanelHeaderLayout.minimumWidth(),
                                OCRPanelButtonBar.mainPanelMinimumWidth(
                                    showsTranslateToggle: !translationToggleButton.isHidden,
                                    showsRefine: !refineButton.isHidden,
                                    showsOpenLink: !openLinkButton.isHidden,
-                                   showsCancel: !cancelButton.isHidden,
-                                   showsFixedRegionActions: preferences.fixedRegion))
+                                   showsCancel: !cancelButton.isHidden))
         if panel.minSize.width != minimumWidth || panel.minSize.height != Metrics.minPanelHeight {
             panel.minSize = NSSize(width: minimumWidth, height: Metrics.minPanelHeight)
         }
@@ -653,19 +597,14 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         }
     }
 
-    /// 显式键盘焦点顺序（跳过隐藏控件）：文本区 → 关闭 → 复制 → … → 顶部开关 → 固定区域动作 → 文本区
+    /// 显式键盘焦点顺序（跳过隐藏控件）：文本区 → 关闭 → 复制 → 继续框选 → … → 图钉 → ⋯ → 文本区
     private func updateKeyViewLoop() {
-        var chain: [NSView] = [textView, closeButton, copyButton]
+        var chain: [NSView] = [textView, closeButton, copyButton, continueButton]
+        if !translationToggleButton.isHidden { chain.append(translationToggleButton) }
         if !refineButton.isHidden { chain.append(refineButton) }
         if !cancelButton.isHidden { chain.append(cancelButton) }
         if !openLinkButton.isHidden { chain.append(openLinkButton) }
-        if !translationToggleButton.isHidden { chain.append(translationToggleButton) }
-        chain.append(contentsOf: [mergeCheckbox, alwaysOnTopCheckbox, closeAfterCopyCheckbox,
-                                  continuousCheckbox, fixedRegionCheckbox] as [NSView])
-        chain.append(contentsOf: [punctuationEnglishButton, punctuationChineseButton] as [NSView])
-        if preferences.fixedRegion {
-            chain.append(contentsOf: [recaptureButton, reselectButton] as [NSView])
-        }
+        chain.append(contentsOf: [pinButton, overflowButton] as [NSView])
         for (index, view) in chain.enumerated() {
             view.nextKeyView = chain[(index + 1) % chain.count]
         }
@@ -731,11 +670,10 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
-    /// 复制之后的去向：连续识别优先（回到选区 / 重抓固定区域），否则按「拷贝后关闭」决定关不关
+    /// 复制之后的去向：开启「拷贝后关闭」→ 复制完关面板（#84 行为）；否则留在面板
+    /// （要追加下一块点「继续框选」或再按 OCR 热键）
     private func handleAfterCopyConfirmed() {
-        if preferences.continuousOCR {
-            requestClose(.continueSession)
-        } else if preferences.closeAfterCopy {
+        if OCRPanelActionPolicy.closesAfterCopy(closeAfterCopy: preferences.closeAfterCopy) {
             requestClose(.exit)
         }
     }
@@ -758,92 +696,109 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         close()
     }
 
-    // MARK: - 增强开关（合段 / 英文标点 / 置顶 / 拷贝后关闭 / 连续识别 / 固定区域）
+    // MARK: - 面板操作（继续框选 / 图钉 / ⋯ 溢出菜单 / 复制按钮文案）
 
-    private func configureOptionCheckbox(_ button: NSButton, title: String, help: String, identifier: String) {
-        button.title = title
-        button.font = .systemFont(ofSize: 12)
-        button.controlSize = .small
-        button.target = self
-        button.action = #selector(optionCheckboxToggled(_:))
-        button.toolTip = help
-        button.setAccessibilityLabel(title)
-        button.setAccessibilityHelp(help)
-        button.setAccessibilityIdentifier(identifier)
-        if let content = window?.contentView {
-            content.addSubview(button)
+    /// 「继续框选」可用性随结果更新（无结果时禁用）
+    private func updateContinueButton() {
+        continueButton.isEnabled = OCRPanelActionPolicy.continueEnabled(hasResult: !rawText.isEmpty)
+    }
+
+    /// 点「继续框选」：关闭面板回选区，下一块结果追加到当前文档（文档模式由此动作触发）
+    @objc private func continueTapped(_ sender: Any?) {
+        guard continueButton.isEnabled else { return }
+        requestClose(.continueSession)
+    }
+
+    /// 图钉按钮（窗口置顶开关）：图标 toggle，状态持久化并即时改窗口层级
+    private func applyPinState() {
+        let on = OCRPanelActionPolicy.pinToggled(alwaysOnTop: preferences.alwaysOnTop)
+        pinButton.state = on ? .on : .off
+        pinButton.image = NSImage(systemSymbolName: on ? "pin.fill" : "pin",
+                                  accessibilityDescription: nil)
+        pinButton.contentTintColor = on ? .controlAccentColor : .labelColor
+        let help = AccessibilityLabels.ocrOptionAlwaysOnTopHelp()
+        pinButton.toolTip = help
+        pinButton.setAccessibilityLabel(AccessibilityLabels.ocrOptionAlwaysOnTop())
+        pinButton.setAccessibilityHelp(help)
+    }
+
+    /// 图钉点击：写回 preferences → 持久化 → 应用窗口层级
+    @objc private func pinToggled(_ sender: NSButton) {
+        preferences.alwaysOnTop = sender.state == .on
+        OCRPanelPreferencesStore.save(preferences)
+        applyWindowLevel()
+        applyPinState()
+    }
+
+    /// ⋯ 溢出菜单：按 `OCRPanelOverflowMenu` 纯模型生成（勾选状态按当前偏好），点按钮时弹出
+    @objc private func overflowMenuTapped(_ sender: NSButton) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let groups = OCRPanelOverflowMenu.groups(preferences: preferences)
+        for (index, group) in groups.enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
+            if let title = group.title {
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                let submenu = NSMenu(title: title)
+                submenu.autoenablesItems = false
+                for entry in group.entries { submenu.addItem(makeOverflowItem(entry)) }
+                parent.submenu = submenu
+                menu.addItem(parent)
+            } else {
+                for entry in group.entries { menu.addItem(makeOverflowItem(entry)) }
+            }
+        }
+        _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    private func makeOverflowItem(_ entry: OCRPanelOverflowMenu.Entry) -> NSMenuItem {
+        let item = NSMenuItem(title: entry.title, action: #selector(overflowItemTapped(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = entry.action.rawValue
+        item.state = entry.isChecked ? .on : .off
+        item.toolTip = entry.help
+        return item
+    }
+
+    @objc private func overflowItemTapped(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let action = OCRPanelOverflowMenu.Action(rawValue: raw) else { return }
+        performOverflowAction(action)
+    }
+
+    /// 溢出菜单动作：偏好类先 `applying` + 持久化，再按动作应用变更；动作类直接触发
+    private func performOverflowAction(_ action: OCRPanelOverflowMenu.Action) {
+        switch action {
+        case .recaptureLastRegion:
+            recaptureTapped(nil)
+        case .reselectRegion:
+            reselectTapped(nil)
+        case .mergeParagraphs, .closeAfterCopy, .punctuationNone, .punctuationChinese, .punctuationEnglish:
+            let updated = OCRPanelOverflowMenu.applying(action, to: preferences)
+            let mergeChanged = updated.mergeParagraphs != preferences.mergeParagraphs
+            let copyChanged = updated.closeAfterCopy != preferences.closeAfterCopy
+            let punctuationChanged = updated.punctuationMode != preferences.punctuationMode
+            preferences = updated
+            OCRPanelPreferencesStore.save(preferences)
+            if mergeChanged || punctuationChanged {
+                // 显示 / 复制 / 翻译输入都用同一份处理后的文本，保持一致
+                refreshDisplayedText()
+                probeTranslationAvailability()
+            }
+            if copyChanged {
+                updateCopyButton()
+            }
         }
     }
 
-    /// 复选框状态与 preferences 对齐（打开面板时调一次）
-    private func refreshOptionCheckboxes() {
-        mergeCheckbox.state = preferences.mergeParagraphs ? .on : .off
-        alwaysOnTopCheckbox.state = preferences.alwaysOnTop ? .on : .off
-        closeAfterCopyCheckbox.state = preferences.closeAfterCopy ? .on : .off
-        continuousCheckbox.state = preferences.continuousOCR ? .on : .off
-        fixedRegionCheckbox.state = preferences.fixedRegion ? .on : .off
-        recaptureButton.isHidden = !preferences.fixedRegion
-        reselectButton.isHidden = !preferences.fixedRegion
-        updatePunctuationButtons()
-        updateCopyButton()
-    }
-
-    /// 标点快捷按钮的状态：当前模式对应按钮按下（再点一下取消 = 回到不转换）
-    private func updatePunctuationButtons() {
-        punctuationEnglishButton.state = preferences.punctuationMode == .english ? .on : .off
-        punctuationChineseButton.state = preferences.punctuationMode == .chinese ? .on : .off
-    }
-
-    /// 复制按钮文案 / 说明随「拷贝后关闭」「连续识别」联动
+    /// 复制按钮文案 / 说明随「拷贝后关闭」联动
     private func updateCopyButton() {
-        let closeAfterCopy = preferences.closeAfterCopy && !preferences.continuousOCR
-        copyButton.title = closeAfterCopy ? AccessibilityLabels.ocrCopyAndCloseButton()
-                                          : L10n.t("复制", "Copy")
-        let tip = closeAfterCopy ? AccessibilityLabels.ocrCopyAllAndCloseTip()
-                                 : L10n.t("复制全部内容（回车）", "Copy all text (Return)")
+        let closeAfterCopy = preferences.closeAfterCopy
+        copyButton.title = OCRPanelActionPolicy.copyButtonTitle(closeAfterCopy: closeAfterCopy)
+        let tip = OCRPanelActionPolicy.copyButtonHelp(closeAfterCopy: closeAfterCopy)
         copyButton.toolTip = tip
         copyButton.setAccessibilityLabel(copyButton.title)
         copyButton.setAccessibilityHelp(tip)
-    }
-
-    /// 点任一复选框：写回 preferences → 持久化 → 应用变更（重排 / 重渲染 / 改窗口层级）
-    @objc private func optionCheckboxToggled(_ sender: NSButton) {
-        let isOn = sender.state == .on
-        switch sender {
-        case mergeCheckbox:
-            preferences.mergeParagraphs = isOn
-        case alwaysOnTopCheckbox:
-            preferences.alwaysOnTop = isOn
-        case closeAfterCopyCheckbox:
-            preferences.closeAfterCopy = isOn
-        case continuousCheckbox:
-            preferences.continuousOCR = isOn
-        case fixedRegionCheckbox:
-            preferences.fixedRegion = isOn
-            layoutContent()
-        default:
-            break
-        }
-        OCRPanelPreferencesStore.save(preferences)
-        if sender === mergeCheckbox {
-            // 显示 / 复制 / 翻译输入都用同一份处理后的文本，保持一致
-            refreshDisplayedText()
-            probeTranslationAvailability()
-        } else if sender === alwaysOnTopCheckbox {
-            applyWindowLevel()
-        } else if sender === closeAfterCopyCheckbox || sender === continuousCheckbox {
-            updateCopyButton()
-        }
-    }
-
-    /// 标点快捷按钮：点一下切到该模式，再点一下回到「不转换」（始终从原始文本重算，不叠加破坏）
-    @objc private func punctuationButtonTapped(_ sender: NSButton) {
-        let desired: OCRPunctuationMode = sender === punctuationEnglishButton ? .english : .chinese
-        preferences.punctuationMode = preferences.punctuationMode == desired ? .none : desired
-        OCRPanelPreferencesStore.save(preferences)
-        updatePunctuationButtons()
-        refreshDisplayedText()
-        probeTranslationAvailability()
     }
 
     /// 窗口层级：默认保持现有行为（高于截图遮罩）；「窗口置顶」勾选时走 .floating
@@ -858,14 +813,14 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
                                     punctuation: preferences.punctuationMode)
     }
 
-    /// 按当前开关重新渲染文本区（保留原始 text 不变）
+    /// 按当前偏好重新渲染文本区（保留原始 text 不变），并同步「继续框选」可用性
     private func refreshDisplayedText() {
         setDisplayedText(displayText)
+        updateContinueButton()
     }
 
-    /// 「重新识别」（按钮或 R 键）：请主进程对固定区域重新抓屏 + OCR（面板不关）
+    /// 「重识上次区域（R）」（溢出菜单 / R 键）：请主进程用上次选区抓屏 + OCR（不再进入选区）
     @objc private func recaptureTapped(_ sender: Any?) {
-        guard preferences.fixedRegion else { return }
         onRecapture?()
     }
 
@@ -910,14 +865,9 @@ final class OCRResultPanelController: NSWindowController, NSTextViewDelegate {
         NSWorkspace.shared.open(linkURL)
     }
 
+    /// 「关闭」按钮 / Esc：结束会话并关闭面板（文档由主进程随 `ocrPanelClosed` 清空；要追加请点「继续框选」）
     @objc private func closePanel(_ sender: Any?) {
-        let isEscape = NSApp.currentEvent.map { $0.type == .keyDown && $0.keyCode == 53 } ?? false
-        if !isEscape, preferences.continuousOCR {
-            // 连续识别：点「关闭」= 确认当前结果 → 回选区继续（Esc 才退出）
-            closeWithRequest(.continueSession)
-        } else {
-            closeWithRequest(.exit)
-        }
+        closeWithRequest(.exit)
     }
 
     // MARK: - 翻译（主面板只有开关，译文与翻译控件都在旁边的译文浮窗里）
@@ -1163,7 +1113,7 @@ final class OCRTextCardView: NSView {
 final class OCRTextView: NSTextView {
     /// 用户自己按了复制（⌘C / 右键复制）——草稿保护据此认定「用户在动这份快速结果了」
     var onUserCopy: (() -> Void)?
-    /// 固定区域开启时按 R = 重新识别（返回 true 表示已处理，吞掉按键）
+    /// 按 R = 重识上次区域（返回 true 表示已处理，吞掉按键）
     var onRecaptureKey: (() -> Bool)?
 
     override func copy(_ sender: Any?) {
@@ -1194,7 +1144,7 @@ final class OCRPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     /// Esc：主面板设成「结束连续识别并关闭」；译文浮窗没设就走 performClose
     var onEscape: (() -> Void)?
-    /// 主面板固定区域开启时按 R = 重新识别
+    /// 主面板按 R = 重识上次区域
     var onRecaptureKey: (() -> Bool)?
 
     override func keyDown(with event: NSEvent) {

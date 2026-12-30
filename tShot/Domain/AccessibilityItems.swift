@@ -297,7 +297,7 @@ enum AccessibilityLabels {
         L10n.t("复制译文（回车）", "Copy the translation (Return)")
     }
 
-    // MARK: OCR 结果面板增强（合段 / 标点快捷替换 / 置顶 / 拷贝后关闭 / 连续识别 / 固定区域）
+    // MARK: OCR 结果面板（主操作：复制 / 继续框选 / 翻译 / 关闭；图钉置顶；⋯ 溢出菜单）
 
     static func ocrOptionMerge() -> String {
         L10n.t("智能合段", "Smart Merge")
@@ -334,22 +334,34 @@ enum AccessibilityLabels {
         L10n.t("复制全部内容并关闭面板（回车）", "Copy all text and close the panel (Return)")
     }
 
-    static func ocrOptionContinuous() -> String {
-        L10n.t("连续识别", "Continuous OCR")
+    /// 主操作按钮：继续框选（连续识别追加动作）
+    static func ocrContinueButton() -> String {
+        L10n.t("继续框选", "Continue Selection")
     }
 
-    static func ocrOptionContinuousHelp() -> String {
-        L10n.t("连续识别（结果追加）：复制或关闭结果后回到选区，继续框选下一块并追加到同一份结果；Esc 退出",
-               "Continuous OCR (append): return to selection after copying or closing to recognize another region and append it; Esc exits")
+    static func ocrContinueButtonHelp() -> String {
+        L10n.t("框选下一块区域，识别结果追加到当前文本；Esc 结束连续识别",
+               "Drag another region and append its text to the current document; Esc ends continuous OCR")
     }
 
-    static func ocrOptionFixedRegion() -> String {
-        L10n.t("固定区域", "Fixed Region")
+    /// 右上角 ⋯ 溢出菜单按钮
+    static func ocrMoreOptions() -> String {
+        L10n.t("更多选项", "More Options")
     }
 
-    static func ocrOptionFixedRegionHelp() -> String {
-        L10n.t("固定区域：按 OCR 快捷键直接用上次选区抓屏识别，不再框选；没有记录时先正常选一次",
-               "Fixed region: the OCR shortcut re-captures the last selection directly without dragging; select once first if none was recorded")
+    static func ocrMoreOptionsHelp() -> String {
+        L10n.t("智能合段、拷贝后关闭、标点、重识上次区域、重选区域",
+               "Smart Merge, Close After Copy, punctuation, recapture the last region, reselect area")
+    }
+
+    /// 溢出菜单里的标点子菜单标题
+    static func ocrPunctuationMenu() -> String {
+        L10n.t("标点", "Punctuation")
+    }
+
+    /// 标点：不转换（原样输出）
+    static func ocrPunctuationNone() -> String {
+        L10n.t("原样", "As-is")
     }
 
     /// 标点快捷替换：英文标点（中文全角 → 英文半角 + 空格）
@@ -372,12 +384,18 @@ enum AccessibilityLabels {
                "Convert English ASCII punctuation in the result back to Chinese full-width punctuation")
     }
 
+    /// 面板溢出菜单 / 状态栏菜单：「重识上次区域」动作
+    static func ocrRecaptureMenuItem() -> String {
+        L10n.t("重识上次区域", "Recapture Last Region")
+    }
+
     static func ocrRecaptureButton() -> String {
-        L10n.t("重新识别", "Recapture")
+        L10n.t("重识上次区域（R）", "Recapture Last Region (R)")
     }
 
     static func ocrRecaptureButtonHelp() -> String {
-        L10n.t("重新识别固定区域（R）", "Recapture the fixed region (R)")
+        L10n.t("直接用上次框选的区域抓屏识别，不再框选",
+               "Capture and recognize the last selected area directly without selecting again")
     }
 
     static func ocrReselectButton() -> String {

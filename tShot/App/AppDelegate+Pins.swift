@@ -103,6 +103,7 @@ extension AppDelegate {
                 croppedImage: image,
                 screenRect: frame,
                 screen: screen,
+                source: .pin,
                 onSuccess: { Self.removePinTempFile(path) },
                 onError: { text in
                     Self.removePinTempFile(path)

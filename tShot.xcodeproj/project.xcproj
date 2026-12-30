@@ -116,6 +116,7 @@
     { "path": "Tests/Capabilities/OCR/OCRStagedTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/OCR/OCRTextFormattingTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/OCR/OCRPanelOptionsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Capabilities/OCR/OCRPanelConvergeTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/OCRImageBoxTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/CGImageCompactCopyTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Capabilities/OCR/OCRTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },

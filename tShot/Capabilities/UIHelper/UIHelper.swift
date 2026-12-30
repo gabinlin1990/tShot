@@ -250,6 +250,7 @@ final class UIHelperServer: NSObject {
         case .ocrDocumentUpdate: handleOCRDocumentUpdate(message)
         case .ocrError: handleOCRError(message)
         case .ocrFixedRegionLost: handleOCRFixedRegionLost(message)
+        case .ocrDismissPanel: handleOCRDismissPanel(message)
         case .shelfDidChange: handleShelfDidChange()
         }
         scheduleIdleExitIfNeeded()
@@ -547,6 +548,22 @@ final class UIHelperServer: NSObject {
                                        linkURL: message.linkURL.flatMap { URL(string: $0) },
                                        isBarcode: message.isBarcode ?? false,
                                        barcodeNotice: message.barcodeNotice)
+    }
+
+    /// 「重识上次区域」首次没有记录：收起结果面板（不弹窗、不回事件），主进程直接回选区重新框选并记住
+    private func handleOCRDismissPanel(_ message: UIHelperMessage) {
+        guard let controller = ocrController else { return }
+        if let session = message.session, let current = ocrSession, session != current { return }
+        controller.onRefine = nil
+        controller.onCancel = nil
+        controller.onRecapture = nil
+        controller.onEngage = nil
+        controller.onClose = nil
+        controller.close()
+        ocrController = nil
+        ocrSession = nil
+        windowState.markClosed(.ocr)
+        restoreOCRReturnWindow()
     }
 
     /// 固定区域已失效（屏幕断开 / 区域不在屏内）：收起结果面板、提示重选，然后请主进程重开 OCR 选区

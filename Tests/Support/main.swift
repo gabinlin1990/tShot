@@ -44,6 +44,7 @@ private let testRunners: [() -> Int] = [
     runOCRPanelLayoutTests,
     runOCRTextFormattingTests,
     runOCRPanelOptionsTests,
+    runOCRPanelConvergeTests,
     runMeasureAnnotationTests,
     runWatermarkTests,
     runFontCatalogTests,
