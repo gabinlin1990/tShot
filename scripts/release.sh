@@ -28,11 +28,13 @@ ASSUME_YES=0
 die() { echo "错误：$*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
-# 临时文件清理：任何退出路径都不残留令牌临时文件 / 发版说明临时文件
+# 临时文件清理：任何退出路径都不残留令牌临时文件 / Gitee 检查响应 / 发版说明临时文件
 GITEE_TOKEN_TMP=""
+GITEE_CHECK_TMP=""
 NOTES_TMP=""
 cleanup_temp_files() {
   if [ -n "${GITEE_TOKEN_TMP:-}" ]; then rm -f "$GITEE_TOKEN_TMP"; fi
+  if [ -n "${GITEE_CHECK_TMP:-}" ]; then rm -f "$GITEE_CHECK_TMP"; fi
   if [ -n "${NOTES_TMP:-}" ]; then rm -f "$NOTES_TMP"; fi
 }
 trap cleanup_temp_files EXIT
@@ -172,7 +174,8 @@ if [ "$SKIP_PUBLISH" = "0" ] && [ "$DRY_RUN" = "0" ]; then
       die "无法访问 Gitee 仓库 ${GITEE_PUSH_URL}（检查 SSH key / 仓库是否存在）"
     fi
     [ -z "$gitee_tag" ] || die "Gitee 已存在 tag ${TAG}（${GITEE_PUSH_URL}）"
-    gitee_check="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-check.XXXXXX")"
+    GITEE_CHECK_TMP="$(mktemp "${TMPDIR:-/tmp}/${PROJECT_NAME}-gitee-check.XXXXXX")"
+    gitee_check="$GITEE_CHECK_TMP"
     gitee_prepare_token_file "$GITEE_TOKEN_VALUE"
     gitee_http="$(curl -sS -m 20 -G -o "$gitee_check" -w '%{http_code}' \
       --data-urlencode "access_token@${GITEE_TOKEN_TMP}" \
@@ -191,6 +194,7 @@ if [ "$SKIP_PUBLISH" = "0" ] && [ "$DRY_RUN" = "0" ]; then
         rm -f "$gitee_check"; die "检查 Gitee Release 失败（HTTP ${gitee_http}）" ;;
     esac
     rm -f "$gitee_check"
+    GITEE_CHECK_TMP=""
   fi
 fi
 [ -f "$RELEASE_NOTES_FILE" ] || die "找不到发版说明 $RELEASE_NOTES_FILE"

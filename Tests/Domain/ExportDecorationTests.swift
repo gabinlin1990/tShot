@@ -39,7 +39,7 @@ private func edRaw(_ image: CGImage) -> [UInt8] {
     let count = CFDataGetLength(data)
     guard count > 0, let base = CFDataGetBytePtr(data) else { return [] }
     var bytes = [UInt8](repeating: 0, count: count)
-    bytes.withUnsafeMutableBytes { memcpy($0.baseAddress!, base, count) }
+    bytes.withUnsafeMutableBytes { _ = memcpy($0.baseAddress!, base, count) }
     return bytes
 }
 

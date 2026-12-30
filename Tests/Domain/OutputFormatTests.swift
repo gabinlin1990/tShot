@@ -74,6 +74,32 @@ private final class OFTFailingFileManager: FileManager {
     }
 }
 
+/// 在同步测试里跑 async 操作：泵主 RunLoop（让 MainActor 上的剪贴板写入能执行），超时返回 nil
+private final class OFTAsyncBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<T, Error>?
+
+    func set(_ value: Result<T, Error>) { lock.withLock { result = value } }
+    func get() -> Result<T, Error>? { lock.withLock { result } }
+}
+
+private func oftRunAsync<T>(timeout: TimeInterval = 5,
+                            _ operation: @escaping () async throws -> T) -> Result<T, Error>? {
+    let box = OFTAsyncBox<T>()
+    Task {
+        do {
+            box.set(.success(try await operation()))
+        } catch {
+            box.set(.failure(error))
+        }
+    }
+    let deadline = Date().addingTimeInterval(timeout)
+    while box.get() == nil, Date() < deadline {
+        _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.005))
+    }
+    return box.get()
+}
+
 func runOutputFormatTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -714,6 +740,35 @@ func runOutputFormatTests() -> Int {
         tb.expectEqual(try Data(contentsOf: restoreSource), payload, "还原失败时源录像原封不动")
         tb.expect(restoreStub.removes.contains(restoreTarget), "还原前先删除被截断的目标")
 
+        // O_NOFOLLOW：目标是符号链接 → 拒绝覆盖，不跟链读 / 写，链接指向的旧文件与源文件均不变
+        let linkVictim = recordingRoot.appendingPathComponent("link-victim.mp4")
+        let linkVictimBytes = Data([0x91, 0x92, 0x93])
+        try linkVictimBytes.write(to: linkVictim)
+        let symlinkDest = replaceDir.appendingPathComponent("symlink-dest.mp4")
+        try fm.createSymbolicLink(at: symlinkDest, withDestinationURL: linkVictim)
+        let symlinkSource = recordingRoot.appendingPathComponent("symlink-source.tmp")
+        try payload.write(to: symlinkSource)
+        let backupsBeforeLink = backupLeftovers()
+        do {
+            try RecordingOutput.install(symlinkSource, at: symlinkDest)
+            tb.expect(false, "目标是符号链接时 install 应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "目标是符号链接抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "目标是符号链接应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "目标是符号链接应抛 OutputError，实际 \(type(of: error))")
+        }
+        tb.expectEqual(try Data(contentsOf: linkVictim), linkVictimBytes,
+                       "符号链接指向的旧文件未被改动")
+        let symlinkType = (try? fm.attributesOfItem(atPath: symlinkDest.path))?[.type] as? FileAttributeType
+        tb.expectEqual(symlinkType, .typeSymbolicLink, "目标仍是原符号链接（未被替换）")
+        tb.expectEqual(try Data(contentsOf: symlinkSource), payload, "符号链接拒绝路径源临时文件原封不动")
+        tb.expectEqual(backupLeftovers().subtracting(backupsBeforeLink).count, 0,
+                       "符号链接拒绝路径不残留 tshot-replace-backup-*")
+
         // 目标是目录：抛 writeFailed、不误删目录、不备份、源原封不动
         let dirTarget = replaceDir.appendingPathComponent("folder.mp4", isDirectory: true)
         try fm.createDirectory(at: dirTarget, withIntermediateDirectories: true)
@@ -800,22 +855,61 @@ func runOutputFormatTests() -> Int {
         let unrelatedPrefixTemp = privateFixture("tshot-something-else.tmp", old: true)
         let unrelatedOtherTemp = privateFixture("other.tmp", old: true)
         let dirWriteStaging = privateFixture("tshot-write-dir", old: true, directory: true)
+        // 选字 / OCR 私有工作目录（B3）：tshot-livetext-<UUID> / tshot-ocr-<UUID>，只删「前缀 + 合法 UUID」的目录
+        func workDirFixture(_ name: String, old: Bool, inner: String) -> URL {
+            let url = privateCleanupDir.appendingPathComponent(name)
+            try? fm.createDirectory(at: url, withIntermediateDirectories: true)
+            try? Data([9]).write(to: url.appendingPathComponent(inner))
+            try? fm.setAttributes([.modificationDate: old ? privateOld : privateRecent], ofItemAtPath: url.path)
+            return url
+        }
+        let oldLiveTextDir = workDirFixture("tshot-livetext-\(UUID().uuidString)", old: true, inner: "input.rgba")
+        let oldOCRDir = workDirFixture("tshot-ocr-\(UUID().uuidString)", old: true, inner: "input.png")
+        let freshLiveTextDir = workDirFixture("tshot-livetext-\(UUID().uuidString)", old: false, inner: "input.rgba")
+        let freshOCRDir = workDirFixture("tshot-ocr-\(UUID().uuidString)", old: false, inner: "input.png")
+        let badNameLiveTextDir = workDirFixture("tshot-livetext-not-a-uuid", old: true, inner: "input.rgba")
+        let fileNamedOCR = privateFixture("tshot-ocr-\(UUID().uuidString)", old: true)
+        let workDirTarget = workDirFixture("other-work-target", old: true, inner: "keep.txt")
+        let symlinkWorkDir = privateCleanupDir.appendingPathComponent("tshot-livetext-\(UUID().uuidString)")
+        try? fm.createSymbolicLink(at: symlinkWorkDir, withDestinationURL: workDirTarget)
         let removedPrivate = PrivateTemporaryFiles.cleanupStale(in: privateCleanupDir, now: cleanupNow)
         tb.expectEqual(PrivateTemporaryFiles.prefixes, ["tshot-write-", "tshot-backup-", "tshot-replace-"],
-                       "暂存 / 备份清理前缀表")
-        tb.expectEqual(removedPrivate, 3,
-                       "启动清理删掉 3 个超过 24 小时的 tshot-write-* / tshot-backup-* / tshot-replace-* 文件")
+                       "暂存 / 备份文件清理前缀表")
+        tb.expectEqual(PrivateTemporaryFiles.workDirectoryPrefixes, ["tshot-livetext-", "tshot-ocr-"],
+                       "私有工作目录清理前缀表")
+        tb.expectEqual(removedPrivate, 5,
+                       "启动清理删掉 3 个过期暂存 / 备份文件 + 2 个过期私有工作目录")
         tb.expect(!fm.fileExists(atPath: oldWriteStaging.path), "过期 tshot-write-* 编码暂存被清理")
         tb.expect(!fm.fileExists(atPath: oldBackup.path), "过期 tshot-backup-* 旧图备份被清理")
         tb.expect(!fm.fileExists(atPath: oldReplaceBackup.path), "过期 tshot-replace-backup-* 旧录屏备份被清理")
+        tb.expect(!fm.fileExists(atPath: oldLiveTextDir.path), "过期 tshot-livetext-* 私有工作目录被清理")
+        tb.expect(!fm.fileExists(atPath: oldOCRDir.path), "过期 tshot-ocr-* 私有工作目录被清理")
         tb.expect(fm.fileExists(atPath: freshWriteStaging.path), "新建 tshot-write-*（可能正在写）保留")
         tb.expect(fm.fileExists(atPath: freshBackup.path), "新建 tshot-backup-* 保留")
         tb.expect(fm.fileExists(atPath: freshReplaceBackup.path), "新建 tshot-replace-backup-* 保留")
+        tb.expect(fm.fileExists(atPath: freshLiveTextDir.path), "新建 tshot-livetext-* 工作目录保留")
+        tb.expect(fm.fileExists(atPath: freshOCRDir.path), "新建 tshot-ocr-* 工作目录保留")
+        tb.expect(fm.fileExists(atPath: badNameLiveTextDir.path), "前缀后不是 UUID 的目录不动")
+        tb.expect(fm.fileExists(atPath: fileNamedOCR.path), "同前缀普通文件不动（工作目录只清目录）")
+        tb.expect(fm.fileExists(atPath: symlinkWorkDir.path), "同前缀符号链接不删（不跟链）")
+        tb.expect(fm.fileExists(atPath: workDirTarget.path), "符号链接指向的目录不被删")
         tb.expect(fm.fileExists(atPath: unrelatedPrefixTemp.path), "同 tshot- 但不是暂存 / 备份前缀的不碰")
         tb.expect(fm.fileExists(atPath: unrelatedOtherTemp.path), "其它临时文件不碰")
         tb.expect(fm.fileExists(atPath: dirWriteStaging.path), "同名目录不删（只清普通文件）")
         let removedPrivateAgain = PrivateTemporaryFiles.cleanupStale(in: privateCleanupDir, now: cleanupNow)
         tb.expectEqual(removedPrivateAgain, 0, "再次清理无事可做（刚清过且新文件仍在）")
+        // 退出清理专用：只清工作目录（不碰有意保留的 tshot-backup-* / tshot-replace-* 备份），olderThan 0 删新建的
+        let removedWorkDirs = PrivateTemporaryFiles.cleanupWorkDirectories(
+            in: privateCleanupDir, olderThan: 0, now: Date().addingTimeInterval(3 * 24 * 3600))
+        tb.expectEqual(removedWorkDirs, 2, "cleanupWorkDirectories 只删两个新建工作目录")
+        tb.expect(!fm.fileExists(atPath: freshLiveTextDir.path), "olderThan 0 时新建 tshot-livetext-* 也被清掉")
+        tb.expect(!fm.fileExists(atPath: freshOCRDir.path), "olderThan 0 时新建 tshot-ocr-* 也被清掉")
+        tb.expect(fm.fileExists(atPath: freshWriteStaging.path), "退出清理只清工作目录，不动暂存文件")
+        tb.expect(fm.fileExists(atPath: freshReplaceBackup.path), "退出清理不动有意保留的覆盖备份")
+        tb.expect(fm.fileExists(atPath: badNameLiveTextDir.path), "非 UUID 命名的工作目录仍保留")
+        tb.expect(fm.fileExists(atPath: fileNamedOCR.path), "同名普通文件仍保留")
+        tb.expect(fm.fileExists(atPath: symlinkWorkDir.path), "符号链接目录仍保留")
+        tb.expect(fm.fileExists(atPath: workDirTarget.path), "符号链接指向的目录仍保留")
 
         let badDir = URL(fileURLWithPath: "/dev/null/nope")
         let source3 = recordingRoot.appendingPathComponent("source3.tmp")
@@ -861,6 +955,38 @@ func runOutputFormatTests() -> Int {
             }
         } catch {
             tb.expect(false, "应抛 OutputError，实际 \(type(of: error))")
+        }
+
+        // 异步剪贴板（R1）：文件读取走后台，写剪贴板回主线程；成功 / 缺文件失败都要对
+        let asyncPasteboard = NSPasteboard.withUniqueName()
+        defer { asyncPasteboard.releaseGlobally() }
+        let asyncCopyResult = oftRunAsync {
+            try await RecordingOutput.copyToPasteboardAsync(saved, format: .mp4, pasteboard: asyncPasteboard)
+        }
+        switch asyncCopyResult {
+        case .success?:
+            tb.expectEqual(asyncPasteboard.data(forType: NSPasteboard.PasteboardType(UTType.mpeg4Movie.identifier)),
+                           payload, "copyToPasteboardAsync 写入 MP4 数据")
+            tb.expectEqual(asyncPasteboard.data(forType: NSPasteboard.PasteboardType(UTType.movie.identifier)),
+                           payload, "copyToPasteboardAsync 同时写通用 movie 类型")
+        case .failure(let error)?:
+            tb.expect(false, "copyToPasteboardAsync 不应抛错：\(error)")
+        case nil:
+            tb.expect(false, "copyToPasteboardAsync 超时未完成")
+        }
+        let asyncMissingResult = oftRunAsync {
+            try await RecordingOutput.copyToPasteboardAsync(
+                recordingRoot.appendingPathComponent("missing-async.mp4"), format: .mp4, pasteboard: asyncPasteboard)
+        }
+        switch asyncMissingResult {
+        case .failure(let error as RecordingOutput.OutputError)?:
+            if case .readFailed = error {
+                tb.expect(true, "copyToPasteboardAsync 缺文件抛 readFailed")
+            } else {
+                tb.expect(false, "copyToPasteboardAsync 缺文件应抛 readFailed，实际 \(error)")
+            }
+        default:
+            tb.expect(false, "copyToPasteboardAsync 缺文件应抛 readFailed")
         }
 
         // 剪贴板类型表：视频容器（MP4）写格式类型 + public.movie 兜底；GIF 只写 GIF

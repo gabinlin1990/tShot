@@ -13,6 +13,31 @@ private final class ShelfChangeCounter {
     var count = 0
 }
 
+/// 在同步测试里跑 async 操作：泵主 RunLoop，超时返回 nil
+private final class SSAsyncBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<T, Error>?
+    func set(_ value: Result<T, Error>) { lock.withLock { result = value } }
+    func get() -> Result<T, Error>? { lock.withLock { result } }
+}
+
+private func ssRunAsync<T>(timeout: TimeInterval = 5,
+                           _ operation: @escaping () async throws -> T) -> Result<T, Error>? {
+    let box = SSAsyncBox<T>()
+    Task {
+        do {
+            box.set(.success(try await operation()))
+        } catch {
+            box.set(.failure(error))
+        }
+    }
+    let deadline = Date().addingTimeInterval(timeout)
+    while box.get() == nil, Date() < deadline {
+        _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.005))
+    }
+    return box.get()
+}
+
 /// 列出目录里的坏索引备份文件（`index.corrupt-*.json`）
 private func shelfCorruptBackups(in dir: URL) -> [String] {
     ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
@@ -523,6 +548,43 @@ func runShelfStoreTests() -> Int {
         tb.expect(finalBack.width == 50 && finalBack.height == 28, "更新后成品已替换为 50×28")
     } else {
         tb.expect(false, "更新后读回成品")
+    }
+
+    // 后台异步版 updateDocumentAsync：编码 + 写盘跑后台，结果 / 语义与同步版一致
+    let asyncDraft = CaptureDocumentDraft(canvasSize: draftA.canvasSize,
+                                          selection: CGRect(x: 10, y: 8, width: 30, height: 18),
+                                          annotations: [], transform: .identity)
+    let asyncImage = shMakeImage(width: 44, height: 24, seed: 14)
+    let asyncUpdateResult = ssRunAsync {
+        await docStore.updateDocumentAsync(asyncDraft, image: asyncImage,
+                                           pointSize: CGSize(width: 22, height: 12), for: docEntry.id)
+    }
+    switch asyncUpdateResult {
+    case .success(let entry)?:
+        tb.expectEqual(entry?.revision ?? 0, 3, "updateDocumentAsync 更新后 revision 再 +1")
+        tb.expectEqual(entry?.pixelWidth ?? 0, 44, "updateDocumentAsync 更新后像素宽 44")
+        tb.expectEqual(entry?.pointSize ?? .zero, CGSize(width: 22, height: 12), "updateDocumentAsync 更新后点尺寸 22×12")
+        if let back = docStore.image(id: docEntry.id) {
+            tb.expectEqual(back.width, 44, "updateDocumentAsync 成品已替换（宽 44）")
+        } else {
+            tb.expect(false, "updateDocumentAsync 后读回成品")
+        }
+    case .failure(let error)?:
+        tb.expect(false, "updateDocumentAsync 不应抛错：\(error)")
+    case nil:
+        tb.expect(false, "updateDocumentAsync 超时未完成")
+    }
+    let asyncMissingResult = ssRunAsync {
+        await docStore.updateDocumentAsync(asyncDraft, image: asyncImage,
+                                           pointSize: .zero, for: "no-such-entry-id")
+    }
+    switch asyncMissingResult {
+    case .success(let entry)?:
+        tb.expect(entry == nil, "updateDocumentAsync 条目不存在 → nil")
+    case .failure(let error)?:
+        tb.expect(false, "updateDocumentAsync 缺条目不应抛错：\(error)")
+    case nil:
+        tb.expect(false, "updateDocumentAsync 缺条目超时未完成")
     }
 
     // 命名上下文 {app}/{title}/{seq} 持久化：add 存下 / 读回 / 历史更新保留 / 老索引缺失回退

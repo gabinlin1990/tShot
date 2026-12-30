@@ -319,13 +319,9 @@ func runHelperWriteChannelTests() -> Int {
                 do {
                     try await client.start(region: region, outputURL: outputURL)
                 } catch {
-                    lock.lock()
-                    caught = error
-                    lock.unlock()
+                    lock.withLock { caught = error }
                 }
-                lock.lock()
-                done = true
-                lock.unlock()
+                lock.withLock { done = true }
             }
             let startFinished = hwPumpMain(seconds: 5) {
                 lock.lock()

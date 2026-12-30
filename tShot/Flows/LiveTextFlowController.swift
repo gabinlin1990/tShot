@@ -29,11 +29,13 @@ final class LiveTextFlowController {
         let workDir: URL
         let requestURL: URL
         do {
-            workDir = try LiveTextRequestFiles.makePrivateWorkDirectory()
-            requestURL = try LiveTextRequestFiles.writeRequest(image: croppedImage,
-                                                               screenRect: screenRect,
-                                                               screenFrame: screenFrame,
-                                                               into: workDir)
+            // 建私有工作目录 + 写请求：写请求失败时 createWorkDirectoryAndWriteRequest 会删掉刚建好的
+            // 目录（含 input.rgba / 半截 request.json），不会把截图残骸留在 tmp 里
+            let prepared = try LiveTextRequestFiles.createWorkDirectoryAndWriteRequest(image: croppedImage,
+                                                                                       screenRect: screenRect,
+                                                                                       screenFrame: screenFrame)
+            workDir = prepared.workDir
+            requestURL = prepared.requestURL
         } catch {
             onLaunchFailure(L10n.t("选字启动失败：%@", "Could not start Live Text: %@",
                                    "\(error)"))

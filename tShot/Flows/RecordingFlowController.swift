@@ -589,7 +589,7 @@ final class RecordingFlowController {
                     recordingFlowLogger.info("本次录制不带摄像头画中画：\(cameraFailure, privacy: .private)")
                     self.showCameraDegradedNotice(reason: cameraFailure)
                 }
-                self.showPreview(result, preferences: preferences)
+                await self.showPreview(result, preferences: preferences)
             } catch {
                 // 走到这里说明 ScreenRecorder.stop() 自己抛了错：出片成功后不再有可抛错步骤，
                 // 抛错只可能是「写入器失败 / 一帧都没录到（写入器已自行删掉半成品）」「抓屏流被系统停掉」
