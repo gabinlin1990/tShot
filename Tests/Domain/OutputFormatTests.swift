@@ -43,18 +43,27 @@ private func oftContainsBytes(_ data: Data, _ needle: [UInt8]) -> Bool {
 }
 
 /// 注入给 `RecordingOutput.install` 的 FileManager 桩：
-/// 记下每一次 `removeItem`（旧实现「先删目标再 move」的护栏），并能让 `moveItem` 直接失败
-/// （验证落盘失败时目标已有文件与源录像都不被删）。
+/// 记下每一次 `removeItem`（回滚 / 清理调用了哪些路径），并能让「把旧文件备份到容器临时目录」的
+/// `copyItem`、以及「还原时把备份搬回目标」的 `moveItem` 直接失败。
 private final class OFTFailingFileManager: FileManager {
     var removes: [URL] = []
-    var failMove = false
-    /// 模拟 replaceItemAt 失败后「把暂存文件搬回源路径」也失败
+    /// 模拟旧文件备份（copyItem）失败
+    var failBackupCopy = false
+    /// 模拟还原时把容器备份搬回目标（moveItem）也失败
     var failRestoreMove = false
 
-    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
-        if failMove || (failRestoreMove && srcURL.lastPathComponent.hasPrefix(".tshot-replace-")) {
+    override func copyItem(at srcURL: URL, to dstURL: URL) throws {
+        if failBackupCopy {
             throw NSError(domain: "tShotTest", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "injected move failure"])
+                          userInfo: [NSLocalizedDescriptionKey: "injected backup copy failure"])
+        }
+        try super.copyItem(at: srcURL, to: dstURL)
+    }
+
+    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+        if failRestoreMove && srcURL.lastPathComponent.hasPrefix("tshot-replace-backup-") {
+            throw NSError(domain: "tShotTest", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "injected restore move failure"])
         }
         try super.moveItem(at: srcURL, to: dstURL)
     }
@@ -521,8 +530,16 @@ func runOutputFormatTests() -> Int {
         let savedGif2 = try RecordingOutput.save(gifSource2, to: outDir, format: .gif, date: fixedDate, timeZone: utc)
         tb.expect(savedGif2.lastPathComponent.contains("-2.gif"), "GIF 重名自动 -2 后缀（实际 \(savedGif2.lastPathComponent)）")
 
-        // install（落盘 helper）：目标已存在必须原子替换，不能「先删目标再 move」——
-        // 后者在 move 失败（磁盘满 / 外置卷拔出 / 权限不足）时会把用户已有文件和唯一录像一起毁掉
+        // install（落盘 helper）：不在目标目录新建任何兄弟临时文件（App Sandbox 单文件授权兼容）——
+        // 目标不存在直接 move；目标已存在先把旧文件备份到容器临时目录，再直接覆写目标 URL 本身（流式写入）。
+        // 任何失败都还原旧文件，不能把用户已有文件和唯一录像一起毁掉
+        let tmpDirPath = fm.temporaryDirectory.path
+        func backupLeftovers() -> Set<String> {
+            Set(((try? fm.contentsOfDirectory(atPath: tmpDirPath)) ?? [])
+                .filter { $0.hasPrefix("tshot-replace-backup-") })
+        }
+        let backupsBefore = backupLeftovers()
+
         let replaceDir = recordingRoot.appendingPathComponent("replace", isDirectory: true)
         try fm.createDirectory(at: replaceDir, withIntermediateDirectories: true)
         let existing = replaceDir.appendingPathComponent("existing.mp4")
@@ -531,29 +548,21 @@ func runOutputFormatTests() -> Int {
         try payload.write(to: replaceSource)
         try RecordingOutput.install(replaceSource, at: existing)
         tb.expectEqual(try Data(contentsOf: existing), payload, "install 覆盖已存在目标：内容换成源文件")
-        tb.expect(!fm.fileExists(atPath: replaceSource.path), "install 覆盖成功后源临时文件被移动")
+        tb.expect(!fm.fileExists(atPath: replaceSource.path), "install 覆盖成功后源临时文件被删除")
         tb.expectEqual(try fm.contentsOfDirectory(atPath: replaceDir.path).sorted(), ["existing.mp4"],
-                       "install 原子替换不在目标目录留临时文件")
+                       "install 覆写只在目标目录留成品本身（无兄弟临时文件）")
+        let overwritePerms = (try? fm.attributesOfItem(atPath: existing.path))?[.posixPermissions] as? NSNumber
+        tb.expectEqual(overwritePerms?.intValue ?? -1, 0o600, "install 覆盖成功后目标权限收口 0600")
 
-        // .tshot-replace-* 暂存文件权限 0600：在 replaceItem 回调里检查真实 staging 文件
-        let stagingPermDir = recordingRoot.appendingPathComponent("staging-perm", isDirectory: true)
-        try fm.createDirectory(at: stagingPermDir, withIntermediateDirectories: true)
-        let stagingPermTarget = stagingPermDir.appendingPathComponent("target.mp4")
-        try Data([0xCC]).write(to: stagingPermTarget)
-        let stagingPermSource = recordingRoot.appendingPathComponent("staging-perm-source.tmp")
-        try payload.write(to: stagingPermSource)
-        var observedStagingPerm: Int?
-        let inspectStaging: (URL, URL) throws -> URL? = { destination, staged in
-            let attrs = try fm.attributesOfItem(atPath: staged.path)
-            observedStagingPerm = (attrs[.posixPermissions] as? NSNumber)?.intValue
-            return try fm.replaceItemAt(destination, withItemAt: staged)
-        }
-        try RecordingOutput.install(stagingPermSource, at: stagingPermTarget,
-                                    replaceItem: inspectStaging)
-        tb.expectEqual(observedStagingPerm ?? -1, 0o600,
-                       ".tshot-replace-* 暂存文件创建为 0600")
-        tb.expectEqual(try Data(contentsOf: stagingPermTarget), payload,
-                       "检查权限后替换仍写入源内容")
+        // 大文件流式写入：源 > 单块（256KB）时多块循环拼起来与源逐字节一致
+        let bigPayload = Data((0..<(700 * 1024)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let bigTarget = replaceDir.appendingPathComponent("big.mp4")
+        try Data([0x00]).write(to: bigTarget)
+        let bigSource = recordingRoot.appendingPathComponent("big-source.tmp")
+        try bigPayload.write(to: bigSource)
+        try RecordingOutput.install(bigSource, at: bigTarget)
+        tb.expectEqual(try Data(contentsOf: bigTarget), bigPayload, "install 覆盖大文件（>256KB，多块流式写入）内容一致")
+        tb.expect(!fm.fileExists(atPath: bigSource.path), "install 大文件覆盖成功后源临时文件被删除")
 
         let fresh = replaceDir.appendingPathComponent("fresh.mp4")
         let freshSource = recordingRoot.appendingPathComponent("fresh-source.tmp")
@@ -579,96 +588,159 @@ func runOutputFormatTests() -> Int {
         }
         tb.expectEqual(try Data(contentsOf: orphanSource), payload, "install 失败后源录像内容不变（唯一成品保留）")
 
-        // moveItem 被注入失败：目标已有文件保持原样、源录像原封不动、全过程不 delete 任何文件
-        let stubManager = OFTFailingFileManager()
-        let stubSource = recordingRoot.appendingPathComponent("stub-source.tmp")
-        try payload.write(to: stubSource)
-        stubManager.failMove = true
+        // 模拟 App Sandbox 单文件授权：目标目录 0555（禁止新建任何文件），只允许改已存在的目标文件本身
         do {
-            try RecordingOutput.install(stubSource, at: existing, fileManager: stubManager)
-            tb.expect(false, "moveItem 失败时 install 应抛错")
+            let sandboxDir = recordingRoot.appendingPathComponent("sandbox", isDirectory: true)
+            try fm.createDirectory(at: sandboxDir, withIntermediateDirectories: true)
+            defer { _ = sandboxDir.path.withCString { chmod($0, 0o755) } }
+            let sandboxTarget = sandboxDir.appendingPathComponent("authorized.mp4")
+            try Data([0x77]).write(to: sandboxTarget)
+            _ = sandboxDir.path.withCString { chmod($0, 0o555) }
+            let sandboxProbe = sandboxDir.appendingPathComponent(".tshot-replace-probe.tmp")
+            tb.expect((try? Data([0x00]).write(to: sandboxProbe)) == nil,
+                      "对照：目标目录不可新建文件时写兄弟临时文件被拒（复现沙盒单文件授权限制）")
+            let sandboxSource = recordingRoot.appendingPathComponent("sandbox-source.tmp")
+            try payload.write(to: sandboxSource)
+            do {
+                try RecordingOutput.install(sandboxSource, at: sandboxTarget)
+                tb.expectEqual(try Data(contentsOf: sandboxTarget), payload,
+                               "只允许写目标文件本身（同目录禁建文件）时覆盖已存在录屏成功")
+                tb.expectEqual(try fm.contentsOfDirectory(atPath: sandboxDir.path).sorted(), ["authorized.mp4"],
+                               "单文件授权场景目标目录无新增文件")
+                tb.expect(!fm.fileExists(atPath: sandboxSource.path), "单文件授权场景源临时文件仍被删除")
+            } catch {
+                tb.expect(false, "单文件授权场景覆盖录屏不应抛错：\(error)")
+            }
+        }
+
+        // 失败：已存在目标不可写（0444）→ 抛 writeFailed，旧文件原样保留（不被截断 / 删除），源原封不动
+        let readOnlyTarget = replaceDir.appendingPathComponent("readonly.mp4")
+        try Data([0x5A]).write(to: readOnlyTarget)
+        _ = readOnlyTarget.path.withCString { chmod($0, 0o444) }
+        let readOnlySource = recordingRoot.appendingPathComponent("readonly-source.tmp")
+        try payload.write(to: readOnlySource)
+        do {
+            try RecordingOutput.install(readOnlySource, at: readOnlyTarget)
+            tb.expect(false, "目标不可写时 install 应抛错")
         } catch let error as RecordingOutput.OutputError {
             if case .writeFailed = error {
-                tb.expect(true, "moveItem 失败抛 OutputError.writeFailed")
+                tb.expect(true, "目标不可写抛 OutputError.writeFailed")
             } else {
-                tb.expect(false, "应抛 writeFailed，实际 \(error)")
+                tb.expect(false, "目标不可写应抛 writeFailed，实际 \(error)")
             }
         } catch {
-            tb.expect(false, "应抛 OutputError，实际 \(type(of: error))")
+            tb.expect(false, "目标不可写应抛 OutputError，实际 \(type(of: error))")
         }
-        tb.expectEqual(try Data(contentsOf: existing), payload, "moveItem 失败时目标已有文件不被删改")
-        tb.expectEqual(try Data(contentsOf: stubSource), payload, "moveItem 失败时源录像原封不动")
-        tb.expect(stubManager.removes.isEmpty, "install 失败路径不调用 removeItem（实际 \(stubManager.removes.count) 次）")
+        tb.expectEqual(try Data(contentsOf: readOnlyTarget), Data([0x5A]), "目标不可写时旧文件原样保留（未被截断成半成品）")
+        tb.expectEqual(try Data(contentsOf: readOnlySource), payload, "目标不可写时源录像原封不动")
+        _ = readOnlyTarget.path.withCString { chmod($0, 0o644) }
 
-        // 成功覆盖路径同样一次 removeItem 都不调用（「先删目标再 move」的回归护栏）
-        stubManager.failMove = false
-        stubManager.removes.removeAll()
-        let stubSource2 = recordingRoot.appendingPathComponent("stub-source2.tmp")
-        try Data([0x11, 0x22]).write(to: stubSource2)
-        do {
-            try RecordingOutput.install(stubSource2, at: existing, fileManager: stubManager)
-            tb.expect(stubManager.removes.isEmpty, "install 成功覆盖也不调用 removeItem（实际 \(stubManager.removes.count) 次）")
-            tb.expectEqual(try Data(contentsOf: existing), Data([0x11, 0x22]), "install 成功后目标内容为源内容")
-        } catch {
-            tb.expect(false, "install 覆盖已存在目标不应抛错：\(error)")
+        // 写到一半失败（注入块写入器：先写半截再抛错）→ 旧文件从容器备份还原、源原封不动
+        let midFailTarget = replaceDir.appendingPathComponent("mid-fail.mp4")
+        let oldContent = Data([0x01, 0x02, 0x03, 0x04, 0x05, 0x06])
+        try oldContent.write(to: midFailTarget)
+        let midFailSource = recordingRoot.appendingPathComponent("mid-fail-source.tmp")
+        try payload.write(to: midFailSource)
+        var partialChunkCalls = 0
+        let partialThenFail: (Data, Int32) throws -> Void = { data, fd in
+            partialChunkCalls += 1
+            _ = data.prefix(2).withUnsafeBytes { Darwin.write(fd, $0.baseAddress, 2) }
+            throw NSError(domain: "tShotTest", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "injected write failure"])
         }
-
-        // replaceItemAt 失败（目标已存在）：源已先搬到目标目录隐藏暂存名；失败后必须搬回源路径，
-        // 保证调用方提示「临时文件保留在 result.url」属实，且目标目录不留隐藏暂存文件
-        let replaceFailManager = OFTFailingFileManager()
-        let failingReplace: (URL, URL) throws -> URL? = { _, _ in
-            throw NSError(domain: "tShotTest", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "injected replace failure"])
-        }
-        let replaceFailSource = recordingRoot.appendingPathComponent("replace-fail-source.tmp")
-        try payload.write(to: replaceFailSource)
-        let existingBeforeReplaceFail = try Data(contentsOf: existing)
         do {
-            try RecordingOutput.install(replaceFailSource, at: existing, fileManager: replaceFailManager,
-                                        replaceItem: failingReplace)
-            tb.expect(false, "replaceItemAt 失败时 install 应抛错")
+            try RecordingOutput.install(midFailSource, at: midFailTarget, chunkWriter: partialThenFail)
+            tb.expect(false, "写到一半失败时 install 应抛错")
         } catch let error as RecordingOutput.OutputError {
             if case .writeFailed = error {
-                tb.expect(true, "replaceItemAt 失败抛 OutputError.writeFailed")
+                tb.expect(true, "写到一半失败抛 OutputError.writeFailed")
             } else {
-                tb.expect(false, "replaceItemAt 失败应抛 writeFailed，实际 \(error)")
+                tb.expect(false, "写到一半失败应抛 writeFailed，实际 \(error)")
             }
         } catch {
-            tb.expect(false, "replaceItemAt 失败应抛 OutputError，实际 \(type(of: error))")
+            tb.expect(false, "写到一半失败应抛 OutputError，实际 \(type(of: error))")
         }
-        tb.expect(fm.fileExists(atPath: replaceFailSource.path), "replaceItemAt 失败后源临时录像回到提示路径（result.url）")
-        tb.expectEqual(try Data(contentsOf: replaceFailSource), payload, "replaceItemAt 失败后提示路径上的录像内容完整")
-        tb.expectEqual(try Data(contentsOf: existing), existingBeforeReplaceFail, "replaceItemAt 失败时目标已有文件保持原样")
-        tb.expectEqual(try fm.contentsOfDirectory(atPath: replaceDir.path).filter { $0.hasPrefix(".tshot-replace-") }.count, 0,
-                       "replaceItemAt 失败后目标目录不留隐藏暂存文件")
+        tb.expectEqual(partialChunkCalls, 1, "注入写入器被调用（模拟截断后失败）")
+        tb.expectEqual(try Data(contentsOf: midFailTarget), oldContent, "写到一半失败：旧文件从容器备份还原（不留半成品）")
+        tb.expectEqual(try Data(contentsOf: midFailSource), payload, "写到一半失败：源录像原封不动")
 
-        // 搬回源路径也失败：错误信息必须给出真实保留路径（隐藏暂存文件仍存在）
-        let restoreFailManager = OFTFailingFileManager()
-        restoreFailManager.failRestoreMove = true
-        let restoreFailSource = recordingRoot.appendingPathComponent("restore-fail-source.tmp")
-        try payload.write(to: restoreFailSource)
+        // 旧文件连备份都做不了（注入 copyItem 失败）：不碰目标旧文件、源原封不动、不调用 removeItem
+        let copyStub = OFTFailingFileManager()
+        copyStub.failBackupCopy = true
+        let copyStubTarget = replaceDir.appendingPathComponent("copy-stub.mp4")
+        try Data([0x09, 0x08]).write(to: copyStubTarget)
+        let copyStubSource = recordingRoot.appendingPathComponent("copy-stub-source.tmp")
+        try payload.write(to: copyStubSource)
+        do {
+            try RecordingOutput.install(copyStubSource, at: copyStubTarget, fileManager: copyStub)
+            tb.expect(false, "旧文件备份失败时 install 应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "旧文件备份失败抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "旧文件备份失败应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "旧文件备份失败应抛 OutputError，实际 \(type(of: error))")
+        }
+        tb.expectEqual(try Data(contentsOf: copyStubTarget), Data([0x09, 0x08]), "旧文件备份失败时目标旧文件不被删改")
+        tb.expectEqual(try Data(contentsOf: copyStubSource), payload, "旧文件备份失败时源录像原封不动")
+        tb.expect(copyStub.removes.isEmpty, "旧文件备份失败路径不调用 removeItem（实际 \(copyStub.removes.count) 次）")
+
+        // 还原也失败（注入备份搬回失败）：删除半成品目标，备份保留在容器临时目录，错误信息给出真实保留路径
+        let restoreStub = OFTFailingFileManager()
+        restoreStub.failRestoreMove = true
+        let restoreTarget = replaceDir.appendingPathComponent("restore-stub.mp4")
+        try Data([0x42]).write(to: restoreTarget)
+        let restoreSource = recordingRoot.appendingPathComponent("restore-stub-source.tmp")
+        try payload.write(to: restoreSource)
         var restoreFailMessage = ""
         do {
-            try RecordingOutput.install(restoreFailSource, at: existing, fileManager: restoreFailManager,
-                                        replaceItem: failingReplace)
-            tb.expect(false, "replaceItemAt + 搬回都失败时 install 应抛错")
+            try RecordingOutput.install(restoreSource, at: restoreTarget, fileManager: restoreStub,
+                                        chunkWriter: partialThenFail)
+            tb.expect(false, "写失败 + 还原也失败时 install 应抛错")
         } catch {
             restoreFailMessage = error.localizedDescription
         }
-        let stagingFiles = try fm.contentsOfDirectory(atPath: replaceDir.path).filter { $0.hasPrefix(".tshot-replace-") }
-        tb.expectEqual(stagingFiles.count, 1, "搬回失败时隐藏暂存文件仍在目标目录")
-        if let stagingName = stagingFiles.first {
-            tb.expect(restoreFailMessage.contains(stagingName), "搬回失败时错误信息给出真实保留路径")
-            tb.expect(fm.fileExists(atPath: replaceDir.appendingPathComponent(stagingName).path),
-                      "错误信息给出的隐藏暂存路径上能找回唯一录像")
-        } else {
-            tb.expect(false, "应找到隐藏暂存文件")
+        let keptBackups = backupLeftovers().subtracting(backupsBefore)
+        tb.expectEqual(keptBackups.count, 1, "还原失败时原文件备份保留在容器临时目录（实际 \(keptBackups.count) 个）")
+        if let keptName = keptBackups.first {
+            tb.expect(restoreFailMessage.contains(keptName), "还原失败时错误信息给出备份真实保留路径")
+            tb.expectEqual(try? Data(contentsOf: fm.temporaryDirectory.appendingPathComponent(keptName)),
+                           Optional(Data([0x42])), "错误信息给出的备份路径上能找回用户原文件")
+            try? fm.removeItem(at: fm.temporaryDirectory.appendingPathComponent(keptName))
         }
-        tb.expect(!fm.fileExists(atPath: restoreFailSource.path), "搬回失败时源路径不再有文件（真实路径在错误信息里）")
-        // 清掉该测试留下的隐藏暂存，避免影响后续目录断言
-        for name in stagingFiles {
-            try? fm.removeItem(at: replaceDir.appendingPathComponent(name))
+        tb.expect(!fm.fileExists(atPath: restoreTarget.path), "还原失败时已删掉写了一半的目标（不留半成品）")
+        tb.expectEqual(try Data(contentsOf: restoreSource), payload, "还原失败时源录像原封不动")
+        tb.expect(restoreStub.removes.contains(restoreTarget), "还原前先删除被截断的目标")
+
+        // 目标是目录：抛 writeFailed、不误删目录、不备份、源原封不动
+        let dirTarget = replaceDir.appendingPathComponent("folder.mp4", isDirectory: true)
+        try fm.createDirectory(at: dirTarget, withIntermediateDirectories: true)
+        let dirSource = recordingRoot.appendingPathComponent("dir-source.tmp")
+        try payload.write(to: dirSource)
+        do {
+            try RecordingOutput.install(dirSource, at: dirTarget)
+            tb.expect(false, "目标是目录时 install 应抛错")
+        } catch let error as RecordingOutput.OutputError {
+            if case .writeFailed = error {
+                tb.expect(true, "目标是目录抛 OutputError.writeFailed")
+            } else {
+                tb.expect(false, "目标是目录应抛 writeFailed，实际 \(error)")
+            }
+        } catch {
+            tb.expect(false, "目标是目录应抛 OutputError，实际 \(type(of: error))")
         }
+        var dirFlag: ObjCBool = false
+        tb.expect(fm.fileExists(atPath: dirTarget.path, isDirectory: &dirFlag) && dirFlag.boolValue,
+                  "目标是目录时失败不会误删目录")
+        tb.expectEqual(try Data(contentsOf: dirSource), payload, "目标是目录时源录像原封不动")
+
+        // 目标目录从始至终不出现 .tshot-replace-* 兄弟临时文件；容器临时目录不残留备份文件
+        tb.expectEqual(try fm.contentsOfDirectory(atPath: replaceDir.path).filter { $0.hasPrefix(".tshot-replace-") }.count, 0,
+                       "目标目录不留任何 .tshot-replace-* 临时文件")
+        tb.expectEqual(backupLeftovers().subtracting(backupsBefore).count, 0,
+                       "容器临时目录不留 tshot-replace-backup-* 备份文件（成功 / 覆盖 / 失败 / 回滚路径）")
 
         // 启动清理：只删旧的 tShot-recording-* / tShot-trim-* 普通文件，保留最近 / 非本前缀 / 目录
         let cleanDir = recordingRoot.appendingPathComponent("cleanup", isDirectory: true)
@@ -701,6 +773,49 @@ func runOutputFormatTests() -> Int {
         tb.expect(fm.fileExists(atPath: recentRecording.path), "最近 tShot-recording-* 保留")
         tb.expect(fm.fileExists(atPath: unrelatedTemp.path), "非录屏前缀文件不动")
         tb.expect(fm.fileExists(atPath: directoryTemp.path), "同名目录不删（只清普通文件）")
+
+        // 容器临时目录的「写入暂存 / 覆盖备份」清理（PrivateTemporaryFiles，默认阈值 24 小时）：
+        // tshot-write-*（截图编码暂存）/ tshot-backup-*（截图覆盖旧文件备份）/ tshot-replace-backup-*（录屏覆盖备份）
+        let privateCleanupDir = recordingRoot.appendingPathComponent("private-cleanup", isDirectory: true)
+        try fm.createDirectory(at: privateCleanupDir, withIntermediateDirectories: true)
+        let privateOld = cleanupNow.addingTimeInterval(-25 * 60 * 60)
+        let privateRecent = cleanupNow.addingTimeInterval(-10 * 60)
+        func privateFixture(_ name: String, old: Bool, directory: Bool = false) -> URL {
+            let url = privateCleanupDir.appendingPathComponent(name)
+            if directory {
+                try? fm.createDirectory(at: url, withIntermediateDirectories: true)
+            } else {
+                try? Data([1]).write(to: url)
+            }
+            try? fm.setAttributes([.modificationDate: old ? privateOld : privateRecent],
+                                  ofItemAtPath: url.path)
+            return url
+        }
+        let oldWriteStaging = privateFixture("tshot-write-old.tmp", old: true)
+        let oldBackup = privateFixture("tshot-backup-old.tmp", old: true)
+        let oldReplaceBackup = privateFixture("tshot-replace-backup-old.tmp", old: true)
+        let freshWriteStaging = privateFixture("tshot-write-new.tmp", old: false)
+        let freshBackup = privateFixture("tshot-backup-new.tmp", old: false)
+        let freshReplaceBackup = privateFixture("tshot-replace-backup-new.tmp", old: false)
+        let unrelatedPrefixTemp = privateFixture("tshot-something-else.tmp", old: true)
+        let unrelatedOtherTemp = privateFixture("other.tmp", old: true)
+        let dirWriteStaging = privateFixture("tshot-write-dir", old: true, directory: true)
+        let removedPrivate = PrivateTemporaryFiles.cleanupStale(in: privateCleanupDir, now: cleanupNow)
+        tb.expectEqual(PrivateTemporaryFiles.prefixes, ["tshot-write-", "tshot-backup-", "tshot-replace-"],
+                       "暂存 / 备份清理前缀表")
+        tb.expectEqual(removedPrivate, 3,
+                       "启动清理删掉 3 个超过 24 小时的 tshot-write-* / tshot-backup-* / tshot-replace-* 文件")
+        tb.expect(!fm.fileExists(atPath: oldWriteStaging.path), "过期 tshot-write-* 编码暂存被清理")
+        tb.expect(!fm.fileExists(atPath: oldBackup.path), "过期 tshot-backup-* 旧图备份被清理")
+        tb.expect(!fm.fileExists(atPath: oldReplaceBackup.path), "过期 tshot-replace-backup-* 旧录屏备份被清理")
+        tb.expect(fm.fileExists(atPath: freshWriteStaging.path), "新建 tshot-write-*（可能正在写）保留")
+        tb.expect(fm.fileExists(atPath: freshBackup.path), "新建 tshot-backup-* 保留")
+        tb.expect(fm.fileExists(atPath: freshReplaceBackup.path), "新建 tshot-replace-backup-* 保留")
+        tb.expect(fm.fileExists(atPath: unrelatedPrefixTemp.path), "同 tshot- 但不是暂存 / 备份前缀的不碰")
+        tb.expect(fm.fileExists(atPath: unrelatedOtherTemp.path), "其它临时文件不碰")
+        tb.expect(fm.fileExists(atPath: dirWriteStaging.path), "同名目录不删（只清普通文件）")
+        let removedPrivateAgain = PrivateTemporaryFiles.cleanupStale(in: privateCleanupDir, now: cleanupNow)
+        tb.expectEqual(removedPrivateAgain, 0, "再次清理无事可做（刚清过且新文件仍在）")
 
         let badDir = URL(fileURLWithPath: "/dev/null/nope")
         let source3 = recordingRoot.appendingPathComponent("source3.tmp")

@@ -46,6 +46,20 @@
 - **文档**：`README.md` / `README.en.md` 快捷键表与流程换成新默认并注明两套方案；`docs/FEATURES.md` 快捷键段补方案 / 冲突体检；`docs/USAGE.md` 换热键段改写；`docs/ARCHITECTURE.md` 模块索引补 `HotKeyScheme`；`docs/TESTING.md` 计数与条目；`docs/SANDBOX.md`、`docs/images/overview.svg` 里的键位符号同步。
 - **未验证（按要求不做真机、不抢屏、不碰 `/Applications`、不合 main、不 push）**：真机实际注册并按 ⌃A/⌃W/⌃O 等触发、与运行中 iShot 同装时的抢键表现（两套默认在 ⌃A/⌃W/⌃O 上重叠，是有意对齐的结果）、设置页「快捷键方案」区的实际排版/观感（下拉 + 三按钮行 + 说明在 640 宽下是否拥挤、9 语言长文案是否截断）、NSAlert 输入框 / 确认框在 ui-helper 里的实际弹出与键盘焦点、红边提示在浅色 / 深色 / 增强对比度下的可读性、Carbon 探测对真实被占用组合是否有返回码（需真机验证；若不报错则「可能被占用」只在真注册失败时兜底）。
 
+### 修复（录屏「另存到已存在文件」在沙盒下会失败：不再在目标同目录建 `.tshot-replace-*.tmp`；并清理容器临时目录的陈旧暂存 / 备份）
+
+- **根因**（与 #100 贴图 ⌘S / 截图另存同一类）：`RecordingOutput.install` 覆盖已存在目标时，先把源临时录像 `moveItem` 到目标同目录的 `.tshot-replace-<uuid>.tmp`，再 `replaceItemAt` 换掉目标。App Sandbox 下 NSSavePanel（user-selected 单文件授权）只授予「选中的这一个文件 URL」的写权限，同目录里新建兄弟文件 / rename 都被拒 → 录屏预览「另存 / 保存到已有文件」时保存失败（目标不存在时是直接 `moveItem`，不受影响）。
+- **修复**（`tShot/Domain/RecordingOutput.swift` `install`，注入参数 `replaceItem:` 换成 `chunkWriter:`）：
+  - 目标不存在：仍直接 `moveItem` 落盘；
+  - 目标已存在：先把原文件 `copyItem` 到**容器临时目录** `tshot-replace-backup-<uuid>.tmp`（App 容器 tmp 始终可写，与目标目录授权无关；备份不了就直接抛错、不碰旧文件），再 `open(目标, O_WRONLY|O_CREAT|O_TRUNC, 0600)` 直接**原地流式覆写目标 URL 本身**（256KB 一块、`Darwin.write` 处理短写 / `EINTR`，不把整段录像读进内存），成功后把目标权限收口 0600 并删源临时文件；
+  - 失败回滚：打开失败（权限不足 / 目标是目录 / 父目录不存在）时目标还没被改过；写到一半 / close 失败 → 删掉半成品目标、把容器备份 `moveItem` 搬回原位还原旧文件；连还原都失败 → 保留备份并把真实路径带进错误文案（新增 L10n 1 条「还原原文件失败（%@），原文件备份保留在：%@」，9 份 `L10nCatalog*` 1071 → 1072 条）。所有正常 / 失败路径 `defer` 删备份与半成品；目标目录全程不出现任何临时文件；
+  - 源临时录像全程只读、不移动：失败时仍原封不动留在 `result.url`，调用方「临时文件保留在 result.url」的提示继续属实（不再需要旧实现「staging 搬回 source」那套）。
+  - `tShot/Flows/RecordingFlowController+Preview.swift` 仅更新 `promptSave` 注释；`RecordingOutput.save` 注释同步。不碰 `ScreenshotOutput.swift`（留给 #100 的 `fix/save-as-sandbox-tmp`）。
+- **临时文件去哪 / 会不会堆积（新增陈旧清理）**：容器临时目录（沙盒下 `~/Library/Containers/io.github.gabinlin1990.tshot/Data/tmp/`，`FileManager.default.temporaryDirectory`）里本次 / #100 相关只有三种前缀：`tshot-write-<uuid>.tmp`（截图编码暂存，#100）、`tshot-backup-<uuid>.tmp`（截图覆盖旧文件备份，#100）、`tshot-replace-backup-<uuid>.tmp`（录屏覆盖旧文件备份，本改动）。都在一次写入期间短暂存在、正常 / 失败路径 `defer` 立刻删；只有强杀 / 崩溃 / 断电才残留（最坏 = 一份未删完的旧文件备份，≤ 被覆盖旧文件大小；或编码暂存 ≤ 成品大小）。新增 `PrivateTemporaryFiles`（`RecordingOutput.swift`，internal）：`prefixes = ["tshot-write-", "tshot-backup-", "tshot-replace-"]` + `cleanupStale(in:olderThan: 24h, now:)`，只删**普通文件**且 mtime 早于 `now - 24h`（新建 / 正在写的文件刚创建，不会被误删；目录 / 符号链接 / 其它前缀不动）。`AppDelegate.cleanupStaleTemporaryFiles()`（启动时）在原有录屏临时文件清理旁调用一次。
+- **测试**：`OutputFormatTests` 271 → 295 项（覆盖已存在 + 0600、>256KB 多块流式、目标不存在 move、父目录不存在、**0555 目录模拟沙盒单文件授权**（对照探针写兄弟文件被拒 + 覆盖成功且目录无新增）、0444 不可写旧文件原样、写到一半失败回滚还原旧文件、备份 copyItem 失败不碰旧文件、还原 moveItem 失败保留备份且错误文案带路径、目标是目录不误删、目标目录 0 个 `.tshot-replace-*`、容器 tmp 0 个残留备份、`PrivateTemporaryFiles` 旧三前缀删 / 新建保留 / 其它不碰 / 目录不删 / 二次清理 0）；`L10nTooltipTests` 175 → 176 项（新文案 9 语言译文 + 2 占位符），`ExportDecorationTests` keyCount 1071 → 1072；全量 96 组 / 13216 项，`bash scripts/test.sh` 通过；Debug 构建 `** BUILD SUCCEEDED **`。
+- **与 #100 分支的合并注意点**：本分支从 main `7429188` 开、未碰 `ScreenshotOutput.swift`；#100（`fix/save-as-sandbox-tmp`）改 `ScreenshotOutput.swift` + `OutputTests.swift` + 自己 CHANGELOG/TESTING 条目。两边仅在 `CHANGELOG.md` `[Unreleased]` 顶部与 `docs/TESTING.md` 总数行（13191 → 13200 / 13216）有文本冲突；`docs/TESTING.md` 的 `L10nTooltipTests` 175 与 keyCount 1071→1072 只在本分支动；`PrivateTemporaryFiles.cleanupStale()` 已在启动清理里调用，合并后 #100 的 `tshot-write-*` / `tshot-backup-*` 顺带被同一处清理覆盖（#100 无需再改）。
+- **未真机验证**（按要求不做真机屏幕操作、不动 `/Applications`、不 push、不合 main）：真机录制一段 → 预览「保存」到已存在文件（NSSavePanel 覆盖）实际成功且旧文件被替换、无失败弹窗；取消 / 失败后旧文件完好；实际容器 tmp 里三种前缀在启动 24h 后被清。
+
 ### 改进（贴图窗口 1px 细边框改为独立开关「显示边框」，默认关）
 
 - **问题**：贴图窗口表面的 1px 细描边原本只在「取消阴影」时自动出现（当兜底用），用户分不清看到的是边框还是系统阴影，也没法单独关掉。

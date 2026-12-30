@@ -170,8 +170,8 @@ extension RecordingFlowController {
 
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                // 覆盖用户选中的已有文件走原子替换（同目录临时名 + replaceItemAt），
-                // 不先删目标：目标那份是用户既有文件，move 失败不能把它一起毁掉
+                // 覆盖用户选中的已有文件：先把旧文件备份到容器临时目录，再直接覆写目标 URL 本身
+                // （不在目标同目录建临时文件，沙盒单文件授权下才可写）；写失败会还原旧文件，不先删目标
                 try RecordingOutput.install(result.url, at: url)
                 recordingFlowLogger.info("录屏已保存：\(url.path, privacy: .private)")
                 return true
