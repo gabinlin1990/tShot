@@ -70,7 +70,7 @@ enum UIHelperLaunchState: String, Codable {
 /// 需要结果的再带上 `requestID`，主进程回 `event: response`。
 ///
 /// - 主进程 → 子进程 `command`：`openSettings` / `openHistory` / `openGuide` /
-///   `showOCRResult` / `ocrRefineState` / `ocrError` / `ocrFixedRegionLost` / `shelfDidChange`
+///   `showOCRResult` / `ocrRefineState` / `ocrError` / `ocrFixedRegionLost` / `ocrDismissPanel` / `shelfDidChange`
 /// - 子进程 → 主进程 `event`：`windowOpened` / `windowClosed` 以及各种动作回传（见 `Event`）
 struct UIHelperMessage: Codable, Equatable {
     enum Command: String, Codable {
@@ -80,6 +80,8 @@ struct UIHelperMessage: Codable, Equatable {
         case ocrDocumentUpdate
         /// 固定区域已失效（屏幕断开 / 区域不在屏内）：helper 收起面板、提示重选，之后回 `ocrReselect`
         case ocrFixedRegionLost
+        /// 「重识上次区域」首次没有记录：helper 收起结果面板（不弹窗、不回事件），主进程直接回选区
+        case ocrDismissPanel
         case shelfDidChange
     }
 

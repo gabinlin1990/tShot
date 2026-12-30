@@ -41,48 +41,53 @@ func runOCRPanelLayoutTests() -> Int {
         tb.expectClose(current - previous, expected, "多一个按钮多 \(expected)pt（第 \(count) 个）")
     }
 
-    // 主面板：「关闭」「复制」常驻，翻译开关 / 精确识别 / 打开链接按需
+    // 主面板：「关闭」「复制」「继续框选」常驻，翻译开关 / 精确识别 / 打开链接按需
     tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false,
                                                            showsRefine: false,
                                                            showsOpenLink: false),
-                   m * 2 + w * 2 + gap, "只有关闭 + 复制")
+                   m * 2 + w * 3 + gap * 2, "常驻：关闭 + 复制 + 继续框选")
+    tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false,
+                                                           showsRefine: false,
+                                                           showsOpenLink: false,
+                                                           showsContinue: false),
+                   m * 2 + w * 2 + gap, "showsContinue=false：只剩关闭 + 复制")
     tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true,
                                                            showsRefine: false,
                                                            showsOpenLink: false),
-                   m * 2 + w * 3 + gap * 2, "关闭 + 翻译开关 + 复制")
+                   m * 2 + w * 4 + gap * 3, "关闭 + 翻译开关 + 继续框选 + 复制")
     tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true,
                                                            showsRefine: true,
                                                            showsOpenLink: false),
-                   m * 2 + w * 4 + gap * 3, "再多一个精确识别")
+                   m * 2 + w * 5 + gap * 4, "再多一个精确识别")
     tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true,
                                                            showsRefine: true,
                                                            showsOpenLink: true),
-                   m * 2 + w * 5 + gap * 4, "5 个按钮全显示")
-    // 翻译开关出现后按钮条一定变宽（原来能放下 2 个按钮的宽度现在放不下了）
-    let twoButtons = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false,
+                   m * 2 + w * 6 + gap * 5, "6 个按钮全显示")
+    // 翻译开关出现后按钮条一定变宽（原来能放下 3 个按钮的宽度现在放不下了）
+    let threeButtons = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false,
+                                                              showsRefine: false,
+                                                              showsOpenLink: false)
+    let fourButtons = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true,
                                                              showsRefine: false,
                                                              showsOpenLink: false)
-    let threeButtons = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true,
-                                                               showsRefine: false,
-                                                               showsOpenLink: false)
-    tb.expect(threeButtons > twoButtons, "翻译开关出现后按钮条最小宽度变大")
-    tb.expectClose(threeButtons - twoButtons, w + gap, "差值 = 一个按钮宽 + 一个间距")
+    tb.expect(fourButtons > threeButtons, "翻译开关出现后按钮条最小宽度变大")
+    tb.expectClose(fourButtons - threeButtons, w + gap, "差值 = 一个按钮宽 + 一个间距")
 
     // 两段式等精确档时的「取消」按钮：每多一个可见按钮多一格按钮宽 + 一个间距；默认不显示
     let withCancel = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false,
                                                              showsRefine: false,
                                                              showsOpenLink: false,
                                                              showsCancel: true)
-    tb.expectClose(withCancel - twoButtons, w + gap, "多一个取消按钮 → 多一个按钮宽 + 一个间距")
+    tb.expectClose(withCancel - threeButtons, w + gap, "多一个取消按钮 → 多一个按钮宽 + 一个间距")
     tb.expectClose(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: true,
                                                            showsRefine: true,
                                                            showsOpenLink: true,
                                                            showsCancel: true),
-                   m * 2 + w * 6 + gap * 5, "6 个按钮全显示（含取消）")
+                   m * 2 + w * 7 + gap * 6, "7 个按钮全显示（含取消）")
     tb.expectEqual(OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: false,
                                                            showsRefine: false,
                                                            showsOpenLink: false),
-                   twoButtons, "showsCancel 默认 false（旧的调用签名结果不变）")
+                   threeButtons, "showsCancel 默认 false（旧的调用签名结果不变）")
 
     // 译文浮窗：「复制」常驻，方向下拉 / 重试按需
     tb.expectClose(OCRPanelButtonBar.translationPanelMinimumWidth(showsDirectionPopUp: false, showsRetry: false),
@@ -128,7 +133,7 @@ func runOCRPanelLayoutTests() -> Int {
         (false, true, true), (true, false, true)
     ]
     for combination in combinations {
-        var count = 2
+        var count = 3
         if combination.toggle { count += 1 }
         if combination.refine { count += 1 }
         if combination.link { count += 1 }

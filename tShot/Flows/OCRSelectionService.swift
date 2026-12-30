@@ -117,10 +117,13 @@ final class OCRSelectionService {
     }
 
     /// 直接识别已裁剪好的选区图（冻结快照按选区裁剪后传入，不必再拷整屏原图）
+    /// - Parameter source: 调用来源：选区类入口在文档会话存活时可追加；贴图 / 历史窗口的
+    ///   「识别文字」永远单次独立、不并入正在进行的 OCR 文档（#86）
     func recognize(croppedImage: CGImage?,
                    screenRect: CGRect? = nil,
                    screen: NSScreen? = nil,
                    rememberAsFixedRegion: Bool = false,
+                   source: OCRRecognitionSource = .selection,
                    onSuccess: (() -> Void)? = nil,
                    onError: @escaping (String) -> Void) {
         guard let cropped = croppedImage else {
@@ -128,18 +131,21 @@ final class OCRSelectionService {
                               to: onError)
             return
         }
-        // 屏幕选区：记住这次区域（固定区域快捷键 / 「重新识别」用）
+        // 屏幕选区：记住这次区域（「重识上次区域」用）
         if rememberAsFixedRegion, let screenRect, let displayID = screen?.displayID {
             OCRFixedRegionStore.save(OCRFixedRegion(displayID: displayID, rect: screenRect))
         }
         let options = OCROptionsStore.options()
+        let hasDocument = documentActive || !document.isEmpty
         // 连续识别（结果追加）：不拦「已有识别在跑」——新选区进串行队列
-        if OCRPanelPreferencesStore.load().continuousOCR || documentActive || !document.isEmpty {
+        if OCRDocumentPolicy.appendsToDocument(source: source, documentActive: hasDocument) {
             ensureDocumentPromotedForNewRecognition()
             recognizeInDocument(cropped: cropped, options: options, screenRect: screenRect,
                                 screen: screen, onSuccess: onSuccess, onError: onError)
             return
         }
+        // 单次独立识别（pin / shelf 即使有活跃文档也不并入）：先作废进行中的文档会话
+        if hasDocument { resetDocumentState() }
         guard !isRunning else { return }
         isRunning = true
         // 新一轮识别开始：上一轮两段式（还在跑着的 helper）/ 留下的选区图与重试任务先收掉
@@ -396,7 +402,7 @@ final class OCRSelectionService {
 
     // MARK: - 连续识别（结果追加）
 
-    /// 进入文档模式前：必要时把单次面板当前结果提升为第 0 段（面板已开、再勾连续识别 / 点重新识别）
+    /// 进入文档模式前：必要时把单次面板当前结果提升为第 0 段（点「继续框选」/「重识上次区域」）
     private func ensureDocumentPromotedForNewRecognition() {
         documentActive = true
         guard document.isEmpty else { return }
@@ -649,8 +655,9 @@ final class OCRSelectionService {
                 let captured = try await self.captureFixedRegion(region)
                 guard !Task.isCancelled else { return }
                 OCRProgressHUD.shared.hide()
-                let useDocument = OCRPanelPreferencesStore.load().continuousOCR
-                    || self.documentActive || !self.document.isEmpty
+                let hasDocument = self.documentActive || !self.document.isEmpty
+                let useDocument = OCRDocumentPolicy.appendsToDocument(source: .fixedRegion,
+                                                                      documentActive: hasDocument)
                 let onError: (String) -> Void = { message in
                     UIHelperClient.shared.send(UIHelperMessage(command: .ocrError, message: message))
                 }
@@ -661,7 +668,8 @@ final class OCRSelectionService {
                                              onSuccess: nil, onError: onError)
                 } else {
                     self.recognize(croppedImage: captured.cropped, screenRect: region.rect,
-                                   screen: captured.screen, onSuccess: nil, onError: onError)
+                                   screen: captured.screen, source: .fixedRegion,
+                                   onSuccess: nil, onError: onError)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -690,7 +698,7 @@ final class OCRSelectionService {
                     guard !Task.isCancelled else { return }
                     OCRProgressHUD.shared.hide()
                     self.recognize(croppedImage: captured.cropped, screenRect: region.rect,
-                                   screen: captured.screen, onSuccess: nil,
+                                   screen: captured.screen, source: .fixedRegion, onSuccess: nil,
                                    onError: { message in
                                        UIHelperClient.shared.send(UIHelperMessage(command: .ocrError, message: message))
                                    })
@@ -895,30 +903,21 @@ final class OCRSelectionService {
         resetDocumentState()
     }
 
-    /// 连续识别（helper 的 `ocrContinue` 事件）：确认当前结果后——
-    /// 固定区域开且区域仍有效 → 重新抓同一块区域（追加一段）；否则回到 OCR 选区继续框选下一块。
+    /// 「继续框选」（helper 的 `ocrContinue` 事件）：把当前结果提升成文档第 0 段（单次会话）/ 保留已有文档，
+    /// 收起当前面板、回到 OCR 选区继续框选下一块（下一块结果追加到同一份文档）。
     func handleContinueRequest(session: Int) {
         guard presentedSession == session else { return }
-        let preferences = OCRPanelPreferencesStore.load()
-        // 面板已开（单次会话）再开连续识别：把当前结果提升成第 0 段
         ensureDocumentPromotedForNewRecognition()
         discardFallbackState()
         // 关掉当前面板会话（文档与在飞任务保留）
         presentedSession = nil
         presentedMaskWindow = nil
         presentedResponder = nil
-        let region = OCRFixedRegionStore.load()
-        let valid = OCRFixedRegionPolicy.validate(region, screens: Self.screenGeometries()) == .valid
-        switch OCRPanelFlowPolicy.afterConfirm(preferences: preferences, fixedRegionValid: valid) {
+        switch OCRPanelFlowPolicy.afterContinue() {
         case .exit:
             resetDocumentState()
         case .continueSelection:
             onContinue?()
-        case .recaptureFixedRegion:
-            recaptureFixedRegionForDocument(region)
-        case .fixedRegionLost:
-            UIHelperClient.shared.send(UIHelperMessage(command: .ocrFixedRegionLost, session: session,
-                                                       message: AccessibilityLabels.ocrFixedRegionLostMessage()))
         }
     }
 
@@ -929,15 +928,29 @@ final class OCRSelectionService {
         onContinue?()
     }
 
-    /// 「重新识别」（helper 的 `ocrRecapture` 事件）：对固定区域重新抓屏 + OCR（面板不关，新结果走新会话 / 追加段）
+    /// 「重识上次区域」（helper 的 `ocrRecapture` 事件：面板溢出菜单 / 按 R）：对上次区域重新抓屏 + OCR（面板不关）。
+    /// - 有记录且有效：单次会话替换面板、文档会话追加一段；
+    /// - 首次没有记录：收起面板、回正常选区（这次选区会被记住）；
+    /// - 区域失效（屏断开 / 出屏 / 太小）：提示重选（原 `ocrFixedRegionLost` 逻辑）。
     func handleRecaptureRequest(session: Int) {
         guard presentedSession == session else { return }
-        guard OCRPanelPreferencesStore.load().fixedRegion else { return }
         let region = OCRFixedRegionStore.load()
-        if OCRPanelPreferencesStore.load().continuousOCR || documentActive {
-            recaptureFixedRegionForDocument(region)
-        } else {
-            recaptureFixedRegionSingle(region)
+        switch OCRFixedRegionPolicy.validate(region, screens: Self.screenGeometries()) {
+        case .valid:
+            guard let region else { return }
+            if documentActive || !document.isEmpty {
+                recaptureFixedRegionForDocument(region)
+            } else {
+                recaptureFixedRegionSingle(region)
+            }
+        case .noRegion:
+            UIHelperClient.shared.send(UIHelperMessage(command: .ocrDismissPanel, session: session))
+            teardownSession(restoreKey: false)
+            resetDocumentState()
+            onContinue?()
+        case .displayDisconnected, .outOfScreen, .tooSmall:
+            UIHelperClient.shared.send(UIHelperMessage(command: .ocrFixedRegionLost, session: session,
+                                                       message: AccessibilityLabels.ocrFixedRegionLostMessage()))
         }
     }
 

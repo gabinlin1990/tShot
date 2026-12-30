@@ -1,21 +1,19 @@
 import CoreGraphics
 import Foundation
 
-/// OCR 结果面板的增强开关（纯数据，可单测）。
-/// 默认值：智能合段 = 开；标点模式 = 不转换；窗口置顶 / 拷贝后关闭 / 连续识别 / 固定区域 = 关。
+/// OCR 结果面板的持久化偏好（纯数据，可单测）。
+/// 默认值：智能合段 = 开；标点模式 = 不转换；窗口置顶 / 拷贝后关闭 = 关。
+/// 旧版本里的 `continuousOCR` / `fixedRegion` 两个模式开关已废弃（连续追加改「继续框选」按钮，
+/// 固定区域改「重识上次区域」动作）：老快照里的这两个键解码时被忽略，不崩、回退到新默认。
 struct OCRPanelPreferences: Equatable, Sendable {
     /// 智能合段（默认开）：把被排版折断的行合成段落；关掉显示原始逐行
     var mergeParagraphs: Bool = true
-    /// 标点快捷替换模式（默认不转换）：english = 中文全角 → 英文半角 + 空格；chinese = 英文半角 → 中文全角
+    /// 标点替换模式（默认不转换）：english = 中文全角 → 英文半角 + 空格；chinese = 英文半角 → 中文全角
     var punctuationMode: OCRPunctuationMode = .none
-    /// 窗口置顶（默认关）：浮动层级 vs 现有行为
+    /// 窗口置顶（默认关，图钉按钮）：浮动层级 vs 现有行为
     var alwaysOnTop: Bool = false
     /// 拷贝后关闭（默认关）：复制后自动关面板（复制按钮文案变成「拷贝并关闭」）
     var closeAfterCopy: Bool = false
-    /// 连续识别（默认关）：结果追加到同一份结果里；复制 / 关闭后回到选区继续选下一块；Esc 退出
-    var continuousOCR: Bool = false
-    /// 固定区域（默认关）：记住上次选区，按 OCR 快捷键直接重抓同一区域识别
-    var fixedRegion: Bool = false
 
     static let `default` = OCRPanelPreferences()
 }
@@ -34,8 +32,6 @@ enum OCRPanelPreferencesStore {
         var punctuationMode: String?
         var alwaysOnTop: Bool?
         var closeAfterCopy: Bool?
-        var continuousOCR: Bool?
-        var fixedRegion: Bool?
     }
 
     /// 快照内容 → 开关（缺失字段回退各自默认）
@@ -47,8 +43,6 @@ enum OCRPanelPreferencesStore {
         }
         if let value = snapshot.alwaysOnTop { prefs.alwaysOnTop = value }
         if let value = snapshot.closeAfterCopy { prefs.closeAfterCopy = value }
-        if let value = snapshot.continuousOCR { prefs.continuousOCR = value }
-        if let value = snapshot.fixedRegion { prefs.fixedRegion = value }
         return prefs
     }
 
@@ -58,17 +52,13 @@ enum OCRPanelPreferencesStore {
         var punctuationMode: String?
         var alwaysOnTop: Bool?
         var closeAfterCopy: Bool?
-        var continuousOCR: Bool?
-        var fixedRegion: Bool?
 
         init(mergeParagraphs: Bool? = nil, punctuationMode: String? = nil, alwaysOnTop: Bool? = nil,
-             closeAfterCopy: Bool? = nil, continuousOCR: Bool? = nil, fixedRegion: Bool? = nil) {
+             closeAfterCopy: Bool? = nil) {
             self.mergeParagraphs = mergeParagraphs
             self.punctuationMode = punctuationMode
             self.alwaysOnTop = alwaysOnTop
             self.closeAfterCopy = closeAfterCopy
-            self.continuousOCR = continuousOCR
-            self.fixedRegion = fixedRegion
         }
     }
 
@@ -80,20 +70,16 @@ enum OCRPanelPreferencesStore {
         return preferences(from: SnapshotValues(mergeParagraphs: snapshot.mergeParagraphs,
                                                 punctuationMode: snapshot.punctuationMode,
                                                 alwaysOnTop: snapshot.alwaysOnTop,
-                                                closeAfterCopy: snapshot.closeAfterCopy,
-                                                continuousOCR: snapshot.continuousOCR,
-                                                fixedRegion: snapshot.fixedRegion))
+                                                closeAfterCopy: snapshot.closeAfterCopy))
     }
 
-    /// 存开关（整份写）
+    /// 存偏好（整份写；旧 continuousOCR / fixedRegion 键不再写出）
     static func save(_ preferences: OCRPanelPreferences, defaults: UserDefaults = .standard) {
         VersionedSnapshotStore.save(Snapshot(version: currentSnapshotVersion,
                                              mergeParagraphs: preferences.mergeParagraphs,
                                              punctuationMode: preferences.punctuationMode.rawValue,
                                              alwaysOnTop: preferences.alwaysOnTop,
-                                             closeAfterCopy: preferences.closeAfterCopy,
-                                             continuousOCR: preferences.continuousOCR,
-                                             fixedRegion: preferences.fixedRegion),
+                                             closeAfterCopy: preferences.closeAfterCopy),
                                     to: defaults, key: persistenceKey)
     }
 
@@ -110,9 +96,7 @@ enum OCRPanelPreferencesStore {
         return preferences(from: SnapshotValues(mergeParagraphs: snapshot.mergeParagraphs,
                                                 punctuationMode: snapshot.punctuationMode,
                                                 alwaysOnTop: snapshot.alwaysOnTop,
-                                                closeAfterCopy: snapshot.closeAfterCopy,
-                                                continuousOCR: snapshot.continuousOCR,
-                                                fixedRegion: snapshot.fixedRegion))
+                                                closeAfterCopy: snapshot.closeAfterCopy))
     }
 
     /// 编码快照 Data（单测喂进 `preferences(fromSnapshot:)`）
@@ -121,9 +105,7 @@ enum OCRPanelPreferencesStore {
                                                mergeParagraphs: preferences.mergeParagraphs,
                                                punctuationMode: preferences.punctuationMode.rawValue,
                                                alwaysOnTop: preferences.alwaysOnTop,
-                                               closeAfterCopy: preferences.closeAfterCopy,
-                                               continuousOCR: preferences.continuousOCR,
-                                               fixedRegion: preferences.fixedRegion))
+                                               closeAfterCopy: preferences.closeAfterCopy))
     }
 }
 
@@ -260,31 +242,20 @@ enum OCRFixedRegionStore {
     }
 }
 
-/// 结果面板「确认当前结果」（复制 / 关闭按钮）之后的去向
+/// 结果面板「继续框选 / 退出」之后的去向
 enum OCRPanelContinuation: Equatable, Sendable {
-    /// 关闭面板并退出（连续识别关）
+    /// 关闭面板并退出（同时清空连续识别文档）
     case exit
-    /// 回到选区继续框选下一块
+    /// 收起面板、回到选区继续框选下一块（文档保留，下一块追加）
     case continueSelection
-    /// 对固定区域重新抓屏 + OCR
-    case recaptureFixedRegion
-    /// 连续识别开着但固定区域已失效 → 提示重选
-    case fixedRegionLost
 }
 
-/// 面板确认 / Esc 后的去向策略（纯逻辑，可单测）
+/// 面板动作后的去向策略（纯逻辑，可单测）：
+/// - 点「继续框选」→ 回选区继续追加（文档模式由这个动作触发，不再有持久化开关）；
+/// - Esc / 关闭 → 结束会话、清空文档（「重选区域」「重识上次区域」走各自的独立动作，不经过这里）。
 enum OCRPanelFlowPolicy {
-    /// 复制或点「关闭」后：
-    /// - 连续识别关 → `.exit`（是否「拷贝后关闭」由面板自己判断，不关就不关）
-    /// - 连续识别开 + 固定区域关 → `.continueSelection`
-    /// - 连续识别开 + 固定区域开 + 区域有效 → `.recaptureFixedRegion`
-    /// - 连续识别开 + 固定区域开 + 区域无效 → `.fixedRegionLost`（提示重选）
-    static func afterConfirm(preferences: OCRPanelPreferences, fixedRegionValid: Bool) -> OCRPanelContinuation {
-        guard preferences.continuousOCR else { return .exit }
-        guard preferences.fixedRegion else { return .continueSelection }
-        return fixedRegionValid ? .recaptureFixedRegion : .fixedRegionLost
-    }
+    static func afterContinue() -> OCRPanelContinuation { .continueSelection }
 
-    /// Esc：结束连续识别、关闭面板退出
+    /// Esc / 关闭：结束识别会话并清空文档
     static func afterEscape() -> OCRPanelContinuation { .exit }
 }

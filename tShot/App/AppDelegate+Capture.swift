@@ -50,6 +50,12 @@ extension AppDelegate {
         }
     }
 
+    @objc func menuOCRRecaptureLastRegion() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startOCRRecaptureLastRegion()
+        }
+    }
+
     @objc func menuColorPicker() {
         DispatchQueue.main.async { [weak self] in
             self?.startColorPicker()
@@ -121,47 +127,54 @@ extension AppDelegate {
         colorPickerFlow.start()
     }
 
-    /// 全局 OCR 入口（快捷键 / 菜单「文字识别…」）：先检查依赖版本，不满足直接提示升级；
-    /// 满足则进入截图选区，框选松手后自动识别（无需再按 t）。
-    func startOCR() {
-        guard !recordingFlow.isBusy, !colorPickerFlow.isBusy else { return }
+    /// OCR 入口共用守卫：录屏 / 取色没在跑、依赖版本与识别引擎可用、截图流程空闲
+    private func ensureOCRReady() -> Bool {
+        guard !recordingFlow.isBusy, !colorPickerFlow.isBusy else { return false }
         let service = OCRService.live
         if let message = service.dependencyFailure() {
             showOCRUnavailableAlert(message)
-            return
+            return false
         }
         guard service.recognizer.isAvailable else {
             let fallback = OCRError.engineUnavailable(service.recognizer.name).errorDescription
                 ?? L10n.t("文字识别引擎不可用。", "Text recognition engine is unavailable.")
             showOCRUnavailableAlert(fallback)
-            return
+            return false
         }
-        guard !captureFlow.isBusy else { return }
-        // 固定区域：记住上次选区后，按 OCR 快捷键直接用上次矩形抓屏 + OCR（不显示选区遮罩）。
-        // 首次没有记录 / 区域失效 → 正常选一次并记住；失效时先提示重选。
-        if OCRPanelPreferencesStore.load().fixedRegion {
-            let region = OCRFixedRegionStore.load()
-            let screens = NSScreen.screens.compactMap { screen in
-                screen.displayID.map { OCRScreenGeometry(displayID: $0, frame: screen.frame) }
-            }
-            switch OCRFixedRegionPolicy.validate(region, screens: screens) {
-            case .valid:
-                if let region {
-                    MainActor.assumeIsolated {
-                        OCRSelectionService.shared.recognizeFixedRegionFromShortcut(region)
-                    }
-                    return
-                }
-            case .noRegion:
-                break
-            case .displayDisconnected, .outOfScreen, .tooSmall:
-                let alert = NSAlert()
-                alert.messageText = AccessibilityLabels.ocrFixedRegionLostTitle()
-                alert.informativeText = AccessibilityLabels.ocrFixedRegionLostMessage()
-                alert.runModal()
-            }
-        }
+        guard !captureFlow.isBusy else { return false }
+        return true
+    }
+
+    /// 全局 OCR 入口（快捷键 / 菜单「文字 / 二维码识别…」）：永远正常进入截图选区，
+    /// 框选松手后自动识别（无需再按 t）。「重识上次区域」是单独的动作入口。
+    func startOCR() {
+        guard ensureOCRReady() else { return }
         captureFlow.start(ocr: true)
+    }
+
+    /// 「重识上次区域」入口（状态栏菜单）：直接用上次选区矩形抓屏 + OCR（不显示选区遮罩）。
+    /// 首次没有记录 → 走正常选区并记住；区域失效（屏断开 / 出屏 / 太小）→ 先提示重选再走正常选区。
+    func startOCRRecaptureLastRegion() {
+        guard ensureOCRReady() else { return }
+        let region = OCRFixedRegionStore.load()
+        let screens = NSScreen.screens.compactMap { screen in
+            screen.displayID.map { OCRScreenGeometry(displayID: $0, frame: screen.frame) }
+        }
+        switch OCRFixedRegionPolicy.validate(region, screens: screens) {
+        case .valid:
+            guard let region else { return }
+            MainActor.assumeIsolated {
+                OCRSelectionService.shared.recognizeFixedRegionFromShortcut(region)
+            }
+        case .noRegion:
+            captureFlow.start(ocr: true)
+        case .displayDisconnected, .outOfScreen, .tooSmall:
+            let alert = NSAlert()
+            alert.messageText = AccessibilityLabels.ocrFixedRegionLostTitle()
+            alert.informativeText = AccessibilityLabels.ocrFixedRegionLostMessage()
+            alert.runModal()
+            captureFlow.start(ocr: true)
+        }
     }
 
     private func showOCRUnavailableAlert(_ message: String) {

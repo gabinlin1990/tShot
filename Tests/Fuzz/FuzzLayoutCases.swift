@@ -136,11 +136,11 @@ enum FuzzLayoutCases {
         let toggle = rng.bool(), refine = rng.bool(), openLink = rng.bool()
         let mainWidth = OCRPanelButtonBar.mainPanelMinimumWidth(showsTranslateToggle: toggle,
                                                                showsRefine: refine, showsOpenLink: openLink)
-        let baseCount = 2 + (toggle ? 1 : 0) + (refine ? 1 : 0) + (openLink ? 1 : 0)
+        let baseCount = 3 + (toggle ? 1 : 0) + (refine ? 1 : 0) + (openLink ? 1 : 0)
         report.expect(abs(mainWidth - OCRPanelButtonBar.minimumWidth(buttonCount: baseCount)) < 1e-9,
                       "主面板最小宽度应与可见按钮数一致：\(mainWidth) / \(baseCount) 个按钮")
-        report.expect(mainWidth >= OCRPanelButtonBar.minimumWidth(buttonCount: 2),
-                      "主面板至少放得下两个常驻按钮：\(mainWidth)")
+        report.expect(mainWidth >= OCRPanelButtonBar.minimumWidth(buttonCount: 3),
+                      "主面板至少放得下三个常驻按钮：\(mainWidth)")
 
         let popUp = rng.bool(), retry = rng.bool()
         let translationWidth = OCRPanelButtonBar.translationPanelMinimumWidth(showsDirectionPopUp: popUp,
