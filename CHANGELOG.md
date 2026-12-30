@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.85] - 2026-12-31
+
 ### 修复（静态扫描批次 A：数据安全 / 临时文件 / 主线程 I/O / 符号链接 / 工程登记 / 编译与测试警告）
 
 - **B1 · 覆盖保存写失败且还原也失败时不再删掉原文件备份**（`Domain/ScreenshotOutput.swift` `installDirect`）：照 `RecordingOutput.install` 的 `keepBackup` 做法 —— 回滚 `moveItem(备份 → 目标)` 失败时保留备份（`defer` 不再无条件删），错误文案复用既有「还原原文件失败（%@），原文件备份保留在：%@」并给出真实备份路径；`fileManager` / `chunkWriter` 可注入。单测：注入写到一半失败 + 还原 moveItem 失败 → 备份仍在容器临时目录、内容是旧文件、错误文案带路径、半成品已删；还原成功 → 旧文件还原、备份删除无残留。
