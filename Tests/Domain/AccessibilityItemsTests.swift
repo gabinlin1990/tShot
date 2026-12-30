@@ -460,8 +460,10 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectContains(AccessibilityLabels.pinHelp(), "Esc 关闭", "中文：贴图帮助列出 Esc 关闭")
     tb.expectContains(AccessibilityLabels.pinHelp(), "⌘C 复制", "中文：贴图帮助列出 ⌘C 复制")
     tb.expectContains(AccessibilityLabels.pinHelp(), "⌘S 保存为…", "中文：贴图帮助列出 ⌘S 保存")
-    tb.expectEqual(AccessibilityItems.pinActions(), [.copy, .saveAs, .actualSize, .close],
-                 "贴图自定义操作顺序：复制 / 保存为… / 实际大小 / 关闭")
+    tb.expectEqual(AccessibilityItems.pinActions(),
+                 [.copy, .saveAs, .actualSize, .recognizeText, .openFile, .annotate,
+                  .toggleShadow, .toggleTextSelection, .close],
+                 "贴图自定义操作顺序：复制 / 保存为… / 实际大小 / 识别文字 / 从文件 / 标注 / 阴影 / 选字 / 关闭")
     tb.expectEqual(AccessibilityLabels.pinAction(.copy), "复制", "中文：复制")
     tb.expectEqual(AccessibilityLabels.pinAction(.actualSize), "实际大小（100%）", "中文：实际大小")
 

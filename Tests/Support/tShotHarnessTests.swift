@@ -365,6 +365,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runOwnAppWindowFilterTests(), 0, "自家窗口排除（helper 子进程）断言有失败")
     }
 
+    func testPinControl() {
+        XCTAssertEqual(runPinControlTests(), 0, "贴图悬浮控制面板 / 右键菜单 / 协议断言有失败")
+    }
+
     func testExportDecoration() {
         XCTAssertEqual(runExportDecorationTests(), 0, "导出装饰（纸感版面 / 绘制 / 色域 / 持久化）断言有失败")
     }

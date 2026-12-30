@@ -4,36 +4,85 @@ import os
 
 private let pinLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "Pin")
 
-/// 贴在屏幕上的一张图（无边框浮动面板）：
+/// 贴在屏幕上的一张图（无边框浮动面板，跑在 `--pin-helper` 子进程里）：
+/// - 外观：系统窗口阴影（`hasShadow`，取消阴影时用细描边兜底）；圆角裁切
 /// - 拖动任意位置移动；四角拖拽等比缩放；滚轮以鼠标为锚缩放
-/// - 右键菜单：复制 / 保存为… / 实际大小（100%）/ 不透明度 / 鼠标穿透 / 关闭
-/// - 键盘（点一下贴图后）：Esc 关闭、⌘C 复制、⌘S 保存、方向键微调（Shift 10 点）、`[` / `]` 调不透明度
+/// - 悬停 / 选中时贴图角上出现悬浮控制面板（`PinControlPanel`）：缩放 50%–200% 滑条 + 50/100/200、
+///   八向方向盘（1 屏幕像素 / 次，按住连续）、旋转 90° / 翻转、选字模式开关、收起 / 关闭
+/// - 选字模式：系统 VisionKit Live Text（`PinLiveTextController`，`ImageAnalysisOverlayView`），
+///   按需分析、只在 helper 进程；模式内按住 ⌥ 拖动或拖面板拖动柄移动贴图
+/// - 右键菜单只放低频动作（识别文字 / 另存为… / 从文件打开… / 标注 / 阴影 / 不透明度 / 鼠标穿透 /
+///   关闭 / 全部贴图 ▸）
+/// - 键盘（贴图窗口为 key 时）：⌘W 关闭、⇧⌘W 全部关闭、⌃H 隐藏/显示全部、H 阴影、空格 标注、
+///   方向键微调（可同时按出斜向）、0/1/2 缩放 50/100/200%、Esc 关闭、⌘C 复制、⌘S 保存、[ / ] 不透明度
 final class PinWindowController: NSWindowController, NSWindowDelegate {
     /// PinManager 分配的稳定编号：状态栏「贴图」菜单靠它指定操作哪一张
     var id: Int = 0
-    let image: CGImage
-    /// 100% 时的显示尺寸（点）
-    let pointSize: CGSize
+    private(set) var image: CGImage
+    /// 100% 时的显示尺寸（点）；旋转 / 翻转 / 替换内容后更新
+    private(set) var baseSize: CGSize
     /// 窗口关了以后回调（PinManager 用它把 controller 移出列表）
     var onClose: (() -> Void)?
     /// 用户调了不透明度（记住最后一张的不透明度，新贴图沿用它）
     var onOpacityChanged: ((CGFloat) -> Void)?
-    /// 鼠标穿透状态变了（右键菜单开关 / `setClickThrough(_:)`）：
-    /// 贴图跑在 helper 子进程里，主进程靠它同步镜像状态
+    /// 鼠标穿透状态变了（右键菜单开关 / `setClickThrough(_:)`）
     var onClickThroughChanged: ((Bool) -> Void)?
+    /// 用户切换了阴影（主进程持久化）
+    var onShadowChanged: ((Bool) -> Void)?
+    /// 右键菜单 / 快捷键请求主进程执行的动作（helper 往主进程发事件）
+    var onRequestEdit: (() -> Void)?
+    var onRequestOCR: (() -> Void)?
+    var onRequestOpenFile: ((Bool) -> Void)?
+    var onRequestSaveToShelf: (() -> Void)?
+    var onRequestCloseAll: (() -> Void)?
+    var onRequestToggleHideAll: (() -> Void)?
+
+    /// 当前是否显示系统窗口阴影
+    private(set) var shadowOn: Bool
+    /// 是否已经入暂存库（截图 / 暂存来源 = true；决定右键「保存至暂存库」是否出现）
+    private(set) var isInShelf: Bool
+    /// 当前是否处于「隐藏全部贴图」状态
+    private(set) var isAllHidden = false
+    /// 选字模式（默认关，记住上次；持久化在 PinTextSelectionStore）
+    private(set) var isTextSelectionOn: Bool
 
     private let pinView: PinView
+    /// 系统 Live Text（只有选字模式打开才创建；关闭即释放）
+    private var liveText: PinLiveTextController?
+    /// 悬浮控制面板（第一次悬停才创建；隐藏即销毁，不常驻）
+    private var controlPanel: PinControlPanel?
+    private var controlPanelCollapsed = false
+    private var controlPanelHideWork: DispatchWorkItem?
+    private var gripDragStartOrigin: CGPoint?
+    private var sliderAnchorCenter: CGPoint?
+    /// 选字模式下的 ⌥ 拖动窗口监听
+    private var optionDragMonitor: Any?
+    private var optionDragStart: (mouse: CGPoint, origin: CGPoint)?
+    /// 按住的方向键集合（可多键同时按形成斜向）
+    private var arrowDirections: PinMoveDirection = []
 
-    init(image: CGImage, pointSize: CGSize, frame: CGRect) {
+    init(image: CGImage, pointSize: CGSize, frame: CGRect,
+         inShelf: Bool = false, shadowOn: Bool? = nil, textSelectionOn: Bool? = nil) {
         self.image = image
-        self.pointSize = pointSize
+        self.baseSize = pointSize
+        self.isInShelf = inShelf
+        self.shadowOn = shadowOn ?? PinShadowStore.load()
+        self.isTextSelectionOn = textSelectionOn ?? PinTextSelectionStore.load()
         self.pinView = PinView(frame: CGRect(origin: .zero, size: frame.size))
 
         let panel = PinPanel(contentRect: frame)
         super.init(window: panel)
 
+        panel.contentView = pinView
+        panel.delegate = self
+        panel.hasShadow = self.shadowOn
+        panel.keyHandler = { [weak self] event in self?.handleKeyEvent(event) ?? false }
+
         pinView.image = image
         pinView.baseSize = pointSize
+        pinView.shadowOn = self.shadowOn
+        pinView.isInShelf = inShelf
+        pinView.isTextSelectionOn = self.isTextSelectionOn
         pinView.onCopy = { [weak self] in self?.copyImage() }
         pinView.onSave = { [weak self] in self?.saveImage() }
         pinView.onClose = { [weak self] in self?.close() }
@@ -42,22 +91,46 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             self.setClickThrough(!self.isClickThrough)
         }
-        panel.contentView = pinView
-        panel.delegate = self
+        pinView.onPointerEnter = { [weak self] in self?.showControlPanelIfNeeded() }
+        pinView.onPointerExit = { [weak self] in self?.scheduleHideControlPanel() }
+        pinView.onGeometryChanged = { [weak self] in self?.geometryDidChange() }
+        pinView.onRecognizeText = { [weak self] in self?.onRequestOCR?() }
+        pinView.onOpenFile = { [weak self] optionHeld in self?.onRequestOpenFile?(optionHeld) }
+        pinView.onAnnotate = { [weak self] in self?.onRequestEdit?() }
+        pinView.onSaveToShelf = { [weak self] in self?.onRequestSaveToShelf?() }
+        pinView.onToggleShadow = { [weak self] in self?.toggleShadow() }
+        pinView.onRotateLeft = { [weak self] in self?.applyImageOperation(.rotateLeft) }
+        pinView.onRotateRight = { [weak self] in self?.applyImageOperation(.rotateRight) }
+        pinView.onFlipHorizontal = { [weak self] in self?.applyImageOperation(.flipHorizontal) }
+        pinView.onFlipVertical = { [weak self] in self?.applyImageOperation(.flipVertical) }
+        pinView.onToggleTextSelection = { [weak self] in self?.toggleTextSelection() }
+        pinView.onZoomPreset = { [weak self] index in self?.setZoomPreset(index) }
+        pinView.onRequestCloseAll = { [weak self] in self?.onRequestCloseAll?() }
+        pinView.onRequestToggleHideAll = { [weak self] in self?.onRequestToggleHideAll?() }
+        pinView.onToggleControlPanelCollapse = { [weak self] in self?.toggleControlPanelCollapsed() }
+
+        // 选字模式记住的是「上一次开着」：开关状态沿用，但 **不** 在贴图创建时就建 Live Text
+        //（#85 实测 overlay + analysis 常驻 ~9.5MB 且释放不回到进程；按需在第一次悬停 / 交互时才挂上）
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        removeOptionDragMonitor()
+        controlPanelHideWork?.cancel()
+    }
+
     /// 显示到屏幕上（不抢当前 App 焦点，只在最前）+ 轻微淡入
     func present() {
         guard let window else { return }
         window.orderFrontRegardless()
+        window.invalidateShadow()
         PanelStyle.fadeIn(window)
     }
 
-    // MARK: - 状态（不透明度 / 鼠标穿透）
+    // MARK: - 状态（不透明度 / 鼠标穿透 / 阴影 / 入库 / 全部隐藏）
 
     /// 当前不透明度（0.2 ~ 1.0）
     var opacity: CGFloat { pinView.opacity }
@@ -65,36 +138,356 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     /// 鼠标穿透中：窗口不接收鼠标事件（点不到，只能从状态栏「贴图」菜单恢复）
     var isClickThrough: Bool { window?.ignoresMouseEvents ?? false }
 
-    /// 设置不透明度：作用在 panel.alphaValue 上（图 + 细边框一起淡），并通知外部记住
+    /// 设置不透明度：作用在 panel.alphaValue 上，并通知外部记住
     func setOpacity(_ value: CGFloat, remember: Bool = true) {
         pinView.applyOpacity(value, notify: remember)
     }
 
     /// 鼠标穿透开关。开启后 `ignoresMouseEvents = true`：点不到也拖不动
-    /// （不透明度保持不变），恢复入口在状态栏「贴图」菜单里。每张贴图各自独立记录。
     func setClickThrough(_ on: Bool) {
         window?.ignoresMouseEvents = on
         pinView.isClickThrough = on
+        if on { hideControlPanelNow() }
+        refreshControlPanel()
         onClickThroughChanged?(on)
+    }
+
+    /// 切换 / 设置系统窗口阴影（取消阴影时改画细描边兜底）
+    func toggleShadow() {
+        setShadow(!shadowOn)
+    }
+
+    func setShadow(_ on: Bool) {
+        guard shadowOn != on else { return }
+        shadowOn = on
+        window?.hasShadow = on
+        window?.invalidateShadow()
+        pinView.shadowOn = on
+        refreshControlPanel()
+        onShadowChanged?(on)
+    }
+
+    /// 主进程告知是否已入暂存库
+    func setInShelf(_ inShelf: Bool) {
+        guard isInShelf != inShelf else { return }
+        isInShelf = inShelf
+        pinView.isInShelf = inShelf
+    }
+
+    /// 全局隐藏 / 显示（保留窗口状态与位置；不销毁窗口）
+    func setAllHidden(_ hidden: Bool) {
+        guard isAllHidden != hidden else { return }
+        isAllHidden = hidden
+        pinView.isAllHidden = hidden
+        if hidden {
+            hideControlPanelNow()
+            window?.orderOut(nil)
+        } else {
+            window?.orderFrontRegardless()
+        }
     }
 
     /// 当前窗口在屏幕上的位置（全局屏幕坐标，点）
     var frame: CGRect { window?.frame ?? .zero }
 
+    /// 当前缩放比（相对 100% 基准）
+    var zoomPercent: CGFloat { PinZoom.percent(frame: frame, baseSize: baseSize) }
+
+    // MARK: - 替换内容（从文件打开 / 标注回写 / 旋转翻转）
+
+    /// 原地替换图像 / 基准尺寸 / 窗口 frame；同步选字覆盖层与控制面板
+    func replaceImage(_ newImage: CGImage, baseSize newBaseSize: CGSize, frame newFrame: CGRect) {
+        image = newImage
+        baseSize = newBaseSize
+        pinView.image = newImage
+        pinView.baseSize = newBaseSize
+        window?.setFrame(newFrame, display: true)
+        window?.invalidateShadow()
+        if let liveText { MainActor.assumeIsolated { liveText.updateImage(newImage) } }
+        refreshControlPanel()
+        positionControlPanel()
+    }
+
+    /// 旋转 90° / 翻转：图像和窗口一起变，保持中心；旋转宽高互换；缩放比保持不变
+    func applyImageOperation(_ operation: PinImageOperation) {
+        guard let newImage = PinImageGeometry.apply(operation, to: image) else {
+            NSSound.beep()
+            return
+        }
+        let oldFrame = frame
+        let newBase = PinImageGeometry.transformedSize(baseSize, by: operation)
+        let newFrame = PinImageGeometry.frameKeepingCenter(oldFrame, after: operation)
+        replaceImage(newImage, baseSize: newBase, frame: newFrame)
+        pinView.showZoomHUD(PinZoom.percentText(forPercent: zoomPercent))
+    }
+
+    // MARK: - 缩放（面板滑条 / 快捷按钮 / VoiceOver / 滚轮）
+
+    func setZoomPreset(_ index: Int) {
+        guard PinZoom.presets.indices.contains(index) else { return }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        applyZoom(PinZoom.presets[index], center: center, showHUD: true)
+    }
+
+    private func applyZoom(_ percent: CGFloat, center: CGPoint, showHUD: Bool) {
+        guard let newFrame = PinZoom.frame(settingPercent: percent, baseSize: baseSize, center: center) else { return }
+        window?.setFrame(newFrame, display: true)
+        geometryDidChange()
+        if showHUD {
+            pinView.showZoomHUD(PinZoom.percentText(forPercent: percent))
+        }
+    }
+
+    private func handleSlider(fraction: CGFloat, phase: PinControlPanel.SliderPhase) {
+        let center: CGPoint
+        if phase == .began {
+            let current = CGPoint(x: frame.midX, y: frame.midY)
+            sliderAnchorCenter = current
+            center = current
+        } else if phase == .ended {
+            center = sliderAnchorCenter ?? CGPoint(x: frame.midX, y: frame.midY)
+        } else {
+            let current = sliderAnchorCenter ?? CGPoint(x: frame.midX, y: frame.midY)
+            sliderAnchorCenter = current
+            center = current
+        }
+        let percent = PinZoom.percent(forSliderFraction: fraction)
+        applyZoom(percent, center: center, showHUD: false)
+        if phase == .ended {
+            sliderAnchorCenter = nil
+        }
+    }
+
+    /// 贴图几何变了（滚轮 / 拖角 / 缩放 / 旋转）：刷新阴影、选字覆盖层尺寸、面板读数与位置
+    private func geometryDidChange() {
+        window?.invalidateShadow()
+        if let liveText { MainActor.assumeIsolated { liveText.layoutChanged() } }
+        refreshControlPanel()
+        positionControlPanel()
+    }
+
+    // MARK: - 选字模式（系统 VisionKit Live Text）
+
+    func toggleTextSelection() {
+        setTextSelection(!isTextSelectionOn, remember: true)
+    }
+
+    func setTextSelection(_ on: Bool, remember: Bool) {
+        guard isTextSelectionOn != on else { return }
+        if on {
+            enableTextSelection()
+        } else {
+            disableTextSelection()
+        }
+        if remember {
+            PinTextSelectionStore.save(on)
+        }
+        pinView.isTextSelectionOn = on
+        pinView.textModeHintChanged()
+        refreshControlPanel()
+        pinView.showZoomHUD(on ? L10n.t("选字模式：开", "Live Text: On")
+                              : L10n.t("选字模式：关", "Live Text: Off"))
+    }
+
+    private func enableTextSelection() {
+        isTextSelectionOn = true
+        MainActor.assumeIsolated {
+            let controller = liveText ?? PinLiveTextController()
+            liveText = controller
+            controller.attach(to: pinView, image: image)
+        }
+        installOptionDragMonitor()
+    }
+
+    private func disableTextSelection() {
+        isTextSelectionOn = false
+        if let liveText { MainActor.assumeIsolated { liveText.detach() } }
+        liveText = nil
+        removeOptionDragMonitor()
+    }
+
+    /// 选字模式：拖选文字交给系统覆盖层；按住 ⌥ 在贴图上拖动可移动窗口（面板拖动柄随时可拖）
+    private func installOptionDragMonitor() {
+        guard optionDragMonitor == nil else { return }
+        optionDragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self, self.isTextSelectionOn, event.window === self.window,
+                  event.modifierFlags.contains(.option) else { return event }
+            let mouse = NSEvent.mouseLocation
+            switch event.type {
+            case .leftMouseDown:
+                self.optionDragStart = (mouse, self.frame.origin)
+                NSCursor.closedHand.set()
+                return nil
+            case .leftMouseDragged:
+                if let start = self.optionDragStart {
+                    self.window?.setFrameOrigin(CGPoint(x: start.origin.x + (mouse.x - start.mouse.x),
+                                                        y: start.origin.y + (mouse.y - start.mouse.y)))
+                    self.repositionControlPanel()
+                }
+                return nil
+            case .leftMouseUp:
+                if self.optionDragStart != nil {
+                    self.optionDragStart = nil
+                    NSCursor.openHand.set()
+                }
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    private func removeOptionDragMonitor() {
+        if let monitor = optionDragMonitor {
+            NSEvent.removeMonitor(monitor)
+            optionDragMonitor = nil
+        }
+        optionDragStart = nil
+    }
+
+    // MARK: - 悬浮控制面板
+
+    private func makeControlPanelState() -> PinControlPanel.State {
+        PinControlPanel.State(percent: zoomPercent, textSelectionOn: isTextSelectionOn,
+                              collapsed: controlPanelCollapsed)
+    }
+
+    private func showControlPanelIfNeeded() {
+        guard !isAllHidden, !isClickThrough, window?.isVisible == true else { return }
+        // 选字模式上次开着：第一次悬停 / 交互时才按需挂系统 Live Text（不在开图时建）
+        if isTextSelectionOn && liveText == nil {
+            enableTextSelection()
+        }
+        controlPanelHideWork?.cancel()
+        controlPanelHideWork = nil
+        if controlPanel == nil {
+            let panel = PinControlPanel(state: makeControlPanelState())
+            wireControlPanel(panel)
+            controlPanel = panel
+            if let window {
+                window.addChildWindow(panel.panelWindow, ordered: .above)
+            }
+        }
+        controlPanel?.update(makeControlPanelState())
+        positionControlPanel()
+        controlPanel?.show()
+    }
+
+    private func wireControlPanel(_ panel: PinControlPanel) {
+        panel.onZoomPreset = { [weak self] index in self?.setZoomPreset(index) }
+        panel.onZoomSlider = { [weak self] fraction, phase in self?.handleSlider(fraction: fraction, phase: phase) }
+        panel.onRotateLeft = { [weak self] in self?.applyImageOperation(.rotateLeft) }
+        panel.onRotateRight = { [weak self] in self?.applyImageOperation(.rotateRight) }
+        panel.onFlipHorizontal = { [weak self] in self?.applyImageOperation(.flipHorizontal) }
+        panel.onFlipVertical = { [weak self] in self?.applyImageOperation(.flipVertical) }
+        panel.onPadStep = { [weak self] direction in self?.moveByScreenPixels(direction.directions) }
+        panel.onToggleTextSelection = { [weak self] in self?.toggleTextSelection() }
+        panel.onToggleCollapse = { [weak self] in self?.toggleControlPanelCollapsed() }
+        panel.onClose = { [weak self] in self?.close() }
+        panel.onGripDragBegan = { [weak self] in self?.gripDragStartOrigin = self?.frame.origin }
+        panel.onGripDragDelta = { [weak self] delta in
+            guard let self, let start = self.gripDragStartOrigin else { return }
+            self.window?.setFrameOrigin(CGPoint(x: start.x + delta.x, y: start.y + delta.y))
+            self.repositionControlPanel()
+        }
+        panel.onRequestKeyWindow = { [weak self] in
+            guard let self, let window = self.window, !window.isKeyWindow else { return }
+            window.makeKey()
+        }
+    }
+
+    private func refreshControlPanel() {
+        pinView.shadowOn = self.shadowOn
+        pinView.isInShelf = isInShelf
+        guard let controlPanel else { return }
+        controlPanel.update(makeControlPanelState())
+        positionControlPanel()
+    }
+
+    private func repositionControlPanel() {
+        positionControlPanel()
+    }
+
+    private func positionControlPanel() {
+        guard let controlPanel, let window, controlPanel.panelWindow.parent === window else { return }
+        let visible = (window.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+        let target = PinControlPanelLayout.frame(pinFrame: window.frame,
+                                                 panelSize: controlPanel.size,
+                                                 visibleFrame: visible)
+        if controlPanel.panelWindow.frame != target {
+            controlPanel.panelWindow.setFrame(target, display: true)
+        }
+    }
+
+    private func toggleControlPanelCollapsed() {
+        controlPanelCollapsed.toggle()
+        refreshControlPanel()
+    }
+
+    private func scheduleHideControlPanel() {
+        controlPanelHideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.hideControlPanelIfPointerOutside() }
+        controlPanelHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    private func hideControlPanelIfPointerOutside() {
+        guard controlPanel != nil else { return }
+        if controlPanel?.isInteracting == true {
+            scheduleHideControlPanel()
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let overPin = window?.frame.contains(mouse) ?? false
+        let overPanel = controlPanel?.panelWindow.frame.contains(mouse) ?? false
+        if overPin || overPanel {
+            scheduleHideControlPanel()
+            return
+        }
+        hideControlPanelNow()
+    }
+
+    private func hideControlPanelNow() {
+        controlPanelHideWork?.cancel()
+        controlPanelHideWork = nil
+        guard let panel = controlPanel else { return }
+        if let window, panel.panelWindow.parent === window {
+            window.removeChildWindow(panel.panelWindow)
+        }
+        panel.close()
+        controlPanel = nil
+    }
+
+    // MARK: - 移动（方向盘 / 方向键）
+
+    /// 按方向集合移动一次：1 屏幕像素 = 1 / backingScale 点（Retina 0.5pt）；斜向两轴各 1 像素
+    func moveByScreenPixels(_ directions: PinMoveDirection) {
+        let scale = window?.backingScaleFactor ?? 2
+        let delta = PinMovement.translation(for: directions, screenScale: scale)
+        guard delta != .zero else { return }
+        moveWindow(by: delta)
+    }
+
+    private func moveWindow(by delta: CGPoint) {
+        guard let window else { return }
+        var origin = window.frame.origin
+        origin.x += delta.x
+        origin.y += delta.y
+        window.setFrameOrigin(origin)
+        repositionControlPanel()
+    }
+
     // MARK: - 屏幕配置变化（分辨率 / 缩放 / 插拔显示器）
 
-    /// 把贴图窗口拉回现有屏幕的可见范围内：
-    /// 优先留在包含窗口中心 / 交集最大的屏（该屏被拔掉时搬到离窗口中心最近的屏）；
-    /// 比目标屏可见区还大就等比缩到放得下，再把原点夹进可见区（宁可挪位置也不能让贴图落到屏幕外点不到）。
     func clampToVisibleScreens(_ screens: [NSScreen] = NSScreen.screens) {
         guard let window, let target = Self.targetScreen(for: window.frame, in: screens) else { return }
         let clamped = Self.clampedFrame(window.frame, into: target.visibleFrame)
         if clamped != window.frame {
             window.setFrame(clamped, display: true)
+            geometryDidChange()
         }
     }
 
-    /// 为贴图窗口挑目标屏：包含窗口中心的屏 > 交集面积最大的屏 > 离窗口中心最近的屏
     static func targetScreen(for frame: CGRect, in screens: [NSScreen]) -> NSScreen? {
         guard !screens.isEmpty else { return nil }
         let center = CGPoint(x: frame.midX, y: frame.midY)
@@ -114,7 +507,6 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         return screens.min { distanceSquared($0) < distanceSquared($1) }
     }
 
-    /// 把窗口 frame 夹进屏幕可见区：尺寸超出就等比缩小（保持长宽比），再把原点夹进可见区
     static func clampedFrame(_ frame: CGRect, into visible: CGRect) -> CGRect {
         guard frame.width > 0, frame.height > 0, visible.width > 0, visible.height > 0 else { return frame }
         var result = frame
@@ -131,7 +523,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         return result
     }
 
-    // MARK: - 动作
+    // MARK: - 复制 / 保存（当前图像）
 
     private func copyImage() {
         let image = self.image
@@ -175,9 +567,160 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         alert.runModal()
     }
 
+    // MARK: - 键盘（贴图窗口为 key 时生效，不注册全局热键）
+
+    /// 返回 true = 已消费该事件。`PinPanel.sendEvent` 在事件交给第一响应者之前调用。
+    func handleKeyEvent(_ event: NSEvent) -> Bool {
+        if event.type == .keyUp {
+            if let direction = PinPadDirection.fromArrowKeyCode(event.keyCode) {
+                arrowDirections.remove(direction)
+                return true
+            }
+            return false
+        }
+        guard event.type == .keyDown else { return false }
+        let keyCode = event.keyCode
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+        // ⌘ 组合：⌘W 关闭 / ⇧⌘W 全部关闭 / ⌘C 复制 / ⌘S 保存
+        if flags.contains(.command) {
+            if keyCode == 13 && !flags.contains(.option) && !flags.contains(.control) {   // W
+                if flags.contains(.shift) {
+                    onRequestCloseAll?()
+                } else {
+                    close()
+                }
+                return true
+            }
+            if keyCode == 8 && !flags.contains(.option) && !flags.contains(.control) {   // C
+                // 选字模式下选中了文字：把系统 Live Text 的选中文本复制到剪贴板。
+                // （helper 没有 Edit → Copy 主菜单，#85 实测只靠第一响应者 ⌘C 不生效 → 这里自己读 selectedText 写剪贴板）
+                if isTextSelectionOn {
+                    let selected = MainActor.assumeIsolated { liveText?.selectedText ?? "" }
+                    if !selected.isEmpty {
+                        let pasteboard = NSPasteboard.general
+                        pasteboard.clearContents()
+                        pasteboard.setString(selected, forType: .string)
+                        return true
+                    }
+                }
+                onCopyAction()
+                return true
+            }
+            if keyCode == 1 && !flags.contains(.option) && !flags.contains(.control) && !flags.contains(.shift) {  // S
+                saveImage()
+                return true
+            }
+            return false
+        }
+        // ⌃H 隐藏 / 显示全部贴图
+        if flags.contains(.control) {
+            if keyCode == 4 && !flags.contains(.option) && !flags.contains(.shift) {
+                onRequestToggleHideAll?()
+                return true
+            }
+            return false
+        }
+        if flags.contains(.option) { return false }
+
+        switch keyCode {
+        case 4:   // H：切换阴影
+            toggleShadow()
+            return true
+        case 49:  // 空格：标注（打开标注编辑器编辑当前钉图）
+            onRequestEdit?()
+            return true
+        case 123, 124, 125, 126:
+            if let direction = PinPadDirection.fromArrowKeyCode(keyCode) {
+                arrowDirections.insert(direction)
+                let scale = window?.backingScaleFactor ?? 2
+                let delta = PinMovement.translation(for: arrowDirections, screenScale: scale)
+                moveWindow(by: delta)
+                return true
+            }
+            return false
+        case 29:  // 0 → 50%
+            setZoomPreset(0)
+            return true
+        case 18:  // 1 → 100%
+            setZoomPreset(1)
+            return true
+        case 19:  // 2 → 200%
+            setZoomPreset(2)
+            return true
+        case 30:  // ] 变不透明
+            applyOpacityStepped(1)
+            return true
+        case 33:  // [ 变透明
+            applyOpacityStepped(-1)
+            return true
+        case 53, 51, 117:   // Esc / Delete / 前向删除：关掉贴图
+            close()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func onCopyAction() {
+        copyImage()
+    }
+
+    private func applyOpacityStepped(_ levels: Int) {
+        pinView.applyOpacity(PinOpacity.stepped(from: opacity, levels: levels), notify: true)
+    }
+
+    // MARK: - 统一动作入口（VoiceOver 自定义操作 / 右键菜单 / 面板）
+
+    func performPinAction(_ action: PinAction) {
+        switch action {
+        case .copy: copyImage()
+        case .saveAs: saveImage()
+        case .actualSize:
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            applyZoom(1.0, center: center, showHUD: true)
+        case .close: close()
+        case .recognizeText: onRequestOCR?()
+        case .openFile: onRequestOpenFile?(false)
+        case .annotate: onRequestEdit?()
+        case .saveToShelf: onRequestSaveToShelf?()
+        case .toggleShadow: toggleShadow()
+        case .rotateLeft: applyImageOperation(.rotateLeft)
+        case .rotateRight: applyImageOperation(.rotateRight)
+        case .flipHorizontal: applyImageOperation(.flipHorizontal)
+        case .flipVertical: applyImageOperation(.flipVertical)
+        case .toggleTextSelection: toggleTextSelection()
+        case .zoom50: setZoomPreset(0)
+        case .zoom100: setZoomPreset(1)
+        case .zoom200: setZoomPreset(2)
+        case .toggleClickThrough: setClickThrough(!isClickThrough)
+        case .closeAll: onRequestCloseAll?()
+        case .toggleHideAll: onRequestToggleHideAll?()
+        case .togglePanelCollapsed:
+            if controlPanel == nil { showControlPanelIfNeeded() }
+            toggleControlPanelCollapsed()
+        }
+    }
+
     // MARK: - NSWindowDelegate
 
+    func windowDidResize(_ notification: Notification) {
+        geometryDidChange()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        repositionControlPanel()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        arrowDirections = []
+    }
+
     func windowWillClose(_ notification: Notification) {
+        hideControlPanelNow()
+        if let liveText { MainActor.assumeIsolated { liveText.detach() } }
+        liveText = nil
+        removeOptionDragMonitor()
         guard let handler = onClose else { return }
         onClose = nil
         DispatchQueue.main.async {
@@ -186,52 +729,75 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// 贴图窗口：无边框、浮动层（浮在普通窗口之上）、能接键盘
-private final class PinPanel: NSPanel {
-    /// 贴图窗口层级：`.floating`(3) 往上抬 1 级。
-    /// - 够盖住别的 App 的浮动面板（画中画之类）和全屏 App：原生全屏窗口在它自己的 Space 里
-    ///   仍然是普通层级，配上 `.canJoinAllSpaces` + `.fullScreenAuxiliary` 就能浮在全屏 App 之上；
-    /// - 远低于 Dock(20) / 菜单栏(24) / 系统弹窗与保存面板(101+) / 截图遮罩(1000)，
-    ///   所以贴图不会压住菜单栏和系统面板（保存贴图的 NSSavePanel 也照常盖在贴图上面）。
+/// 贴图窗口：无边框、浮动层（浮在普通窗口之上）、能接键盘；系统窗口阴影（透明圆角窗口靠 invalidateShadow 刷新）
+final class PinPanel: NSPanel {
+    /// 贴图窗口层级：`.floating`(3) 往上抬 1 级
     static let panelLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+
+    /// 窗口级按键处理（贴图窗口为 key 时优先于第一响应者消费快捷键；返回 true = 吞掉）
+    var keyHandler: ((NSEvent) -> Bool)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     init(contentRect: CGRect) {
         super.init(contentRect: contentRect, styleMask: [.borderless], backing: .buffered, defer: false)
-        FloatingPanel.configure(self, level: Self.panelLevel)
+        FloatingPanel.configure(self, level: Self.panelLevel, hasShadow: true)
+        isOpaque = false
+        backgroundColor = .clear
         isMovable = false
         isMovableByWindowBackground = false
     }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown || event.type == .keyUp, let keyHandler, keyHandler(event) {
+            return
+        }
+        super.sendEvent(event)
+    }
 }
 
-/// 贴图内容视图：画图 + 细边框、拖动/四角等比缩放/滚轮缩放、右键菜单、键盘
+/// 贴图内容视图：画图（无描边 / 取消阴影时细描边）、拖动 / 四角等比缩放 / 滚轮缩放、右键菜单、键盘
 private final class PinView: NSView {
     var image: CGImage? { didSet { needsDisplay = true } }
     /// 100% 时的显示尺寸（点）
     var baseSize: CGSize = .zero
+    var shadowOn = true { didSet { needsDisplay = true } }
+    var isClickThrough = false
+    var isInShelf = false
+    var isAllHidden = false
+    var isTextSelectionOn = false
+
     var onCopy: (() -> Void)?
     var onSave: (() -> Void)?
     var onClose: (() -> Void)?
-    /// 不透明度变了（右键菜单 / [ ] 快捷键）
     var onOpacityChanged: ((CGFloat) -> Void)?
-    /// 右键菜单里点了「鼠标穿透」开关
     var onToggleClickThrough: (() -> Void)?
+    var onPointerEnter: (() -> Void)?
+    var onPointerExit: (() -> Void)?
+    var onGeometryChanged: (() -> Void)?
+    var onRecognizeText: (() -> Void)?
+    var onOpenFile: ((Bool) -> Void)?
+    var onAnnotate: (() -> Void)?
+    var onSaveToShelf: (() -> Void)?
+    var onToggleShadow: (() -> Void)?
+    var onRotateLeft: (() -> Void)?
+    var onRotateRight: (() -> Void)?
+    var onFlipHorizontal: (() -> Void)?
+    var onFlipVertical: (() -> Void)?
+    var onToggleTextSelection: (() -> Void)?
+    var onZoomPreset: ((Int) -> Void)?
+    var onRequestCloseAll: (() -> Void)?
+    var onRequestToggleHideAll: (() -> Void)?
+    var onToggleControlPanelCollapse: (() -> Void)?
 
-    /// 不透明度（0.2 ~ 1.0）：直接作用在 panel.alphaValue 上
     var opacity: CGFloat = 1 {
         didSet { window?.alphaValue = opacity }
     }
-    /// 当前是否鼠标穿透中（只用于右键菜单里的勾选状态）
-    var isClickThrough = false {
-        didSet { window?.ignoresMouseEvents = isClickThrough }
-    }
-    /// 临时数值 HUD（缩放百分比 / 不透明度），1.2s 后自动消失
+
     private var hudText: String?
     private var hudWorkItem: DispatchWorkItem?
 
-    /// 设置不透明度：夹到合法范围；真的变了才通知外部（避免重复写 UserDefaults）
     func applyOpacity(_ value: CGFloat, notify: Bool) {
         let clamped = PinOpacity.clamped(value)
         guard clamped != opacity else { return }
@@ -242,7 +808,10 @@ private final class PinView: NSView {
         }
     }
 
-    /// 显示临时百分比 HUD（缩放 / 不透明度共用）
+    func showZoomHUD(_ text: String) {
+        showHUD(text)
+    }
+
     private func showHUD(_ text: String) {
         hudText = text
         hudWorkItem?.cancel()
@@ -293,7 +862,6 @@ private final class PinView: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        // 中间区域（非四角）提示可拖动移动
         let s = min(cornerHitSize, min(bounds.width, bounds.height) / 4)
         let body = bounds.insetBy(dx: s, dy: s)
         if body.width > 0, body.height > 0 {
@@ -301,7 +869,12 @@ private final class PinView: NSView {
         }
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        onPointerEnter?()
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        onPointerEnter?()
         let corner = corner(at: convert(event.locationInWindow, from: nil))
         if corner != hoveredCorner {
             hoveredCorner = corner
@@ -318,6 +891,11 @@ private final class PinView: NSView {
             needsDisplay = true
         }
         NSCursor.arrow.set()
+        onPointerExit?()
+    }
+
+    func textModeHintChanged() {
+        needsDisplay = true
     }
 
     // MARK: - 绘制
@@ -325,26 +903,28 @@ private final class PinView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let image else { return }
         let displaySize = baseSize.width > 0 && baseSize.height > 0 ? baseSize : bounds.size
-
-        // 图按统一面板圆角裁切（与工具栏 / 通知一致）
         let palette = PanelStyle.currentPalette
-        let panelPath = PanelStyle.panelPath(in: bounds, borderWidth: palette.borderWidth)
+        let radius = min(PanelStyle.cornerRadius, min(bounds.width, bounds.height) / 2)
+
+        // 图按统一面板圆角裁切
+        let clipPath = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         NSGraphicsContext.saveGraphicsState()
-        panelPath.addClip()
+        clipPath.addClip()
         NSImage(cgImage: image, size: displaySize).draw(in: bounds)
         NSGraphicsContext.restoreGraphicsState()
 
-        // 细边框：白底截图贴在白页面上也能看出边界（外深 + 统一面板亮边）
-        palette.outerStrokeColor.setStroke()
-        let outer = PanelStyle.panelPath(in: bounds, cornerRadius: PanelStyle.cornerRadius + 1,
-                                         borderWidth: palette.borderWidth)
-        outer.lineWidth = 1
-        outer.stroke()
-        palette.borderColor.setStroke()
-        panelPath.lineWidth = palette.borderWidth
-        panelPath.stroke()
+        // 外观：有系统窗口阴影时不画描边（避免白底截图发灰）；
+        // 取消阴影时补一圈极细的中性描边，白底图贴在白页面上仍有边界。
+        if !shadowOn {
+            let inset: CGFloat = 0.5
+            let border = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset),
+                                      xRadius: max(radius - inset, 0), yRadius: max(radius - inset, 0))
+            border.lineWidth = 1
+            (palette.isDark ? palette.borderColor : palette.outerStrokeColor).setStroke()
+            border.stroke()
+        }
 
-        // 四角悬停：画一个白色角标（配深色描边，深浅底图都看得清），提示可拖拽缩放
+        // 四角悬停：画一个白色角标（配深色描边，深浅底图都看得清）
         if let hoveredCorner {
             let s = min(cornerHitSize, min(bounds.width, bounds.height) / 4)
             let inset: CGFloat = 3
@@ -367,7 +947,7 @@ private final class PinView: NSView {
             path.stroke()
         }
 
-        // 临时数值 HUD：底部居中小胶囊（图很小的时候自动缩字号/宽度）
+        // 临时数值 HUD：底部居中小胶囊
         if let hudText, bounds.width >= 24, bounds.height >= 20 {
             let padding: CGFloat = 6
             let fontSize: CGFloat = bounds.width < 70 ? 8 : 10.5
@@ -391,10 +971,11 @@ private final class PinView: NSView {
         }
     }
 
-    // MARK: - 鼠标
+    // MARK: - 鼠标（拖动 / 四角缩放 / 滚轮）
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
+        onPointerEnter?()
         let point = convert(event.locationInWindow, from: nil)
         mouseDownScreenPoint = NSEvent.mouseLocation
         frameAtMouseDown = window?.frame ?? frame
@@ -415,6 +996,7 @@ private final class PinView: NSView {
             break
         case .move:
             window?.setFrameOrigin(CGPoint(x: frameAtMouseDown.minX + dx, y: frameAtMouseDown.minY + dy))
+            onGeometryChanged?()
         case .resize(let corner):
             resizeByDrag(corner: corner, dx: dx, dy: dy)
         }
@@ -427,7 +1009,6 @@ private final class PinView: NSView {
         (hoveredCorner == nil ? NSCursor.openHand : NSCursor.arrow).set()
     }
 
-    /// 四角拖拽：以对角为锚等比缩放（水平/垂直位移取影响更大的那个）
     private func resizeByDrag(corner: Corner, dx: CGFloat, dy: CGFloat) {
         guard let window, baseSize.width > 0, baseSize.height > 0 else { return }
         let base = frameAtMouseDown
@@ -451,10 +1032,10 @@ private final class PinView: NSView {
         newFrame.origin.y = corner.isTop ? base.minY : base.maxY - newHeight
         newFrame.size = CGSize(width: newWidth, height: newHeight)
         window.setFrame(newFrame, display: true)
+        onGeometryChanged?()
     }
 
     private func corner(at point: CGPoint) -> Corner? {
-        // 小贴图按短边 1/4 缩小角命中区（32pt 最小贴图四角各 8pt，中间留出 16pt 拖动移动）
         let s = min(cornerHitSize, min(bounds.width, bounds.height) / 4)
         let candidates: [(Corner, CGRect)] = [
             (.bottomLeft, CGRect(x: 0, y: 0, width: s, height: s)),
@@ -465,54 +1046,37 @@ private final class PinView: NSView {
         return candidates.first { $0.1.contains(point) }?.0
     }
 
-    // MARK: - 滚轮缩放（以鼠标位置为锚）
+    // MARK: - 滚轮缩放（以鼠标位置为锚；可超过 200%，面板读数同步实际值）
 
     override func scrollWheel(with event: NSEvent) {
         let delta = event.scrollingDeltaY
-        guard delta != 0, baseSize.width > 0, baseSize.height > 0 else { return }
+        guard delta != 0, baseSize.width > 0, baseSize.height > 0, let window else { return }
         let factor: CGFloat
         if event.hasPreciseScrollingDeltas {
             factor = CGFloat(exp(Double(delta) * 0.01))
         } else {
             factor = delta > 0 ? 1.1 : 1 / 1.1
         }
-        zoom(by: factor, anchorScreen: NSEvent.mouseLocation)
+        guard let newFrame = PinZoom.frameByScrolling(frame: window.frame, baseSize: baseSize,
+                                                      factor: factor, anchor: NSEvent.mouseLocation) else { return }
+        window.setFrame(newFrame, display: true)
+        onGeometryChanged?()
+        showHUD(PinZoom.percentText(forPercent: PinZoom.percent(frame: newFrame, baseSize: baseSize)))
     }
 
-    /// 以屏幕上的锚点为不动点缩放窗口；大小夹在 [minSide, 100% 宽 × 8]
-    private func zoom(by factor: CGFloat, anchorScreen: CGPoint) {
-        guard let window else { return }
-        let frame = window.frame
-        let minWidth = minSide
-        let maxWidth = max(baseSize.width, minSide) * 8
-        let newWidth = min(max(frame.width * factor, minWidth), maxWidth)
-        guard frame.width > 0, frame.height > 0 else { return }
-        let ratio = newWidth / frame.width
-        let newHeight = frame.height * ratio
-        let relX = (anchorScreen.x - frame.minX) / frame.width
-        let relY = (anchorScreen.y - frame.minY) / frame.height
-        let origin = CGPoint(x: anchorScreen.x - relX * newWidth, y: anchorScreen.y - relY * newHeight)
-        window.setFrame(CGRect(origin: origin, size: CGSize(width: newWidth, height: newHeight)), display: true)
-        if baseSize.width > 0 {
-            showHUD(String(format: "%.0f%%", newWidth / baseSize.width * 100))
-        }
-    }
-
-    /// 回到 100%（baseSize），以窗口中心为锚
+    /// 回到 100%（以窗口中心为锚）
     func resetToActualSize() {
         guard let window, baseSize.width > 0, baseSize.height > 0 else { return }
         let frame = window.frame
         let origin = CGPoint(x: frame.midX - baseSize.width / 2, y: frame.midY - baseSize.height / 2)
         window.setFrame(CGRect(origin: origin, size: baseSize), display: true)
+        onGeometryChanged?()
         showHUD("100%")
     }
 
     // MARK: - 无障碍（VoiceOver）
 
-    /// 贴图是一张图：本体就是无障碍元素（role = image），标签报像素尺寸，帮助列出快捷键，
-    /// 复制 / 保存为… / 实际大小 / 关闭挂在自定义操作上（VoiceOver 的「操作」菜单里可选）
     override func isAccessibilityElement() -> Bool { true }
-
     override func accessibilityRole() -> NSAccessibility.Role? { .image }
 
     override func accessibilityLabel() -> String? {
@@ -531,114 +1095,114 @@ private final class PinView: NSView {
         }
     }
 
-    /// 贴图操作（右键菜单 / 快捷键 / VoiceOver 自定义操作共用同一批方法）
     func performPinAction(_ action: PinAction) {
         switch action {
         case .copy: onCopy?()
         case .saveAs: onSave?()
         case .actualSize: resetToActualSize()
         case .close: onClose?()
+        case .recognizeText: onRecognizeText?()
+        case .openFile: onOpenFile?(false)
+        case .annotate: onAnnotate?()
+        case .saveToShelf: onSaveToShelf?()
+        case .toggleShadow: onToggleShadow?()
+        case .rotateLeft: onRotateLeft?()
+        case .rotateRight: onRotateRight?()
+        case .flipHorizontal: onFlipHorizontal?()
+        case .flipVertical: onFlipVertical?()
+        case .toggleTextSelection: onToggleTextSelection?()
+        case .zoom50: onZoomPreset?(0)
+        case .zoom100: onZoomPreset?(1)
+        case .zoom200: onZoomPreset?(2)
+        case .toggleClickThrough: onToggleClickThrough?()
+        case .closeAll: onRequestCloseAll?()
+        case .toggleHideAll: onRequestToggleHideAll?()
+        case .togglePanelCollapsed: onToggleControlPanelCollapse?()
         }
     }
 
-    // MARK: - 右键菜单
+    // MARK: - 右键菜单（纯模型 `PinMenuModel` 生成，只放低频动作）
 
     override func rightMouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        let optionHeld = event.modifierFlags.contains(.option) || NSEvent.modifierFlags.contains(.option)
+        let context = PinMenuContext(shadowOn: shadowOn,
+                                     isClickThrough: isClickThrough,
+                                     opacity: opacity,
+                                     textSelectionOn: isTextSelectionOn,
+                                     inShelf: isInShelf,
+                                     optionHeld: optionHeld,
+                                     isAllHidden: isAllHidden)
+        let model = PinMenuModel.rightClickMenu(context: context)
         let menu = NSMenu()
-
-        let copy = NSMenuItem(title: L10n.t("复制", "Copy"), action: #selector(menuCopy), keyEquivalent: "c")
-        copy.keyEquivalentModifierMask = [.command]
-        copy.target = self
-        menu.addItem(copy)
-
-        let save = NSMenuItem(title: L10n.t("保存为…", "Save As…"), action: #selector(menuSave), keyEquivalent: "s")
-        save.keyEquivalentModifierMask = [.command]
-        save.target = self
-        menu.addItem(save)
-
-        let actual = NSMenuItem(title: L10n.t("实际大小（100%）", "Actual Size (100%)"), action: #selector(menuActualSize), keyEquivalent: "")
-        actual.target = self
-        menu.addItem(actual)
-
-        menu.addItem(.separator())
-
-        // 不透明度子菜单：100% / 75% / 50% / 25%，当前档打勾（`[` / `]` 还能逐级微调）
-        let opacityItem = NSMenuItem(title: L10n.t("不透明度（[ / ] 微调）", "Opacity ([ / ] to adjust)"),
-                                     action: nil, keyEquivalent: "")
-        let opacityMenu = NSMenu()
-        for preset in PinOpacity.presets {
-            let item = NSMenuItem(title: PinOpacity.title(for: preset),
-                                  action: #selector(menuOpacity(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = Int((preset * 100).rounded())
-            item.state = PinOpacity.matches(opacity, preset: preset) ? .on : .off
-            opacityMenu.addItem(item)
+        for item in model {
+            menu.addItem(makeMenuItem(item, optionHeld: optionHeld))
         }
-        opacityItem.submenu = opacityMenu
-        menu.addItem(opacityItem)
-
-        // 鼠标穿透：开了以后点不到（只能从状态栏「贴图」菜单取消/恢复）
-        let clickThrough = NSMenuItem(title: L10n.t("鼠标穿透（点不到）", "Click-through (unclickable)"),
-                                      action: #selector(menuToggleClickThrough), keyEquivalent: "")
-        clickThrough.target = self
-        clickThrough.state = isClickThrough ? .on : .off
-        menu.addItem(clickThrough)
-
-        menu.addItem(.separator())
-
-        let close = NSMenuItem(title: L10n.t("关闭", "Close"), action: #selector(menuClose), keyEquivalent: "")
-        close.target = self
-        menu.addItem(close)
-
         menu.popUp(positioning: nil, at: point, in: self)
     }
 
-    @objc private func menuCopy() { onCopy?() }
-    @objc private func menuSave() { onSave?() }
-    @objc private func menuActualSize() { resetToActualSize() }
-    @objc private func menuClose() { onClose?() }
-    @objc private func menuOpacity(_ sender: NSMenuItem) {
-        applyOpacity(CGFloat(sender.tag) / 100, notify: true)
+    private func makeMenuItem(_ model: PinMenuItem, optionHeld: Bool) -> NSMenuItem {
+        if case .separator = model.kind {
+            return NSMenuItem.separator()
+        }
+        let item = ClosureMenuItem(title: model.title, action: nil, keyEquivalent: model.keyEquivalent)
+        item.target = item
+        if !model.keyEquivalent.isEmpty {
+            item.keyEquivalentModifierMask = model.modifiers.nsFlags
+        }
+        if let checked = model.checked {
+            item.state = checked ? .on : .off
+        }
+        item.isEnabled = model.isEnabled
+        if case .submenu = model.kind {
+            let submenu = NSMenu()
+            for child in model.submenu {
+                submenu.addItem(makeMenuItem(child, optionHeld: optionHeld))
+            }
+            item.submenu = submenu
+        } else if case .action(let action) = model.kind {
+            item.handler = { [weak self] in
+                self?.handleMenuAction(action, optionHeld: optionHeld)
+            }
+            item.action = #selector(ClosureMenuItem.fire)
+        }
+        return item
     }
-    @objc private func menuToggleClickThrough() { onToggleClickThrough?() }
 
-    // MARK: - 键盘
+    private func handleMenuAction(_ action: PinMenuAction, optionHeld: Bool) {
+        switch action {
+        case .copy: onCopy?()
+        case .recognizeText: onRecognizeText?()
+        case .saveAs: onSave?()
+        case .openFile: onOpenFile?(optionHeld)
+        case .annotate: onAnnotate?()
+        case .saveToShelf: onSaveToShelf?()
+        case .toggleShadow: onToggleShadow?()
+        case .opacity(let value): applyOpacity(value, notify: true)
+        case .clickThrough: onToggleClickThrough?()
+        case .close: onClose?()
+        case .closeAll: onRequestCloseAll?()
+        case .toggleHideAll: onRequestToggleHideAll?()
+        }
+    }
+}
 
-    override func keyDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command), event.keyCode == 8 {   // ⌘C
-            onCopy?()
-            return
-        }
-        if event.modifierFlags.contains(.command), event.keyCode == 1 {   // ⌘S
-            onSave?()
-            return
-        }
-        // `]` 变不透明 / `[` 变透明：10% 一档，夹在 20%~100%（带 ⌘/⌥/⌃ 的组合键交给系统）
-        if event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
-            switch event.keyCode {
-            case 30:   // ]
-                applyOpacity(PinOpacity.stepped(from: opacity, levels: 1), notify: true)
-                return
-            case 33:   // [
-                applyOpacity(PinOpacity.stepped(from: opacity, levels: -1), notify: true)
-                return
-            default:
-                break
-            }
-        }
-        switch event.keyCode {
-        case 53, 51, 117:   // Esc / Delete / 前向删除：关掉贴图
-            onClose?()
-        case 123, 124, 125, 126:   // 方向键：移动 1 点，按住 Shift 10 点
-            let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
-            let dx: CGFloat = event.keyCode == 123 ? -step : (event.keyCode == 124 ? step : 0)
-            let dy: CGFloat = event.keyCode == 125 ? -step : (event.keyCode == 126 ? step : 0)
-            if let frame = window?.frame {
-                window?.setFrameOrigin(CGPoint(x: frame.minX + dx, y: frame.minY + dy))
-            }
-        default:
-            super.keyDown(with: event)
-        }
+/// 右键菜单项：带闭包回调的 NSMenuItem（避免一堆 @objc selector）
+private final class ClosureMenuItem: NSMenuItem {
+    var handler: (() -> Void)?
+
+    @objc func fire() {
+        handler?()
+    }
+}
+
+private extension PinMenuModifiers {
+    var nsFlags: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if contains(.command) { flags.insert(.command) }
+        if contains(.shift) { flags.insert(.shift) }
+        if contains(.control) { flags.insert(.control) }
+        if contains(.option) { flags.insert(.option) }
+        return flags
     }
 }

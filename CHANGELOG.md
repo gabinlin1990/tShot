@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### 功能（贴图增强：悬浮控制面板 / 系统阴影 / 标注·识别文字·从文件打开 / 选字模式 / 全局显示隐藏）
+
+- **外观改系统窗口阴影**：贴图面板不再画 1px 描边，改 `hasShadow` + `invalidateShadow` 系统阴影（圆角透明面板，移动 / 缩放 / 旋转 / 替换内容后刷新阴影）；取消阴影时补一圈 1px 细描边兜底。右键「取消阴影（H）/ 恢复阴影（H）」切换（勾选当前状态，`PinShadowStore` 持久化最后一张的设置，新贴图沿用）。
+- **悬浮控制面板（`UI/PinControlPanel.swift` + `Domain/PinControlPanelLayout.swift`）**：悬停 / 点选贴图时贴图角上出现的纯矢量自绘小面板（无边框非激活子窗口，不抢 key；跟随深 / 浅 / 主题 `PanelStyle`；隐藏即销毁不常驻；图内顶部居中、放不下贴图下方 / 上方并夹进屏幕可见区）：缩放滑条 50%–200%（以窗口中心为锚实时缩放）+ 50 / 100 / 200 快捷按钮 + 当前实际百分比读数（滚轮可超过 200%，读数如实显示、滑条夹在 200%）；八向方向盘（点按移动 1 屏幕像素 = 1 / backingScale 点，Retina 0.5pt；按住连续移动；方向键同样支持并可同时按下形成斜向）；↺ / ↻ 旋转 90°（图像与窗口一起转、保持中心、宽高互换、缩放比保持）、水平 / 垂直翻转；选字模式开关；收起（变 112×28 小胶囊）/ 关闭按钮；拖动柄可拖动整张贴图。`PinAction` 扩展全部操作，VoiceOver 自定义操作 / 右键 / 面板统一走 `performPinAction`。
+- **选字模式（系统 VisionKit Live Text，`UI/PinLiveText.swift`，只在 pin-helper 进程）**：首次默认关、记住上一次选择（`PinTextSelectionStore` 全局持久化）；打开后挂 `ImageAnalysisOverlayView` + `ImageAnalyzer`（直接强链接 VisionKit，macOS 14）：`preferredInteractionTypes = [.textSelection]`、`isSupplementaryInterfaceHidden = true` 精简系统 UI，选中 / 高亮 / 右键菜单交给系统；**按需分析**——不在贴图创建时建（即使偏好为开也等第一次悬停 / 交互才挂 overlay），后台线程 `analyze`，图像旋转 / 翻转 / 替换后重分析，缩放 / 窗口中 overlay 尺寸跟随并 `setContentsRectNeedsUpdate`；关闭时移除视图、清空 analysis（#85 实测 VisionKit 内存只在 helper 退出时回收）；`⌘C` 读 `overlay.selectedText` 自行写剪贴板（helper 无 Edit 主菜单）；选字模式下按住 ⌥ 拖动或用面板拖动柄移动贴图（面板内显示「⌥ 拖动移动」提示与 tooltip）。
+- **右键菜单只放低频动作（`Domain/PinState.swift` 的 `PinMenuModel` 纯模型）**：复制 / 识别文字 / 另存为… / 从文件打开…（按住 Option 变「从文件新建贴图…」）/ 标注（空格）/ 保存至暂存库（只在剪贴板 / 文件等非截图来源的贴图出现）/ 取消阴影（H）/ 不透明度 ▸（已有）/ 鼠标穿透（已有）/ 关闭（⌘W）/ 全部贴图 ▸（全部关闭 ⇧⌘W、隐藏全部贴图 / 显示全部贴图 ⌃H）；「实际大小 100%」移出右键（进悬浮面板快捷按钮）。菜单项文案 / 勾选状态 / 快捷键提示 / 子菜单全部由模型生成并单测。
+- **标注（空格）**：helper 把当前图写临时 PNG → 事件 `requestEdit` → 主进程 `DocumentEditFlowController.openEditorForPin` 复用现有标注编辑器（`CaptureDocument` 全画布 + `ScreenSnapshot`，不读写暂存库）→ 确认后渲染结果写回这张贴图（临时 PNG → `replaceImage` 命令，位置不动：保持窗口中心与当前缩放比、按结果比例更新大小）；Esc / 关窗取消不改图；编辑器里保存 / 贴图 / 复制照常可用但不碰暂存库。
+- **识别文字**：事件 `requestOCR` → 主进程解码临时 PNG 后复用现有 OCR 两段式结果窗口流程（`OCRSelectionService.recognize` → OCR helper → ui-helper 面板），不新写 OCR；失败走现有 ui-helper 错误提示。
+- **从文件打开… / 从文件新建贴图…**：右键触发事件 `requestOpenFile(optionHeld)` → 主进程 NSOpenPanel 选图片（`UTType.image`）：默认替换当前贴图内容（`PinContentReplacement`：保住中心与缩放比、按新图比例更新窗口大小 / 位置）；按住 Option 作为新贴图打开（`PinOrigin.file`，不在暂存库）。替换 / 新开都重编码为容器内临时 PNG 交给 helper 解码（沙盒安全）。
+- **保存至暂存库**：`PinOrigin`（capture / shelf 已在暂存库；clipboard / file 不在）决定右键是否出现该项；点击后 helper 写当前图临时 PNG → 主进程 `ShelfStore.add(pngData:...)` 入截图暂存 / 历史 → `setInShelf` 命令更新菜单。截图来源仍由 `CaptureFlowController.pinNow` 在贴图前 `addToShelf`，未改。
+- **全部贴图 / 隐藏显示**：`PinHelperMessage` 新增命令 `hideAll` / `showAll` / `replaceImage` / `setInShelf` 与事件 `shadow` / `visibility` / `requestEdit` / `requestOCR` / `requestOpenFile` / `requestSaveToShelf` / `replaceFailed`；隐藏后保留窗口状态与位置、显示时恢复；全部隐藏时新贴图贴出会取消隐藏；全部关闭后 helper 照常空闲退出；`PinCommandGate` + `PinVisibilityState` 挡掉重复 / 已一致的命令与未知 id 替换（防主进程 ↔ helper 来回回环）。
+- **快捷键（贴图窗口为 key 时，`PinPanel.sendEvent` 统一处理、不注册全局热键）**：⌘W 关闭、⇧⌘W 全部关闭、⌃H 隐藏 / 显示全部、H 切换阴影、空格 标注、方向键微调（可同时按出斜向，`keyDown` / `keyUp` 维护方向集合、自动重复继续走）、0 / 1 / 2 = 50 / 100 / 200%、[ / ] 不透明度、Esc / Delete 关闭、⌘C 复制、⌘S 保存；状态栏「贴图」子菜单补齐 全部关闭（⇧⌘W）/ 隐藏全部贴图（显示全部贴图）（⌃H），与右键二级菜单共用 `PinMenuModel.hideAllTitle` / `PinManager` 状态。
+- **无障碍**：`PinControlPanelView` 报出分组 + 20 个展开子元素（50/100/200 按钮含当前档、滑条 role=slider 值/帮助/增减动作、读数、旋转 / 翻转 / 选字 / 收起 / 关闭按钮、8 个方向盘按钮）与 3 个收起元素；`AccessibilityItems.pinControlPanelItems` / `PinControlPanelLayout` 共用同一份几何（绘制 / 命中 / AX 不会对不上）；`PinAction` 新增 16 个操作的标签与贴图 help（含空格标注 / H 阴影 / ⌃H）。
+- 本地化：新增 67 条文案（右键菜单 / 面板标签 / 方向 / 帮助 / 弹窗 / 来源入库），9 份 `L10nCatalog*` 946 → 1013 条（每语言）。
+- 测试：新增 `Tests/Domain/PinControlTests.swift` 704 项（缩放 clamp / 滑条换算 / 中心锚点 / 滚轮；八向 + 斜向 + 1 屏幕像素；旋转翻转尺寸坐标与 CGImage 像素级方向断言；替换几何；面板布局 / 命中 / 滑条换算 / 贴角定位；阴影与选字持久化、来源、隐藏状态机、右键菜单模型中英；协议编解码 + 旧消息兼容 + 行缓冲 + `PinCommandGate` 防循环；面板 / 方向盘 / 滑条无障碍元素与标签；9 份译文表新文案齐全）；`L10nTooltipTests` / `ExportDecorationTests` 计数校准 1013，`AccessibilityItemsTests` 贴图自定义操作清单同步；全量 91 组 / 11962 项；`docs/TESTING.md`、`docs/FEATURES.md`、`docs/USAGE.md` 已同步。
+- 未验证（按安排不做真机，由验收线程做）：真实窗口阴影 / 圆角观感与 `invalidateShadow` 刷新时机；悬浮面板悬停显隐、拖滑条 / 方向盘连续移动 / 拖动柄移动 / 拖动时贴图与面板跟手；系统 Live Text 实际选字 / 高亮 / 双击选词 / 右键菜单裁剪前体验 / 跨行 / ⌘C 自写剪贴板 / 选字模式下 ⌥ 拖动；从文件打开替换 / Option 新建、标注回写、识别文字两段式弹窗、保存至暂存库入历史；全部关闭 / 隐藏全部 / 显示全部与 helper 空闲退出；真机 AX / VoiceOver 实读实点。
+
 ## [1.0.82] - 2026-12-29
 
 ### 修复（长截图任意阶段按 Esc 都能取消，不再留下遮罩 / 预览面板退不出去）

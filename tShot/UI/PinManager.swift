@@ -17,12 +17,14 @@ final class PinManager {
     /// 主进程侧的镜像记录（保持创建顺序）
     private struct PinRecord {
         let id: Int
-        let pixelSize: CGSize
-        let pointSize: CGSize
+        var pixelSize: CGSize
+        var pointSize: CGSize
         var frame: CGRect
         var opacity: CGFloat
         var isClickThrough: Bool
         var windowNumber: Int
+        /// 是否已经在截图暂存（历史）里：截图 / 暂存来源 = true；剪贴板 / 文件 = false
+        var inShelf: Bool
         /// 写给 helper 解码的临时文件（关闭贴图 / helper 退出时删掉）
         var tempFile: URL?
     }
@@ -33,6 +35,12 @@ final class PinManager {
     private var cascadeStep = 0
     /// helper 客户端（第一次贴图时懒启动）
     private var client: PinHelperClient?
+    /// 「隐藏全部贴图 / 显示全部贴图」的镜像状态（helper 的 visibility 事件维护）
+    private var visibilityState = PinVisibilityState()
+    /// 贴图集合 / 隐藏状态 / 穿透状态变了（状态栏「贴图」菜单刷新用）
+    var onStateChanged: (() -> Void)?
+    /// helper 发回的请求事件（标注 / 识别文字 / 从文件打开 / 保存至暂存库）：由 AppDelegate+Pins 执行
+    var onRequest: ((PinHelperMessage) -> Void)?
 
     /// 贴图临时文件目录：主进程写、helper 读（两者同一个沙盒容器 / 同一个 tmp 目录）
     private static let temporaryDirectory = FileManager.default.temporaryDirectory
@@ -52,6 +60,9 @@ final class PinManager {
 
     /// 当前贴图数量
     var count: Int { records.count }
+
+    /// 是否处于「隐藏全部贴图」状态（状态栏菜单标题镜像）
+    var isAllHidden: Bool { visibilityState.isAllHidden }
 
     /// 所有贴图的信息（状态栏「贴图」子菜单按这个列表显示），序号从 1 开始
     var summaries: [PinSummary] {
@@ -82,7 +93,8 @@ final class PinManager {
     ///   - screenRect: 贴在屏幕上的位置（全局屏幕坐标，左下原点）；nil 时居中在当前鼠标所在屏（多张会错开）
     /// - Returns: 分配的贴图编号（几何非法 / 写临时文件失败 → nil）
     @discardableResult
-    func pin(image: CGImage, pointSize: CGSize, near screenRect: CGRect? = nil) -> Int? {
+    func pin(image: CGImage, pointSize: CGSize, near screenRect: CGRect? = nil,
+             origin: PinOrigin = .capture) -> Int? {
         let pixelSize = CGSize(width: image.width, height: image.height)
         guard let geometry = makeFrame(pixelSize: pixelSize, pointSize: pointSize, near: screenRect) else {
             return nil
@@ -91,7 +103,7 @@ final class PinManager {
         let tempFile = Self.temporaryDirectory.appendingPathComponent("pin-\(id)-\(UUID().uuidString).png")
         records.append(PinRecord(id: id, pixelSize: pixelSize, pointSize: geometry.pointSize, frame: geometry.frame,
                                  opacity: PinOpacity.load(), isClickThrough: false, windowNumber: 0,
-                                 tempFile: tempFile))
+                                 inShelf: origin.isInShelf, tempFile: tempFile))
         // PNG 编码 + 写盘放后台：整屏 / 长图编码不阻塞主线程（贴图窗口等文件就绪后才建）
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let data = ScreenshotOutput.pngData(image)
@@ -117,13 +129,15 @@ final class PinManager {
 
     /// 把暂存 / 历史里的成品图贴到屏幕上（直接把文件路径交给 helper 解码，主进程不解整幅）。
     @discardableResult
-    func pin(fileURL: URL, pixelSize: CGSize, pointSize: CGSize, near screenRect: CGRect? = nil) -> Int? {
+    func pin(fileURL: URL, pixelSize: CGSize, pointSize: CGSize, near screenRect: CGRect? = nil,
+             origin: PinOrigin = .shelf) -> Int? {
         guard let geometry = makeFrame(pixelSize: pixelSize, pointSize: pointSize, near: screenRect) else {
             return nil
         }
         let id = allocateID()
         records.append(PinRecord(id: id, pixelSize: pixelSize, pointSize: geometry.pointSize, frame: geometry.frame,
-                                 opacity: PinOpacity.load(), isClickThrough: false, windowNumber: 0, tempFile: nil))
+                                 opacity: PinOpacity.load(), isClickThrough: false, windowNumber: 0,
+                                 inShelf: origin.isInShelf, tempFile: nil))
         sendCreate(id: id, path: fileURL.path)
         logPin(id: id, pixelSize: pixelSize, pointSize: geometry.pointSize, frame: geometry.frame)
         return id
@@ -131,7 +145,8 @@ final class PinManager {
 
     /// 把一段图像字节（剪贴板 PNG / TIFF）贴到屏幕上：字节同步落到临时文件，解码交给 helper。
     @discardableResult
-    func pin(imageData: Data, pixelSize: CGSize, pointSize: CGSize, near screenRect: CGRect? = nil) -> Int? {
+    func pin(imageData: Data, pixelSize: CGSize, pointSize: CGSize, near screenRect: CGRect? = nil,
+             origin: PinOrigin = .clipboard) -> Int? {
         guard let geometry = makeFrame(pixelSize: pixelSize, pointSize: pointSize, near: screenRect) else {
             return nil
         }
@@ -143,7 +158,7 @@ final class PinManager {
         }
         records.append(PinRecord(id: id, pixelSize: pixelSize, pointSize: geometry.pointSize, frame: geometry.frame,
                                  opacity: PinOpacity.load(), isClickThrough: false, windowNumber: 0,
-                                 tempFile: tempFile))
+                                 inShelf: origin.isInShelf, tempFile: tempFile))
         sendCreate(id: id, path: tempFile.path)
         logPin(id: id, pixelSize: pixelSize, pointSize: geometry.pointSize, frame: geometry.frame)
         return id
@@ -156,6 +171,8 @@ final class PinManager {
         if let tempFile = record.tempFile { Self.removeTempFile(tempFile) }
         // helper 关窗后会回 closed 事件；镜像已经先移除，回调里找不到就忽略
         client?.send(PinHelperMessage(command: .close, id: id))
+        if records.isEmpty { resetVisibilityState() }
+        onStateChanged?()
     }
 
     /// 关掉所有贴图
@@ -166,6 +183,65 @@ final class PinManager {
             if let tempFile = record.tempFile { Self.removeTempFile(tempFile) }
         }
         client?.send(PinHelperMessage(command: .closeAll))
+        resetVisibilityState()
+        onStateChanged?()
+    }
+
+    /// 全局隐藏全部贴图（保留窗口状态与位置，显示时恢复）
+    func hideAll() {
+        guard !records.isEmpty, !visibilityState.isAllHidden else { return }
+        client?.send(PinHelperMessage(command: .hideAll))
+    }
+
+    /// 全局显示全部贴图
+    func showAll() {
+        guard !records.isEmpty, visibilityState.isAllHidden else { return }
+        client?.send(PinHelperMessage(command: .showAll))
+    }
+
+    /// 原地替换某张贴图的内容（从文件打开 / 标注回写）：主进程写临时 PNG，算好新 frame 发给 helper。
+    /// 保持窗口中心与当前缩放比；替换后内容已不再对应截图暂存库（inShelf 置 false）。
+    func replaceImage(id: Int, imageData: Data, pixelSize: CGSize, pointSize: CGSize) {
+        guard let record = records.first(where: { $0.id == id }) else { return }
+        let newFrame = PinContentReplacement.frame(oldFrame: record.frame,
+                                                   oldBaseSize: record.pointSize,
+                                                   newBaseSize: pointSize)
+        let tempFile = Self.temporaryDirectory.appendingPathComponent("pin-\(id)-replace-\(UUID().uuidString).png")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let wrote = Self.writeTempFile(imageData, to: tempFile)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard wrote else {
+                    pinManagerLogger.error("贴图 #\(id) 替换内容写临时文件失败")
+                    return
+                }
+                guard let index = self.index(of: id) else {
+                    Self.removeTempFile(tempFile)
+                    return
+                }
+                let oldTemp = self.records[index].tempFile
+                self.records[index].pixelSize = pixelSize
+                self.records[index].pointSize = pointSize
+                self.records[index].frame = newFrame
+                self.records[index].tempFile = tempFile
+                self.records[index].inShelf = false
+                if let oldTemp { Self.removeTempFile(oldTemp) }
+                self.client?.send(PinHelperMessage(
+                    command: .replaceImage, id: id, path: tempFile.path,
+                    pixelWidth: Int(pixelSize.width), pixelHeight: Int(pixelSize.height),
+                    pointWidth: Double(pointSize.width), pointHeight: Double(pointSize.height),
+                    frame: PinHelperMessage.array(from: newFrame)
+                ))
+                self.onStateChanged?()
+            }
+        }
+    }
+
+    /// 主进程侧（从文件替换 / 暂存入库后）请求 helper 更新某张贴图的「已入暂存库」标记
+    func notifyInShelf(id: Int, inShelf: Bool) {
+        guard let record = records.first(where: { $0.id == id }), record.inShelf != inShelf else { return }
+        if let index = index(of: id) { records[index].inShelf = inShelf }
+        client?.send(PinHelperMessage(command: .setInShelf, id: id, inShelfState: inShelf))
     }
 
     /// 开启 / 取消某张贴图的鼠标穿透（每张贴图独立记录状态）
@@ -173,6 +249,7 @@ final class PinManager {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         records[index].isClickThrough = on
         client?.send(PinHelperMessage(command: .setClickThrough, id: id, clickThrough: on))
+        onStateChanged?()
     }
 
     /// 把所有贴图的鼠标穿透都取消（状态栏「取消全部穿透」恢复入口）
@@ -181,6 +258,7 @@ final class PinManager {
             records[index].isClickThrough = false
         }
         client?.send(PinHelperMessage(command: .clearClickThrough))
+        onStateChanged?()
     }
 
     /// 屏幕配置变化（插拔显示器 / 改分辨率 / 改缩放）：让 helper 把所有贴图重新夹回现有屏幕的可见范围内，
@@ -199,6 +277,7 @@ final class PinManager {
         }
         client?.stop()
         client = nil
+        visibilityState.reset()
         Self.cleanTemporaryDirectory()
     }
 
@@ -269,9 +348,12 @@ final class PinManager {
             if let frame = PinHelperMessage.rect(from: message.frame) {
                 records[index].frame = frame
             }
+            onStateChanged?()
         case .closed:
             guard let id = message.id else { return }
             discardRecord(id: id)
+            if records.isEmpty { resetVisibilityState() }
+            onStateChanged?()
         case .frame:
             guard let id = message.id, let index = index(of: id),
                   let frame = PinHelperMessage.rect(from: message.frame) else { return }
@@ -289,7 +371,25 @@ final class PinManager {
             guard let id = message.id else { return }
             pinManagerLogger.error("贴图 #\(id) 在 helper 里加载失败")
             discardRecord(id: id)
+            if records.isEmpty { resetVisibilityState() }
+            onStateChanged?()
+        case .shadow:
+            PinShadowStore.save(message.shadow ?? true)
+        case .visibility:
+            let hidden = message.hidden ?? false
+            if visibilityState.apply(hidden: hidden) {
+                onStateChanged?()
+            }
+        case .requestEdit, .requestOCR, .requestOpenFile, .requestSaveToShelf:
+            onRequest?(message)
+        case .replaceFailed:
+            guard let id = message.id else { return }
+            pinManagerLogger.error("贴图 #\(id) 在 helper 里替换内容失败")
         }
+    }
+
+    private func resetVisibilityState() {
+        visibilityState.reset()
     }
 
     /// helper 退出（空退出 / 被关掉 / 启动失败）：它的窗口也没了，镜像不能留；
@@ -308,8 +408,10 @@ final class PinManager {
         for record in all {
             if let tempFile = record.tempFile { Self.removeTempFile(tempFile) }
         }
+        visibilityState.reset()
         if !all.isEmpty {
             pinManagerLogger.info("贴图 helper 退出，清掉 \(all.count) 条镜像记录")
+            onStateChanged?()
         }
     }
 
@@ -344,7 +446,8 @@ final class PinManager {
             frame: PinHelperMessage.array(from: record.frame),
             // 新贴图沿用最后一张的不透明度（不写回 UserDefaults，值没变）
             opacity: Double(record.opacity),
-            clickThrough: record.isClickThrough
+            clickThrough: record.isClickThrough,
+            inShelf: record.inShelf
         ))
     }
 

@@ -56,6 +56,8 @@ final class PinHelperServer {
     private var frameWorkItems: [Int: DispatchWorkItem] = [:]
     /// 空退出延时（最后一张贴图关掉后 0.3s 再退，给「同一批里紧接着又来 create」留窗口）
     private var emptyExitWork: DispatchWorkItem?
+    /// 命令闸门：挡掉重复 / 已一致的全局隐藏、显示命令与未知 id 的替换，防主进程 ↔ helper 来回回环
+    private var commandGate = PinCommandGate()
 
     private let output = FileHandle.standardOutput
     /// 串行写 stdout（命令处理在主线程、frame 事件在延时回调里，统一排队写整行）
@@ -145,7 +147,74 @@ final class PinHelperServer {
         case .clearClickThrough: handleClearClickThrough()
         case .clampToScreens: handleClampToScreens()
         case .appearanceChanged: AppearanceSync.applyAndRedraw()
+        case .hideAll: handleSetAllHidden(true)
+        case .showAll: handleSetAllHidden(false)
+        case .replaceImage: handleReplaceImage(message)
+        case .setInShelf: handleSetInShelf(message)
         }
+    }
+
+    // MARK: - 全局隐藏 / 显示、替换内容、入库状态
+
+    private func handleSetAllHidden(_ hidden: Bool) {
+        guard commandGate.shouldApply(message(command: hidden ? .hideAll : .showAll)) else { return }
+        commandGate.noteAppliedVisibility(hidden)
+        applyAllHidden(hidden)
+        send(PinHelperMessage(event: .visibility, hidden: hidden))
+    }
+
+    private func message(command: PinHelperMessage.Command) -> PinHelperMessage {
+        PinHelperMessage(command: command)
+    }
+
+    /// helper 自己（右键菜单 / 快捷键）切换隐藏状态：记账 + 应用 + 通知主进程镜像
+    private func toggleAllHiddenLocally() {
+        let target = !commandGate.visibility.isAllHidden
+        commandGate.noteLocalVisibility(hidden: target)
+        applyAllHidden(target)
+        send(PinHelperMessage(event: .visibility, hidden: target))
+    }
+
+    private func applyAllHidden(_ hidden: Bool) {
+        for controller in pins.values {
+            controller.setAllHidden(hidden)
+        }
+    }
+
+    /// helper 自己（右键菜单快捷键）全部关闭：逐个关窗 → onClose 回 closed 事件清主进程镜像
+    private func closeAllLocally() {
+        for controller in Array(pins.values) {
+            controller.close()
+        }
+        scheduleEmptyExitIfNeeded()
+    }
+
+    private func handleReplaceImage(_ message: PinHelperMessage) {
+        guard commandGate.shouldApply(message) else { return }
+        guard let id = message.id, let controller = pins[id] else { return }
+        guard let path = message.path, !path.isEmpty else {
+            send(PinHelperMessage(event: .replaceFailed, id: id))
+            return
+        }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, options),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, options) else {
+            pinHelperLogger.error("贴图 #\(id) 替换内容解码失败")
+            send(PinHelperMessage(event: .replaceFailed, id: id))
+            return
+        }
+        let pointSize = CGSize(width: message.pointWidth ?? 0, height: message.pointHeight ?? 0)
+        let frame = PinHelperMessage.rect(from: message.frame) ?? controller.frame
+        controller.replaceImage(image, baseSize: pointSize, frame: frame)
+        // 内容被替换（从文件打开 / 标注回写）后不再对应截图暂存库里的旧条目 → 右键重新给出「保存至暂存库」
+        controller.setInShelf(false)
+        pinHelperLogger.info("贴图 #\(id) 内容已替换：\(image.width)×\(image.height)px")
+    }
+
+    private func handleSetInShelf(_ message: PinHelperMessage) {
+        guard commandGate.shouldApply(message) else { return }
+        guard let id = message.id, let controller = pins[id] else { return }
+        controller.setInShelf(message.inShelfState ?? true)
     }
 
     private func handleCreate(_ message: PinHelperMessage) {
@@ -184,11 +253,18 @@ final class PinHelperServer {
             existing.close()
         }
 
-        let controller = PinWindowController(image: image, pointSize: pointSize, frame: frame)
+        let controller = PinWindowController(image: image, pointSize: pointSize, frame: frame,
+                                            inShelf: message.inShelf ?? true)
         controller.id = id
+        commandGate.register(id: id)
         controller.setOpacity(PinOpacity.clamped(CGFloat(message.opacity ?? 1)), remember: false)
         if message.clickThrough == true {
             controller.setClickThrough(true)
+        }
+        // 全部隐藏状态下又贴了一张新图：取消隐藏，保证新贴图能看见（并同步主进程镜像）
+        if commandGate.revealOnCreate() {
+            applyAllHidden(false)
+            send(PinHelperMessage(event: .visibility, hidden: false))
         }
         controller.onClose = { [weak self] in
             guard let self else { return }
@@ -203,6 +279,46 @@ final class PinHelperServer {
         // 鼠标穿透变了（右键菜单开关 / 主进程命令）→ 回传，主进程同步镜像
         controller.onClickThroughChanged = { [weak self] on in
             self?.send(PinHelperMessage(event: .clickThrough, id: id, clickThrough: on))
+        }
+        controller.onShadowChanged = { [weak self] on in
+            self?.send(PinHelperMessage(event: .shadow, id: id, shadow: on))
+        }
+        // 右键菜单 / 快捷键请求：helper 把当前图写成临时 PNG，主进程去执行（标注 / OCR / 打开文件 / 保存到暂存）
+        controller.onRequestEdit = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            guard let path = Self.writeTempPNG(image: controller.image, prefix: "edit-\(id)") else { return }
+            self.send(PinHelperMessage(event: .requestEdit, id: id, path: path,
+                                       pixelWidth: controller.image.width,
+                                       pixelHeight: controller.image.height,
+                                       pointWidth: Double(controller.baseSize.width),
+                                       pointHeight: Double(controller.baseSize.height),
+                                       frame: PinHelperMessage.array(from: controller.frame)))
+        }
+        controller.onRequestOCR = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            guard let path = Self.writeTempPNG(image: controller.image, prefix: "ocr-\(id)") else { return }
+            self.send(PinHelperMessage(event: .requestOCR, id: id, path: path,
+                                       pixelWidth: controller.image.width,
+                                       pixelHeight: controller.image.height,
+                                       frame: PinHelperMessage.array(from: controller.frame)))
+        }
+        controller.onRequestOpenFile = { [weak self] optionHeld in
+            self?.send(PinHelperMessage(event: .requestOpenFile, id: id, optionHeld: optionHeld))
+        }
+        controller.onRequestSaveToShelf = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            guard let path = Self.writeTempPNG(image: controller.image, prefix: "shelf-\(id)") else { return }
+            self.send(PinHelperMessage(event: .requestSaveToShelf, id: id, path: path,
+                                       pixelWidth: controller.image.width,
+                                       pixelHeight: controller.image.height,
+                                       pointWidth: Double(controller.baseSize.width),
+                                       pointHeight: Double(controller.baseSize.height)))
+        }
+        controller.onRequestCloseAll = { [weak self] in
+            self?.closeAllLocally()
+        }
+        controller.onRequestToggleHideAll = { [weak self] in
+            self?.toggleAllHiddenLocally()
         }
 
         pins[id] = controller
@@ -279,6 +395,7 @@ final class PinHelperServer {
 
     /// 摘掉一张贴图的监听与记录（窗口关闭 / 重发 create 时调）
     private func teardown(id: Int) {
+        commandGate.unregister(id: id)
         if let tokens = frameObservers.removeValue(forKey: id) {
             for token in tokens {
                 NotificationCenter.default.removeObserver(token)
@@ -307,5 +424,29 @@ final class PinHelperServer {
     private func cancelEmptyExit() {
         emptyExitWork?.cancel()
         emptyExitWork = nil
+    }
+}
+
+
+extension PinHelperServer {
+    /// 贴图临时文件目录：主进程写、helper 读（两者同一个沙盒容器 / 同一个 tmp 目录）
+    private static var temporaryDirectory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("tShotPins", isDirectory: true)
+    }
+
+    /// 把当前贴图图像编码成 PNG 临时文件（请求主进程标注 / OCR / 存暂存库用）。
+    /// 主进程消费完会删掉；这里只负责写。
+    static func writeTempPNG(image: CGImage, prefix: String) -> String? {
+        guard let data = ScreenshotOutput.pngData(image) else { return nil }
+        let dir = temporaryDirectory
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("\(prefix)-\(UUID().uuidString).png")
+            try data.write(to: url, options: .atomic)
+            return url.path
+        } catch {
+            pinHelperLogger.error("写贴图临时 PNG 失败: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
     }
 }

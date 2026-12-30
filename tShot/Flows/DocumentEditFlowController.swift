@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 import os
 
 private let documentEditLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "DocumentEdit")
@@ -15,6 +16,11 @@ final class DocumentEditFlowController {
     private var editor: DocumentEditorWindowController?
     /// 当前编辑条目的命名上下文（`{app}` / `{title}` / `{seq}`）：从暂存条目还原，重编辑保存时沿用
     private var naming: FileNameContext = .empty
+    /// 贴图标注会话：非 nil = 这次编辑的是当前钉图（不读写暂存库，确认后把结果图交回调用方写回贴图）
+    private struct PinEditSession {
+        let onCommit: (CGImage, CGSize) -> Void
+    }
+    private var pinSession: PinEditSession?
 
     private init() {}
 
@@ -47,6 +53,138 @@ final class DocumentEditFlowController {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             self?.retryOpenFromNotification(entryID: entryID, attemptsLeft: attemptsLeft - 1)
+        }
+    }
+
+    /// 贴图标注（右键「标注」/ 空格）：复用标注编辑器编辑当前钉图。
+    /// 不读写暂存库；确认（回车 / ✓）后用渲染结果回调 `onCommit`（位置不动地写回这张钉图），Esc 取消不改图。
+    @discardableResult
+    func openEditorForPin(image: CGImage, pointSize: CGSize, onCommit: @escaping (CGImage, CGSize) -> Void) -> Bool {
+        if let editor {
+            editor.window?.makeKeyAndOrderFront(nil)
+            return true
+        }
+        guard CaptureEditorPolicy.canEdit(width: image.width, height: image.height) else {
+            showAlert(title: L10n.t("无法编辑", "Can't Edit"),
+                      message: L10n.t("图片过大，暂不支持在编辑器中重新标注。",
+                                      "This image is too large to annotate in the editor."))
+            return false
+        }
+        guard let snapshot = ScreenSnapshot(image: image) else {
+            showAlert(title: L10n.t("无法编辑", "Can't Edit"),
+                      message: L10n.t("无法读取贴图图像，请重试。",
+                                      "Could not read the pinned image; please try again."))
+            return false
+        }
+        var canvas = pointSize
+        if !(canvas.width > 0 && canvas.height > 0) || !canvas.width.isFinite || !canvas.height.isFinite {
+            canvas = CGSize(width: max(CGFloat(image.width) / 2, 1), height: max(CGFloat(image.height) / 2, 1))
+        }
+        canvas = CGSize(width: max(canvas.width, 1), height: max(canvas.height, 1))
+        let document = CaptureDocument(sourceFileName: "pin.png",
+                                       sourcePixelWidth: image.width,
+                                       sourcePixelHeight: image.height,
+                                       canvasSize: canvas,
+                                       selection: CGRect(origin: .zero, size: canvas),
+                                       annotations: [],
+                                       transform: .identity,
+                                       watermark: nil)
+        let controller = DocumentEditorWindowController(entryID: "pin-editing",
+                                                         document: document,
+                                                         sourceSnapshot: snapshot)
+        controller.onConfirm = { [weak self] selection, annotations, transform, watermark in
+            self?.handlePinConfirm(selection: selection, annotations: annotations, transform: transform,
+                                   watermark: watermark)
+        }
+        controller.onSave = { [weak self] selection, annotations, transform, watermark in
+            self?.handlePinSave(selection: selection, annotations: annotations, transform: transform,
+                                watermark: watermark)
+        }
+        controller.onPin = { [weak self] selection, annotations, transform, watermark in
+            self?.handlePinPinNew(selection: selection, annotations: annotations, transform: transform,
+                                  watermark: watermark)
+        }
+        controller.onCopy = { [weak self] selection, annotations, transform, watermark in
+            self?.handlePinCopy(selection: selection, annotations: annotations, transform: transform,
+                                watermark: watermark)
+        }
+        controller.onCancel = { [weak self] in
+            self?.closeEditor()
+        }
+        controller.onWindowClose = { [weak self] in
+            self?.editor = nil
+            self?.naming = .empty
+            self?.pinSession = nil
+        }
+        pinSession = PinEditSession(onCommit: onCommit)
+        editor = controller
+        naming = .empty
+        controller.present()
+        return true
+    }
+
+    // MARK: - 贴图标注会话的输出（不碰暂存库）
+
+    private func handlePinConfirm(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
+                                  watermark: Watermark?) {
+        guard let editor, let session = pinSession,
+              let composed = compose(editor: editor, selection: selection, annotations: annotations,
+                                     transform: transform, watermark: watermark) else { return }
+        closeEditor()
+        session.onCommit(composed.image, composed.pointSize)
+    }
+
+    private func handlePinSave(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
+                               watermark: Watermark?) {
+        guard let editor, let session = pinSession,
+              let composed = compose(editor: editor, selection: selection, annotations: annotations,
+                                     transform: transform, watermark: watermark) else { return }
+        let preferences = OutputPreferencesStore.load()
+        let panel = NSSavePanel()
+        panel.title = L10n.t("保存贴图", "Save Pinned Image")
+        panel.prompt = L10n.t("保存", "Save")
+        panel.nameFieldStringValue = ScreenshotOutput.defaultSaveName(
+            template: preferences.fileNameTemplate
+        )
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let output = ExportDecorator.decorate(composed.image, preferences: preferences)
+            try ScreenshotOutput.writePNG(output, to: url)
+        } catch {
+            showAlert(title: L10n.t("保存失败", "Save failed"),
+                      message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return
+        }
+        closeEditor()
+        session.onCommit(composed.image, composed.pointSize)
+    }
+
+    private func handlePinPinNew(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
+                                 watermark: Watermark?) {
+        guard let editor, pinSession != nil,
+              let composed = compose(editor: editor, selection: selection, annotations: annotations,
+                                     transform: transform, watermark: watermark) else { return }
+        PinManager.shared.pin(image: composed.image, pointSize: composed.pointSize, near: nil, origin: .file)
+        closeEditor()
+    }
+
+    private func handlePinCopy(selection: CGRect, annotations: [Annotation], transform: OutputTransform,
+                               watermark: Watermark?) {
+        guard let editor, pinSession != nil,
+              let composed = compose(editor: editor, selection: selection, annotations: annotations,
+                                     transform: transform, watermark: watermark) else { return }
+        Task { @MainActor [weak self] in
+            do {
+                _ = try await ScreenshotOutput.copyToPasteboardAsync(composed.image)
+                self?.closeEditor()
+            } catch {
+                self?.showAlert(title: L10n.t("复制失败", "Copy failed"),
+                                message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
         }
     }
 
@@ -111,9 +249,11 @@ final class DocumentEditFlowController {
     }
 
     private func closeEditor() {
-        editor?.close()
+        let current = editor
         editor = nil
+        pinSession = nil
         naming = .empty
+        current?.close()
     }
 
     // MARK: - 渲染 / 更新暂存
