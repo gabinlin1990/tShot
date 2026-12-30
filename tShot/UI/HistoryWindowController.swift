@@ -744,18 +744,11 @@ private final class HistoryCollectionView: NSCollectionView {
     }
 }
 
-/// 历史截图网格里的单项：缩略图 + 一行时间 / 像素尺寸，选中时用强调色描边。
+/// 历史截图网格里的单项：缩略图 + 一行日期时间（含日期）/ 像素尺寸，选中时用强调色描边。
 private final class HistoryThumbnailItem: NSCollectionViewItem {
     private let thumbView = NSImageView()
     private let placeholderView = NSImageView()
     private let captionLabel = NSTextField(labelWithString: "")
-
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm:ss"
-        return formatter
-    }()
 
     override func loadView() {
         let root = HistoryThumbnailRootView()
@@ -826,8 +819,10 @@ private final class HistoryThumbnailItem: NSCollectionViewItem {
         thumbView.image = thumbnail
         thumbView.isHidden = thumbnail == nil
         placeholderView.isHidden = thumbnail != nil
-        let time = Self.timeFormatter.string(from: entry.createdAt)
-        captionLabel.stringValue = "\(time) · \(entry.pixelWidth)×\(entry.pixelHeight)"
+        let time = HistoryDateFormat.timestamp(entry.createdAt)
+        captionLabel.stringValue = HistoryDateFormat.caption(entry.createdAt,
+                                                             pixelWidth: entry.pixelWidth,
+                                                             pixelHeight: entry.pixelHeight)
         view.setAccessibilityLabel(AccessibilityLabels.historyEntry(time: time,
                                                                      pixelWidth: entry.pixelWidth,
                                                                      pixelHeight: entry.pixelHeight))

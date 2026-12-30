@@ -73,6 +73,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/L10nCatalogRu.swift \
   tShot/Domain/SelectionToolbarTooltip.swift \
   tShot/Domain/AccessibilityItems.swift \
+  tShot/Domain/HistoryDateFormat.swift \
   tShot/UI/AccessibilitySupport.swift \
   tShot/Domain/RecordingControlLayout.swift \
   tShot/Domain/SelectionToolbarPainter.swift \
@@ -315,6 +316,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Capabilities/OCR/OCRPanelConvergeTests.swift \
   Tests/Domain/LiveTextTests.swift \
   Tests/Domain/WatermarkTests.swift \
+  Tests/Domain/HistoryDateFormatTests.swift \
   Tests/Domain/FontCatalogTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
