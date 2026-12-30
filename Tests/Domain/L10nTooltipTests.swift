@@ -145,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 854 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 1035 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1013, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1035, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -363,6 +363,65 @@ func runL10nTooltipTests() -> Int {
                    "Ruler (click to toggle: lines get end ticks and a live pixel length label)",
                    "英文：标尺开关悬停说明")
     tb.expectEqual(MeasureAnnotation.switchTitle, "Ruler", "英文：标尺开关标题（开关状态不变字）")
+    L10n.language = .simplifiedChinese
+
+    // OCR 结果面板增强（合段 / 标点快捷替换 / 置顶 / 拷贝后关闭 / 连续识别 / 固定区域）新增 22 条文案：9 种语言均有译文
+    let ocrPanelOptionPairs: [(String, String)] = [
+        ("智能合段", "Smart Merge"),
+        ("把被排版折断的行合并成段落；关闭则显示原始逐行文本", "Merge lines broken by layout wrapping into paragraphs; turn off to show the raw line-by-line text"),
+        ("窗口置顶", "Keep on Top"),
+        ("让识别结果窗口保持浮动层级", "Keep the result window at the floating level"),
+        ("拷贝后关闭", "Close After Copy"),
+        ("点「复制」或按 ⌘C 后自动关闭结果面板", "Close the result panel after Copy or ⌘C"),
+        ("拷贝并关闭", "Copy & Close"),
+        ("复制全部内容并关闭面板（回车）", "Copy all text and close the panel (Return)"),
+        ("连续识别", "Continuous OCR"),
+        ("连续识别（结果追加）：复制或关闭结果后回到选区，继续框选下一块并追加到同一份结果；Esc 退出", "Continuous OCR (append): return to selection after copying or closing to recognize another region and append it; Esc exits"),
+        ("固定区域", "Fixed Region"),
+        ("固定区域：按 OCR 快捷键直接用上次选区抓屏识别，不再框选；没有记录时先正常选一次", "Fixed region: the OCR shortcut re-captures the last selection directly without dragging; select once first if none was recorded"),
+        ("重新识别", "Recapture"),
+        ("重新识别固定区域（R）", "Recapture the fixed region (R)"),
+        ("重选区域", "Reselect Area"),
+        ("回到选区重新框选要识别的区域", "Return to selection to drag a new area to recognize"),
+        ("固定区域已失效", "Fixed region unavailable"),
+        ("固定区域已失效（屏幕已断开或区域不在屏幕内），请重新框选。", "The fixed region is no longer valid (display disconnected or area off-screen). Please select the area again."),
+        ("英文标点", "English Punctuation"),
+        ("把结果里的中文全角标点转成英文半角标点并补空格", "Convert Chinese full-width punctuation in the result to English ASCII punctuation with spaces"),
+        ("中文标点", "Chinese Punctuation"),
+        ("把结果里的英文半角标点转回中文全角标点", "Convert English ASCII punctuation in the result back to Chinese full-width punctuation")
+    ]
+    var allOCRPanelOptionsTranslated = true
+    for lang in L10nCatalog.languages {
+        for (zh, en) in ocrPanelOptionPairs {
+            guard let value = L10nCatalog.translation(for: zh + "\u{1F}" + en, language: lang),
+                  !value.isEmpty, value != en else {
+                allOCRPanelOptionsTranslated = false
+                break
+            }
+        }
+    }
+    tb.expect(allOCRPanelOptionsTranslated, "新增文案（OCR 结果面板增强 22 条）9 种语言均有译文")
+    tb.expectEqual(AccessibilityLabels.ocrOptionMerge(), "智能合段", "中文：智能合段标签")
+    tb.expectEqual(AccessibilityLabels.ocrOptionMergeHelp(), "把被排版折断的行合并成段落；关闭则显示原始逐行文本", "中文：智能合段说明")
+    tb.expectEqual(AccessibilityLabels.ocrOptionAlwaysOnTop(), "窗口置顶", "中文：窗口置顶标签")
+    tb.expectEqual(AccessibilityLabels.ocrOptionCloseAfterCopy(), "拷贝后关闭", "中文：拷贝后关闭标签")
+    tb.expectEqual(AccessibilityLabels.ocrCopyAndCloseButton(), "拷贝并关闭", "中文：拷贝并关闭按钮")
+    tb.expectEqual(AccessibilityLabels.ocrOptionContinuous(), "连续识别", "中文：连续识别标签")
+    tb.expectEqual(AccessibilityLabels.ocrOptionFixedRegion(), "固定区域", "中文：固定区域标签")
+    tb.expectEqual(AccessibilityLabels.ocrPunctuationEnglish(), "英文标点", "中文：英文标点按钮")
+    tb.expectEqual(AccessibilityLabels.ocrPunctuationChinese(), "中文标点", "中文：中文标点按钮")
+    tb.expectEqual(AccessibilityLabels.ocrRecaptureButton(), "重新识别", "中文：重新识别按钮")
+    tb.expectEqual(AccessibilityLabels.ocrReselectButton(), "重选区域", "中文：重选区域按钮")
+    tb.expectEqual(AccessibilityLabels.ocrFixedRegionLostTitle(), "固定区域已失效", "中文：固定区域失效标题")
+    L10n.language = .english
+    tb.expectEqual(AccessibilityLabels.ocrOptionMerge(), "Smart Merge", "英文：智能合段标签")
+    tb.expectEqual(AccessibilityLabels.ocrCopyAndCloseButton(), "Copy & Close", "英文：拷贝并关闭按钮")
+    tb.expectEqual(AccessibilityLabels.ocrOptionContinuous(), "Continuous OCR", "英文：连续识别标签")
+    tb.expectEqual(AccessibilityLabels.ocrPunctuationEnglish(), "English Punctuation", "英文：英文标点按钮")
+    tb.expectEqual(AccessibilityLabels.ocrPunctuationChinese(), "Chinese Punctuation", "英文：中文标点按钮")
+    tb.expectEqual(AccessibilityLabels.ocrRecaptureButton(), "Recapture", "英文：重新识别按钮")
+    tb.expectEqual(AccessibilityLabels.ocrReselectButton(), "Reselect Area", "英文：重选区域按钮")
+    tb.expectEqual(AccessibilityLabels.ocrFixedRegionLostTitle(), "Fixed region unavailable", "英文：固定区域失效标题")
     L10n.language = .simplifiedChinese
 
     if tb.failures == 0 {

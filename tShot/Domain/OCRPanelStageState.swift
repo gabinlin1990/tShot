@@ -29,12 +29,16 @@ struct OCRPanelStageState: Equatable {
     /// 精确结果的内容（与 `OCRResult` 解耦，面板只吃展示字段）
     struct AccuratePayload: Equatable {
         var text: String
+        /// 智能合段后的文本（带行框几何算出来的段落；nil = 退回 text）
+        var mergedText: String?
         var linkURL: URL?
         var isBarcode: Bool
         var barcodeNotice: String?
 
-        init(text: String, linkURL: URL? = nil, isBarcode: Bool = false, barcodeNotice: String? = nil) {
+        init(text: String, mergedText: String? = nil, linkURL: URL? = nil,
+             isBarcode: Bool = false, barcodeNotice: String? = nil) {
             self.text = text
+            self.mergedText = mergedText
             self.linkURL = linkURL
             self.isBarcode = isBarcode
             self.barcodeNotice = barcodeNotice

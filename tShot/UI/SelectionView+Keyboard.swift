@@ -269,6 +269,7 @@ extension SelectionView {
             croppedImage: cropped,
             screenRect: screenRect,
             screen: window?.screen,
+            rememberAsFixedRegion: true,
             onSuccess: { [weak self] in
                 self?.announceAccessibility(AccessibilityLabels.ocrFinished())
             },

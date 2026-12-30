@@ -337,6 +337,14 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runOCRPanelLayoutTests(), 0, "OCR 按钮条 / 译文浮窗定位断言有失败")
     }
 
+    func testOCRTextFormatting() {
+        XCTAssertEqual(runOCRTextFormattingTests(), 0, "OCR 文本后处理（合段 / 英文标点）断言有失败")
+    }
+
+    func testOCRPanelOptions() {
+        XCTAssertEqual(runOCRPanelOptionsTests(), 0, "OCR 面板增强开关断言有失败")
+    }
+
     func testMeasureAnnotation() {
         XCTAssertEqual(runMeasureAnnotationTests(), 0, "直线 / 测量（像素数值 / 刻度 / 标签位置 / Codable）断言有失败")
     }

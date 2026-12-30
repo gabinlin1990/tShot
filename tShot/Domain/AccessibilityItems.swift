@@ -292,6 +292,106 @@ enum AccessibilityLabels {
         L10n.t("复制译文（回车）", "Copy the translation (Return)")
     }
 
+    // MARK: OCR 结果面板增强（合段 / 标点快捷替换 / 置顶 / 拷贝后关闭 / 连续识别 / 固定区域）
+
+    static func ocrOptionMerge() -> String {
+        L10n.t("智能合段", "Smart Merge")
+    }
+
+    static func ocrOptionMergeHelp() -> String {
+        L10n.t("把被排版折断的行合并成段落；关闭则显示原始逐行文本",
+               "Merge lines broken by layout wrapping into paragraphs; turn off to show the raw line-by-line text")
+    }
+
+    static func ocrOptionAlwaysOnTop() -> String {
+        L10n.t("窗口置顶", "Keep on Top")
+    }
+
+    static func ocrOptionAlwaysOnTopHelp() -> String {
+        L10n.t("让识别结果窗口保持浮动层级", "Keep the result window at the floating level")
+    }
+
+    static func ocrOptionCloseAfterCopy() -> String {
+        L10n.t("拷贝后关闭", "Close After Copy")
+    }
+
+    static func ocrOptionCloseAfterCopyHelp() -> String {
+        L10n.t("点「复制」或按 ⌘C 后自动关闭结果面板", "Close the result panel after Copy or ⌘C")
+    }
+
+    /// 开启「拷贝后关闭」时复制按钮的文案
+    static func ocrCopyAndCloseButton() -> String {
+        L10n.t("拷贝并关闭", "Copy & Close")
+    }
+
+    /// 开启「拷贝后关闭」时复制按钮的悬停说明
+    static func ocrCopyAllAndCloseTip() -> String {
+        L10n.t("复制全部内容并关闭面板（回车）", "Copy all text and close the panel (Return)")
+    }
+
+    static func ocrOptionContinuous() -> String {
+        L10n.t("连续识别", "Continuous OCR")
+    }
+
+    static func ocrOptionContinuousHelp() -> String {
+        L10n.t("连续识别（结果追加）：复制或关闭结果后回到选区，继续框选下一块并追加到同一份结果；Esc 退出",
+               "Continuous OCR (append): return to selection after copying or closing to recognize another region and append it; Esc exits")
+    }
+
+    static func ocrOptionFixedRegion() -> String {
+        L10n.t("固定区域", "Fixed Region")
+    }
+
+    static func ocrOptionFixedRegionHelp() -> String {
+        L10n.t("固定区域：按 OCR 快捷键直接用上次选区抓屏识别，不再框选；没有记录时先正常选一次",
+               "Fixed region: the OCR shortcut re-captures the last selection directly without dragging; select once first if none was recorded")
+    }
+
+    /// 标点快捷替换：英文标点（中文全角 → 英文半角 + 空格）
+    static func ocrPunctuationEnglish() -> String {
+        L10n.t("英文标点", "English Punctuation")
+    }
+
+    static func ocrPunctuationEnglishHelp() -> String {
+        L10n.t("把结果里的中文全角标点转成英文半角标点并补空格",
+               "Convert Chinese full-width punctuation in the result to English ASCII punctuation with spaces")
+    }
+
+    /// 标点快捷替换：中文标点（英文半角 → 中文全角）
+    static func ocrPunctuationChinese() -> String {
+        L10n.t("中文标点", "Chinese Punctuation")
+    }
+
+    static func ocrPunctuationChineseHelp() -> String {
+        L10n.t("把结果里的英文半角标点转回中文全角标点",
+               "Convert English ASCII punctuation in the result back to Chinese full-width punctuation")
+    }
+
+    static func ocrRecaptureButton() -> String {
+        L10n.t("重新识别", "Recapture")
+    }
+
+    static func ocrRecaptureButtonHelp() -> String {
+        L10n.t("重新识别固定区域（R）", "Recapture the fixed region (R)")
+    }
+
+    static func ocrReselectButton() -> String {
+        L10n.t("重选区域", "Reselect Area")
+    }
+
+    static func ocrReselectButtonHelp() -> String {
+        L10n.t("回到选区重新框选要识别的区域", "Return to selection to drag a new area to recognize")
+    }
+
+    static func ocrFixedRegionLostTitle() -> String {
+        L10n.t("固定区域已失效", "Fixed region unavailable")
+    }
+
+    static func ocrFixedRegionLostMessage() -> String {
+        L10n.t("固定区域已失效（屏幕已断开或区域不在屏幕内），请重新框选。",
+               "The fixed region is no longer valid (display disconnected or area off-screen). Please select the area again.")
+    }
+
     /// 快捷键不可用时的轻提示文案（同时用于遮罩 toast 与 VoiceOver 播报）
     static func shortcutBlockReason(_ reason: SelectionShortcuts.BlockReason) -> String {
         switch reason {

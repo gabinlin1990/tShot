@@ -23,6 +23,12 @@ extension AppDelegate {
             self.uiHelperWindowState.reset()
             uiHelperHostLogger.info("ui-helper 已退出（下次开窗时重新拉起）")
         }
+        // 结果面板的连续识别 / 重选区域：回到 OCR 选区模式（收遮罩重新抓屏 → 框选 → 自动识别）
+        MainActor.assumeIsolated {
+            OCRSelectionService.shared.onContinue = { [weak self] in
+                self?.captureFlow.resumeOCRSelection()
+            }
+        }
         // 暂存变化（新截图入库 / 删除 / 清空 / 预算清理）：转给 helper，让它开着的历史窗刷新
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(shelfDidChangeForwardToUIHelper),
@@ -105,6 +111,27 @@ extension AppDelegate {
         case .ocrCancel:
             if let session = message.session {
                 MainActor.assumeIsolated { OCRSelectionService.shared.handleCancelRequest(session: session) }
+            }
+            return nil
+        case .ocrContinue:
+            if let session = message.session {
+                MainActor.assumeIsolated { OCRSelectionService.shared.handleContinueRequest(session: session) }
+            }
+            return nil
+        case .ocrEngage:
+            if let session = message.session {
+                MainActor.assumeIsolated {
+                    OCRSelectionService.shared.handleEngageRequest(session: session,
+                                                                  engagement: message.engagement)
+                }
+            }
+            return nil
+        case .ocrReselect:
+            MainActor.assumeIsolated { OCRSelectionService.shared.handleReselectRequest(session: message.session) }
+            return nil
+        case .ocrRecapture:
+            if let session = message.session {
+                MainActor.assumeIsolated { OCRSelectionService.shared.handleRecaptureRequest(session: session) }
             }
             return nil
         case .ocrPanelClosed:

@@ -247,7 +247,9 @@ final class UIHelperServer: NSObject {
         case .openGuide: handleOpenGuide()
         case .showOCRResult: handleShowOCRResult(message)
         case .ocrRefineState: handleOCRRefineState(message)
+        case .ocrDocumentUpdate: handleOCRDocumentUpdate(message)
         case .ocrError: handleOCRError(message)
+        case .ocrFixedRegionLost: handleOCRFixedRegionLost(message)
         case .shelfDidChange: handleShelfDidChange()
         }
         scheduleIdleExitIfNeeded()
@@ -454,6 +456,8 @@ final class UIHelperServer: NSObject {
         if let previous = ocrController {
             previous.onRefine = nil
             previous.onCancel = nil
+            previous.onRecapture = nil
+            previous.onEngage = nil
             previous.onClose = nil
             previous.close()
             ocrController = nil
@@ -463,9 +467,13 @@ final class UIHelperServer: NSObject {
         let translator = MainActor.assumeIsolated { TranslationService.makeTranslator() }
         let controller = OCRResultPanelController(
             text: message.text ?? "",
+            mergedText: message.mergedText,
+            documentMode: message.documentMode ?? false,
             screen: Self.screen(displayID: message.displayID, frame: UIHelperMessage.rect(from: message.frame)),
             level: UIHelperOCRLevel.parse(message.level),
             accuratePending: message.accuratePending ?? false,
+            hasHeldAccurate: message.hasHeldAccurate ?? false,
+            documentNotice: message.message,
             linkURL: message.linkURL.flatMap { URL(string: $0) },
             isBarcode: message.isBarcode ?? false,
             barcodeNotice: message.barcodeNotice,
@@ -477,13 +485,28 @@ final class UIHelperServer: NSObject {
         controller.onCancel = { [weak self] in
             self?.send(UIHelperMessage(event: .ocrCancel, session: session))
         }
+        controller.onRecapture = { [weak self] in
+            self?.send(UIHelperMessage(event: .ocrRecapture, session: session))
+        }
+        controller.onEngage = { [weak self] engagement in
+            self?.send(UIHelperMessage(event: .ocrEngage, session: session, engagement: engagement))
+        }
         controller.onClose = { [weak self] in
             guard let self, self.ocrController === controller else { return }
+            // 关闭请求在置空 / 收窗前取走：普通关闭 → ocrPanelClosed；连续识别 → ocrContinue；重选 → ocrReselect
+            let request = controller.consumeCloseRequest()
             self.ocrController = nil
             self.ocrSession = nil
             self.windowState.markClosed(.ocr)
-            self.send(UIHelperMessage(event: .ocrPanelClosed, session: session))
-            self.restoreOCRReturnWindow()
+            switch request {
+            case .continueSession:
+                self.send(UIHelperMessage(event: .ocrContinue, session: session))
+            case .reselect:
+                self.send(UIHelperMessage(event: .ocrReselect, session: session))
+            case .exit:
+                self.send(UIHelperMessage(event: .ocrPanelClosed, session: session))
+                self.restoreOCRReturnWindow()
+            }
             self.scheduleIdleExitIfNeeded()
         }
         ocrController = controller
@@ -502,6 +525,7 @@ final class UIHelperServer: NSObject {
             controller.beginRefining()
         case .done?:
             controller.applyAccurateResult(message.text ?? "",
+                                           mergedText: message.mergedText,
                                            linkURL: message.linkURL.flatMap { URL(string: $0) },
                                            isBarcode: message.isBarcode ?? false,
                                            barcodeNotice: message.barcodeNotice)
@@ -512,7 +536,45 @@ final class UIHelperServer: NSObject {
         }
     }
 
-    /// 主进程那边 OCR 出错（如历史窗触发的识别失败）：弹和原来一样的提示框
+    /// 连续识别文档更新（主进程 `ocrDocumentUpdate`）：只作用于当前显示的会话
+    private func handleOCRDocumentUpdate(_ message: UIHelperMessage) {
+        guard let session = message.session, session == ocrSession, let controller = ocrController else { return }
+        controller.applyDocumentUpdate(rawText: message.text ?? "",
+                                       mergedText: message.mergedText,
+                                       accuratePending: message.accuratePending ?? false,
+                                       hasHeldAccurate: message.hasHeldAccurate ?? false,
+                                       notice: message.message,
+                                       linkURL: message.linkURL.flatMap { URL(string: $0) },
+                                       isBarcode: message.isBarcode ?? false,
+                                       barcodeNotice: message.barcodeNotice)
+    }
+
+    /// 固定区域已失效（屏幕断开 / 区域不在屏内）：收起结果面板、提示重选，然后请主进程重开 OCR 选区
+    private func handleOCRFixedRegionLost(_ message: UIHelperMessage) {
+        cancelIdleExit()
+        if let controller = ocrController {
+            controller.onRefine = nil
+            controller.onCancel = nil
+            controller.onRecapture = nil
+            controller.onEngage = nil
+            controller.onClose = nil
+            controller.close()
+            ocrController = nil
+            ocrSession = nil
+            windowState.markClosed(.ocr)
+        }
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let alert = NSAlert()
+        alert.messageText = AccessibilityLabels.ocrFixedRegionLostTitle()
+        alert.informativeText = message.message ?? AccessibilityLabels.ocrFixedRegionLostMessage()
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        alert.runModal()
+        send(UIHelperMessage(event: .ocrReselect, session: message.session))
+        scheduleIdleExitIfNeeded()
+    }
+
     private func handleOCRError(_ message: UIHelperMessage) {
         cancelIdleExit()
         let alert = NSAlert()
