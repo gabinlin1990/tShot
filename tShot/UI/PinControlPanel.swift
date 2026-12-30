@@ -1,14 +1,18 @@
 import Cocoa
 
-/// 贴图悬停 / 选中时贴在图角上的小型悬浮控制面板（无边框子窗口，纯矢量自绘）。
-/// 内容：缩放滑条 50%–200% + 50/100/200 快捷按钮 + 百分比读数；八向方向盘；旋转 90° / 翻转；
-/// 选字模式开关；收起（变成小胶囊）/ 关闭。跟随深 / 浅 / 主题 PanelStyle。
-/// 面板窗口不成为 key（点面板不会抢走贴图窗口的键盘焦点），点击时由控制器把贴图窗口设为 key。
+/// 贴图悬停 / 选中时贴在贴图右上角的紧凑悬浮胶囊条（无边框子窗口，纯矢量自绘）。
+/// 默认只有一行：拖动柄 · − · 100% · + · ↻ · 选字 · ×。
+/// - 点击百分比（读数按钮）弹出缩放弹层：50% / 100% / 200% 预设 + 50%–200% 滑条（松开即应用，拖拽实时更新）
+/// - 点击拖动柄（不拖动）弹出折叠的八向移动盘（1 屏幕像素 / 次，按住连续；默认不出现）
+/// - 旋转按钮左键右转 90°；右键 / ⌥ 点击弹出小菜单：向左旋转 / 向右旋转 / 水平翻转 / 垂直翻转
+/// - 拖动柄按住可拖动整张贴图；选字开关默认关、记住上次；× 关闭
+/// 跟随深 / 浅 / 主题 PanelStyle；不成为 key（点面板不会抢走贴图窗口的键盘焦点），
+/// 点击时由控制器把贴图窗口设为 key。
 final class PinControlPanel {
     struct State: Equatable {
         var percent: CGFloat
         var textSelectionOn: Bool
-        var collapsed: Bool
+        var popover: PinControlPopover = .none
     }
 
     enum SliderPhase { case began, changed, ended }
@@ -17,13 +21,16 @@ final class PinControlPanel {
 
     var onZoomPreset: ((Int) -> Void)?
     var onZoomSlider: ((CGFloat, SliderPhase) -> Void)?
-    var onRotateLeft: (() -> Void)?
-    var onRotateRight: (() -> Void)?
-    var onFlipHorizontal: (() -> Void)?
-    var onFlipVertical: (() -> Void)?
+    /// − / + 按钮与 VoiceOver 滑块增减：±1 档 = ±10%
+    var onZoomStep: ((Int) -> Void)?
+    /// 弹层开关：点百分比 / 拖动柄 / 弹层外空白
+    var onTogglePopover: ((PinControlPopover) -> Void)?
+    /// 旋转 / 翻转（点击旋转按钮 = .rotateRight；VoiceOver 动作也可直接指定其它操作）
+    var onImageOperation: ((PinImageOperation) -> Void)?
+    /// 旋转按钮右键 / ⌥ 点击：弹出旋转翻转小菜单
+    var onShowRotateMenu: (() -> Void)?
     var onPadStep: ((PinPadDirection) -> Void)?
     var onToggleTextSelection: (() -> Void)?
-    var onToggleCollapse: (() -> Void)?
     var onClose: (() -> Void)?
     var onGripDragBegan: (() -> Void)?
     var onGripDragDelta: ((CGPoint) -> Void)?
@@ -38,7 +45,7 @@ final class PinControlPanel {
 
     init(state: State) {
         self.state = state
-        let size = state.collapsed ? PinControlPanelLayout.collapsedSize : PinControlPanelLayout.size
+        let size = PinControlPanelLayout.windowSize(for: state.popover)
         view = PinControlPanelView(frame: CGRect(origin: .zero, size: size))
         window = PinControlPanelWindow(contentRect: CGRect(origin: .zero, size: size))
         window.contentView = view
@@ -51,19 +58,18 @@ final class PinControlPanel {
             if phase == .began || phase == .changed { self?.onRequestKeyWindow?() }
             self?.onZoomSlider?(fraction, phase)
         }
-        view.onZoomAdjustBy = { [weak self] deltaPercent in
-            guard let self else { return }
-            let current = PinZoom.clampedPercent(self.state.percent)
-            let target = PinZoom.clampedPercent(current + deltaPercent)
-            self.onZoomSlider?(PinZoom.sliderFraction(forPercent: target), .changed)
+        view.onZoomStep = { [weak self] delta in
+            self?.onRequestKeyWindow?()
+            self?.onZoomStep?(delta)
         }
-        view.onRotateLeft = { [weak self] in self?.onRequestKeyWindow?(); self?.onRotateLeft?() }
-        view.onRotateRight = { [weak self] in self?.onRequestKeyWindow?(); self?.onRotateRight?() }
-        view.onFlipHorizontal = { [weak self] in self?.onRequestKeyWindow?(); self?.onFlipHorizontal?() }
-        view.onFlipVertical = { [weak self] in self?.onRequestKeyWindow?(); self?.onFlipVertical?() }
-        view.onPadStep = { [weak self] direction in self?.onRequestKeyWindow?(); self?.onPadStep?(direction) }
+        view.onTogglePopover = { [weak self] popover in self?.onTogglePopover?(popover) }
+        view.onImageOperation = { [weak self] operation in
+            self?.onRequestKeyWindow?()
+            self?.onImageOperation?(operation)
+        }
+        view.onShowRotateMenu = { [weak self] in self?.onShowRotateMenu?() }
+        view.onPadStep = { [weak self] direction in self?.onPadStep?(direction) }
         view.onToggleTextSelection = { [weak self] in self?.onRequestKeyWindow?(); self?.onToggleTextSelection?() }
-        view.onToggleCollapse = { [weak self] in self?.onRequestKeyWindow?(); self?.onToggleCollapse?() }
         view.onClose = { [weak self] in self?.onClose?() }
         view.onGripDragBegan = { [weak self] in
             self?.onRequestKeyWindow?()
@@ -73,14 +79,20 @@ final class PinControlPanel {
         view.onRequestKeyWindow = { [weak self] in self?.onRequestKeyWindow?() }
     }
 
-    /// 当前面板尺寸（展开 / 收起）
-    var size: CGSize { state.collapsed ? PinControlPanelLayout.collapsedSize : PinControlPanelLayout.size }
+    /// 当前窗口尺寸（胶囊 + 当前弹层）
+    var size: CGSize { PinControlPanelLayout.windowSize(for: state.popover) }
     /// 面板窗口（挂为贴图窗口的 child window）
     var panelWindow: NSWindow { window }
 
-    /// 显示（调用方先设置 frame 并 addChildWindow / orderFront）
+    /// 显示（调用方先设置 frame 并 addChildWindow / orderFront）；首次出现轻微淡入
     func show() {
+        let firstShow = !window.isVisible
         window.orderFrontRegardless()
+        if firstShow {
+            PanelStyle.fadeIn(window)
+        } else {
+            window.alphaValue = 1
+        }
         view.postAccessibilityLayoutChanged()
     }
 
@@ -89,24 +101,32 @@ final class PinControlPanel {
         window.orderOut(nil)
     }
 
-    /// 关闭并释放（控制器在面板隐藏时可销毁本对象）
-    func close() {
+    /// 关闭并释放（`animated` = 先淡出再关窗；控制器在指针离开 / 失焦时用它做自动淡出）
+    func close(animated: Bool = false) {
         view.stopRepeats()
-        window.orderOut(nil)
-        window.close()
+        guard animated else {
+            window.orderOut(nil)
+            window.close()
+            return
+        }
+        PanelStyle.fadeOut(window) { [window] in
+            window.orderOut(nil)
+            window.close()
+        }
     }
 
-    /// 更新状态；尺寸变化（收起 / 展开）由控制器重新定位
+    /// 更新状态；弹层 / 尺寸变化时保持窗口右上角（胶囊位置）不动，由控制器重新定位
     func update(_ newState: State) {
         guard newState != state else { return }
-        let oldCollapsed = state.collapsed
+        let oldSize = size
         state = newState
         view.state = newState
-        if oldCollapsed != newState.collapsed {
+        if oldSize != size {
             let newSize = size
-            var frame = window.frame
-            frame.size = newSize
-            window.setFrame(frame, display: true)
+            let frame = window.frame
+            let resized = CGRect(x: frame.maxX - newSize.width, y: frame.maxY - newSize.height,
+                                 width: newSize.width, height: newSize.height)
+            window.setFrame(resized, display: true)
             view.frame = CGRect(origin: .zero, size: newSize)
             view.updateTrackingAreas()
             view.refreshToolTips()
@@ -117,7 +137,7 @@ final class PinControlPanel {
     }
 }
 
-/// 悬浮控制面板窗口：无边框非激活子窗口，不成为 key（焦点始终留在贴图窗口上）
+/// 悬浮胶囊条窗口：无边框非激活子窗口，不成为 key（焦点始终留在贴图窗口上）
 private final class PinControlPanelWindow: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -129,14 +149,14 @@ private final class PinControlPanelWindow: NSPanel {
     }
 }
 
-/// 自绘内容视图：命中 / 悬停 / 滑条拖动 / 方向盘连续移动 / 拖动柄移动窗口 / 工具提示 / VoiceOver
+/// 自绘内容视图：命中 / 悬停 / 滑条拖动 / 八向盘连续移动 / 拖动柄移动窗口 / 弹层 / 工具提示 / VoiceOver
 private final class PinControlPanelView: NSView, NSViewToolTipOwner {
-    var state = PinControlPanel.State(percent: 1, textSelectionOn: false, collapsed: false) {
+    var state = PinControlPanel.State(percent: 1, textSelectionOn: false, popover: .none) {
         didSet {
-            if oldValue.collapsed != state.collapsed {
+            if oldValue.popover != state.popover {
                 stopRepeats()
             }
-            if oldValue.textSelectionOn != state.textSelectionOn || oldValue.collapsed != state.collapsed {
+            if oldValue.textSelectionOn != state.textSelectionOn || oldValue.popover != state.popover {
                 refreshToolTips()
             }
             needsDisplay = true
@@ -145,14 +165,12 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
 
     var onZoomPreset: ((Int) -> Void)?
     var onZoomSlider: ((CGFloat, PinControlPanel.SliderPhase) -> Void)?
-    var onZoomAdjustBy: ((CGFloat) -> Void)?
-    var onRotateLeft: (() -> Void)?
-    var onRotateRight: (() -> Void)?
-    var onFlipHorizontal: (() -> Void)?
-    var onFlipVertical: (() -> Void)?
+    var onZoomStep: ((Int) -> Void)?
+    var onTogglePopover: ((PinControlPopover) -> Void)?
+    var onImageOperation: ((PinImageOperation) -> Void)?
+    var onShowRotateMenu: (() -> Void)?
     var onPadStep: ((PinPadDirection) -> Void)?
     var onToggleTextSelection: (() -> Void)?
-    var onToggleCollapse: (() -> Void)?
     var onClose: (() -> Void)?
     var onGripDragBegan: (() -> Void)?
     var onGripDragDelta: ((CGPoint) -> Void)?
@@ -163,13 +181,15 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
     private var sliderDragging = false
     private var lastSliderFraction: CGFloat = 0
     private var lastSliderEvent = Date.distantPast
-    private var gripDragStart: CGPoint?
+    /// 拖动柄按下起点（屏幕坐标）；`gripAnchor != nil` 表示已经越过阈值、进入拖动
+    private var gripPressStart: CGPoint?
+    private var gripAnchor: CGPoint?
     private var pressedPad: PinPadDirection?
     private var padRepeatTimer: Timer?
 
-    /// 正在交互（拖滑条 / 按方向 / 拖拖动柄）：控制器不自动隐藏面板
+    /// 正在交互（拖滑条 / 按方向 / 按住拖动柄）：控制器不自动隐藏面板
     var isInteracting: Bool {
-        sliderDragging || pressedPad != nil || gripDragStart != nil
+        sliderDragging || pressedPad != nil || gripPressStart != nil
     }
 
     override var isOpaque: Bool { false }
@@ -203,18 +223,16 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
 
     func refreshToolTips() {
         removeAllToolTips()
-        guard let window else { return }
-        let entries = state.collapsed ? PinControlPanelLayout.collapsedItems() : PinControlPanelLayout.items()
-        for entry in entries where entry.item != .grip && entry.item != .zoomReadout {
+        guard window != nil else { return }
+        for entry in PinControlPanelLayout.entries(popover: state.popover) {
             addToolTip(entry.rect, owner: self, userData: nil)
         }
-        _ = window
     }
 
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
               point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        guard let item = PinControlPanelLayout.hitTest(point, collapsed: state.collapsed) else { return "" }
-        return AccessibilityLabels.pinControlHelp(item, collapsed: state.collapsed) ?? ""
+        guard let item = PinControlPanelLayout.hitTest(point, popover: state.popover) else { return "" }
+        return AccessibilityLabels.pinControlHelp(item) ?? ""
     }
 
     // MARK: - 无障碍（VoiceOver）
@@ -225,7 +243,7 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
     override func accessibilityHelp() -> String? { AccessibilityLabels.pinControlPanelHelp() }
 
     override func accessibilityChildren() -> [Any]? {
-        let items = AccessibilityItems.pinControlPanelItems(collapsed: state.collapsed,
+        let items = AccessibilityItems.pinControlPanelItems(popover: state.popover,
                                                            percent: state.percent,
                                                            textSelectionOn: state.textSelectionOn)
         return AccessibilityElementFactory.make(items, in: self) { [weak self] action, invocation in
@@ -241,20 +259,23 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
             case .zoom50: onZoomPreset?(0)
             case .zoom100: onZoomPreset?(1)
             case .zoom200: onZoomPreset?(2)
-            case .rotateLeft: onRotateLeft?()
-            case .rotateRight: onRotateRight?()
-            case .flipHorizontal: onFlipHorizontal?()
-            case .flipVertical: onFlipVertical?()
+            case .zoomOut: onZoomStep?(-1)
+            case .zoomIn: onZoomStep?(1)
+            case .rotateLeft: onImageOperation?(.rotateLeft)
+            case .rotateRight: onImageOperation?(.rotateRight)
+            case .flipHorizontal: onImageOperation?(.flipHorizontal)
+            case .flipVertical: onImageOperation?(.flipVertical)
             case .toggleTextSelection: onToggleTextSelection?()
-            case .togglePanelCollapsed: onToggleCollapse?()
             case .close: onClose?()
             default: break
             }
+        case .pinPopover(let popover):
+            let target: PinControlPopover = state.popover == popover ? .none : popover
+            onTogglePopover?(target)
         case .pinMove(let direction):
             onPadStep?(direction)
         case .pinZoomSlider:
-            let step: CGFloat = invocation == .decrement ? -10 : 10
-            onZoomAdjustBy?(step)
+            onZoomStep?(invocation == .decrement ? -1 : 1)
         default:
             break
         }
@@ -271,61 +292,86 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
     }
 
     override func mouseExited(with event: NSEvent) {
-        if let hoveredPoint {
-            self.hoveredPoint = nil
+        if hoveredPoint != nil {
+            hoveredPoint = nil
             needsDisplay = true
-            _ = hoveredPoint
         }
     }
 
     override func mouseDown(with event: NSEvent) {
         onRequestKeyWindow?()
         let point = convert(event.locationInWindow, from: nil)
-        guard let item = PinControlPanelLayout.hitTest(point, collapsed: state.collapsed) else { return }
         hoveredPoint = point
+        guard let item = PinControlPanelLayout.hitTest(point, popover: state.popover) else {
+            // 点弹层外空白：关闭弹层；弹层内部空白保持打开
+            if state.popover != .none,
+               !(PinControlPanelLayout.popoverRect(for: state.popover)?.contains(point) ?? false) {
+                onTogglePopover?(.none)
+            }
+            needsDisplay = true
+            return
+        }
         switch item {
         case .grip:
-            gripDragStart = NSEvent.mouseLocation
-            onGripDragBegan?()
+            gripPressStart = NSEvent.mouseLocation
+            gripAnchor = nil
+        case .zoomOut:
+            onZoomStep?(-1)
+        case .zoomIn:
+            onZoomStep?(1)
+        case .zoomReadout:
+            onTogglePopover?(PinControlPopover.afterToggling(state.popover, item: .zoomReadout))
+        case .rotateRight:
+            if event.modifierFlags.contains(.option) {
+                onShowRotateMenu?()
+            } else {
+                onImageOperation?(.rotateRight)
+            }
+        case .textSelection:
+            onToggleTextSelection?()
+        case .close:
+            onClose?()
+        case .zoomPreset(let index):
+            onZoomPreset?(index)
         case .zoomSlider:
             sliderDragging = true
-            let fraction = PinControlPanelLayout.sliderFraction(forX: point.x)
+            let local = PinControlPanelLayout.popoverLocalPoint(point, popover: .zoom)
+            let fraction = PinControlPanelLayout.sliderFraction(forX: local.x)
             lastSliderFraction = fraction
             lastSliderEvent = Date()
             onZoomSlider?(fraction, .began)
         case .pad(let direction):
             pressedPad = direction
             startPadRepeat(direction)
-        case .zoomPreset(let index):
-            onZoomPreset?(index)
-        case .rotateLeft:
-            onRotateLeft?()
-        case .rotateRight:
-            onRotateRight?()
-        case .flipHorizontal:
-            onFlipHorizontal?()
-        case .flipVertical:
-            onFlipVertical?()
-        case .textSelection:
-            onToggleTextSelection?()
-        case .collapse:
-            onToggleCollapse?()
-        case .close:
-            onClose?()
-        case .zoomReadout:
+        case .rotateLeft, .flipHorizontal, .flipVertical:
             break
         }
         needsDisplay = true
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if PinControlPanelLayout.hitTest(point, popover: state.popover) == .rotateRight {
+            onRequestKeyWindow?()
+            onShowRotateMenu?()
+        }
+    }
+
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         hoveredPoint = point
-        if let start = gripDragStart {
+        if let pressStart = gripPressStart {
             let now = NSEvent.mouseLocation
-            onGripDragDelta?(CGPoint(x: now.x - start.x, y: now.y - start.y))
+            if let anchor = gripAnchor {
+                onGripDragDelta?(CGPoint(x: now.x - anchor.x, y: now.y - anchor.y))
+            } else if hypot(now.x - pressStart.x, now.y - pressStart.y) >= 3 {
+                // 越过 3pt 门槛才算拖动（否则松手当单击 → 开 / 关移动弹层）
+                gripAnchor = now
+                onGripDragBegan?()
+            }
         } else if sliderDragging {
-            let fraction = PinControlPanelLayout.sliderFraction(forX: point.x)
+            let local = PinControlPanelLayout.popoverLocalPoint(point, popover: .zoom)
+            let fraction = PinControlPanelLayout.sliderFraction(forX: local.x)
             lastSliderFraction = fraction
             // 拖动中节流到 ~60Hz（避免每个鼠标事件都 setFrame）
             let now = Date()
@@ -338,8 +384,13 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if gripDragStart != nil {
-            gripDragStart = nil
+        if gripPressStart != nil {
+            if gripAnchor == nil {
+                // 单击拖动柄（没拖动）→ 开 / 关八向移动弹层
+                onTogglePopover?(PinControlPopover.afterToggling(state.popover, item: .grip))
+            }
+            gripPressStart = nil
+            gripAnchor = nil
         }
         if sliderDragging {
             sliderDragging = false
@@ -373,138 +424,119 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
     func stopRepeats() {
         stopPadRepeat()
         sliderDragging = false
-        gripDragStart = nil
+        gripPressStart = nil
+        gripAnchor = nil
     }
 
     // MARK: - 绘制
 
     override func draw(_ dirtyRect: NSRect) {
         let palette = PanelStyle.currentPalette
-        PanelStyle.fillPanel(in: bounds, cornerRadius: PinControlPanelLayout.cornerRadius, palette: palette)
-        if state.collapsed {
-            drawCollapsed(palette: palette)
-        } else {
-            drawExpanded(palette: palette)
+        let capsuleRect = PinControlPanelLayout.capsuleRect(for: state.popover)
+        PanelStyle.fillPanel(in: capsuleRect, cornerRadius: PinControlPanelLayout.cornerRadius, palette: palette)
+        if let popRect = PinControlPanelLayout.popoverRect(for: state.popover) {
+            PanelStyle.fillPanel(in: popRect, cornerRadius: PinControlPanelLayout.popoverCornerRadius, palette: palette)
+        }
+        drawCapsule(palette: palette)
+        switch state.popover {
+        case .none: break
+        case .zoom: drawZoomPopover(palette: palette)
+        case .move: drawMovePopover(palette: palette)
         }
     }
 
-    private func drawExpanded(palette: PanelStyle.Palette) {
-        // 拖动柄（两列小点）
-        if let grip = PinControlPanelLayout.rect(for: .grip) {
-            let color = (isHovered(grip) ? palette.textPrimary : palette.textMuted)
+    private func drawCapsule(palette: PanelStyle.Palette) {
+        // 拖动柄（两列小点；悬停 / 移动弹层打开时高亮）
+        if let grip = PinControlPanelLayout.rect(for: .grip, popover: state.popover) {
+            let active = isHovered(grip) || state.popover == .move
+            let color = active ? palette.textPrimary : palette.textMuted
             color.setFill()
             for col in 0..<2 {
                 for row in 0..<3 {
-                    let dot = CGRect(x: grip.minX + 1 + CGFloat(col) * 3.5,
-                                     y: grip.midY - 5 + CGFloat(row) * 4, width: 2, height: 2)
+                    let dot = CGRect(x: grip.midX - 2.4 + CGFloat(col) * 3.2,
+                                     y: grip.midY - 5 + CGFloat(row) * 4,
+                                     width: 1.8, height: 1.8)
                     NSBezierPath(ovalIn: dot).fill()
                 }
             }
         }
-        // 缩放快捷档位
+        // − / +
+        if let rect = PinControlPanelLayout.rect(for: .zoomOut, popover: state.popover) {
+            drawIconBackground(rect, palette: palette)
+            drawGlyphLine(in: rect, horizontal: true, palette: palette)
+        }
+        if let rect = PinControlPanelLayout.rect(for: .zoomIn, popover: state.popover) {
+            drawIconBackground(rect, palette: palette)
+            drawGlyphLine(in: rect, horizontal: true, palette: palette)
+            drawGlyphLine(in: rect, horizontal: false, palette: palette)
+        }
+        // 百分比读数按钮（点击开 / 关缩放弹层；弹层打开时高亮）
+        if let readout = PinControlPanelLayout.rect(for: .zoomReadout, popover: state.popover) {
+            let hovered = isHovered(readout)
+            let active = state.popover == .zoom
+            if active {
+                PanelStyle.fillAccent(in: readout, cornerRadius: 7, palette: palette, hovered: hovered)
+            } else if hovered {
+                palette.buttonHoverFillColor.setFill()
+                NSBezierPath(roundedRect: readout, xRadius: 7, yRadius: 7).fill()
+            }
+            drawText(PinZoom.percentText(forPercent: state.percent), in: readout,
+                     color: active ? palette.textOnActive : palette.textPrimary,
+                     size: 11, weight: .semibold, monospaced: true)
+        }
+        // 旋转（左键右转 90°；右键 / ⌥ 点击弹菜单）
+        if let rect = PinControlPanelLayout.rect(for: .rotateRight, popover: state.popover) {
+            drawIconBackground(rect, palette: palette)
+            drawRotate(in: rect, clockwise: true, color: palette.textPrimary)
+        }
+        // 选字模式开关
+        if let rect = PinControlPanelLayout.rect(for: .textSelection, popover: state.popover) {
+            let on = state.textSelectionOn
+            if on {
+                PanelStyle.fillAccent(in: rect, cornerRadius: 7, palette: palette, hovered: isHovered(rect))
+            } else {
+                pillFill(hovered: isHovered(rect), palette: palette).setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
+            }
+            drawText(L10n.t("选字", "Text"), in: rect,
+                     color: on ? palette.textOnActive : palette.textPrimary, size: 10, weight: .medium)
+        }
+        // 关闭
+        if let rect = PinControlPanelLayout.rect(for: .close, popover: state.popover) {
+            drawIconBackground(rect, palette: palette)
+            drawClose(in: rect, color: palette.textPrimary)
+        }
+    }
+
+    private func drawZoomPopover(palette: PanelStyle.Palette) {
+        let popRect = PinControlPanelLayout.popoverRect(for: .zoom) ?? .zero
+        // 预设按钮 50% / 100% / 200%
         for index in 0..<PinZoom.presets.count {
-            guard let rect = PinControlPanelLayout.rect(for: .zoomPreset(index)) else { continue }
+            guard let rect = PinControlPanelLayout.rect(for: .zoomPreset(index), popover: .zoom) else { continue }
             let current = PinZoom.matches(state.percent, preset: PinZoom.presets[index])
             let hovered = isHovered(rect)
             if current {
-                PanelStyle.fillAccent(in: rect, cornerRadius: 6, palette: palette, hovered: hovered)
+                PanelStyle.fillAccent(in: rect, cornerRadius: 7, palette: palette, hovered: hovered)
             } else {
                 pillFill(hovered: hovered, palette: palette).setFill()
-                NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
+                NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
             }
             let text = PinZoom.percentText(forPercent: PinZoom.presets[index])
             drawText(text, in: rect, color: current ? palette.textOnActive : palette.textPrimary,
-                     size: 10, weight: .semibold, monospaced: true)
+                     size: 10.5, weight: .semibold, monospaced: true)
         }
         // 滑条
-        drawSlider(palette: palette)
-        // 读数（实际百分比；超过 200% 显示真实值）
-        if let readout = PinControlPanelLayout.rect(for: .zoomReadout) {
-            drawText(PinZoom.percentText(forPercent: state.percent), in: readout,
-                     color: palette.textPrimary, size: 11, weight: .semibold, align: .right, monospaced: true)
-        }
-        // 收起 / 展开
-        if let rect = PinControlPanelLayout.rect(for: .collapse) {
-            drawIconBackground(rect, palette: palette)
-            drawChevron(in: rect, up: true, color: palette.textPrimary)
-        }
-        // 关闭
-        if let rect = PinControlPanelLayout.rect(for: .close) {
-            drawIconBackground(rect, palette: palette)
-            drawClose(in: rect, color: palette.textPrimary)
-        }
-        // 方向盘
-        drawPad(palette: palette)
-        // 旋转 / 翻转
-        for item in [PinControlPanelItem.rotateLeft, .rotateRight, .flipHorizontal, .flipVertical] {
-            guard let rect = PinControlPanelLayout.rect(for: item) else { continue }
-            drawIconBackground(rect, palette: palette)
-            switch item {
-            case .rotateLeft: drawRotate(in: rect, clockwise: false, color: palette.textPrimary)
-            case .rotateRight: drawRotate(in: rect, clockwise: true, color: palette.textPrimary)
-            case .flipHorizontal: drawFlip(in: rect, horizontal: true, color: palette.textPrimary)
-            case .flipVertical: drawFlip(in: rect, horizontal: false, color: palette.textPrimary)
-            default: break
-            }
-        }
-        // 选字模式开关
-        if let rect = PinControlPanelLayout.rect(for: .textSelection) {
-            let on = state.textSelectionOn
-            if on {
-                PanelStyle.fillAccent(in: rect, cornerRadius: 8, palette: palette, hovered: isHovered(rect))
-            } else {
-                pillFill(hovered: isHovered(rect), palette: palette).setFill()
-                NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-            }
-            drawText(L10n.t("选字模式", "Live Text"), in: rect,
-                     color: on ? palette.textOnActive : palette.textPrimary, size: 11, weight: .medium)
-        }
-        // 选字模式打开时：右侧提示「⌥ 拖动」
-        if state.textSelectionOn {
-            let hintRect = CGRect(x: 244, y: 8, width: 74, height: 54)
-            drawText(L10n.t("⌥ 拖动移动", "⌥ drag to move"), in: hintRect,
-                     color: palette.textMuted, size: 9.5, weight: .regular)
-        }
-    }
-
-    private func drawCollapsed(palette: PanelStyle.Palette) {
-        if let grip = PinControlPanelLayout.rect(for: .grip, collapsed: true) {
-            let color = isHovered(grip) ? palette.textPrimary : palette.textMuted
-            color.setFill()
-            for row in 0..<3 {
-                NSBezierPath(ovalIn: CGRect(x: grip.midX - 1, y: grip.midY - 5 + CGFloat(row) * 4,
-                                            width: 2, height: 2)).fill()
-            }
-        }
-        if let readout = PinControlPanelLayout.rect(for: .zoomReadout, collapsed: true) {
-            drawText(PinZoom.percentText(forPercent: state.percent), in: readout,
-                     color: palette.textPrimary, size: 10.5, weight: .semibold, align: .left, monospaced: true)
-        }
-        if let rect = PinControlPanelLayout.rect(for: .collapse, collapsed: true) {
-            drawIconBackground(rect, palette: palette)
-            drawChevron(in: rect, up: false, color: palette.textPrimary)
-        }
-        if let rect = PinControlPanelLayout.rect(for: .close, collapsed: true) {
-            drawIconBackground(rect, palette: palette)
-            drawClose(in: rect, color: palette.textPrimary)
-        }
-    }
-
-    private func drawSlider(palette: PanelStyle.Palette) {
-        let track = PinControlPanelLayout.sliderTrackRect()
+        let track = PinControlPanelLayout.sliderTrackRect().offsetBy(dx: popRect.minX, dy: popRect.minY)
         let fraction = PinZoom.sliderFraction(forPercent: state.percent)
-        let knobX = PinControlPanelLayout.sliderX(forFraction: fraction)
-        // 轨道
+        let knobX = PinControlPanelLayout.sliderX(forFraction: fraction) + popRect.minX
         let trackPath = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
         palette.trackFillColor.setFill()
         trackPath.fill()
-        // 活动段
         let active = CGRect(x: track.minX, y: track.minY, width: max(knobX - track.minX, 0), height: track.height)
         if active.width > 0 {
             palette.accentInkColor.setFill()
             NSBezierPath(roundedRect: active, xRadius: 2, yRadius: 2).fill()
         }
-        // 圆钮
         let knobRect = CGRect(x: knobX - 5, y: track.midY - 5, width: 10, height: 10)
         let knob = NSBezierPath(ovalIn: knobRect)
         palette.accentInkColor.setFill()
@@ -514,20 +546,39 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
         knob.stroke()
     }
 
-    private func drawPad(palette: PanelStyle.Palette) {
+    private func drawMovePopover(palette: PanelStyle.Palette) {
+        let popRect = PinControlPanelLayout.popoverRect(for: .move) ?? .zero
         // 中心格小圆点
-        let center = PinControlPanelLayout.padCellRect(col: 1, row: 1).insetBy(dx: 6, dy: 6)
+        let center = PinControlPanelLayout.padCellRect(col: 1, row: 1)
+            .offsetBy(dx: popRect.minX, dy: popRect.minY).insetBy(dx: 7, dy: 7)
         palette.textMuted.withAlphaComponent(0.55).setFill()
         NSBezierPath(ovalIn: center).fill()
         for direction in PinPadDirection.allCases {
-            guard let rect = PinControlPanelLayout.rect(for: .pad(direction)) else { continue }
+            guard let rect = PinControlPanelLayout.rect(for: .pad(direction), popover: .move) else { continue }
             if pressedPad == direction || isHovered(rect) {
                 (pressedPad == direction ? palette.buttonHoverFillColor : palette.buttonFillColor).setFill()
-                NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 4, yRadius: 4).fill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
             }
             drawPadArrow(in: rect, direction: direction,
                          color: pressedPad == direction ? palette.accentInkColor : palette.textPrimary)
         }
+    }
+
+    private func drawGlyphLine(in rect: CGRect, horizontal: Bool, palette: PanelStyle.Palette) {
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let half: CGFloat = 4
+        let path = NSBezierPath()
+        if horizontal {
+            path.move(to: CGPoint(x: c.x - half, y: c.y))
+            path.line(to: CGPoint(x: c.x + half, y: c.y))
+        } else {
+            path.move(to: CGPoint(x: c.x, y: c.y - half))
+            path.line(to: CGPoint(x: c.x, y: c.y + half))
+        }
+        path.lineWidth = 1.6
+        path.lineCapStyle = .round
+        palette.textPrimary.setStroke()
+        path.stroke()
     }
 
     private func drawPadArrow(in rect: CGRect, direction: PinPadDirection, color: NSColor) {
@@ -547,7 +598,7 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
         let ux = dx / length
         let uy = dy / length
         let c = CGPoint(x: rect.midX, y: rect.midY)
-        let half: CGFloat = 3.6
+        let half: CGFloat = 4.2
         let path = NSBezierPath()
         path.move(to: CGPoint(x: c.x - ux * half, y: c.y - uy * half))
         path.line(to: CGPoint(x: c.x + ux * half, y: c.y + uy * half))
@@ -558,8 +609,8 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
         path.stroke()
         // 箭头小三角
         let tip = CGPoint(x: c.x + ux * half, y: c.y + uy * half)
-        let base = CGPoint(x: tip.x - ux * 3.2, y: tip.y - uy * 3.2)
-        let perp = CGPoint(x: -uy * 2.1, y: ux * 2.1)
+        let base = CGPoint(x: tip.x - ux * 3.4, y: tip.y - uy * 3.4)
+        let perp = CGPoint(x: -uy * 2.2, y: ux * 2.2)
         let head = NSBezierPath()
         head.move(to: tip)
         head.line(to: CGPoint(x: base.x + perp.x, y: base.y + perp.y))
@@ -572,33 +623,18 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
     private func drawIconBackground(_ rect: CGRect, palette: PanelStyle.Palette) {
         guard isHovered(rect) else { return }
         palette.buttonHoverFillColor.setFill()
-        NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
-    }
-
-    private func drawChevron(in rect: CGRect, up: Bool, color: NSColor) {
-        let cx = rect.midX
-        let cy = rect.midY
-        let path = NSBezierPath()
-        let s: CGFloat = up ? 1 : -1
-        path.move(to: CGPoint(x: cx - 4, y: cy - 1.8 * s))
-        path.line(to: CGPoint(x: cx, y: cy + 2.2 * s))
-        path.line(to: CGPoint(x: cx + 4, y: cy - 1.8 * s))
-        path.lineWidth = 1.6
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        color.setStroke()
-        path.stroke()
+        NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
     }
 
     private func drawClose(in rect: CGRect, color: NSColor) {
         let c = CGPoint(x: rect.midX, y: rect.midY)
-        let d: CGFloat = 3.6
+        let d: CGFloat = 3.4
         let path = NSBezierPath()
         path.move(to: CGPoint(x: c.x - d, y: c.y - d))
         path.line(to: CGPoint(x: c.x + d, y: c.y + d))
         path.move(to: CGPoint(x: c.x - d, y: c.y + d))
         path.line(to: CGPoint(x: c.x + d, y: c.y - d))
-        path.lineWidth = 1.6
+        path.lineWidth = 1.5
         path.lineCapStyle = .round
         color.setStroke()
         path.stroke()
@@ -606,7 +642,7 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
 
     private func drawRotate(in rect: CGRect, clockwise: Bool, color: NSColor) {
         let c = CGPoint(x: rect.midX, y: rect.midY)
-        let radius: CGFloat = 5.2
+        let radius: CGFloat = 5.0
         let path = NSBezierPath()
         // 画 ~260° 的圆弧（留开口给箭头）
         if clockwise {
@@ -637,47 +673,6 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
         head.fill()
     }
 
-    private func drawFlip(in rect: CGRect, horizontal: Bool, color: NSColor) {
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        // 虚线轴
-        let axis = NSBezierPath()
-        if horizontal {
-            axis.move(to: CGPoint(x: c.x, y: c.y - 5.5))
-            axis.line(to: CGPoint(x: c.x, y: c.y + 5.5))
-        } else {
-            axis.move(to: CGPoint(x: c.x - 5.5, y: c.y))
-            axis.line(to: CGPoint(x: c.x + 5.5, y: c.y))
-        }
-        axis.lineWidth = 1.2
-        axis.setLineDash([2, 2], count: 2, phase: 0)
-        axis.lineCapStyle = .round
-        color.withAlphaComponent(0.75).setStroke()
-        axis.stroke()
-        // 两侧三角形（指向轴）
-        let tri = NSBezierPath()
-        if horizontal {
-            tri.move(to: CGPoint(x: c.x - 1.6, y: c.y + 4.6))
-            tri.line(to: CGPoint(x: c.x - 5.6, y: c.y))
-            tri.line(to: CGPoint(x: c.x - 1.6, y: c.y - 4.6))
-            tri.close()
-            tri.move(to: CGPoint(x: c.x + 1.6, y: c.y + 4.6))
-            tri.line(to: CGPoint(x: c.x + 5.6, y: c.y))
-            tri.line(to: CGPoint(x: c.x + 1.6, y: c.y - 4.6))
-            tri.close()
-        } else {
-            tri.move(to: CGPoint(x: c.x - 4.6, y: c.y + 1.6))
-            tri.line(to: CGPoint(x: c.x, y: c.y + 5.6))
-            tri.line(to: CGPoint(x: c.x + 4.6, y: c.y + 1.6))
-            tri.close()
-            tri.move(to: CGPoint(x: c.x - 4.6, y: c.y - 1.6))
-            tri.line(to: CGPoint(x: c.x, y: c.y - 5.6))
-            tri.line(to: CGPoint(x: c.x + 4.6, y: c.y - 1.6))
-            tri.close()
-        }
-        color.setFill()
-        tri.fill()
-    }
-
     private func isHovered(_ rect: CGRect) -> Bool {
         guard let hoveredPoint else { return false }
         return rect.contains(hoveredPoint)
@@ -703,14 +698,7 @@ private final class PinControlPanelView: NSView, NSViewToolTipOwner {
         ]
         let text = NSAttributedString(string: string, attributes: attributes)
         let height = text.size().height
-        let drawRect: CGRect
-        if align == .left {
-            drawRect = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
-        } else if align == .right {
-            drawRect = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
-        } else {
-            drawRect = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
-        }
+        let drawRect = CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height)
         text.draw(in: drawRect)
     }
 }

@@ -94,6 +94,11 @@ enum PinMenuAction: Equatable {
     case saveAs
     case openFile
     case annotate
+    /// 旋转 / 翻转（右键「旋转 / 翻转 ▸」子菜单 + 胶囊条旋转按钮的右键 / ⌥ 点击菜单共用）
+    case rotateLeft
+    case rotateRight
+    case flipHorizontal
+    case flipVertical
     case saveToShelf
     case toggleShadow
     /// 不透明度子菜单档位（0.2–1.0）
@@ -156,7 +161,17 @@ enum PinMenuModel {
                    : L10n.t("从文件打开…", "Open from File…")
     }
 
-    /// 贴图窗口的右键菜单（只放低频动作；实际大小 100% 在悬浮控制面板上）
+    /// 「旋转 / 翻转 ▸」子菜单项（右键菜单 + 胶囊条旋转按钮的右键 / ⌥ 点击小菜单共用）
+    static func rotateFlipMenuItems() -> [PinMenuItem] {
+        [
+            PinMenuItem(kind: .action(.rotateLeft), title: L10n.t("向左旋转 90°", "Rotate Left 90°")),
+            PinMenuItem(kind: .action(.rotateRight), title: L10n.t("向右旋转 90°", "Rotate Right 90°")),
+            PinMenuItem(kind: .action(.flipHorizontal), title: L10n.t("水平翻转", "Flip Horizontally")),
+            PinMenuItem(kind: .action(.flipVertical), title: L10n.t("垂直翻转", "Flip Vertically"))
+        ]
+    }
+
+    /// 贴图窗口的右键菜单（只放低频动作；缩放滑条 / 预设 / 旋转 / 选字 / 关闭在悬浮胶囊条上）
     static func rightClickMenu(context c: PinMenuContext) -> [PinMenuItem] {
         var items: [PinMenuItem] = []
 
@@ -172,6 +187,9 @@ enum PinMenuModel {
         items.append(PinMenuItem(kind: .action(.openFile), title: openFileTitle(optionHeld: c.optionHeld)))
 
         items.append(PinMenuItem(kind: .action(.annotate), title: L10n.t("标注（空格）", "Annotate (Space)")))
+
+        items.append(PinMenuItem(kind: .submenu, title: L10n.t("旋转 / 翻转", "Rotate / Flip"),
+                                 submenu: rotateFlipMenuItems()))
 
         if !c.inShelf {
             items.append(PinMenuItem(kind: .action(.saveToShelf),
