@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 改进（内置更新器换成独立 SwiftPM 包 AppUpdater：GitHub URL 依赖，保留 tShot 配置 / 行为 / 9 语言文案）
+
+- **背景**：更新器抽成独立仓库 [AppUpdater](https://github.com/gabinlin1990/AppUpdater)（Apache-2.0，零第三方依赖，tag `v0.1.0` @ `a6d0a66`；tRequest 已接入），本仓库的内置更新器实现删掉、改为依赖这个包，发版时一起带上。
+- **工程依赖**：`tShot.xcodeproj/project.xcproj`（Xcode 27 新 JSON 格式）顶层加 `"packages"`：`kind: remote`、`repository: https://github.com/gabinlin1990/AppUpdater.git`、`version: { "up-to-next-major-version": "0.1.0" }`；`tShot` target 的 `package-product-members` 把 `AppUpdaterCore` / `AppUpdaterUI` 链接进 `frameworks` 阶段；`tShot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` 入库锁定 0.1.0（`a6d0a6681bdf7e15910e00c1622edb80615dd6e8`）。
+- **tShot 侧只留配置 / 文案 / 接线**：
+  - `Domain/UpdateConfig.swift`：宿主配置纯值 —— appName `tShot`、bundle id `io.github.gabinlin1990.tshot`、签名域标签 `tShot-appcast-v1`、原 appcast 公钥（`ismfqPviw/…UzM=`，与已有 `build/release/appcast.json` 可验签）、Team `47P7D42GZW`、更新源 GitHub `gabinlin1990/tShot` + Gitee 镜像 `gabinlin/tShop`、UserDefaults 键沿用 `tShot.update.*`（`preferences.v1` / `lastCheckedAt` / `installFolderBookmark`，老用户设置不丢）、启动后 1.5 秒延迟、DEBUG 覆盖键 `TSHOTAppcastURL` / `TSHOTReleasesPageURL`。
+  - `Domain/UpdateTexts.swift` + `App/UpdateSupport.swift`：更新 UI 的 62 条文案保留（中文, English）模板，构造配置时用 `L10n.t` 按当前生效语言解析后填进包的 `UpdaterStrings` —— 繁體 / 日 / 韓 / 法 / 德 / 西 / 葡 / 意 / 俄 9 语言继续走 `L10nCatalog`（不缺语言）；含 `tShot` 名字的整句保留原文。`UpdateSupport` 持有 `UpdaterController`（语言切换后下次取用且空闲时按新语言重建），菜单「检查更新…」/ 设置页更新区 / ui-helper 转发 / 启动延迟自动检查都走它；DEBUG 保留 ad-hoc 安装 + 回环 appcast 覆盖，Release 保持 fail-closed。
+  - 设置页「自动检查并提醒更新」开关读写包里的 `UpdatePreferencesStore`（键不变）；单实例守卫改用包里的 `UpdateInstaller.otherInstancePIDs`。
+- **删掉被包取代的旧实现 / 旧单测**：`Domain/{UpdateFeed,UpdateInstall,UpdateNotesFormatter,UpdatePreferencesStore,UpdateProgress,UpdateSources,SemVer}.swift`、`Flows/{UpdateController,UpdateCheckingHUD,UpdateFileDownload,UpdateProgressPanelController}.swift`、`UI/UpdateNotesPanel.swift`、`Tests/Domain/UpdateTests.swift`（419 项，逻辑已由包的 69 个 XCTest 覆盖）；新增 `Tests/Domain/UpdateSupportTests.swift`（62 项：配置 / 公钥 / 源 / 键名 / 与 `make-release.sh` `release.conf` xcodeproj `Package.resolved` 一致 / `UpdateSupport` 接线与 `#if DEBUG` 边界 / 9 语言文案覆盖）；fuzz 的 store 探针去掉已搬进包的 `UpdatePreferencesStore`（15 → 14）。全量 97 组 / 13144 项。
+- **脚本 / 文档**：`scripts/test.sh` 的 typecheck 需要包模块 —— 首次 / 依赖变化时用 `xcodebuild -resolvePackageDependencies` 解析到 `build/.build-tests/spm` 再编出 `AppUpdaterCore` / `AppUpdaterUI` 模块（之后走缓存，离线可用）；`make-release.sh` 的公钥提示改指 `UpdateConfig.swift`；`docs/{RELEASE,TESTING,ARCHITECTURE,DEVELOPMENT}.md`、`AGENTS.md` 同步更新。
+
 ### 修复（沙盒下「另存为…」弹「保存失败：无法创建临时文件」：写文件不再在目标同目录建兄弟临时文件）
 
 - **现象**（#99 真机验收发现）：贴图右键 / ⌘S「另存为…」→ 保存到桌面（NSSavePanel 默认目录）→ 弹「保存失败：保存文件失败：无法创建临时文件。」，桌面无文件。只是保存面板选中的是「单个文件 URL」授权时必然触发，所有走 `ScreenshotOutput.write` 的另存路径都受影响（贴图另存、状态栏「最近截图」暂存条目的保存、截图画布「保存」、长截图「保存」、文档编辑「保存」/ 贴图保存）。

@@ -157,9 +157,8 @@ enum FuzzSnapshotCases {
         StoreProbe(name: "ColorCopyFormatStore", key: ColorCopyFormatStore.defaultPersistenceKey) {
             String(describing: ColorCopyFormatStore.load(defaults: $0))
         },
-        StoreProbe(name: "UpdatePreferencesStore", key: UpdatePreferencesStore.persistenceKey) {
-            String(describing: UpdatePreferencesStore.load(defaults: $0))
-        },
+        // 更新偏好（tShot.update.preferences.v1）已随更新器搬进 AppUpdater 包的 UpdatePreferencesStore，
+        // 不再在 tShot 进程内编译；它的解码回退由包内测试覆盖。
         StoreProbe(name: "RecordingPreviewPreferencesStore", key: RecordingPreviewPreferencesStore.persistenceKey) {
             String(describing: RecordingPreviewPreferencesStore.load(defaults: $0))
         },
@@ -174,7 +173,7 @@ enum FuzzSnapshotCases {
     /// 契约：任何 store 在「随机字节 / 随机 JSON / 类型不对的值 / 旧版本号」下都必须回退到默认值。
     private static let storeGarbage = FuzzCase(
         name: "snapshot.storeGarbage",
-        summary: "15 个 store 的 load：随机字节 / 随机 JSON / 错类型值 / 未知版本一律回退默认"
+        summary: "14 个 store 的 load：随机字节 / 随机 JSON / 错类型值 / 未知版本一律回退默认"
     ) { rng, report in
         for probe in storeProbes {
             let suiteName = "tShot.fuzz.storeGarbage.\(probe.name)"

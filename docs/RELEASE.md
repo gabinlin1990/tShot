@@ -66,14 +66,14 @@ export GITEE_TOKEN='<你的 Gitee 私人令牌>'
 
 ### appcast 签名私钥（防中间人）
 
-更新器对每个更新源的 `appcast.json` 做 Ed25519 验签，公钥固定在 App 里（`UpdateSignature.pinnedPublicKeyBase64`）：只改 `zipURL` / `sha256` 而不动签名、或替换成伪造 appcast，都会验签失败并被拒绝。仅靠 HTTPS + appcast 里的 sha256 不够——中间人若能替换 appcast 就能同时改包地址和校验和。
+更新器对每个更新源的 `appcast.json` 做 Ed25519 验签，公钥固定在 App 里（`UpdateConfig.publicKeyBase64`，`tShot/Domain/UpdateConfig.swift`；验签在 AppUpdater 包的 `AppcastVerifier`）：只改 `zipURL` / `sha256` 而不动签名、或替换成伪造 appcast，都会验签失败并被拒绝。仅靠 HTTPS + appcast 里的 sha256 不够——中间人若能替换 appcast 就能同时改包地址和校验和。
 
 - 私钥默认 `~/.config/tshot/appcast-signing-key`（`TSHOT_APPCAST_SIGNING_KEY` 可覆盖），不进仓库
 - 首次生成一次（Xcode 自带 swift / CryptoKit，无第三方依赖）：
 
 ```bash
 swift scripts/appcast-sign.swift generate-key "$HOME/.config/tshot/appcast-signing-key"
-# stdout 打印公钥（base64），填进 tShot/Domain/UpdateFeed.swift 的 pinnedPublicKeyBase64
+# stdout 打印公钥（base64），填进 tShot/Domain/UpdateConfig.swift 的 publicKeyBase64
 ```
 
 - **私钥务必备份**；换了私钥必须同步更新内置公钥，已安装的旧版客户端只认旧公钥（要先把新公钥随一次正常更新送出去）
@@ -106,9 +106,15 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 
 > 没在 `tShot.entitlements` 之外的构建：`make-release.sh` 用 ad-hoc 时 `CODE_SIGN_IDENTITY="-"`，不要改成 `CODE_SIGNING_ALLOWED=NO`，否则沙盒 entitlements 不入包。
 
-## 3) 自建更新器（App 内，GitHub / Gitee 多源）
+## 3) 自建更新器（AppUpdater 包，GitHub / Gitee 多源）
 
-- 更新源（唯一出处 `Domain/UpdateSources.swift`，每次检查并发拉两源）：
+更新逻辑（appcast 解析与 Ed25519 验签、多源竞速、多镜像下载 + SHA-256、zip 清单检查、ditto 解压与代码签名校验、原位替换安装 / 备份 / 回滚、提醒偏好、全部面板 / 弹窗 / 设置区组件）已抽成独立 SwiftPM 包 **AppUpdater**（`https://github.com/gabinlin1990/AppUpdater`，Apache-2.0，零第三方依赖，当前 `0.1.0`）；tShot 的 Xcode 工程按 GitHub URL 依赖它（`up-to-next-major-version: 0.1.0`，`tShot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` 锁定修订）。tShot 侧只剩：
+
+- `tShot/Domain/UpdateConfig.swift`：宿主配置（appName / bundle id / 签名域标签 `tShot-appcast-v1` / 公钥 / Team `47P7D42GZW` / 更新源地址 / UserDefaults 键 `tShot.update.*` / 1.5 秒延迟 / DEBUG 覆盖键）
+- `tShot/Domain/UpdateTexts.swift` + `tShot/App/UpdateSupport.swift`：62 条文案的（中文, English）模板按当前语言经 `L10n` 解析填进包的 `UpdaterStrings`（繁體 / 日 / 韓 / 法 / 德 / 西 / 葡 / 意 / 俄 走 `L10nCatalog`，9 语言不丢）；构造 `AppUpdaterConfiguration` 并持有 `UpdaterController`（语言切换后下次取用时按新语言重建）
+- 单测：`Tests/Domain/UpdateSupportTests.swift`（配置 / 与发版脚本一致 / 9 语言文案覆盖）；包自身的 69 个 XCTest 在 AppUpdater 仓库（`swift test`）
+
+- 更新源（唯一出处 `UpdateConfig`，每次检查并发拉两源）：
   - GitHub：`https://github.com/gabinlin1990/tShot/releases/latest/download/appcast.json`
   - Gitee：`https://gitee.com/api/v5/repos/gabinlin/tShop/releases/latest`（公开仓库免令牌，实测 HTTP 200）→ 从 `assets` 找 `appcast.json` 的 `browser_download_url`
   - 每个 appcast 先用内置 Ed25519 公钥验签；**首源即出**（`UpdateSourceRace`）：并发查两源，第一个验签通过的 feed 立即弹窗，不等慢源；其余源继续后台查，迟到结果再判——更高版本补提示、同版本合并下载镜像、同版本 `sha256` / `minOS` 不一致只记日志（已采用的那份验签通过，仍可用）；全部失败才算检查失败（错误优先 `signatureInvalid`）
@@ -116,16 +122,16 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
   - 发布页跟随先到的成功源；调试覆盖 `TSHOTReleasesPageURL` 可固定（仅 Debug 构建读取，Release 编译剔除）
 - 启动后延迟 1.5 秒自动检查（24 小时内只查一次、失败静默）；状态栏菜单「检查更新…」强制检查，检查期间居中显示「正在检查更新…」轻提示（延迟 0.15 秒再出，结果 / 报错即收起）
 - 发现新版：弹窗显示更新说明 →「下载并安装」→ 下载 zip → SHA-256 校验 → `ditto` 解压 → bundle id 校验 →
-  **自动安装**（`UpdateInstall` 把新 App 换到当前 App 位置、旧 App 备份进临时目录）→ 重启新版本
+  **自动安装**（`UpdateInstaller` 把新 App 换到当前 App 位置、旧 App 备份进临时目录）→ 重启新版本
   - 沙盒下写不了 App 所在目录：**第一次**更新会弹一次 `NSOpenPanel` 请用户选一下 App 所在文件夹（通常是「应用程序」），
     授权存成 security-scoped bookmark（`tShot.update.installFolderBookmark`），之后更新直接一键装完重启，不再问
   - 用户取消授权 / 目录不可写 / 替换失败 → 退回手动流程：Finder 里显示新 App，用户拖进「应用程序」覆盖
   - 旧 App 备份（`tShot-update-backup-*`）下次启动时清理（早于 60 秒的）；解压临时目录 `tShot-update-<uuid>` 装完即删
-  - **quarantine**：沙盒里 URLSession 下载的 zip 会被系统打上 `com.apple.quarantine`，解压后 `.app` 也带着 → 启动会被 Gatekeeper 拦成「打不开」。解压校验完立刻用 `UpdateInstall.stripQuarantine(from:)` 递归清掉（包内容已由 appcast.json 的 SHA-256 校验）
-  - **App Translocation**：从下载目录 / 磁盘映像直接双击 tShot 时，系统会把它挂到只读的 `/private/var/folders/.../AppTranslocation/<uuid>/d/tShot.app`，原位替换不了。`UpdateInstall.installTarget(runningApp:applicationsFolder:)` 识别到移植副本（路径带 `/AppTranslocation/`）时改为替换「应用程序」里的同名 App（存在且 bundle id 一致）；找不到就退回手动安装并提示把 tShot 拖进「应用程序」
-  - 相关代码：`tShot/Domain/UpdateInstall.swift`、单测 `Tests/Domain/UpdateTests.swift`（假 App bundle 实测替换 / 暂存清理 / 备份清理 / quarantine 清理）
+  - **quarantine**：沙盒里 URLSession 下载的 zip 会被系统打上 `com.apple.quarantine`，解压后 `.app` 也带着 → 启动会被 Gatekeeper 拦成「打不开」。解压校验完立刻用 `UpdateInstaller.stripQuarantine(from:)` 递归清掉（包内容已由 appcast.json 的 SHA-256 校验）
+  - **App Translocation**：从下载目录 / 磁盘映像直接双击 tShot 时，系统会把它挂到只读的 `/private/var/folders/.../AppTranslocation/<uuid>/d/tShot.app`，原位替换不了。`UpdateInstaller.installTarget(runningApp:applicationsFolder:)` 识别到移植副本（路径带 `/AppTranslocation/`）时改为替换「应用程序」里的同名 App（存在且 bundle id 一致）；找不到就退回手动安装并提示把 tShot 拖进「应用程序」
 - 任何失败都提供「打开发布页」降级入口；沙盒下需要 `com.apple.security.network.client`（已加在 `tShot.entitlements`，只用于更新检查 / 下载）
-- 相关代码：`tShot/Domain/SemVer.swift`、`tShot/Domain/UpdateFeed.swift`、`tShot/Domain/UpdateSources.swift`、`tShot/Flows/UpdateController.swift`；单测 `Tests/Domain/UpdateTests.swift`
+- 发版脚本 / 测试注意：`scripts/test.sh` 的 typecheck 需要 AppUpdater 包模块，首次或依赖变化时会调用 `xcodebuild -resolvePackageDependencies`（联网拉包，之后缓存到 `build/.build-tests/spm`）；`make-release.sh` / `release.sh` 的 `xcodebuild` 构建同样会解析这个 Swift Package 依赖（离线机器需先联网解析一次，`Package.resolved` 已入库锁定 0.1.0）
+- 相关代码：`tShot/Domain/UpdateConfig.swift`、`tShot/Domain/UpdateTexts.swift`、`tShot/App/UpdateSupport.swift`；单测 `Tests/Domain/UpdateSupportTests.swift`（包内单测见 AppUpdater 仓库）
 
 ### 本地调试更新器
 

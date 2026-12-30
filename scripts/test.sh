@@ -1,6 +1,9 @@
 #!/bin/bash
 # 单测：把纯逻辑源码 + 测试文件编成一个命令行程序跑断言。
-# 不需要启动 App，也不需要屏幕录制权限。用法:
+# 不需要启动 App，也不需要屏幕录制权限。
+# 类型检查需要 AppUpdater 包的 Swift 模块（Xcode 工程按 GitHub URL 依赖 0.1.0+）：
+# 首次 / 依赖变化时用 xcodebuild -resolvePackageDependencies 解析到 build/.build-tests/spm 缓存并按需编译模块。
+# 用法:
 #   bash scripts/test.sh                 # 跑全部断言
 #   bash scripts/test.sh --check-docs    # 另校验 docs/TESTING.md 的测试组 / 断言数与实际一致（发版时用）
 # 同一批断言也能在 Xcode 里跑（⌘U）或命令行跑：
@@ -13,7 +16,7 @@ CHECK_DOCS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --check-docs) CHECK_DOCS=1; shift ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
@@ -23,10 +26,54 @@ cd "$(dirname "$0")/.."
 OUT_DIR="build/.build-tests"
 mkdir -p "$OUT_DIR"
 
+echo "==> 准备 AppUpdater 包模块（SwiftPM GitHub 依赖；供全量源码 typecheck 用）"
+PKG_SPM_DIR="${OUT_DIR}/spm"
+PKG_SRC="${PKG_SPM_DIR}/checkouts/AppUpdater/Sources"
+PKG_MODULES_DIR="${OUT_DIR}/package-modules"
+PKG_RESOLVED="tShot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+PKG_STAMP="${OUT_DIR}/spm.stamp"
+# 缓存有效 = 包源码已 checkout 且 Package.resolved / 工程文件都没变（否则重新解析）
+pkg_stamp_now() { cat "$PKG_RESOLVED" tShot.xcodeproj/project.xcproj 2>/dev/null | shasum | awk '{print $1}'; }
+if [ ! -d "$PKG_SRC/AppUpdaterCore" ] || [ "$(cat "$PKG_STAMP" 2>/dev/null || true)" != "$(pkg_stamp_now)" ]; then
+  XCODEBUILD=""
+  if command -v xcodebuild >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1; then
+    XCODEBUILD="xcodebuild"
+  elif [ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]; then
+    XCODEBUILD="/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild"
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+  fi
+  [ -n "$XCODEBUILD" ] || { echo "错误：需要完整 Xcode（xcodebuild）解析 AppUpdater 包依赖（typecheck 需要包模块）" >&2; exit 1; }
+  echo "    xcodebuild -resolvePackageDependencies（首次 / 依赖变化时联网拉包，之后走缓存）"
+  if ! "$XCODEBUILD" -project tShot.xcodeproj -scheme tShot -resolvePackageDependencies \
+      -clonedSourcePackagesDirPath "$PKG_SPM_DIR" -derivedDataPath "${OUT_DIR}/spm-dd" \
+      > "${OUT_DIR}/spm-resolve.log" 2>&1; then
+    tail -20 "${OUT_DIR}/spm-resolve.log" >&2
+    echo "错误：解析 AppUpdater 包依赖失败（离线时先联网跑一次 scripts/test.sh 或 xcodebuild -resolvePackageDependencies）" >&2
+    exit 1
+  fi
+  [ -d "$PKG_SRC/AppUpdaterCore" ] || { echo "错误：解析后仍找不到 AppUpdater 源码（$PKG_SRC）" >&2; exit 1; }
+  pkg_stamp_now > "$PKG_STAMP"
+fi
+mkdir -p "$PKG_MODULES_DIR"
+if [ ! -f "${PKG_MODULES_DIR}/AppUpdaterCore.swiftmodule" ] \
+   || [ ! -f "${PKG_MODULES_DIR}/AppUpdaterUI.swiftmodule" ] \
+   || [ -n "$(find "$PKG_SRC" -name '*.swift' -newer "${PKG_MODULES_DIR}/AppUpdaterUI.swiftmodule" 2>/dev/null | head -1)" ]; then
+  swiftc -emit-module -parse-as-library -module-name AppUpdaterCore -swift-version 5 \
+    -target "$(uname -m)-apple-macos14.0" \
+    "${PKG_SRC}/AppUpdaterCore"/*.swift \
+    -emit-module-path "${PKG_MODULES_DIR}/AppUpdaterCore.swiftmodule"
+  swiftc -emit-module -parse-as-library -module-name AppUpdaterUI -swift-version 5 \
+    -target "$(uname -m)-apple-macos14.0" \
+    -I "${PKG_MODULES_DIR}" \
+    "${PKG_SRC}/AppUpdaterUI"/*.swift \
+    -emit-module-path "${PKG_MODULES_DIR}/AppUpdaterUI.swiftmodule"
+fi
+
 echo "==> 类型检查 App 全部源码（防止“单测全绿但 App 编不过”）"
 # 源码按职责分在 App / Domain / UI / Flows / Capabilities 五个子目录下（Xcode 用同步文件夹引用，自动包含）。
 # 与 Xcode 工程对齐的三个设置：SWIFT_VERSION=5.0、默认隔离 nonisolated、MemberImportVisibility（缺 import 会像 Xcode 一样报错）
-swiftc -typecheck -swift-version 5 -default-isolation nonisolated -enable-upcoming-feature MemberImportVisibility -target "$(uname -m)-apple-macos14.0" \
+swiftc -typecheck -swift-version 5 -default-isolation nonisolated -enable-upcoming-feature MemberImportVisibility \
+  -I "${PKG_MODULES_DIR}" -target "$(uname -m)-apple-macos14.0" \
   tShot/App/*.swift \
   tShot/Domain/*.swift \
   tShot/UI/*.swift \
@@ -181,13 +228,8 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/BoundedFrameQueue.swift \
   tShot/Domain/LongCaptureStreamFeature.swift \
   tShot/Domain/OutputPreferencesStore.swift \
-  tShot/Domain/SemVer.swift \
-  tShot/Domain/UpdateFeed.swift \
-  tShot/Domain/UpdateSources.swift \
-  tShot/Domain/UpdateNotesFormatter.swift \
-  tShot/Domain/UpdateInstall.swift \
-  tShot/Domain/UpdatePreferencesStore.swift \
-  tShot/Domain/UpdateProgress.swift \
+  tShot/Domain/UpdateConfig.swift \
+  tShot/Domain/UpdateTexts.swift \
   tShot/Domain/OutputFormat.swift \
   tShot/Domain/RecordingOutputPreferencesStore.swift \
   tShot/Domain/RecordingPreviewPreferencesStore.swift \
@@ -305,7 +347,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/PinOpacityTests.swift \
   Tests/Domain/PinControlTests.swift \
   Tests/Domain/HelperWriteChannelTests.swift \
-  Tests/Domain/UpdateTests.swift \
+  Tests/Domain/UpdateSupportTests.swift \
   Tests/Domain/VersionedSnapshotStoreTests.swift \
   Tests/Domain/SettingsFormLayoutTests.swift \
   Tests/Domain/MicrophoneDevicePickerTests.swift \

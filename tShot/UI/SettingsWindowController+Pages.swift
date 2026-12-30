@@ -492,7 +492,7 @@ extension SettingsWindowController {
                 }
                 self.addCheckboxRow(to: b, checkbox: self.updateReminderCheckbox,
                                     title: L10n.t("自动检查并提醒更新", "Check for Updates Automatically"),
-                                    isOn: !UpdatePreferencesStore.load().autoRemindersDisabled,
+                                    isOn: UpdateSupport.autoRemindersEnabled,
                                     action: #selector(self.updateReminderToggled))
                 self.addHint(to: b, L10n.t(
                     "启动后 24 小时内最多自动检查一次；发现新版本时可选择跳过该版本或不再提醒（关掉上面的开关）。手动检查始终可用。",

@@ -11,6 +11,7 @@ tShot/
 ├── App/                # 应用入口与 App 级基础设施
 │   ├── main.swift、AppDelegate.swift（+Menu / +Pins / +Settings / +Capture / +Automation）
 │   ├── AutomationIntents.swift（快捷指令 AppIntents + AppShortcutsProvider 薄壳）
+│   ├── UpdateSupport.swift（AppUpdater 包唯一接入点：AppUpdaterConfiguration / 9 语言 UpdaterStrings 映射 / 全局 UpdaterController / 启动延迟自动检查）
 │   ├── HotKeyCenter.swift、ScreenPermission.swift
 │   └── LaunchAtLoginService.swift、FirstLaunchGuideWindowController.swift
 ├── Domain/             # 纯逻辑层（86 个文件，全部有/可写单测）
@@ -20,6 +21,7 @@ tShot/
 │   ├── 多窗口截图：MultiWindowCapture（选中窗口 / 桌面底板 / 画布并集、前后层级、出图方式与选择条布局）、MultiWindowCompose（独立截图：完整窗口网格平铺方案 + 拼图 / 壁纸底板 / 空白透明 + 窗口视图标注 → 平铺画布换算 `viewToCanvasTransform` / `canvasAnnotations`；按实际遮罩出图 maskedImage）
 │   ├── 标注模型与渲染：Annotation*（含 Codable；`Annotation.mapped(by:)` 合成画布坐标映射，线宽/字号/颜色/id 不变）、AnnotationGeometry、AnnotationDocument、AnnotationSession、AnnotationPainter、AnnotationRenderer、TextBoxRenderer
 │   ├── 持久化：VersionedSnapshotStore（版本化 JSON 快照唯一传输层：protocol VersionedSnapshot + encode/decode/load/save/clear，11 个 store 共用，不碰字段语义）
+│   ├── 自动更新配置/文案：UpdateConfig（宿主配置纯值：appName / bundle id / 签名域标签 / 公钥 / Team / GitHub+Gitee 源 / UserDefaults 键 `tShot.update.*`）、UpdateTexts（62 条更新 UI 文案的（中文, English）模板，9 语言经 L10n 解析）。更新逻辑本身在独立 SwiftPM 包 AppUpdater（GitHub URL 依赖，AppUpdaterCore + AppUpdaterUI），见下文
 │   ├── 设置页排版：SettingsFormLayout（行高由界面按字体实测传入；分区高度 / 页面高度 / 行与分区槽位自上而下计算，文案换行自动撑高、不重叠）
 │   ├── 截图/输出：CaptureGeometry、ScreenSnapshot（原始分辨率冻结快照：整屏原图 1:1 存 mmap 临时映射、遮罩底图原生像素显示）、ScreenshotOutput、CaptureDocument（可编辑截图文档：未标注源图 + 选区 + 矢量标注 + 整图变换，版本化 JSON 编解码 / 合法性校验；标注与变换的 Codable；`CaptureEditorPolicy` 大图像素阈值；`ComposedCanvasGeometry` 合成画布视图点 → 画布点换算）、ShelfStore（暂存读写 + 可编辑文档 / 源图读写 + 历史两阶段原子原地更新 + 源图 / 成品 PNG 容量预算清理 + 孤儿回收 + 变更通知 `didChangeNotification`）、OutputPreferencesStore、OutputNotice、ThumbnailNotificationLayout、PinOpacity、PinSummary
 │   ├── 输出格式/录屏输出：OutputFormat（ImageFormat / ImageQuality / VideoFormat / RecordingSaveBehavior + 国际化 helpText / samplingRateHelpText）、RecordingOutputPreferencesStore（录屏输出偏好 v1 快照，含 GIF 采样率与 formatSummary）、RecordingOutput（直存目录 / 剪贴板）
@@ -57,6 +59,11 @@ docs/                   # 文档（本目录）
 ```
 
 > 拆分说明：`SettingsWindowController` 拆出 `HotKeyRecorderView` / `SelectionShortcutRecorderView` / `SettingsSectionView`；`AppDelegate` 按职责拆成 `+Menu` / `+Pins` / `+Settings` / `+Capture`；`SelectionView+Interaction` 拆出 `+AnnotationEditing` / `+Keyboard` / `+ShortcutHelp`；`RecordingFlowController` 拆出 `+Preview` / `+Alerts`；`RecordingAudioMixer` 拆出 `RecordingAudioChunk` / `RecordingAudioPCM` / `RecordingAudioMixer` 三个文件。
+
+## 自动更新（AppUpdater 包）
+
+- 更新器实现（appcast 解析 + Ed25519 验签、GitHub / Gitee 多源竞速、多镜像下载 + SHA-256、zip 清单检查、ditto 解压与代码签名校验、原位替换安装 / 备份 / 回滚、全部面板 / 弹窗 / 设置组件、偏好存储）在独立 SwiftPM 包 **AppUpdater**（`https://github.com/gabinlin1990/AppUpdater`，`AppUpdaterCore` 纯逻辑 + `AppUpdaterUI` AppKit 层）；`tShot.xcodeproj` 按 GitHub URL 依赖 `from: 0.1.0`（`up-to-next-major-version`），`Package.resolved` 锁定修订。
+- tShot 侧只留 `App/UpdateSupport.swift`（构造 `AppUpdaterConfiguration`：`UpdateConfig` 的常量 + `UpdateTexts` 经 `L10n.t` 解析出的 9 语言 `UpdaterStrings`；持有 `UpdaterController`，语言切换后下次取用且空闲时按新语言重建）、`Domain/UpdateConfig.swift`、`Domain/UpdateTexts.swift`；菜单「检查更新…」/ 设置页更新区 / ui-helper 转发 / 启动后 1.5 秒自动检查都走 `UpdateSupport`。偏好键沿用 `tShot.update.preferences.v1` / `.lastCheckedAt` / `.installFolderBookmark`（老用户设置不丢）。
 
 ## 系统级自动化入口
 

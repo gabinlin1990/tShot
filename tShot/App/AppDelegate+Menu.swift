@@ -107,12 +107,12 @@ extension AppDelegate {
 
     // MARK: - 历史截图窗口
 
-    // MARK: - 检查更新（自建更新器：GitHub Releases appcast.json）
+    // MARK: - 检查更新（AppUpdater 包：GitHub + Gitee 多源 appcast.json）
 
     @objc func menuCheckForUpdates() {
         DispatchQueue.main.async { [weak self] in
             _ = self
-            UpdateController.shared.check(force: true)
+            UpdateSupport.checkForUpdates()
         }
     }
 

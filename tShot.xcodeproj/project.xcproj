@@ -132,7 +132,7 @@
     { "path": "Tests/Domain/OutputFormatTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/OutputTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/ClipboardEncodingTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
-    { "path": "Tests/Domain/UpdateTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/UpdateSupportTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/ColorToolsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/VersionedSnapshotStoreTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/SettingsFormLayoutTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
@@ -193,6 +193,13 @@
       ],
     },
   ],
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/gabinlin1990/AppUpdater.git",
+      "version": { "up-to-next-major-version": "0.1.0" },
+    },
+  ],
   "targets": [
     {
       "name": "tShot",
@@ -204,6 +211,10 @@
         "compile-sources",
         "frameworks",
         "resources",
+      ],
+      "package-product-members": [
+        { "package": "AppUpdater", "product-name": "AppUpdaterCore", "product-type": "other", "build-phase": { "build-phase": "frameworks" } },
+        { "package": "AppUpdater", "product-name": "AppUpdaterUI", "product-type": "other", "build-phase": { "build-phase": "frameworks" } },
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",

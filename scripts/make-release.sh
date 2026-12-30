@@ -110,7 +110,7 @@ version, zip_url, gitee_zip_url, sha, notes, payload_path = sys.argv[1:7]
 notes = notes.strip()
 zip_mirrors = [gitee_zip_url] if gitee_zip_url else []
 # history：从 docs/RELEASE_NOTES.md 摘出每个已发布版本的**用户可见**说明（新→旧），
-# 跨版本更新时客户端会把「当前版本之后到目标版本」的所有版本说明都列出来（UpdateFeed.notesSince）。
+# 跨版本更新时客户端会把「当前版本之后到目标版本」的所有版本说明都列出来（AppUpdater 包 AppcastFeed.notesSince）。
 # 技术细节只写 CHANGELOG.md，不进 appcast（避免把内部实现暴露给用户）。
 history = []
 # 这份文件是 history 的唯一出处：读不到时 appcast 会整段缺跨版本说明（老版本用户看不到中间版本的更新内容），
@@ -139,7 +139,7 @@ if zip_mirrors:
     doc["zipMirrors"] = zip_mirrors
 doc["history"] = history
 
-# 签名原文（与 UpdateFeed.signingPayload 逐字节一致）：
+# 签名原文（与 AppUpdater 包 AppcastFeed.signingPayload 逐字节一致）：
 # 版本头 + 每字段「UTF-8 字节数:值\n」；顺序：version / minOS / zipURL / sha256 / notes /
 # zipMirrors 数量与各地址 / history 数量与各条 version+notes
 def field(value):
@@ -169,7 +169,7 @@ echo "==> 签名 appcast.json（Ed25519，公钥固定在 App 内）"
 SIGN_KEY="${TSHOT_APPCAST_SIGNING_KEY:-$HOME/.config/tshot/appcast-signing-key}"
 if [ ! -f "$SIGN_KEY" ]; then
   echo "找不到 appcast 签名私钥：$SIGN_KEY" >&2
-  echo "生成一次：swift scripts/appcast-sign.swift generate-key \"$SIGN_KEY\"，把输出的公钥填进 tShot/Domain/UpdateFeed.swift 的 pinnedPublicKeyBase64；私钥务必备份、不要提交进仓库。" >&2
+  echo "生成一次：swift scripts/appcast-sign.swift generate-key \"$SIGN_KEY\"，把输出的公钥填进 tShot/Domain/UpdateConfig.swift 的 publicKeyBase64；私钥务必备份、不要提交进仓库。" >&2
   exit 1
 fi
 command -v swift >/dev/null || { echo "缺少 swift（签名 appcast 需要，Xcode 自带）" >&2; exit 1; }

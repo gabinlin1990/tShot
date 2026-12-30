@@ -59,7 +59,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// 开机自启开关的读写接线（设置窗跑在 ui-helper 里时由 `UIHelperServer` 注入：经主进程转发
     /// `SMAppService`；nil = 直接读本进程的 `LaunchAtLoginService`）
     var launchAtLoginActions: LaunchAtLoginActions?
-    /// 「检查更新…」按钮（helper 里转发给主进程的 `UpdateController`；nil = 本进程的更新器）
+    /// 「检查更新…」按钮（helper 里转发给主进程的 `UpdateSupport` / AppUpdater 更新器；nil = 本进程的更新器）
     var onCheckForUpdates: (() -> Void)?
     /// 关掉「授权后自动继续」时取消等待中的恢复（helper 里转发给主进程；nil = 本进程的 `PermissionResumeCenter`）
     var onCancelPermissionResume: (() -> Void)?
@@ -796,9 +796,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     /// 设置 → 通用 → 更新：「自动检查并提醒更新」开关（= 「不再提醒」的反面）
     @objc func updateReminderToggled() {
-        var preferences = UpdatePreferencesStore.load()
-        preferences.autoRemindersDisabled = (updateReminderCheckbox.state == .off)
-        UpdatePreferencesStore.save(preferences)
+        UpdateSupport.autoRemindersEnabled = (updateReminderCheckbox.state == .on)
     }
 
     /// 首次引导里也能切状态栏图标；更新面板里点了「不再提醒」：回到设置窗口时复选框跟着同步
@@ -809,7 +807,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             _appearancePopup?.selectItem(at: index)
         }
         _permissionResumeCheckbox?.state = PermissionResumePreferencesStore.load().autoContinueAfterGrant ? .on : .off
-        _updateReminderCheckbox?.state = UpdatePreferencesStore.load().autoRemindersDisabled ? .off : .on
+        _updateReminderCheckbox?.state = UpdateSupport.autoRemindersEnabled ? .on : .off
     }
 
     /// 「1.0.5 (6)」：当前版本号（设置 → 通用 → 更新里显示）
@@ -826,7 +824,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             if let onCheckForUpdates = self?.onCheckForUpdates {
                 onCheckForUpdates()
             } else {
-                UpdateController.shared.check(force: true)
+                UpdateSupport.checkForUpdates()
             }
         }
     }
