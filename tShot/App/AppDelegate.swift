@@ -2,6 +2,7 @@ import Cocoa
 import ImageIO
 import UniformTypeIdentifiers
 import os
+import AppUpdaterCore
 
 private let appLifecycleLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "App")
 
@@ -310,9 +311,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // 启动后延迟 1.5 秒检查更新（24h 内只自动查一次，失败静默、不阻塞启动）
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            UpdateController.shared.autoCheckIfDue()
-        }
+        UpdateSupport.scheduleAutoCheckAfterLaunch()
 
         // 系统级自动化入口：启动期间缓存的 URL / 快捷指令命令补发
         flushPendingAutomationCommands()
@@ -445,9 +444,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let running = NSWorkspace.shared.runningApplications.map {
             (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier)
         }
-        let others = UpdateInstall.otherInstancePIDs(ourPID: ProcessInfo.processInfo.processIdentifier,
-                                                      bundleIdentifier: Bundle.main.bundleIdentifier,
-                                                      running: running)
+        let others = UpdateInstaller.otherInstancePIDs(ourPID: ProcessInfo.processInfo.processIdentifier,
+                                                        bundleIdentifier: Bundle.main.bundleIdentifier,
+                                                        running: running)
         guard !others.isEmpty else { return }
         let targets = others.compactMap { NSRunningApplication(processIdentifier: $0) }
         for app in targets { app.terminate() }

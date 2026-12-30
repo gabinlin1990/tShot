@@ -7,7 +7,8 @@
 - macOS 14+，Xcode 27（开发环境：macOS 27.3 / Xcode 27.3 / Swift 6.4）
 - 打开 `tShot.xcodeproj` 按 ⌘R 运行；命令行跑断言 `bash scripts/test.sh`、本地 CI `bash scripts/ci-local.sh`（含 `xcodebuild test`）或
   `xcodebuild -scheme tShot -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test`
-- `scripts/ci-local.sh` 会自动找 Xcode（优先 `DEVELOPER_DIR`，其次 `xcode-select -p`，兜底 `/Applications/Xcode.app`），不联网、不签名
+- **Swift Package 依赖**：更新器在独立包 AppUpdater（`https://github.com/gabinlin1990/AppUpdater`，GitHub URL 依赖 `from: 0.1.0`，版本锁在 `tShot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`）。Xcode / xcodebuild 首次打开或构建会自动解析（需联网，之后走缓存）；`scripts/test.sh` 的 typecheck 需要包模块，会自己调 `xcodebuild -resolvePackageDependencies` 缓存到 `build/.build-tests/spm`（首次 / 依赖变化需联网）。包自己在 AppUpdater 仓库里 `swift test`（69 个 XCTest）
+- `scripts/ci-local.sh` 会自动找 Xcode（优先 `DEVELOPER_DIR`，其次 `xcode-select -p`，兜底 `/Applications/Xcode.app`）；不签名（首次解析 Swift Package 需联网，之后走缓存）
 - 工程使用 Xcode 新格式 `project.xcproj`（JSON）+ 同步文件夹引用：`tShot/` 下新增 `.swift` 文件**无需改工程**；但被单测用到的 `tShot/Capabilities/` 纯逻辑文件需要同时加入：
   1. `scripts/test.sh` 编译列表
   2. `tShot.xcodeproj/project.xcproj` 里 `tShotTests` target 的 `file-reference` 列表（`kind: "file-reference"`，membership 形如 `"tShotTests/compile-sources"`）
@@ -19,7 +20,7 @@
 - **文案**：界面文案一律 `L10n.t("中文", "English")`（见 `tShot/Domain/L10n.swift`）；带变量用占位符 `L10n.t("已保存 %@", "Saved %@", name)`（支持 `%1$@` 位置引用，译文可调整语序）；繁體 / 日 / 韩 / 法 / 德 / 西 / 葡 / 意 / 俄 走 `L10nCatalog` 译文表（key = 中文 + `\u{1F}` + English，缺译文回退英文），新增或改动中文/英文文案时同步更新对应 `L10nCatalog<Lang>.swift`；日志可用中文或英文
 - **持久化**：UserDefaults 用带 `version` 的 Codable 快照，编解码 / 版本信封 / 读写统一走 `Domain/VersionedSnapshotStore`（各 store 只声明自己的 `private struct Snapshot: Codable, VersionedSnapshot` 与字段映射，字段默认回退 / 越界夹取 / legacy key 迁移留在各自文件；参考 `OutputPreferencesStore`（含沙盒 security-scoped bookmark）/ `ToolStyleStore` / `OCROptionsStore`），缺失 / 损坏 / 未知版本 / 越界值一律回退默认
 - **坐标约定**：Cocoa 屏幕坐标（左下原点、点）↔ 图像像素（左上原点）；换算统一走 `CaptureGeometry` / `CrossScreenCompose` 等纯函数
-- **不要引入第三方依赖**（保持零依赖；除「检查更新 / 下载更新」访问 GitHub / Gitee Releases 外不主动发任何网络请求，不上传任何数据；OCR 翻译语言包由 macOS 系统按需下载）
+- **不引入第三方依赖**（除自有更新器包 AppUpdater —— GitHub URL SwiftPM 依赖、第一方、无传递依赖 —— 外保持零依赖；除「检查更新 / 下载更新」访问 GitHub / Gitee Releases 外不主动发任何网络请求，不上传任何数据；OCR 翻译语言包由 macOS 系统按需下载）
 - **内存 / 可释放性**：大块像素缓冲一律 mmap（`CanvasBuffer` / `ScratchBuffer`）或固定复用池，别在堆上持整幅 `Data` / 数组 / `CGContext(data: nil)`；整屏图别跨窗口或异步闭包持有（要留先 `CGImageCompactCopy` 或写文件）；读大文件用 `mappedIfSafe`；helper 只搬大块 / 一次性 / 可崩的活；内存地板线与测量口径见 [MEMORY.md](MEMORY.md)
 
 ## 加一个设置项 / 设置分区

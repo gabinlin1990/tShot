@@ -8,7 +8,7 @@ tShot 是一款 macOS 原生截图 / 录屏工具。Swift + AppKit + ScreenCaptu
 
 硬约束（不要违反）：
 
-- **零第三方依赖**，不引 SwiftPM / CocoaPods 包
+- **零第三方依赖**：除自有更新器包 AppUpdater（GitHub URL SwiftPM 依赖，第一方、无传递依赖，见 `docs/RELEASE.md` §3）外不引 SwiftPM / CocoaPods 包
 - **核心功能离线**：除「检查更新 / 下载更新」（访问 GitHub / Gitee 公开 Release）外不主动发网络请求；OCR 翻译语言包由 macOS 系统按需下载；不上传用户数据、不收集遥测
 - **App Sandbox 开着**（`tShot.entitlements`），新增能力要考虑沙盒
 - 最低系统 **macOS 14**；`SWIFT_VERSION = 5.0`、`-default-isolation nonisolated`、开启 `MemberImportVisibility`

@@ -1,0 +1,15 @@
+{
+  "originHash" : "8477862572f44b8a21a1d39df63c510560adff15525111b3c682889eb7eeead8",
+  "pins" : [
+    {
+      "identity" : "appupdater",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gabinlin1990/AppUpdater.git",
+      "state" : {
+        "revision" : "a6d0a6681bdf7e15910e00c1622edb80615dd6e8",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}

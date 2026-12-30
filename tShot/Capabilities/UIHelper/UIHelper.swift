@@ -332,7 +332,7 @@ final class UIHelperServer: NSObject {
                 state: { [weak self] in self?.launchAtLoginState() ?? LaunchAtLoginService.state }
             )
         )
-        // 「检查更新…」由主进程的 UpdateController 跑（更新进度 / 重启用主进程那条链路）
+        // 「检查更新…」由主进程的 UpdateSupport（AppUpdater 更新器）跑（更新进度 / 重启用主进程那条链路）
         controller.onCheckForUpdates = { [weak self] in
             self?.send(UIHelperMessage(event: .checkForUpdates))
         }

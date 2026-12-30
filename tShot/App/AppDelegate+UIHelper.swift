@@ -65,8 +65,8 @@ extension AppDelegate {
             resetToolStyles()
             return nil
         case .checkForUpdates:
-            // 事件都在主线程回调；UpdateController / OCRSelectionService 是 @MainActor，按主线程隔离断言进入
-            MainActor.assumeIsolated { UpdateController.shared.check(force: true) }
+            // 事件都在主线程回调；UpdaterController / OCRSelectionService 是 @MainActor，按主线程隔离断言进入
+            MainActor.assumeIsolated { UpdateSupport.checkForUpdates() }
             return nil
         case .statusBarVisibilityChanged:
             // helper 写的是同一个 UserDefaults 域的开关：主进程按最新值重设状态栏图标
