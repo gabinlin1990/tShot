@@ -146,9 +146,16 @@ enum ScreenshotOutput {
         return url
     }
 
-    /// 编码并按指定图片格式原子写入；编码/写入失败抛 OutputError。
-    /// 直接用 ImageIO 写到同目录临时文件再原子替换，不再先把整张编码进内存 `Data`
-    /// （长截图 PNG 可能几十 MB，省一份整幅堆缓冲）。
+    /// 编码并按指定图片格式写入；编码/写入失败抛 OutputError。
+    ///
+    /// 两步都**不在目标目录新建任何兄弟临时文件**（沙盒兼容，见 `installDirect`）：
+    /// 1. 用 ImageIO 把整张图编码到「容器临时目录」的暂存文件（编码缓冲不经过进程堆，
+    ///    长截图 PNG 可能几十 MB；也不先把整张编码进内存 `Data`）；
+    /// 2. 把暂存文件直接流式写入目标 URL 本身（`O_WRONLY|O_CREAT|O_TRUNC`）。
+    ///
+    /// 为什么不能像旧实现那样在目标同目录建 `.tshot-write-*.tmp` 再 `replaceItemAt`/`moveItem`：
+    /// App Sandbox 下 NSSavePanel（user-selected 单文件授权）只授予「这一个文件 URL」的写权限，
+    /// 同目录里新建兄弟文件 / rename 都被拒 → 贴图右键「另存为…」弹「保存失败：无法创建临时文件。」。
     static func write(_ image: CGImage,
                       to url: URL,
                       format: ImageFormat,
@@ -159,18 +166,16 @@ enum ScreenshotOutput {
         guard fm.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw OutputError.writeFailed("目标目录不存在：\(directory.path)")
         }
-        let tempURL = directory
-            .appendingPathComponent(".tshot-write-\(UUID().uuidString).tmp")
-        // 独占 + 0600 预建临时文件（不跟随符号链接）；ImageIO finalize 可能重建文件改回默认权限，写后再收口一次
-        guard createPrivateTemporaryFile(at: tempURL) else {
+        // 1) 编码到容器临时目录（App 容器 tmp 始终可写，与目标目录授权无关）
+        let stagingURL = fm.temporaryDirectory
+            .appendingPathComponent("tshot-write-\(UUID().uuidString).tmp")
+        defer { try? fm.removeItem(at: stagingURL) }
+        // 独占 + 0600 预建暂存文件（不跟随符号链接）；ImageIO finalize 可能重建文件改回默认权限，写后再收口一次
+        guard createPrivateTemporaryFile(at: stagingURL) else {
             throw OutputError.writeFailed(L10n.t("无法创建临时文件。", "Could not create a temporary file."))
         }
-        var committed = false
-        defer {
-            if !committed { try? fm.removeItem(at: tempURL) }
-        }
         guard let destination = CGImageDestinationCreateWithURL(
-            tempURL as CFURL, format.contentType.identifier as CFString, 1, nil
+            stagingURL as CFURL, format.contentType.identifier as CFString, 1, nil
         ) else {
             throw OutputError.encodeFailed
         }
@@ -182,16 +187,79 @@ enum ScreenshotOutput {
         guard CGImageDestinationFinalize(destination) else {
             throw OutputError.encodeFailed
         }
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
-        do {
-            if fm.fileExists(atPath: url.path) {
-                _ = try fm.replaceItemAt(url, withItemAt: tempURL)
-            } else {
-                try fm.moveItem(at: tempURL, to: url)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stagingURL.path)
+        // 2) 直接写目标 URL 本身
+        try installDirect(stagingURL: stagingURL, to: url)
+    }
+
+    /// 把编码好的暂存文件直接流式写入目标 URL（`O_WRONLY|O_CREAT|O_TRUNC`，不建兄弟临时文件）。
+    ///
+    /// - 目标不存在：以 0600 新建（与旧实现「0600 临时文件 move 到目标」的成品权限一致）。
+    /// - 目标已存在（覆盖保存）：先把它备份到容器临时目录再截断写入；写失败时把原文件还原回去，
+    ///   既不留半成品也不毁掉用户旧文件。不依赖同目录 rename / 同目录临时文件。
+    /// - 任何失败都清理：原目标不存在 → 删掉写了一半的目标；原目标存在 → 还原备份（还原也失败时至少删掉半成品）。
+    private static func installDirect(stagingURL: URL, to target: URL) throws {
+        let fm = FileManager.default
+        var backupURL: URL?
+        var isDirectory: ObjCBool = false
+        if fm.fileExists(atPath: target.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+            let backup = fm.temporaryDirectory
+                .appendingPathComponent("tshot-backup-\(UUID().uuidString).tmp")
+            do {
+                try fm.copyItem(at: target, to: backup)
+                backupURL = backup
+            } catch {
+                // 连旧文件都备份不了就不碰它（宁可不写，也不能截断后写失败把旧文件弄丢）
+                throw OutputError.writeFailed(error.localizedDescription)
             }
-            committed = true
+        }
+        defer { if let backupURL { try? fm.removeItem(at: backupURL) } }
+
+        let fd = open(target.path, O_WRONLY | O_CREAT | O_TRUNC, mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else {
+            throw OutputError.writeFailed(String(cString: strerror(errno)))
+        }
+        var writeError: Error?
+        do {
+            let source = try FileHandle(forReadingFrom: stagingURL)
+            defer { try? source.close() }
+            while let chunk = try source.read(upToCount: 1 << 18), !chunk.isEmpty {
+                try writeAll(chunk, to: fd)
+            }
         } catch {
-            throw OutputError.writeFailed(error.localizedDescription)
+            writeError = error
+        }
+        if close(fd) != 0, writeError == nil {
+            writeError = OutputError.writeFailed(String(cString: strerror(errno)))
+        }
+        guard let writeError else { return }
+
+        // 失败回滚：不留半成品
+        if let backupURL, fm.fileExists(atPath: backupURL.path) {
+            try? fm.removeItem(at: target)
+            if (try? fm.moveItem(at: backupURL, to: target)) == nil {
+                try? fm.removeItem(at: target)
+            }
+        } else {
+            try? fm.removeItem(at: target)
+        }
+        if let outputError = writeError as? OutputError { throw outputError }
+        throw OutputError.writeFailed(writeError.localizedDescription)
+    }
+
+    /// 把一段字节完整写进 fd（处理短写与 EINTR）；失败抛 OutputError.writeFailed
+    private static func writeAll(_ data: Data, to fd: Int32) throws {
+        try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let written = Darwin.write(fd, base.advanced(by: offset), buffer.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw OutputError.writeFailed(String(cString: strerror(errno)))
+                }
+                offset += written
+            }
         }
     }
 
@@ -206,7 +274,7 @@ enum ScreenshotOutput {
         return ok
     }
 
-    /// 编码并原子写入 PNG；编码/写入失败抛 OutputError
+    /// 编码并写入 PNG；编码/写入失败抛 OutputError
     static func writePNG(_ image: CGImage, to url: URL) throws {
         try write(image, to: url, format: .png)
     }
