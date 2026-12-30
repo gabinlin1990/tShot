@@ -11,83 +11,87 @@ extension AppDelegate {
     }
 
     /// 应用新全局热键：注册成功才落盘 + 刷新菜单；失败（被别的 App 占用等）由 HotKeyCenter 回滚到旧配置，
-    /// 不保存，返回给录制框显示的红字提示（nil = 成功）
+    /// 不保存，返回给录制框显示的失败状态（nil = 成功）。回滚注册旧键也失败时带上 `rollbackFailed`，
+    /// 由设置页原样提示「原快捷键也未能重新注册」，不能再谎称已恢复。
     private func applyHotKeyConfig(_ config: HotKeyConfig,
                                    center: HotKeyCenter,
                                    slot: HotKeySlot,
-                                   refreshMenu: () -> Void) -> String? {
-        guard center.update(config).isRegistered else {
-            return HotKeyApply.failureMessage(for: config)
+                                   refreshMenu: () -> Void) -> HotKeyApplyFailure? {
+        let outcome = center.update(config)
+        guard outcome.result.isRegistered else {
+            return HotKeyApplyFailure(message: HotKeyApply.failureMessage(for: config,
+                                                                          rollbackFailed: outcome.rollbackFailed),
+                                      rollbackFailed: outcome.rollbackFailed)
         }
         config.save(slot: slot)
         refreshMenu()
         return nil
     }
 
-    func applyHotKey(_ config: HotKeyConfig) -> String? {
+    func applyHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: hotKeyCenter, slot: .capture) { [weak self] in
             self?.updateCaptureMenuShortcut()
         }
     }
 
     /// 应用新全屏截图快捷键
-    func applyFullScreenHotKey(_ config: HotKeyConfig) -> String? {
+    func applyFullScreenHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: fullScreenHotKeyCenter, slot: .fullScreen) { [weak self] in
             self?.updateFullScreenMenuShortcut()
         }
     }
 
     /// 应用新窗口截图快捷键
-    func applyWindowHotKey(_ config: HotKeyConfig) -> String? {
+    func applyWindowHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: windowHotKeyCenter, slot: .window) { [weak self] in
             self?.updateWindowMenuShortcut()
         }
     }
 
     /// 应用新录屏快捷键
-    func applyRecordingHotKey(_ config: HotKeyConfig) -> String? {
+    func applyRecordingHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: recordingHotKeyCenter, slot: .recording) { [weak self] in
             self?.updateRecordingMenuShortcut()
         }
     }
 
     /// 应用新全屏录屏快捷键
-    func applyFullScreenRecordingHotKey(_ config: HotKeyConfig) -> String? {
+    func applyFullScreenRecordingHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: fullScreenRecordingHotKeyCenter, slot: .fullScreenRecording) { [weak self] in
             self?.updateFullScreenRecordingMenuShortcut()
         }
     }
 
     /// 应用新窗口录屏快捷键
-    func applyWindowRecordingHotKey(_ config: HotKeyConfig) -> String? {
+    func applyWindowRecordingHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: windowRecordingHotKeyCenter, slot: .windowRecording) { [weak self] in
             self?.updateWindowRecordingMenuShortcut()
         }
     }
 
     /// 应用新贴图快捷键
-    func applyPinHotKey(_ config: HotKeyConfig) -> String? {
+    func applyPinHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: pinHotKeyCenter, slot: .pin) { [weak self] in
             self?.updatePinMenuShortcut()
         }
     }
 
     /// 应用新历史截图快捷键
-    func applyHistoryHotKey(_ config: HotKeyConfig) -> String? {
+    func applyHistoryHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: historyHotKeyCenter, slot: .history) { [weak self] in
             self?.updateHistoryMenuShortcut()
         }
     }
 
     /// 应用新 OCR 快捷键
-    func applyOCRHotKey(_ config: HotKeyConfig) -> String? {
+    func applyOCRHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: ocrHotKeyCenter, slot: .ocr) { [weak self] in
             self?.updateOCRMenuShortcut()
         }
     }
 
     /// 应用新取色快捷键
-    func applyColorPickerHotKey(_ config: HotKeyConfig) -> String? {
+    func applyColorPickerHotKey(_ config: HotKeyConfig) -> HotKeyApplyFailure? {
         applyHotKeyConfig(config, center: colorPickerHotKeyCenter, slot: .colorPicker) { [weak self] in
             self?.updateColorPickerMenuShortcut()
         }

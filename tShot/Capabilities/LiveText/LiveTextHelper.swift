@@ -38,13 +38,13 @@ enum LiveTextHelper {
                   isTrustedHelperContext() else {
                 throw LiveTextRequestFiles.Failure.permissions
             }
-            let request = try LiveTextRequestFiles.readValidatedRequest(atPath: arguments[flagIndex + 1])
-            guard let image = LiveTextRequestFiles.loadImage(from: request) else {
+            let validated = try LiveTextRequestFiles.openValidatedRequest(atPath: arguments[flagIndex + 1])
+            guard let image = validated.loadImage() else {
                 throw LiveTextRequestFiles.Failure.invalidFile
             }
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
-            let controller = LiveTextHelperController(request: request, image: image)
+            let controller = LiveTextHelperController(request: validated.request, image: image)
             withExtendedLifetime(controller) {
                 controller.start()
                 app.run()

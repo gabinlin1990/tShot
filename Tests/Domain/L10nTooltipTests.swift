@@ -145,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 1114 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 1116 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1114, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1116, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -212,6 +212,22 @@ func runL10nTooltipTests() -> Int {
         }
     }
     tb.expect(hotKeySchemeTranslated, "快捷键方案新增文案 9 种语言均有译文")
+    // 热键回滚失败提示 2 条：9 种语言都有译文且非英文回退
+    let rollbackKeys = [
+        "快捷键 %@ 注册失败（%@），原快捷键也未能重新注册，请重启 tShot 或重设该快捷键。\u{1F}Couldn't register %@ (%@), and the previous shortcut couldn't be restored either. Restart tShot or set it again.",
+        "另：以下槽位的原快捷键未能恢复：%@。请重设这些快捷键或重启 tShot。\u{1F}Also, the previous shortcuts for these slots couldn't be restored: %@. Set them again or restart tShot.",
+    ]
+    var rollbackTranslated = true
+    for lang in L10nCatalog.languages {
+        for key in rollbackKeys {
+            guard let value = L10nCatalog.translation(for: key, language: lang),
+                  !value.isEmpty, value != key.components(separatedBy: "\u{1F}").last else {
+                rollbackTranslated = false
+                break
+            }
+        }
+    }
+    tb.expect(rollbackTranslated, "热键回滚失败提示 2 条 9 种语言均有译文")
     // 默认键位说明文案已从旧三键（⌥⌘O / ⌥⌘C）更新为两键（⌃O / ⌃L）：旧 key 不再存在，新 key 9 语言都有
     var hotKeyHintUpdated = true
     for lang in L10nCatalog.languages {

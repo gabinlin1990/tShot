@@ -277,3 +277,15 @@ struct HotKeyConfig: Equatable, Codable {
         keyTable[keyCode]
     }
 }
+
+/// Carbon 全局热键事件的路由校验（纯逻辑，可单测）：`kEventHotKeyPressed` 回调只认领
+/// signature + id 都与本 center 注册时一致的事件，防止别的 HotKeyCenter / 其它来源的同 id 事件串号。
+enum HotKeyEventMatch {
+    /// 本 App 的全局热键签名（'tSht'）
+    static let signature: UInt32 = 0x74536874
+
+    static func matches(signature: UInt32, id: UInt32,
+                        expectedSignature: UInt32, expectedID: UInt32) -> Bool {
+        signature == expectedSignature && id == expectedID
+    }
+}

@@ -70,6 +70,12 @@ final class RecordingFramePanel {
         panel.close()
     }
 
+    /// 兜底：调用方忘了 close() 直接释放时也要停掉闪烁定时器（Timer 在 runloop 上会一直持有闭包，
+    /// 尽管闭包是 [weak self]，不 invalidate 会让定时器在释放后继续空转）
+    deinit {
+        stopTimers()
+    }
+
     private final class FrameView: NSView {
         override func draw(_ dirtyRect: NSRect) {
             // VCR 式取景角标：不画整圈边框，只在四角各画一个带圆弧的「┌ ┐ └ ┘」

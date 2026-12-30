@@ -1422,6 +1422,59 @@ func runRecordingTests() -> Int {
         tb.expectEqual(liveCamera.stopCount, 1, "停止录制时摄像头照常收尾一次")
     }
 
+    // MARK: 摄像头采集生命周期状态机（串行化启动/停止/失败；失败只记一次、onFailure 只回调一次）
+    do {
+        // 启动中失败：记录原因但不回调 onFailure（由 start() 抛出），失败只记第一次，finishStartRunning 不再成功
+        var sm = CameraCaptureLifecycle()
+        tb.expectEqual(sm.phase, .idle, "初始 idle")
+        tb.expect(sm.beginStart(), "idle → starting")
+        tb.expect(!sm.beginStart(), "starting 期间重复 start 被拒（不会并发配置同一会话）")
+        tb.expect(sm.finishStartRunning(), "starting 时 finishStartRunning 成功进入 running")
+        tb.expectEqual(sm.phase, .running, "进入 running 后 phase = running")
+        var sm2 = CameraCaptureLifecycle()
+        _ = sm2.beginStart()
+        let duringStart = sm2.recordFailure("启动中断开")
+        tb.expectEqual(duringStart, CameraCaptureLifecycle.Failure(message: "启动中断开", notify: false),
+                       "starting 期间失败：记下但不回调 onFailure")
+        tb.expectEqual(sm2.recordFailure("第二次"), nil, "失败只处理一次（第二次忽略）")
+        tb.expectEqual(sm2.failureMessage, "启动中断开", "保留第一条失败原因")
+        tb.expectEqual(sm2.phase, .failed, "starting 失败后 phase = failed")
+        tb.expect(!sm2.finishStartRunning(), "启动中已失败：startRunning 返回后不能再算成功")
+        sm2.resetAfterStartFailure()
+        tb.expectEqual(sm2.phase, .idle, "启动失败收尾后回到 idle")
+        tb.expectEqual(sm2.failureMessage, nil, "reset 清掉失败原因")
+        tb.expect(sm2.beginStart(), "reset 后可重新尝试 start")
+
+        // 运行中失败：只回调一次；stop 幂等；停止后不再接受失败
+        var running = CameraCaptureLifecycle()
+        _ = running.beginStart()
+        tb.expect(running.finishStartRunning(), "starting → running")
+        let whileRunning = running.recordFailure("运行中断开")
+        tb.expectEqual(whileRunning, CameraCaptureLifecycle.Failure(message: "运行中断开", notify: true),
+                       "running 期间失败：通知 onFailure 一次")
+        tb.expectEqual(running.recordFailure("第二次"), nil, "运行中第二次失败被忽略（onFailure 只回调一次）")
+        tb.expect(running.stop(), "failed 状态 stop() 返回活动过（需要收尾会话）")
+        tb.expect(!running.stop(), "stop() 幂等：第二次返回 false")
+        tb.expectEqual(running.recordFailure("停止后通知"), nil, "停止后到达的失败通知忽略")
+
+        // startRunning 返回但会话没跑起来：记启动失败（保留已有第一条原因）
+        var notStarted = CameraCaptureLifecycle()
+        _ = notStarted.beginStart()
+        notStarted.recordStartFailure("会话启动失败")
+        tb.expectEqual(notStarted.phase, .failed, "启动没跑起来 → failed")
+        tb.expectEqual(notStarted.failureMessage, "会话启动失败", "记下启动失败原因")
+        notStarted.resetAfterStartFailure()
+        tb.expectEqual(notStarted.phase, .idle, "启动失败 reset 回 idle")
+
+        // 并发 stop 落在 starting 期间：stop 先置 idle，后续 start 判定不再成功
+        var stoppedDuringStart = CameraCaptureLifecycle()
+        _ = stoppedDuringStart.beginStart()
+        tb.expect(stoppedDuringStart.stop(), "starting 期间 stop() 视为活动过")
+        tb.expect(!stoppedDuringStart.finishStartRunning(), "已被 stop 的启动不能再进入 running")
+        tb.expectEqual(stoppedDuringStart.recordFailure("迟到通知"), nil, "停止后迟到通知忽略")
+        tb.expectEqual(stoppedDuringStart.stop(), false, "再次 stop 幂等")
+    }
+
     if tb.failures == 0 {
         print("✅ Recording \(tb.checks) 项断言全部通过")
     } else {

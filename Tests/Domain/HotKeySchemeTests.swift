@@ -562,6 +562,48 @@ func runHotKeySchemeTests() -> Int {
         tb.expectEqual(calls, [.capture], "首槽失败：只试了第一个槽位")
     }
 
+    // 回滚注册旧键也失败（R2）：不再用 `_ =` 丢弃，Outcome 记录 rollbackFailedSlots，并给出可展示的回滚失败说明
+    do {
+        let previousLanguage = L10n.language
+        L10n.language = .simplifiedChinese
+        defer { L10n.language = previousLanguage }
+        let twoKey = HotKeySchemePreset.twoKey.bindings
+        let threeKey = HotKeySchemePreset.threeKey.bindings
+        var calls: [(HotKeySlot, HotKeyConfig)] = []
+        let failed = HotKeySchemeApply.apply(target: threeKey, current: twoKey) { slot, config in
+            calls.append((slot, config))
+            if slot == .recording { return "占用" }
+            // 回滚 .fullScreen 的旧键也注册不上（其余回滚成功）
+            if slot == .fullScreen && config == twoKey[.fullScreen] { return "又占用" }
+            return nil
+        }
+        tb.expect(!failed.success, "回滚失败场景：整体仍失败")
+        tb.expectEqual(failed.rolledBackSlots, [.window, .fullScreen, .capture], "仍按倒序尝试回滚三个槽位")
+        tb.expectEqual(failed.rollbackFailedSlots, [.fullScreen], "rollbackFailedSlots 只记回滚注册失败的槽位")
+        tb.expect(!failed.rollbackFailedSlots.contains(.capture), "回滚成功的槽位不记入")
+
+        // 回滚全部成功时 rollbackFailedSlots 为空
+        let okRollback = HotKeySchemeApply.apply(target: threeKey, current: twoKey) { slot, config in
+            if slot == .recording && config == threeKey[.recording] { return "占用" }
+            return nil
+        }
+        tb.expect(okRollback.rolledBackSlots.count == 3 && okRollback.rollbackFailedSlots.isEmpty,
+                  "回滚全部成功：rollbackFailedSlots 为空")
+
+        // 失败说明：列出未恢复槽位与旧键；无回滚失败 → nil
+        let detail = HotKeySchemeApply.rollbackFailureDetail(rollbackFailedSlots: failed.rollbackFailedSlots,
+                                                             previous: twoKey)
+        let detailText = detail ?? ""
+        tb.expect(detailText.contains("原快捷键未能恢复"), "回滚失败说明明示原快捷键未恢复")
+        tb.expect(detailText.contains("全屏截图"), "回滚失败说明点名槽位")
+        tb.expect(detailText.contains(twoKey[.fullScreen]!.displayString), "回滚失败说明带旧快捷键")
+        tb.expect(!detailText.contains("%@"), "回滚失败说明占位符已替换")
+        tb.expectEqual(HotKeySchemeApply.rollbackFailureDetail(rollbackFailedSlots: [], previous: twoKey), nil,
+                       "没有回滚失败 → 不追加说明")
+        tb.expectEqual(HotKeySchemeApply.rollbackFailureDetail(rollbackFailedSlots: [.pin, .ocr], previous: twoKey)?
+                        .contains("贴图"), true, "多个回滚失败槽位都列出")
+    }
+
     // ============================================================
     // MARK: - 8) 去改键 / 失败原因归类 / 冲突确认框计数口径
     // ============================================================
@@ -648,11 +690,13 @@ func runHotKeySchemeTests() -> Int {
 
         // 「去改键」焦点：失败 → 失败槽位；成功 → 目标方案第一个冲突槽位；无冲突 → nil
         let failedOutcome = HotKeySchemeApply.Outcome(success: false, failedSlot: .fullScreen, appliedSlots: [],
-                                                      rolledBackSlots: [], failedConfig: dupConfig)
+                                                      rolledBackSlots: [], rollbackFailedSlots: [],
+                                                      failedConfig: dupConfig)
         tb.expectEqual(HotKeySchemeApply.editFocusSlot(outcome: failedOutcome, targetIssues: found), .fullScreen,
                        "切换失败：焦点落到失败槽位的录制框")
         let okOutcome = HotKeySchemeApply.Outcome(success: true, failedSlot: nil, appliedSlots: [],
-                                                  rolledBackSlots: [], failedConfig: nil)
+                                                  rolledBackSlots: [], rollbackFailedSlots: [],
+                                                  failedConfig: nil)
         tb.expectEqual(HotKeySchemeApply.editFocusSlot(outcome: okOutcome, targetIssues: found), .capture,
                        "切换成功但有冲突：焦点落到第一个冲突槽位")
         tb.expectEqual(HotKeySchemeApply.editFocusSlot(outcome: okOutcome, targetIssues: []), nil,

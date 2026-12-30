@@ -230,6 +230,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
 
     /// 原地替换图像 / 基准尺寸 / 窗口 frame；同步选字覆盖层与控制面板
     func replaceImage(_ newImage: CGImage, baseSize newBaseSize: CGSize, frame newFrame: CGRect) {
+        moveAccumulator.reset()
         image = newImage
         baseSize = newBaseSize
         pinView.image = newImage
@@ -298,8 +299,11 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// 贴图几何变了（滚轮 / 拖角 / 缩放 / 旋转）：刷新阴影、选字覆盖层尺寸、面板读数与位置
+    /// 贴图几何变了（鼠标拖动 / 拖角缩放 / 滚轮 / 缩放 / 旋转 / 换屏夹回）：刷新阴影、选字覆盖层尺寸、
+    /// 面板读数与位置，并清掉方向键微调的半格余量——外部把窗口整点重设过位置，不能再沿用拖动前的余量
+    /// （否则下一次按方向键会立刻多跳 1pt）。方向键自己的 moveWindow 走的是 moveAccumulator，不经过这里。
     private func geometryDidChange() {
+        moveAccumulator.reset()
         window?.invalidateShadow()
         if let liveText { MainActor.assumeIsolated { liveText.layoutChanged() } }
         refreshControlPanel()
@@ -362,6 +366,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
                 if let start = self.optionDragStart {
                     self.window?.setFrameOrigin(CGPoint(x: start.origin.x + (mouse.x - start.mouse.x),
                                                         y: start.origin.y + (mouse.y - start.mouse.y)))
+                    self.moveAccumulator.reset()
                     self.repositionControlPanel()
                 }
                 return nil
@@ -445,6 +450,7 @@ final class PinWindowController: NSWindowController, NSWindowDelegate {
         panel.onGripDragDelta = { [weak self] delta in
             guard let self, let start = self.gripDragStartOrigin else { return }
             self.window?.setFrameOrigin(CGPoint(x: start.x + delta.x, y: start.y + delta.y))
+            self.moveAccumulator.reset()
             self.repositionControlPanel()
         }
         panel.onRequestKeyWindow = { [weak self] in

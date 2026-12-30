@@ -21,6 +21,9 @@ extension AppDelegate {
         client.onExit = { [weak self] in
             guard let self else { return }
             self.uiHelperWindowState.reset()
+            // helper 若是在「录制新快捷键、全局热键被暂停」期间崩溃 / 被杀，主进程必须自己恢复热键：
+            // 下次开窗时录制框并不在录制，不会补发 setHotKeysSuspended(false)
+            self.recoverHotKeysAfterUIHelperExit()
             uiHelperHostLogger.info("ui-helper 已退出（下次开窗时重新拉起）")
         }
         // 结果面板的连续识别 / 重选区域：回到 OCR 选区模式（收遮罩重新抓屏 → 框选 → 自动识别）
@@ -57,7 +60,8 @@ extension AppDelegate {
                 return UIHelperReply(ok: false, message: nil)
             }
             let failure = applyHotKey(config, slot: slot)
-            return UIHelperReply(ok: failure == nil, message: failure)
+            return UIHelperReply(ok: failure == nil, message: failure?.message,
+                                 rollbackFailed: failure?.rollbackFailed)
         case .setHotKeysSuspended:
             setAllHotKeysSuspended(message.stateOn ?? false)
             return nil
@@ -152,8 +156,8 @@ extension AppDelegate {
         }
     }
 
-    /// 应用新全局热键（按槽位分发到原来的 apply*HotKey）：nil = 成功，非 nil = 失败提示文案
-    func applyHotKey(_ config: HotKeyConfig, slot: HotKeySlot) -> String? {
+    /// 应用新全局热键（按槽位分发到原来的 apply*HotKey）：nil = 成功，非 nil = 失败提示（含回滚是否失败）
+    func applyHotKey(_ config: HotKeyConfig, slot: HotKeySlot) -> HotKeyApplyFailure? {
         switch slot {
         case .capture: return applyHotKey(config)
         case .fullScreen: return applyFullScreenHotKey(config)
@@ -168,16 +172,43 @@ extension AppDelegate {
         }
     }
 
+    /// 全局热键「录制暂停」状态机（主进程唯一一份，主线程使用）：
+    /// 只在状态真正变化时才 suspend / register，避免重复注册撞到自己。
+    private static var hotKeySuspensionState = HotKeySuspensionState()
+
+    private var hotKeyCenters: [HotKeyCenter] {
+        [hotKeyCenter, fullScreenHotKeyCenter, windowHotKeyCenter, recordingHotKeyCenter,
+         fullScreenRecordingHotKeyCenter, windowRecordingHotKeyCenter, pinHotKeyCenter,
+         historyHotKeyCenter, ocrHotKeyCenter, colorPickerHotKeyCenter]
+    }
+
     /// 设置窗开始 / 停止录快捷键：主进程暂停 / 恢复全部全局热键（与原来的 `onRecordingStateChange` 同口径）
     func setAllHotKeysSuspended(_ suspended: Bool) {
-        let centers = [hotKeyCenter, fullScreenHotKeyCenter, windowHotKeyCenter, recordingHotKeyCenter,
-                       fullScreenRecordingHotKeyCenter, windowRecordingHotKeyCenter, pinHotKeyCenter,
-                       historyHotKeyCenter, ocrHotKeyCenter, colorPickerHotKeyCenter]
-        for center in centers {
-            if suspended {
-                center.suspend()
-            } else {
-                center.register()
+        applyHotKeySuspensionChange(Self.hotKeySuspensionState.setSuspended(suspended))
+    }
+
+    /// helper 退出：只有「录制暂停期间退出」（helper 崩溃 / 被杀）才自动恢复全部热键；
+    /// 正常退出（没在录制）时状态机返回 .none，不动热键（不重复注册）。
+    func recoverHotKeysAfterUIHelperExit() {
+        let change = Self.hotKeySuspensionState.helperDidExit()
+        if change == .resumeAll {
+            uiHelperHostLogger.info("ui-helper 在录制快捷键期间退出：已自动恢复全部全局热键")
+        }
+        applyHotKeySuspensionChange(change)
+    }
+
+    private func applyHotKeySuspensionChange(_ change: HotKeySuspensionState.Change) {
+        switch change {
+        case .none:
+            return
+        case .suspendAll:
+            for center in hotKeyCenters { center.suspend() }
+        case .resumeAll:
+            for center in hotKeyCenters {
+                let result = center.register()
+                if !result.isRegistered {
+                    uiHelperHostLogger.error("恢复全局热键失败：\(center.config.displayString, privacy: .public)")
+                }
             }
         }
     }

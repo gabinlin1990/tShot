@@ -294,6 +294,19 @@ func runPinControlTests() -> Int {
     }
     tb.expectEqual(fixedY, 103, "修复后 ↑ 按 6 次 = 6 屏幕像素 = 3pt")
 
+    // B4：鼠标拖动 / 缩放 / 旋转 / 换屏 clamp 后窗口被整点重设，必须 reset 余量（否则残留半格让下一按跳 1pt）
+    var dragAcc = PinMoveAccumulator()
+    tb.expectEqual(dragAcc.take(upStep), .zero, "拖动前先按 ↑ 留半格余量")
+    dragAcc.reset()   // 对应 PinWindowController：拖动 / 缩放 / 滚轮 / 旋转 / clamp → geometryDidChange 里 reset
+    tb.expectEqual(dragAcc.remainder, .zero, "拖动后余量清零")
+    tb.expectEqual(dragAcc.take(upStep), .zero, "拖动后第一下 ↑ 只攒半格、不跳 1pt")
+    tb.expectEqual(dragAcc.take(upStep), CGPoint(x: 0, y: 1), "拖动后再按一次才凑够 1pt（连续 2 次 1pt 语义保持）")
+    var staleAcc = PinMoveAccumulator()
+    tb.expectEqual(staleAcc.take(upStep), .zero, "（对照）拖动前留下半格")
+    var staleY: CGFloat = 100
+    staleY += staleAcc.take(upStep).y
+    tb.expectEqual(staleY, 101, "（对照）不 reset 的话拖动后第一下 ↑ 就跳 1pt（B4 原缺陷）")
+
     // ============================================================
     // MARK: 3) 旋转 / 翻转：尺寸与坐标 + 像素方向
     // ============================================================

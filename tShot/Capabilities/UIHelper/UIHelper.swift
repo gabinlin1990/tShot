@@ -205,13 +205,15 @@ final class UIHelperServer: NSObject {
         return reply
     }
 
-    /// 请主进程应用某槽位新热键：nil = 成功；非 nil = 注册失败提示文案
-    private func applyHotKey(slot: HotKeySlot, config: HotKeyConfig) -> String? {
+    /// 请主进程应用某槽位新热键：nil = 成功；非 nil = 注册失败（带「回滚旧键是否也失败」）
+    private func applyHotKey(slot: HotKeySlot, config: HotKeyConfig) -> HotKeyApplyFailure? {
         guard let reply = request(UIHelperMessage(event: .applyHotKey, slot: slot.rawValue, hotKey: config)) else {
             // 主进程没回（超时）：按注册失败提示，别让录制框停在「已应用」
-            return HotKeyApply.failureMessage(for: config)
+            return HotKeyApplyFailure(message: HotKeyApply.failureMessage(for: config), rollbackFailed: false)
         }
-        return reply.ok ? nil : (reply.message ?? HotKeyApply.failureMessage(for: config))
+        if reply.ok { return nil }
+        return HotKeyApplyFailure(message: reply.message ?? HotKeyApply.failureMessage(for: config),
+                                  rollbackFailed: reply.rollbackFailed ?? false)
     }
 
     /// 开机自启：`desired == nil` 只查状态；带值先设置再回状态

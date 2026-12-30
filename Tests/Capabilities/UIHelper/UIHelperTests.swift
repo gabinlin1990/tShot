@@ -272,6 +272,12 @@ func runUIHelperTests() -> Int {
     let failResponse = UIHelperMessage.response(to: request, reply: UIHelperReply(ok: false, message: "冲突"))
     tb.expectEqual(failResponse, UIHelperMessage(event: .response, requestID: 42, message: "冲突", ok: false),
                    "response 装配：requestID 照抄、ok / message 带入")
+    tb.expect(failResponse?.rollbackFailed == nil, "普通失败 response 不带 rollbackFailed")
+    let rollbackReply = UIHelperReply(ok: false, message: "原快捷键也未能重新注册", rollbackFailed: true)
+    let rollbackResponse = UIHelperMessage.response(to: request, reply: rollbackReply)
+    tb.expectEqual(rollbackResponse?.rollbackFailed, true, "response 装配带 rollbackFailed")
+    tb.expectEqual(UIHelperWire.decode(line: UIHelperWire.encode(rollbackResponse ?? UIHelperMessage()).dropLast())?.rollbackFailed,
+                   true, "rollbackFailed 走 JSON Lines 往返不丢")
     let launchReply = UIHelperMessage.response(to: UIHelperMessage(event: .setLaunchAtLogin, requestID: 8),
                                                reply: UIHelperReply(ok: true, message: nil, launchState: "enabled"))
     tb.expectEqual(launchReply?.launchState, "enabled", "response 装配带 launchState")

@@ -158,16 +158,16 @@ func runLiveTextTests() -> Int {
         return tb.failures
     }
     do {
-        let loaded = try LiveTextRequestFiles.readValidatedRequest(atPath: requestPath.path)
-        tb.expectEqual(loaded.inputFormat, "rgba", "写请求优先走原始 RGBA")
-        tb.expectEqual(loaded.imageWidth, 6, "请求记录图宽")
-        tb.expectEqual(loaded.imageHeight, 4, "请求记录图高")
-        tb.expectEqual(loaded.screenRectValue, screenRect, "请求记录选区屏幕矩形")
-        tb.expectEqual(loaded.screenFrameValue, screenFrame, "请求记录屏幕 frame")
+        let loaded = try LiveTextRequestFiles.openValidatedRequest(atPath: requestPath.path)
+        tb.expectEqual(loaded.request.inputFormat, "rgba", "写请求优先走原始 RGBA")
+        tb.expectEqual(loaded.request.imageWidth, 6, "请求记录图宽")
+        tb.expectEqual(loaded.request.imageHeight, 4, "请求记录图高")
+        tb.expectEqual(loaded.request.screenRectValue, screenRect, "请求记录选区屏幕矩形")
+        tb.expectEqual(loaded.request.screenFrameValue, screenFrame, "请求记录屏幕 frame")
         let requestAttrs = try FileManager.default.attributesOfItem(atPath: requestPath.path)
         tb.expectEqual((requestAttrs[.posixPermissions] as? NSNumber)?.intValue ?? 0, 0o600,
                        "请求文件权限 0600")
-        guard let image = LiveTextRequestFiles.loadImage(from: loaded) else {
+        guard let image = loaded.loadImage() else {
             tb.expect(false, "loadImage 应成功")
             return tb.failures
         }
@@ -193,9 +193,9 @@ func runLiveTextTests() -> Int {
                                                    screenRect: screenRect, screenFrame: screenFrame)
         let reqURL = pngDir.appendingPathComponent(LiveTextHelperProtocol.requestFileName)
         try LiveTextRequestFiles.writePrivateFile(try JSONEncoder().encode(pngReq), to: reqURL)
-        let validated = try LiveTextRequestFiles.readValidatedRequest(atPath: reqURL.path)
-        tb.expectEqual(validated.inputFormat, "png", "PNG 请求读回")
-        let image = LiveTextRequestFiles.loadImage(from: validated)
+        let validated = try LiveTextRequestFiles.openValidatedRequest(atPath: reqURL.path)
+        tb.expectEqual(validated.request.inputFormat, "png", "PNG 请求读回")
+        let image = validated.loadImage()
         tb.expectEqual(image?.width, 6, "PNG 加载图宽")
         tb.expectEqual(image?.height, 4, "PNG 加载图高")
     } catch {
@@ -268,6 +268,36 @@ func runLiveTextTests() -> Int {
         tb.expect(false, "createWorkDirectoryAndWriteRequest 测试不应抛错: \(error)")
     }
 
+    // 校验—使用 TOCTOU：校验通过后把 input.rgba 路径换成符号链接 / 别的文件，loadImage 仍读校验时打开的同一个 fd
+    do {
+        let raceDir = try LiveTextRequestFiles.makePrivateWorkDirectory()
+        defer { try? FileManager.default.removeItem(at: raceDir) }
+        let original = ltMakeImage(width: 4, height: 2)
+        let reqPath = try LiveTextRequestFiles.writeRequest(image: original, screenRect: screenRect,
+                                                            screenFrame: screenFrame, into: raceDir)
+        let validated = try LiveTextRequestFiles.openValidatedRequest(atPath: reqPath.path)
+        let inputPath = raceDir.appendingPathComponent("input.rgba")
+        let evilPath = raceDir.appendingPathComponent("evil.rgba")
+        try LiveTextRequestFiles.writePrivateFile(Data(count: 4 * 2 * 4), to: evilPath)
+        try FileManager.default.removeItem(at: inputPath)
+        try FileManager.default.createSymbolicLink(at: inputPath, withDestinationURL: evilPath)
+        guard let loadedImage = validated.loadImage() else {
+            tb.expect(false, "替换路径后 loadImage 仍应成功（读同一 fd）")
+            return tb.failures
+        }
+        tb.expect(ltRenderBytes(loadedImage) == ltRenderBytes(original),
+                  "校验后路径被换成符号链接：仍读校验时打开的 fd，不是符号链接目标")
+        tb.expect(ltRenderBytes(loadedImage) != [UInt8](repeating: 0, count: 4 * 2 * 4),
+                  "（对照）替换目标是全 0 文件：读到的不是符号链接目标")
+        // 再按路径重新校验应被拒（O_NOFOLLOW 打开 input 失败）
+        do {
+            _ = try LiveTextRequestFiles.openValidatedRequest(atPath: reqPath.path)
+            tb.expect(false, "校验后被换成符号链接的输入应被 O_NOFOLLOW 拒绝")
+        } catch { tb.expect(true, "") }
+    } catch {
+        tb.expect(false, "TOCTOU 用例准备不应抛错: \(error)")
+    }
+
     // 校验拒绝：目录权限放宽 / 请求文件权限放宽 / 输入不在同目录 / 非法布局 / 缺 screenRect
     do {
         let looseDir = try LiveTextRequestFiles.makePrivateWorkDirectory()
@@ -276,7 +306,7 @@ func runLiveTextTests() -> Int {
                                                  screenFrame: screenFrame, into: looseDir)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: looseDir.path)
         do {
-            _ = try LiveTextRequestFiles.readValidatedRequest(
+            _ = try LiveTextRequestFiles.openValidatedRequest(
                 atPath: looseDir.appendingPathComponent(LiveTextHelperProtocol.requestFileName).path)
             tb.expect(false, "目录权限 0755 应被拒绝")
         } catch { tb.expect(true, "") }
@@ -287,7 +317,7 @@ func runLiveTextTests() -> Int {
                                                           screenFrame: screenFrame, into: strictDir)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: reqURL.path)
         do {
-            _ = try LiveTextRequestFiles.readValidatedRequest(atPath: reqURL.path)
+            _ = try LiveTextRequestFiles.openValidatedRequest(atPath: reqURL.path)
             tb.expect(false, "请求文件权限 0644 应被拒绝")
         } catch { tb.expect(true, "") }
 
@@ -303,7 +333,7 @@ func runLiveTextTests() -> Int {
         let sneakyURL = sneakyDir.appendingPathComponent(LiveTextHelperProtocol.requestFileName)
         try LiveTextRequestFiles.writePrivateFile(try JSONEncoder().encode(sneaky), to: sneakyURL)
         do {
-            _ = try LiveTextRequestFiles.readValidatedRequest(atPath: sneakyURL.path)
+            _ = try LiveTextRequestFiles.openValidatedRequest(atPath: sneakyURL.path)
             tb.expect(false, "输入文件不在同一工作目录应被拒绝")
         } catch { tb.expect(true, "") }
 
@@ -315,7 +345,7 @@ func runLiveTextTests() -> Int {
         let badURL = sneakyDir.appendingPathComponent("bad.json")
         try LiveTextRequestFiles.writePrivateFile(try JSONEncoder().encode(sneaky), to: badURL)
         do {
-            _ = try LiveTextRequestFiles.readValidatedRequest(atPath: badURL.path)
+            _ = try LiveTextRequestFiles.openValidatedRequest(atPath: badURL.path)
             tb.expect(false, "行字节数不足的 RGBA 请求应被拒绝")
         } catch { tb.expect(true, "") }
 
@@ -326,13 +356,13 @@ func runLiveTextTests() -> Int {
         let badRectURL = sneakyDir.appendingPathComponent("badrect.json")
         try LiveTextRequestFiles.writePrivateFile(try JSONEncoder().encode(badRect), to: badRectURL)
         do {
-            _ = try LiveTextRequestFiles.readValidatedRequest(atPath: badRectURL.path)
+            _ = try LiveTextRequestFiles.openValidatedRequest(atPath: badRectURL.path)
             tb.expect(false, "宽高为 0 的 screenRect 应被拒绝")
         } catch { tb.expect(true, "") }
 
         // 相对路径请求 → 拒绝
         do {
-            _ = try LiveTextRequestFiles.readValidatedRequest(atPath: "relative/request.json")
+            _ = try LiveTextRequestFiles.openValidatedRequest(atPath: "relative/request.json")
             tb.expect(false, "相对路径应被拒绝")
         } catch { tb.expect(true, "") }
     } catch {

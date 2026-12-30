@@ -289,6 +289,98 @@ func runHotKeyApplyTests() -> Int {
         L10n.language = previousLanguage
     }
 
+    // ============================================================
+    // MARK: 7) 回滚注册结果不再被忽略：Outcome.rollbackResult / rollbackFailed
+    // ============================================================
+
+    do {
+        // 回滚成功：带回 registered，rollbackFailed = false
+        let okRollback = HotKeyApply.apply(candidate: candidate, current: old) { cfg in
+            cfg == candidate ? .failed(occupiedStatus) : .registered
+        }
+        tb.expectEqual(okRollback.rollbackResult, .registered, "回滚成功：rollbackResult = registered")
+        tb.expect(!okRollback.rollbackFailed, "回滚成功：rollbackFailed = false")
+
+        // 回滚也失败：rollbackResult 带回失败 OSStatus，rollbackFailed = true（不再静默）
+        let badRollback = HotKeyApply.apply(candidate: candidate, current: old) { cfg in
+            cfg == candidate ? .failed(occupiedStatus) : .failed(-50)
+        }
+        tb.expectEqual(badRollback.rollbackResult, .failed(-50), "回滚失败：rollbackResult 保留失败状态")
+        tb.expect(badRollback.rolledBack, "回滚失败：仍标记尝试过回滚")
+        tb.expect(badRollback.rollbackFailed, "回滚失败：rollbackFailed = true")
+        tb.expectEqual(badRollback.config, old, "回滚失败：生效配置仍是旧值")
+
+        // 成功 / 未回滚：rollbackResult = nil，rollbackFailed = false
+        let successOutcome = HotKeyApply.apply(candidate: candidate, current: old) { _ in .registered }
+        tb.expectEqual(successOutcome.rollbackResult, nil, "成功：没有回滚注册结果")
+        tb.expect(!successOutcome.rollbackFailed, "成功：rollbackFailed = false")
+        let sameConfigFailed = HotKeyApply.apply(candidate: old, current: old) { _ in .failed(occupiedStatus) }
+        tb.expectEqual(sameConfigFailed.rollbackResult, nil, "同值失败：未回滚，没有 rollbackResult")
+        tb.expect(!sameConfigFailed.rollbackFailed, "同值失败：rollbackFailed = false")
+
+        // 回滚失败文案：明确说「原快捷键也未能重新注册」，不再谎称「已恢复原快捷键」
+        let previousLanguage = L10n.language
+        L10n.language = .simplifiedChinese
+        let zhBad = HotKeyApply.failureMessage(for: candidate, rollbackFailed: true)
+        tb.expect(zhBad.contains("原快捷键也未能重新注册"), "中文回滚失败文案明示原快捷键未恢复")
+        tb.expect(!zhBad.contains("已恢复原快捷键"), "中文回滚失败文案不再说已恢复")
+        tb.expect(zhBad.contains(candidate.displayString), "中文回滚失败文案带候选快捷键")
+        tb.expect(!zhBad.contains("%@"), "中文回滚失败文案占位符已替换")
+        let zhOk = HotKeyApply.failureMessage(for: candidate)
+        tb.expect(zhOk.contains("已恢复原快捷键"), "未传 rollbackFailed 时保持原文案")
+        L10n.language = .english
+        let enBad = HotKeyApply.failureMessage(for: candidate, rollbackFailed: true)
+        tb.expect(enBad.contains("couldn't be restored either"), "英文回滚失败文案明示原快捷键未恢复")
+        tb.expect(!enBad.contains("Previous shortcut restored"), "英文回滚失败文案不再说已恢复")
+        L10n.language = previousLanguage
+
+        // HotKeyApplyFailure 携带回滚状态
+        let failure = HotKeyApplyFailure(message: zhBad, rollbackFailed: true)
+        tb.expect(failure.rollbackFailed && failure.message == zhBad, "HotKeyApplyFailure 保留文案与回滚状态")
+    }
+
+    // ============================================================
+    // MARK: 8) Carbon 热键事件校验：signature + id 都要一致
+    // ============================================================
+
+    do {
+        let sig = HotKeyEventMatch.signature
+        tb.expectEqual(sig, 0x74536874, "签名 = 'tSht'")
+        tb.expect(HotKeyEventMatch.matches(signature: sig, id: 3, expectedSignature: sig, expectedID: 3),
+                  "signature + id 一致 → 认领")
+        tb.expect(!HotKeyEventMatch.matches(signature: sig, id: 4, expectedSignature: sig, expectedID: 3),
+                  "同签名不同 id → 不认领（别的 HotKeyCenter）")
+        tb.expect(!HotKeyEventMatch.matches(signature: 0x12345678, id: 3, expectedSignature: sig, expectedID: 3),
+                  "同 id 不同签名 → 不认领（防串号）")
+        tb.expect(!HotKeyEventMatch.matches(signature: 0, id: 0, expectedSignature: sig, expectedID: 3),
+                  "签名和 id 都不一致 → 不认领")
+    }
+
+    // ============================================================
+    // MARK: 9) 热键暂停状态机：helper 暂停期间退出 → 自动恢复；正常退出不在动热键
+    // ============================================================
+
+    do {
+        var state = HotKeySuspensionState()
+        tb.expect(!state.isSuspended, "初始未暂停")
+        tb.expectEqual(state.helperDidExit(), .none, "未暂停时 helper 退出：不动热键（正常退出路径不变）")
+        tb.expectEqual(state.setSuspended(false), .none, "未暂停时重复 false：不动热键")
+        tb.expectEqual(state.setSuspended(true), .suspendAll, "helper 开始录新快捷键 → 暂停全部热键")
+        tb.expectEqual(state.setSuspended(true), .none, "暂停中重复 true：不重复 suspend")
+        tb.expectEqual(state.setSuspended(false), .resumeAll, "录完 → 恢复全部热键")
+        tb.expect(!state.isSuspended, "恢复后状态复位")
+        tb.expectEqual(state.setSuspended(false), .none, "恢复后重复 false：不重复注册")
+
+        // 关键场景：暂停期间 helper 崩溃 / 被杀 → onExit 必须触发恢复
+        tb.expectEqual(state.setSuspended(true), .suspendAll, "再次开始录制：暂停")
+        tb.expectEqual(state.helperDidExit(), .resumeAll, "暂停期间 helper 退出 → 自动恢复全部热键")
+        tb.expect(!state.isSuspended, "自动恢复后状态复位")
+        tb.expectEqual(state.helperDidExit(), .none, "恢复后再来一次退出通知：不重复注册")
+        // 恢复后还能正常再暂停 / 恢复（重新拉起 helper 录键）
+        tb.expectEqual(state.setSuspended(true), .suspendAll, "恢复后可再次暂停")
+        tb.expectEqual(state.setSuspended(false), .resumeAll, "恢复后可再次恢复")
+    }
+
     if tb.failures == 0 {
         print("✅ 热键注册失败回滚 \(tb.checks) 项断言全部通过")
     } else {

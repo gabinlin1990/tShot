@@ -40,17 +40,18 @@ struct LaunchAtLoginActions {
 /// 录屏的输出路径 / 保存行为 / 视频格式在「录屏」页配；帧率 / 清晰度 / 光标等采集参数
 /// 不在这里配——每次触发录屏时在选区旁的控制条上现选。
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
-    /// 新快捷键生效回调：返回 nil = 已注册成功；返回文案 = 全局注册失败（已回滚原配置），录制框据此红字提示
-    let onCaptureConfigChange: (HotKeyConfig) -> String?
-    let onFullScreenConfigChange: (HotKeyConfig) -> String?
-    let onWindowConfigChange: (HotKeyConfig) -> String?
-    let onRecordingConfigChange: (HotKeyConfig) -> String?
-    let onFullScreenRecordingConfigChange: (HotKeyConfig) -> String?
-    let onWindowRecordingConfigChange: (HotKeyConfig) -> String?
-    let onPinConfigChange: (HotKeyConfig) -> String?
-    let onHistoryConfigChange: (HotKeyConfig) -> String?
-    let onOCRConfigChange: (HotKeyConfig) -> String?
-    let onColorPickerConfigChange: (HotKeyConfig) -> String?
+    /// 新快捷键生效回调：返回 nil = 已注册成功；返回失败状态 = 全局注册失败（已回滚原配置；
+    /// `rollbackFailed` 表示原快捷键也没能重新注册），录制框据此红字提示
+    let onCaptureConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onFullScreenConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onWindowConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onRecordingConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onFullScreenRecordingConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onWindowRecordingConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onPinConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onHistoryConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onOCRConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
+    let onColorPickerConfigChange: (HotKeyConfig) -> HotKeyApplyFailure?
     /// 录制开始/结束通知（AppDelegate 据此 suspend / 恢复全部全局热键）
     let onRecordingStateChange: (Bool) -> Void
     let onResetToolStyles: () -> Void
@@ -205,7 +206,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         return recorder
     }
 
-    func applyHotKeyChange(_ config: HotKeyConfig, slot: HotKeySlot) -> String? {
+    func applyHotKeyChange(_ config: HotKeyConfig, slot: HotKeySlot) -> HotKeyApplyFailure? {
         switch slot {
         case .capture: return onCaptureConfigChange(config)
         case .fullScreen: return onFullScreenConfigChange(config)
@@ -262,16 +263,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
          currentOCRConfig: @escaping () -> HotKeyConfig,
          currentColorPickerConfig: @escaping () -> HotKeyConfig,
          onRecordingStateChange: @escaping (Bool) -> Void,
-         onCaptureConfigChange: @escaping (HotKeyConfig) -> String?,
-         onFullScreenConfigChange: @escaping (HotKeyConfig) -> String?,
-         onWindowConfigChange: @escaping (HotKeyConfig) -> String?,
-         onRecordingConfigChange: @escaping (HotKeyConfig) -> String?,
-         onFullScreenRecordingConfigChange: @escaping (HotKeyConfig) -> String?,
-         onWindowRecordingConfigChange: @escaping (HotKeyConfig) -> String?,
-         onPinConfigChange: @escaping (HotKeyConfig) -> String?,
-         onHistoryConfigChange: @escaping (HotKeyConfig) -> String?,
-         onOCRConfigChange: @escaping (HotKeyConfig) -> String?,
-         onColorPickerConfigChange: @escaping (HotKeyConfig) -> String?,
+         onCaptureConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onFullScreenConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onWindowConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onRecordingConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onFullScreenRecordingConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onWindowRecordingConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onPinConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onHistoryConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onOCRConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
+         onColorPickerConfigChange: @escaping (HotKeyConfig) -> HotKeyApplyFailure?,
          onResetToolStyles: @escaping () -> Void,
          launchAtLoginActions: LaunchAtLoginActions? = nil) {
         // 开机自启的读写接线：必须在建首屏（「通用」页要读登录项状态）之前就位，
