@@ -164,6 +164,44 @@ enum PinMovement {
     }
 }
 
+/// 贴图微调的点数累加器：把「1 屏幕像素 = 1 / scale 点」这种不足 1 点的步长攒成整点再改窗口。
+///
+/// 为什么必须攒：AppKit 的窗口 frame 原点是**整数点**（`NSWindow.setFrameOrigin` 对小数向下取整，
+/// 实测 2x 屏：`setFrameOrigin(x, y + 0.5)` 回读还是 `(x, y)`，`y - 0.5` 回读 `y - 1`）。
+/// 直接把 0.5pt 交给窗口的话，↑ / → 永远原地不动、↓ / ← 每次却跳 1pt（= 2 屏幕像素）——
+/// 用户看到的就是「方向键只能往下和往左」。所以这里按轴留余量，凑够整点才移窗口。
+struct PinMoveAccumulator: Equatable {
+    /// 还没凑成整点的余量（点；x / y 各轴独立，正负都可）
+    private(set) var remainder: CGPoint = .zero
+
+    /// 吃进一次位移，返回本次真正能加到窗口原点上的**整数点**位移（还没凑够整点 → `.zero`）。
+    /// 非有限输入（NaN / inf）忽略，不污染余量。
+    mutating func take(_ delta: CGPoint) -> CGPoint {
+        guard delta.x.isFinite, delta.y.isFinite else { return .zero }
+        remainder.x += delta.x
+        remainder.y += delta.y
+        let dx = Self.wholePoints(remainder.x)
+        let dy = Self.wholePoints(remainder.y)
+        remainder.x -= dx
+        remainder.y -= dy
+        return CGPoint(x: dx, y: dy)
+    }
+
+    /// 清掉余量（例如外部把窗口整点重设位置后不再沿用旧的半格）
+    mutating func reset() {
+        remainder = .zero
+    }
+
+    /// 向零取整拿到整点数；贴近下一个整点的浮点误差（1/3 这类步长连加 3 次 = 0.9999999）按整点算
+    private static func wholePoints(_ value: CGFloat) -> CGFloat {
+        let truncated = value.rounded(.towardZero)
+        let offset = value - truncated
+        if offset > 1 - 1e-9 { return truncated + 1 }
+        if offset < -(1 - 1e-9) { return truncated - 1 }
+        return truncated
+    }
+}
+
 /// 贴图图像的旋转 / 翻转操作（图像与窗口一起变，保持中心）
 enum PinImageOperation: Equatable, CaseIterable {
     case rotateLeft

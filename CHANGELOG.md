@@ -12,6 +12,14 @@
 - 测试：`Tests/Domain/ShelfStoreTests.swift` 新增 20 项断言（缓存命中返回同一 `CGImage`、revision 变化换键重解、不同 maxPixel 分键、maxPixel 0 不入缓存、FIFO 淘汰 / 重复写同键 / limit 0 / 负 limit / removeAll / 键格式），271 → 291 项；全量 93 组 / 12291 项，`bash scripts/test.sh --check-docs` 通过。
 - A/B（hooked Release，Downloads 隔离副本：10 张与真实暂存同像素尺寸的合成 PNG vs 空暂存；每 20ms 采 `phys_footprint`）：旧 `beeaad4` 启动 10 条 20.55–22.63MB（中位 20.80，启动解 10 张）/ 空 13.63–13.75MB；新分支 10 条 14.05–14.24MB（中位 14.21，启动 0 次解码）/ 空 13.92–14.06MB。模拟展开「最近截图」两次：新首次解 10 张（14.25→20.80），第二次 0 解码、footprint 不涨；旧每次展开重解（两次共 30 张）。真机真实暂存下的启动 idle 与首次展开 ~0.4s 同步解码的体感待验收线程复测。
 
+### 修复（贴图方向键 / 八向盘在 Retina 上只能往下、往左）
+
+- **现象**：贴图窗口为 key 时按方向键 / 点移动弹层八向盘，↓ 和 ← 能动，↑ 和 → 没反应。
+- **根因**：`PinWindowController.moveWindow(by:)` 直接把 `PinMovement.translation` 的位移加到 `window.frame.origin` 再 `setFrameOrigin`；位移是「1 屏幕像素 = 1 / backingScale 点」，Retina 2x 下 = 0.5pt。而 AppKit 的窗口 frame 原点是整数点，`setFrameOrigin` 对小数**向下取整**（离屏探针：`setFrameOrigin(x, 100.5)` 回读 100；`99.5` 回读 99；负坐标同样 floor）：于是 `+0.5pt` 回读原地不动（↑ / → 永远不动），`-0.5pt` 回读 −1pt（↓ / ← 每次跳 2 屏幕像素）。1x 屏步长 1pt 不受影响，所以只在 Retina 上出现。纯方向映射 / 组合 / 抵消逻辑无误（原有断言全对）。#94 真机 PIN_MOVE 钩子实测同结论（want 520.5→520 / want 519.5→519），独立最小 NSPanel 在 macOS 27.3.1 同样。
+- **修复**：新增纯逻辑 `PinMoveAccumulator`（`Domain/PinControlGeometry.swift`）：按轴留不足 1 点的余量，`take(_ delta:) -> CGPoint` 只返回能加到窗口原点上的整数点位移（向零取整并保留余量，贴近整点的浮点误差按整点，NaN / inf 忽略，`reset()` 清零）。`PinWindowController` 持有一个累加器，`moveWindow(by:)` 改为先 `take(delta)`、整点为 0 就直接返回；方向键与八向盘共用这条路径一起修好。平均每 2 次走 1pt（= 2 屏幕像素），仍是 1 物理像素 / 次的设计步长，没改成 1pt 粗步长。
+- **测试**：`Tests/Domain/PinControlTests.swift` 新增 37 项（2x 屏 ↑/→/↓/← 前一次攒着第二次 ±1pt、四方向 + 四斜向按 4 次都走 4 屏幕像素、1x 屏一步 1pt、↑↓ 抵消余量归零、斜向两轴各自攒、1/3 步长浮点误差、NaN/inf 不污染余量、reset、6 次 ↑ = 3pt；并固定「修复前 AppKit 向下取整」的前提断言）；PinControl 1065 → 1102 项，全量 95 组 / 13110 → 13147 项，`bash scripts/test.sh --check-docs` 通过。
+- 未验证：真机按键回归（按安排留给验收线程 / 收尾统一真机）；鼠标拖动、拖动柄、四角缩放不走这条路（绝对坐标，不受取整影响）。
+
 ### 改进（贴图悬浮控制条收敛：悬浮胶囊条 + 缩放 / 移动弹层，去拼凑感、保留全部能力）
 
 - **默认不显示大面板，改一条紧凑胶囊条**（`UI/PinControlPanel.swift` + `Domain/PinControlPanelLayout.swift` 重排为 188×28 胶囊）：静止时贴图上无任何常驻按钮；鼠标悬停贴图短延迟 0.18s / 点选或贴图成为 key 时，在贴图内右上角（内缩 8pt；图太小 → 图下方右对齐 → 图上方 → 夹进屏幕可见区）浮出，不改变贴图窗口大小；鼠标离开 0.25s 自动淡出（`PanelStyle.fadeOut`）并销毁，不常驻。默认从左到右只有：拖动柄 · `−` · `100%` · `+` · `↻` · 选字 · `×`。
