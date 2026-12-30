@@ -392,4 +392,8 @@ final class tShotHarnessTests: XCTestCase {
     func testPickerPresets() {
         XCTAssertEqual(runPickerPresetsTests(), 0, "色盘预设色块 / 彩虹环 / 强调色 / 布局 / 无障碍断言有失败")
     }
+
+    func testHistoryDateFormat() {
+        XCTAssertEqual(runHistoryDateFormatTests(), 0, "历史窗口日期时间格式断言有失败")
+    }
 }

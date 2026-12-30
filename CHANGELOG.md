@@ -14,6 +14,14 @@
 - 测试：`PinControlTests` 1065 → 1091 项（边框默认值 / 持久化 / clear、`PinBorder.isVisible` 四组合、右键菜单 14 项与顺序、显示 / 隐藏边框文案与 checked、中英文案、`border` 事件往返与 rawValue、旧 JSON 兼容）；`L10nTooltipTests` / `ExportDecorationTests` 译文条数同步 1071；全量 95 组 / 13136 项，`bash scripts/test.sh --check-docs` 通过。
 - 未验证（按要求不做真机、不碰 /Applications、不抢屏、不 push、不合 main）#94 验收结束后真机复核：默认无边框、关阴影后确实无细边、开「显示边框」后有 1px 描边（深浅外观）、菜单勾选与持久化重启后仍生效。
 
+### 修复（历史截图窗口的条目时间补上日期：原 `HH:mm:ss` 分不清哪天的截图）
+
+- **历史窗口网格卡片的说明行**由 `13:47:34 · 4096×2304` 改为 `2026-12-30 13:47:34 · 4096×2304`（`yyyy-MM-dd HH:mm:ss`，完整显示日期与年份：今天 / 今年 / 去年、跨天 / 跨年的条目都能一眼分清）；同一条目的无障碍标签（`AccessibilityLabels.historyEntry(time:…)`）自动带上同一串日期时间。
+- 新增 `Domain/HistoryDateFormat.swift`（纯逻辑）：`timestamp(_:timeZone:)` 输出 `yyyy-MM-dd HH:mm:ss`、`caption(_:pixelWidth:pixelHeight:timeZone:)` 输出卡片整行；固定 `en_US_POSIX` 区域 + 公历（与截图文件名 `yyyy-MM-dd HH.mm.ss`、水印 `yyyy-MM-dd` 同一套写法，不受系统语言 / 佛历·和历影响），时区默认跟随系统当前时区、可注入便于单测。`UI/HistoryWindowController.swift` 删掉原来的 `HH:mm:ss` 静态 formatter 改用 `HistoryDateFormat`（光标 / 卡片宽度不变：该格式 11pt 等宽数字最宽约 193pt，卡片标签可用宽 204pt）。
+- 只改历史截图窗口（`HistoryWindowController` 里的网格条目）；状态栏「最近截图」菜单（`AppDelegate+Menu.swift`）与缩略通知等其他时间显示未动（仍 `HH:mm:ss`，避免影响菜单宽度）。
+- 测试：新增 `Tests/Domain/HistoryDateFormatTests.swift` 18 项（日期 + 时分秒补零、零点与 23:59:59、跨天 / 跨年 / 去年 / 闰日、时区注入与 `.current` 缺省、纯 ASCII 与 19 字符、卡片说明行 `日期时间 · 宽×高`）；全量 96 组 / 13128 项（`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`、`tShot.xcodeproj/project.xcproj` 已登记），`bash scripts/test.sh --check-docs` 通过；`docs/TESTING.md` 计数与条目已同步。不涉及新文案（9 份 `L10nCatalog*` 条数不变）。
+- 未验证（按安排不做真机、不动 `/Applications`、不抢屏、不 push）：真机历史窗口里新说明行的实际观感（11pt 等宽数字在 220pt 宽卡片里是否贴边 / 截断、深 / 浅 / 增强对比度下的可读性）、VoiceOver 实读带日期的条目、中文 / 日文等语言下仍显示 `yyyy-MM-dd HH:mm:ss` 的确认。
+
 ### 性能（冷启不再为「最近截图」菜单预生成暂存缩略图：真实暂存 10 条时 idle 从 ~21–25MB 回到 ~14MB）
 
 - **根因**：`applicationDidFinishLaunching → localizeMenu() → rebuildRecentMenu()` 给暂存库每条都调 `ShelfStore.thumbnail(for:maxPixel: 72)`；`CGImageSourceCreateThumbnailAtIndex` 对 PNG 要先把整张图解出来再缩（4K 图每次约 4MB 临时大块），free 之后 malloc 的 Large/Small empty 页仍留在进程 footprint 里（10 条 ≈ +7–8MB），而 `menuNeedsUpdate` 每次展开子菜单还会整库重解一遍。
