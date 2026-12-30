@@ -122,6 +122,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/AccessibilityItems.swift \
   tShot/Domain/HistoryDateFormat.swift \
   tShot/UI/AccessibilitySupport.swift \
+  tShot/UI/DestructiveUI.swift \
   tShot/Domain/RecordingControlLayout.swift \
   tShot/Domain/SelectionToolbarPainter.swift \
   tShot/Domain/ScreenshotOutput.swift \
@@ -238,6 +239,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/ThumbnailNotificationLayout.swift \
   tShot/Domain/ThumbnailDismissState.swift \
   tShot/Domain/PanelStyle.swift \
+  tShot/Domain/DestructiveAction.swift \
   tShot/Domain/AppearanceMode.swift \
   tShot/Domain/HotKeyConflict.swift \
   tShot/Domain/HotKeyScheme.swift \
@@ -317,6 +319,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/AccessibilityElementCacheTests.swift \
   Tests/Domain/AccessibilityAuditTests.swift \
   Tests/Domain/AppearanceThemeTests.swift \
+  Tests/Domain/DestructiveStyleTests.swift \
   Tests/Capabilities/Recording/RecordingTests.swift \
   Tests/Capabilities/Recording/RecordingStartConcurrencyTests.swift \
   Tests/Capabilities/Recording/RecordingAudioTests.swift \

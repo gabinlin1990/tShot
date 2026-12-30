@@ -216,6 +216,7 @@ extension AppDelegate {
             let delete = NSMenuItem(title: L10n.t("删除", "Delete"), action: #selector(shelfDelete(_:)), keyEquivalent: "")
             delete.target = self
             delete.representedObject = entry.id
+            DestructiveUI.styleMenuItem(delete)
             submenu.addItem(delete)
 
             item.submenu = submenu
@@ -224,6 +225,7 @@ extension AppDelegate {
         recentMenu.addItem(.separator())
         let clear = NSMenuItem(title: L10n.t("清空暂存", "Clear All"), action: #selector(shelfClear), keyEquivalent: "")
         clear.target = self
+        DestructiveUI.styleMenuItem(clear)
         recentMenu.addItem(clear)
         appendHistoryItemToRecentMenu()
     }
@@ -311,7 +313,17 @@ extension AppDelegate {
     }
 
     @objc func shelfClear() {
-        guard ShelfStore().clear() else {
+        let store = ShelfStore()
+        let count = store.entries().count
+        guard count > 0 else {
+            NSSound.beep()
+            return
+        }
+        // 批量删除暂存不可恢复：先确认（取消是默认 / 回车 / Esc，危险项红色）
+        guard AlertPresentation.runDestructiveConfirmation(DestructiveConfirmations.clearShelf(count: count)) else {
+            return
+        }
+        guard store.clear() else {
             showShelfError(title: L10n.t("清空失败", "Clear failed"),
                            message: L10n.t("暂存索引或相关文件无法删除，请稍后重试。",
                                            "The shelf index or its files couldn't be removed. Try again later."))

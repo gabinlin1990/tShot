@@ -154,6 +154,8 @@ struct PinMenuItem: Equatable {
     var checked: Bool? = nil
     var isEnabled: Bool = true
     var submenu: [PinMenuItem] = []
+    /// 批量破坏性动作（如「全部关闭」）：菜单项用危险色标出；普通「关闭」不算危险
+    var isDestructive: Bool = false
 
     static let separator = PinMenuItem(kind: .separator)
 }
@@ -260,7 +262,8 @@ enum PinMenuModel {
         items.append(PinMenuItem(kind: .action(.close), title: L10n.t("关闭（⌘W）", "Close (⌘W)")))
 
         let allSubmenu: [PinMenuItem] = [
-            PinMenuItem(kind: .action(.closeAll), title: L10n.t("全部关闭（⇧⌘W）", "Close All (⇧⌘W)")),
+            PinMenuItem(kind: .action(.closeAll), title: L10n.t("全部关闭（⇧⌘W）", "Close All (⇧⌘W)"),
+                        isDestructive: true),
             PinMenuItem(kind: .action(.toggleHideAll),
                         title: c.isAllHidden
                             ? L10n.t("显示全部贴图（⌃H）", "Show All Pinned Images (⌃H)")

@@ -197,14 +197,10 @@ extension SettingsWindowController {
         cancelHotKeyRecording()
         let active = HotKeySchemeStore.activeScheme()
         guard !active.isBuiltIn else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L10n.t("删除「%@」？", "Delete “%@”?", active.name)
-        alert.informativeText = L10n.t("方案删除后不可恢复；当前会切回「轻快两键」。",
-                                       "This can't be undone. The active scheme switches back to Quick Two-Key.")
-        alert.addButton(withTitle: L10n.t("取消", "Cancel"))
-        alert.addButton(withTitle: L10n.t("删除", "Delete"))
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        // 确认框：取消在前（默认 / 回车 / Esc），删除在后并标系统危险按钮（红）
+        guard AlertPresentation.runDestructiveConfirmation(
+            DestructiveConfirmations.deleteHotKeyScheme(name: active.name)
+        ) else { return }
         // 先把键位切回内置两键（真的注册成功），再删方案
         guard activateScheme(HotKeySchemePreset.twoKey.scheme, focusFirstIssue: false) else { return }
         _ = HotKeySchemeStore.deleteUserScheme(id: active.id)

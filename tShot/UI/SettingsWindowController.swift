@@ -948,23 +948,34 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         refreshSelectionShortcutRows()
     }
 
-    /// 全部选区快捷键恢复默认（清除持久化）
+    /// 全部选区快捷键恢复默认（清除持久化）：清掉全部自定义绑定不可恢复，先确认（默认取消）
     @objc func resetAllSelectionShortcuts() {
+        guard AlertPresentation.runDestructiveConfirmation(DestructiveConfirmations.resetAllSelectionShortcuts()) else {
+            return
+        }
         shortcutRecorders.forEach { $0.cancelRecording() }
         SelectionShortcuts.resetAll()
         refreshSelectionShortcutRows()
         AccessibilityAnnouncement.post(L10n.t("已恢复默认选区快捷键", "Tool area shortcuts reset to defaults"))
     }
 
-    /// 恢复默认工具样式：清掉持久化并重置当前遮罩（经 AppDelegate 接线）；按钮短暂变「已恢复默认」
+    /// 恢复默认工具样式：清掉持久化并重置当前遮罩（经 AppDelegate 接线）；先确认（默认取消），按钮短暂变「已恢复默认」
     @objc func resetToolStyles() {
+        guard AlertPresentation.runDestructiveConfirmation(DestructiveConfirmations.resetToolStyles()) else {
+            return
+        }
         onResetToolStyles()
         guard let button = styleResetButton else { return }
-        button.title = L10n.t("已恢复默认", "Restored")
+        DestructiveUI.styleButton(button, destructive: true,
+                                  title: L10n.t("已恢复默认", "Restored"),
+                                  font: button.font)
         button.isEnabled = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak button] in
-            button?.title = L10n.t("恢复默认工具样式", "Reset tool styles")
-            button?.isEnabled = true
+            guard let button else { return }
+            DestructiveUI.styleButton(button, destructive: true,
+                                      title: L10n.t("恢复默认工具样式", "Reset tool styles"),
+                                      font: button.font)
+            button.isEnabled = true
         }
     }
 

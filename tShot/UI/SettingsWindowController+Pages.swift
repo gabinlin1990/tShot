@@ -349,14 +349,18 @@ extension SettingsWindowController {
         return label
     }
 
-    /// 圆角按钮一行（左对齐，固定尺寸）。
+    /// 圆角按钮一行（左对齐，固定尺寸）。`destructive` = 危险样式（红色文字，不抢主按钮）。
     @discardableResult
     private func addButtonRow(to builder: SettingsSectionBuilder,
                               title: String,
                               action: Selector,
                               width: CGFloat,
-                              height: CGFloat = 26) -> NSButton {
+                              height: CGFloat = 26,
+                              destructive: Bool = false) -> NSButton {
         let button = makeResetButton(title: title, action: action)
+        if destructive {
+            DestructiveUI.styleButton(button, destructive: true, title: title)
+        }
         builder.add(height: height) { section, rect in
             button.frame = NSRect(x: rect.minX, y: rect.midY - height / 2, width: width, height: height)
             section.addSubview(button)
@@ -540,6 +544,9 @@ extension SettingsWindowController {
         for button in [saveButton, renameButton, deleteButton] {
             button.font = NSFont.systemFont(ofSize: 12)
         }
+        // 删除方案是破坏性操作：危险红字（放在行末，与「存为 / 重命名」普通按钮区分）
+        DestructiveUI.styleButton(deleteButton, destructive: true, title: L10n.t("删除", "Delete"),
+                                  font: NSFont.systemFont(ofSize: 12))
         renameButton.isEnabled = !HotKeySchemeStore.isBuiltIn(id: activeID)
         deleteButton.isEnabled = !HotKeySchemeStore.isBuiltIn(id: activeID)
         self.schemeRenameButton = renameButton
@@ -933,7 +940,7 @@ extension SettingsWindowController {
                 self.styleResetButton = self.addButtonRow(
                     to: b, title: L10n.t("恢复默认工具样式", "Reset tool styles"),
                     action: #selector(self.resetToolStyles),
-                    width: 150, height: 28
+                    width: 150, height: 28, destructive: true
                 )
             },
             shortcutEditorSection(title: L10n.t("工具区快捷键 · 工具", "Tool Area Shortcuts · Tools"),
@@ -995,6 +1002,9 @@ extension SettingsWindowController {
                                                     action: #selector(self.resetAllSelectionShortcuts))
                 resetAll.controlSize = .small
                 resetAll.font = NSFont.systemFont(ofSize: 11)
+                DestructiveUI.styleButton(resetAll, destructive: true,
+                                          title: L10n.t("全部恢复默认", "Reset All"),
+                                          font: NSFont.systemFont(ofSize: 11))
                 b.add(height: rowHeight) { section, rect in
                     hint.frame = NSRect(x: rect.minX, y: rect.midY - hintHeight / 2,
                                         width: hintWidth, height: hintHeight)

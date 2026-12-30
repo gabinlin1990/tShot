@@ -16,6 +16,30 @@ enum AlertPresentation {
         return alert.runModal()
     }
 
+    /// 删除 / 清空 / 重置这类破坏性操作的统一确认框：
+    /// 取消在前（默认 / 回车 / Esc 都落在取消上），危险按钮在后并标 `hasDestructiveAction`（系统红色）。
+    /// - Returns: true = 用户明确点击了危险按钮；false = 取消 / Esc / 关闭。
+    @discardableResult
+    static func runDestructiveConfirmation(_ confirmation: DestructiveConfirmation) -> Bool {
+        if !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = confirmation.title
+        alert.informativeText = confirmation.message
+        for button in confirmation.buttons {
+            alert.addButton(withTitle: button.title)
+        }
+        if alert.buttons.indices.contains(confirmation.destructiveButtonIndex),
+           confirmation.buttons.indices.contains(confirmation.destructiveButtonIndex),
+           confirmation.buttons[confirmation.destructiveButtonIndex].role == .destructive {
+            alert.buttons[confirmation.destructiveButtonIndex].hasDestructiveAction = true
+        }
+        let response = runSafeConfirmation(alert)
+        return response == .alertSecondButtonReturn
+    }
+
     /// 危险操作确认（退出 / 结束录制）：弹窗抬到遮罩之上，且**回车与 Esc 都落到第一个「安全项」按钮**。
     ///
     /// `NSAlert` 本来把第一个按钮绑在回车（`\r`）上；之前只把它改成 `\u{1b}` 承接 Esc，

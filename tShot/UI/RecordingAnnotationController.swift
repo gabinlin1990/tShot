@@ -106,6 +106,10 @@ final class RecordingAnnotationController {
             self?.refreshCanvas()
         }
         view.onClear = { [weak self] in
+            // 清空全部标注不可恢复：先确认（取消是默认 / 回车 / Esc，危险项红色）
+            guard AlertPresentation.runDestructiveConfirmation(
+                DestructiveConfirmations.clearRecordingAnnotations()
+            ) else { return }
             self?.overlay.clearAnnotations()
             self?.refreshCanvas()
         }
@@ -413,20 +417,33 @@ private final class ToolbarView: NSView, NSViewToolTipOwner {
             }
             let hovered = hoveredPoint.map { rect.contains($0) } ?? false
             let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            let isDanger = !isActive && item == .clear
             if isActive {
                 NSColor(srgbRed: 0.94, green: 0.27, blue: 0.22, alpha: 0.92).setFill()
+                path.fill()
+            } else if isDanger {
+                // 危险项（清空全部标注）：危险色半透底 + 描边，悬停加浓（与普通工具按钮区分）
+                PanelStyle.fillDangerButton(in: rect, cornerRadius: 6, palette: palette, hovered: hovered)
             } else {
                 (hovered ? palette.buttonHoverFillColor : palette.buttonFillColor).setFill()
+                path.fill()
+                if hovered {
+                    palette.hoverBorderColor.setStroke()
+                    path.lineWidth = palette.options.increaseContrast ? 1.5 : 1
+                    path.stroke()
+                }
             }
-            path.fill()
-            if hovered && !isActive {
-                palette.hoverBorderColor.setStroke()
-                path.lineWidth = palette.options.increaseContrast ? 1.5 : 1
-                path.stroke()
+            let foreground: NSColor
+            if isActive {
+                foreground = palette.textOnAccentColor
+            } else if isDanger {
+                foreground = palette.dangerColor
+            } else {
+                foreground = palette.textPrimary
             }
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: isActive ? palette.textOnAccentColor : palette.textPrimary
+                .foregroundColor: foreground
             ]
             let text = NSAttributedString(string: title, attributes: attributes)
             let size = text.size()

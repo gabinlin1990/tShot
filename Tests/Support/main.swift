@@ -40,6 +40,7 @@ private let testRunners: [() -> Int] = [
     runAutomationCommandTests,
     runAccessibilityAuditTests,
     runAppearanceThemeTests,
+    runDestructiveStyleTests,
     runPermissionResumeTests,
     runOCRPanelLayoutTests,
     runOCRTextFormattingTests,

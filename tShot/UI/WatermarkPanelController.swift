@@ -217,7 +217,10 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
         deleteEntryButton.target = self
         deleteEntryButton.action = #selector(deleteEntry)
         deleteEntryButton.bezelStyle = .rounded
-        addRow([Cell(view: saveEntryButton), Cell(view: deleteEntryButton)], height: 24, group: .always)
+        // 删除是破坏性操作：危险红字 + 与「存为库条目…」隔开一点（放行末）
+        DestructiveUI.styleButton(deleteEntryButton, destructive: true,
+                                  title: L10n.t("删除条目", "Delete Entry"))
+        addRow([Cell(view: saveEntryButton), Cell(view: deleteEntryButton)], height: 24, group: .always, spacing: 14)
 
         // 3) 编辑区
         addSection(L10n.t("编辑", "Edit"))
@@ -863,15 +866,10 @@ final class WatermarkPanelController: NSWindowController, NSWindowDelegate, NSTe
             return
         }
         let entry = entries[index]
-        let alert = NSAlert()
-        alert.messageText = L10n.t("删除水印库条目？", "Delete this watermark?")
-        alert.informativeText = L10n.t("会从水印库里删除「%@」。已经应用到图片上的水印不受影响。",
-                                       "“%@” will be removed from the library. Watermarks already applied to images stay as they are.",
-                                       entry.name)
-        alert.addButton(withTitle: L10n.t("删除", "Delete"))
-        alert.addButton(withTitle: L10n.t("取消", "Cancel"))
-        alert.window.level = AlertPresentation.overlayLevel
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        // 确认框：取消在前（默认 / 回车 / Esc），删除在后并标系统危险按钮（红）
+        guard AlertPresentation.runDestructiveConfirmation(
+            DestructiveConfirmations.deleteWatermark(name: entry.name)
+        ) else { return }
         let remaining = library.remove(id: entry.id)
         selectedEntryID = nil
         pruneUnreferencedAssets(entries: remaining)
