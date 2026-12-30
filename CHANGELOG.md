@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.83] - 2026-12-30
+
 ### 改进（内置更新器换成独立 SwiftPM 包 AppUpdater：GitHub URL 依赖，保留 tShot 配置 / 行为 / 9 语言文案）
 
 - **背景**：更新器抽成独立仓库 [AppUpdater](https://github.com/gabinlin1990/AppUpdater)（Apache-2.0，零第三方依赖，tag `v0.1.0` @ `a6d0a66`；tRequest 已接入），本仓库的内置更新器实现删掉、改为依赖这个包，发版时一起带上。
