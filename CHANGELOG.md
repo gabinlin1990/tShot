@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 性能（冷启不再为「最近截图」菜单预生成暂存缩略图：真实暂存 10 条时 idle 从 ~21–25MB 回到 ~14MB）
+
+- **根因**：`applicationDidFinishLaunching → localizeMenu() → rebuildRecentMenu()` 给暂存库每条都调 `ShelfStore.thumbnail(for:maxPixel: 72)`；`CGImageSourceCreateThumbnailAtIndex` 对 PNG 要先把整张图解出来再缩（4K 图每次约 4MB 临时大块），free 之后 malloc 的 Large/Small empty 页仍留在进程 footprint 里（10 条 ≈ +7–8MB），而 `menuNeedsUpdate` 每次展开子菜单还会整库重解一遍。
+- **修复**：`AppDelegate.rebuildRecentMenu(includeThumbnails:)` 默认 `false`——启动与切换语言只装文字（时间 · 像素尺寸）和条目子菜单（编辑 / 贴到屏幕 / 复制 / 保存为… / 删除 / 清空暂存 / 历史截图…，点击行为与顺序不变），不解任何图；只有「最近截图」子菜单真正展开（`menuNeedsUpdate`）时才传 `true` 按需解码。新增 `ShelfStore.cachedThumbnail(for:maxPixel:)` + `ShelfThumbnailCache.shared`（线程安全 FIFO，上限 64，键 `id#revision#maxPixel`）：展开后只缓存 72px 级小位图（约十几 KB/条），同一条目同一修订再次展开直接命中缓存不重解，revision 变化（历史重编辑）自动换键。
+- 取舍：首次展开子菜单仍会同步解一遍当前暂存（约 0.4s、malloc 页残留同旧行为）；实测公开 API `malloc_zone_pressure_relief` 对这些 empty 页返回 0 回收不了，故只能把代价从启动挪到「真的要看菜单时」。不再给菜单预填缩略图后，启动 idle 与空暂存一致。
+- 测试：`Tests/Domain/ShelfStoreTests.swift` 新增 20 项断言（缓存命中返回同一 `CGImage`、revision 变化换键重解、不同 maxPixel 分键、maxPixel 0 不入缓存、FIFO 淘汰 / 重复写同键 / limit 0 / 负 limit / removeAll / 键格式），271 → 291 项；全量 93 组 / 12291 项，`bash scripts/test.sh --check-docs` 通过。
+- A/B（hooked Release，Downloads 隔离副本：10 张与真实暂存同像素尺寸的合成 PNG vs 空暂存；每 20ms 采 `phys_footprint`）：旧 `beeaad4` 启动 10 条 20.55–22.63MB（中位 20.80，启动解 10 张）/ 空 13.63–13.75MB；新分支 10 条 14.05–14.24MB（中位 14.21，启动 0 次解码）/ 空 13.92–14.06MB。模拟展开「最近截图」两次：新首次解 10 张（14.25→20.80），第二次 0 解码、footprint 不涨；旧每次展开重解（两次共 30 张）。真机真实暂存下的启动 idle 与首次展开 ~0.4s 同步解码的体感待验收线程复测。
+
 ### 功能（贴图增强：悬浮控制面板 / 系统阴影 / 标注·识别文字·从文件打开 / 选字模式 / 全局显示隐藏）
 
 - **外观改系统窗口阴影**：贴图面板不再画 1px 描边，改 `hasShadow` + `invalidateShadow` 系统阴影（圆角透明面板，移动 / 缩放 / 旋转 / 替换内容后刷新阴影）；取消阴影时补一圈 1px 细描边兜底。右键「取消阴影（H）/ 恢复阴影（H）」切换（勾选当前状态，`PinShadowStore` 持久化最后一张的设置，新贴图沿用）。

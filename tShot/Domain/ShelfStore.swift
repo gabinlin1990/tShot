@@ -79,6 +79,52 @@ struct ShelfEntry: Codable, Equatable {
     var namingContext: FileNameContext { naming ?? .empty }
 }
 
+/// 菜单小缩略图的内存缓存（线程安全，FIFO 淘汰）。
+/// 存的是 72px 级小位图（每张约十几 KB），不是原图；键 = `id#revision#maxPixel`，
+/// 条目内容更新（`revision` +1）、删除 / 清空、换条目都自然落到新键，不会读到旧图。
+final class ShelfThumbnailCache {
+    static let shared = ShelfThumbnailCache(limit: 64)
+    let limit: Int
+    private let lock = NSLock()
+    private var storage: [String: CGImage] = [:]
+    private var order: [String] = []
+
+    init(limit: Int) {
+        self.limit = max(0, limit)
+    }
+
+    static func key(id: String, revision: Int, maxPixel: Int) -> String {
+        "\(id)#\(revision)#\(maxPixel)"
+    }
+
+    var count: Int {
+        lock.lock(); defer { lock.unlock() }
+        return storage.count
+    }
+
+    func image(forKey key: String) -> CGImage? {
+        lock.lock(); defer { lock.unlock() }
+        return storage[key]
+    }
+
+    func store(_ image: CGImage, forKey key: String) {
+        guard limit > 0 else { return }
+        lock.lock(); defer { lock.unlock() }
+        if storage[key] == nil { order.append(key) }
+        storage[key] = image
+        while order.count > limit {
+            let oldest = order.removeFirst()
+            storage.removeValue(forKey: oldest)
+        }
+    }
+
+    func removeAll() {
+        lock.lock(); defer { lock.unlock() }
+        storage.removeAll()
+        order.removeAll()
+    }
+}
+
 /// 截图暂存：最近 N 张截图存在 Application Support/tShot/shelf（PNG + index.json，最新在前）。
 /// 最多保存张数存 UserDefaults（1–30，默认 10）；超出丢最旧（连文件一起删）。
 /// 纯 Foundation / CoreGraphics，可单测。
@@ -1127,6 +1173,19 @@ struct ShelfStore {
     func thumbnail(id: String, maxPixel: Int = 96) -> CGImage? {
         guard let entry = entries().first(where: { $0.id == id }) else { return nil }
         return thumbnail(for: entry, maxPixel: maxPixel)
+    }
+
+    /// 菜单等「会被反复重建」场景用的缩略图：解码一次后按 `ShelfThumbnailCache.shared` 缓存（只存 maxPixel 级小图）。
+    /// 注意：每次未命中仍会让 ImageIO 全尺寸解 PNG（4K 图临时 ~4MB 大块，释放后页留在 malloc 里直到进程退出），
+    /// **不要**在启动路径（`applicationDidFinishLaunching`）对整库调用——真实 10 条暂存会把 idle 抬高 ~7–8MB；
+    /// 等「最近截图」子菜单真正展开（`menuNeedsUpdate`）时再调。
+    func cachedThumbnail(for entry: ShelfEntry, maxPixel: Int = 72) -> CGImage? {
+        guard maxPixel > 0 else { return nil }
+        let key = ShelfThumbnailCache.key(id: entry.id, revision: entry.revision, maxPixel: maxPixel)
+        if let hit = ShelfThumbnailCache.shared.image(forKey: key) { return hit }
+        guard let thumb = thumbnail(for: entry, maxPixel: maxPixel) else { return nil }
+        ShelfThumbnailCache.shared.store(thumb, forKey: key)
+        return thumb
     }
 
     /// 删掉一条暂存（索引 + 成品 / 文档 / 源图文件）；

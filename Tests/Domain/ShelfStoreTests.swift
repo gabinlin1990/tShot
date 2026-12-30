@@ -414,6 +414,58 @@ func runShelfStoreTests() -> Int {
     tb.expect(thumbStore.thumbnail(id: thumbEntry?.id ?? "", maxPixel: 0) == nil, "maxPixel 0 → nil")
 
     // ============================================================
+    // MARK: - 菜单小缩略图缓存（启动不解码；展开时解一次后复用；容量上限）
+    // ============================================================
+
+    ShelfThumbnailCache.shared.removeAll()
+    if let thumbEntry {
+        let hit1 = thumbStore.cachedThumbnail(for: thumbEntry, maxPixel: 10)
+        let hit2 = thumbStore.cachedThumbnail(for: thumbEntry, maxPixel: 10)
+        tb.expect(hit1 != nil && hit2 != nil, "cachedThumbnail 生成成功")
+        tb.expect(hit1 === hit2, "同一条目同 revision 第二次命中缓存（同一 CGImage 对象，不重复解码）")
+        tb.expect(hit1.map { max($0.width, $0.height) <= 10 && $0.width > 0 && $0.height > 0 } == true,
+                  "cachedThumbnail 最长边 ≤ maxPixel")
+        tb.expectEqual(ShelfThumbnailCache.shared.count, 1, "共享缓存记 1 条")
+        let bumped = ShelfEntry(id: thumbEntry.id, fileName: thumbEntry.fileName, createdAt: thumbEntry.createdAt,
+                                pixelWidth: thumbEntry.pixelWidth, pixelHeight: thumbEntry.pixelHeight,
+                                pointWidth: thumbEntry.pointWidth, pointHeight: thumbEntry.pointHeight,
+                                revision: thumbEntry.revision + 1)
+        let hit3 = thumbStore.cachedThumbnail(for: bumped, maxPixel: 10)
+        tb.expect(hit3 != nil && hit3 !== hit1, "revision 变 → 换键重新解码（不复用旧缩略图）")
+        tb.expectEqual(ShelfThumbnailCache.shared.count, 2, "新旧 revision 各记一条")
+        tb.expect(thumbStore.cachedThumbnail(for: thumbEntry, maxPixel: 0) == nil, "maxPixel 0 → nil 不入缓存")
+        tb.expectEqual(ShelfThumbnailCache.shared.count, 2, "maxPixel 0 不污染缓存")
+        tb.expect(thumbStore.cachedThumbnail(for: thumbEntry, maxPixel: 16) != nil, "不同 maxPixel 单独成键")
+        tb.expectEqual(ShelfThumbnailCache.shared.count, 3, "不同 maxPixel 各记一条")
+    } else {
+        tb.expect(false, "cachedThumbnail 测试需要 thumbEntry")
+    }
+    ShelfThumbnailCache.shared.removeAll()
+    tb.expectEqual(ShelfThumbnailCache.shared.count, 0, "removeAll 清空共享缓存")
+
+    // 缓存类本身：FIFO 淘汰 / 重复写同键不重复占位 / limit 0 不存 / 键格式
+    let shelfThumbCache = ShelfThumbnailCache(limit: 2)
+    let shelfThumbCacheImage = shMakeImage(width: 8, height: 8, seed: 3)
+    tb.expectEqual(ShelfThumbnailCache.key(id: "id-1", revision: 3, maxPixel: 72), "id-1#3#72",
+                   "缓存键 = id#revision#maxPixel")
+    shelfThumbCache.store(shelfThumbCacheImage, forKey: "a")
+    shelfThumbCache.store(shelfThumbCacheImage, forKey: "b")
+    shelfThumbCache.store(shelfThumbCacheImage, forKey: "a")
+    tb.expectEqual(shelfThumbCache.count, 2, "重复写同键不重复占位")
+    shelfThumbCache.store(shelfThumbCacheImage, forKey: "c")
+    tb.expectEqual(shelfThumbCache.count, 2, "超过容量上限 → 只留 limit 条")
+    tb.expect(shelfThumbCache.image(forKey: "a") == nil, "最旧的键被淘汰")
+    tb.expect(shelfThumbCache.image(forKey: "b") === shelfThumbCacheImage
+              && shelfThumbCache.image(forKey: "c") === shelfThumbCacheImage, "后写入的留下")
+    shelfThumbCache.removeAll()
+    tb.expectEqual(shelfThumbCache.count, 0, "removeAll 清空")
+    tb.expect(shelfThumbCache.image(forKey: "b") == nil, "清空后查不到")
+    let shelfZeroCache = ShelfThumbnailCache(limit: 0)
+    shelfZeroCache.store(shelfThumbCacheImage, forKey: "x")
+    tb.expectEqual(shelfZeroCache.count, 0, "limit 0 不存任何条目")
+    tb.expect(ShelfThumbnailCache(limit: -5).limit == 0, "负 limit 夹到 0")
+
+    // ============================================================
     // MARK: - 可编辑文档（CaptureDocument）持久化 / 历史更新 / 清理
     // ============================================================
 
