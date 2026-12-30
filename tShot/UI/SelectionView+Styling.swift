@@ -488,6 +488,8 @@ extension SelectionView {
             pinToScreen()
         case .ocr:
             triggerOCR()
+        case .liveText:
+            triggerLiveText()
         case .longCapture:
             longCapture()
         case .save:

@@ -30,6 +30,15 @@ if RecordHelper.shouldRun() {
     RecordHelper.runAsHelperAndExit()
 }
 
+// 选字 helper 子进程入口：必须在主进程的 NSApplication 初始化之前
+// （helper 只跑一次选字面板：自己起一个 accessory 的 NSApplication，建无边框面板 + VisionKit Live Text 覆盖层，
+// 用户复制 / Esc / 点外面 / 空闲超时后退出，VisionKit 的进程内缓存随进程退出整块回收）
+if LiveTextHelper.shouldRun() {
+    MainActor.assumeIsolated {
+        LiveTextHelper.runAsHelperAndExit()
+    }
+}
+
 // 界面 helper 子进程入口：必须在主进程的 NSApplication 初始化之前
 // （helper 只跑设置窗 / 历史窗 / 首次引导 / OCR 结果面板这四个标准 AppKit 控件窗口：
 // 自己起一个 accessory 的 NSApplication，不建 AppDelegate / 状态栏 / 热键）

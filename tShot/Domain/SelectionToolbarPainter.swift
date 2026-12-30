@@ -99,6 +99,10 @@ enum SelectionToolbarPainter {
         drawIconButtonBackground(layout.ocrRect, isHovered: state.hoveredItem == .ocr, palette: palette)
         drawSymbol("text.viewfinder", in: layout.ocrRect, color: palette.textPrimary)
 
+        // 右侧：选字按钮（系统 Live Text，图标 text.cursor，选区后直接拖选文字）
+        drawIconButtonBackground(layout.liveTextRect, isHovered: state.hoveredItem == .liveText, palette: palette)
+        drawSymbol("text.cursor", in: layout.liveTextRect, color: palette.textPrimary)
+
         // 右侧：长截图按钮（图标：竖长页面 + 向下箭头，表示「整页滚着截」）
         drawIconButtonBackground(layout.longCaptureRect, isHovered: state.hoveredItem == .longCapture, palette: palette)
         drawLongCaptureIcon(in: layout.longCaptureRect, color: palette.textPrimary)

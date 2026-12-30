@@ -18,6 +18,7 @@ enum SelectionToolbarItem: Equatable {
     case redo                       // 重做
     case pin                        // 贴图（把选区钉在屏幕上）
     case ocr                        // 识别选区文字（本地 Vision）
+    case liveText                   // 选字（系统 Live Text，短命 helper 子进程）
     case watermark                  // 水印（按图独立：文字 / 图片，平铺或单条）
     case longCapture                // 长截图（进入滚动监测 + 实时拼接预览）
     case save                       // 保存 PNG 到本地
@@ -40,9 +41,9 @@ enum SelectionToolbarMetrics {
     static let sliderTrackWidth: CGFloat = 110
     static let sliderTrackHeight: CGFloat = 4
     static let sliderValueWidth: CGFloat = 34
-    /// 右侧按钮（水印 / 贴图 / OCR / 长截图 / 撤销 / 重做 / 保存 / 确认）统一宽度；窄屏时收到 `minToolWidth`
+    /// 右侧按钮（水印 / 贴图 / OCR / 选字 / 长截图 / 撤销 / 重做 / 保存 / 确认）统一宽度；窄屏时收到 `minToolWidth`
     static let rightButtonWidth: CGFloat = 30
-    static let rightButtonCount = 8
+    static let rightButtonCount = 9
     static let rightButtonsGap: CGFloat = 4
     static let rightBlockLeftGap: CGFloat = 16
     static let fontButtonWidth: CGFloat = 88
@@ -79,6 +80,7 @@ struct SelectionToolbarLayout {
     let watermarkRect: CGRect       // 第一行右侧：水印（打开水印配置面板）
     let pinRect: CGRect             // 第一行右侧：贴图（钉在屏幕上）
     let ocrRect: CGRect             // 第一行右侧：文字识别（OCR）
+    let liveTextRect: CGRect        // 第一行右侧：选字（系统 Live Text）
     let longCaptureRect: CGRect     // 第一行右侧：长截图
     let undoRect: CGRect            // 第一行右侧：撤销
     let redoRect: CGRect            // 第一行右侧：重做
@@ -110,7 +112,7 @@ struct SelectionToolbarLayout {
         let showsSlider = !(styleKind == .mosaic && redactionStyle == .solidFill)
         let edge = SelectionToolbarMetrics.edge
 
-        // 右侧 8 个按钮（水印 / 贴图 / OCR / 长截图 / 撤销 / 重做 / 保存 / 确认）统一同宽：
+        // 右侧 9 个按钮（水印 / 贴图 / OCR / 选字 / 长截图 / 撤销 / 重做 / 保存 / 确认）统一同宽：
         // 默认 30，屏幕实在放不下时和工具按钮一起收窄到 minToolWidth
         let rightButtonCount = SelectionToolbarMetrics.rightButtonCount
         func rightBlockWidth(buttonWidth: CGFloat) -> CGFloat {
@@ -200,7 +202,7 @@ struct SelectionToolbarLayout {
             cursorX += toolWidth + SelectionToolbarMetrics.toolSpacing
         }
 
-        // 第一行右侧：✓ 确认在最右，保存是它左边（从右数第二个），再往左是重做、撤销、长截图、OCR、贴图、水印
+        // 第一行右侧：✓ 确认在最右，保存是它左边（从右数第二个），再往左是重做、撤销、长截图、选字、OCR、贴图、水印
         let rightButtonWidthHere = rightButtonWidth
         func rightRect(after rightEdge: CGFloat) -> CGRect {
             CGRect(x: rightEdge - SelectionToolbarMetrics.rightButtonsGap - rightButtonWidthHere,
@@ -214,7 +216,8 @@ struct SelectionToolbarLayout {
         let redoRect = rightRect(after: saveRect.minX)
         let undoRect = rightRect(after: redoRect.minX)
         let longCaptureRect = rightRect(after: undoRect.minX)
-        let ocrRect = rightRect(after: longCaptureRect.minX)
+        let liveTextRect = rightRect(after: longCaptureRect.minX)
+        let ocrRect = rightRect(after: liveTextRect.minX)
         let pinRect = rightRect(after: ocrRect.minX)
         let watermarkRect = rightRect(after: pinRect.minX)
 
@@ -328,6 +331,7 @@ struct SelectionToolbarLayout {
             watermarkRect: watermarkRect,
             pinRect: pinRect,
             ocrRect: ocrRect,
+            liveTextRect: liveTextRect,
             longCaptureRect: longCaptureRect,
             undoRect: undoRect,
             redoRect: redoRect,
@@ -345,6 +349,7 @@ struct SelectionToolbarLayout {
         if pinRect.contains(point) { return .pin }
         if watermarkRect.contains(point) { return .watermark }
         if ocrRect.contains(point) { return .ocr }
+        if liveTextRect.contains(point) { return .liveText }
         if longCaptureRect.contains(point) { return .longCapture }
         for (index, rect) in toolRects.enumerated() where rect.contains(point) {
             guard tools.indices.contains(index) else { continue }
@@ -408,6 +413,7 @@ struct SelectionToolbarLayout {
         case .pin: return pinRect
         case .watermark: return watermarkRect
         case .ocr: return ocrRect
+        case .liveText: return liveTextRect
         case .longCapture: return longCaptureRect
         case .save: return saveRect
         case .confirm: return confirmRect

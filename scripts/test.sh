@@ -217,6 +217,11 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/OCRDocumentFlow.swift \
   tShot/Domain/OCRImageBox.swift \
   tShot/Domain/CGImageCompactCopy.swift \
+  tShot/Domain/LiveTextHelperMessages.swift \
+  tShot/Domain/LiveTextSession.swift \
+  tShot/Domain/LiveTextPanelLayout.swift \
+  tShot/Domain/LiveTextRequestFiles.swift \
+  tShot/UI/LiveTextHelperClient.swift \
   Tests/Domain/GeometryTests.swift \
   Tests/Domain/AnnotationSessionTests.swift \
   Tests/Domain/HistoryTests.swift \
@@ -308,6 +313,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Capabilities/OCR/OCRTextFormattingTests.swift \
   Tests/Capabilities/OCR/OCRPanelOptionsTests.swift \
   Tests/Capabilities/OCR/OCRPanelConvergeTests.swift \
+  Tests/Domain/LiveTextTests.swift \
   Tests/Domain/WatermarkTests.swift \
   Tests/Domain/FontCatalogTests.swift \
   Tests/Support/main.swift \
