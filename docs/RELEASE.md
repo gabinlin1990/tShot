@@ -3,6 +3,28 @@
 > 返回 [README](../README.md) · 其他文档：[开发指南](DEVELOPMENT.md) · [测试](TESTING.md)
 > 发版流程与发版说明规范见项目 skill：[`.opencode/skills/release/SKILL.md`](../.opencode/skills/release/SKILL.md)
 
+## 双变体（direct / store）
+
+同一份代码、单 target、同一个 bundle id `io.github.gabinlin1990.tshot`，靠编译条件与 entitlements 出两个变体（细节见 [SANDBOX.md](SANDBOX.md)）：
+
+| | **direct**（默认） | **store** |
+|---|---|---|
+| 用途 | 非沙盒直发（GitHub / Gitee Releases，现有渠道） | App Store 沙盒版（为以后上架准备） |
+| 打包命令 | `bash scripts/make-release.sh --variant direct ...`（省略 `--variant` 即 direct） | `bash scripts/make-release.sh --variant store` |
+| 构建设置 | `ENABLE_APP_SANDBOX=NO` + `Config/tShot.direct.entitlements`（空 dict，无 app-sandbox） | 默认沙盒 + `tShot.entitlements`（app-sandbox、无 `network.client`）+ 编译条件 `TSHOT_STORE` |
+| 自更新 | 保留（AppUpdater + `build/release/appcast.json`，feed 渠道不变） | 编译期整体裁剪（`UpdateSupport` / `UpdateConfig` / `UpdateTexts` 不编译；菜单 / 设置 / UIHelper / 自动检查入口都 `#if !TSHOT_STORE`） |
+| 联网权限 | 无沙盒限制；更新器只访问 GitHub / Gitee 公开 Release | 无 `network.client`（store 版零联网入口） |
+| 产物 | `build/release/tShot-<版本>.zip` + `build/release/appcast.json` | `build/store-release/tShot-<版本>-store.zip`（不生成 appcast） |
+| 发布 | `release.sh` 提交 / tag / 推 GitHub + Gitee 镜像 | 不发布：`release.sh --variant store` 自动强制 `--skip-publish`（只本地打包） |
+| 签名 | 默认 Apple Development（Team `47P7D42GZW`，TCC 保留）；以后可 `TSHOT_SIGN_IDENTITY="Developer ID Application" ...` + 公证 | 默认 Apple Distribution（`TSHOT_STORE_SIGN_IDENTITY` 可覆盖；本地验证可 `TSHOT_ADHOC=1`） |
+
+- 打包后脚本会自检签名：两变体都断言无 `get-task-allow`、带 Hardened Runtime；direct 断言**无** `app-sandbox`；store 断言**有** `app-sandbox`、**无** `network.client`、二进制无 `UpdateSupport/UpdateConfig/UpdateTexts` 符号且无 appcast / 更新源字符串。
+- `scripts/release.conf` 按 `VARIANT`（`--variant` / 环境变量，默认 direct）切 `BUILD_CMD` 与 `RELEASE_ASSETS`；`scripts/release.sh --variant direct|store` 把变体传下去。`bash scripts/release.sh --dry-run --variant store` 可只预览计划（不改文件）。
+- `scripts/test.sh` 会用 direct 与 store 两套编译条件各跑一遍 `swiftc -typecheck`（`-D TSHOT_STORE`），`Tests/Domain/AppVariantTests.swift` 静态校验 entilements / Info.plist / 脚本 / 编译裁剪。
+- **store 上架（TODO，尚未实现脚本）**：等 App Store 证书到位后用 Xcode Organizer（Archive → Distribute App → App Store Connect）或
+  `xcodebuild archive -project tShot.xcodeproj -scheme tShot -configuration Release -archivePath build/tShot.xcarchive`（需先注入 store 的构建覆盖：`ENABLE_APP_SANDBOX=YES`、`CODE_SIGN_ENTITLEMENTS` 绝对路径指向 `tShot.entitlements`、`SWIFT_ACTIVE_COMPILATION_CONDITIONS=TSHOT_STORE`）
+  → `xcodebuild -exportArchive -archivePath build/tShot.xcarchive -exportOptionsPlist ExportOptions.plist -exportPath build/store-export`（`method` 用 `app-store-connect`）→ Transporter / `xcrun altool` 上传。提交前仍需 App Store Connect 物料与 TestFlight。
+
 ## 0) 发版说明（唯一出处）
 
 用户看到的所有更新说明（GitHub Release 正文、App 内更新弹窗、`appcast.json` 的 `notes` / `history`）都来自
@@ -26,11 +48,11 @@ bash scripts/release.sh             # 默认 patch 递增；新功能可 --bump 
 3. 跑 `scripts/test.sh --check-docs`（跑全部断言，并校验 `docs/TESTING.md` 的测试组 / 断言计数与实际一致；不一致直接中止发版）
 4. 更新版本号（`MARKETING_VERSION`）与构建号（`CURRENT_PROJECT_VERSION` +1）
 5. 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档为 `## [x.y.z] - 日期`（顶部保留新的空 `[Unreleased]` 供下次填写）
-6. 调 `scripts/make-release.sh --notes-file ...` 打包 Release zip 并生成 `appcast.json`
+6. 调 `scripts/make-release.sh --variant <direct|store> --notes-file ...` 打包 Release（默认 direct：zip + `appcast.json`；store 只本地 zip、自动跳过后面的发布）
 7. 提交 `release: vX.Y.Z（简述）`、打 tag `vX.Y.Z`、`git push`、`gh release create` 上传 zip 与 `appcast.json`
 8. 若配置了 `GITEE_REPO`：同步 `git push` 分支与 tag 到 Gitee，并创建同 tag / 标题 / 发版说明的 Gitee Release、上传同样的资产
 
-常用选项：`--skip-test`、`--skip-publish`（只本地打包 / 提交 / 打 tag）、`--title`、`--config`、`--yes`。
+常用选项：`--skip-test`、`--skip-publish`（只本地打包 / 提交 / 打 tag）、`--variant direct|store`、`--title`、`--config`、`--yes`。store 变体一律强制 `--skip-publish`（不推 GitHub / Gitee、不建 Release）。
 
 ### 通用脚本 + 项目配置
 
@@ -84,13 +106,18 @@ swift scripts/appcast-sign.swift generate-key "$HOME/.config/tshot/appcast-signi
 `scripts/make-release.sh` 负责 tShot 特有的构建与 appcast：
 
 ```bash
-bash scripts/make-release.sh --notes-file <当前版本说明.md>
+bash scripts/make-release.sh --notes-file <当前版本说明.md>          # 默认 direct
+bash scripts/make-release.sh --variant direct --notes-file <说明.md>
+bash scripts/make-release.sh --variant store                         # 只本地打包 store zip
 # 兼容旧用法：bash scripts/make-release.sh "这一版的更新说明"
 ```
 
-输出：
-- `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；Apple Development 签名保留 TCC 授权；已关闭基础 entitlements 注入去掉 `get-task-allow` 并启用 Hardened Runtime，打包脚本断言签名 flags 带 runtime 且无 `get-task-allow`；设 `TSHOT_ADHOC=1` 退回 ad-hoc）
+输出（direct）：
+- `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；Apple Development 签名保留 TCC 授权；`Config/tShot.direct.entitlements` 无 app-sandbox；已关闭基础 entitlements 注入去掉 `get-task-allow` 并启用 Hardened Runtime，打包脚本断言签名 flags 带 runtime、无 `get-task-allow`、无 `app-sandbox`；设 `TSHOT_ADHOC=1` 退回 ad-hoc）
 - `build/release/appcast.json`（`version` / `minOS` / `zipURL` / `zipMirrors` / `sha256` / `notes` / `history` / `signature`；`zipMirrors` 在配置了 `GITEE_REPO` 时写入 Gitee 同版本 zip 地址，`history` 从 `docs/RELEASE_NOTES.md` 已归档版本生成，`signature` 由私钥签名）
+
+输出（store）：
+- `build/store-release/tShot-<版本>-store.zip`（Release 通用二进制；`tShot.entitlements`：`app-sandbox`、无 `network.client`；`-D TSHOT_STORE` 编译裁剪更新器；断言无 `get-task-allow`、Hardened Runtime、有 `app-sandbox`、无 `network.client`、无更新器符号 / 更新源字符串；不生成 appcast、不发布）
 
 ## 2) 手动发版（备用 / 网页上传）
 
@@ -106,7 +133,7 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 
 > 没在 `tShot.entitlements` 之外的构建：`make-release.sh` 用 ad-hoc 时 `CODE_SIGN_IDENTITY="-"`，不要改成 `CODE_SIGNING_ALLOWED=NO`，否则沙盒 entitlements 不入包。
 
-## 3) 自建更新器（AppUpdater 包，GitHub / Gitee 多源）
+## 3) 自建更新器（AppUpdater 包，GitHub / Gitee 多源；仅 direct 变体）
 
 更新逻辑（appcast 解析与 Ed25519 验签、多源竞速、多镜像下载 + SHA-256、zip 清单检查、ditto 解压与代码签名校验、原位替换安装 / 备份 / 回滚、提醒偏好、全部面板 / 弹窗 / 设置区组件）已抽成独立 SwiftPM 包 **AppUpdater**（`https://github.com/gabinlin1990/AppUpdater`，Apache-2.0，零第三方依赖，当前 `0.1.0`）；tShot 的 Xcode 工程按 GitHub URL 依赖它（`up-to-next-major-version: 0.1.0`，`tShot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` 锁定修订）。tShot 侧只剩：
 
@@ -132,6 +159,7 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 - 任何失败都提供「打开发布页」降级入口；沙盒下需要 `com.apple.security.network.client`（已加在 `tShot.entitlements`，只用于更新检查 / 下载）
 - 发版脚本 / 测试注意：`scripts/test.sh` 的 typecheck 需要 AppUpdater 包模块，首次或依赖变化时会调用 `xcodebuild -resolvePackageDependencies`（联网拉包，之后缓存到 `build/.build-tests/spm`）；`make-release.sh` / `release.sh` 的 `xcodebuild` 构建同样会解析这个 Swift Package 依赖（离线机器需先联网解析一次，`Package.resolved` 已入库锁定 0.1.0）
 - 相关代码：`tShot/Domain/UpdateConfig.swift`、`tShot/Domain/UpdateTexts.swift`、`tShot/App/UpdateSupport.swift`；单测 `Tests/Domain/UpdateSupportTests.swift`（包内单测见 AppUpdater 仓库）
+- **store 变体没有更新器**：`tShot/App/UpdateSupport.swift`、`tShot/Domain/UpdateConfig.swift`、`tShot/Domain/UpdateTexts.swift` 整文件包在 `#if !TSHOT_STORE` 里；菜单「检查更新…」（`AppDelegate` / `AppDelegate+Menu`）、启动自动检查（`AppDelegate`）、设置「更新」分区（`SettingsWindowController+Pages` / `SettingsWindowController`）、UIHelper `.checkForUpdates` 转发（`UIHelper` / `UIHelperMessages` / `AppDelegate+UIHelper`）全部 `#if !TSHOT_STORE`，store 二进制不含这些入口与更新源字符串（`make-release.sh --variant store` 会断言）。单实例保护改用本地 `SingleInstanceGuard`，两个变体都不再依赖 AppUpdaterCore。
 
 ### 本地调试更新器
 
@@ -143,6 +171,6 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 
 ## 4) 用户安装
 
-发布包使用 Apple Development 证书签名（已启用 Hardened Runtime、无 `get-task-allow`；仍未公证），同一签名身份下的更新会保留「屏幕录制」等 TCC 授权。
+发布包（direct 变体）使用 Apple Development 证书签名（已启用 Hardened Runtime、无 `get-task-allow`；仍未公证），同一签名身份下的更新会保留「屏幕录制」等 TCC 授权。direct 版非沙盒：默认保存目录为桌面，首次写桌面 / 文稿 / 下载会走系统文件夹授权（`Config/Info.plist` 已配 `NSDesktopFolderUsageDescription` / `NSDocumentsFolderUsageDescription` / `NSDownloadsFolderUsageDescription`）。store 变体不上 GitHub / Gitee Release，只作为 App Store 提交素材（沙盒 + 无更新器 + 无网络权限）。
 用户从 Releases 下载 zip 解压后，把 `tShot.app` 拖进「应用程序」；首次打开如果被 Gatekeeper 拦下，
 在 Finder 里「右键 → 打开」或在系统设置 → 隐私与安全性里点「仍要打开」确认一次即可。

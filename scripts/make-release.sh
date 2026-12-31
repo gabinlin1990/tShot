@@ -1,34 +1,61 @@
 #!/bin/bash
-# 打 Release 包 + 生成 appcast.json（自建更新器用）。
-# 用法: bash scripts/make-release.sh --notes-file <当前版本更新说明.md>
-#       或 bash scripts/make-release.sh ["更新说明"]（兼容旧用法）
-# 产物: build/release/tShot-<版本>.zip、build/release/appcast.json
+# 打 Release 包（direct / store 双变体，共用同一个 bundle id）。
+# 用法: bash scripts/make-release.sh [--variant direct|store] --notes-file <当前版本更新说明.md>
+#       或 bash scripts/make-release.sh [--variant direct|store] ["更新说明"]（兼容旧用法）
+#       省略 --variant 时读环境变量 VARIANT，仍为空则默认 direct（现有发版流程不变）。
+# 变体:
+#   direct（默认，非沙盒直发）: 签名用 Config/tShot.direct.entitlements（无 app-sandbox，ENABLE_APP_SANDBOX=NO），
+#          保留 AppUpdater 自更新。产物 build/release/tShot-<版本>.zip + build/release/appcast.json
+#          （GitHub / Gitee 发布渠道照旧；签名默认 Apple Development，以后可换 Developer ID）。
+#   store（App Store，沙盒）: 签名用 tShot.entitlements（app-sandbox、无 network.client），编译注入
+#          -D TSHOT_STORE（更新器入口在编译期整体裁剪：菜单 / 设置 / UIHelper / 自动检查都没有）。
+#          只本地打包出 build/store-release/tShot-<版本>-store.zip，不生成 appcast、不发布 GitHub/Gitee。
+#          release.sh --variant store 也只做本地打包（强制 skip-publish）。
 # 更新说明 / appcast history 的唯一出处：docs/RELEASE_NOTES.md（面向用户，功能 / 修复 / 优化）
-# 签名: 默认用 Apple Development 证书（个人团队，Team 47P7D42GZW）签名 —— TCC 授权按「identifier + 证书」
-#       记录，换版本重建后仍然有效（不再每次更新都要重新授权屏幕录制）。
-#       正式发布包关闭基础 entitlements 注入（CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO），去掉开发签名自动加的
+# 签名: 正式发布包关闭基础 entitlements 注入（CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO），去掉开发签名自动加的
 #       get-task-allow；Hardened Runtime 由工程 Release 配置 ENABLE_HARDENED_RUNTIME=YES 打开（无 JIT/第三方
-#       dylib/脚本注入，无需额外 runtime exception）。打包前会断言产物无 get-task-allow 且带 runtime flag，
+#       dylib/脚本注入，无需额外 runtime exception）。打包前会断言产物无 get-task-allow、带 runtime flag，
+#       并断言变体对应的 entitlements（direct 无 app-sandbox；store 有 app-sandbox 且无 network.client），
 #       不满足直接非 0 退出，防止回归。
-#       可用 TSHOT_SIGN_IDENTITY / TSHOT_DEVELOPMENT_TEAM 覆盖；设 TSHOT_ADHOC=1 退回 ad-hoc 签名。
+#       可用 TSHOT_SIGN_IDENTITY / TSHOT_DEVELOPMENT_TEAM 覆盖；store 可用 TSHOT_STORE_SIGN_IDENTITY 单独覆盖
+#       （默认 Apple Distribution）；设 TSHOT_ADHOC=1 退回 ad-hoc 签名。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PROJECT_NAME="${PROJECT_NAME:-tShot}"
+VARIANT="${VARIANT:-direct}"
+NOTES=""
+NOTES_SET=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --variant) [ -n "${2:-}" ] || { echo "--variant 需要一个值（direct|store）" >&2; exit 2; }; VARIANT="$2"; shift 2 ;;
+    --variant=*) VARIANT="${1#*=}"; shift ;;
+    --notes-file)
+      [ -n "${2:-}" ] && [ -f "$2" ] || { echo "找不到更新说明文件：${2:-}" >&2; exit 1; }
+      NOTES="$(cat "$2")"; NOTES_SET=1; shift 2 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    *)
+      if [ "$NOTES_SET" = "0" ] && [ -z "$NOTES" ]; then
+        NOTES="$1"; NOTES_SET=1; shift
+      else
+        echo "未知参数：$1（--help 查看用法）" >&2; exit 2
+      fi ;;
+  esac
+done
+case "$VARIANT" in
+  direct|store) ;;
+  *) echo "错误：未知变体 --variant $VARIANT（可选 direct | store）" >&2; exit 2 ;;
+esac
+echo "==> 变体: $VARIANT"
+
 REPO="${TSHOT_REPO:-gabinlin1990/tShot}"
-# Gitee 镜像仓库（release.sh 会 export GITEE_REPO；单独跑本脚本时从 release.conf 读）
-if [ -z "${GITEE_REPO:-}" ] && [ -f scripts/release.conf ]; then
+# Gitee 镜像仓库（release.sh 会 export GITEE_REPO；单独跑本脚本时从 release.conf 读；store 版不发布，不需要）
+if [ "$VARIANT" = "direct" ] && [ -z "${GITEE_REPO:-}" ] && [ -f scripts/release.conf ]; then
   # 读配置失败不能静默：否则 appcast 少了 zipMirrors / 下载镜像地址，用户看不出哪里不对
   if ! GITEE_REPO="$(. scripts/release.conf >/dev/null 2>&1; printf '%s' "${GITEE_REPO:-}")"; then
     echo "错误：读取 scripts/release.conf 的 GITEE_REPO 失败（appcast 会缺 Gitee 镜像地址）" >&2
     exit 1
   fi
-fi
-if [ "${1:-}" = "--notes-file" ]; then
-  [ -n "${2:-}" ] && [ -f "$2" ] || { echo "找不到更新说明文件：${2:-}" >&2; exit 1; }
-  NOTES="$(cat "$2")"
-else
-  NOTES="${1:-}"
 fi
 
 # grep 找不到时 pipefail 会让整条管道失败 → 兜成空串，由下面的非空校验报错（否则静默退出无提示）
@@ -45,33 +72,71 @@ if [ ! -x "$XCODE_DEV/usr/bin/xcodebuild" ]; then
   exit 1
 fi
 
-SIGN_IDENTITY="${TSHOT_SIGN_IDENTITY:-Apple Development}"
+if [ "$VARIANT" = "store" ]; then
+  DD_DIR="build/dd-store"
+  OUT_DIR="build/store-release"
+  ZIP_NAME="tShot-${VER}-store.zip"
+  DEFAULT_SIGN_IDENTITY="Apple Distribution"
+  if [ -n "${TSHOT_STORE_SIGN_IDENTITY:-}" ]; then DEFAULT_SIGN_IDENTITY="$TSHOT_STORE_SIGN_IDENTITY"; fi
+else
+  DD_DIR="build/dd"
+  OUT_DIR="build/release"
+  ZIP_NAME="tShot-${VER}.zip"
+  DEFAULT_SIGN_IDENTITY="Apple Development"
+fi
+SIGN_IDENTITY="${TSHOT_SIGN_IDENTITY:-$DEFAULT_SIGN_IDENTITY}"
 SIGN_TEAM="${TSHOT_DEVELOPMENT_TEAM:-47P7D42GZW}"
 if [ "${TSHOT_ADHOC:-0}" = "1" ]; then
   SIGN_IDENTITY="-"; SIGN_TEAM=""; STYLE=Manual; EXTRA_SIGN="CODE_SIGNING_ALLOWED=YES"
-  echo "==> 编译 Release（通用二进制 arm64 + x86_64，ad-hoc 签名）"
+  echo "==> 编译 Release（$VARIANT 变体，通用二进制 arm64 + x86_64，ad-hoc 签名）"
 else
   STYLE=Automatic; EXTRA_SIGN=""
-  echo "==> 编译 Release（通用二进制 arm64 + x86_64，Apple Development 签名，Team ${SIGN_TEAM}）"
+  echo "==> 编译 Release（$VARIANT 变体，通用二进制 arm64 + x86_64，${SIGN_IDENTITY} 签名，Team ${SIGN_TEAM}）"
+fi
+# 变体差异用命令行构建设置覆盖（工程默认 = 现有沙盒版，Debug / 测试不变）：
+#   direct: 关沙盒 + Config/tShot.direct.entitlements（不注入 TSHOT_STORE → 更新器照常编译）
+#   store: 沙盒 + tShot.entitlements（无 network.client）+ TSHOT_STORE（编译期裁剪更新器）
+# 注意：命令行设置会一并作用到 SwiftPM 包目标（AppUpdaterCore 等）；CODE_SIGN_ENTITLEMENTS 必须传
+# **绝对路径**（相对路径会被包目标按自己的目录解析而找不到文件）；变体 entitlements 只由主 target 实际使用。
+ROOT_DIR="$(pwd)"
+if [ "$VARIANT" = "store" ]; then
+  ENTITLEMENTS_PATH="${ROOT_DIR}/tShot.entitlements"
+  VARIANT_ARGS=(
+    CODE_SIGN_ENTITLEMENTS="$ENTITLEMENTS_PATH"
+    ENABLE_APP_SANDBOX="YES"
+    ENABLE_USER_SELECTED_FILES="readwrite"
+    REGISTER_APP_GROUPS="YES"
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS="TSHOT_STORE"
+  )
+else
+  ENTITLEMENTS_PATH="${ROOT_DIR}/Config/tShot.direct.entitlements"
+  VARIANT_ARGS=(
+    CODE_SIGN_ENTITLEMENTS="$ENTITLEMENTS_PATH"
+    ENABLE_APP_SANDBOX="NO"
+    ENABLE_USER_SELECTED_FILES=""
+    REGISTER_APP_GROUPS="NO"
+  )
 fi
 mkdir -p build
-rm -rf build/dd build/release
+rm -rf "$DD_DIR" "$OUT_DIR"
 DEVELOPER_DIR="$XCODE_DEV" xcodebuild \
   -project tShot.xcodeproj -scheme tShot -configuration Release \
   -destination 'generic/platform=macOS' \
-  -derivedDataPath build/dd \
+  -derivedDataPath "$DD_DIR" \
   CODE_SIGN_IDENTITY="$SIGN_IDENTITY" CODE_SIGN_STYLE="$STYLE" DEVELOPMENT_TEAM="$SIGN_TEAM" $EXTRA_SIGN \
   CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
+  "${VARIANT_ARGS[@]}" \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   -allowProvisioningUpdates \
-  build > build/build-release.log 2>&1 || { tail -30 build/build-release.log; exit 1; }
+  build > "build/build-release-${VARIANT}.log" 2>&1 || { tail -30 "build/build-release-${VARIANT}.log"; exit 1; }
 
-APP="build/dd/Build/Products/Release/tShot.app"
+APP="${DD_DIR}/Build/Products/Release/tShot.app"
 [ -d "$APP" ] || { echo "找不到构建产物 $APP" >&2; exit 1; }
 
 # 发版断言：正式包不能带 get-task-allow（开发调试用，不允许附加调试器/任务端口），且必须启用 Hardened Runtime。
+# 另按变体校验 entitlements：direct 不得带 app-sandbox；store 必须有 app-sandbox 且不得带 network.client。
 # 失败时非 0 退出 → release.sh 会回滚版本号与文档；断言放在打 zip 之前，避免产出不合格产物。
-echo "==> 校验发布签名（无 get-task-allow + Hardened Runtime）"
+echo "==> 校验发布签名（无 get-task-allow + Hardened Runtime + $VARIANT entitlements）"
 SIGN_ENTITLEMENTS="$(codesign -d --entitlements - "$APP" 2>/dev/null)" || {
   echo "发布校验失败：无法读取产物 entitlements（${APP}）" >&2
   exit 1
@@ -86,7 +151,51 @@ if ! grep -Eq 'flags=0x[0-9a-fA-F]+\([^)]*runtime' <<<"$SIGN_FLAGS"; then
   printf '%s\n' "$SIGN_FLAGS" >&2
   exit 1
 fi
-echo "==> 签名校验通过（无 get-task-allow，Hardened Runtime 已启用）"
+if [ "$VARIANT" = "store" ]; then
+  if ! grep -q "com.apple.security.app-sandbox" <<<"$SIGN_ENTITLEMENTS"; then
+    echo "发布校验失败：store 产物 entitlements 缺少 com.apple.security.app-sandbox（检查 CODE_SIGN_ENTITLEMENTS=tShot.entitlements / ENABLE_APP_SANDBOX=YES）" >&2
+    exit 1
+  fi
+  if grep -q "com.apple.security.network.client" <<<"$SIGN_ENTITLEMENTS"; then
+    echo "发布校验失败：store 产物 entitlements 仍含 com.apple.security.network.client（store 版不带网络客户端权限）" >&2
+    exit 1
+  fi
+  # 更新器入口必须已在编译期裁剪：app 自有代码里不能有 UpdateSupport/UpdateConfig/UpdateTexts 符号，
+  # 二进制里不能出现 appcast / 更新源字符串（AppUpdater 包代码可能仍被链接但无活跃入口，靠下面断言兜底）。
+  STORE_BINARY="$APP/Contents/MacOS/tShot"
+  if [ -n "$(nm "$STORE_BINARY" 2>/dev/null | grep -E 'UpdateSupport|UpdateConfig|UpdateTexts' || true)" ]; then
+    echo "发布校验失败：store 产物二进制仍含更新器符号（UpdateSupport / UpdateConfig / UpdateTexts；检查 TSHOT_STORE 编译条件与 #if !TSHOT_STORE）" >&2
+    exit 1
+  fi
+  STORE_UPDATER_STRINGS="$(strings "$STORE_BINARY" | grep -E 'tShot-appcast-v1|gabinlin1990/tShot/releases|gitee.com/api/v5' || true)"
+  if [ -n "$STORE_UPDATER_STRINGS" ]; then
+    echo "发布校验失败：store 产物二进制仍含更新源字符串（appcast / releases URL）" >&2
+    printf '%s\n' "$STORE_UPDATER_STRINGS" | head -5 >&2
+    exit 1
+  fi
+  echo "==> 签名校验通过（store：有 app-sandbox、无 network.client、无 get-task-allow、Hardened Runtime；无更新器符号 / 更新源字符串）"
+else
+  if grep -q "com.apple.security.app-sandbox" <<<"$SIGN_ENTITLEMENTS"; then
+    echo "发布校验失败：direct 产物 entitlements 不应含 com.apple.security.app-sandbox（检查 CODE_SIGN_ENTITLEMENTS=Config/tShot.direct.entitlements / ENABLE_APP_SANDBOX=NO）" >&2
+    exit 1
+  fi
+  echo "==> 签名校验通过（direct：无 app-sandbox、无 get-task-allow、Hardened Runtime）"
+fi
+
+if [ "$VARIANT" = "store" ]; then
+  echo "==> 打包 store zip（本地产出，不发布 GitHub/Gitee）"
+  mkdir -p "$OUT_DIR"
+  ditto -c -k --keepParent "$APP" "${OUT_DIR}/${ZIP_NAME}"
+  SHA=$(shasum -a 256 "${OUT_DIR}/${ZIP_NAME}" | awk '{print $1}')
+  echo
+  echo "完成（store 变体）："
+  echo "  ${OUT_DIR}/${ZIP_NAME}"
+  echo "  sha256 = ${SHA}"
+  echo
+  echo "说明：store 版不生成 appcast、不上传 GitHub/Gitee。App Store 上传请用 Xcode Organizer"
+  echo "      （archive → Distribute App → App Store Connect）或 Transporter（见 docs/RELEASE.md）。"
+  exit 0
+fi
 
 echo "==> 打包 zip"
 mkdir -p build/release

@@ -58,6 +58,7 @@ GitHub Release / Gitee Release 正文、App 内更新弹窗、appcast `history` 
 
 - 不要手动改 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` 或手敲 `gh release create`——交给 `scripts/release.sh`，避免版本号、CHANGELOG、appcast、Release 资产不一致。
 - 只想本地打包不发布：`bash scripts/release.sh --skip-publish`（或单独跑 `bash scripts/make-release.sh` 后手动上传）。
+- 双变体：默认（`--variant direct` / 不传）走 GitHub + Gitee Release + appcast（非沙盒直发）；`--variant store` 是 App Store 沙盒版（去掉更新器、无 `network.client`），只本地打包 `build/store-release/tShot-<版本>-store.zip`，`release.sh --variant store` 会自动强制 `--skip-publish`，不推 GitHub / Gitee。App Store 上传见 `docs/RELEASE.md`（TODO，走 Xcode archive/export 或 Transporter）。
 - 发版前如需检查 `gh` 登录态：`gh auth status`。
 - Gitee 镜像已在本项目配置（`GITEE_REPO="gabinlin/tShop"`），发版前确认令牌可用：`GITEE_TOKEN` 或 `~/.config/tshot/gitee-token`（令牌需勾选 `projects` 读写仓库权限），且 `git ls-remote git@gitee.com:gabinlin/tShop.git` 可通。
 - 发版前确认 appcast 签名私钥存在：`~/.config/tshot/appcast-signing-key`（`TSHOT_APPCAST_SIGNING_KEY` 可覆盖；缺失时 `make-release.sh` 会失败，不会产出未签名 appcast）；私钥不进仓库、务必备份。

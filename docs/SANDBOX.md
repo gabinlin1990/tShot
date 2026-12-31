@@ -1,17 +1,38 @@
-# App Sandbox 适配与手动验证清单
+# 双变体（direct / store）与 App Sandbox
 
-> 返回 [README](../README.md) · 其他文档：[开发指南](DEVELOPMENT.md) · [功能详情](FEATURES.md)
+> 返回 [README](../README.md) · 其他文档：[开发指南](DEVELOPMENT.md) · [发布与更新](RELEASE.md)
 
-## 已经做了什么
+## 两个变体（同一份代码 / 同一个 bundle id）
 
-- 工程开启 App Sandbox：`ENABLE_APP_SANDBOX = YES` + `CODE_SIGN_ENTITLEMENTS = tShot.entitlements`
-- `tShot.entitlements` 声明：
+单 target `tShot`，靠编译条件 `TSHOT_STORE` 与两套 entitlements 区分（[`AppVariant`](../tShot/Domain/AppVariant.swift)）：
+
+| | **direct**（默认，非沙盒直发） | **store**（App Store，沙盒） |
+|---|---|---|
+| 编译条件 | 无（默认） | `-D TSHOT_STORE`（`scripts/make-release.sh --variant store` 注入） |
+| entitlements | `Config/tShot.direct.entitlements`（空 dict，无 `app-sandbox`） | `tShot.entitlements`（`app-sandbox` + 6 项，**无 `network.client`**） |
+| 沙盒设置 | 打包时 `ENABLE_APP_SANDBOX=NO`、`ENABLE_USER_SELECTED_FILES=`、`REGISTER_APP_GROUPS=NO` | 工程默认 `ENABLE_APP_SANDBOX=YES`、`ENABLE_USER_SELECTED_FILES=readwrite`、`REGISTER_APP_GROUPS=YES` |
+| 自更新（AppUpdater） | 保留：菜单「检查更新…」/ 启动 1.5s 自动检查 / 设置「更新」区 / UIHelper 转发 | **编译期整体裁剪**：`UpdateSupport.swift`、`UpdateConfig.swift`、`UpdateTexts.swift` 在 `#if !TSHOT_STORE` 内不编译；菜单项 / 自动检查 / 设置更新区 / UIHelper `.checkForUpdates` 事件全部包在 `#if !TSHOT_STORE` |
+| 网络 | 非沙盒不限制；更新器只访问 GitHub / Gitee 公开 Release | **无网络权限**（`network.client` 已去掉）且更新器入口不存在 |
+| 默认保存目录 | 桌面（非沙盒走真实 `~/Desktop`，需 `Config/Info.plist` 的 `NSDesktopFolderUsageDescription` + 11 个 `.lproj` 本地化） | 下载（真实 `~/Downloads`，靠 `downloads.read-write`） |
+| 打包 | `scripts/make-release.sh --variant direct`（默认）→ `build/release/tShot-<版本>.zip` + `appcast.json` | `scripts/make-release.sh --variant store` → 只产出 `build/store-release/tShot-<版本>-store.zip`，不生成 appcast、不发布 |
+| 当前签名 | Apple Development（Team `47P7D42GZW`；后续可换 Developer ID Application + 公证） | Apple Distribution（`TSHOT_STORE_SIGN_IDENTITY` 可覆盖；本地验证可 `TSHOT_ADHOC=1`） |
+
+- **工程默认（Debug / `xcodebuild test` / `scripts/test.sh`）保持原样**：`tShot.entitlements` + `ENABLE_APP_SANDBOX=YES`、无 `TSHOT_STORE`（编译出 direct 逻辑；测试构建本身不签名沙盒）。
+- 两个变体**共用同一个 bundle id**：同机不要同时安装（LaunchServices / 容器 / 登录项会互相覆盖）。
+- 更新器入口的裁剪断言：`scripts/test.sh` 对 direct 与 store 两套编译条件各跑一遍 `swiftc -typecheck`；`scripts/make-release.sh --variant store` 打包后断言产物有 `app-sandbox`、无 `network.client`、无 `get-task-allow`、Hardened Runtime，并且二进制里没有 `UpdateSupport/UpdateConfig/UpdateTexts` 符号、没有 appcast / 更新源字符串；direct 断言无 `app-sandbox`。
+- AppUpdater 依赖仍留在工程里（store 打包时包目标仍会被编译/链接，但无活跃调用入口，`--variant store` 已校验无更新源字符串与自有更新器符号）；以后要连包一起从 store 构建里去掉，需要拆第二个 target。
+
+## 已经做了什么（沙盒版 / store 变体）
+
+- 工程默认开启 App Sandbox：`ENABLE_APP_SANDBOX = YES` + `CODE_SIGN_ENTITLEMENTS = tShot.entitlements`（store 变体也就用这一套）
+- `tShot.entitlements` 声明（store 变体）：**不含 `com.apple.security.network.client`**（store 版无联网功能，更新器已裁剪）
   - `com.apple.security.app-sandbox`
   - `com.apple.security.files.user-selected.read-write`（保存面板 / 选目录）
   - `com.apple.security.files.bookmarks.app-scope`（记住用户选的自动保存目录）
   - `com.apple.security.files.downloads.read-write`（默认目录直接用真实 `~/Downloads`）
   - `com.apple.security.device.audio-input`（录屏麦克风）
   - `com.apple.security.device.camera`（录屏摄像头画中画；配合 `Config/Info.plist` 的 `NSCameraUsageDescription`）
+- **direct 变体（非沙盒）**：`Config/tShot.direct.entitlements` 是空 dict（无 app-sandbox，也没有沙盒专属的 files / bookmarks / downloads / device / network 键）；Hardened Runtime 仍由工程 Release 的 `ENABLE_HARDENED_RUNTIME=YES` + 签名负责。非沙盒下默认保存目录是真实 `~/Desktop`，读写桌面 / 文稿 / 下载会触发系统 TCC 文件夹授权，`Config/Info.plist` 已补 `NSDesktopFolderUsageDescription` / `NSDocumentsFolderUsageDescription` / `NSDownloadsFolderUsageDescription`（11 个 `.lproj/InfoPlist.strings` 同步本地化）。
 - **截图 / 录屏默认保存目录改用 security-scoped bookmark**：
   - 选目录时同时存路径 + bookmark（`OutputPreferencesStore.makeDirectoryBookmark`，录屏输出偏好 `RecordingOutputPreferencesStore` 复用同一套工具）
   - 自动保存 / 直存目录 / 写文件前 `startAccessingSecurityScopedResource` → 写完 `stopAccessing…`；bookmark 过期自动重造
@@ -19,6 +40,7 @@
   - 读取顺序：bookmark → 路径 → 默认目录
 - 截图暂存（`Application Support/tShot/shelf`）、录屏临时文件随沙盒自动落在容器内，无需改代码；截图 / 暂存临时文件以 0600 独占创建、失败路径清理；启动时清理容器临时目录里超过 24 小时的录屏 / 裁剪遗留文件，并把暂存目录无引用的旧孤儿文件移到 `shelf/orphans/`
 - 屏幕录制权限继续走系统 TCC（`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`），不依赖额外 entitlement
+- 单实例保护改用本地纯逻辑 `SingleInstanceGuard`（`tShot/Domain/SingleInstanceGuard.swift`，与 AppUpdaterCore 的 `UpdateInstaller.otherInstancePIDs` 同实现）：direct / store 两个变体都不再依赖更新器包
 
 ## 从旧版本升级的一次性变化
 
@@ -29,8 +51,10 @@
 
 ## 手动验证清单（真机点一遍）
 
-> 用 Xcode 跑（会按 entitlements 签名）；或者在命令行：
+> 用 Xcode 跑（会按工程默认 entitlements 签名）；或者在命令行：
 > `xcodebuild -project tShot.xcodeproj -scheme tShot -configuration Debug -destination 'platform=macOS' -derivedDataPath /tmp/tshot-dd build`
+>
+> 验证 store 变体：`TSHOT_ADHOC=1 bash scripts/make-release.sh --variant store`（产物 `build/store-release/tShot-<版本>-store.zip`，脚本已断言 app-sandbox / 无 network.client / 无更新器符号）；验证 direct 变体：`bash scripts/make-release.sh --variant direct "说明"`（产物 `build/release/`）。
 
 - [ ] **首次启动 / 权限**：首次引导弹出并写明菜单栏图标开关 / 设置入口 / 权限步骤；「打开系统设置」能打开 屏幕录制 设置页、「打开设置…」能打开设置 → 通用；引导窗勾选状态栏图标后菜单栏立即出现，设置页复选框同步；授权后截图正常
 - [ ] **截图全链路**：⌃A → 选区内拖动/吸附/放大镜 → 标注 → ✓ 复制到剪贴板 → 粘贴到备忘录正常；暂存新增一张
@@ -61,14 +85,18 @@
 - [ ] **长截图**：滚动监测 + 拼接 + 预览面板「贴图」出口正常
 - [ ] **暂存目录**：`~/Library/Containers/<bundle-id>/Data/Library/Application Support/tShot/shelf` 有 PNG + index.json
 - [ ] **从旧版（非沙盒）升级**：首次会提示引导/重置默认；旧 `~/Library/Application Support/tShot/shelf` 文件不影响新容器
+- [ ] **direct 变体（非沙盒）**：默认保存目录回到桌面；首次写桌面 / 文稿 / 下载会弹系统文件夹授权（文案来自 `Config/Info.plist` 的三个 `NS*FolderUsageDescription`）；菜单「检查更新…」与自动检查仍在
+- [ ] **store 变体（沙盒、无更新器）**：菜单里没有「检查更新…」、设置通用页没有「更新」分区（也没有版本号区）、不会发起任何更新检查；系统设置 → 隐私与安全性里看不到 tShot 的联网权限；截图 / 暂存正常
 
 ## 上架前仍待办
 
-> 目前对外通过 GitHub / Gitee Releases 分发（Apple Development 证书签名，见 [RELEASE.md](RELEASE.md)）；以下是走 App Store 才需要处理的事项，不阻塞开源发布。
+> 目前对外通过 GitHub / Gitee Releases 分发 direct 变体（Apple Development 证书签名，见 [RELEASE.md](RELEASE.md)）；以下是走 App Store（store 变体）才需要处理的事项，不阻塞开源发布。
 
-- [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（测试 target 为 `io.github.gabinlin1990.tshotTests`；改 ID 会再重置一次 UserDefaults 域，需要迁移策略）
+- [x] 正式 Bundle ID：`io.github.gabinlin1990.tshot`（两个变体共用；测试 target 为 `io.github.gabinlin1990.tshotTests`）
 - [x] 通用二进制：Release 默认 `arm64 + x86_64`（已实测双架构，见 [DEVELOPMENT.md](DEVELOPMENT.md)）
-- [x] Hardened Runtime（工程 Release 配置 `ENABLE_HARDENED_RUNTIME=YES`，发布包签名去掉 `get-task-allow`：`make-release.sh` 用 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` 并断言产物无 `get-task-allow` 且带 runtime flag；当前仍用 Apple Development 证书签名、未做公证）
-- [ ] 公证（notarization）与 App Store 发布证书（Apple Distribution）
+- [x] Hardened Runtime（工程 Release 配置 `ENABLE_HARDENED_RUNTIME=YES`，发布包签名去掉 `get-task-allow`：`make-release.sh` 用 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` 并断言产物无 `get-task-allow` 且带 runtime flag；direct 仍未公证）
+- [x] 双变体打包：direct（非沙盒 + 自更新 + Developer feed）与 store（沙盒 + 去掉更新器 + 无 `network.client`）都能构建；`make-release.sh --variant store` 产出本地 zip 并校验 entitlements（当前仅本地打包，未真机/未上架）
+- [ ] App Store 发布证书（Apple Distribution）与 `DEVELOPMENT_TEAM`（工程级仍未固定，脚本默认传 Team `47P7D42GZW`）
+- [ ] store 版 `xcodebuild archive` + `exportArchive`（`method app-store-connect`）/ Transporter 上传脚本与流程（目前 `--variant store` 只产出本地 zip，见 [RELEASE.md](RELEASE.md) TODO）
 - [ ] App Store Connect 物料：截图 / 预览 / 描述 / 关键词 / 隐私政策链接 / Review Notes
 - [ ] TestFlight 内测

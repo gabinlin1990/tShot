@@ -21,6 +21,8 @@ The only network requests made by the app are for **update checks and update dow
 
 Requires macOS 14 or later. Download the latest `tShot-<version>.zip` from [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) or [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) (both publish the same assets, and the in-app updater falls back between them), or build it yourself below.
 
+> **Two variants**: the same codebase and the same bundle id (`io.github.gabinlin1990.tshot`) produces two variants — **direct** (what GitHub / Gitee Releases ship: non-sandboxed, with the in-app updater) and **store** (sandboxed build prepared for the App Store: no updater, no network entitlement, not yet published). Do not install both on the same machine. See [docs/RELEASE.md](docs/RELEASE.md) for packaging and [docs/SANDBOX.md](docs/SANDBOX.md) for details.
+
 First launch steps:
 
 1. Unzip the archive and drag `tShot.app` into your Applications folder.
@@ -45,6 +47,8 @@ First launch steps:
 | Download update | Only after you click **Download & Install** in the update panel | Downloads the release zip from GitHub or Gitee, then verifies SHA-256 and an Ed25519 signature locally |
 
 If the network is unavailable, these fail silently / fall back and everything else keeps working. Update metadata is signed and verified against a pinned public key to prevent man-in-the-middle tampering.
+
+**The store variant (App Store build) makes no network requests at all**: the updater is compiled out and its entitlements do not include `network.client`, so the check / download update entry points above do not exist there; only the direct variant keeps them.
 
 ### Resource downloads by macOS (not uploads by tShot)
 
@@ -115,7 +119,7 @@ Building from source requires **Xcode 27 or later** (the project uses the new `p
 | [docs/MEMORY.md](docs/MEMORY.md) | Memory floor, measurement method, releasability conventions (Chinese) |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Coding conventions, extension guide, development & release |
 | [docs/TESTING.md](docs/TESTING.md) | Testing approach |
-| [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox notes |
+| [docs/SANDBOX.md](docs/SANDBOX.md) | Dual variants (direct / store) and App Sandbox |
 | [docs/RELEASE.md](docs/RELEASE.md) | Packaging, release, auto-update |
 | [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | Changes / contributing / security |
 | [Issues](https://github.com/gabinlin1990/tShot/issues/new/choose) | Bug reports / feature requests (templates available) |

@@ -1,3 +1,5 @@
+// store 变体（-D TSHOT_STORE）：更新器文案模板不参与编译（store 版无更新 UI）。
+#if !TSHOT_STORE
 import Foundation
 
 /// tShot 更新器全部用户可见文案的（简体中文, English）模板。
@@ -131,3 +133,4 @@ enum UpdateTexts {
         settingsStatusFailed,
     ]
 }
+#endif

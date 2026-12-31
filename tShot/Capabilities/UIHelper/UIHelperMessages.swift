@@ -94,8 +94,10 @@ struct UIHelperMessage: Codable, Equatable {
         case setHotKeysSuspended
         /// 「恢复默认工具样式」：主进程清持久化 + 让当前遮罩用回默认样式
         case resetToolStyles
+#if !TSHOT_STORE
         /// 设置里点「检查更新…」：主进程走自己的更新器
         case checkForUpdates
+#endif
         /// 设置窗 / 引导窗改了状态栏图标开关：主进程更新状态栏
         case statusBarVisibilityChanged
         /// 设置窗改了界面语言：主进程重建菜单文案

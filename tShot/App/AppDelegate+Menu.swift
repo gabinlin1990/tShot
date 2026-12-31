@@ -32,7 +32,9 @@ extension AppDelegate {
         pinsItem.title = L10n.t("贴图", "Pinned Images")
         settingsItem.title = L10n.t("设置…", "Settings…")
         guideItem.title = L10n.t("显示引导", "Show Guide")
+#if !TSHOT_STORE
         updateItem.title = L10n.t("检查更新…", "Check for Updates…")
+#endif
         quitItem.title = L10n.t("退出 tShot", "Quit tShot")
         mainMenuQuitItem?.title = L10n.t("退出 tShot", "Quit tShot")
         // 启动 / 切换语言只重建文字与子菜单，不生成缩略图：启动时给每条暂存解 72px 缩略图会把整张 PNG
@@ -107,6 +109,7 @@ extension AppDelegate {
 
     // MARK: - 历史截图窗口
 
+#if !TSHOT_STORE
     // MARK: - 检查更新（AppUpdater 包：GitHub + Gitee 多源 appcast.json）
 
     @objc func menuCheckForUpdates() {
@@ -115,6 +118,7 @@ extension AppDelegate {
             UpdateSupport.checkForUpdates()
         }
     }
+#endif
 
     @objc func menuHistory() {
         DispatchQueue.main.async { [weak self] in

@@ -1,3 +1,6 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot usa il microfono per registrare la narrazione vocale durante la registrazione dello schermo.";
 "NSCameraUsageDescription" = "tShot usa la fotocamera per sovrapporre un riquadro della fotocamera mentre registra lo schermo.";
+"NSDesktopFolderUsageDescription" = "tShot richiede l’accesso alla cartella Desktop per salvare lì schermate e registrazioni.";
+"NSDocumentsFolderUsageDescription" = "tShot richiede l’accesso alla cartella Documenti per salvare lì le schermate e le registrazioni che scegli.";
+"NSDownloadsFolderUsageDescription" = "tShot richiede l’accesso alla cartella Download per salvare lì schermate e registrazioni.";

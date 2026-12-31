@@ -1,3 +1,6 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "O tShot usa o microfone para gravar narração de voz durante a gravação da tela.";
 "NSCameraUsageDescription" = "O tShot usa a câmera para sobrepor uma janela da câmera durante a gravação da tela.";
+"NSDesktopFolderUsageDescription" = "O tShot precisa de acesso à pasta Mesa para salvar capturas de tela e gravações lá.";
+"NSDocumentsFolderUsageDescription" = "O tShot precisa de acesso à pasta Documentos para salvar lá as capturas de tela e gravações que você escolher.";
+"NSDownloadsFolderUsageDescription" = "O tShot precisa de acesso à pasta Downloads para salvar capturas de tela e gravações lá.";

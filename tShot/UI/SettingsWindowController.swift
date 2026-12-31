@@ -60,8 +60,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// 开机自启开关的读写接线（设置窗跑在 ui-helper 里时由 `UIHelperServer` 注入：经主进程转发
     /// `SMAppService`；nil = 直接读本进程的 `LaunchAtLoginService`）
     var launchAtLoginActions: LaunchAtLoginActions?
+#if !TSHOT_STORE
     /// 「检查更新…」按钮（helper 里转发给主进程的 `UpdateSupport` / AppUpdater 更新器；nil = 本进程的更新器）
     var onCheckForUpdates: (() -> Void)?
+#endif
     /// 关掉「授权后自动继续」时取消等待中的恢复（helper 里转发给主进程；nil = 本进程的 `PermissionResumeCenter`）
     var onCancelPermissionResume: (() -> Void)?
     /// 调低源图容量上限后立即按预算清理（helper 里转发给主进程做暂存写入；nil = 本进程直接清）
@@ -165,8 +167,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     // 启动分区
     var launchAtLoginCheckbox: NSButton { stored(&_launchAtLoginCheckbox) { Self.makeCheckbox() } }
     var launchAtLoginHint: NSTextField?
+#if !TSHOT_STORE
     // 更新分区：自动检查 / 提醒开关（「不再提醒」后在这里重新打开）
     var updateReminderCheckbox: NSButton { stored(&_updateReminderCheckbox) { Self.makeCheckbox() } }
+#endif
 
     private static func makeCheckbox() -> NSButton {
         NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -795,10 +799,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
     }
 
+#if !TSHOT_STORE
     /// 设置 → 通用 → 更新：「自动检查并提醒更新」开关（= 「不再提醒」的反面）
     @objc func updateReminderToggled() {
         UpdateSupport.autoRemindersEnabled = (updateReminderCheckbox.state == .on)
     }
+#endif
 
     /// 首次引导里也能切状态栏图标；更新面板里点了「不再提醒」：回到设置窗口时复选框跟着同步
     func windowDidBecomeKey(_ notification: Notification) {
@@ -808,7 +814,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             _appearancePopup?.selectItem(at: index)
         }
         _permissionResumeCheckbox?.state = PermissionResumePreferencesStore.load().autoContinueAfterGrant ? .on : .off
+#if !TSHOT_STORE
         _updateReminderCheckbox?.state = UpdateSupport.autoRemindersEnabled ? .on : .off
+#endif
     }
 
     /// 「1.0.5 (6)」：当前版本号（设置 → 通用 → 更新里显示）
@@ -819,6 +827,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         return build.isEmpty ? version : "\(version) (\(build))"
     }
 
+#if !TSHOT_STORE
     /// 设置 → 通用 → 更新 → 「检查更新…」：与状态栏菜单同一入口（强制检查：已是最新 / 失败都会提示）
     @objc func checkForUpdatesFromSettings() {
         DispatchQueue.main.async { [weak self] in
@@ -829,6 +838,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             }
         }
     }
+#endif
 
     @objc func ocrLevelChanged() {
         let index = ocrLevelPopup.indexOfSelectedItem

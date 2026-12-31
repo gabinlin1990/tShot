@@ -1,3 +1,6 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot использует микрофон для записи голосового комментария во время записи экрана.";
 "NSCameraUsageDescription" = "tShot использует камеру для наложения окна с камеры во время записи экрана.";
+"NSDesktopFolderUsageDescription" = "tShot требуется доступ к папке «Рабочий стол», чтобы сохранять туда снимки экрана и записи экрана.";
+"NSDocumentsFolderUsageDescription" = "tShot требуется доступ к папке «Документы», чтобы сохранять туда выбранные снимки экрана и записи экрана.";
+"NSDownloadsFolderUsageDescription" = "tShot требуется доступ к папке «Загрузки», чтобы сохранять туда снимки экрана и записи экрана.";

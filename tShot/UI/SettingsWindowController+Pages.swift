@@ -419,7 +419,7 @@ extension SettingsWindowController {
     // MARK: - 通用：语言 / 状态栏 / 启动
 
     private func generalSections(width: CGFloat) -> [SettingsSectionSpec] {
-        [
+        var sections: [SettingsSectionSpec] = [
             makeSection(L10n.t("语言", "Language"), width: width) { b in
                 self.addPopupRow(to: b, label: L10n.t("界面语言", "Interface language"),
                                  popup: self.languagePopup, popupWidth: 200,
@@ -473,7 +473,9 @@ extension SettingsWindowController {
                 )
                 self.refreshLaunchAtLogin()
             },
-            makeSection(L10n.t("更新", "Updates"), width: width) { b in
+        ]
+#if !TSHOT_STORE
+        sections.append(makeSection(L10n.t("更新", "Updates"), width: width) { b in
                 // 版本号（单行截断）左，检查更新按钮贴右；窄宽度 / 长版本号也不会叠在一起
                 let versionLabel = self.makeLabel(
                     L10n.t("当前版本 %@", "Current version %@", String(describing: (self.appVersionText))),
@@ -502,8 +504,9 @@ extension SettingsWindowController {
                     "启动后 24 小时内最多自动检查一次；发现新版本时可选择跳过该版本或不再提醒（关掉上面的开关）。手动检查始终可用。",
                     "Checks automatically at most once every 24 hours after launch. When an update is found you can skip that version or turn reminders off (the switch above). Manual checks always work."
                 ))
-            }
-        ]
+            })
+#endif
+        return sections
     }
 
     // MARK: - 快捷键：截图 / 全屏截图 / 窗口截图 / 录屏 / 全屏录屏 / 窗口录屏 / 贴图 / 历史截图 / 文字识别 / 取色

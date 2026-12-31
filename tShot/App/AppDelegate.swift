@@ -2,7 +2,6 @@ import Cocoa
 import ImageIO
 import UniformTypeIdentifiers
 import os
-import AppUpdaterCore
 
 private let appLifecycleLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "tShot", category: "App")
 
@@ -72,7 +71,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let pinsMenu = NSMenu()
     var settingsItem = NSMenuItem()
     var guideItem = NSMenuItem()
+#if !TSHOT_STORE
     var updateItem = NSMenuItem()
+#endif
     var quitItem = NSMenuItem()
     /// 主菜单（App 菜单）里的「退出 tShot ⌘Q」：accessory App 必须靠 NSApp.mainMenu 才能让 ⌘Q 在窗口激活时生效
     var mainMenuQuitItem: NSMenuItem?
@@ -184,9 +185,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guideItem.target = self
         menu.addItem(guideItem)
 
+#if !TSHOT_STORE
         updateItem = NSMenuItem(title: "", action: #selector(menuCheckForUpdates), keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
+#endif
 
         menu.addItem(.separator())
         quitItem = NSMenuItem(title: "", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -310,8 +313,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
+#if !TSHOT_STORE
         // 启动后延迟 1.5 秒检查更新（24h 内只自动查一次，失败静默、不阻塞启动）
         UpdateSupport.scheduleAutoCheckAfterLaunch()
+#endif
 
         // 系统级自动化入口：启动期间缓存的 URL / 快捷指令命令补发
         flushPendingAutomationCommands()
@@ -448,9 +453,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let running = NSWorkspace.shared.runningApplications.map {
             (pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier)
         }
-        let others = UpdateInstaller.otherInstancePIDs(ourPID: ProcessInfo.processInfo.processIdentifier,
-                                                        bundleIdentifier: Bundle.main.bundleIdentifier,
-                                                        running: running)
+        let others = SingleInstanceGuard.otherInstancePIDs(ourPID: ProcessInfo.processInfo.processIdentifier,
+                                                           bundleIdentifier: Bundle.main.bundleIdentifier,
+                                                           running: running)
         guard !others.isEmpty else { return }
         let targets = others.compactMap { NSRunningApplication(processIdentifier: $0) }
         for app in targets { app.terminate() }
