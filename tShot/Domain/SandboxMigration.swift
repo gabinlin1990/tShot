@@ -27,10 +27,13 @@ private let sandboxMigrationLogger = Logger(subsystem: Bundle.main.bundleIdentif
 ///
 /// 例外：两份**索引文件**（`shelf/index.json`、`watermarks/library.json`）目标已存在时不整份跳过，而是
 /// **条目合并**——否则容器里已复制的暂存图片 / 水印资产没有索引条目引用，历史窗 / 水印库里看不见。
-/// 合并规则：保留目标现有条目及其顺序；把容器索引里目标没有的条目按原顺序追加到末尾；重复 id（shelf 另有
-/// 重复 fileName，大小写不敏感）以目标为准；引用的文件不在目标目录的条目不追加（不造幽灵条目）；结果原子写
-/// （`.atomic`：临时文件 + rename），解析失败保守保留目标原样，写入失败按失败处理（不写标记、下次重试）。
-/// 合并幂等：追加过的条目下次都在目标里 → 没有新增就不写盘。
+/// 合并规则：`shelf/index.json` 目标 / 容器条目去重后按 `createdAt` **降序**（最新在前，同一时间戳稳定保持
+/// 「目标在前、容器按原顺序」）——`ShelfStore` 约定 `entries().first` 是最新（新条目 `insert(at: 0)`、超
+/// `maxCount` 从末尾淘汰、`pruneFinalsIfNeeded` 保护 `items.first`），所以合并结果必须按时间排，不能把旧
+/// 条目留在最前；`watermarks/library.json` 条目没有时间戳，仍保留目标现有顺序、容器缺的按原顺序追加。
+/// 重复 id（shelf 另有重复 fileName，大小写不敏感）以目标为准；引用的文件不在目标目录的条目不追加
+/// （不造幽灵条目）；结果原子写（`.atomic`：临时文件 + rename），解析失败保守保留目标原样，写入失败按失败
+/// 处理（不写标记、下次重试）。合并幂等：追加过的条目下次都在目标里 → 没有新增就不写盘（不改字节）。
 enum SandboxMigration {
     /// 双变体共用 bundle id（旧沙盒容器目录名 / 旧偏好 plist 文件名）
     static let bundleIdentifier = "io.github.gabinlin1990.tshot"
@@ -495,8 +498,11 @@ enum SandboxMigration {
     }
 
     /// 计算 `shelf/index.json` 的合并结果（纯函数，不碰磁盘）：
-    /// - 保留 `target` 现有条目及其顺序（坏条目 / 重复 id / 重复 fileName 只留先出现的，与 `ShelfStore` 同口径）
-    /// - 把 `container` 里目标没有的条目按原顺序追加到末尾；重复 id / fileName（大小写不敏感）以目标为准
+    /// - 目标现有条目先按原顺序收下（坏条目 / 重复 id / 重复 fileName 只留先出现的，与 `ShelfStore` 同口径），
+    ///   容器里目标没有的条目再按原顺序补在后面；重复 id / fileName（大小写不敏感）以目标为准
+    /// - **合并结果按 `createdAt` 降序排（最新在前）**：`ShelfStore` 约定 `entries().first` 是最新
+    ///   （`insert(at: 0)` / 超 `maxCount` 从末尾淘汰），旧目标条目不能因为「目标在前」被当成最新；
+    ///   同一时间戳稳定保留「目标在前、容器按原顺序」（按合并前下标做二级比较，不依赖 `sort` 稳定性）
     /// - 引用的成品 PNG 不在目标目录（`targetFileNames` = 目标 shelf 目录现有文件名小写集合）→ 不追加（不造幽灵条目）
     /// - 目标索引 / 容器索引不是合法 JSON 数组（或单条解不出）→ 对应 `unreadable`，调用方保持目标原样
     static func planShelfIndexMerge(target: Data, container: Data,
@@ -532,7 +538,16 @@ enum SandboxMigration {
             added += 1
         }
         guard added > 0 else { return .unchanged(skipped: skipped) }
-        guard let data = try? JSONEncoder().encode(merged) else { return .encodeFailed }
+        // 按 createdAt 降序（最新在前）；同一时间戳按合并前下标升序（目标在前、容器按原顺序）保持稳定
+        let ordered = merged.enumerated()
+            .sorted { lhs, rhs in
+                if lhs.element.createdAt != rhs.element.createdAt {
+                    return lhs.element.createdAt > rhs.element.createdAt
+                }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
+        guard let data = try? JSONEncoder().encode(ordered) else { return .encodeFailed }
         return .append(data: data, added: added, skipped: skipped)
     }
 

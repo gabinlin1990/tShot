@@ -76,6 +76,12 @@ private func smShelfEntry(_ id: String, revision: Int = 1) -> ShelfEntry {
                pixelWidth: 100, pixelHeight: 80, pointWidth: 50, pointHeight: 40, revision: revision)
 }
 
+/// 指定 createdAt 的暂存条目（合并排序 / 淘汰用例：时间显式、互不相同或故意相同）
+private func smShelfEntry(_ id: String, createdAt seconds: TimeInterval, revision: Int = 1) -> ShelfEntry {
+    ShelfEntry(id: id, fileName: "\(id).png", createdAt: Date(timeIntervalSince1970: seconds),
+               pixelWidth: 100, pixelHeight: 80, pointWidth: 50, pointHeight: 40, revision: revision)
+}
+
 private func smEncodeShelfIndex(_ entries: [ShelfEntry]) -> Data {
     try! JSONEncoder().encode(entries)
 }
@@ -531,7 +537,7 @@ func runSandboxMigrationTests() -> Int {
     }
 
     // ============================================================
-    // MARK: - 11) 索引合并纯逻辑：shelf/index.json（保留目标在前 + 追加容器缺的条目）
+    // MARK: - 11) 索引合并纯逻辑：shelf/index.json（按 createdAt 降序 / 最新在前；同时间戳稳定「目标在前」）
     // ============================================================
 
     do {
@@ -546,7 +552,8 @@ func runSandboxMigrationTests() -> Int {
         let new3 = smShelfEntry("NEW-3", revision: 3)
         let allFiles: Set<String> = ["old-1.png", "new-1.png", "new-2.png", "new-3.png"]
 
-        // 目标 1 条旧 + 容器 3 条新 → 旧在前，新按容器顺序追加
+        // 目标 1 条旧 + 容器 3 条新（revision 越大 createdAt 越新：+1 / +1 / +2 / +3）
+        // → 按 createdAt 降序（最新在前）；OLD-1 与 NEW-1 同 createdAt → 稳定保持「目标在前」
         let plan = SandboxMigration.planShelfIndexMerge(
             target: smEncodeShelfIndex([old]),
             container: smEncodeShelfIndex([new1, new2, new3]),
@@ -555,15 +562,16 @@ func runSandboxMigrationTests() -> Int {
             tb.expectEqual(added, 3, "追加 3 条")
             tb.expectEqual(skipped, 0, "没跳过")
             let merged = smDecodeShelfIndex(data)
-            tb.expectEqual(merged.map { $0.id }, ["OLD-1", "NEW-1", "NEW-2", "NEW-3"], "旧在前、新按容器顺序追加")
+            tb.expectEqual(merged.map { $0.id }, ["NEW-3", "NEW-2", "OLD-1", "NEW-1"],
+                           "按 createdAt 降序；同时间戳稳定目标在前")
             tb.expectEqual(merged.map { $0.fileName },
-                           ["OLD-1.png", "NEW-1.png", "NEW-2.png", "NEW-3.png"], "fileName 原样保留")
-            tb.expectEqual(merged.map { $0.revision }, [1, 1, 2, 3], "revision 等字段原样保留")
+                           ["NEW-3.png", "NEW-2.png", "OLD-1.png", "NEW-1.png"], "fileName 原样跟随条目")
+            tb.expectEqual(merged.map { $0.revision }, [3, 2, 1, 1], "revision 等字段原样保留")
         } else {
             tb.expect(false, "应 append，实际 \(plan)")
         }
 
-        // 重复 id：目标已有的 id 不重复追加；顺序仍是目标在前
+        // 重复 id：目标已有的 id 不重复追加；同 createdAt 时目标仍在前
         let dupPlan = SandboxMigration.planShelfIndexMerge(
             target: smEncodeShelfIndex([old]),
             container: smEncodeShelfIndex([old, new1]),
@@ -599,7 +607,8 @@ func runSandboxMigrationTests() -> Int {
         if case .append(let data, let added, let skipped) = ghostPlan {
             tb.expectEqual(added, 2, "只追加文件在目标目录的条目")
             tb.expectEqual(skipped, 1, "缺文件的条目记跳过 1")
-            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["OLD-1", "NEW-1", "NEW-3"], "缺文件的条目不进索引")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["NEW-3", "OLD-1", "NEW-1"],
+                           "缺文件的条目不进索引；结果仍按 createdAt 降序（同时间戳目标在前）")
         } else {
             tb.expect(false, "缺文件应 append，实际 \(ghostPlan)")
         }
@@ -711,15 +720,16 @@ func runSandboxMigrationTests() -> Int {
     // ============================================================
 
     do {
-        // 13a) 真机报告的根因场景：目标已有旧非沙盒 index.json（1 条），容器里有 3 条新暂存
+        // 13a) 真机报告的根因场景（#142）：目标已有旧非沙盒 index.json（1 条，12-21 的旧图），
+        // 容器里有 3 条新暂存（12-31，索引本身最新在前 [c1, c2, c3]）
         let root = smTempRoot("merge")
         defer { try? smFileManager.removeItem(at: root) }
         let fixture = smMakeSource(root)
         smWriteLegacyPlist(fixture.plistURL, ["tShot.hotkey.scheme": "classic"])
-        let oldEntry = smShelfEntry("F69B")
-        let c1 = smShelfEntry("2A64")
-        let c2 = smShelfEntry("3765")
-        let c3 = smShelfEntry("E8B8")
+        let oldEntry = smShelfEntry("F69B", createdAt: 1_765_500_000)   // 2025-12-21 旧非沙盒条目
+        let c1 = smShelfEntry("2A64", createdAt: 1_798_680_420)         // 容器最新
+        let c2 = smShelfEntry("3765", createdAt: 1_798_680_120)
+        let c3 = smShelfEntry("E8B8", createdAt: 1_798_679_700)         // 容器最旧
         let oldWM = smWatermarkEntry("旧水印")
         let wm1 = smWatermarkEntry("容器水印一")
         let wm2 = smWatermarkEntry("容器水印二")
@@ -760,13 +770,16 @@ func runSandboxMigrationTests() -> Int {
         tb.expectEqual(first.indexMerge.addedTotal, 6, "合计追加 6 条")
 
         let shelfAfter = smDecodeShelfIndex(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("shelf/index.json")))
-        tb.expectEqual(shelfAfter.map { $0.id }, ["F69B", "2A64", "3765", "E8B8"], "合并后 4 条：旧在前、容器 3 条按顺序追加")
-        tb.expectEqual(shelfAfter.first, oldEntry, "旧条目原样保留")
-        tb.expectEqual(shelfAfter[1], c1, "容器条目 1 原样")
-        tb.expectEqual(shelfAfter[3], c3, "容器条目 3 原样")
-        // ShelfStore 实际读出来的也是 4 条（历史窗 / 菜单看到的就是它）
+        tb.expectEqual(shelfAfter.map { $0.id }, ["2A64", "3765", "E8B8", "F69B"],
+                       "合并后 4 条按 createdAt 降序：容器 3 条新在前，旧条目排最后")
+        tb.expectEqual(shelfAfter.first, c1, "first 是最新条目（容器 c1）")
+        tb.expectEqual(shelfAfter[1], c2, "容器条目 2 原样")
+        tb.expectEqual(shelfAfter[2], c3, "容器条目 3 原样")
+        tb.expectEqual(shelfAfter.last, oldEntry, "旧条目原样保留（排最后，不再被当最新）")
+        // ShelfStore 实际读出来的也是 4 条（历史窗 / 菜单看到的就是它），first = 最新
         let storeEntries = ShelfStore(directory: fixture.targetSupport.appendingPathComponent("shelf")).entries()
-        tb.expectEqual(storeEntries.map { $0.id }, ["F69B", "2A64", "3765", "E8B8"], "ShelfStore.entries() 读回 4 条")
+        tb.expectEqual(storeEntries.map { $0.id }, ["2A64", "3765", "E8B8", "F69B"], "ShelfStore.entries() 读回 4 条（最新在前）")
+        tb.expectEqual(storeEntries.first?.id, "2A64", "entries().first 是最新条目（tshot://pin-latest / 默认选中口径）")
         // 条目引用的文件都在
         for name in ["F69B.png", "2A64.png", "3765.png", "E8B8.png", "2A64.doc.json"] {
             tb.expect(smExists(fixture.targetSupport.appendingPathComponent("shelf/\(name)")), "shelf/\(name) 存在")
@@ -811,7 +824,7 @@ func runSandboxMigrationTests() -> Int {
                        "没有新增时不改写目标 shelf 索引（字节不变）")
         tb.expectEqual(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("watermarks/library.json")), wmBytesBefore,
                        "没有新增时不改写目标水印库索引（字节不变）")
-        tb.expectEqual(smDecodeShelfIndex(shelfBytesBefore).map { $0.id }, ["F69B", "2A64", "3765", "E8B8"], "幂等后仍 4 条无重复")
+        tb.expectEqual(smDecodeShelfIndex(shelfBytesBefore).map { $0.id }, ["2A64", "3765", "E8B8", "F69B"], "幂等后仍 4 条无重复、顺序不变")
     }
 
     do {
@@ -958,6 +971,148 @@ func runSandboxMigrationTests() -> Int {
                                                data: .notAttempted)
         tb.expect(deferred.logDescription.contains("EPERM") && deferred.logDescription.contains("下次重试"),
                   "放弃摘要带原因与「下次重试」（实际 \(deferred.logDescription)）")
+    }
+
+    // ============================================================
+    // MARK: - 15) 合并排序（#142 修复）：createdAt 降序（最新在前）+ 同时间戳稳定 + ShelfStore 最新 / 淘汰语义
+    // ============================================================
+
+    do {
+        // 15a) 根因场景：目标旧（12-21）+ 容器新（12-31，容器索引本身乱序给出）→ 最新在前，旧排最后
+        let oldE = smShelfEntry("OLD", createdAt: 1_765_500_000)
+        let n1 = smShelfEntry("N1", createdAt: 1_798_680_420)
+        let n2 = smShelfEntry("N2", createdAt: 1_798_679_700)
+        let n3 = smShelfEntry("N3", createdAt: 1_798_680_120)
+        let filesA: Set<String> = ["old.png", "n1.png", "n2.png", "n3.png"]
+        let planA = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([oldE]),
+            container: smEncodeShelfIndex([n2, n3, n1]),
+            targetFileNames: filesA)
+        if case .append(let data, let added, _) = planA {
+            tb.expectEqual(added, 3, "目标旧 + 容器新：追加 3 条")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["N1", "N3", "N2", "OLD"],
+                           "目标旧 + 容器新 → createdAt 降序（最新在前，旧条目排最后）")
+        } else {
+            tb.expect(false, "目标旧 + 容器新应 append，实际 \(planA)")
+        }
+
+        // 15b) 目标新 + 容器旧 → 最新仍是目标那条（排第 0），旧容器条目排后
+        let planB = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([n1]),
+            container: smEncodeShelfIndex([n2, n3, oldE]),
+            targetFileNames: filesA)
+        if case .append(let data, let added, _) = planB {
+            tb.expectEqual(added, 3, "目标新 + 容器旧：追加 3 条")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["N1", "N3", "N2", "OLD"],
+                           "目标新 + 容器旧 → 最新在前，目标保持第 0")
+        } else {
+            tb.expect(false, "目标新 + 容器旧应 append，实际 \(planB)")
+        }
+
+        // 15c) 交叉混排：目标 [T1 12-31 10:00, T2 12-20] + 容器 [C1 12-31 12:00, C2 12-25, C3 12-31 11:00]
+        let t1 = smShelfEntry("T1", createdAt: 1_798_677_600)
+        let t2 = smShelfEntry("T2", createdAt: 1_764_000_000)
+        let x1 = smShelfEntry("C1", createdAt: 1_798_680_420)
+        let x2 = smShelfEntry("C2", createdAt: 1_765_500_000)
+        let x3 = smShelfEntry("C3", createdAt: 1_798_679_700)
+        let filesC: Set<String> = ["t1.png", "t2.png", "c1.png", "c2.png", "c3.png"]
+        let planC = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([t1, t2]),
+            container: smEncodeShelfIndex([x1, x2, x3]),
+            targetFileNames: filesC)
+        if case .append(let data, let added, _) = planC {
+            tb.expectEqual(added, 3, "交叉时间：追加 3 条")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["C1", "C3", "T1", "C2", "T2"],
+                           "交叉时间按 createdAt 降序打散合并")
+        } else {
+            tb.expect(false, "交叉时间应 append，实际 \(planC)")
+        }
+
+        // 15d) 同一 createdAt 稳定：目标 [A, B] + 容器 [C, D] 全同一时间 → 目标在前、容器按原顺序 A B C D
+        let same = 1_798_680_000.0
+        let sA = smShelfEntry("A", createdAt: same)
+        let sB = smShelfEntry("B", createdAt: same)
+        let sC = smShelfEntry("C", createdAt: same)
+        let sD = smShelfEntry("D", createdAt: same)
+        let sameFiles: Set<String> = ["a.png", "b.png", "c.png", "d.png"]
+        let planD = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([sA, sB]),
+            container: smEncodeShelfIndex([sC, sD]),
+            targetFileNames: sameFiles)
+        if case .append(let data, let added, _) = planD {
+            tb.expectEqual(added, 2, "同时间戳：追加 2 条")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["A", "B", "C", "D"],
+                           "同 createdAt 稳定：目标在前（原序）+ 容器按原顺序")
+        } else {
+            tb.expect(false, "同时间戳应 append，实际 \(planD)")
+        }
+
+        // 15e) 同时间戳混合：目标旧与容器新同一时刻 → 同刻目标在前；时间更晚的跳最前
+        let mOld = smShelfEntry("M-OLD", createdAt: 1_700_000_001)
+        let mNew = smShelfEntry("M-NEW", createdAt: 1_700_000_001)
+        let mTop = smShelfEntry("M-TOP", createdAt: 1_700_000_002)
+        let planE = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([mOld]),
+            container: smEncodeShelfIndex([mNew, mTop]),
+            targetFileNames: ["m-old.png", "m-new.png", "m-top.png"])
+        if case .append(let data, _, _) = planE {
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["M-TOP", "M-OLD", "M-NEW"],
+                           "同时刻目标在前、更晚的排最前")
+        } else {
+            tb.expect(false, "同时间戳混合应 append，实际 \(planE)")
+        }
+    }
+
+    do {
+        // 15f) 超过上限淘汰：合并结果（容器 10 条新 + 目标 1 条旧 = 11 条）写进 ShelfStore，
+        // add 一张新图（maxCount 10）→ 插到最前、从末尾淘汰最旧的 2 条（旧目标条目 + 容器最旧 C1）；
+        // 真正最新（C10）保留。若仍按旧顺序「旧在前」，被淘汰的会是最新那批容器条目。
+        let root = smTempRoot("mergeevict")
+        defer { try? smFileManager.removeItem(at: root) }
+        let shelfDir = root.appendingPathComponent("shelf", isDirectory: true)
+        let oldEv = smShelfEntry("OLD-EV", createdAt: 1_765_500_000)
+        var containerNewestFirst: [ShelfEntry] = []
+        for i in stride(from: 10, through: 1, by: -1) {
+            containerNewestFirst.append(smShelfEntry("C\(i)", createdAt: 1_798_670_000 + Double(i) * 60))
+        }
+        var evictFiles: Set<String> = ["old-ev.png"]
+        for entry in containerNewestFirst { evictFiles.insert(entry.fileName.lowercased()) }
+        let planF = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([oldEv]),
+            container: smEncodeShelfIndex(containerNewestFirst),
+            targetFileNames: evictFiles)
+        if case .append(let mergedData, let addedF, _) = planF {
+            tb.expectEqual(addedF, 10, "淘汰场景：容器 10 条全追加")
+            let mergedF = smDecodeShelfIndex(mergedData)
+            tb.expectEqual(mergedF.map { $0.id }, ["C10", "C9", "C8", "C7", "C6", "C5", "C4", "C3", "C2", "C1", "OLD-EV"],
+                           "合并后 11 条：容器新→旧，旧目标条目最后")
+            try? smFileManager.createDirectory(at: shelfDir, withIntermediateDirectories: true)
+            smWrite(shelfDir.appendingPathComponent("index.json"), mergedData)
+            for entry in mergedF {
+                smWrite(shelfDir.appendingPathComponent(entry.fileName), "png-\(entry.id)")
+            }
+            let store = ShelfStore(directory: shelfDir)
+            tb.expectEqual(store.entries().map { $0.id }, mergedF.map { $0.id }, "ShelfStore.entries() 读回 11 条（最新在前）")
+            tb.expectEqual(store.entries().first?.id, "C10", "entries().first = 真正最新（C10），不是旧条目")
+            let newlyAdded = store.add(pngData: Data([0x89, 0x50, 0x4E, 0x47]), pixelWidth: 10, pixelHeight: 10,
+                                       pointSize: .zero, createdAt: Date(timeIntervalSince1970: 1_798_690_000),
+                                       maxCount: 10)
+            tb.expect(newlyAdded != nil, "新图入库成功")
+            if let newlyAdded {
+                let afterAdd = store.entries()
+                tb.expectEqual(afterAdd.count, 10, "超过 maxCount 10 → 淘汰后剩 10 条")
+                tb.expectEqual(afterAdd.map { $0.id },
+                               [newlyAdded.id, "C10", "C9", "C8", "C7", "C6", "C5", "C4", "C3", "C2"],
+                               "新图插最前；淘汰最旧的 OLD-EV 与 C1；真正最新 C10 保留")
+                tb.expect(!afterAdd.contains { $0.id == "OLD-EV" }, "旧目标条目被淘汰")
+                tb.expect(!afterAdd.contains { $0.id == "C1" }, "容器最旧 C1 被淘汰")
+                tb.expectEqual(smReadText(shelfDir.appendingPathComponent("OLD-EV.png")), nil, "旧条目文件随之删除")
+                tb.expectEqual(smReadText(shelfDir.appendingPathComponent("C1.png")), nil, "C1 文件随之删除")
+                tb.expectEqual(smReadText(shelfDir.appendingPathComponent("C10.png")), "png-C10", "最新 C10 文件保留")
+            }
+        } else {
+            tb.expect(false, "淘汰场景应 append，实际 \(planF)")
+        }
     }
 
     if tb.failures == 0 {
