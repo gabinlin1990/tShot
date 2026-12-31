@@ -417,6 +417,44 @@ for template in "${RELEASE_ASSETS[@]:-}"; do
   ASSETS+=("$asset")
 done
 
+# install.sh 发布校验（direct 资产之一：一行 curl 安装脚本）：
+#   必须可执行、bash -n 通过、内嵌版本号 = 本次发版版本、内嵌 SHA-256 = 本次 zip 的实际 SHA-256；
+#   store 变体不发布 install.sh（只装 direct 版），资产里出现它就是配置错了。
+INSTALL_ASSET=""
+ZIP_ASSET=""
+for asset in "${ASSETS[@]:-}"; do
+  case "$(basename "$asset")" in
+    install.sh) INSTALL_ASSET="$asset" ;;
+    *.zip) [ -n "$ZIP_ASSET" ] || ZIP_ASSET="$asset" ;;
+  esac
+done
+if [ "$VARIANT" = "store" ] && [ -n "$INSTALL_ASSET" ]; then
+  rollback_docs || die "发布校验失败：store 变体不应发布 install.sh（install.sh 只安装 direct 版），且自动还原版本号与文档失败：请手动 git checkout HEAD -- $VERSION_FILE $RELEASE_NOTES_FILE${CHANGELOG_FILE:+ $CHANGELOG_FILE}"
+  die "发布校验失败：store 变体不应发布 install.sh（install.sh 只安装 direct 版；已还原版本号与文档改动）"
+fi
+if [ -n "$INSTALL_ASSET" ]; then
+  install_problem=""
+  if [ ! -x "$INSTALL_ASSET" ]; then
+    install_problem="install.sh 不可执行（缺少 +x）：${INSTALL_ASSET}"
+  elif ! bash -n "$INSTALL_ASSET" >/dev/null 2>&1; then
+    install_problem="install.sh 语法检查失败（bash -n）：${INSTALL_ASSET}"
+  elif ! grep -qx "TSHOT_VERSION=\"${NEXT_VERSION}\"" "$INSTALL_ASSET"; then
+    install_problem="install.sh 内嵌版本号不是 ${NEXT_VERSION}"
+  elif [ -z "$ZIP_ASSET" ]; then
+    install_problem="发布资产里找不到 zip，无法核对 install.sh 内嵌的 SHA-256"
+  else
+    ZIP_ASSET_SHA="$(shasum -a 256 "$ZIP_ASSET" | awk '{print $1}')"
+    if ! grep -qx "TSHOT_SHA256=\"${ZIP_ASSET_SHA}\"" "$INSTALL_ASSET"; then
+      install_problem="install.sh 内嵌 SHA-256 与 $(basename "$ZIP_ASSET") 的实际 SHA-256 不一致（实际 ${ZIP_ASSET_SHA}）"
+    fi
+  fi
+  if [ -n "$install_problem" ]; then
+    rollback_docs || die "发布校验失败：${install_problem}；且自动还原版本号与文档失败：请手动 git checkout HEAD -- $VERSION_FILE $RELEASE_NOTES_FILE${CHANGELOG_FILE:+ $CHANGELOG_FILE}"
+    die "发布校验失败：${install_problem}（已还原版本号与文档改动）"
+  fi
+  echo "  ✓ install.sh 发布校验通过（v${NEXT_VERSION}，内嵌 SHA-256 与 $(basename "$ZIP_ASSET") 一致）"
+fi
+
 # ---------- 提交 / 打 tag / 推送 / 发布 ----------
 # 发布状态：失败善后据此判断能否自动回滚（本地 release 提交 / tag 已建、未推任何远端）以及还剩哪些远端步骤
 RELEASE_COMMITTED=0

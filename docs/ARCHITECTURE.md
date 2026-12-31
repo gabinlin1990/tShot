@@ -54,7 +54,7 @@ Tests/                  # 所有测试代码（单个根目录，按模块分好
 ├── Domain/             # 纯逻辑层断言（大部分 *Tests.swift 在这）
 ├── Capabilities/       # 能力层断言：OCR/ · Translation/ · Recording/ · LongCapture/
 └── Support/            # main.swift（scripts/test.sh 的 CLI 入口）+ tShotHarnessTests.swift（Xcode 的 XCTest 壳）
-scripts/                # test.sh（typecheck + 断言）、ci-local.sh（本地 CI：test.sh + xcodebuild test）、install-git-hooks.sh
+scripts/                # test.sh（typecheck + 断言）、ci-local.sh（本地 CI：test.sh + xcodebuild test）、install-git-hooks.sh、install.sh（一行安装脚本模板：内嵌版本号 / zip SHA-256 占位符）+ render-install.sh（发版时渲染成 build/release/install.sh）
 docs/                   # 文档（本目录）
 ```
 

@@ -6,6 +6,7 @@
 # 变体:
 #   direct（默认，非沙盒直发）: 签名用 Config/tShot.direct.entitlements（无 app-sandbox，ENABLE_APP_SANDBOX=NO），
 #          保留 AppUpdater 自更新。产物 build/release/tShot-<版本>.zip + build/release/appcast.json
+#          + build/release/install.sh（一行安装脚本，由模板 scripts/install.sh 经 render-install.sh 填入版本号与 zip sha256）
 #          （GitHub / Gitee 发布渠道照旧；签名默认 Apple Development，以后可换 Developer ID）。
 #   store（App Store，沙盒）: 签名用 tShot.entitlements（app-sandbox、无 network.client），编译注入
 #          -D TSHOT_STORE（更新器入口在编译期整体裁剪：菜单 / 设置 / UIHelper / 自动检查都没有）。
@@ -188,11 +189,13 @@ if [ "$VARIANT" = "store" ]; then
   ditto -c -k --keepParent "$APP" "${OUT_DIR}/${ZIP_NAME}"
   SHA=$(shasum -a 256 "${OUT_DIR}/${ZIP_NAME}" | awk '{print $1}')
   echo
+  # store 变体不走 curl 安装脚本（scripts/install.sh 只装 direct 版）：不应存在 install.sh 产物
+  [ ! -e "${OUT_DIR}/install.sh" ] || { echo "发布校验失败：store 变体不应生成 install.sh（只装 direct 版）" >&2; exit 1; }
   echo "完成（store 变体）："
   echo "  ${OUT_DIR}/${ZIP_NAME}"
   echo "  sha256 = ${SHA}"
   echo
-  echo "说明：store 版不生成 appcast、不上传 GitHub/Gitee。App Store 上传请用 Xcode Organizer"
+  echo "说明：store 版不生成 appcast / install.sh、不上传 GitHub/Gitee。App Store 上传请用 Xcode Organizer"
   echo "      （archive → Distribute App → App Store Connect）或 Transporter（见 docs/RELEASE.md）。"
   exit 0
 fi
@@ -206,6 +209,24 @@ ZIP_URL="https://github.com/${REPO}/releases/download/v${VER}/${ZIP_NAME}"
 GITEE_ZIP_URL=""
 if [ -n "${GITEE_REPO:-}" ]; then
   GITEE_ZIP_URL="https://gitee.com/${GITEE_REPO}/releases/download/v${VER}/${ZIP_NAME}"
+fi
+
+# 一行安装脚本（direct 版首次安装用：从 GitHub Releases 下载 zip 并校验 sha256，
+# 脚本自身与 zip 都不带 com.apple.quarantine → 首次打开不会被 Gatekeeper 拦）。
+# 由模板 scripts/install.sh 填入本次版本号与 zip 的 sha256 生成；render-install.sh 已自检占位符替换与 bash -n。
+echo "==> 生成 install.sh（curl 安装脚本：内嵌 v${VER} 与 zip sha256）"
+INSTALL_SH="build/release/install.sh"
+if ! bash scripts/render-install.sh "$VER" "$SHA" "$INSTALL_SH"; then
+  echo "发布校验失败：生成 install.sh 失败（scripts/render-install.sh 非 0 退出）" >&2
+  exit 1
+fi
+# 生成后再核对一遍：可执行、内嵌版本号 / SHA-256 与本次 zip 逐字一致、语法通过
+if [ ! -x "$INSTALL_SH" ] \
+   || ! grep -qx "TSHOT_VERSION=\"${VER}\"" "$INSTALL_SH" \
+   || ! grep -qx "TSHOT_SHA256=\"${SHA}\"" "$INSTALL_SH" \
+   || ! bash -n "$INSTALL_SH"; then
+  echo "发布校验失败：${INSTALL_SH} 不可执行，或内嵌版本号 / sha256 与 zip 不一致，或语法检查失败" >&2
+  exit 1
 fi
 
 echo "==> 生成 appcast.json"
@@ -307,6 +328,7 @@ echo
 echo "完成："
 echo "  build/release/${ZIP_NAME}"
 echo "  build/release/appcast.json"
+echo "  build/release/install.sh（一行安装脚本：内嵌 v${VER} 与上面 zip 的 sha256）"
 echo "  sha256 = ${SHA}"
 [ -n "$GITEE_ZIP_URL" ] && echo "  镜像 = ${GITEE_ZIP_URL}"
 echo
@@ -314,5 +336,5 @@ echo "下一步："
 echo "  - 完整一键发版（自动升版本 / 提交 / tag / 推送 / GitHub Release）：bash scripts/release.sh"
 echo "  - 或手动上传（注意：手动流程需自己保证版本号与 CHANGELOG / RELEASE_NOTES 已归档）："
 echo "      git tag v${VER} && git push origin v${VER}"
-echo "      gh release create v${VER} build/release/${ZIP_NAME} build/release/appcast.json --title \"v${VER}\" --notes \"${NOTES}\""
-echo "      （没有 gh CLI：网页 Releases → Draft a new release → 选 v${VER} → 上传上面两个文件 → Publish）"
+echo "      gh release create v${VER} build/release/${ZIP_NAME} build/release/appcast.json build/release/install.sh --title \"v${VER}\" --notes \"${NOTES}\""
+echo "      （没有 gh CLI：网页 Releases → Draft a new release → 选 v${VER} → 上传上面三个文件 → Publish）"

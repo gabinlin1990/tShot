@@ -301,6 +301,10 @@ final class tShotHarnessTests: XCTestCase {
         XCTAssertEqual(runAppVariantTests(), 0, "双变体（direct / store）entitlements / Info.plist / 脚本 / 编译裁剪断言有失败")
     }
 
+    func testInstallScript() {
+        XCTAssertEqual(runInstallScriptTests(), 0, "一行安装脚本（模板 / 渲染 / 发版接线 / 行为）断言有失败")
+    }
+
     func testWindowCapturePicker() {
         XCTAssertEqual(runWindowCapturePickerTests(), 0, "窗口截图选取断言有失败")
     }
