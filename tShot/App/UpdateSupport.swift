@@ -1,3 +1,5 @@
+// store 变体（-D TSHOT_STORE）：更新器整块不参与编译——不 import AppUpdater，binary 里没有更新入口。
+#if !TSHOT_STORE
 import Foundation
 import AppUpdaterCore
 import AppUpdaterUI
@@ -175,3 +177,4 @@ enum UpdateSupport {
     }
     #endif
 }
+#endif

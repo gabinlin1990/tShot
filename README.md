@@ -20,6 +20,8 @@
 
 需要 macOS 14 及以上。从 [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) 或 [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) 下载最新版本 `tShot-<版本>.zip`（两边发布相同资产，应用内检查更新也会自动选可用源），或看下面的「自行编译」。
 
+> **两个变体**：仓库同一套代码 / 同一个 bundle id（`io.github.gabinlin1990.tshot`）出两个变体——**direct**（上表 GitHub / Gitee 发布的就是它：非沙盒直发，保留应用内检查更新）和 **store**（为 App Store 准备的沙盒版：不带更新器、无网络权限，目前尚未上架）。两者不要装在同一台机器上。打包方式见 [docs/RELEASE.md](docs/RELEASE.md)，差异细节见 [docs/SANDBOX.md](docs/SANDBOX.md)。
+
 首次打开步骤：
 
 1. 解压 zip，把 `tShot.app` 拖进「应用程序」文件夹。
@@ -45,6 +47,8 @@
 
 这两个功能断网或访问不通时不影响其他功能（自动检查失败会静默跳过）。
 「更新信息」使用内置公钥做 Ed25519 验签，防中间人替换更新源或篡改安装包。
+
+**store 变体（App Store 版）没有任何联网功能**：打包时更新器整体不参与编译，entitlements 也不带 `network.client`，上面的检查 / 下载更新入口在 store 版里不存在；direct 变体才保留这些功能。
 
 ### 需要下载资源、但不是 tShot 上传的功能
 
@@ -117,7 +121,7 @@ bash scripts/test.sh    # 或者不打开 Xcode，命令行跑测试
 | [docs/MEMORY.md](docs/MEMORY.md) | 内存地板线、测量口径、可释放性编码规范 |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 代码约定、扩展指南、开发与发布 |
 | [docs/TESTING.md](docs/TESTING.md) | 测试方式 |
-| [docs/SANDBOX.md](docs/SANDBOX.md) | App Sandbox 适配 |
+| [docs/SANDBOX.md](docs/SANDBOX.md) | 双变体（direct / store）与 App Sandbox |
 | [docs/RELEASE.md](docs/RELEASE.md) | 打包发布与自动更新 |
 | [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | 变更 / 贡献 / 安全 |
 | [Issues](https://github.com/gabinlin1990/tShot/issues/new/choose) | 反馈问题 / 功能建议（有模板） |

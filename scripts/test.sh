@@ -72,7 +72,17 @@ fi
 echo "==> 类型检查 App 全部源码（防止“单测全绿但 App 编不过”）"
 # 源码按职责分在 App / Domain / UI / Flows / Capabilities 五个子目录下（Xcode 用同步文件夹引用，自动包含）。
 # 与 Xcode 工程对齐的三个设置：SWIFT_VERSION=5.0、默认隔离 nonisolated、MemberImportVisibility（缺 import 会像 Xcode 一样报错）
+# 两套编译条件都查：默认 = direct（更新器启用）；-D TSHOT_STORE = store（更新器入口 / UpdateSupport 全部裁剪）。
 swiftc -typecheck -swift-version 5 -default-isolation nonisolated -enable-upcoming-feature MemberImportVisibility \
+  -I "${PKG_MODULES_DIR}" -target "$(uname -m)-apple-macos14.0" \
+  tShot/App/*.swift \
+  tShot/Domain/*.swift \
+  tShot/UI/*.swift \
+  tShot/Flows/*.swift \
+  tShot/Capabilities/*/*.swift
+
+echo "==> 类型检查 store 变体源码（-D TSHOT_STORE：更新器入口必须裁剪干净）"
+swiftc -typecheck -D TSHOT_STORE -swift-version 5 -default-isolation nonisolated -enable-upcoming-feature MemberImportVisibility \
   -I "${PKG_MODULES_DIR}" -target "$(uname -m)-apple-macos14.0" \
   tShot/App/*.swift \
   tShot/Domain/*.swift \
@@ -87,6 +97,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/SelectionNumericEdit.swift \
   tShot/Domain/CaptureDelay.swift \
   tShot/Domain/LastCaptureSelectionStore.swift \
+  tShot/Domain/SingleInstanceGuard.swift \
   tShot/Domain/SelectionToolbarLayout.swift \
   tShot/Domain/CaptureGeometry.swift \
   tShot/Domain/CrossScreenCompose.swift \
@@ -230,6 +241,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/BoundedFrameQueue.swift \
   tShot/Domain/LongCaptureStreamFeature.swift \
   tShot/Domain/OutputPreferencesStore.swift \
+  tShot/Domain/AppVariant.swift \
   tShot/Domain/UpdateConfig.swift \
   tShot/Domain/UpdateTexts.swift \
   tShot/Domain/OutputFormat.swift \
@@ -353,6 +365,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/PinControlTests.swift \
   Tests/Domain/HelperWriteChannelTests.swift \
   Tests/Domain/UpdateSupportTests.swift \
+  Tests/Domain/AppVariantTests.swift \
   Tests/Domain/VersionedSnapshotStoreTests.swift \
   Tests/Domain/SettingsFormLayoutTests.swift \
   Tests/Domain/MicrophoneDevicePickerTests.swift \

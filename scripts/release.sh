@@ -4,6 +4,7 @@
 #   --version X.Y.Z       指定目标版本（默认按 --bump 递增）
 #   --bump patch|minor|major  未指定 --version 时递增哪一位（默认 patch）
 #   --config FILE         项目配置（默认 scripts/release.conf）
+#   --variant direct|store  发布变体（默认 direct；store 只本地打包、强制跳过 GitHub/Gitee 发布）
 #   --title TEXT          release 提交标题括号里的简述（默认从发版说明第一条提炼）
 #   --dry-run             只校验并打印计划，不改文件 / 不提交 / 不推送
 #   --skip-test           跳过 TEST_CMD
@@ -24,6 +25,7 @@ SKIP_TEST=0
 SKIP_BUILD=0
 SKIP_PUBLISH=0
 ASSUME_YES=0
+VARIANT="${VARIANT:-direct}"
 
 die() { echo "错误：$*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
@@ -85,17 +87,28 @@ while [ $# -gt 0 ]; do
     --version) TARGET_VERSION="${2:-}"; shift 2 ;;
     --bump) BUMP="${2:-}"; shift 2 ;;
     --config) CONFIG="${2:-}"; shift 2 ;;
+    --variant) VARIANT="${2:-}"; shift 2 ;;
+    --variant=*) VARIANT="${1#*=}"; shift ;;
     --title) TITLE="${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --skip-test) SKIP_TEST=1; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --skip-publish) SKIP_PUBLISH=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) die "未知参数：${1}（--help 查看用法）" ;;
   esac
 done
 
+case "$VARIANT" in
+  direct|store) ;;
+  *) die "未知变体：${VARIANT}（--variant 可选 direct | store）" ;;
+esac
+export VARIANT
+if [ "$VARIANT" = "store" ]; then
+  # store 变体只本地打包（出品到 build/store-release），绝不推 GitHub / Gitee、不创建 Release
+  SKIP_PUBLISH=1
+fi
 [ -f "$CONFIG" ] || die "找不到配置文件 $CONFIG"
 # shellcheck disable=SC1090
 . "$CONFIG"
@@ -269,9 +282,13 @@ fi
 echo "  发版说明：$RELEASE_NOTES_FILE"
 sed 's/^/    /' "$NOTES_TMP"
 
+if [ "$VARIANT" = "store" ]; then
+  echo "  注意：store 变体只本地打包，已强制 --skip-publish（不推 GitHub / Gitee、不建 Release）"
+fi
 if [ "$DRY_RUN" = "1" ]; then
   step "Dry-run 计划"
   echo "  版本：v${CURRENT_VERSION} → v${NEXT_VERSION}"
+  echo "  变体：${VARIANT}（${VARIANT:+分发方式见 docs/RELEASE.md}）"
   echo "  标题：release: v${NEXT_VERSION}（${TITLE}）"
   echo "  更新：$VERSION_FILE ($VERSION_KEY=$NEXT_VERSION${BUILD_KEY:+, $BUILD_KEY+1})"
   [ -n "${CHANGELOG_FILE:-}" ] && echo "  归档：$CHANGELOG_FILE 的 [Unreleased] → [${NEXT_VERSION}] - ${TODAY}"

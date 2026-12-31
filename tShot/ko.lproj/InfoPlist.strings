@@ -1,3 +1,6 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot은 화면을 녹화하는 동안 음성 내레이션을 녹음하기 위해 마이크를 사용합니다.";
 "NSCameraUsageDescription" = "tShot은 화면 기록 중 카메라 화면을 오버레이하기 위해 카메라를 사용합니다.";
+"NSDesktopFolderUsageDescription" = "tShot은 스크린샷과 화면 기록을 데스크탑에 저장하기 위해 데스크탑 폴더 접근 권한을 사용합니다.";
+"NSDocumentsFolderUsageDescription" = "tShot은 선택한 스크린샷과 화면 기록을 서류 폴더에 저장하기 위해 서류 폴더 접근 권한을 사용합니다.";
+"NSDownloadsFolderUsageDescription" = "tShot은 스크린샷과 화면 기록을 다운로드 폴더에 저장하기 위해 다운로드 폴더 접근 권한을 사용합니다.";

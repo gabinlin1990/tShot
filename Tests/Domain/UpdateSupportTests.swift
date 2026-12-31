@@ -74,9 +74,17 @@ func runUpdateSupportTests() -> Int {
     tb.expect(makeRelease.contains("publicKeyBase64"),
               "make-release.sh 提示里的字段名与 UpdateConfig.publicKeyBase64 一致")
 
+    // 双变体：更新器只随 direct 变体发（store 变体打包时编译裁剪更新器并把 network.client 去掉）
+    tb.expect(makeRelease.contains("VARIANT=\"${VARIANT:-direct}\""),
+              "make-release.sh 默认变体 direct（appcast feed 渠道只跟 direct 走）")
+    tb.expect(makeRelease.contains("Config/tShot.direct.entitlements"),
+              "make-release.sh direct 变体用非沙盒 entitlements（更新器写 /Applications 需要）")
+
     let releaseConf = repoFile("scripts/release.conf")
     tb.expect(releaseConf.contains("REPO=\"\(UpdateConfig.githubOwner)/\(UpdateConfig.githubRepo)\""),
               "release.conf 的 REPO 与 GitHub 更新源一致")
+    tb.expect(releaseConf.contains("--variant direct"),
+              "release.conf 的 direct 发布线显式走 --variant direct（appcast 随 direct 发布）")
     tb.expect(releaseConf.contains("GITEE_REPO=\"\(UpdateConfig.giteeOwner)/\(UpdateConfig.giteeRepo)\""),
               "release.conf 的 GITEE_REPO 与 Gitee 更新源一致（镜像仓库名 tShop）")
 

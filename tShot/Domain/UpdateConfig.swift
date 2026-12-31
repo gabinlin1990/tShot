@@ -1,3 +1,5 @@
+// store 变体（-D TSHOT_STORE）：更新器配置不参与编译（store 版不带更新源 / 公钥等字符串）。
+#if !TSHOT_STORE
 import Foundation
 
 /// tShot 更新器的宿主配置（纯值，不依赖 AppUpdater 包，便于单测对照发版脚本校验）。
@@ -55,3 +57,4 @@ enum UpdateConfig {
     static let debugAppcastOverrideKey = "TSHOTAppcastURL"
     static let debugReleasesPageOverrideKey = "TSHOTReleasesPageURL"
 }
+#endif

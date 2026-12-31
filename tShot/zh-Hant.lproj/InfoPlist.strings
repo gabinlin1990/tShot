@@ -1,3 +1,6 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot 需要取用麥克風，才能在錄製螢幕時擷取旁白聲音。";
 "NSCameraUsageDescription" = "tShot 需要取用相機，才能在錄影時疊加相機子母畫面。";
+"NSDesktopFolderUsageDescription" = "tShot 需要取用桌面檔案夾，才能將截圖與螢幕錄影儲存到桌面。";
+"NSDocumentsFolderUsageDescription" = "tShot 需要取用文件檔案夾，才能將你選擇的截圖與螢幕錄影儲存到其中。";
+"NSDownloadsFolderUsageDescription" = "tShot 需要取用下載檔案夾，才能將截圖與螢幕錄影儲存到「下載」。";

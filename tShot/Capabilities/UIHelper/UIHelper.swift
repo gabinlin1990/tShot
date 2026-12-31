@@ -334,10 +334,12 @@ final class UIHelperServer: NSObject {
                 state: { [weak self] in self?.launchAtLoginState() ?? LaunchAtLoginService.state }
             )
         )
+#if !TSHOT_STORE
         // 「检查更新…」由主进程的 UpdateSupport（AppUpdater 更新器）跑（更新进度 / 重启用主进程那条链路）
         controller.onCheckForUpdates = { [weak self] in
             self?.send(UIHelperMessage(event: .checkForUpdates))
         }
+#endif
         // 关掉「授权后自动继续」：取消主进程里等待中的恢复
         controller.onCancelPermissionResume = { [weak self] in
             self?.send(UIHelperMessage(event: .cancelPermissionResume))

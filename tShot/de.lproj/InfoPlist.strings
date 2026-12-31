@@ -1,3 +1,6 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot verwendet das Mikrofon, um bei der Bildschirmaufnahme gesprochene Kommentare aufzuzeichnen.";
 "NSCameraUsageDescription" = "tShot verwendet die Kamera, um bei der Bildschirmaufnahme ein Kamerabild einzublenden.";
+"NSDesktopFolderUsageDescription" = "tShot benötigt Zugriff auf den Schreibtisch-Ordner, um Bildschirmfotos und Bildschirmaufnahmen dort zu speichern.";
+"NSDocumentsFolderUsageDescription" = "tShot benötigt Zugriff auf den Dokumente-Ordner, um ausgewählte Bildschirmfotos und Bildschirmaufnahmen dort zu speichern.";
+"NSDownloadsFolderUsageDescription" = "tShot benötigt Zugriff auf den Downloads-Ordner, um Bildschirmfotos und Bildschirmaufnahmen dort zu speichern.";

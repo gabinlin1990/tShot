@@ -1,3 +1,6 @@
 "CFBundleDisplayName" = "tShot";
 "NSMicrophoneUsageDescription" = "tShot 需要访问麦克风，以便在录屏时采集旁白声音。";
 "NSCameraUsageDescription" = "tShot 需要访问摄像头，以便在录屏时叠加摄像头画中画。";
+"NSDesktopFolderUsageDescription" = "tShot 需要访问桌面文件夹，以便把截图和录屏保存到桌面。";
+"NSDocumentsFolderUsageDescription" = "tShot 需要访问文稿文件夹，以便把你选择的截图和录屏保存到里面。";
+"NSDownloadsFolderUsageDescription" = "tShot 需要访问下载文件夹，以便把截图和录屏保存到下载。";
