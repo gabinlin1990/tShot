@@ -71,6 +71,43 @@ private func smMakeSource(_ root: URL) -> (containerData: URL, containerSupport:
     return (containerData, containerSupport, plistURL, targetSupport)
 }
 
+private func smShelfEntry(_ id: String, revision: Int = 1) -> ShelfEntry {
+    ShelfEntry(id: id, fileName: "\(id).png", createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(revision)),
+               pixelWidth: 100, pixelHeight: 80, pointWidth: 50, pointHeight: 40, revision: revision)
+}
+
+private func smEncodeShelfIndex(_ entries: [ShelfEntry]) -> Data {
+    try! JSONEncoder().encode(entries)
+}
+
+private func smDecodeShelfIndex(_ data: Data) -> [ShelfEntry] {
+    (try? JSONDecoder().decode([ShelfEntry].self, from: data)) ?? []
+}
+
+private func smWatermarkEntry(_ name: String, id: UUID = UUID(), kind: WatermarkKind = .text,
+                              assetID: String = "") -> WatermarkLibraryEntry {
+    WatermarkLibraryEntry(id: id, name: name, watermark: Watermark(kind: kind, text: name, assetID: assetID))
+}
+
+private struct SMWatermarkEnvelope: Encodable {
+    var version: Int
+    var entries: [WatermarkLibraryEntry]
+}
+
+private func smEncodeWatermarkLibrary(_ entries: [WatermarkLibraryEntry], version: Int = 1) -> Data {
+    try! JSONEncoder().encode(SMWatermarkEnvelope(version: version, entries: entries))
+}
+
+private func smDecodeWatermarkLibrary(_ data: Data) -> [WatermarkLibraryEntry] {
+    guard let envelope = try? JSONDecoder().decode(SMWatermarkEnvelopeDecode.self, from: data) else { return [] }
+    return envelope.entries
+}
+
+private struct SMWatermarkEnvelopeDecode: Decodable {
+    var version: Int?
+    var entries: [WatermarkLibraryEntry]
+}
+
 func runSandboxMigrationTests() -> Int {
     tb.failures = 0
     tb.checks = 0
@@ -494,7 +531,418 @@ func runSandboxMigrationTests() -> Int {
     }
 
     // ============================================================
-    // MARK: - 11) logDescription（日志摘要）带出关键信息
+    // MARK: - 11) 索引合并纯逻辑：shelf/index.json（保留目标在前 + 追加容器缺的条目）
+    // ============================================================
+
+    do {
+        let indexURL = SandboxMigration.shelfIndexRelativePath
+        let wmURL = SandboxMigration.watermarkLibraryRelativePath
+        tb.expectEqual(indexURL, "shelf/index.json", "shelf 索引相对路径与 ShelfStore 一致")
+        tb.expectEqual(wmURL, "watermarks/library.json", "水印库索引相对路径与 WatermarkLibrary 一致")
+
+        let old = smShelfEntry("OLD-1")
+        let new1 = smShelfEntry("NEW-1", revision: 1)
+        let new2 = smShelfEntry("NEW-2", revision: 2)
+        let new3 = smShelfEntry("NEW-3", revision: 3)
+        let allFiles: Set<String> = ["old-1.png", "new-1.png", "new-2.png", "new-3.png"]
+
+        // 目标 1 条旧 + 容器 3 条新 → 旧在前，新按容器顺序追加
+        let plan = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old]),
+            container: smEncodeShelfIndex([new1, new2, new3]),
+            targetFileNames: allFiles)
+        if case .append(let data, let added, let skipped) = plan {
+            tb.expectEqual(added, 3, "追加 3 条")
+            tb.expectEqual(skipped, 0, "没跳过")
+            let merged = smDecodeShelfIndex(data)
+            tb.expectEqual(merged.map { $0.id }, ["OLD-1", "NEW-1", "NEW-2", "NEW-3"], "旧在前、新按容器顺序追加")
+            tb.expectEqual(merged.map { $0.fileName },
+                           ["OLD-1.png", "NEW-1.png", "NEW-2.png", "NEW-3.png"], "fileName 原样保留")
+            tb.expectEqual(merged.map { $0.revision }, [1, 1, 2, 3], "revision 等字段原样保留")
+        } else {
+            tb.expect(false, "应 append，实际 \(plan)")
+        }
+
+        // 重复 id：目标已有的 id 不重复追加；顺序仍是目标在前
+        let dupPlan = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old]),
+            container: smEncodeShelfIndex([old, new1]),
+            targetFileNames: allFiles)
+        if case .append(let data, let added, let skipped) = dupPlan {
+            tb.expectEqual(added, 1, "重复 id 只不追加那一条")
+            tb.expectEqual(skipped, 1, "重复 id 记跳过 1")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["OLD-1", "NEW-1"], "重复 id 以目标为准，不重复")
+        } else {
+            tb.expect(false, "重复 id 应 append，实际 \(dupPlan)")
+        }
+
+        // 容器里的条目与目标已有条目撞 fileName（id 不同，大小写不敏感）→ 以目标为准，不追加
+        let caseDup = ShelfEntry(id: "OTHER-ID", fileName: "OLD-1.PNG", createdAt: Date(timeIntervalSince1970: 1),
+                                 pixelWidth: 1, pixelHeight: 1, pointWidth: 1, pointHeight: 1)
+        let fileDupPlan = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old]),
+            container: smEncodeShelfIndex([caseDup, new1]),
+            targetFileNames: allFiles)
+        if case .append(let data, let added, let skipped) = fileDupPlan {
+            tb.expectEqual(added, 1, "撞 fileName（大小写不敏感）不追加")
+            tb.expectEqual(skipped, 1, "撞 fileName 记跳过 1")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["OLD-1", "NEW-1"], "只追加没冲突的那条")
+        } else {
+            tb.expect(false, "撞 fileName 应 append，实际 \(fileDupPlan)")
+        }
+
+        // 引用文件不在目标目录 → 不追加（不造幽灵条目）
+        let ghostPlan = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old]),
+            container: smEncodeShelfIndex([new1, new2, new3]),
+            targetFileNames: ["old-1.png", "new-1.png", "new-3.png"])
+        if case .append(let data, let added, let skipped) = ghostPlan {
+            tb.expectEqual(added, 2, "只追加文件在目标目录的条目")
+            tb.expectEqual(skipped, 1, "缺文件的条目记跳过 1")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["OLD-1", "NEW-1", "NEW-3"], "缺文件的条目不进索引")
+        } else {
+            tb.expect(false, "缺文件应 append，实际 \(ghostPlan)")
+        }
+
+        // 容器条目全是重复 → unchanged（目标不改写）
+        let unchangedPlan = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old, new1]),
+            container: smEncodeShelfIndex([new1, old]),
+            targetFileNames: allFiles)
+        tb.expectEqual(unchangedPlan, .unchanged(skipped: 2), "容器条目都在目标里 → unchanged")
+
+        // 目标里重复 id / 重复 fileName：只留先出现的（与 ShelfStore.loadIndex 同口径）
+        let dupTarget = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old, old]),
+            container: smEncodeShelfIndex([new1]),
+            targetFileNames: allFiles)
+        if case .append(let data, _, _) = dupTarget {
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["OLD-1", "NEW-1"], "目标重复 id 先去重再追加")
+        } else {
+            tb.expect(false, "目标重复 id 应 append，实际 \(dupTarget)")
+        }
+
+        // 容器索引里夹一条坏条目 → 只丢那一条，其它照追加
+        let raw = smEncodeShelfIndex([new1])
+        let broken = Data("[{\"id\":\"BAD\",\"fileName\":\"../evil.png\",\"createdAt\":0,\"pixelWidth\":1,\"pixelHeight\":1,\"pointWidth\":1,\"pointHeight\":1}]".utf8)
+        let brokenBody = String(decoding: broken, as: UTF8.self).dropFirst().dropLast()
+        let lossyContainer = Data((String(decoding: raw, as: UTF8.self).dropLast() + "," + brokenBody + "]").utf8)
+        let lossyPlan = SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old]), container: lossyContainer, targetFileNames: allFiles)
+        if case .append(let data, let added, let skipped) = lossyPlan {
+            tb.expectEqual(added, 1, "坏条目被丢，好的照样追加")
+            tb.expectEqual(skipped, 1, "坏条目记跳过 1")
+            tb.expectEqual(smDecodeShelfIndex(data).map { $0.id }, ["OLD-1", "NEW-1"], "坏条目（非法 fileName）不进索引")
+        } else {
+            tb.expect(false, "含坏条目的容器索引应 append，实际 \(lossyPlan)")
+        }
+
+        // 解析失败：保守不合并
+        tb.expectEqual(SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old]),
+            container: Data("not json at all".utf8), targetFileNames: allFiles),
+                       .sourceUnreadable, "容器索引不是 JSON → sourceUnreadable")
+        tb.expectEqual(SandboxMigration.planShelfIndexMerge(
+            target: Data("legacy-index".utf8),
+            container: smEncodeShelfIndex([new1]), targetFileNames: allFiles),
+                       .targetUnreadable, "目标索引不是 JSON → targetUnreadable")
+        tb.expectEqual(SandboxMigration.planShelfIndexMerge(
+            target: smEncodeShelfIndex([old]),
+            container: Data("{\"entries\":[]}".utf8), targetFileNames: allFiles),
+                       .sourceUnreadable, "容器索引是对象不是数组 → sourceUnreadable")
+    }
+
+    // ============================================================
+    // MARK: - 12) 索引合并纯逻辑：watermarks/library.json（{version:1, entries}）
+    // ============================================================
+
+    do {
+        let w1 = smWatermarkEntry("旧水印")
+        let w2 = smWatermarkEntry("容器一")
+        let w3 = smWatermarkEntry("容器二")
+        let imageOK = smWatermarkEntry("图片水印在", kind: .image, assetID: "aaaa")
+        let imageMissing = smWatermarkEntry("图片水印缺", kind: .image, assetID: "bbbb")
+
+        let plan = SandboxMigration.planWatermarkLibraryMerge(
+            target: smEncodeWatermarkLibrary([w1]),
+            container: smEncodeWatermarkLibrary([w1, w2, w3]),
+            targetAssetIDs: [])
+        if case .append(let data, let added, let skipped) = plan {
+            tb.expectEqual(added, 2, "重复 UUID 不追加，只追加 2 条")
+            tb.expectEqual(skipped, 1, "重复 UUID 记跳过 1")
+            let merged = smDecodeWatermarkLibrary(data)
+            tb.expectEqual(merged.map { $0.id }, [w1.id, w2.id, w3.id], "目标在前，容器缺的按顺序追加")
+            tb.expectEqual(merged.map { $0.name }, ["旧水印", "容器一", "容器二"], "名称原样")
+            tb.expectEqual(merged[0].watermark, w1.watermark, "水印配置原样（按值）")
+        } else {
+            tb.expect(false, "水印库应 append，实际 \(plan)")
+        }
+
+        // 图片水印引用的资产不在目标资产目录 → 不追加；有资产的才追加
+        let assetPlan = SandboxMigration.planWatermarkLibraryMerge(
+            target: smEncodeWatermarkLibrary([w1]),
+            container: smEncodeWatermarkLibrary([imageOK, imageMissing]),
+            targetAssetIDs: ["aaaa"])
+        if case .append(let data, let added, let skipped) = assetPlan {
+            tb.expectEqual(added, 1, "资产在目标的水印追加")
+            tb.expectEqual(skipped, 1, "资产缺失的图片水印跳过")
+            tb.expectEqual(smDecodeWatermarkLibrary(data).map { $0.id }, [w1.id, imageOK.id], "缺资产的图片水印不进库")
+        } else {
+            tb.expect(false, "图片水印应 append，实际 \(assetPlan)")
+        }
+
+        // 版本不认 / 坏信封 / 非 JSON → unreadable
+        tb.expectEqual(SandboxMigration.planWatermarkLibraryMerge(
+            target: smEncodeWatermarkLibrary([w1]),
+            container: smEncodeWatermarkLibrary([w2], version: 2), targetAssetIDs: []),
+                       .sourceUnreadable, "容器库版本不认 → sourceUnreadable")
+        tb.expectEqual(SandboxMigration.planWatermarkLibraryMerge(
+            target: Data("[]".utf8), container: smEncodeWatermarkLibrary([w2]), targetAssetIDs: []),
+                       .targetUnreadable, "目标库不是信封 → targetUnreadable")
+        tb.expectEqual(SandboxMigration.planWatermarkLibraryMerge(
+            target: smEncodeWatermarkLibrary([w1, w2]),
+            container: smEncodeWatermarkLibrary([w2, w1]), targetAssetIDs: []),
+                       .unchanged(skipped: 2), "容器条目全在目标里 → unchanged")
+    }
+
+    // ============================================================
+    // MARK: - 13) 迁移集成：目标已有旧 shelf/index.json（1 条）+ 容器 3 条 → 合并成 4 条；
+    //               watermarks/library.json 同样合并；重复迁移幂等；解析 / 写入失败不破坏原 index
+    // ============================================================
+
+    do {
+        // 13a) 真机报告的根因场景：目标已有旧非沙盒 index.json（1 条），容器里有 3 条新暂存
+        let root = smTempRoot("merge")
+        defer { try? smFileManager.removeItem(at: root) }
+        let fixture = smMakeSource(root)
+        smWriteLegacyPlist(fixture.plistURL, ["tShot.hotkey.scheme": "classic"])
+        let oldEntry = smShelfEntry("F69B")
+        let c1 = smShelfEntry("2A64")
+        let c2 = smShelfEntry("3765")
+        let c3 = smShelfEntry("E8B8")
+        let oldWM = smWatermarkEntry("旧水印")
+        let wm1 = smWatermarkEntry("容器水印一")
+        let wm2 = smWatermarkEntry("容器水印二")
+        let wm3 = smWatermarkEntry("容器水印三")
+
+        // 容器：3 条暂存（成品 png + doc.json + source.png）+ 水印库 3 条 + 3 个水印资产
+        smWrite(fixture.containerSupport.appendingPathComponent("shelf/index.json"), smEncodeShelfIndex([c1, c2, c3]))
+        for id in ["2A64", "3765", "E8B8"] {
+            smWrite(fixture.containerSupport.appendingPathComponent("shelf/\(id).png"), "png-\(id)")
+            smWrite(fixture.containerSupport.appendingPathComponent("shelf/\(id).doc.json"), "doc-\(id)")
+        }
+        smWrite(fixture.containerSupport.appendingPathComponent("watermarks/library.json"),
+                smEncodeWatermarkLibrary([wm1, wm2, wm3]))
+        smWrite(fixture.containerSupport.appendingPathComponent("watermarks/asset1.png"), "asset1")
+        smWrite(fixture.containerSupport.appendingPathComponent("watermarks/asset2.png"), "asset2")
+
+        // 目标：旧的 1 条暂存（index + png）+ 旧水印库 1 条
+        smWrite(fixture.targetSupport.appendingPathComponent("shelf/index.json"), smEncodeShelfIndex([oldEntry]))
+        smWrite(fixture.targetSupport.appendingPathComponent("shelf/F69B.png"), "old-target-png")
+        smWrite(fixture.targetSupport.appendingPathComponent("watermarks/library.json"), smEncodeWatermarkLibrary([oldWM]))
+
+        let (defaults, suiteName) = smFreshDefaults("merge")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let config = SandboxMigration.Configuration(
+            containerDataDirectory: fixture.containerData,
+            targetSupportDirectory: fixture.targetSupport,
+            defaults: defaults,
+            fileManager: smFileManager,
+            isSandboxed: false
+        )
+        let first = SandboxMigration.migrateIfNeeded(config)
+        tb.expectEqual(first.status, .migrated, "合并场景 → migrated")
+        tb.expectEqual(first.indexMerge.shelfAdded, 3, "shelf 追加 3 条")
+        tb.expectEqual(first.indexMerge.shelfSkipped, 0, "shelf 没跳过")
+        tb.expect(first.indexMerge.shelfNote == nil, "shelf 没备注（正常合并）")
+        tb.expectEqual(first.indexMerge.watermarkAdded, 3, "水印库追加 3 条")
+        tb.expect(first.indexMerge.watermarkNote == nil, "水印库没备注")
+        tb.expectEqual(first.indexMerge.addedTotal, 6, "合计追加 6 条")
+
+        let shelfAfter = smDecodeShelfIndex(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("shelf/index.json")))
+        tb.expectEqual(shelfAfter.map { $0.id }, ["F69B", "2A64", "3765", "E8B8"], "合并后 4 条：旧在前、容器 3 条按顺序追加")
+        tb.expectEqual(shelfAfter.first, oldEntry, "旧条目原样保留")
+        tb.expectEqual(shelfAfter[1], c1, "容器条目 1 原样")
+        tb.expectEqual(shelfAfter[3], c3, "容器条目 3 原样")
+        // ShelfStore 实际读出来的也是 4 条（历史窗 / 菜单看到的就是它）
+        let storeEntries = ShelfStore(directory: fixture.targetSupport.appendingPathComponent("shelf")).entries()
+        tb.expectEqual(storeEntries.map { $0.id }, ["F69B", "2A64", "3765", "E8B8"], "ShelfStore.entries() 读回 4 条")
+        // 条目引用的文件都在
+        for name in ["F69B.png", "2A64.png", "3765.png", "E8B8.png", "2A64.doc.json"] {
+            tb.expect(smExists(fixture.targetSupport.appendingPathComponent("shelf/\(name)")), "shelf/\(name) 存在")
+        }
+        // 目标已有文件不被覆盖
+        tb.expectEqual(smReadText(fixture.targetSupport.appendingPathComponent("shelf/F69B.png")), "old-target-png",
+                       "目标已有 png 不被覆盖")
+        tb.expectEqual(smReadText(fixture.targetSupport.appendingPathComponent("shelf/2A64.png")), "png-2A64",
+                       "容器 png 复制到位")
+
+        let wmAfter = smDecodeWatermarkLibrary(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("watermarks/library.json")))
+        tb.expectEqual(wmAfter.map { $0.id }, [oldWM.id, wm1.id, wm2.id, wm3.id], "水印库合并后 4 条：旧在前")
+        tb.expectEqual(WatermarkLibrary(directory: fixture.targetSupport.appendingPathComponent("watermarks")).entries().map { $0.id },
+                       [oldWM.id, wm1.id, wm2.id, wm3.id], "WatermarkLibrary.entries() 读回 4 条")
+        tb.expectEqual(smReadText(fixture.targetSupport.appendingPathComponent("watermarks/asset1.png")), "asset1",
+                       "水印资产复制到位")
+
+        // 标记文件记了合并条数；日志摘要带出合并计数
+        let markerText = smReadText(fixture.targetSupport.appendingPathComponent(markerName)) ?? ""
+        tb.expect(markerText.contains("indexEntriesMerged=6"), "标记文件记 indexEntriesMerged=6（实际 \(markerText)）")
+        tb.expectEqual(first.logDescription.contains("索引合并"), true, "日志摘要带「索引合并」（实际 \(first.logDescription)）")
+        tb.expectEqual(first.logDescription.contains("+3"), true, "日志摘要带追加计数")
+        // 没有 .migrating- / 临时文件残留
+        tb.expectEqual(smRelativeEntries(fixture.targetSupport).filter { $0.contains(".migrating-") }.count, 0,
+                       "合并后没有 .migrating- 临时文件残留")
+        // 容器原封不动
+        tb.expectEqual(smDecodeShelfIndex(try! Data(contentsOf: fixture.containerSupport.appendingPathComponent("shelf/index.json"))).map { $0.id },
+                       ["2A64", "3765", "E8B8"], "旧容器 shelf 索引不动")
+
+        // 13b) 幂等：删掉数据标记再跑一次（模拟重试 / 重复迁移）→ 不重复添加、目标索引字节不变
+        let shelfBytesBefore = try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("shelf/index.json"))
+        let wmBytesBefore = try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("watermarks/library.json"))
+        try? smFileManager.removeItem(at: fixture.targetSupport.appendingPathComponent(markerName))
+        let second = SandboxMigration.migrateIfNeeded(config)
+        tb.expectEqual(second.status, .migrated, "重复迁移仍 migrated")
+        tb.expectEqual(second.preferences, .alreadyDone, "偏好不重复")
+        tb.expectEqual(second.indexMerge.shelfAdded, 0, "重复迁移 shelf 不新增")
+        tb.expectEqual(second.indexMerge.shelfSkipped, 3, "容器 3 条都已在目标里 → 跳过 3")
+        tb.expectEqual(second.indexMerge.watermarkAdded, 0, "重复迁移水印库不新增")
+        tb.expectEqual(second.indexMerge.watermarkSkipped, 3, "水印库 3 条都已在目标里 → 跳过 3")
+        tb.expectEqual(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("shelf/index.json")), shelfBytesBefore,
+                       "没有新增时不改写目标 shelf 索引（字节不变）")
+        tb.expectEqual(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("watermarks/library.json")), wmBytesBefore,
+                       "没有新增时不改写目标水印库索引（字节不变）")
+        tb.expectEqual(smDecodeShelfIndex(shelfBytesBefore).map { $0.id }, ["F69B", "2A64", "3765", "E8B8"], "幂等后仍 4 条无重复")
+    }
+
+    do {
+        // 13c) 目标没有 index → 照旧整份复制容器 index（不经过合并、不改字节）
+        let root = smTempRoot("mergefresh")
+        defer { try? smFileManager.removeItem(at: root) }
+        let fixture = smMakeSource(root)
+        smWriteLegacyPlist(fixture.plistURL, ["tShot.hotkey.scheme": "classic"])
+        let containerIndex = smEncodeShelfIndex([smShelfEntry("A1"), smShelfEntry("A2")])
+        smWrite(fixture.containerSupport.appendingPathComponent("shelf/index.json"), containerIndex)
+        smWrite(fixture.containerSupport.appendingPathComponent("shelf/A1.png"), "a1")
+        let (defaults, suiteName) = smFreshDefaults("mergefresh")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let report = SandboxMigration.migrateIfNeeded(.init(
+            containerDataDirectory: fixture.containerData, targetSupportDirectory: fixture.targetSupport,
+            defaults: defaults, fileManager: smFileManager, isSandboxed: false))
+        tb.expect(report.indexMerge.isEmpty, "目标没有 index → 不合并（indexMerge 为空）")
+        tb.expectEqual(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("shelf/index.json")), containerIndex,
+                       "照旧整份复制容器 index（字节一致）")
+    }
+
+    if getuid() != 0 {
+        do {
+            // 13d) 合并写入失败（目标 shelf 目录只读）→ 原目标 index 不动、不写标记、deferred；恢复权限后重试成功
+            let root = smTempRoot("mergewritefail")
+            defer {
+                smSetPermissions(root.appendingPathComponent("TargetSupport/tShot/shelf"), 0o755)
+                smSetPermissions(root, 0o755)
+                try? smFileManager.removeItem(at: root)
+            }
+            let fixture = smMakeSource(root)
+            smWriteLegacyPlist(fixture.plistURL, ["tShot.hotkey.scheme": "classic"])
+            let oldEntry = smShelfEntry("OLD1")
+            let oldIndexData = smEncodeShelfIndex([oldEntry])
+            // 容器要追加的 NEW1 的 png 在目标里已存在（这样不会因为目录只读挡住「复制」，
+            // 唯一会写盘的动作就是索引合并本身）
+            smWrite(fixture.containerSupport.appendingPathComponent("shelf/index.json"),
+                    smEncodeShelfIndex([smShelfEntry("NEW1")]))
+            smWrite(fixture.containerSupport.appendingPathComponent("shelf/NEW1.png"), "container-new1")
+            smWrite(fixture.targetSupport.appendingPathComponent("shelf/index.json"), oldIndexData)
+            smWrite(fixture.targetSupport.appendingPathComponent("shelf/NEW1.png"), "target-existing-new1")
+            smSetPermissions(fixture.targetSupport.appendingPathComponent("shelf"), 0o555)
+            let (defaults, suiteName) = smFreshDefaults("mergewritefail")
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let config = SandboxMigration.Configuration(
+                containerDataDirectory: fixture.containerData,
+                targetSupportDirectory: fixture.targetSupport,
+                defaults: defaults,
+                fileManager: smFileManager,
+                isSandboxed: false
+            )
+            let first = SandboxMigration.migrateIfNeeded(config)
+            tb.expectEqual(first.status, .deferred, "索引合并写入失败 → deferred")
+            if case .deferred(let reason, _, _, let failed) = first.data {
+                tb.expect(reason.contains("shelf/index.json"), "失败原因带索引路径（实际 \(reason)）")
+                tb.expectEqual(failed, 1, "失败计数 1")
+            } else {
+                tb.expect(false, "数据阶段应 deferred，实际 \(first.data)")
+            }
+            tb.expectEqual(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("shelf/index.json")), oldIndexData,
+                           "写失败时原目标 index 原样保留（字节不变）")
+            tb.expect(!smExists(fixture.targetSupport.appendingPathComponent(markerName)), "写失败不写数据完成标记")
+            tb.expectEqual(smReadText(fixture.targetSupport.appendingPathComponent("shelf/NEW1.png")), "target-existing-new1",
+                           "目标已有文件仍不被覆盖")
+
+            // 恢复权限 → 重试：合并成功、写标记
+            smSetPermissions(fixture.targetSupport.appendingPathComponent("shelf"), 0o755)
+            let second = SandboxMigration.migrateIfNeeded(config)
+            tb.expectEqual(second.status, .migrated, "恢复权限后重试 → migrated")
+            tb.expectEqual(second.indexMerge.shelfAdded, 1, "重试合并 1 条")
+            tb.expectEqual(smDecodeShelfIndex(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("shelf/index.json"))).map { $0.id },
+                           ["OLD1", "NEW1"], "重试后 2 条")
+            tb.expect(smExists(fixture.targetSupport.appendingPathComponent(markerName)), "重试成功写标记")
+        }
+
+        do {
+            // 13e) 目标 index 解析不了（旧版本 / 手改坏）→ 保守保留原样（不改字节），其它文件照迁，不算失败
+            let root = smTempRoot("mergebadtarget")
+            defer { try? smFileManager.removeItem(at: root) }
+            let fixture = smMakeSource(root)
+            smWriteLegacyPlist(fixture.plistURL, ["tShot.hotkey.scheme": "classic"])
+            smWrite(fixture.containerSupport.appendingPathComponent("shelf/index.json"),
+                    smEncodeShelfIndex([smShelfEntry("NEW1")]))
+            smWrite(fixture.containerSupport.appendingPathComponent("shelf/NEW1.png"), "new1")
+            smWrite(fixture.targetSupport.appendingPathComponent("shelf/index.json"), "not-json-target")
+            let (defaults, suiteName) = smFreshDefaults("mergebadtarget")
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let report = SandboxMigration.migrateIfNeeded(.init(
+                containerDataDirectory: fixture.containerData, targetSupportDirectory: fixture.targetSupport,
+                defaults: defaults, fileManager: smFileManager, isSandboxed: false))
+            tb.expectEqual(report.status, .migrated, "目标 index 坏不是迁移失败")
+            tb.expectEqual(report.indexMerge.shelfAdded, 0, "目标 index 坏 → 不追加")
+            tb.expect(report.indexMerge.shelfNote?.contains("目标") == true,
+                      "备注说明目标索引解析不了（实际 \(String(describing: report.indexMerge.shelfNote))）")
+            tb.expectEqual(smReadText(fixture.targetSupport.appendingPathComponent("shelf/index.json")), "not-json-target",
+                           "目标坏 index 原样保留不破坏")
+            tb.expectEqual(smReadText(fixture.targetSupport.appendingPathComponent("shelf/NEW1.png")), "new1",
+                           "其它文件照常复制")
+            tb.expect(smExists(fixture.targetSupport.appendingPathComponent(markerName)), "标记照写")
+        }
+
+        do {
+            // 13f) 容器 index 解析不了 → 保留目标原样，其它文件照迁
+            let root = smTempRoot("mergebadsource")
+            defer { try? smFileManager.removeItem(at: root) }
+            let fixture = smMakeSource(root)
+            smWriteLegacyPlist(fixture.plistURL, ["tShot.hotkey.scheme": "classic"])
+            smWrite(fixture.containerSupport.appendingPathComponent("shelf/index.json"), "garbage-container")
+            smWrite(fixture.containerSupport.appendingPathComponent("shelf/NEW1.png"), "new1")
+            let oldIndexData = smEncodeShelfIndex([smShelfEntry("OLD1")])
+            smWrite(fixture.targetSupport.appendingPathComponent("shelf/index.json"), oldIndexData)
+            let (defaults, suiteName) = smFreshDefaults("mergebadsource")
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let report = SandboxMigration.migrateIfNeeded(.init(
+                containerDataDirectory: fixture.containerData, targetSupportDirectory: fixture.targetSupport,
+                defaults: defaults, fileManager: smFileManager, isSandboxed: false))
+            tb.expectEqual(report.status, .migrated, "容器 index 坏不是迁移失败")
+            tb.expectEqual(report.indexMerge.shelfAdded, 0, "容器 index 坏 → 不追加")
+            tb.expect(report.indexMerge.shelfNote?.contains("容器") == true,
+                      "备注说明容器索引解析不了（实际 \(String(describing: report.indexMerge.shelfNote))）")
+            tb.expectEqual(try! Data(contentsOf: fixture.targetSupport.appendingPathComponent("shelf/index.json")), oldIndexData,
+                           "目标 index 原样保留（字节不变）")
+            tb.expectEqual(smReadText(fixture.targetSupport.appendingPathComponent("shelf/NEW1.png")), "new1",
+                           "其它文件照常复制")
+        }
+    } else {
+        tb.expect(true, "root 下 chmod 拦不住写入，跳过索引写入失败 / 坏索引用例")
+    }
+
+    // ============================================================
+    // MARK: - 14) logDescription（日志摘要）带出关键信息
     // ============================================================
 
     do {
