@@ -57,6 +57,7 @@ private let testRunners: [() -> Int] = [
     runUIHelperTests,
     runWindowCandidateLoadSchedulerTests,
     runHistoryDateFormatTests,
+    runSandboxMigrationTests,
 ]
 var failedCount = 0
 for runner in testRunners {

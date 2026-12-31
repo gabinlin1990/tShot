@@ -46,8 +46,9 @@ extension AppDelegate {
         panel.canChooseDirectories = false
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let didAccess = url.startAccessingSecurityScopedResource()
-        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        // security-scoped 守卫：start 返回 false（非沙盒下这是常态）不阻断，照样按路径读
+        let access = ScopedResourceAccess(url: url)
+        defer { access.end() }
         guard let data = try? Data(contentsOf: url), !data.isEmpty,
               let pixelSize = Self.imagePixelSize(of: data) else {
             NSSound.beep()

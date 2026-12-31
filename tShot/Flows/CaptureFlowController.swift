@@ -34,8 +34,9 @@ enum CaptureOutputWork {
                          template: String?, context: FileNameContext) async throws -> URL {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
             DispatchQueue.global(qos: .utility).async {
-                let didAccess = directory.startAccessingSecurityScopedResource()
-                defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
+                // security-scoped 守卫：start 返回 false（非沙盒下是常态）不阻断，照样按路径读写
+                let access = ScopedResourceAccess(url: directory)
+                defer { access.end() }
                 do {
                     let output = ExportDecorator.decorate(image, preferences: OutputPreferencesStore.load())
                     let url = try ScreenshotOutput.autoSave(output, in: directory,

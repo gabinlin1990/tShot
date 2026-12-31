@@ -242,6 +242,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   tShot/Domain/LongCaptureStreamFeature.swift \
   tShot/Domain/OutputPreferencesStore.swift \
   tShot/Domain/AppVariant.swift \
+  tShot/Domain/SandboxMigration.swift \
   tShot/Domain/UpdateConfig.swift \
   tShot/Domain/UpdateTexts.swift \
   tShot/Domain/OutputFormat.swift \
@@ -380,6 +381,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/WatermarkTests.swift \
   Tests/Domain/HistoryDateFormatTests.swift \
   Tests/Domain/FontCatalogTests.swift \
+  Tests/Domain/SandboxMigrationTests.swift \
   Tests/Support/main.swift \
   -o "$OUT_DIR/tests"
 

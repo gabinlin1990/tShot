@@ -116,8 +116,9 @@ extension RecordingFlowController {
             current = refreshed
         }
         let directory = RecordingOutputPreferencesStore.resolvedDirectory(current)
-        let didAccess = directory.startAccessingSecurityScopedResource()
-        defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
+        // security-scoped 守卫：start 返回 false（非沙盒下是常态）不阻断，照样按路径读写
+        let access = ScopedResourceAccess(url: directory)
+        defer { access.end() }
         do {
             let saved = try RecordingOutput.save(result.url, to: directory, format: current.videoFormat)
             recordingFlowLogger.info("录屏已保存到默认目录：\(saved.path, privacy: .private)")

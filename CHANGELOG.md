@@ -16,6 +16,22 @@
 - **文档**：`docs/SANDBOX.md` 改写为双变体对照表 + store 无 network.client + direct 非沙盒说明；`docs/RELEASE.md` 新增双变体章节（含 store App Store archive/export TODO）、make-release 产物与断言说明；`docs/DEVELOPMENT.md`（变体构建 / 命令行设置漏包目标注意 / 待办清单）；`README.md` + `README.en.md`（双变体说明与 store 无联网）；`docs/TESTING.md` 计数与测试组说明；`.opencode/skills/release/SKILL.md`。
 - **未验点**：未做真机 / 未启动 GUI（不出图、不点设置窗 / 菜单）；两个 Release 构建均为命令行直签/本地验签（direct = Apple Development 实签，store = `TSHOT_ADHOC=1` ad-hoc 验签，未用 Apple Distribution 证书、未 archive/上传 App Store）；AppUpdater 包目标在 store 构建中仍会被 SwiftPM 编译并链接进二进制（无活跃入口，脚本已断言无更新器自有符号 / appcast 字符串，也未删包依赖）；brew cask 未做。
 
+### 新增（双变体 B：direct 非沙盒首次启动从旧 App Sandbox 容器一次性复制偏好 / 数据；书签与 security-scoped 访问按 isSandboxed 分叉）
+
+- **背景**：单仓同 bundle id `io.github.gabinlin1990.tshot` 出两个变体（direct 非沙盒 / store 沙盒；A 线程负责 entitlements / 构建变体 / 更新器开关 / 脚本）。direct 版同一 bundle id 但不在容器里跑，`UserDefaults.standard` 与 `Application Support/tShot` 都落在非沙盒位置；老沙盒用户升 direct 版要「不丢东西」→ 首次启动把旧容器数据一次性复制过来。本线程负责数据迁移 + 书签 / 路径分叉 + 测试。
+- **迁移（新增 `Domain/SandboxMigration.swift`）**：
+  - 只在「非沙盒（`OutputPreferencesStore.isSandboxed()` 为 false）」+「旧容器 `~/Library/Containers/io.github.gabinlin1990.tshot/Data` 存在」+「未迁移」时运行；沙盒运行（store 版）永远不跑；全新安装没有旧容器不跑。
+  - 偏好：读旧容器 `Library/Preferences/io.github.gabinlin1990.tshot.plist`，只取 `tShot.*` 前缀键，**只补缺、保留目标已有值**（不覆盖新数据）；写完成标记 `tShot.sandboxMigration.v1`（目标 UserDefaults）。读取失败（TCC 拒绝 / 权限不足 / 解析失败）安静放弃、不写标记，下次启动再试。
+  - 数据：整棵 `Library/Application Support/tShot/`（`shelf/`、`watermarks/`、`font-cache.json` 等，与 `ShelfStore` / `WatermarkAssetStore` / `FontCatalogCache` 默认路径一致）复制到非沙盒 `~/Library/Application Support/tShot/`；**目标已有文件不覆盖**；单文件先复制到目标目录里的临时名（`.原名.migrating-<uuid>`）再 `moveItem` 到最终名（不留半成品），失败删临时文件且不写标记、下次重试；符号链接不复制；只复制不删旧容器（可回退）；成功写标记文件 `.sandbox-migration-v1`；幂等（两个完成标记独立，任一在就跳过该阶段）。
+  - 调用点：`App/main.swift` 在 `AppDelegate()` 构造之前 `SandboxMigration.runAtLaunch()` —— 比 `applicationDidFinishLaunching` 更早：`AppDelegate` 的存储属性初始化（`HotKeyConfig.load` 等）在构造时就读用户偏好，晚于构造会把旧值读丢；也早于任何 `ShelfStore` / 字体缓存 / 通知读取。结果只走 `os.Logger`（category `SandboxMigration`），不弹窗、不阻塞启动。
+  - 可注入：`SandboxMigration.Configuration`（旧容器 Data 目录 / 目标目录 / `UserDefaults` suite / `FileManager` / 沙盒标志）。
+- **书签 / security-scoped 访问按 isSandboxed 分叉（`Domain/OutputPreferencesStore.swift`）**：
+  - `bookmarkCreationOptions(environment:)`：沙盒 `[.withSecurityScope]`、非沙盒 `[]`（普通 bookmark）；`makeDirectoryBookmark` / `resolveBookmark` / `resolvedDirectory` / `refreshedBookmark` / `refreshedPreferencesIfBookmarkStale` 都加可选 `environment`（默认 `ProcessInfo.processInfo.environment`）。
+  - 非沙盒解析 bookmark 先用普通 `[]`，失败再退回 `.withSecurityScope`（兼容从旧沙盒容器迁过来的 security-scoped bookmark）；都失败由 `resolvedDirectory` 退回已保存的 `autoSaveDirectoryPath`（不落回默认目录）。
+  - 新增 `ScopedResourceAccess`（`url` + `pairsStop`；`shouldProceed(didAccess:isSandboxed:)` 恒 true；`end()` 只在 start 成功时配对 stop），替换四处 `let didAccess = …; defer { if didAccess { … } }`：`Domain/ScreenshotOutput.swift` 后台自动保存、`Flows/CaptureFlowController.swift` 直存默认目录、`Flows/RecordingFlowController+Preview.swift` 录屏直存、`App/AppDelegate+Pins.swift` 贴图从文件打开。非沙盒 `startAccessingSecurityScopedResource()` 返回 false 是常态：不阻断读写，真没权限交给实际 I/O 抛错（错误提示不变）。
+  - 默认保存目录核对：沙盒 `~/Downloads`（取不到回退容器 `Documents`）、非沙盒 `~/Desktop` —— 原逻辑已按 `isSandboxed`，未改。
+- **测试**：新增 `Tests/Domain/SandboxMigrationTests.swift` 113 项（11 组场景：常量路径 / 沙盒不迁移 / 无容器不迁移 / 完整迁移（偏好 6 键 + 数据 6 文件含子目录 + 两标记 + 旧容器不删）/ 幂等 / 保留目标已有 / 偏好读失败与数据读失败（`chmod 000` 模拟 TCC）安静放弃并重试 / 单文件失败清理临时文件并重试 / `noSource` / 符号链接不复制 / 日志摘要）；`OutputPreferencesTests` 82 → 99（+17：书签 options 分叉、非沙盒普通 bookmark 建解与优先于路径、坏 / 迁过来的书签退回路径或默认桌面、`ScopedResourceAccess` 四组合 + 真实目录读写 + `end()` no-op）；全量 98 组 / 13568 → 99 组 / 13698 项，`bash scripts/test.sh --check-docs` 全绿；`Tests/Support/main.swift`、`Tests/Support/tShotHarnessTests.swift`、`scripts/test.sh`、`tShot.xcodeproj/project.xcproj` 登记新测试与 `SandboxMigration.swift`。**未做真机 / GUI**：非沙盒签名 App 读 `~/Library/Containers/...` 是否被 TCC 拦（被拦则记日志放弃、下次再试）、非沙盒普通 bookmark 在签名 App 里重启后解析，只走纯逻辑单测与命令行（非沙盒进程）验证。
+
 ## [1.0.85] - 2026-12-31
 
 ### 修复（静态扫描批次 A：数据安全 / 临时文件 / 主线程 I/O / 符号链接 / 工程登记 / 编译与测试警告）

@@ -408,4 +408,8 @@ final class tShotHarnessTests: XCTestCase {
     func testHistoryDateFormat() {
         XCTAssertEqual(runHistoryDateFormatTests(), 0, "历史窗口日期时间格式断言有失败")
     }
+
+    func testSandboxMigration() {
+        XCTAssertEqual(runSandboxMigrationTests(), 0, "双变体沙盒容器迁移（偏好 / 数据 / 幂等 / 失败重试）断言有失败")
+    }
 }
