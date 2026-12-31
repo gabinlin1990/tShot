@@ -47,6 +47,11 @@ if UIHelper.shouldRun() {
 }
 
 let app = NSApplication.shared
+// 双变体（direct 非沙盒 / store 沙盒）：非沙盒首次启动把旧沙盒容器里的偏好与数据一次性复制过来。
+// 必须在 AppDelegate() 之前：AppDelegate 的存储属性初始化（HotKeyConfig.load 等）就要读用户偏好，
+// 晚于这里（例如 applicationDidFinishLaunching）会先把旧值读丢；也早于任何 ShelfStore / 字体缓存 / 通知读取。
+// 沙盒运行、没有旧容器、已迁移过都直接跳过；读取被 TCC 拒绝时只在日志里记一笔，不阻塞启动。
+SandboxMigration.runAtLaunch()
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)

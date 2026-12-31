@@ -324,8 +324,9 @@ enum ScreenshotOutput {
                               preferences: OutputPreferences? = nil) async throws -> URL {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
             DispatchQueue.global(qos: .utility).async {
-                let didAccess = directory.startAccessingSecurityScopedResource()
-                defer { if didAccess { directory.stopAccessingSecurityScopedResource() } }
+                // security-scoped 守卫：start 返回 false（非沙盒下是常态）不阻断，照样按路径读写
+                let access = ScopedResourceAccess(url: directory)
+                defer { access.end() }
                 do {
                     let output = preferences.map { ExportDecorator.decorate(image, preferences: $0) } ?? image
                     let url = try autoSave(output, in: directory, format: format, quality: quality,

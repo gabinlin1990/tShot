@@ -308,6 +308,77 @@ func runOutputPreferencesTests() -> Int {
         tb.expect(true, "当前非沙盒 CLI 环境不保证生成 security-scoped bookmark，跳过解析断言")
     }
 
+    // ============================================================
+    // MARK: - 8) 双变体（direct 非沙盒 / store 沙盒）：书签按 isSandboxed 分叉 + security-scoped 访问守卫
+    // ============================================================
+
+    // 书签 options：沙盒带 .withSecurityScope；非沙盒用普通 bookmark（不赌非沙盒下 security-scoped 的行为）
+    tb.expectEqual(OutputPreferencesStore.bookmarkCreationOptions(environment: ["APP_SANDBOX_CONTAINER_ID": "x"]),
+                   [.withSecurityScope], "沙盒创建书签带 .withSecurityScope")
+    tb.expectEqual(OutputPreferencesStore.bookmarkCreationOptions(environment: [:]), [],
+                   "非沙盒创建书签不带 .withSecurityScope")
+    tb.expect(OutputPreferencesStore.isSandboxed(environment: ["APP_SANDBOX_CONTAINER_ID": ""]),
+              "容器 ID 环境变量存在（哪怕空串）就算沙盒")
+
+    // 非沙盒：普通 bookmark 能建能解、解析回原目录，且解析时优先于路径
+    let plainDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tShot-plain-bookmark-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: plainDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: plainDir) }
+    if let plainData = OutputPreferencesStore.makeDirectoryBookmark(for: plainDir, environment: [:]) {
+        let resolvedPlain = OutputPreferencesStore.resolveBookmark(plainData, environment: [:])
+        tb.expectEqual(resolvedPlain?.url.standardizedFileURL.path, plainDir.standardizedFileURL.path,
+                      "非沙盒普通 bookmark 能解析回原目录")
+        tb.expectEqual(resolvedPlain?.isStale, false, "刚造的普通 bookmark 不是 stale")
+        var plainPrefs = OutputPreferences.default
+        plainPrefs.autoSaveDirectoryPath = "/tmp/somewhere-else"
+        plainPrefs.autoSaveDirectoryBookmark = plainData
+        tb.expectEqual(OutputPreferencesStore.resolvedAutoSaveDirectory(plainPrefs, environment: [:]).standardizedFileURL.path,
+                      plainDir.standardizedFileURL.path, "非沙盒解析目录：bookmark 优先于路径")
+    } else {
+        tb.expect(false, "非沙盒普通 bookmark 应能创建（不依赖沙盒授权）")
+    }
+
+    // 非沙盒：解析不了的 bookmark（例如从旧沙盒容器迁过来但没法解析的 security-scoped 数据）→ 退回已保存的路径
+    tb.expect(OutputPreferencesStore.resolveBookmark(Data([0xFF, 0x00, 0xAB]), environment: [:]) == nil,
+              "非沙盒：垃圾 bookmark 解析返回 nil")
+    var legacyFallback = OutputPreferences.default
+    legacyFallback.autoSaveDirectoryPath = "/tmp/migrated-legacy-path"
+    legacyFallback.autoSaveDirectoryBookmark = Data([0xFF, 0x00, 0xAB])
+    tb.expectEqual(OutputPreferencesStore.resolvedAutoSaveDirectory(legacyFallback, environment: [:]).path,
+                  "/tmp/migrated-legacy-path", "非沙盒：迁过来的书签解析失败 → 退回迁移过来的路径（不落回默认目录）")
+    tb.expect(OutputPreferencesStore.refreshedPreferencesIfBookmarkStale(legacyFallback, environment: [:]) == nil,
+              "非沙盒：解析不了的 bookmark 不触发刷新")
+    // 非沙盒下坏书签 + 没路径 → 回退默认目录（桌面）
+    var legacyNoPath = OutputPreferences.default
+    legacyNoPath.autoSaveDirectoryBookmark = Data([0xFF, 0x00, 0xAB])
+    tb.expectEqual(OutputPreferencesStore.resolvedAutoSaveDirectory(legacyNoPath, environment: [:]).lastPathComponent,
+                  "Desktop", "非沙盒：坏书签且没路径 → 回退默认桌面")
+
+    // security-scoped 访问守卫：startAccessing 返回 false（非沙盒下是常态；沙盒下没带授权也一样）不阻断后续读写
+    tb.expect(ScopedResourceAccess.shouldProceed(didAccess: false, isSandboxed: false),
+              "非沙盒 didAccess=false 不阻断")
+    tb.expect(ScopedResourceAccess.shouldProceed(didAccess: false, isSandboxed: true),
+              "沙盒 didAccess=false 也不阻断（只有路径时照样按路径读写）")
+    tb.expect(ScopedResourceAccess.shouldProceed(didAccess: true, isSandboxed: true),
+              "沙盒 didAccess=true 不阻断且结束时配对 stop")
+    tb.expect(ScopedResourceAccess.shouldProceed(didAccess: true, isSandboxed: false),
+              "非沙盒 didAccess=true 也不阻断")
+    let scopedDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tShot-scoped-access-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: scopedDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scopedDir) }
+    let scopedFile = scopedDir.appendingPathComponent("probe.txt")
+    try? Data("probe".utf8).write(to: scopedFile)
+    let scopedAccess = ScopedResourceAccess(url: scopedDir)
+    tb.expect(ScopedResourceAccess.shouldProceed(didAccess: scopedAccess.pairsStop,
+                                                isSandboxed: OutputPreferencesStore.isSandboxed()),
+              "真实目录：不论 didStart 真假都不阻断")
+    tb.expect((try? Data(contentsOf: scopedFile)) == Data("probe".utf8),
+              "start 返回 false 时（非沙盒 CLI 常态）照样能读目录里的文件")
+    scopedAccess.end()   // didStart 为 false 时是 no-op，不崩
+    tb.expect((try? Data(contentsOf: scopedFile)) != nil, "end() 之后文件照样可读")
+
     defaults.removePersistentDomain(forName: suiteName)
 
     if tb.failures == 0 {

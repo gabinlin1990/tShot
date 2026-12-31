@@ -216,19 +216,35 @@ enum OutputPreferencesStore {
             ?? fileManager.homeDirectoryForCurrentUser
     }
 
-    /// 用户选的目录 → security-scoped bookmark（沙盒下重启后仍可读写）；失败返回 nil（退回只存路径）
-    static func makeDirectoryBookmark(for url: URL) -> Data? {
-        try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+    /// 创建书签用的 options：沙盒里必须带 `.withSecurityScope`；非沙盒（单仓双变体的 direct 版）用普通 bookmark
+    /// （路径本身直接可读写，不需要安全作用域授权；`.withSecurityScope` 在非沙盒下 Apple 只标为 App Sandbox 专用，不赌它）
+    static func bookmarkCreationOptions(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL.BookmarkCreationOptions {
+        isSandboxed(environment: environment) ? [.withSecurityScope] : []
     }
 
-    /// 解析 security-scoped bookmark；`isStale` = 目录被移动/重命名后系统标记过期
-    static func resolveBookmark(_ data: Data) -> (url: URL, isStale: Bool)? {
-        var stale = false
-        guard let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope],
-                                 relativeTo: nil, bookmarkDataIsStale: &stale) else {
-            return nil
+    /// 用户选的目录 → bookmark（沙盒下重启后仍可读写）；失败返回 nil（退回只存路径）
+    static func makeDirectoryBookmark(for url: URL,
+                                      environment: [String: String] = ProcessInfo.processInfo.environment) -> Data? {
+        try? url.bookmarkData(options: bookmarkCreationOptions(environment: environment),
+                              includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    /// 解析目录 bookmark；`isStale` = 目录被移动/重命名后系统标记过期。
+    /// - 沙盒里带 `.withSecurityScope` 解析；
+    /// - 非沙盒先用普通 bookmark（`[]`）解析，失败再退回带作用域解析（兼容从旧沙盒容器迁过来的
+    ///   security-scoped bookmark）；两者都失败返回 nil，由 `resolvedDirectory` 退回已保存的路径。
+    static func resolveBookmark(_ data: Data,
+                                environment: [String: String] = ProcessInfo.processInfo.environment) -> (url: URL, isStale: Bool)? {
+        let optionSets: [URL.BookmarkResolutionOptions] =
+            isSandboxed(environment: environment) ? [[.withSecurityScope]] : [[], [.withSecurityScope]]
+        for options in optionSets {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: data, options: options,
+                                  relativeTo: nil, bookmarkDataIsStale: &stale) {
+                return (url, stale)
+            }
         }
-        return (url, stale)
+        return nil
     }
 
     /// 通用目录解析（截图 / 录屏偏好共用）：bookmark 优先 → 路径（支持 `~`）→ 默认目录
@@ -236,7 +252,7 @@ enum OutputPreferencesStore {
                                   bookmark: Data?,
                                   fileManager: FileManager = .default,
                                   environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        if let bookmark, let resolved = resolveBookmark(bookmark) {
+        if let bookmark, let resolved = resolveBookmark(bookmark, environment: environment) {
             return resolved.url
         }
         guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -247,19 +263,22 @@ enum OutputPreferencesStore {
     }
 
     /// bookmark 过期时重造一份（路径 + bookmark 一起返回）；没变化 / 无法解析返回 nil
-    static func refreshedBookmark(path: String?, bookmark: Data?) -> (path: String, bookmark: Data)? {
+    static func refreshedBookmark(path: String?, bookmark: Data?,
+                                  environment: [String: String] = ProcessInfo.processInfo.environment) -> (path: String, bookmark: Data)? {
         guard let bookmark,
-              let resolved = resolveBookmark(bookmark), resolved.isStale,
-              let fresh = makeDirectoryBookmark(for: resolved.url) else {
+              let resolved = resolveBookmark(bookmark, environment: environment), resolved.isStale,
+              let fresh = makeDirectoryBookmark(for: resolved.url, environment: environment) else {
             return nil
         }
         return (resolved.url.path, fresh)
     }
 
     /// bookmark 过期时重造一份；没变化 / 无法解析返回 nil（调用方保持原偏好）
-    static func refreshedPreferencesIfBookmarkStale(_ preferences: OutputPreferences) -> OutputPreferences? {
+    static func refreshedPreferencesIfBookmarkStale(_ preferences: OutputPreferences,
+                                                    environment: [String: String] = ProcessInfo.processInfo.environment) -> OutputPreferences? {
         guard let refreshed = refreshedBookmark(path: preferences.autoSaveDirectoryPath,
-                                                bookmark: preferences.autoSaveDirectoryBookmark) else {
+                                                bookmark: preferences.autoSaveDirectoryBookmark,
+                                                environment: environment) else {
             return nil
         }
         var updated = preferences
@@ -286,5 +305,36 @@ enum OutputPreferencesStore {
     /// 是否用的默认目录（决定「恢复默认目录」按钮是否可点）
     static func isUsingDefaultDirectory(_ preferences: OutputPreferences) -> Bool {
         preferences.autoSaveDirectoryPath == nil && preferences.autoSaveDirectoryBookmark == nil
+    }
+}
+
+// MARK: - security-scoped 资源访问守卫（截图 / 录屏 / 贴图共用）
+
+/// 一次 security-scoped 资源访问的守卫：调用 `startAccessingSecurityScopedResource()` 拿到 `true` 才要在结束时
+/// 配对 `stopAccessingSecurityScopedResource()`；拿到 **`false` 不阻断**——
+/// - 非沙盒（direct 版）下这是常态：路径本身直接可读写，根本没有沙盒授权这回事；
+/// - 沙盒里也只表示这份 URL 没带 security-scoped 授权（比如只有路径），继续按路径读写，
+///   真没权限交给实际 I/O 抛错（调用方原有错误提示不变）。
+/// 零沙盒 / direct 两版共用，不再在四处调用点各写一遍 `let didAccess …; defer { if didAccess … }`。
+struct ScopedResourceAccess {
+    let url: URL
+    /// 是否需要在 `end()` 时配对 stop（只在 `startAccessingSecurityScopedResource()` 返回 true 时）
+    let pairsStop: Bool
+
+    init(url: URL) {
+        self.url = url
+        self.pairsStop = url.startAccessingSecurityScopedResource()
+    }
+
+    /// 当前是否应该继续后续读写：恒为 `true`（`didAccess == false` 只决定不配对 stop，不表示没权限）
+    static func shouldProceed(didAccess: Bool, isSandboxed: Bool) -> Bool {
+        _ = didAccess
+        _ = isSandboxed
+        return true
+    }
+
+    /// 结束访问：只在 start 成功时配对 stop
+    func end() {
+        if pairsStop { url.stopAccessingSecurityScopedResource() }
     }
 }

@@ -188,6 +188,7 @@
     { "path": "Tests/Domain/PickerPresetsTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/WindowCandidateLoadSchedulerTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     { "path": "Tests/Domain/HistoryDateFormatTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
+    { "path": "Tests/Domain/SandboxMigrationTests.swift", "target-membership": [ "tShotTests/compile-sources" ] },
     {
       "kind": "group",
       "name": "Products",
