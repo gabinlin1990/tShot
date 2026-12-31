@@ -18,11 +18,30 @@
 
 ## 安装与首次打开
 
-需要 macOS 14 及以上。从 [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) 或 [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) 下载最新版本 `tShot-<版本>.zip`（两边发布相同资产，应用内检查更新也会自动选可用源），或看下面的「自行编译」。
+需要 macOS 14 及以上。
+
+### 一行命令安装（推荐，direct 版）
+
+```bash
+curl -fsSL https://github.com/gabinlin1990/tShot/releases/latest/download/install.sh | bash
+```
+
+脚本从 GitHub Releases 下载最新 direct 版 `tShot-<版本>.zip`（GitHub 不通会自动改走 Gitee 镜像），用脚本内嵌的 SHA-256 核对 zip，解压后放进「应用程序」（`/Applications` 不可写时改装 `~/Applications`），清掉隔离属性并打开 tShot——**不需要再手动「右键 → 打开」**。想先看脚本内容再跑：
+
+```bash
+curl -fsSL https://github.com/gabinlin1990/tShot/releases/latest/download/install.sh -o install.sh
+less install.sh && bash install.sh
+```
+
+它只装 **direct** 版（不带沙盒、保留应用内更新）；之后的新版本在 tShot 里点「检查更新…」原地覆盖安装即可，不用再跑脚本。常用参数：`--dry-run`（只下载校验、不改安装目录）、`--install-dir <目录>`、`--local-zip <已下载的 zip>`、`--version`。脚本模板在 [scripts/install.sh](scripts/install.sh)。
+
+### 手动下载（zip）
+
+也可以从 [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) 或 [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) 下载最新版本 `tShot-<版本>.zip`（两边发布相同资产，应用内检查更新也会自动选可用源；Release 资产里也有同一个 `install.sh`，可下载后本地 `bash install.sh`），或看下面的「自行编译」。
 
 > **两个变体**：仓库同一套代码 / 同一个 bundle id（`io.github.gabinlin1990.tshot`）出两个变体——**direct**（上表 GitHub / Gitee 发布的就是它：非沙盒直发，保留应用内检查更新）和 **store**（为 App Store 准备的沙盒版：不带更新器、无网络权限，目前尚未上架）。两者不要装在同一台机器上。打包方式见 [docs/RELEASE.md](docs/RELEASE.md)，差异细节见 [docs/SANDBOX.md](docs/SANDBOX.md)。
 
-首次打开步骤：
+手动安装（下载 zip 后）的首次打开步骤：
 
 1. 解压 zip，把 `tShot.app` 拖进「应用程序」文件夹。
 2. 在「应用程序」里双击 `tShot.app`。若系统提示「无法验证开发者」或打不开，在 `tShot.app` 上**右键 → 打开**并确认「打开」；或到 **系统设置 → 隐私与安全性** 点「仍要打开」。

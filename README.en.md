@@ -19,11 +19,30 @@ The only network requests made by the app are for **update checks and update dow
 
 ## Install & first launch
 
-Requires macOS 14 or later. Download the latest `tShot-<version>.zip` from [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) or [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) (both publish the same assets, and the in-app updater falls back between them), or build it yourself below.
+Requires macOS 14 or later.
+
+### One-line install (recommended, direct build)
+
+```bash
+curl -fsSL https://github.com/gabinlin1990/tShot/releases/latest/download/install.sh | bash
+```
+
+The script downloads the latest direct-build `tShot-<version>.zip` from GitHub Releases (falling back to the Gitee mirror if GitHub is unreachable), checks it against the SHA-256 embedded in the script, unpacks it into Applications (or `~/Applications` if `/Applications` isn't writable), strips the quarantine attribute and opens tShot — **no manual right-click → Open step needed**. Want to read the script first:
+
+```bash
+curl -fsSL https://github.com/gabinlin1990/tShot/releases/latest/download/install.sh -o install.sh
+less install.sh && bash install.sh
+```
+
+It installs the **direct** build only (non-sandboxed, with the in-app updater); later versions are installed in place via **Check for Updates…** inside tShot, so you don't need to re-run the script. Options: `--dry-run` (download and verify only, leave the install folder untouched), `--install-dir <dir>`, `--local-zip <already-downloaded zip>`, `--version`. The template lives at [scripts/install.sh](scripts/install.sh).
+
+### Manual download (zip)
+
+You can also download the latest `tShot-<version>.zip` from [GitHub Releases](https://github.com/gabinlin1990/tShot/releases) or [Gitee Releases](https://gitee.com/gabinlin/tShop/releases) (both publish the same assets, and the in-app updater falls back between them; the releases also carry the same `install.sh` for a local `bash install.sh`), or build it yourself below.
 
 > **Two variants**: the same codebase and the same bundle id (`io.github.gabinlin1990.tshot`) produces two variants — **direct** (what GitHub / Gitee Releases ship: non-sandboxed, with the in-app updater) and **store** (sandboxed build prepared for the App Store: no updater, no network entitlement, not yet published). Do not install both on the same machine. See [docs/RELEASE.md](docs/RELEASE.md) for packaging and [docs/SANDBOX.md](docs/SANDBOX.md) for details.
 
-First launch steps:
+First launch steps after a manual install (zip download):
 
 1. Unzip the archive and drag `tShot.app` into your Applications folder.
 2. Double-click `tShot.app` in Applications. If macOS says the developer can't be verified or the app won't open, **right-click → Open** on `tShot.app` and confirm "Open"; or go to **System Settings → Privacy & Security** and click "Open Anyway".

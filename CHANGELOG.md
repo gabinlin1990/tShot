@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### 新增（direct 版一行 curl 安装脚本 `install.sh`：首装免 Gatekeeper 拦截；接入发版资产）
+
+- **背景**：direct 包只有 Apple Development 签名、未公证，浏览器下载的 zip 带 `com.apple.quarantine` → 首次打开会被 Gatekeeper 拦一次；curl 下载的脚本与 zip 不带隔离属性。首次安装方式选「curl 安装脚本挂 GitHub」（不做 brew tap）。
+- **模板 `scripts/install.sh` + 渲染器 `scripts/render-install.sh <version> <zip-sha256> <out>`**：模板内嵌两个占位符（`TSHOT_VERSION="@@TSHOT_VERSION@@"` / `TSHOT_SHA256="@@TSHOT_SHA256@@"`），发版时替换成真实版本号与 zip 的 SHA-256 → `build/release/install.sh`（0755）。渲染器校验版本号 `x.y.z` / 64 位十六进制 SHA-256（大写规范成小写）、不覆盖模板、替换后断言无残留占位符 + 内嵌两行逐字匹配 + `bash -n`，原子落位（tmp + mv）；模板直接跑或 `--version` 报「这是源码模板」非 0 退出。
+- **脚本行为（`set -euo pipefail`，仅 macOS；非 Darwin 报错退出）**：
+  - 下载：`curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15` 取 `https://github.com/gabinlin1990/tShot/releases/download/v<版本>/tShot-<版本>.zip`，失败回退 Gitee 镜像 `https://gitee.com/gabinlin/tShop/releases/download/v<版本>/tShot-<版本>.zip`；`--local-zip PATH` 用本地 zip（仍校验 SHA-256）、`TSHOT_ZIP_URL` 只试指定地址；下到 `mktemp -d`（`trap cleanup EXIT` 清理；还原旧版失败时保留临时目录并打印路径）。
+  - 校验：`shasum -a 256` 对比内嵌 `TSHOT_SHA256`，不一致报错（带期望 / 实际）退出，不动安装目录；`ditto -x -k` 解压到临时目录，`defaults read` 检查 `tShot.app` 的 `CFBundleIdentifier` = `io.github.gabinlin1990.tshot`、`CFBundleShortVersionString` = 内嵌版本。
+  - 安装目录：默认 `/Applications`（不可写回退 `~/Applications` 并 `mkdir -p`）；`--install-dir DIR` / `TSHOT_INSTALL_DIR` 显式指定（不可写直接报错，不回退）。
+  - 正在运行：只在标准位置（`/Applications`、`~/Applications`）时处理——检测到 `tShot` 进程先 `osascript -e 'tell application "tShot" to quit'` 最多等 2s，仍未退出 `pkill -x tShot` 再等 3s，仍在运行则报错退出；自定义 `--install-dir` 不打断正在运行的 tShot；osascript / pkill 失败不中断。
+  - 替换：旧 `tShot.app` `mv` 到临时备份 → 新版 `ditto` 到 `<安装目录>/.tShot.app.installing.$$` 再 `mv` 就位（同卷 rename）；任一步失败删临时并还原旧版（还原失败保留备份并提示）。
+  - 收尾：`xattr -dr com.apple.quarantine`（`|| true`）；核对装上后的版本（不一致只警告）；`codesign --verify --deep --strict` 失败只警告，通过则比对 `TeamIdentifier` 与 `47P7D42GZW`（不符警告）；`open -g` 启动（`--no-open` 不启动）；中英双语提示。
+  - 参数：`--version`（打印内嵌版本 / SHA-256 / GitHub 与 Gitee 地址）、`--dry-run`（下载 + 校验 + 解压检查，不创建 / 改动安装目录）、`--local-zip`、`--install-dir`、`--no-open`、`-h/--help`；未知参数报错退出。
+- **发版接线**：`scripts/make-release.sh --variant direct` 在算完 zip SHA 后调 `render-install.sh "$VER" "$SHA" build/release/install.sh`，并再断言可执行 / 内嵌 `TSHOT_VERSION="${VER}"` 与 `TSHOT_SHA256="${SHA}"` / `bash -n`（渲染在 store 分支 `exit 0` 之后，store 走不到）；store 分支断言 `build/store-release/install.sh` 不存在。`scripts/release.conf` direct 的 `RELEASE_ASSETS` 加 `build/release/install.sh`（GitHub / Gitee Release 上传同一份资产；store 资产不含它）。`scripts/release.sh` 打包后、提交打 tag 之前校验 `install.sh` 资产：可执行、`bash -n`、内嵌版本号 = `NEXT_VERSION`、内嵌 SHA-256 = 资产里 zip 的实际 SHA-256；store 资产里出现 install.sh 直接判配置错误；失败 `rollback_docs` 还原版本号与文档后中止。
+- **文档**：`README.md` / `README.en.md` 新增「一行命令安装（推荐，direct 版）」区块（`curl -fsSL https://github.com/gabinlin1990/tShot/releases/latest/download/install.sh | bash`、先看脚本再跑、只装 direct 版、之后 App 内检查更新、常用参数），原「首次打开步骤」标为手动下载路径；`docs/RELEASE.md`（双变体表产物列、一键发版步骤、make-release 输出、手动发版补传三个文件、§4 新增 install.sh 章节含未验项）；`docs/ARCHITECTURE.md` scripts/ 一行。
+- **测试**：新增 `Tests/Domain/InstallScriptTests.swift`（107 项）：模板静态断言、渲染器（拒绝坏版本 / 坏 SHA、生成物内嵌值 / 可执行 / 无占位符 / `--version` 输出、模板不被改动）、用临时目录里的假 `tShot.app` zip 实跑生成的 install.sh（`--dry-run` 不创建安装目录、SHA-256 不匹配失败且不动旧版、版本不一致 / bundle id 不对失败、覆盖安装、装上的 app 无 quarantine、安装目录不可写旧版原样保留、`TSHOT_ZIP_URL=file://` 下载路径、下载失败 / 未知参数 / 缺参数报错）、发版脚本接线（make-release / release.conf / release.sh）与 README / RELEASE 断言；不碰真实 `/Applications`、不启动任何 app。全量 101 组 / 14098 项，`bash scripts/test.sh --check-docs` 全绿。
+- **未验（待真机）**：真实 GitHub Release 的 `releases/latest/download/install.sh` 路径与 Gitee 回退（真实网络）、`curl … | bash` 管道形态、真 `/Applications` 首次安装后首次打开 / TCC / 之后自更新衔接（本线程只在临时目录用假 zip 实测；未装到 /Applications、未启动 GUI、未发版、未 push）。
+
 ### 修复（direct 首次启动迁移：目标已有旧非沙盒 `shelf/index.json` 时被整份跳过 → 容器里 3 条暂存「文件复制了但索引丢了」；改为索引条目合并）
 
 - **根因（文件:行）**：`tShot/Domain/SandboxMigration.swift` `migrateData` 的「目标已有 → 不覆盖（新数据优先）」分支对**所有**文件一视同仁——目标已存在 `~/Library/Application Support/tShot/shelf/index.json`（真机验收 #132 报告 §3.1：本机 12-28 留过的旧非沙盒目录，含 1 条）时直接 `keptExisting += 1; continue`。于是容器里的 `shelf/index.json`（3 条）没复制，而容器的 3 组数据文件（`png` / `doc.json` / `source.png`）又照常补齐到目标 → 新 3 条不在索引里，历史窗（`ShelfStore.entries()`）只看到旧 1 条；同样的隐患也存在于 `watermarks/library.json`（容器里的水印库条目 / 资产）。

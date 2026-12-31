@@ -367,6 +367,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" \
   Tests/Domain/HelperWriteChannelTests.swift \
   Tests/Domain/UpdateSupportTests.swift \
   Tests/Domain/AppVariantTests.swift \
+  Tests/Domain/InstallScriptTests.swift \
   Tests/Domain/VersionedSnapshotStoreTests.swift \
   Tests/Domain/SettingsFormLayoutTests.swift \
   Tests/Domain/MicrophoneDevicePickerTests.swift \

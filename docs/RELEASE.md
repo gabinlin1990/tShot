@@ -14,7 +14,7 @@
 | 构建设置 | `ENABLE_APP_SANDBOX=NO` + `Config/tShot.direct.entitlements`（空 dict，无 app-sandbox） | 默认沙盒 + `tShot.entitlements`（app-sandbox、无 `network.client`）+ 编译条件 `TSHOT_STORE` |
 | 自更新 | 保留（AppUpdater + `build/release/appcast.json`，feed 渠道不变） | 编译期整体裁剪（`UpdateSupport` / `UpdateConfig` / `UpdateTexts` 不编译；菜单 / 设置 / UIHelper / 自动检查入口都 `#if !TSHOT_STORE`） |
 | 联网权限 | 无沙盒限制；更新器只访问 GitHub / Gitee 公开 Release | 无 `network.client`（store 版零联网入口） |
-| 产物 | `build/release/tShot-<版本>.zip` + `build/release/appcast.json` | `build/store-release/tShot-<版本>-store.zip`（不生成 appcast） |
+| 产物 | `build/release/tShot-<版本>.zip` + `build/release/appcast.json` + `build/release/install.sh`（一行安装脚本） | `build/store-release/tShot-<版本>-store.zip`（不生成 appcast / install.sh） |
 | 发布 | `release.sh` 提交 / tag / 推 GitHub + Gitee 镜像 | 不发布：`release.sh --variant store` 自动强制 `--skip-publish`（只本地打包） |
 | 签名 | 默认 Apple Development（Team `47P7D42GZW`，TCC 保留）；以后可 `TSHOT_SIGN_IDENTITY="Developer ID Application" ...` + 公证 | 默认 Apple Distribution（`TSHOT_STORE_SIGN_IDENTITY` 可覆盖；本地验证可 `TSHOT_ADHOC=1`） |
 
@@ -48,9 +48,10 @@ bash scripts/release.sh             # 默认 patch 递增；新功能可 --bump 
 3. 跑 `scripts/test.sh --check-docs`（跑全部断言，并校验 `docs/TESTING.md` 的测试组 / 断言计数与实际一致；不一致直接中止发版）
 4. 更新版本号（`MARKETING_VERSION`）与构建号（`CURRENT_PROJECT_VERSION` +1）
 5. 把 `CHANGELOG.md` 与 `docs/RELEASE_NOTES.md` 的 `[Unreleased]` 归档为 `## [x.y.z] - 日期`（顶部保留新的空 `[Unreleased]` 供下次填写）
-6. 调 `scripts/make-release.sh --variant <direct|store> --notes-file ...` 打包 Release（默认 direct：zip + `appcast.json`；store 只本地 zip、自动跳过后面的发布）
-7. 提交 `release: vX.Y.Z（简述）`、打 tag `vX.Y.Z`、`git push`、`gh release create` 上传 zip 与 `appcast.json`
-8. 若配置了 `GITEE_REPO`：同步 `git push` 分支与 tag 到 Gitee，并创建同 tag / 标题 / 发版说明的 Gitee Release、上传同样的资产
+6. 调 `scripts/make-release.sh --variant <direct|store> --notes-file ...` 打包 Release（默认 direct：zip + `appcast.json` + `install.sh`；store 只本地 zip、自动跳过后面的发布）
+7. 校验 `install.sh` 资产（direct）：可执行、`bash -n` 通过、内嵌版本号 = 本次版本、内嵌 SHA-256 = 本次 zip 的实际 SHA-256（不一致 → 还原版本号与文档并中止，不提交、不打 tag）；store 变体的资产里出现 `install.sh` 直接判配置错误
+8. 提交 `release: vX.Y.Z（简述）`、打 tag `vX.Y.Z`、`git push`、`gh release create` 上传 zip、`appcast.json` 与 `install.sh`
+9. 若配置了 `GITEE_REPO`：同步 `git push` 分支与 tag 到 Gitee，并创建同 tag / 标题 / 发版说明的 Gitee Release、上传同样的资产（含 `install.sh`）
 
 常用选项：`--skip-test`、`--skip-publish`（只本地打包 / 提交 / 打 tag）、`--variant direct|store`、`--title`、`--config`、`--yes`。store 变体一律强制 `--skip-publish`（不推 GitHub / Gitee、不建 Release）。
 
@@ -115,19 +116,21 @@ bash scripts/make-release.sh --variant store                         # 只本地
 输出（direct）：
 - `build/release/tShot-<版本>.zip`（Release 通用二进制 arm64 + x86_64；Apple Development 签名保留 TCC 授权；`Config/tShot.direct.entitlements` 无 app-sandbox；已关闭基础 entitlements 注入去掉 `get-task-allow` 并启用 Hardened Runtime，打包脚本断言签名 flags 带 runtime、无 `get-task-allow`、无 `app-sandbox`；设 `TSHOT_ADHOC=1` 退回 ad-hoc）
 - `build/release/appcast.json`（`version` / `minOS` / `zipURL` / `zipMirrors` / `sha256` / `notes` / `history` / `signature`；`zipMirrors` 在配置了 `GITEE_REPO` 时写入 Gitee 同版本 zip 地址，`history` 从 `docs/RELEASE_NOTES.md` 已归档版本生成，`signature` 由私钥签名）
+- `build/release/install.sh`（一行安装脚本，0755）：由模板 `scripts/install.sh` 经 `scripts/render-install.sh <版本> <zip sha256> <输出>` 把占位符 `@@TSHOT_VERSION@@` / `@@TSHOT_SHA256@@` 替换成真实版本号与上面 zip 的 SHA-256；生成后自检占位符已全替换、内嵌 `TSHOT_VERSION` / `TSHOT_SHA256` 与 zip 逐字一致、`bash -n` 通过。用户用 `curl -fsSL https://github.com/gabinlin1990/tShot/releases/latest/download/install.sh | bash` 安装（只装 direct 版）。store 变体不生成 `install.sh`（`make-release.sh --variant store` 断言 `build/store-release/install.sh` 不存在）
 
 输出（store）：
-- `build/store-release/tShot-<版本>-store.zip`（Release 通用二进制；`tShot.entitlements`：`app-sandbox`、无 `network.client`；`-D TSHOT_STORE` 编译裁剪更新器；断言无 `get-task-allow`、Hardened Runtime、有 `app-sandbox`、无 `network.client`、无更新器符号 / 更新源字符串；不生成 appcast、不发布）
+- `build/store-release/tShot-<版本>-store.zip`（Release 通用二进制；`tShot.entitlements`：`app-sandbox`、无 `network.client`；`-D TSHOT_STORE` 编译裁剪更新器；断言无 `get-task-allow`、Hardened Runtime、有 `app-sandbox`、无 `network.client`、无更新器符号 / 更新源字符串；不生成 appcast / install.sh、不发布）
 
 ## 2) 手动发版（备用 / 网页上传）
 
 ```bash
 git tag v1.0.1 && git push origin v1.0.1
-gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.json \
+gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.json build/release/install.sh \
   --title "v1.0.1" --notes-file <发版说明文件>
 ```
 
-或在网页 Releases → Draft a new release → 选 tag → 上传 `tShot-<版本>.zip` 与 `appcast.json` → Publish。
+或在网页 Releases → Draft a new release → 选 tag → 上传 `tShot-<版本>.zip`、`appcast.json` 与 `install.sh` → Publish。
+`install.sh` 必须用 `scripts/render-install.sh <版本> <zip 的 sha256> build/release/install.sh` 现场生成（别复用旧版本的脚本：它内嵌版本号与 SHA-256；没上传 `install.sh` 时 `releases/latest/download/install.sh` 会 404）。
 **注意** `appcast.json` 必须在 Release 资产里（更新器地址是 `releases/latest/download/appcast.json`，`raw.githubusercontent.com` 在国内不可靠）。
 手动流程需自己保证版本号、`CHANGELOG.md`、`docs/RELEASE_NOTES.md` 已一致归档；优先用 `scripts/release.sh`。
 
@@ -174,3 +177,20 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
 发布包（direct 变体）使用 Apple Development 证书签名（已启用 Hardened Runtime、无 `get-task-allow`；仍未公证），同一签名身份下的更新会保留「屏幕录制」等 TCC 授权。direct 版非沙盒：默认保存目录为桌面，首次写桌面 / 文稿 / 下载会走系统文件夹授权（`Config/Info.plist` 已配 `NSDesktopFolderUsageDescription` / `NSDocumentsFolderUsageDescription` / `NSDownloadsFolderUsageDescription`）。store 变体不上 GitHub / Gitee Release，只作为 App Store 提交素材（沙盒 + 无更新器 + 无网络权限）。
 用户从 Releases 下载 zip 解压后，把 `tShot.app` 拖进「应用程序」；首次打开如果被 Gatekeeper 拦下，
 在 Finder 里「右键 → 打开」或在系统设置 → 隐私与安全性里点「仍要打开」确认一次即可。
+
+### 一行安装脚本 `install.sh`（direct 首次安装，免 Gatekeeper 拦）
+
+- **为什么需要**：direct 包只有 Apple Development 签名、未公证，浏览器下载的 zip 带 `com.apple.quarantine`，首次打开会被 Gatekeeper 拦一次。「curl 下载的脚本与 zip 不带隔离属性」→ 用脚本装的那一份不会被拦；之后的应用内自更新也不带隔离属性（见 `UpdateInstaller.stripQuarantine`），所以只需首装这一步。
+- **入口**：`curl -fsSL https://github.com/gabinlin1990/tShot/releases/latest/download/install.sh | bash`（Gitee 版：`https://gitee.com/gabinlin/tShop/releases/download/v<版本>/install.sh`）；Release 资产里也有同一个 `install.sh`，可下载后先看再 `bash install.sh`。
+- **脚本（模板 `scripts/install.sh`）做什么**：
+  1. 从 GitHub Releases 下 `tShot-<版本>.zip`（`curl -fsSL --retry 3`；失败回退 Gitee 镜像 `releases/download/v<版本>/tShot-<版本>.zip`）到 `mktemp -d`（EXIT trap 清理）；`--local-zip PATH` 跳过网络、`TSHOT_ZIP_URL` 覆盖下载地址。
+  2. `shasum -a 256` 与脚本内嵌 `TSHOT_SHA256` 比对，不一致直接报错退出（不动安装目录）。
+  3. `ditto -x -k` 解压到临时目录，检查 `tShot.app` 的 `CFBundleIdentifier` = `io.github.gabinlin1990.tshot`、`CFBundleShortVersionString` = 脚本内嵌 `TSHOT_VERSION`。
+  4. 默认装到 `/Applications`（不可写时回退 `~/Applications`；`--install-dir DIR` / `TSHOT_INSTALL_DIR` 可指定）。装到标准位置时：检测到 `tShot` 进程先 `osascript … quit`，仍未退出再 `pkill -x tShot`（只按进程名精确匹配）；自定义目录不打断正在运行的 tShot。
+  5. 旧 `tShot.app` 移到临时备份 → 新版 `ditto` 到安装目录临时名再 `mv` 就位；任一步失败还原旧版并报错退出。
+  6. `xattr -dr com.apple.quarantine`、核对装上后的版本号；`codesign --verify --deep --strict` 失败只警告（并检查签名 Team 是否 `47P7D42GZW`，不符警告）。
+  7. `open -g` 启动（`--no-open` 不启动）；`--dry-run` 只下载 + 校验 + 解压检查，不创建 / 改动安装目录；`--version` 打印内嵌版本 / SHA-256 / 两个下载地址。
+- **只装 direct 版**：store 变体不发 GitHub / Gitee、不生成 `install.sh`。装好之后的新版本走 tShot 内的「检查更新…」原地覆盖（同一 Team 签名，TCC 授权保留），不需要再跑脚本。
+- **发版接线**：`scripts/release.conf` direct 的 `RELEASE_ASSETS` 含 `build/release/install.sh`；`scripts/make-release.sh --variant direct` 渲染 + 自检；`scripts/release.sh` 打包后校验 install.sh 再用它上传 GitHub / Gitee Release（store 变体不发布）。
+- **测试**：`Tests/Domain/InstallScriptTests.swift`（模板静态断言 / 渲染器 / 假 zip 在临时目录实跑 `--version`、`--dry-run`、SHA 不匹配、版本不一致、bundle id 不对、覆盖安装、去 quarantine、目录不可写、`TSHOT_ZIP_URL=file://` 下载路径 / 发版脚本接线 / README 断言）。
+- **未验（真机待办）**：从真实 GitHub Release 首次安装（`releases/latest/download/install.sh` 这条 URL 的 404 行为、Gitee 镜像回退真实网络路径）、`curl … | bash` 管道形态、以及装好后的首次启动 / 权限 / 自更新衔接，尚未在真机 Release 上跑过（本线程只单测 + 本地假 zip）。
