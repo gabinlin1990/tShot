@@ -383,12 +383,22 @@ final class AVCaptureCameraCapture: NSObject, CameraCapturing, AVCaptureVideoDat
 }
 
 
-/// 本机当前摄像头探测（AVFoundation 实查；纯逻辑决策见 `CameraRecordingPolicy`）
+/// 本机当前摄像头探测（AVFoundation 实查；纯逻辑决策见 `CameraRecordingPolicy` / `RecordingCameraOption`）
 enum RecordingCameraProbe {
-    /// 有没有可用的视频采集设备（与 `AVCaptureCameraCapture.start()` 的挑设备顺序一致）
+    /// 有没有可用的视频采集设备（与 `AVCaptureCameraCapture.start()` 的挑设备顺序一致）。
+    /// 只用设备枚举 / 发现会话，**不看也不请求权限**（不会触发系统摄像头授权弹窗）；
+    /// 控制条每次打开（进入录屏选区 / 重新打开录屏选项）都会现调一次，不缓存。
     static func isCameraAvailable() -> Bool {
-        AVCaptureDevice.default(for: .video) != nil
-            || AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified) != nil
+        if AVCaptureDevice.default(for: .video) != nil { return true }
+        if AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified) != nil { return true }
+        // 外接 USB 摄像头 / 接力摄像头（macOS 14+ 的设备类型；老系统上 default(for:) 已覆盖默认摄像头）
+        if #available(macOS 14.0, *) {
+            let session = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .continuityCamera],
+                                                           mediaType: .video,
+                                                           position: .unspecified)
+            return !session.devices.isEmpty
+        }
+        return false
     }
 
     /// 摄像头权限状态（映射成纯逻辑枚举，不弹系统框）

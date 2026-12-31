@@ -576,6 +576,11 @@ enum AccessibilityLabels {
         }
     }
 
+    /// 没检测到摄像头时控制条「镜头」开关置灰的说明（悬停 tooltip 与 VoiceOver help 共用一条文案）
+    static func recordingCameraUnavailableHelp() -> String {
+        L10n.t("未检测到摄像头", "No camera detected")
+    }
+
     /// 录制控制条上的计时 / 倒计时文本的帮助说明
     static func recordingElapsedHelp(_ phase: RecordingControlPhase) -> String {
         phase == .countdown
@@ -1093,14 +1098,21 @@ enum AccessibilityItems {
 
     // MARK: - 录制控制条
 
-    /// 就绪态：开始录制 / 帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 取消；
+    /// 就绪态：开始录制 / 帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标 / 标注 / 按键 / 镜头 / 取消；
     /// 录制态：计时文本 + 停止；倒计时态：倒计时文本 + 取消。
+    /// `cameraAvailable == false`（没检测到摄像头）时「镜头」置灰：`isEnabled = false`、按关显示、
+    /// help 说明「未检测到摄像头」，本次录制不叠画中画（options 里的偏好不变）。
     static func recordingItems(phase: RecordingControlPhase,
                                size: CGSize,
                                options: RecordingOptions,
-                               elapsedText: String) -> [AccessibilityItem] {
+                               elapsedText: String,
+                               cameraAvailable: Bool = true) -> [AccessibilityItem] {
         switch phase {
         case .ready:
+            let camera = RecordingCameraOption.presentation(preferredShowsCamera: options.showsCamera,
+                                                            cameraAvailable: cameraAvailable)
+            let effectiveOptions = RecordingCameraOption.effectiveOptions(from: options,
+                                                                           cameraAvailable: cameraAvailable)
             let buttons: [(RecordButton, CGRect)] = [
                 (.start, RecordingControlLayout.startRect(in: size)),
                 (.frameRate, RecordingControlLayout.frameRateRect(in: size)),
@@ -1115,11 +1127,15 @@ enum AccessibilityItems {
                 (.cancel, RecordingControlLayout.cancelRect(in: size))
             ]
             return buttons.map { button, rect in
-                AccessibilityItem(
+                let isCamera = button == .camera
+                let enabled = !isCamera || camera.isEnabled
+                return AccessibilityItem(
                     id: "recording.\(recordingIdentifier(button))",
                     role: .button,
-                    label: AccessibilityLabels.recordingButton(button, options: options),
+                    label: AccessibilityLabels.recordingButton(button, options: effectiveOptions),
+                    help: isCamera && !enabled ? AccessibilityLabels.recordingCameraUnavailableHelp() : nil,
                     frame: rect,
+                    isEnabled: enabled,
                     action: .recording(button)
                 )
             }

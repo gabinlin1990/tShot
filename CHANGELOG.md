@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 改进（录屏选项：没检测到摄像头时「镜头」开关置灰 + 每次进入录屏选区重新探测）
+
+- **背景**：用户反馈「没有摄像头的时候能不能直接把摄像头选项置灰；每次进入录屏选区之后重新检测」。之前控制条上的「镜头」开关始终可点，本机没摄像头时仍能打开，要到点了「开始录制」后才由 `resolveCameraOption` 降级并提示。
+- **纯决策**（`Capabilities/Recording/CameraPolicy.swift` 新增 `CameraOptionPresentation` / `RecordingCameraOption` / `RecordingCameraAvailabilityModel`）：有摄像头 → 开关可点、按用户偏好显示开 / 关；没摄像头 → `isEnabled=false`（置灰）、显示为关、`effectiveShowsCamera=false`（本次录制不叠画中画且不请求摄像头权限），但 `preferredShowsCamera` 原样保留 —— 不把保存的偏好改成 false，下次插上摄像头再打开仍按原偏好恢复。`effectiveOptions(from:cameraAvailable:)` 给出本次有效选项；`optionsToPersistOnStart(startOptions:savedPreference:)` 让「开始录制」存盘时保留上次偏好（只丢本次降级）；`RecordingCameraAvailabilityModel` 每次打开（`willShow`）现探一次、已打开时重复 showReady（拖选区重新贴放）不重探、`didClose()` 后再打开重探，探针可注入可计次。
+- **设备探测**（`Capabilities/Recording/CameraCapture.swift` `RecordingCameraProbe.isCameraAvailable()`）：除原有 `AVCaptureDevice.default(for: .video)` / 内置广角外，macOS 14+ 再查 `DiscoverySession`（`[.external, .continuityCamera]`）覆盖外接 / 接力摄像头；只做设备枚举，不看也不请求权限，不弹系统摄像头授权框。
+- **控制条 UI**（`UI/RecordingControlPanel.swift`）：构造可注入摄像头探针（默认 `RecordingCameraProbe.isCameraAvailable`）；`showReady` 每次打开就绪控制条（进入录屏选区后首次出现 / 重新打开录屏选项）调 `cameraAvailability.willShow()` 重新探测，`showCountdown` / `showRecording` / `close` 调 `didClose()`；`currentOptions` 返回**本次有效选项**（没摄像头时 `showsCamera=false`），面板内部 `options` 保留用户偏好、`onOptionsChange` 照旧上报偏好（别的开关切换不会把镜头偏好冲掉）。镜头胶囊在 `cameraOption.isEnabled == false` 时用 `palette.disabledFillColor` + `palette.textDisabled` 画成禁用态、不响应悬停高亮、点击 / VoiceOver 按下直接忽略；悬停 tooltip 改显示「未检测到摄像头」；键盘焦点（`Domain/RecordingControlLayout.swift` `RecordingControlKeyboard.activeButtons(for:cameraEnabled:)`）在置灰时跳过「镜头」。`Domain/AccessibilityItems.swift`：`recordingItems(..., cameraAvailable:)` 把镜头项 `isEnabled=false`、按关朗读、help = `AccessibilityLabels.recordingCameraUnavailableHelp()`（悬停 tooltip 与 VoiceOver help 共用一条文案）。
+- **流程层**（`Flows/RecordingFlowController.swift` `onControlStart`）：存盘改走 `RecordingCameraOption.optionsToPersistOnStart`，本次照控制条有效值开录（没摄像头 → `showsCamera=false` → `resolveCameraOption` 直接 `.skip`，不再等开录后才发现 / 更不会请求权限），保存的偏好不被改成 false。
+- **本地化**：新增 1 条文案「未检测到摄像头 / No camera detected」→ 9 份 `L10nCatalog*` 1116 → 1117 条（每语言），`L10nTooltipTests` / `DestructiveStyleTests` / `ExportDecorationTests` 计数同步。
+- **测试**：`RecordingTests` 311 → 333（呈现矩阵 4、本次有效选项与存盘偏好保留、`RecordingCameraAvailabilityModel` 打开重探 / 已打开不重探 / 收起后重探 / 摄像头消失立刻置灰）；`AccessibilityItemsTests` 278 → 290（没摄像头镜头项 AX 禁用 / 标签 / help、有摄像头正常、中英文案）；`AccessibilityAuditTests` 217 → 225（镜头置灰时焦点顺序跳过镜头及循环）；`L10nTooltipTests` 179 → 182（新文案 9 语言译文 + 中英取值）；全量 98 组 / 13568 → 13613 项，`bash scripts/test.sh --check-docs` 全绿。未做真机 / 不启动 GUI：控制条置灰外观、悬停 tooltip、点击忽略、V 与 helper 进程里的实际探测只编译 + 纯逻辑单测覆盖（本机无摄像头正好可人工验灰显 / 每次重探；插虚拟摄像头后重开控制条恢复可选待真机验）。
+
 ## [1.0.85] - 2026-12-31
 
 ### 修复（静态扫描批次 A：数据安全 / 临时文件 / 主线程 I/O / 符号链接 / 工程登记 / 编译与测试警告）

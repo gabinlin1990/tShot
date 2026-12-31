@@ -145,10 +145,10 @@ func runL10nTooltipTests() -> Int {
     L10n.language = .english
     tb.expectEqual(AppLanguage.system.displayName, "Follow System", "英文界面下：Follow System")
 
-    // MARK: 5) 新增界面语言译文表（每个语言 1116 条，占位符数量与英文一致）
+    // MARK: 5) 新增界面语言译文表（每个语言 1117 条，占位符数量与英文一致）
 
     for lang in L10nCatalog.languages {
-        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1116, "\(lang) 译文条目数完整")
+        tb.expectEqual(L10nCatalog.keyCount(for: lang), 1117, "\(lang) 译文条目数完整")
         let sample = L10nCatalog.translation(for: "设置…\u{1F}Settings…", language: lang)
         tb.expect(sample != nil && sample != "Settings…" && !(sample ?? "").isEmpty, "\(lang) 有「设置… / Settings…」译文")
         var allHavePlaceholders = true
@@ -228,6 +228,21 @@ func runL10nTooltipTests() -> Int {
         }
     }
     tb.expect(rollbackTranslated, "热键回滚失败提示 2 条 9 种语言均有译文")
+    // 录屏控制条「未检测到摄像头」新文案：9 种语言都有译文（不是英文回退），中英文直接取文案一致
+    let cameraUnavailableKey = "未检测到摄像头\u{1F}No camera detected"
+    var cameraUnavailableTranslated = true
+    for lang in L10nCatalog.languages {
+        guard let value = L10nCatalog.translation(for: cameraUnavailableKey, language: lang),
+              !value.isEmpty, value != "No camera detected" else {
+            cameraUnavailableTranslated = false
+            break
+        }
+    }
+    tb.expect(cameraUnavailableTranslated, "新增文案（未检测到摄像头）9 种语言均有译文")
+    tb.expectEqual(L10n.t(language: .simplifiedChinese, preferredLanguages: [], "未检测到摄像头", "No camera detected"),
+                   "未检测到摄像头", "中文：未检测到摄像头")
+    tb.expectEqual(L10n.t(language: .english, preferredLanguages: [], "未检测到摄像头", "No camera detected"),
+                   "No camera detected", "英文：No camera detected")
     // 默认键位说明文案已从旧三键（⌥⌘O / ⌥⌘C）更新为两键（⌃O / ⌃L）：旧 key 不再存在，新 key 9 语言都有
     var hotKeyHintUpdated = true
     for lang in L10nCatalog.languages {

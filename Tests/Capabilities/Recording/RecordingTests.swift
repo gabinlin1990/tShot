@@ -1325,6 +1325,72 @@ func runRecordingTests() -> Int {
         tb.expect(CameraRecordingPolicy.effectiveShowsCamera(showsCamera: true, cameraAvailable: true, authorization: .notDetermined),
                   "有摄像头等权限结果期间仍按会尝试叠画中画处理")
 
+        // 控制条「镜头」开关置灰 + 每次打开重新探测（纯逻辑，可注入探针）
+        tb.expectEqual(RecordingCameraOption.presentation(preferredShowsCamera: true, cameraAvailable: true),
+                       CameraOptionPresentation(isEnabled: true, isOn: true, effectiveShowsCamera: true, preferredShowsCamera: true),
+                       "有摄像头 + 偏好开 → 可点、开着、本次叠画中画")
+        tb.expectEqual(RecordingCameraOption.presentation(preferredShowsCamera: false, cameraAvailable: true),
+                       CameraOptionPresentation(isEnabled: true, isOn: false, effectiveShowsCamera: false, preferredShowsCamera: false),
+                       "有摄像头 + 偏好关 → 可点、关着")
+        tb.expectEqual(RecordingCameraOption.presentation(preferredShowsCamera: true, cameraAvailable: false),
+                       CameraOptionPresentation(isEnabled: false, isOn: false, effectiveShowsCamera: false, preferredShowsCamera: true),
+                       "没摄像头 + 偏好开 → 置灰、显示关、本次不叠画中画、偏好保留 true")
+        tb.expectEqual(RecordingCameraOption.presentation(preferredShowsCamera: false, cameraAvailable: false),
+                       CameraOptionPresentation(isEnabled: false, isOn: false, effectiveShowsCamera: false, preferredShowsCamera: false),
+                       "没摄像头 + 偏好关 → 置灰、关着")
+
+        var preferredOn = RecordingOptions.default
+        preferredOn.showsCamera = true
+        preferredOn.frameRate = 30
+        let effectiveNoCam = RecordingCameraOption.effectiveOptions(from: preferredOn, cameraAvailable: false)
+        tb.expect(!effectiveNoCam.showsCamera, "本次有效选项：没摄像头时 showsCamera=false")
+        tb.expectEqual(effectiveNoCam.frameRate, 30, "本次有效选项：其它选项原样保留")
+        tb.expect(RecordingCameraOption.effectiveOptions(from: preferredOn, cameraAvailable: true).showsCamera,
+                  "有摄像头：本次有效选项按偏好 true")
+
+        // 开始录制存盘：本次降级 false，但存盘偏好保留用户上次的 true
+        var degradedStart = preferredOn
+        degradedStart.showsCamera = false
+        degradedStart.capturesSystemAudio = true
+        var savedPref = RecordingOptions.default
+        savedPref.showsCamera = true
+        let persisted = RecordingCameraOption.optionsToPersistOnStart(startOptions: degradedStart, savedPreference: savedPref)
+        tb.expect(persisted.showsCamera, "开始录制后存盘偏好仍是 true（没摄像头不改偏好）")
+        tb.expect(persisted.capturesSystemAudio, "开始录制时本次改的其它选项照常存盘")
+        var savedOff = RecordingOptions.default
+        savedOff.showsCamera = false
+        tb.expect(!RecordingCameraOption.optionsToPersistOnStart(startOptions: preferredOn, savedPreference: savedOff).showsCamera,
+                  "用户上次偏好关：存盘保持 false")
+
+        // 每次打开重新探测：可计次注入探针（不缓存上次结果；已打开时拖选区重新贴放不重探）
+        var probeResult = false
+        var probeCalls = 0
+        let availability = RecordingCameraAvailabilityModel(probe: {
+            probeCalls += 1
+            return probeResult
+        })
+        tb.expectEqual(availability.probeCount, 0, "还没打开选项：不探测")
+        tb.expect(!availability.willShow(), "首次打开：探测到没摄像头")
+        tb.expectEqual(availability.probeCount, 1, "首次打开探测一次")
+        tb.expectEqual(availability.presentation(preferredShowsCamera: true),
+                       CameraOptionPresentation(isEnabled: false, isOn: false, effectiveShowsCamera: false, preferredShowsCamera: true),
+                       "没摄像头：镜头开关置灰 + 偏好保留")
+        probeResult = true
+        _ = availability.willShow()
+        tb.expectEqual(availability.probeCount, 1, "已打开时拖选区重新贴放不重复探测")
+        tb.expect(!availability.isCameraAvailable, "已打开期间沿用本次结果（不会被拖动触发重探）")
+        availability.didClose()
+        tb.expect(availability.willShow(), "收起后再次打开：重新探测（这次有摄像头）")
+        tb.expectEqual(availability.probeCount, 2, "每次重新打开都探测一次")
+        tb.expectEqual(availability.presentation(preferredShowsCamera: true),
+                       CameraOptionPresentation(isEnabled: true, isOn: true, effectiveShowsCamera: true, preferredShowsCamera: true),
+                       "插上摄像头再打开：恢复原偏好（可点、开着）")
+        probeResult = false
+        availability.didClose()
+        tb.expect(!availability.willShow(), "再次进入录屏选区：重新探测到摄像头没了")
+        tb.expectEqual(availability.probeCount, 3, "第三次打开第三次探测")
+        tb.expectEqual(availability.presentation(preferredShowsCamera: true).isEnabled, false, "摄像头没了立刻置灰")
+
         // 摄像头启动失败（无设备 / 会话起不来 / 没接线）→ 录制照常，只记降级原因，不拖挂整次录制
         var cameraOptions = RecordingOptions.default
         cameraOptions.showsCamera = true

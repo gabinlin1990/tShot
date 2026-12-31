@@ -380,6 +380,27 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(readyItems, id: "recording.liveAnnotation")?.label, "实时标注：关", "中文：实时标注关")
     tb.expectEqual(aItem(readyItems, id: "recording.keystrokes")?.label, "按键显示：关", "中文：按键显示关")
     tb.expectEqual(aItem(readyItems, id: "recording.camera")?.label, "摄像头画中画：关", "中文：摄像头画中画关")
+    // 镜头开关：没检测到摄像头 → 置灰（AX 元素 isEnabled=false）+ help「未检测到摄像头」，偏好不因本次没摄像头被改掉
+    var cameraPref = options
+    cameraPref.showsCamera = true
+    let cameraOffItems = AccessibilityItems.recordingItems(phase: .ready, size: readySize,
+                                                           options: cameraPref, elapsedText: "",
+                                                           cameraAvailable: false)
+    let cameraOffItem = aItem(cameraOffItems, id: "recording.camera")
+    tb.expectEqual(cameraOffItem?.isEnabled, false, "没摄像头：镜头开关 AX 元素禁用（置灰）")
+    tb.expectEqual(cameraOffItem?.label, "摄像头画中画：关", "没摄像头：镜头按关朗读（本次不叠画中画）")
+    tb.expectEqual(cameraOffItem?.help, "未检测到摄像头", "没摄像头：镜头 help 说明「未检测到摄像头」")
+    tb.expectEqual(cameraOffItem?.action, .recording(.camera), "禁用镜头仍带动作（isEnabled=false 时 VoiceOver 不能按）")
+    tb.expectEqual(aItem(cameraOffItems, id: "recording.cursor")?.isEnabled, true, "其它开关不受影响仍可用")
+    tb.expectEqual(aItem(cameraOffItems, id: "recording.cursor")?.help, nil, "其它开关没有多的 help")
+    let cameraOnItems = AccessibilityItems.recordingItems(phase: .ready, size: readySize,
+                                                          options: cameraPref, elapsedText: "",
+                                                          cameraAvailable: true)
+    let cameraOnItem = aItem(cameraOnItems, id: "recording.camera")
+    tb.expectEqual(cameraOnItem?.isEnabled, true, "有摄像头：镜头开关可用")
+    tb.expectEqual(cameraOnItem?.label, "摄像头画中画：开", "有摄像头 + 偏好开：镜头朗读开")
+    tb.expectEqual(cameraOnItem?.help, nil, "有摄像头：镜头没有「未检测到摄像头」提示")
+    tb.expectEqual(AccessibilityLabels.recordingCameraUnavailableHelp(), "未检测到摄像头", "中文：未检测到摄像头共用文案")
     tb.expectEqual(aItem(readyItems, id: "recording.liveAnnotation")?.action, .recording(.liveAnnotation), "实时标注带动作")
     tb.expectEqual(aItem(readyItems, id: "recording.cancel")?.frame,
                  CGRect(x: 752 - 8 - 32, y: 6, width: 32, height: 24), "就绪态取消按钮贴右边缘")
@@ -427,6 +448,13 @@ func runAccessibilityItemsTests() -> Int {
     tb.expectEqual(aItem(englishRecording, id: "recording.countdown")?.label, "Countdown: off", "英文：不定时")
     tb.expectEqual(AccessibilityLabels.recordingGroup(), "Recording controls", "英文：控制条组标签")
     tb.expectEqual(AccessibilityLabels.recordingButton(.stop, options: options), "Stop", "英文：停止")
+    let englishCameraUnavailable = AccessibilityItems.recordingItems(phase: .ready, size: readySize,
+                                                                     options: cameraPref, elapsedText: "",
+                                                                     cameraAvailable: false)
+    tb.expectEqual(aItem(englishCameraUnavailable, id: "recording.camera")?.help, "No camera detected",
+                   "英文：镜头禁用 help")
+    tb.expectEqual(AccessibilityLabels.recordingCameraUnavailableHelp(), "No camera detected",
+                   "英文：未检测到摄像头共用文案（tooltip / help）")
 
     // MARK: 7) 录制控制条布局（绘制 / 命中 / 无障碍共用一份）
 

@@ -144,6 +144,25 @@ func runAccessibilityAuditTests() -> Int {
     tb.expectEqual(RecordingControlKeyboard.activeButtons(for: .recording), [.stop],
                    "录制态只有停止按钮可聚焦")
 
+    // 没摄像头（镜头置灰）时焦点跳过「镜头」，不会停在灰掉的开关上
+    let noCameraButtons = RecordingControlKeyboard.activeButtons(for: .ready, cameraEnabled: false)
+    tb.expectEqual(noCameraButtons, [.start, .frameRate, .quality, .countdown, .sound, .microphone, .cursor,
+                                     .liveAnnotation, .keystrokes, .cancel],
+                   "没摄像头：就绪态焦点顺序跳过置灰的镜头（10 个控件）")
+    tb.expect(!noCameraButtons.contains(.camera), "没摄像头：焦点列表不含镜头")
+    tb.expectEqual(RecordingControlKeyboard.activeButtons(for: .ready, cameraEnabled: true),
+                   RecordingControlKeyboard.activeButtons(for: .ready), "有摄像头：焦点顺序与默认一致（含镜头）")
+    tb.expectEqual(RecordingControlKeyboard.nextFocus(current: .keystrokes, buttons: noCameraButtons, forward: true),
+                   .cancel, "没摄像头：按键 → 取消（跳过镜头）")
+    tb.expectEqual(RecordingControlKeyboard.nextFocus(current: .cancel, buttons: noCameraButtons, forward: false),
+                   .keystrokes, "没摄像头：取消反向 → 按键（跳过镜头）")
+    tb.expectEqual(RecordingControlKeyboard.nextFocus(current: .camera, buttons: noCameraButtons, forward: true),
+                   .start, "焦点停在已置灰的镜头上时回退到第一个")
+    tb.expectEqual(RecordingControlKeyboard.activeButtons(for: .countdown, cameraEnabled: false), [.cancel],
+                   "倒计时态不受摄像头开关影响")
+    tb.expectEqual(RecordingControlKeyboard.activeButtons(for: .recording, cameraEnabled: false), [.stop],
+                   "录制态不受摄像头开关影响")
+
     tb.expectEqual(RecordingControlKeyboard.command(keyCode: 48, shift: false), .next, "Tab = 下一个")
     tb.expectEqual(RecordingControlKeyboard.command(keyCode: 48, shift: true), .previous, "Shift+Tab = 上一个")
     tb.expectEqual(RecordingControlKeyboard.command(keyCode: 124, shift: false), .next, "右方向键 = 下一个")

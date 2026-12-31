@@ -245,7 +245,10 @@ final class RecordingFlowController {
         let client = RecordHelperClient(overlay: RecordingOverlayState())
         client.onControlStart = { [weak self] options in
             guard let self, self.recorder == nil, !self.isFinishing else { return }
-            RecordingOptionsStore.save(options)
+            // 控制条在没检测到摄像头时把镜头开关置灰、本次按 showsCamera=false 开录（options 是「本次有效值」）；
+            // 存盘的偏好要保留用户上次的选择，不能因为这次没摄像头就被改成 false（下次有摄像头仍按原偏好恢复）。
+            RecordingOptionsStore.save(RecordingCameraOption.optionsToPersistOnStart(
+                startOptions: options, savedPreference: RecordingOptionsStore.load()))
             self.startRecording(options: options)
         }
         client.onControlStop = { [weak self] in
