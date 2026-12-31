@@ -88,12 +88,17 @@ enum RecordingControlKeyboard {
         case cancel
     }
 
-    /// 当前阶段可按顺序聚焦的按钮（与视觉从左到右一致）
-    static func activeButtons(for phase: RecordingControlPhase) -> [RecordButton] {
+    /// 当前阶段可按顺序聚焦的按钮（与视觉从左到右一致）。
+    /// `cameraEnabled == false`（本机没检测到摄像头，镜头开关置灰）时跳过「镜头」，键盘 / Tab 不会停在灰掉的开关上。
+    static func activeButtons(for phase: RecordingControlPhase, cameraEnabled: Bool = true) -> [RecordButton] {
         switch phase {
         case .ready:
-            return [.start, .frameRate, .quality, .countdown, .sound, .microphone, .cursor,
-                    .liveAnnotation, .keystrokes, .camera, .cancel]
+            var buttons: [RecordButton] = [.start, .frameRate, .quality, .countdown, .sound, .microphone, .cursor,
+                                           .liveAnnotation, .keystrokes, .camera, .cancel]
+            if !cameraEnabled {
+                buttons.removeAll { $0 == .camera }
+            }
+            return buttons
         case .countdown:
             return [.cancel]
         case .recording:

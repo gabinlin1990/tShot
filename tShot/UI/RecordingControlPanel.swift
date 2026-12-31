@@ -21,15 +21,20 @@ final class RecordingControlPanel {
     var onStop: (() -> Void)?
     var onCancel: (() -> Void)?
 
-    /// 面板上当前选中的采集选项（helper 回传「开始录制」事件时带上，主进程拿它开录）
-    var currentOptions: RecordingOptions { controlView.options }
+    /// 面板上当前选中的采集选项（helper 回传「开始录制」事件时带上，主进程拿它开录）。
+    /// 没检测到摄像头时 `showsCamera` 已按本次降级成 false（这次不叠画中画），但面板内部保留用户偏好。
+    var currentOptions: RecordingOptions { controlView.effectiveOptions }
 
     private let panel: NSPanel
     private let controlView: ControlView
+    /// 摄像头探测会话：每次打开就绪控制条（进入录屏选区 / 重新打开录屏选项）都重新探测一次设备
+    private let cameraAvailability: RecordingCameraAvailabilityModel
     private var timer: Timer?
     private var startedAt: Date?
 
-    init() {
+    /// - Parameter cameraProbe: 摄像头可用性探测（默认走 AVFoundation 设备枚举，不请求权限不弹窗；单测 / 调试可注入）
+    init(cameraProbe: @escaping () -> Bool = { RecordingCameraProbe.isCameraAvailable() }) {
+        cameraAvailability = RecordingCameraAvailabilityModel(probe: cameraProbe)
         controlView = ControlView(frame: NSRect(origin: .zero, size: Self.readySize))
         // 默认层级 = 遮罩之上（选区时也能点）
         // 非激活但可成为 key：点一下控制条 / Tab 进来后能用键盘操作，且不会把别的 App 激活
@@ -55,11 +60,15 @@ final class RecordingControlPanel {
                    onOptionsChange: @escaping (RecordingOptions) -> Void) {
         stopTimer()
         controlView.mode = .ready
-        controlView.resetKeyboardFocus()
+        // 每次打开录屏选项（进入录屏选区后控制条首次出现）都重新探测摄像头；已打开时拖选区重新贴放沿用结果
+        cameraAvailability.willShow()
+        controlView.cameraAvailable = cameraAvailability.isCameraAvailable
         controlView.options = options
         controlView.onOptionsChange = onOptionsChange
         controlView.elapsedText = ""
+        controlView.resetKeyboardFocus()
         controlView.needsDisplay = true
+        refreshControlToolTips()
         resize(to: Self.readySize)
         place(near: screenRect, visibleFrame: visibleFrame)
         panel.orderFrontRegardless()
@@ -76,6 +85,7 @@ final class RecordingControlPanel {
     /// 倒计时（helper 侧调用：可见区域直接给矩形，nil = 不重新贴放）
     func showCountdown(seconds: Int, near screenRect: CGRect?, visibleFrame: CGRect?) {
         stopTimer()
+        cameraAvailability.didClose()   // 就绪控制条收起：下次打开重新探测摄像头
         controlView.mode = .countdown
         controlView.resetKeyboardFocus()
         controlView.elapsedText = L10n.t("%@ 秒后开始录制", "Starting in %@s", String(describing: (seconds)))
@@ -97,6 +107,7 @@ final class RecordingControlPanel {
     /// 录制中：红点 + 计时 + 停止
     func showRecording(startedAt: Date) {
         self.startedAt = startedAt
+        cameraAvailability.didClose()
         controlView.mode = .recording
         updateElapsed()
         stopTimer()
@@ -111,8 +122,14 @@ final class RecordingControlPanel {
     func close() {
         stopTimer()
         startedAt = nil
+        cameraAvailability.didClose()   // 下一次打开（重新进入录屏选区 / 选项）重新探测摄像头
         panel.orderOut(nil)
         panel.close()
+    }
+
+    /// 摄像头可用性变化后重新挂悬停说明（灰掉的镜头也要能看到「未检测到摄像头」）
+    private func refreshControlToolTips() {
+        controlView.refreshToolTips()
     }
 
     private func resize(to size: CGSize) {
@@ -153,12 +170,41 @@ final class RecordingControlPanel {
             didSet { if oldValue != mode { refreshToolTips() } }
         }
         var elapsedText: String = ""
-        /// 当前选中的帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标（就绪态展示并可点选）
+        /// 当前选中的帧率 / 清晰度 / 倒计时 / 声音 / 麦克风 / 光标（就绪态展示并可点选）。
+        /// 这是**用户偏好**（镜头的 `showsCamera` 持久化值），不会因为本次没摄像头被改掉。
         var options = RecordingOptions()
+        /// 本次打开控制条时探测到的摄像头可用性（false = 镜头开关置灰 + 悬停提示「未检测到摄像头」）
+        var cameraAvailable: Bool = true {
+            didSet {
+                guard oldValue != cameraAvailable else { return }
+                refreshToolTips()
+                needsDisplay = true
+            }
+        }
         var onOptionsChange: ((RecordingOptions) -> Void)?
         var onStart: (() -> Void)?
         var onStop: (() -> Void)?
         var onCancel: (() -> Void)?
+
+        /// 「镜头」开关当前呈现（没摄像头：置灰、按关显示、本次不叠画中画，偏好保留）
+        var cameraOption: CameraOptionPresentation {
+            RecordingCameraOption.presentation(preferredShowsCamera: options.showsCamera,
+                                               cameraAvailable: cameraAvailable)
+        }
+
+        /// 本次录制实际要用的选项（没摄像头时 showsCamera 强制 false；偏好仍在 options 里）
+        var effectiveOptions: RecordingOptions {
+            RecordingCameraOption.effectiveOptions(from: options, cameraAvailable: cameraAvailable)
+        }
+
+        /// 当前阶段可按键盘 / Tab 聚焦的按钮（镜头置灰时跳过它）
+        private var activeButtons: [RecordButton] {
+            RecordingControlKeyboard.activeButtons(for: phase, cameraEnabled: cameraOption.isEnabled)
+        }
+
+        private func isButtonEnabled(_ button: RecordButton) -> Bool {
+            button != .camera || cameraOption.isEnabled
+        }
 
         /// 上一项选项在「就绪态」点开/切换后回调（由面板存进 UserDefaults）
         override var acceptsFirstResponder: Bool { true }
@@ -170,7 +216,7 @@ final class RecordingControlPanel {
         }
 
         override func becomeFirstResponder() -> Bool {
-            let buttons = RecordingControlKeyboard.activeButtons(for: phase)
+            let buttons = activeButtons
             if focusedButton == nil || !buttons.contains(focusedButton!) {
                 focusedButton = buttons.first
             }
@@ -185,13 +231,13 @@ final class RecordingControlPanel {
 
         /// 模式切换（就绪 ↔ 倒计时）后重新对齐焦点；面板本来就是 key 时保留焦点环
         func resetKeyboardFocus() {
-            let buttons = RecordingControlKeyboard.activeButtons(for: phase)
+            let buttons = activeButtons
             focusedButton = window?.firstResponder === self ? buttons.first : nil
             needsDisplay = true
         }
 
         private func handleKeyboard(_ command: RecordingControlKeyboard.Command) {
-            let buttons = RecordingControlKeyboard.activeButtons(for: phase)
+            let buttons = activeButtons
             switch command {
             case .next, .previous:
                 focusedButton = RecordingControlKeyboard.nextFocus(current: focusedButton,
@@ -235,10 +281,11 @@ final class RecordingControlPanel {
             refreshToolTips()
         }
 
-        /// 每个按钮都挂上文字说明（悬停一两秒出现），不懂某个胶囊是干嘛的不用猜
-        private func refreshToolTips() {
+        /// 每个按钮都挂上文字说明（悬停一两秒出现），不懂某个胶囊是干嘛的不用猜。
+        /// 没摄像头时置灰的「镜头」也照样挂上（悬停能看到「未检测到摄像头」的原因）。
+        func refreshToolTips() {
             removeAllToolTips()
-            for button in RecordingControlKeyboard.activeButtons(for: phase) {
+            for button in RecordingControlKeyboard.activeButtons(for: phase, cameraEnabled: true) {
                 if let rect = rect(for: button) {
                     addToolTip(rect, owner: self, userData: nil)
                 }
@@ -277,6 +324,9 @@ final class RecordingControlPanel {
                 return L10n.t("按键：把键盘按键显示在画面底部（需输入监控权限）",
                               "Keys: show pressed keys at the bottom of the video (needs Input Monitoring)")
             case .camera:
+                guard cameraOption.isEnabled else {
+                    return AccessibilityLabels.recordingCameraUnavailableHelp()
+                }
                 return L10n.t("镜头：右下角叠加摄像头画中画（需摄像头权限）",
                               "Cam: overlay the camera picture-in-picture in the corner (needs Camera access)")
             }
@@ -353,7 +403,8 @@ final class RecordingControlPanel {
             let items = AccessibilityItems.recordingItems(phase: phase,
                                                           size: bounds.size,
                                                           options: options,
-                                                          elapsedText: elapsedText)
+                                                          elapsedText: elapsedText,
+                                                          cameraAvailable: cameraOption.isEnabled)
             return AccessibilityElementFactory.make(items, in: self) { [weak self] action, _ in
                 guard case .recording(let button) = action else { return }
                 self?.perform(button)
@@ -499,9 +550,11 @@ final class RecordingControlPanel {
             drawTogglePill(options.displaysKeystrokes, rect: keystrokesRect,
                            on: L10n.t("✓ 按键", "✓ Keys"), off: L10n.t("按键", "Keys"))
 
-            // [✓ 镜头 / 镜头]（摄像头画中画开关）
-            drawTogglePill(options.showsCamera, rect: cameraRect,
-                           on: L10n.t("✓ 镜头", "✓ Cam"), off: L10n.t("镜头", "Cam"))
+            // [✓ 镜头 / 镜头]（摄像头画中画开关；没检测到摄像头时置灰显示为关，悬停提示原因）
+            let camera = cameraOption
+            drawTogglePill(camera.isOn, rect: cameraRect,
+                           on: L10n.t("✓ 镜头", "✓ Cam"), off: L10n.t("镜头", "Cam"),
+                           isEnabled: camera.isEnabled)
 
             // [✕]
             let cancel = NSBezierPath(roundedRect: cancelRect, xRadius: 6, yRadius: 6)
@@ -510,15 +563,20 @@ final class RecordingControlPanel {
             drawText("✕", in: cancelRect, color: palette.textPrimary, size: 12, weight: .medium)
         }
 
-        /// 画一个开关胶囊（开 / 关标签由调用方给）；关着时也是可点的按钮，用次要白保证看得清
-        private func drawTogglePill(_ enabled: Bool, rect: CGRect, on: String, off: String) {
+        /// 画一个开关胶囊（开 / 关标签由调用方给）；关着时也是可点的按钮，用次要白保证看得清。
+        /// `isEnabled == false`（如没检测到摄像头的「镜头」）→ 禁用底色 + 禁用文字色、不响应悬停高亮。
+        private func drawTogglePill(_ isOn: Bool, rect: CGRect, on: String, off: String, isEnabled: Bool = true) {
             let palette = self.palette
             let pill = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
-            pillFill(hovered: isHovered(rect)).setFill()
+            pillFill(hovered: isHovered(rect) && isEnabled, enabled: isEnabled).setFill()
             pill.fill()
-            drawText(enabled ? on : off, in: rect,
-                     color: enabled ? palette.textPrimary : palette.textSecondary,
-                     size: 12, weight: .medium)
+            let color: NSColor
+            if !isEnabled {
+                color = palette.textDisabled
+            } else {
+                color = isOn ? palette.textPrimary : palette.textSecondary
+            }
+            drawText(isOn ? on : off, in: rect, color: color, size: 12, weight: .medium)
         }
 
         private func drawRecording() {
@@ -586,6 +644,8 @@ final class RecordingControlPanel {
         override func mouseDown(with event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
             guard let target = button(at: point) else { return }
+            // 置灰的按钮（没摄像头时的镜头）点不动：不接焦点、不触发
+            guard isButtonEnabled(target) else { return }
             // 点一下同时接键盘焦点：后面可以用方向键 / Tab / 空格继续操作
             window?.makeKey()
             window?.makeFirstResponder(self)
@@ -632,6 +692,8 @@ final class RecordingControlPanel {
                     needsDisplay = true
                     postAccessibilityLayoutChanged()
                 case .camera:
+                    // 没检测到摄像头：开关置灰，点了也不改偏好 / 不发选项变化（偏好留到下次有摄像头恢复）
+                    guard cameraOption.isEnabled else { return }
                     options.showsCamera.toggle()
                     onOptionsChange?(options)
                     needsDisplay = true
