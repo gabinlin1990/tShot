@@ -594,6 +594,67 @@ func runLiveTextTests() -> Int {
         client.run(requestPath: "/dev/null")
         let sawExit = ltPumpMain(seconds: 5) { exitCount == 1 }
         tb.expect(sawExit, "helper 启动失败也回调 onExit")
+        tb.expect(client.exitStatus == nil, "启动失败没起过进程 → 退出码 nil")
+        tb.expect(!client.wasStoppedByUs, "启动失败不是主进程 stop 的")
+    }
+    do {
+        // 主进程主动 stop() 关 stdin（换选区 / 退出 App）→ helper 退出标 wasStoppedByUs、退出码 0
+        var exitCount = 0
+        var observedStopped = false
+        var observedStatus: Int32?
+        let client = LiveTextHelperClient(executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                          arguments: ["-c", "exec /bin/cat > /dev/null"], environment: [:])
+        client.onExit = {
+            exitCount += 1
+            observedStopped = client.wasStoppedByUs
+            observedStatus = client.exitStatus
+        }
+        client.run(requestPath: "/dev/null")
+        _ = ltPumpMain(seconds: 0.3) { exitCount > 0 }
+        tb.expectEqual(exitCount, 0, "helper 等 stdin 期间还没退出")
+        client.stop()
+        let sawExit = ltPumpMain(seconds: 5) { exitCount == 1 }
+        tb.expect(sawExit, "主动 stop 后 helper 读到 EOF 退出")
+        tb.expect(observedStopped, "主进程主动停的 → onExit 时 wasStoppedByUs 为 true")
+        tb.expectEqual(observedStatus, 0, "EOF 正常退出 → 退出码 0")
+        tb.expect(!client.exitedBySignal, "正常退出不是信号")
+    }
+    do {
+        // 没吐任何事件就非 0 退出（启动失败 / 崩溃）→ 记录退出码，且不是主进程停的
+        var exitCount = 0
+        var observedStatus: Int32?
+        let client = LiveTextHelperClient(executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                          arguments: ["-c", "exit 3"], environment: [:])
+        client.onExit = {
+            exitCount += 1
+            observedStatus = client.exitStatus
+        }
+        client.run(requestPath: "/dev/null")
+        let sawExit = ltPumpMain(seconds: 5) { exitCount == 1 }
+        tb.expect(sawExit, "helper 自行退出回调 onExit")
+        tb.expectEqual(observedStatus, 3, "自行退出保留退出码 3")
+        tb.expect(!client.wasStoppedByUs, "不是主进程主动停的")
+        // 纯决策：无事件 + 未主动停 + 期限内 → 报启动失败
+        tb.expect(LiveTextLaunchFailurePolicy.shouldReport(sawAnyEvent: false, alreadyReported: false,
+                                                          stoppedByUs: client.wasStoppedByUs,
+                                                          withinLaunchDeadline: true),
+                  "没吐事件就退出且不是我们停的 → 报启动失败")
+        // 其余分支都不报
+        tb.expect(!LiveTextLaunchFailurePolicy.shouldReport(sawAnyEvent: true, alreadyReported: false,
+                                                           stoppedByUs: false, withinLaunchDeadline: true),
+                  "已收到过事件后退出 → 不报")
+        tb.expect(!LiveTextLaunchFailurePolicy.shouldReport(sawAnyEvent: false, alreadyReported: true,
+                                                           stoppedByUs: false, withinLaunchDeadline: true),
+                  "已经报过一次 → 不重复报")
+        tb.expect(!LiveTextLaunchFailurePolicy.shouldReport(sawAnyEvent: false, alreadyReported: false,
+                                                           stoppedByUs: true, withinLaunchDeadline: true),
+                  "主进程主动停掉（EOF 正常退出）→ 不报")
+        tb.expect(!LiveTextLaunchFailurePolicy.shouldReport(sawAnyEvent: false, alreadyReported: false,
+                                                           stoppedByUs: false, withinLaunchDeadline: false),
+                  "超过启动期限 → 不报")
+        tb.expect(!LiveTextLaunchFailurePolicy.shouldReport(sawAnyEvent: true, alreadyReported: true,
+                                                           stoppedByUs: true, withinLaunchDeadline: false),
+                  "已运行 / 已报 / 主动停 / 超期全满足 → 不报")
     }
 
     if tb.failures == 0 {

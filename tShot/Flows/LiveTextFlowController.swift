@@ -52,15 +52,20 @@ final class LiveTextFlowController {
                 liveTextFlowLogger.error("选字 helper 报告失败: \(event.message ?? "", privacy: .public)")
             }
         }
-        client.onExit = { [weak self] in
+        client.onExit = { [weak self, weak client] in
             // helper 退出（正常 / 失败）：删掉私有工作目录（含裁剪图文件）
             try? FileManager.default.removeItem(at: workDir)
-            if let self, self.client === client {
+            if let self, let client, self.client === client {
                 self.client = nil
                 self.workDir = nil
             }
-            // 启动失败（自己都没跑到报事件就退出 / 启动超时仍未退出）→ 给用户提示
-            if !sawAnyEvent, !reportedFailure, Date() < launchDeadline {
+            // 启动失败（自己都没跑到报事件就退出 / 启动超时仍未退出）→ 给用户提示；
+            // 主进程主动 stop() 关 stdin 导致的退出（换选区 / 退出 App）不算失败
+            let stoppedByUs = client?.wasStoppedByUs ?? true
+            if LiveTextLaunchFailurePolicy.shouldReport(sawAnyEvent: sawAnyEvent,
+                                                        alreadyReported: reportedFailure,
+                                                        stoppedByUs: stoppedByUs,
+                                                        withinLaunchDeadline: Date() < launchDeadline) {
                 reportedFailure = true
                 onLaunchFailure(L10n.t("选字启动失败：选字进程意外退出", "Could not start Live Text: the helper exited unexpectedly"))
             }

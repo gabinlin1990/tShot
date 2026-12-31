@@ -374,16 +374,31 @@ final class RecordHelperClient {
         return false
     }
 
-    /// helper 进程退出（主线程）：正常收尾（我们关的 stdin）直接返回；否则把所有在途请求按失败收尾
+    /// helper 进程退出（主线程）：按状态机判定处理（正常收尾忽略 / 空闲自退安静放掉 / 才按意外退出报错）
     private func handleProcessExit() {
         guard !exited else { return }
         exited = true
         outputPipe.fileHandleForReading.readabilityHandler = nil
         stdin.close()
-        if closedByUs && !state.hasPendingRequests { return }
 
         let status = process.terminationStatus
-        let reason = process.terminationReason == .uncaughtSignal
+        let terminatedBySignal = process.terminationReason == .uncaughtSignal
+        switch state.exitHandling(closedByUs: closedByUs, hasActiveUI: ui.isActive,
+                                  terminationStatus: status, terminatedBySignal: terminatedBySignal) {
+        case .ignore:
+            return
+        case .releaseClientQuietly:
+            // 空闲自退（退出码 0、没在录、没在途请求、没 UI）：当正常收尾，通知流程放掉这个客户端，
+            // 下次要用时重新拉起新 helper；不写 failureError，也不弹「意外退出」。
+            recordHelperClientLogger.info("录屏 helper 空闲退出（退出码 \(status, privacy: .public)），按正常收尾放掉客户端")
+            ui.reset()
+            onHelperClosed?()
+            return
+        case .unexpected:
+            break
+        }
+
+        let reason = terminatedBySignal
             ? L10n.t("录屏子进程被信号终止（signal %@）", "The recording process was terminated by a signal (%@)",
                      String(status))
             : L10n.t("录屏子进程退出（退出码 %@）", "The recording process exited (code %@)", String(status))

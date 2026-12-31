@@ -334,6 +334,17 @@ struct RecordHelperExitResolution: Equatable {
     var notifyStreamFailure: Bool
 }
 
+/// helper 进程退出该怎么对待（纯逻辑，可单测）：
+/// - `ignore`：我们自己关了 stdin 且没有在途请求（正常收尾）
+/// - `releaseClientQuietly`：没在录、没在途请求、没有 UI 挂着、正常退出码 0 —— 空闲自退，
+///   当正常收尾放掉客户端（下次需要时重新拉起），不弹「意外退出」
+/// - `unexpected`：在录 / 在途请求 / 有 UI 挂着 / 非 0 退出码 / 被信号终止 —— 才算真的意外退出
+enum RecordHelperExitHandling: Equatable, Sendable {
+    case ignore
+    case releaseClientQuietly
+    case unexpected
+}
+
 /// 主进程侧录屏 helper 会话状态机（纯逻辑，可单测）。
 /// 镜像 `ScreenRecorder` 的生命周期（idle → starting → recording → stopping → idle），
 /// 记下还在等 helper 回应的请求（id → 类型），helper 意外退出时据此决定怎么收尾。
@@ -485,6 +496,18 @@ struct RecordHelperSessionState: Equatable {
             error: RecordHelperErrorPayload(kind: .helperUnavailable, message: reason),
             notifyStreamFailure: wasRecording
         )
+    }
+
+    /// helper 进程退出该怎么处理（不修改状态）：
+    /// 退出码 0 且空闲自退不算意外；在录 / 有在途请求 / 有 UI 挂着 / 非 0 码 / 被信号终止才算意外。
+    func exitHandling(closedByUs: Bool, hasActiveUI: Bool,
+                      terminationStatus: Int32, terminatedBySignal: Bool) -> RecordHelperExitHandling {
+        if closedByUs && !hasPendingRequests { return .ignore }
+        if !closedByUs, phase == .idle, !hasPendingRequests, !hasActiveUI,
+           !terminatedBySignal, terminationStatus == 0 {
+            return .releaseClientQuietly
+        }
+        return .unexpected
     }
 
     // MARK: - 私有

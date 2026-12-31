@@ -59,6 +59,15 @@ extension RecordingFlowController {
         }
     }
 
+    /// 输入监控未授权：本次录制已关闭按键显示（画面 / 声音照常录），非阻塞轻提示说明按键叠加不可用
+    func presentKeystrokesDisabledNotice(openedSettings: Bool) {
+        recordingFlowLogger.notice("输入监控未授权：本次录制关闭按键显示（用户选择打开系统设置：\(openedSettings)）")
+        AutomationToastPresenter.shared.show(message: L10n.t(
+            "输入监控未开启，本次录制不显示按键（可在 系统设置 → 隐私与安全性 → 输入监控 中授权）",
+            "Input Monitoring isn't enabled, so keystrokes won't be shown in this recording (enable tShot in System Settings → Privacy & Security → Input Monitoring)."
+        ))
+    }
+
     /// 本机没有可用摄像头：非阻塞轻提示一次（整个进程只提示一次），本次录制照常、不叠画中画、不请求摄像头权限
     func presentNoCameraNoticeOnce() {
         guard !Self.didPresentNoCameraNotice else { return }

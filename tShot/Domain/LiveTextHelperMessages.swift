@@ -177,3 +177,16 @@ struct LiveTextHelperLineBuffer {
         return LiveTextHelperWire.decode(line: line)
     }
 }
+
+/// 选字 helper 退出时是否按「启动失败」给用户报错的纯决策（可单测）：
+/// - 收到过任何事件（正常运行后用户 Esc / 复制后退出）→ 不报；
+/// - 主进程主动 `stop()` 关 stdin（换选区 / 退出 App）→ 不报；
+/// - 本次启动已经报过 / 超过启动期限 → 不报；
+/// - 其余（没吐出任何事件就退出：崩溃、启动失败）→ 报「选字进程意外退出」。
+enum LiveTextLaunchFailurePolicy {
+    static func shouldReport(sawAnyEvent: Bool, alreadyReported: Bool,
+                             stoppedByUs: Bool, withinLaunchDeadline: Bool) -> Bool {
+        guard !sawAnyEvent, !alreadyReported, !stoppedByUs, withinLaunchDeadline else { return false }
+        return true
+    }
+}

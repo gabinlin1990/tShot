@@ -1301,6 +1301,46 @@ func runRecordingTests() -> Int {
         tb.expect(false, "HEIC 动图写入器测试不应抛错：\(error)")
     }
 
+    // MARK: 按键显示 + 输入监控权限纯决策（未授权：提示一次、关闭按键显示、继续录制）
+    do {
+        // 选项没开：不管有没有授权都不碰权限 / 不提示
+        tb.expectEqual(KeystrokeRecordingPolicy.action(displaysKeystrokes: false, inputMonitoringAuthorized: false),
+                       KeystrokeRecordingAction.skip, "按键显示关 + 未授权 → 不提示")
+        tb.expectEqual(KeystrokeRecordingPolicy.action(displaysKeystrokes: false, inputMonitoringAuthorized: true),
+                       KeystrokeRecordingAction.skip, "按键显示关 + 已授权 → 仍无事可做")
+        // 开了且已授权：照常显示按键
+        tb.expectEqual(KeystrokeRecordingPolicy.action(displaysKeystrokes: true, inputMonitoringAuthorized: true),
+                       KeystrokeRecordingAction.recordWithKeystrokes, "按键显示开 + 已授权 → 照常显示按键")
+        // 开了但未授权：提示一次，本次关闭按键显示（不能因此让录制失败）
+        tb.expectEqual(KeystrokeRecordingPolicy.action(displaysKeystrokes: true, inputMonitoringAuthorized: false),
+                       KeystrokeRecordingAction.promptAndDisableKeystrokes, "按键显示开 + 未授权 → 提示并关闭按键显示")
+
+        var keystrokeOptions = RecordingOptions.default
+        keystrokeOptions.frameRate = 24
+        keystrokeOptions.quality = .hd
+        keystrokeOptions.liveAnnotation = true
+        keystrokeOptions.displaysKeystrokes = true
+        keystrokeOptions.showsCamera = true
+        keystrokeOptions.capturesSystemAudio = true
+        // 非提示分支：选项原样保留
+        let kept = KeystrokeRecordingPolicy.resolvedOptions(keystrokeOptions, action: .recordWithKeystrokes)
+        tb.expectEqual(kept, keystrokeOptions, "已授权：选项不动（按键显示照常开）")
+        let skipped = KeystrokeRecordingPolicy.resolvedOptions(keystrokeOptions, action: .skip)
+        tb.expectEqual(skipped, keystrokeOptions, "跳过分支持：选项原样保留")
+        // 未授权提示分支：只关按键显示，其它字段全部保留
+        let disabled = KeystrokeRecordingPolicy.resolvedOptions(keystrokeOptions, action: .promptAndDisableKeystrokes)
+        tb.expect(!disabled.displaysKeystrokes, "未授权提示分支：本次录制关闭按键显示")
+        tb.expectEqual(disabled.frameRate, 24, "关闭按键显示不影响帧率")
+        tb.expectEqual(disabled.quality, .hd, "关闭按键显示不影响清晰度")
+        tb.expect(disabled.liveAnnotation && disabled.showsCamera && disabled.capturesSystemAudio,
+                  "关闭按键显示不影响其它叠加 / 采集选项")
+        // 原本关着按键显示：resolvedOptions 不改任何字段
+        var offOptions = RecordingOptions.default
+        offOptions.displaysKeystrokes = false
+        tb.expectEqual(KeystrokeRecordingPolicy.resolvedOptions(offOptions, action: .promptAndDisableKeystrokes),
+                       offOptions, "按键显示本来就关：resolvedOptions 幂等")
+    }
+
     // MARK: 摄像头画中画降级（本机没摄像头 / 设备失效 / 录制中断开）
     do {
         // 纯决策：选项关 → 完全不碰摄像头与权限
