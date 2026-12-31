@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.0.86] - 2026-12-31
+
 ### 修复（direct 首次启动迁移：合并后的 `shelf/index.json` 按 `createdAt` 降序（最新在前），旧目标条目不再排第 0 被当成最新）
 
 - **根因（文件:行）**：`#133` 的 `SandboxMigration.planShelfIndexMerge`（`tShot/Domain/SandboxMigration.swift:502`）合并 shelf 索引时「目标（旧非沙盒）条目在前 + 容器缺的条目按原顺序追加到末尾」，但 `ShelfStore` 约定 `entries().first` 是最新（`add` 新条目 `insert(at: 0)`、超 `maxCount`（默认 10）从末尾淘汰、`pruneFinalsIfNeeded` 保护 `items.first?.entryID`、`AppDelegate+Pins.swift:178` 的 `tshot://pin-latest`（⌃P）与历史窗默认选中都取 `entries().first`）。`#142` 真机验收（`~/alma/scratch/verify-f0608b3/REPORT.md` §3.1）实际合并结果：旧非沙盒 1 条（12-21）+ 容器 6 条（12-31）= 7 条，旧的 12-21 条目排第 0 → `tshot://pin-latest` 贴出最旧那张；超 10 条后旧条目反被当最新保护、容器里的新图先被淘汰。`watermarks/library.json` 无时间戳字段（`WatermarkLibraryEntry` 只有 `id` / `name` / `watermark`），不参与排序，仍保留目标原顺序 + 容器缺的按原顺序追加。
