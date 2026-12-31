@@ -325,6 +325,45 @@ func runRecordHelperTests() -> Int {
     tb.expect(!startResolution.notifyStreamFailure, "启动中丢 helper 不额外调 onStreamFailure")
     tb.expectEqual(startResolution.error.kind, .helperUnavailable, "启动中丢 helper 也给 helperUnavailable")
 
+    // 退出分类：exit 0 空闲退出不报错；非 0 / 信号 / 在录 / 在途请求 / 有 UI 才报意外
+    do {
+        var idle = RecordHelperSessionState()
+        tb.expectEqual(idle.exitHandling(closedByUs: true, hasActiveUI: false,
+                                         terminationStatus: 0, terminatedBySignal: false),
+                       RecordHelperExitHandling.ignore, "我们关了 stdin 且无在途请求 → 忽略")
+        tb.expectEqual(idle.exitHandling(closedByUs: false, hasActiveUI: false,
+                                         terminationStatus: 0, terminatedBySignal: false),
+                       RecordHelperExitHandling.releaseClientQuietly, "空闲 + 没 UI + 退出码 0 → 正常放掉客户端")
+        tb.expectEqual(idle.exitHandling(closedByUs: false, hasActiveUI: false,
+                                         terminationStatus: 1, terminatedBySignal: false),
+                       RecordHelperExitHandling.unexpected, "空闲但退出码 1 → 意外")
+        tb.expectEqual(idle.exitHandling(closedByUs: false, hasActiveUI: false,
+                                         terminationStatus: 15, terminatedBySignal: true),
+                       RecordHelperExitHandling.unexpected, "空闲但被信号终止（哪怕状态 0）→ 意外")
+        tb.expectEqual(idle.exitHandling(closedByUs: false, hasActiveUI: true,
+                                         terminationStatus: 0, terminatedBySignal: false),
+                       RecordHelperExitHandling.unexpected, "还有 UI 挂着时退出码 0 也当意外")
+        tb.expectEqual(idle.exitHandling(closedByUs: true, hasActiveUI: false,
+                                         terminationStatus: 1, terminatedBySignal: false),
+                       RecordHelperExitHandling.ignore, "我们主动关的（正常收尾）不看退出码")
+
+        var recording = RecordHelperSessionState()
+        let recStart = recording.beginStart()
+        _ = recording.completeStart(id: recStart, ok: true, error: nil, microphoneFailure: nil, cameraFailure: nil)
+        tb.expectEqual(recording.exitHandling(closedByUs: false, hasActiveUI: false,
+                                              terminationStatus: 0, terminatedBySignal: false),
+                       RecordHelperExitHandling.unexpected, "录制中退出码 0 仍算意外退出")
+
+        var pending = RecordHelperSessionState()
+        _ = pending.beginStart()
+        tb.expectEqual(pending.exitHandling(closedByUs: false, hasActiveUI: false,
+                                            terminationStatus: 0, terminatedBySignal: false),
+                       RecordHelperExitHandling.unexpected, "start 在途时退出码 0 也算意外（请求要失败）")
+        tb.expectEqual(pending.exitHandling(closedByUs: true, hasActiveUI: false,
+                                            terminationStatus: 0, terminatedBySignal: false),
+                       RecordHelperExitHandling.unexpected, "我们关了 stdin 但还有在途请求 → 也得按失败收尾")
+    }
+
     // ============================================================
     // MARK: - 5) 叠加层状态柜：主进程导出 / helper 应用 / 变化回调
     // ============================================================
@@ -758,6 +797,166 @@ func runRecordHelperTests() -> Int {
         for url in [logURL, doneURL, csURL, startURL, stopURL, discardURL] {
             try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    // 空闲自退（退出码 0，像权限提示期间 helper 自己退出）：按正常收尾放掉客户端，不报意外退出
+    do {
+        let logURL = rhTempFileURL(prefix: "rh-idlelog", ext: "jsonl")
+        let script = """
+        log="$1"
+        while IFS= read -r line; do
+          printf '%s\\n' "$line" >> "$log"
+          case "$line" in
+            *'"command":"controlClose"'*) exit 0 ;;
+          esac
+        done
+        """
+        let client = RecordHelperClient(overlay: RecordingOverlayState(),
+                                        executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                        arguments: ["-c", script, "sh", logURL.path],
+                                        environment: [:])
+        let lock = NSLock()
+        var clipped = 0
+        var unexpected: RecordingError?
+        client.onUnexpectedUIExit = { error in
+            lock.lock(); unexpected = error; lock.unlock()
+        }
+        client.onHelperClosed = {
+            lock.lock(); clipped += 1; lock.unlock()
+        }
+        client.showControlReady(selection: selection, visibleFrame: visibleFrame, options: .default)
+        tb.expect(rhWaitForMessages(logURL, equals: [
+            RecordHelperMessage(command: .controlReady, options: .default,
+                                selection: selection, visibleFrame: visibleFrame),
+        ], seconds: 5), "控制条命令送达（helper 已拉起）")
+        client.closeControl()
+        tb.expect(rhPumpMain(seconds: 5) {
+            lock.lock(); defer { lock.unlock() }
+            return clipped == 1
+        }, "helper 空闲退出码 0 → onHelperClosed 回调一次（放掉客户端）")
+        _ = rhPumpMain(seconds: 0.2) { false }   // 等一拍主循环，确认不会补发意外退出回调
+        lock.lock(); let unexpectedErr = unexpected; let closedCount = clipped; lock.unlock()
+        tb.expect(unexpectedErr == nil, "空闲退出码 0 不报「意外退出」")
+        tb.expectEqual(closedCount, 1, "只回调一次 onHelperClosed")
+        try? FileManager.default.removeItem(at: logURL)
+    }
+
+    // 仍然还有 UI 挂着时 helper 退出码 0 → 属于意外退出（报错）
+    do {
+        let script = """
+        IFS= read -r line
+        exit 0
+        """
+        let client = RecordHelperClient(overlay: RecordingOverlayState(),
+                                        executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                        arguments: ["-c", script, "sh"],
+                                        environment: [:])
+        let lock = NSLock()
+        var failures: [RecordingError] = []
+        client.onUnexpectedUIExit = { error in
+            lock.lock(); failures.append(error); lock.unlock()
+        }
+        client.showControlReady(selection: selection, visibleFrame: visibleFrame, options: .default)
+        tb.expect(rhPumpMain(seconds: 5) {
+            lock.lock(); defer { lock.unlock() }
+            return failures.count == 1
+        }, "控制条挂着时 helper 退出码 0 → 仍按意外退出通知")
+        if case .helperUnavailable? = failures.first {
+            tb.expect(true, "错误类型是 helperUnavailable")
+        } else {
+            tb.expect(false, "错误类型应是 helperUnavailable，实际：\(String(describing: failures.first))")
+        }
+    }
+
+    // start 在途时 helper 退出码 0 → start 抛 helperUnavailable（不能当正常取消）
+    do {
+        let script = """
+        IFS= read -r line
+        exit 0
+        """
+        let client = RecordHelperClient(overlay: RecordingOverlayState(),
+                                        executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                        arguments: ["-c", script, "sh"],
+                                        environment: [:])
+        let lock = NSLock()
+        var startError: Error?
+        var done = false
+        Task.detached {
+            do {
+                try await client.start(region: region, outputURL: URL(fileURLWithPath: "/tmp/rh-idle-exit.mp4"),
+                                       options: .default, format: .mp4, gifSampleRate: 12)
+            } catch {
+                lock.lock(); startError = error; lock.unlock()
+            }
+            lock.lock(); done = true; lock.unlock()
+        }
+        tb.expect(rhPumpMain(seconds: 5) {
+            lock.lock(); defer { lock.unlock() }
+            return done
+        }, "start 在途时 helper 退出 → start 立即失败返回")
+        lock.lock(); let err = startError; lock.unlock()
+        if case RecordingError.helperUnavailable(let message)? = err as? RecordingError {
+            tb.expect(message.contains("0"), "错误原因带退出码 0（实际：\(message)）")
+        } else {
+            tb.expect(false, "应抛 helperUnavailable，实际：\(String(describing: err))")
+        }
+    }
+
+    // 空闲期非 0 退出码 / 被信号终止：不算正常空闲退出，下一次 start 抛真实原因
+    for (label, scriptBody, expectedFragment) in [
+        ("非 0 退出码", "exit 7", "7"),
+        ("信号终止", "kill -TERM $$", "15"),
+    ] {
+        let logURL = rhTempFileURL(prefix: "rh-nonzero-log", ext: "jsonl")
+        let script = """
+        log="$1"
+        while IFS= read -r line; do
+          printf '%s\\n' "$line" >> "$log"
+          case "$line" in
+            *'"command":"controlClose"'*) \(scriptBody) ;;
+          esac
+        done
+        """
+        let client = RecordHelperClient(overlay: RecordingOverlayState(),
+                                        executableURL: URL(fileURLWithPath: "/bin/sh"),
+                                        arguments: ["-c", script, "sh", logURL.path],
+                                        environment: [:])
+        let lock = NSLock()
+        var failures: [RecordingError] = []
+        client.onUnexpectedUIExit = { error in
+            lock.lock(); failures.append(error); lock.unlock()
+        }
+        client.showControlReady(selection: selection, visibleFrame: visibleFrame, options: .default)
+        _ = rhWaitForMessages(logURL, equals: [
+            RecordHelperMessage(command: .controlReady, options: .default,
+                                selection: selection, visibleFrame: visibleFrame),
+        ], seconds: 5)
+        client.closeControl()
+        _ = rhPumpMain(seconds: 0.5) {
+            lock.lock(); defer { lock.unlock() }
+            return !failures.isEmpty
+        }
+        var startError: Error?
+        var done = false
+        Task.detached {
+            do {
+                try await client.start(region: region, outputURL: URL(fileURLWithPath: "/tmp/rh-bad-exit.mp4"),
+                                       options: .default, format: .mp4, gifSampleRate: 12)
+            } catch {
+                lock.lock(); startError = error; lock.unlock()
+            }
+            lock.lock(); done = true; lock.unlock()
+        }
+        tb.expect(rhPumpMain(seconds: 5) {
+            lock.lock(); defer { lock.unlock() }
+            return done
+        }, "\(label)：下一次 start 立刻失败返回")
+        if let error = startError as? RecordingError, case .helperUnavailable(let message) = error {
+            tb.expect(message.contains(expectedFragment), "\(label)：错误原因带 \(expectedFragment)（实际：\(message)）")
+        } else {
+            tb.expect(false, "\(label)：应抛 helperUnavailable，实际：\(String(describing: startError))")
+        }
+        try? FileManager.default.removeItem(at: logURL)
     }
 
     // helper 起不来（可执行文件不存在）：UI 命令不冷崩溃，回调一次 onUnexpectedUIExit 且 UI 记账不脏

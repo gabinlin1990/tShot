@@ -195,3 +195,36 @@ enum RecordingStopConfirmation {
     /// 「停止并保存」按钮的下标（0 = 继续录制）
     static let stopButtonIndex = 1
 }
+
+/// 开始录制前对「按键显示」选项 + 输入监控权限的纯决策（可单测）：
+/// - 选项没开 → 不碰权限、不提示；
+/// - 开了且已授权 → 照常显示按键；
+/// - 开了但未授权 → 开始录制前提示一次（整个进程一次），本次录制继续但关闭按键显示
+///   （未授权时全局监听根本收不到其它 App 的按键，只记 tShot 窗口内按键没有意义；
+///   也不能因为未授权就让录制失败 / 中止）。
+enum KeystrokeRecordingPolicy {
+    enum Action: Equatable, Sendable {
+        /// 选项没开：什么都不做
+        case skip
+        /// 已授权：照常显示按键
+        case recordWithKeystrokes
+        /// 未授权：提示一次，本次录制关闭按键显示继续
+        case promptAndDisableKeystrokes
+    }
+
+    static func action(displaysKeystrokes: Bool, inputMonitoringAuthorized: Bool) -> Action {
+        guard displaysKeystrokes else { return .skip }
+        return inputMonitoringAuthorized ? .recordWithKeystrokes : .promptAndDisableKeystrokes
+    }
+
+    /// 应用决策后的录制选项：只有「未授权提示」分支把 displaysKeystrokes 关掉，其它字段原样保留
+    static func resolvedOptions(_ options: RecordingOptions, action: Action) -> RecordingOptions {
+        guard action == .promptAndDisableKeystrokes else { return options }
+        var resolved = options
+        resolved.displaysKeystrokes = false
+        return resolved
+    }
+}
+
+/// 兼容测试里更短的引用名
+typealias KeystrokeRecordingAction = KeystrokeRecordingPolicy.Action

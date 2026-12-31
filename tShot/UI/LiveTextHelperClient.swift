@@ -33,6 +33,12 @@ final class LiveTextHelperClient {
     private let readQueue = DispatchQueue(label: "tShot.LiveTextHelperClient.read")
     private var lineBuffer = LiveTextHelperLineBuffer()
     private var exited = false
+    private var launched = false
+    /// 主进程主动 `stop()` / `terminate()` 关掉了它（正常收尾，不该按「启动失败 / 意外退出」报错）
+    private(set) var wasStoppedByUs = false
+    /// 退出信息（`launched == false` / 还没退出时为 nil）：退出码与是否被信号终止
+    private(set) var exitStatus: Int32?
+    private(set) var exitedBySignal = false
 
     init() {
         launch = nil
@@ -74,6 +80,7 @@ final class LiveTextHelperClient {
             DispatchQueue.main.async { [weak self] in self?.notifyExit() }
             return
         }
+        launched = true
         stdin.attach(queueLabel: "tShot.LiveTextHelperClient.write")
 
         outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -89,6 +96,7 @@ final class LiveTextHelperClient {
 
     /// 关掉 helper 的 stdin（它读到 EOF 自己退出），停止读事件
     func stop() {
+        wasStoppedByUs = true
         outputPipe.fileHandleForReading.readabilityHandler = nil
         stdin.close()
     }
@@ -128,6 +136,10 @@ final class LiveTextHelperClient {
     private func notifyExit() {
         guard !exited else { return }
         exited = true
+        if launched {
+            exitStatus = process.terminationStatus
+            exitedBySignal = process.terminationReason == .uncaughtSignal
+        }
         outputPipe.fileHandleForReading.readabilityHandler = nil
         onExit?()
     }

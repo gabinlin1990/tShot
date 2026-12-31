@@ -290,15 +290,22 @@ final class RecordingFlowController {
         let outputPreferences = RecordingOutputPreferencesStore.load()
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("tShot-recording-\(UUID().uuidString).\(outputPreferences.videoFormat.fileExtension)")
-        let options = explicitOptions ?? RecordingOptionsStore.load()
+        var options = explicitOptions ?? RecordingOptionsStore.load()
         recordingURL = url
         activeOutputPreferences = outputPreferences
         // 开了「按键显示」但还没拿到输入监控权限：开始录制前提示一次（整个 App 进程只提示一次），
-        // 本次仍会继续录制（只记录 tShot 自己的窗口内按键）。
-        if options.displaysKeystrokes, !RecordingKeystrokeMonitor.isInputMonitoringAuthorized {
+        // 本次录制继续，但关掉按键显示（未授权时全局监听取不到其它 App 按键，只记 tShot 窗口内按键没意义；
+        // 也绝不能因为权限提示 / helper 退出让整次录制失败）。
+        let keystrokeAction = KeystrokeRecordingPolicy.action(
+            displaysKeystrokes: options.displaysKeystrokes,
+            inputMonitoringAuthorized: RecordingKeystrokeMonitor.isInputMonitoringAuthorized
+        )
+        if keystrokeAction == .promptAndDisableKeystrokes {
             // 控制条在 helper 的 screenSaver+1 层级：先收起（开录 / 倒计时会在 helper 里按需重建）
             helper?.closeControl()
-            RecordingKeystrokeMonitor.presentAuthorizationNoticeOnce()
+            let openedSettings = RecordingKeystrokeMonitor.presentAuthorizationNoticeOnce()
+            options = KeystrokeRecordingPolicy.resolvedOptions(options, action: keystrokeAction)
+            presentKeystrokesDisabledNotice(openedSettings: openedSettings)
         }
 
         resolveMicrophoneOption(from: options) { [weak self] resolved in

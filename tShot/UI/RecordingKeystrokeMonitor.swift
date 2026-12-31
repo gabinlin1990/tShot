@@ -86,20 +86,23 @@ final class RecordingKeystrokeMonitor {
         globalListenStatus = .idle
     }
 
-    /// 未授权时在「开始录制前」提示一次（整个进程只提示一次）：引导去系统设置，本次录制继续。
+    /// 未授权时在「开始录制前」提示一次（整个进程只提示一次）：引导去系统设置；
+    /// 本次录制继续，但会关掉按键显示（画面 / 声音照常录）。
     /// 调用方负责在弹窗前收起盖不住的浮层（控制条）。
-    static func presentAuthorizationNoticeOnce() {
-        guard !isInputMonitoringAuthorized, !didPresentAuthorizationNotice else { return }
+    /// - Returns: true = 用户点了「打开系统设置」（已打开设置页）；false = 「继续录制」/ 之前已提示过
+    @discardableResult
+    static func presentAuthorizationNoticeOnce() -> Bool {
+        guard !isInputMonitoringAuthorized, !didPresentAuthorizationNotice else { return false }
         didPresentAuthorizationNotice = true
         keystrokeLogger.notice("首次提示用户开启输入监控权限")
         let alert = NSAlert()
         alert.messageText = L10n.t("需要“输入监控”权限", "Input Monitoring permission needed")
         alert.informativeText = L10n.t("""
-            tShot 没有读取全局键盘按键的权限，本次录制的「按键显示」只会记录 tShot 窗口内的按键。
+            tShot 没有读取全局键盘按键的权限，本次录制会关闭「按键显示」（画面和声音照常录制）。
 
             如需在录制中显示其它 App 的按键，请在 系统设置 → 隐私与安全性 → 输入监控 中勾选 tShot（可能需要重新打开 tShot）。
             """, """
-            tShot can't read keystrokes from other apps, so key display will only record keys pressed inside tShot this time.
+            tShot can't read keystrokes from other apps, so key display will be turned off for this recording (screen and audio are still recorded as usual).
 
             To show keys pressed in other apps during recording, enable tShot in System Settings → Privacy & Security → Input Monitoring (you may need to reopen tShot).
             """)
@@ -108,7 +111,9 @@ final class RecordingKeystrokeMonitor {
         // 控制条 / 红框在 helper 的 screenSaver+1 层级：弹窗抬到遮罩之上才不会被盖住
         if AlertPresentation.runModalAboveOverlay(alert) == .alertFirstButtonReturn {
             openInputMonitoringSettings()
+            return true
         }
+        return false
     }
 
     private static func openInputMonitoringSettings() {

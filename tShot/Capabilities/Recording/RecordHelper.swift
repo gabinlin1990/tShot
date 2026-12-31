@@ -352,10 +352,14 @@ final class RecordHelperServer {
         controlPanel?.updateCountdown(seconds: seconds)
     }
 
+    /// 收起控制条（开始录制 / 弹权限提示前）：**不排空闲退出**。
+    /// 主进程收起控制条后常常要弹模态权限提示（输入监控 / 麦克风 / 摄像头）或做异步权限请求，
+    /// 期间 helper 没有 UI 但流程还在继续，几秒后就要发倒计时 / 红框 / start；按「无 UI 就 1.5s 退出」
+    /// 会把 helper 提前退掉，主进程再 start 就报「录屏子进程退出（退出码 0）」。
+    /// helper 真正退出只由主进程关 stdin（EOF）/ `shutdown` 命令，或录后预览关闭后的空闲退出触发。
     private func closeControlPanel() {
         controlPanel?.close()
         controlPanel = nil
-        scheduleIdleExitIfNeeded()
     }
 
     private func handleFrame(_ message: RecordHelperMessage, steady: Bool) {
