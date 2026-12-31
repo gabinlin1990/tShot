@@ -86,6 +86,31 @@ func runInstallScriptTests() -> Int {
     tb.expect(template.contains("--dry-run") && template.contains("--local-zip") && template.contains("--install-dir") && template.contains("--version"),
              "支持 --dry-run / --local-zip / --install-dir / --version")
     tb.expect(template.contains("restore_old"), "安装失败还原旧版")
+    // 守护层（watchdog）running 标记兼容
+    tb.expect(template.contains("Library/Application Support/tShot/watchdog/running.json"), "清理的守护层标记路径 = ~/Library/Application Support/tShot/watchdog/running.json")
+    tb.expect(template.contains("cleanup_watchdog_running_marker"), "有清理守护层 running 标记的步骤")
+    tb.expect(template.contains("/usr/bin/plutil") && template.contains("-extract pid raw"), "用系统自带 plutil -extract pid raw 解析标记 JSON（不依赖 jq / python）")
+    tb.expect(!template.contains("jq ") && !template.contains("python"), "install.sh 不依赖 jq / python")
+    tb.expect(template.contains("TSHOT_BUNDLE_ID=\"io.github.gabinlin1990.tshot\""), "bundle id 常量（守护层 label 基于它）")
+    tb.expect(template.contains("TSHOT_WATCHDOG_LABEL=\"${TSHOT_BUNDLE_ID}.watchdog\""), "守护层 LaunchAgent 标签 = <bundleid>.watchdog")
+    tb.expect(template.contains("launchctl bootout") && template.contains("\"gui/${uid}/${TSHOT_WATCHDOG_LABEL}\""), "停掉守护层用 launchctl bootout gui/<uid>/<label>")
+    tb.expect(template.contains("stop_watchdog_agent"), "有停守护层 LaunchAgent 的步骤")
+    // 原子替换：同卷 staging（INSTALL_DIR 里的 .tShot.app.installing.$$）→ ditto → mv 就位；失败 restore_old
+    tb.expect(template.contains("STAGED=\"${INSTALL_DIR}/.${APP_NAME}.app.installing.$$\""), "新 app 先 ditto 到同卷 staging 目录（INSTALL_DIR/.tShot.app.installing.$$）")
+    if let dittoRange = template.range(of: "if ! ditto \"$NEW_APP\" \"$STAGED\""),
+       let mvRange = template.range(of: "if ! mv \"$STAGED\" \"$DEST\""),
+       let restoreRange = template.range(of: "restore_old\n  die \"放入新版本失败") {
+        tb.expect(dittoRange.lowerBound < mvRange.lowerBound && mvRange.lowerBound < restoreRange.lowerBound,
+                 "替换顺序：staging 复制 → 原子 mv 就位 → 失败回滚旧版")
+    } else {
+        tb.expect(false, "install.sh 里找不到 staging → mv → restore_old 的替换顺序")
+    }
+    if let quitCallRange = template.range(of: "\n  quit_running_app\n"),
+       let backupRange = template.range(of: "# ---------------------------------------------------------------- 6) 备份旧版") {
+        tb.expect(quitCallRange.lowerBound < backupRange.lowerBound, "退出旧 app + 清 running 标记在备份/替换旧版之前")
+    } else {
+        tb.expect(false, "install.sh 里找不到 quit_running_app 调用或第 6 步备份段落")
+    }
 
     let templateSyntax = runInstallShTool("/bin/bash", ["-n", templatePath])
     tb.expect(templateSyntax.ok, "模板 bash -n 通过：\(templateSyntax.output)")
@@ -324,6 +349,252 @@ func runInstallScriptTests() -> Int {
     let bothFailRun = runInstallShTool("/bin/bash", [bothFailPath, "--install-dir", bothFailDir.path, "--no-open"])
     tb.expect(!bothFailRun.ok && bothFailRun.output.contains("都下载失败"), "两个源都失败时报错明确")
     tb.expect(!appExists(bothFailDir.appendingPathComponent("tShot.app")), "两个源都失败时不安装")
+
+    // MARK: - 3j) 守护层（watchdog）running 标记：结束旧 tShot 后清掉属于它的 / 已死的标记
+    // 路径约定：$HOME/Library/Application Support/tShot/watchdog/running.json（direct 非沙盒）。
+    // 用临时 HOME + PATH 里注入假 pgrep / pkill / osascript 实跑生成的 install.sh（不碰真实 tShot / /Applications）；
+    // HOME 故意带空格，覆盖路径带空格时的引号处理。
+
+    let fakeBin = baseTmp.appendingPathComponent("wd-fake-bin")
+    let fakeState = baseTmp.appendingPathComponent("wd-fake-state")
+    try? fm.createDirectory(at: fakeBin, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: fakeState, withIntermediateDirectories: true)
+    let pgrepAliveFile = fakeState.appendingPathComponent("pgrep-alive")
+    let osaModeFile = fakeState.appendingPathComponent("osascript-mode")
+    let fakeLogFile = fakeState.appendingPathComponent("calls.log")
+    func writeFakeTool(_ name: String, _ body: String) {
+        let path = fakeBin.appendingPathComponent(name)
+        try? Data(("#!/bin/bash\n" + body + "\n").utf8).write(to: path)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path.path)
+    }
+    let launchctlModeFile = fakeState.appendingPathComponent("launchctl-mode")
+    // 假 launchctl：记录调用（应带 bootout gui/<uid>/io.github.gabinlin1990.tshot.watchdog）；
+    // mode=fail → 退出非 0（模拟 agent 没登记 / 已卸载 / 被拒），验证安装不中断
+    writeFakeTool("launchctl", """
+    echo "launchctl $*" >> "$FAKE_WD_STATE/calls.log"
+    mode="$(cat "$FAKE_WD_STATE/launchctl-mode" 2>/dev/null || echo ok)"
+    if [ "$mode" = "fail" ]; then echo "Boot-out failed: 113: Could not find specified service" >&2; exit 113; fi
+    exit 0
+    """)
+    // 假 pgrep：状态文件非空 → 打印里面的 pid（= 「正在运行的 tShot」）并退出 0；否则退出 1
+    writeFakeTool("pgrep", """
+    echo "pgrep $*" >> "$FAKE_WD_STATE/calls.log"
+    if [ -s "$FAKE_WD_STATE/pgrep-alive" ]; then cat "$FAKE_WD_STATE/pgrep-alive"; exit 0; fi
+    exit 1
+    """)
+    // 假 pkill：记录调用，把所有「tShot 进程」清掉（SIGTERM，不走正常退出 → 不会自己删标记）
+    writeFakeTool("pkill", """
+    echo "pkill $*" >> "$FAKE_WD_STATE/calls.log"
+    : > "$FAKE_WD_STATE/pgrep-alive"
+    exit 0
+    """)
+    // 假 osascript：mode=quit → 正常退出（清空进程 + 像真 app 的 applicationWillTerminate 那样删 running 标记）；
+    // mode=ignore → 不退出（迫使脚本走 pkill 兜底）
+    writeFakeTool("osascript", """
+    echo "osascript $*" >> "$FAKE_WD_STATE/calls.log"
+    mode="$(cat "$FAKE_WD_STATE/osascript-mode" 2>/dev/null || echo quit)"
+    if [ "$mode" = "quit" ]; then
+      : > "$FAKE_WD_STATE/pgrep-alive"
+      rm -f "$HOME/Library/Application Support/tShot/watchdog/running.json"
+    fi
+    exit 0
+    """)
+    func wdEnv(home: URL) -> [String: String] {
+        ["HOME": home.path,
+         "PATH": "\(fakeBin.path):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")",
+         "FAKE_WD_STATE": fakeState.path]
+    }
+    func makeWDHome(_ name: String) -> URL {
+        let home = baseTmp.appendingPathComponent("wd home \(name)")   // 故意带空格
+        try? fm.createDirectory(at: home.appendingPathComponent("Applications"), withIntermediateDirectories: true)
+        return home
+    }
+    func wdMarkerURL(_ home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/tShot/watchdog/running.json")
+    }
+    func setAlive(_ pids: [String]) { try? Data(pids.joined(separator: "\n").utf8).write(to: pgrepAliveFile) }
+    func setOsaMode(_ mode: String) { try? Data(mode.utf8).write(to: osaModeFile) }
+    func setLaunchctlMode(_ mode: String) { try? Data(mode.utf8).write(to: launchctlModeFile) }
+    func clearFakeLog() { try? Data().write(to: fakeLogFile) }
+    func fakeLog() -> String { (try? String(contentsOf: fakeLogFile, encoding: .utf8)) ?? "" }
+    func writeMarker(_ marker: URL, _ text: String, createDir: Bool = true) {
+        if createDir { try? fm.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true) }
+        try? Data(text.utf8).write(to: marker)
+    }
+    func runWDInstall(home: URL, dryRun: Bool = false) -> InstallShRun {
+        var args = [installScript, "--local-zip", fakeZip.path,
+                    "--install-dir", home.appendingPathComponent("Applications").path, "--no-open"]
+        if dryRun { args.append("--dry-run") }
+        return runInstallShTool("/bin/bash", args, env: wdEnv(home: home))
+    }
+    // 预置一个旧版 tShot.app（让「备份旧版本」这行输出出现，用来验证清理发生在替换之前）
+    func seedOldApp(_ home: URL) {
+        let old = home.appendingPathComponent("Applications/tShot.app/Contents")
+        try? fm.createDirectory(at: old, withIntermediateDirectories: true)
+        try? Data("old".utf8).write(to: old.appendingPathComponent("MARKER"))
+    }
+
+    // A) 旧 tShot 被 pkill 结束（SIGTERM 不走正常退出）+ 标记 pid = 旧 pid → 删标记、装好新版、其它状态不删
+    let homeA = makeWDHome("pkill")
+    seedOldApp(homeA)
+    let markerA = wdMarkerURL(homeA)
+    writeMarker(markerA, "{\"schemaVersion\":1,\"pid\":424242,\"startedAt\":1767000000,\"version\":\"1.0.85\"}")
+    let stateA = markerA.deletingLastPathComponent().appendingPathComponent("state.json")
+    try? Data("{\"paused\":false,\"relaunchCount\":1}".utf8).write(to: stateA)
+    setAlive(["424242"]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runA = runWDInstall(home: homeA)
+    tb.expect(runA.ok, "守护 A：旧 app 被 pkill 后安装成功：\(runA.output)")
+    let bootoutArg = "launchctl bootout gui/\(getuid())/io.github.gabinlin1990.tshot.watchdog"
+    let logA = fakeLog()
+    tb.expect(logA.contains(bootoutArg), "守护 A：调用 launchctl bootout gui/<uid>/io.github.gabinlin1990.tshot.watchdog（实际：\(logA)）")
+    tb.expect(logA.contains("osascript") && logA.contains("pkill -x tShot"), "守护 A：先 osascript 请求退出，再 pkill 结束旧进程")
+    if let bootIdx = logA.range(of: bootoutArg),
+       let osaIdx = logA.range(of: "osascript "),
+       let pkillIdx = logA.range(of: "pkill -x tShot") {
+        tb.expect(bootIdx.lowerBound < osaIdx.lowerBound && bootIdx.lowerBound < pkillIdx.lowerBound,
+                 "守护 A：launchctl bootout 发生在结束旧进程（osascript / pkill）之前")
+    } else {
+        tb.expect(false, "守护 A：calls.log 里找不到 bootout / osascript / pkill 的先后记录")
+    }
+    tb.expect(runA.output.contains("已停止守护层 LaunchAgent（io.github.gabinlin1990.tshot.watchdog）"), "守护 A：输出说明已停止守护层 LaunchAgent")
+    tb.expect(!fm.fileExists(atPath: markerA.path), "守护 A：running 标记（pid=被结束的旧 pid）已删除")
+    tb.expect(runA.output.contains("已清理旧进程的守护层 running 标记（pid 424242）"), "守护 A：输出说明清理了旧进程的 running 标记")
+    tb.expect(fm.fileExists(atPath: stateA.path), "守护 A：watchdog 目录里其它状态 state.json 保留不动")
+    if let bootOutIdx = runA.output.range(of: "已停止守护层 LaunchAgent"),
+       let cleanIdx = runA.output.range(of: "已清理旧进程的守护层 running 标记"),
+       let backupIdx = runA.output.range(of: "备份旧版本") {
+        tb.expect(bootOutIdx.lowerBound < cleanIdx.lowerBound && cleanIdx.lowerBound < backupIdx.lowerBound,
+                 "守护 A：顺序 = 停守护层 → 清 running 标记 → 备份/替换旧版")
+    } else {
+        tb.expect(false, "守护 A：输出里找不到停守护层 / 清标记 / 备份旧版的提示")
+    }
+    tb.expect(installedVersion(homeA.appendingPathComponent("Applications/tShot.app")) == fakeVersion, "守护 A：新版本已装上")
+    // 替换本身：staging 目录在安装目录同卷，最终 mv 就位（无半装残留已由 3d 覆盖）
+    let leftoversA = ((try? fm.contentsOfDirectory(atPath: homeA.appendingPathComponent("Applications").path)) ?? [])
+        .filter { $0.contains(".installing.") }
+    tb.expect(leftoversA.isEmpty, "守护 A：没有 .installing 残留（实际：\(leftoversA)）")
+
+    // B) 旧 app 没在跑 + 陈旧标记（pid 已不存在）→ 删
+    let homeB = makeWDHome("stale")
+    let markerB = wdMarkerURL(homeB)
+    writeMarker(markerB, "{\"schemaVersion\":1,\"pid\":654321,\"startedAt\":1767000000,\"version\":\"1.0.85\"}")
+    setAlive([]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runB = runWDInstall(home: homeB)
+    tb.expect(runB.ok, "守护 B：陈旧标记时安装成功：\(runB.output)")
+    tb.expect(!fm.fileExists(atPath: markerB.path), "守护 B：pid 已不存在的陈旧 running 标记被删")
+    tb.expect(runB.output.contains("已清理陈旧的守护层 running 标记（pid 654321 已不存在）"), "守护 B：输出说明清理的是陈旧标记")
+    tb.expect(installedVersion(homeB.appendingPathComponent("Applications/tShot.app")) == fakeVersion, "守护 B：新版本已装上")
+    tb.expect(!fakeLog().contains("pkill"), "守护 B：旧 app 没在跑时不调用 pkill")
+
+    // C) 标记 pid=1（别的活进程）→ 不删、内容不改
+    let homeC = makeWDHome("other")
+    seedOldApp(homeC)
+    let markerC = wdMarkerURL(homeC)
+    let otherMarkerText = "{\"schemaVersion\":1,\"pid\":1,\"startedAt\":1767000000,\"version\":\"1.0.85\"}"
+    writeMarker(markerC, otherMarkerText)
+    setAlive(["424243"]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runC = runWDInstall(home: homeC)
+    tb.expect(runC.ok, "守护 C：标记属于别的活进程时安装仍成功：\(runC.output)")
+    tb.expect(fm.fileExists(atPath: markerC.path), "守护 C：pid=1（别的活进程）的 running 标记不删")
+    tb.expect(((try? String(contentsOf: markerC, encoding: .utf8)) ?? "") == otherMarkerText, "守护 C：running 标记内容原样不动")
+    tb.expect(runC.output.contains("属于仍在运行的进程（pid 1），保留不动"), "守护 C：输出说明保留了标记")
+    tb.expect(installedVersion(homeC.appendingPathComponent("Applications/tShot.app")) == fakeVersion, "守护 C：新版本已装上")
+
+    // D) JSON 损坏 → 不删、不报错、安装继续
+    let homeD = makeWDHome("badjson")
+    let markerD = wdMarkerURL(homeD)
+    writeMarker(markerD, "{ this is not json")
+    setAlive([]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runD = runWDInstall(home: homeD)
+    tb.expect(runD.ok, "守护 D：标记 JSON 损坏时安装不中断：\(runD.output)")
+    tb.expect(fm.fileExists(atPath: markerD.path), "守护 D：JSON 损坏的标记不删")
+    tb.expect(((try? String(contentsOf: markerD, encoding: .utf8)) ?? "") == "{ this is not json", "守护 D：损坏标记内容原样不动")
+    tb.expect(runD.output.contains("解析不出 pid"), "守护 D：输出提示标记解析不出 pid")
+    tb.expect(installedVersion(homeD.appendingPathComponent("Applications/tShot.app")) == fakeVersion, "守护 D：新版本已装上")
+
+    // E) JSON 合法但没有 pid 字段 → 不删、不报错
+    let homeE = makeWDHome("nopid")
+    let markerE = wdMarkerURL(homeE)
+    writeMarker(markerE, "{\"schemaVersion\":1,\"startedAt\":1767000000,\"version\":\"1.0.85\"}")
+    setAlive([]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runE = runWDInstall(home: homeE)
+    tb.expect(runE.ok, "守护 E：标记没有 pid 字段时安装不中断：\(runE.output)")
+    tb.expect(fm.fileExists(atPath: markerE.path), "守护 E：没有 pid 的标记不删")
+    tb.expect(runE.output.contains("解析不出 pid"), "守护 E：输出提示没有 pid")
+
+    // F) 正常退出（app 自己删了标记）→ 无报错、不打印清理提示
+    let homeF = makeWDHome("normalquit")
+    seedOldApp(homeF)
+    let markerF = wdMarkerURL(homeF)
+    writeMarker(markerF, "{\"schemaVersion\":1,\"pid\":424244,\"startedAt\":1767000000,\"version\":\"1.0.85\"}")
+    setAlive(["424244"]); setOsaMode("quit"); setLaunchctlMode("ok"); clearFakeLog()
+    let runF = runWDInstall(home: homeF)
+    tb.expect(runF.ok, "守护 F：正常退出后安装成功：\(runF.output)")
+    tb.expect(!fm.fileExists(atPath: markerF.path), "守护 F：正常退出（app 删了标记）后没有残留标记")
+    tb.expect(!fakeLog().contains("pkill"), "守护 F：正常退出时不调用 pkill")
+    tb.expect(!runF.output.contains("守护层 running 标记"), "守护 F：标记已不存在时不打印清理提示")
+    tb.expect(installedVersion(homeF.appendingPathComponent("Applications/tShot.app")) == fakeVersion, "守护 F：新版本已装上")
+
+    // G) 从来没有 running 标记（全新安装）→ 无报错
+    let homeG = makeWDHome("nomarker")
+    setAlive([]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runG = runWDInstall(home: homeG)
+    tb.expect(runG.ok, "守护 G：没有 running 标记时安装成功：\(runG.output)")
+    tb.expect(!fm.fileExists(atPath: wdMarkerURL(homeG).path), "守护 G：不凭空创建 running 标记或 watchdog 目录")
+    tb.expect(!fm.fileExists(atPath: wdMarkerURL(homeG).deletingLastPathComponent().path), "守护 G：watchdog 目录不创建")
+
+    // H) 路径含空格 + JSON 带空白 / 换行格式（pretty-printed）也能解析 → 陈旧标记照样删
+    let homeH = makeWDHome("whitespace")
+    let markerH = wdMarkerURL(homeH)
+    writeMarker(markerH, "{\n  \"schemaVersion\" : 1,\n  \"version\" : \"1.0.85\",\n  \"pid\" : 765432 ,\n  \"startedAt\" : 1767000000.5\n}\n")
+    setAlive([]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runH = runWDInstall(home: homeH)
+    tb.expect(runH.ok, "守护 H：带空格的 HOME 路径 + 格式化 JSON 安装成功：\(runH.output)")
+    tb.expect(!fm.fileExists(atPath: markerH.path), "守护 H：格式化 JSON 里的 pid 也能解析，陈旧标记被删")
+
+    // I) --dry-run 不碰 running 标记
+    let homeI = makeWDHome("dryrun")
+    let markerI = wdMarkerURL(homeI)
+    writeMarker(markerI, "{\"schemaVersion\":1,\"pid\":654322,\"startedAt\":1767000000,\"version\":\"1.0.85\"}")
+    setAlive([]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runI = runWDInstall(home: homeI, dryRun: true)
+    tb.expect(runI.ok, "守护 I：--dry-run 成功：\(runI.output)")
+    tb.expect(fm.fileExists(atPath: markerI.path), "守护 I：--dry-run 不改动 running 标记")
+
+    // J) 多个旧 tShot 进程，标记 pid = 其中一个 → 删（pid 列表逐个比对）
+    let homeJ = makeWDHome("multipid")
+    let markerJ = wdMarkerURL(homeJ)
+    writeMarker(markerJ, "{\"schemaVersion\":1,\"pid\":424246,\"startedAt\":1767000000,\"version\":\"1.0.85\"}")
+    setAlive(["424245", "424246"]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let runJ = runWDInstall(home: homeJ)
+    tb.expect(runJ.ok, "守护 J：多个旧 pid 时安装成功：\(runJ.output)")
+    tb.expect(!fm.fileExists(atPath: markerJ.path), "守护 J：标记 pid 命中多个旧 pid 之一 → 删除")
+
+    // K) launchctl bootout 失败（agent 没登记 / 已卸载 / 被拒）→ 不报错、不中断安装，running 标记照清
+    let homeK = makeWDHome("bootoutfail")
+    seedOldApp(homeK)
+    let markerK = wdMarkerURL(homeK)
+    writeMarker(markerK, "{\"schemaVersion\":1,\"pid\":424247,\"startedAt\":1767000000,\"version\":\"1.0.85\"}")
+    setAlive(["424247"]); setOsaMode("ignore"); setLaunchctlMode("fail"); clearFakeLog()
+    let runK = runWDInstall(home: homeK)
+    tb.expect(runK.ok, "守护 K：launchctl bootout 失败时安装不中断：\(runK.output)")
+    tb.expect(fakeLog().contains("launchctl bootout gui/\(getuid())/io.github.gabinlin1990.tshot.watchdog"), "守护 K：仍然尝试了 bootout")
+    tb.expect(!runK.output.contains("已停止守护层 LaunchAgent"), "守护 K：bootout 失败时不谎报已停止（保持安静）")
+    tb.expect(!fm.fileExists(atPath: markerK.path), "守护 K：bootout 失败也照样清掉 running 标记")
+    tb.expect(installedVersion(homeK.appendingPathComponent("Applications/tShot.app")) == fakeVersion, "守护 K：新版本已装上")
+
+    // L) 自定义 --install-dir（非标准位置）→ 不碰 LaunchAgent / running 标记 / 正在运行的 tShot
+    let homeL = makeWDHome("customdir")
+    let markerL = wdMarkerURL(homeL)
+    writeMarker(markerL, "{\"schemaVersion\":1,\"pid\":654323,\"startedAt\":1767000000,\"version\":\"1.0.85\"}")
+    setAlive(["424248"]); setOsaMode("ignore"); setLaunchctlMode("ok"); clearFakeLog()
+    let portableDir = homeL.appendingPathComponent("portable-install")
+    let runL = runInstallShTool("/bin/bash", [installScript, "--local-zip", fakeZip.path, "--install-dir", portableDir.path, "--no-open"], env: wdEnv(home: homeL))
+    tb.expect(runL.ok && installedVersion(portableDir.appendingPathComponent("tShot.app")) == fakeVersion, "守护 L：自定义 --install-dir 安装成功：\(runL.output)")
+    tb.expect(!fakeLog().contains("launchctl") && !fakeLog().contains("pkill") && !fakeLog().contains("osascript"), "守护 L：自定义安装目录不调用 launchctl / osascript / pkill")
+    tb.expect(fm.fileExists(atPath: markerL.path), "守护 L：自定义安装目录不动 running 标记")
+
+    // MARK: - 4) 发版脚本接线
 
     // MARK: - 4) 发版脚本接线
 

@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### 修复（direct 一行安装脚本 `install.sh` 兼容守护层 watchdog：结束旧 tShot 前 bootout LaunchAgent，结束/替换前清掉 running 标记）
+
+- **背景**：守护层（watchdog，direct 变体；全局规范「主进程异常退出自恢复」）主进程运行时写 `running` 标记（JSON 带 pid），正常退出（⌘Q / `applicationWillTerminate`）时删；异常退出（崩溃 / `kill -9` / SIGTERM 不走清理路径）标记残留 → 守护 agent 宽限期（3s）后拉起。但 `install.sh` 覆盖安装用 `pkill -x tShot`（SIGTERM）结束旧 app，旧 app 走不到正常退出清理 → 标记残留 → 守护会在替换 `/Applications/tShot.app` 时把旧/新 app 拉起来（tShot 的 watchdog 尚未实现，先把约定定死供下一版沿用；tRequest 已实现同构约定，问题在那边真机确认）。
+- **约定（将来 tShot 的 `WatchdogStore` 必须沿用，与 tRequest `WatchdogStore` 同构）**：
+  - running 标记路径（direct 非沙盒）：`~/Library/Application Support/tShot/watchdog/running.json`；JSON 至少含 `"pid": <number>`（tRequest 同款字段还有 `schemaVersion` / `startedAt` / `version`，容错解码）；主进程启动时写（0600、原子），正常退出删（只删自己的：`removeMarkerIfOwned(by: ownPid)` 语义）。
+  - LaunchAgent 标签：`io.github.gabinlin1990.tshot.watchdog`（= `<bundleid>.watchdog`，同 tRequest 的 `<bundleid>.watchdog`；bundle 内 `Contents/Library/LaunchAgents/<label>.plist`，将来用 `SMAppService.agent(plistName:)` 登记，环境变量注入 agent 模式，`KeepAlive` + `ThrottleInterval`；宽限期 3s、3 次/60s 退避上限、`--watchdog-relaunch` 参数不清零计数等细节照全局规范 / tRequest）。
+  - **衔接**：`install.sh` 在标准安装位置（`/Applications`、`~/Applications`）覆盖安装时先 `launchctl bootout gui/$(id -u)/io.github.gabinlin1990.tshot.watchdog`（失败 / 没登记静默忽略）→ 再 `osascript quit` / `pkill` 结束旧 app → 清 running 标记 → 替换；**新版启动后由 watchdog 实现自己重新登记 agent**（`SMAppService.agent.register`，版本 / 二进制指纹变化时先注销再登记，与 tRequest 相同）。自定义 `--install-dir` 不动 LaunchAgent / running 标记 / 正在运行的 tShot。
+- **`scripts/install.sh` 改动（模板；备份 / 回滚 / 签名校验 / 去隔离 / `open -g` 逻辑不变）**：
+  - 新增常量 `TSHOT_WATCHDOG_LABEL="${TSHOT_BUNDLE_ID}.watchdog"`。
+  - `stop_watchdog_agent`：`launchctl bootout "gui/${uid}/${TSHOT_WATCHDOG_LABEL}"`（`>/dev/null 2>&1`，成功才打印「已停止守护层 LaunchAgent」；没登记 / 已卸载 / 被拒 / 没有 `launchctl` 都静默返回、不中断）。在 `quit_running_app` 最开头调用——早于探测 / 结束旧 tShot（否则 agent 可能在 pkill 与替换之间把 app 拉起）。
+  - `quit_running_app`：先记录旧 pid（`pgrep -x tShot`，可多个）→ 原流程 `osascript quit` 等 2s、未退 `pkill -x tShot` 等 3s；旧进程结束（或本来没在跑）之后、备份 / 替换之前调用 `cleanup_watchdog_running_marker <旧 pid...>`。
+  - `cleanup_watchdog_running_marker` / `read_watchdog_marker_pid`（只用 macOS 自带 `/usr/bin/plutil -extract pid raw -o - <file>` + `/bin/ps`，不依赖 jq / python；路径引号，HOME 可带空格）：标记里的 pid 属于本次被结束的旧 pid → 删 `running.json`（不依赖进程表）；否则 pid 已不存在（`ps -p` 查不到，陈旧标记）→ 删；pid 属于别的活进程（如已就位的新版 / pid 1）→ 不删；文件不存在 → 什么都不做；JSON 损坏 / 没有 pid / pid 非正整数 → 保留不动并提示（不报错、不中断安装）。只删 `running.json` 一个文件，不碰 `watchdog/` 里其它状态（`state.json` 崩溃计数等）。`--dry-run` 不碰标记。
+  - 替换仍是同卷原子：旧 `tShot.app` `mv` 到临时备份 → 新版 `ditto` 到安装目录里的 `.tShot.app.installing.$$` → `mv` 改名就位（同卷 rename，不会出现替换到一半）；失败删 staging 并 `restore_old`（已有，本次未改，只加测试断言）。
+- **测试**（`Tests/Domain/InstallScriptTests.swift` 107 → 169 项，+62）：模板新增静态断言（running.json 路径 / `cleanup_watchdog_running_marker` / `/usr/bin/plutil -extract pid raw` / 不依赖 jq、python / label = `<bundleid>.watchdog` / `launchctl bootout "gui/${uid}/${TSHOT_WATCHDOG_LABEL}"` / `stop_watchdog_agent` / 清标记在备份段落之前 / 同卷 staging → `mv` → `restore_old` 顺序）；行为用例（临时 HOME 故意带空格 + `--install-dir $HOME/Applications` 触发标准位置分支 + PATH 注入假 `pgrep` / `pkill` / `osascript` / `launchctl`，不碰真实 tShot / `/Applications` / 真实 LaunchAgent）：A 旧 app 被 pkill 结束 + 标记 pid = 旧 pid → 删标记、`state.json` 保留、依赖调用顺序 `launchctl bootout gui/<uid>/io.github.gabinlin1990.tshot.watchdog` → osascript → pkill、输出顺序 停守护层 → 清标记 → 备份旧版、无 `.installing` 残留、装好新版；B 无进程 + 陈旧标记（pid 已死）→ 删、不调 pkill；C 标记 pid=1（别的活进程）→ 不删、内容原样；D JSON 损坏 → 不删、提示、安装继续；E 合法 JSON 无 pid → 不删；F 正常退出（app 自己删标记）→ 无清理提示、不调 pkill；G 无标记（全新安装）→ 不创建标记 / 不建 watchdog 目录；H 格式化（带空白 / 换行）JSON 也能解析，陈旧标记照样删；I `--dry-run` 不动标记；J 多个旧 pid，标记命中其一即删；K `launchctl bootout` 失败（退出 113）→ 不报错、不谎报已停止、不中断安装、标记照清；L 自定义 `--install-dir` → 不调 launchctl / osascript / pkill、不动标记。全量 101 组 / 14160 项（原 101 组 / 14098 项），`bash scripts/test.sh --check-docs` 全绿；`bash -n scripts/install.sh` 通过；Debug xcodebuild BUILD SUCCEEDED。
+- **文档**：`docs/RELEASE.md` §4 一行安装脚本步骤补 bootout / 清 running 标记 / 同卷原子替换说明；`docs/TESTING.md` 总数与 InstallScriptTests 条目更新。
+- **未验**：真实 tShot watchdog 尚未实现（bootout 的 label 目前本机不存在，真机上 `launchctl bootout` 为 best-effort 失败路径；未装真实 LaunchAgent 验证 bootout 生效 / 新版重新登记）；未真机装 `/Applications`、未发版、未 push。只做了单测（假工具注入）与静态断言。
+
 ### 新增（direct 版一行 curl 安装脚本 `install.sh`：首装免 Gatekeeper 拦截；接入发版资产）
 
 - **背景**：direct 包只有 Apple Development 签名、未公证，浏览器下载的 zip 带 `com.apple.quarantine` → 首次打开会被 Gatekeeper 拦一次；curl 下载的脚本与 zip 不带隔离属性。首次安装方式选「curl 安装脚本挂 GitHub」（不做 brew tap）。
