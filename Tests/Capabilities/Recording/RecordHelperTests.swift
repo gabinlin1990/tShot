@@ -327,7 +327,7 @@ func runRecordHelperTests() -> Int {
 
     // 退出分类：exit 0 空闲退出不报错；非 0 / 信号 / 在录 / 在途请求 / 有 UI 才报意外
     do {
-        var idle = RecordHelperSessionState()
+        let idle = RecordHelperSessionState()
         tb.expectEqual(idle.exitHandling(closedByUs: true, hasActiveUI: false,
                                          terminationStatus: 0, terminatedBySignal: false),
                        RecordHelperExitHandling.ignore, "我们关了 stdin 且无在途请求 → 忽略")
