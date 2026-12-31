@@ -186,8 +186,8 @@ gh release create v1.0.1 build/release/tShot-1.0.1.zip build/release/appcast.jso
   1. 从 GitHub Releases 下 `tShot-<版本>.zip`（`curl -fsSL --retry 3`；失败回退 Gitee 镜像 `releases/download/v<版本>/tShot-<版本>.zip`）到 `mktemp -d`（EXIT trap 清理）；`--local-zip PATH` 跳过网络、`TSHOT_ZIP_URL` 覆盖下载地址。
   2. `shasum -a 256` 与脚本内嵌 `TSHOT_SHA256` 比对，不一致直接报错退出（不动安装目录）。
   3. `ditto -x -k` 解压到临时目录，检查 `tShot.app` 的 `CFBundleIdentifier` = `io.github.gabinlin1990.tshot`、`CFBundleShortVersionString` = 脚本内嵌 `TSHOT_VERSION`。
-  4. 默认装到 `/Applications`（不可写时回退 `~/Applications`；`--install-dir DIR` / `TSHOT_INSTALL_DIR` 可指定）。装到标准位置时：检测到 `tShot` 进程先 `osascript … quit`，仍未退出再 `pkill -x tShot`（只按进程名精确匹配）；自定义目录不打断正在运行的 tShot。
-  5. 旧 `tShot.app` 移到临时备份 → 新版 `ditto` 到安装目录临时名再 `mv` 就位；任一步失败还原旧版并报错退出。
+  4. 默认装到 `/Applications`（不可写时回退 `~/Applications`；`--install-dir DIR` / `TSHOT_INSTALL_DIR` 可指定）。装到标准位置时：先 best-effort 停掉守护层 LaunchAgent（`launchctl bootout gui/$(id -u)/io.github.gabinlin1990.tshot.watchdog`，失败 / 没登记静默忽略），再在检测到 `tShot` 进程时 `osascript … quit`，仍未退出再 `pkill -x tShot`（只按进程名精确匹配）。旧进程结束（或本来就没在跑）之后、替换旧版之前，清掉残留的守护层 running 标记 `~/Library/Application Support/tShot/watchdog/running.json`——只删「pid 属于本次被结束的旧进程」或「pid 已不存在（陈旧）」的标记；pid 属于别的活进程 / JSON 解析不出 pid 时保留不动；只删 `running.json`，不碰 `watchdog/` 里的其它状态（如 `state.json`）。自定义目录不打断正在运行的 tShot，也不动 LaunchAgent / running 标记。
+  5. 旧 `tShot.app` 移到临时备份 → 新版 `ditto` 到安装目录同卷临时名（`.tShot.app.installing.$$`）再 `mv` 就位（原子改名，不会出现替换到一半的状态）；任一步失败删临时并还原旧版、报错退出。
   6. `xattr -dr com.apple.quarantine`、核对装上后的版本号；`codesign --verify --deep --strict` 失败只警告（并检查签名 Team 是否 `47P7D42GZW`，不符警告）。
   7. `open -g` 启动（`--no-open` 不启动）；`--dry-run` 只下载 + 校验 + 解压检查，不创建 / 改动安装目录；`--version` 打印内嵌版本 / SHA-256 / 两个下载地址。
 - **只装 direct 版**：store 变体不发 GitHub / Gitee、不生成 `install.sh`。装好之后的新版本走 tShot 内的「检查更新…」原地覆盖（同一 Team 签名，TCC 授权保留），不需要再跑脚本。

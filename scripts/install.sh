@@ -24,10 +24,10 @@
 #
 # 流程（全部校验通过才动安装目录）:
 #   GitHub 下载（失败回退 Gitee）→ SHA-256 比对脚本内嵌值 → ditto 解压到临时目录
-#   → 检查 bundle id 与版本号 → 请求正在运行的 tShot 退出（必要时强制结束）
-#   → 旧版移到备份 → 新版放入安装目录（失败还原旧版）→ 去掉 com.apple.quarantine
-#   → codesign 校验（失败只警告）→ 打开 tShot
-# 任何一步失败都不会留下半装状态；临时目录退出即删。
+#   → 检查 bundle id 与版本号 → 停掉守护层 LaunchAgent（launchctl bootout <bundleid>.watchdog，best-effort）
+#   → 请求正在运行的 tShot 退出（必要时强制结束）→ 清掉残留的 running 标记（旧 pid / 已死 pid）
+#   → 旧版移到备份 → 新版放入安装目录（失败还原旧版）→ 去掉 com.apple.quarantine → codesign 校验
+#   （失败只警告）→ 打开 tShot；任何一步失败都不会留下半装状态；临时目录退出即删。
 
 set -euo pipefail
 
@@ -41,6 +41,9 @@ TSHOT_GITEE_REPO="gabinlin/tShop"
 TSHOT_BUNDLE_ID="io.github.gabinlin1990.tshot"
 TSHOT_TEAM_ID="47P7D42GZW"
 APP_NAME="tShot"
+# 守护层（watchdog，direct 变体）的 LaunchAgent 标签：约定同 tRequest 的 <bundleid>.watchdog
+# （bundle 内 Contents/Library/LaunchAgents/<label>.plist；将来 tShot 的 watchdog 必须沿用这个标签）。
+TSHOT_WATCHDOG_LABEL="${TSHOT_BUNDLE_ID}.watchdog"
 ZIP_NAME="${APP_NAME}-${TSHOT_VERSION}.zip"
 GITHUB_ZIP_URL="https://github.com/${TSHOT_GITHUB_REPO}/releases/download/v${TSHOT_VERSION}/${ZIP_NAME}"
 GITEE_ZIP_URL="https://gitee.com/${TSHOT_GITEE_REPO}/releases/download/v${TSHOT_VERSION}/${ZIP_NAME}"
@@ -194,29 +197,124 @@ fi
 [ -d "$INSTALL_DIR" ] || die "安装目录不存在 / install dir does not exist: ${INSTALL_DIR}"
 [ -w "$INSTALL_DIR" ] || die "安装目录不可写（换个目录用 --install-dir 指定，例如 ~/Applications）/ install dir is not writable: ${INSTALL_DIR}"
 
-# ---------------------------------------------------------------- 5) 退出正在运行的 tShot
-# 只在标准安装位置（/Applications、~/Applications）时动正在运行的 tShot；
-# 自定义 --install-dir（便携 / 测试）不去打断用户当前开着的 tShot。
-quit_running_app() {
-  pgrep -x "$APP_NAME" >/dev/null 2>&1 || return 0
-  echo "==> 检测到 tShot 正在运行，请求退出 / tShot is running, asking it to quit"
-  osascript -e "tell application \"${APP_NAME}\" to quit" >/dev/null 2>&1 || true
-  local tries=0
-  while pgrep -x "$APP_NAME" >/dev/null 2>&1 && [ "$tries" -lt 8 ]; do
-    sleep 0.25
-    tries=$((tries + 1))
+# ---------------------------------------------------------------- 5) 退出正在运行的 tShot + 清守护标记
+#
+# 守护层（watchdog，direct 变体）约定（与 tRequest 的 WatchdogStore 同构，将来 tShot 实现必须沿用）：
+#   running 标记 = ~/Library/Application Support/tShot/watchdog/running.json（非沙盒；JSON 至少含 "pid"）
+#   主进程启动时写、正常退出（⌘Q / applicationWillTerminate / atexit）时删；异常退出（崩溃 / kill -9 /
+#   SIGTERM 不走清理路径）标记残留 → 守护 agent 宽限期（3s）后把 app 拉起来。
+# 覆盖安装用 pkill(SIGTERM) 结束旧 tShot 时旧 app 走不到正常退出清理 → 标记残留 → 守护会把旧/新 app
+# 拉起来，正好撞上替换 /Applications/tShot.app。所以结束旧进程（或发现它本来就没在跑）之后、替换之前，
+# 把「属于本次被结束的旧 pid」或「pid 已不存在的陈旧」running 标记删掉。只删 running.json 本身，
+# 不碰 watchdog 目录里别的状态（state.json 崩溃计数等）。
+watchdog_running_marker() {
+  printf '%s' "${HOME}/Library/Application Support/tShot/watchdog/running.json"
+}
+
+# 读 running.json 里的 pid（正整数）；文件不存在 / JSON 坏 / 没有 pid / 不是数字 → 输出空。
+# 用系统自带 /usr/bin/plutil 解析（不依赖第三方 JSON 工具；JSON 带空白 / 换行都行）。
+read_watchdog_marker_pid() {  # read_watchdog_marker_pid <marker-file>
+  local raw=""
+  raw="$("/usr/bin/plutil" -extract pid raw -o - "$1" 2>/dev/null || true)"
+  # 去掉尾部空白 / 换行
+  raw="$(printf '%s' "$raw" | tr -d '[:space:]')"
+  case "$raw" in
+    ''|*[!0-9]*) printf '%s' "" ;;
+    0) printf '%s' "" ;;
+    *) printf '%s' "$raw" ;;
+  esac
+}
+
+# 清理守护层 running 标记。参数 = 本次结束的旧 tShot pid（可为空 = 旧 app 本来就没在跑）。
+# 规则：
+#   - 标记 pid 属于本次被结束的旧 pid → 删（不依赖进程表判断）；
+#   - 标记 pid 已不存在（ps 查不到）→ 陈旧标记，删；
+#   - 标记 pid 属于别的活进程（不是本次结束的，例如已就位的新版）→ 不删；
+#   - JSON 解析失败 / 没有 pid / 无法确定 → 不删（只提示），不报错、不中断安装。
+cleanup_watchdog_running_marker() {  # cleanup_watchdog_running_marker [old-pid ...]
+  local marker pid old
+  marker="$(watchdog_running_marker)"
+  [ -f "$marker" ] || return 0
+  pid="$(read_watchdog_marker_pid "$marker")"
+  if [ -z "$pid" ]; then
+    echo "    守护层 running 标记解析不出 pid，保留不动 / watchdog running marker unreadable, leaving it: ${marker}"
+    return 0
+  fi
+  for old in "$@"; do
+    if [ -n "$old" ] && [ "$pid" = "$old" ]; then
+      if rm -f "$marker" 2>/dev/null; then
+        echo "    已清理旧进程的守护层 running 标记（pid ${pid}）/ removed watchdog running marker of the terminated tShot (pid ${pid})"
+      fi
+      return 0
+    fi
   done
-  if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
-    echo "    未能正常退出，强制结束 / still running, terminating"
-    pkill -x "$APP_NAME" >/dev/null 2>&1 || true
-    tries=0
-    while pgrep -x "$APP_NAME" >/dev/null 2>&1 && [ "$tries" -lt 12 ]; do
+  # 用 ps 判断 pid 是否还存在（kill -0 对别人的进程会因 EPERM 失败，被误判成「已死」）
+  if /bin/ps -p "$pid" -o pid= >/dev/null 2>&1; then
+    echo "    守护层 running 标记属于仍在运行的进程（pid ${pid}），保留不动 / watchdog marker belongs to a live process (pid ${pid}), leaving it"
+    return 0
+  fi
+  if rm -f "$marker" 2>/dev/null; then
+    echo "    已清理陈旧的守护层 running 标记（pid ${pid} 已不存在）/ removed stale watchdog running marker (pid ${pid} is gone)"
+  fi
+  return 0
+}
+
+# 停掉守护层 LaunchAgent（best-effort）：`launchctl bootout gui/<uid>/<bundleid>.watchdog`。
+# 这是比清 running 标记更根本的一层——agent 还登记在 launchd 里的话，旧 app 被 pkill(SIGTERM)
+# 留下 running 标记时，它 3 秒后就会把旧/新 app 拉起来撞上替换；bootout 后当前登录会话里 agent
+# 不再运行，不会再拉起任何进程。agent 没登记 / 已卸载 / launchctl 失败都不报错、不中断安装。
+# 新版启动后会自己重新登记（SMAppService.agent.register，将来 tShot 的 watchdog 实现负责）。
+stop_watchdog_agent() {
+  local uid=""
+  command -v launchctl >/dev/null 2>&1 || return 0
+  uid="$(id -u 2>/dev/null || true)"
+  [ -n "$uid" ] || return 0
+  if launchctl bootout "gui/${uid}/${TSHOT_WATCHDOG_LABEL}" >/dev/null 2>&1; then
+    echo "    已停止守护层 LaunchAgent（${TSHOT_WATCHDOG_LABEL}）/ stopped the watchdog LaunchAgent"
+  fi
+  return 0
+}
+
+# 只在标准安装位置（/Applications、~/Applications）时动正在运行的 tShot；
+# 自定义 --install-dir（便携 / 测试）不去打断用户当前开着的 tShot（也不动 running 标记 / LaunchAgent）。
+quit_running_app() {
+  local old_pids="" p
+  # 先停守护层（早于结束旧进程：否则 agent 可能在 pkill 与替换之间把 app 拉起来），再退出旧 tShot
+  stop_watchdog_agent
+  old_pids="$(pgrep -x "$APP_NAME" 2>/dev/null || true)"
+  if [ -n "$old_pids" ]; then
+    echo "==> 检测到 tShot 正在运行，请求退出 / tShot is running, asking it to quit"
+    osascript -e "tell application \"${APP_NAME}\" to quit" >/dev/null 2>&1 || true
+    local tries=0
+    while pgrep -x "$APP_NAME" >/dev/null 2>&1 && [ "$tries" -lt 8 ]; do
       sleep 0.25
       tries=$((tries + 1))
     done
+    if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+      echo "    未能正常退出，强制结束 / still running, terminating"
+      pkill -x "$APP_NAME" >/dev/null 2>&1 || true
+      tries=0
+      while pgrep -x "$APP_NAME" >/dev/null 2>&1 && [ "$tries" -lt 12 ]; do
+        sleep 0.25
+        tries=$((tries + 1))
+      done
+    fi
+    if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+      die "tShot 仍在运行，请手动退出后再重试 / tShot is still running; quit it and retry"
+    fi
   fi
-  if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
-    die "tShot 仍在运行，请手动退出后再重试 / tShot is still running; quit it and retry"
+  # 旧进程已结束（或本来就没在跑）→ 在替换安装目录之前清掉残留的 running 标记
+  local old_pid_list=()
+  for p in $old_pids; do
+    case "$p" in
+      ''|*[!0-9]*) ;;
+      *) old_pid_list+=("$p") ;;
+    esac
+  done
+  if [ "${#old_pid_list[@]}" -gt 0 ]; then
+    cleanup_watchdog_running_marker "${old_pid_list[@]}"
+  else
+    cleanup_watchdog_running_marker
   fi
 }
 if [ "$INSTALL_DIR" = "/Applications" ] || [ "$INSTALL_DIR" = "${HOME}/Applications" ]; then
