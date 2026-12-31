@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 修复（direct 首次启动迁移：目标已有旧非沙盒 `shelf/index.json` 时被整份跳过 → 容器里 3 条暂存「文件复制了但索引丢了」；改为索引条目合并）
+
+- **根因（文件:行）**：`tShot/Domain/SandboxMigration.swift` `migrateData` 的「目标已有 → 不覆盖（新数据优先）」分支对**所有**文件一视同仁——目标已存在 `~/Library/Application Support/tShot/shelf/index.json`（真机验收 #132 报告 §3.1：本机 12-28 留过的旧非沙盒目录，含 1 条）时直接 `keptExisting += 1; continue`。于是容器里的 `shelf/index.json`（3 条）没复制，而容器的 3 组数据文件（`png` / `doc.json` / `source.png`）又照常补齐到目标 → 新 3 条不在索引里，历史窗（`ShelfStore.entries()`）只看到旧 1 条；同样的隐患也存在于 `watermarks/library.json`（容器里的水印库条目 / 资产）。
+- **修法（索引文件目标已存在时做条目合并，数据文件仍只补缺不覆盖）**：
+  - 新增常量 `shelfIndexRelativePath = "shelf/index.json"`、`watermarkLibraryRelativePath = "watermarks/library.json"`（与 `ShelfStore` / `WatermarkLibrary` 的落盘路径一致）；`migrateDataWithSummary` 里目标已存在且是这两份索引时记进 `pendingIndexMerges`（`SandboxMigration.swift:360`），等**全部文件复制完且无失败**后再合并（有文件复制失败时目标索引保持原样，下次重试一起补）。
+  - 纯逻辑合并（可单测）：`planShelfIndexMerge`（`:502`，JSON 数组 `[ShelfEntry]`）与 `planWatermarkLibraryMerge`（`:543`，版本化信封 `{version: 1, entries: [...]}`）——**保留目标现有条目及其顺序**，把容器索引里目标没有的条目**按原顺序追加**到末尾；重复 id 以目标为准（shelf 另按 `fileName` 大小写不敏感判重，与 `ShelfStore.loadIndex` 同口径；水印库按 `UUID` id）；容器条目引用的成品 PNG / 水印资产不在目标目录 → 不追加（不造幽灵条目）；逐条容错（一条坏条目只丢它自己，`ShelfEntry` / `WatermarkLibraryEntry` 自身的宽松解码）。
+  - 合并结果写回：`performIndexMerge`（`:589`）有新条目才写（没有新增就字节不动，幂等），`Data.write(options: .atomic)` 原子写（临时文件 + rename）——写失败 / 读容器索引失败 → 计入失败（`deferred`、不写完成标记、下次重试、原目标索引原样不动）；容器或目标索引解析不了（非 JSON / 不是数组 / 版本不认 / 不是信封）→ 保守保留目标原样、不算失败，备注写进 `Report.indexMerge.shelfNote / watermarkNote`。
+  - `Report` 新增 `indexMerge: IndexMergeSummary`（两份索引各追加 / 跳过条数 + 备注；`logDescription` 追加「索引合并：shelf 索引 +N 条…」）；数据完成标记 `.sandbox-migration-v1` 多一行 `indexEntriesMerged=<合计追加条数>`。
+- **测试**：`Tests/Domain/SandboxMigrationTests.swift` 113 → 207 项（+94）：纯逻辑合并（旧 1 + 新 3 → 旧在前 / 新按序 / 字段原样；重复 id、撞 fileName、缺文件不追加；全重复 → `unchanged`；目标内重复 id 先去重；容器夹坏条目只丢那条；容器不是 JSON / 对象 / 目标不是 JSON → `unreadable`；水印库信封同理 + 图片水印资产缺失跳过）；集成（目标 1 条旧 + 容器 3 条新 + 水印库同场景 → 合并 4 条、`ShelfStore.entries()` / `WatermarkLibrary.entries()` 读回 4 条、目标已有 png 不被覆盖、标记 `indexEntriesMerged=6`、日志带「索引合并」「+3」、无 `.migrating-` 残留、旧容器不动；删标记再跑幂等：不新增 / 跳过 3 / 目标索引字节不变 / 仍 4 条；目标无 index 照旧整份复制且字节一致；目标 shelf 目录 `chmod 0555` → 写失败原 index 字节不变、不写标记、`deferred`，恢复权限后重试合并成功；目标索引坏 / 容器索引坏 → 保留目标原样、不算失败、其它文件照迁）。全量 100 组 / 13897 → 13991 项，`bash scripts/test.sh --check-docs` 全绿。**未做真机 / GUI**：真机「旧非沙盒 `shelf/index.json` 1 条 + 旧容器 3 条」的实际启动合并（`#132` 场景）与历史窗显示 4 条待解锁后复验，本线程只单测 + 编译。
+
 ### 新增（双变体：direct 非沙盒直发 / store App Store 沙盒）
 
 - **两个变体、单仓单 target、同一个 bundle id**：`tShot/Domain/AppVariant.swift`（`current` 由编译条件 `TSHOT_STORE` 决定；`isStore` / `isDirect` / `updaterEnabled(for:)` 纯逻辑；两个 entitlements 路径常量）。工程默认不变（Debug / `xcodebuild test` / `test.sh`：`tShot.entitlements` + `ENABLE_APP_SANDBOX=YES`、不注入 `TSHOT_STORE`）。
