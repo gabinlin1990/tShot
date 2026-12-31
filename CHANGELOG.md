@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（direct 首次启动迁移：合并后的 `shelf/index.json` 按 `createdAt` 降序（最新在前），旧目标条目不再排第 0 被当成最新）
+
+- **根因（文件:行）**：`#133` 的 `SandboxMigration.planShelfIndexMerge`（`tShot/Domain/SandboxMigration.swift:502`）合并 shelf 索引时「目标（旧非沙盒）条目在前 + 容器缺的条目按原顺序追加到末尾」，但 `ShelfStore` 约定 `entries().first` 是最新（`add` 新条目 `insert(at: 0)`、超 `maxCount`（默认 10）从末尾淘汰、`pruneFinalsIfNeeded` 保护 `items.first?.entryID`、`AppDelegate+Pins.swift:178` 的 `tshot://pin-latest`（⌃P）与历史窗默认选中都取 `entries().first`）。`#142` 真机验收（`~/alma/scratch/verify-f0608b3/REPORT.md` §3.1）实际合并结果：旧非沙盒 1 条（12-21）+ 容器 6 条（12-31）= 7 条，旧的 12-21 条目排第 0 → `tshot://pin-latest` 贴出最旧那张；超 10 条后旧条目反被当最新保护、容器里的新图先被淘汰。`watermarks/library.json` 无时间戳字段（`WatermarkLibraryEntry` 只有 `id` / `name` / `watermark`），不参与排序，仍保留目标原顺序 + 容器缺的按原顺序追加。
+- **修法**：`planShelfIndexMerge` 去重（目标优先、重复 id / fileName 大小写不敏感以目标为准、坏条目只丢自己、幽灵条目不追加）逻辑不变，合并结果编码前按 `createdAt` **降序**排序（最新在前）；同一 `createdAt` 用合并前下标做二级比较保持稳定（目标在前、容器按原顺序，不依赖 `sort` 稳定性）。`added == 0` 仍返回 `unchanged`（不写盘、字节不变，幂等）；`added > 0` 才有新顺序写回；`indexEntriesMerged` 统计 / 日志口径 / 解析失败保守保留全部不变。顶部注释与函数文档同步。
+- **测试**：`Tests/Domain/SandboxMigrationTests.swift` 207 → 230 项（+23）：既有合并用例期望改为 createdAt 降序（同时间戳仍目标在前）；集成 13a 改成真机时间（旧 12-21 + 容器 12-31）→ 合并 4 条为 `[最新容器…, 旧]`、`ShelfStore.entries().first` = 最新容器条目、幂等字节不变且顺序不变；新增第 15 组：目标旧 + 容器新（容器乱序）→ 最新在前旧排最后、目标新 + 容器旧 → 目标保持第 0、交叉时间打散合并、同 `createdAt` 稳定目标在前、同刻混合更晚的跳最前、**超上限淘汰**（容器 10 条新 + 目标 1 条旧 = 11 条写进 `ShelfStore` → `entries().first` = C10、`add(pngData:…, maxCount: 10)` 新图插最前、淘汰最旧的 `OLD-EV` 与 `C1`、最新 `C10` 保留、被淘汰条目文件删除）。全量 101 组 / 14098 → 14121 项，`bash scripts/test.sh --check-docs` 全绿。**未做真机 / GUI**：只改纯逻辑 + 单测 + Debug 编译，真机重跑 `#142` 迁移验证待解锁 / 本线程未做（不装包、不动 `/Applications`）。
+
 ### 新增（direct 版一行 curl 安装脚本 `install.sh`：首装免 Gatekeeper 拦截；接入发版资产）
 
 - **背景**：direct 包只有 Apple Development 签名、未公证，浏览器下载的 zip 带 `com.apple.quarantine` → 首次打开会被 Gatekeeper 拦一次；curl 下载的脚本与 zip 不带隔离属性。首次安装方式选「curl 安装脚本挂 GitHub」（不做 brew tap）。
